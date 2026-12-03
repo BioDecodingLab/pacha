@@ -123,14 +123,24 @@ run() {
   uv run --no-sync "$@"
 }
 
+# The node runs Linux, and GitHub's machines run Windows and macOS only on their schedule, by
+# hand or on a version tag. This check therefore runs mypy as each of the three systems, and
+# mypy reads `sys.platform` as the system named, so it finds a name that one system lacks,
+# such as signal.SIGKILL on Windows (D-1119). Each line of the log starts with its system.
 # The hook «mypy» of the check «pre-commit» runs whenever the branch changes a Python file,
 # pyproject.toml or uv.lock. It then starts within seconds of this check and keeps its cache in
 # .mypy_cache. Two mypy runs on one cache can read each other's half-written entries, and on
 # 20 November 2026 the hook crashed on main with an «INTERNAL ERROR» while this check passed.
-# This check therefore keeps its cache under build/checks/, which each run clears. Without a
-# cache, this check took 38 s in a full run, against 206 s for the tests (D-1119).
+# Each system therefore keeps a cache of its own under build/checks/, which each run clears.
+# Without a cache, one system took 38 s in a full run, against 206 s for the tests, so the three
+# run one after another.
 check_mypy() {
-  run mypy --cache-dir "$OUT/mypy-cache"
+  local system status=0
+  for system in linux win32 darwin; do
+    run mypy --platform "$system" --cache-dir "$OUT/mypy-cache-$system" 2>&1 |
+      sed "s/^/$system: /" || status=1
+  done
+  return "$status"
 }
 
 check_pylint() {

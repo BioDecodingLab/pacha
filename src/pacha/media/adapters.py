@@ -15,7 +15,7 @@ from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePath, PurePosixPath
 from typing import Final
 
 from pacha.media.archive import first_photo, marks_card_folder
@@ -50,6 +50,8 @@ from pacha.shared_kernel.identifiers import (
     StationId,
     VisitId,
 )
+from pacha.shared_kernel.paths import inside, joined
+from pacha.shared_kernel.records import folder_label
 from pacha.shared_kernel.views import (
     AssignmentView,
     BatchView,
@@ -116,7 +118,7 @@ def card_paths(card_folder: Path) -> list[PurePosixPath]:
     pending = [PurePosixPath()]
     while pending:
         folder = pending.pop()
-        with os.scandir(card_folder.joinpath(*folder.parts)) as entries:
+        with os.scandir(joined(card_folder, folder)) as entries:
             for entry in entries:
                 attributes = getattr(entry.stat(follow_symlinks=False), "st_file_attributes", 0)
                 if is_hidden(entry.name, attributes):
@@ -141,7 +143,7 @@ def read_card_file(card_folder: Path, file: PurePosixPath) -> CardFile:
     Raises:
         OSError: When the file cannot be read, such as a card pulled out of its reader.
     """
-    path = card_folder.joinpath(*file.parts)
+    path = joined(card_folder, file)
     content = path.read_bytes()
     modified = dt.datetime.fromtimestamp(path.stat().st_mtime, tz=dt.UTC)
     reading = reader_for(file.name).read(content)
@@ -169,26 +171,32 @@ def _archive_folder(folder: Path, parents: tuple[str, ...]) -> ArchiveFolder:
     photo = first_photo(paths)
     reading = None
     if photo is not None:
-        reading = reader_for(photo.name).read(folder.joinpath(*photo.parts).read_bytes())
+        reading = reader_for(photo.name).read(joined(folder, photo).read_bytes())
     return ArchiveFolder(
         folder=str(folder),
         name=folder.name,
         parents=parents,
         file_count=len(paths),
-        size_bytes=sum(folder.joinpath(*path.parts).stat().st_size for path in paths),
+        size_bytes=sum(joined(folder, path).stat().st_size for path in paths),
         first_photo_time=None if reading is None else reading.time,
         first_photo_serial=None if reading is None else reading.camera.serial_number,
     )
 
 
-def store_path(card_folder: str, file: CardFile) -> PurePosixPath:
+def store_path(
+    card_folder: str, file: CardFile, system_path: type[PurePath] = PurePath
+) -> PurePosixPath:
     """Gives the path of a card file's copy inside the local store: one folder per card (TC-11).
 
     The import records this path with the medium, so the store finds the medium's file again.
+    A folder without a name would put its card's files beside another card's, where a second
+    IMG_0001.JPG would replace the first, so such a folder is refused.
 
     Args:
         card_folder: The card folder on this computer; its own name names the card.
         file: The file of the card folder.
+        system_path: The pure path class of the system that names the card folder, such as
+            PureWindowsPath; this computer's by default.
 
     Returns:
         The path, such as ``CAM03_R4/DCIM/100MEDIA/IMG_0042.JPG``.
@@ -196,13 +204,7 @@ def store_path(card_folder: str, file: CardFile) -> PurePosixPath:
     Raises:
         ValueError: When the card folder has no name of its own, such as a drive root.
     """
-    name = Path(card_folder).name
-    # A folder without a name would put its card's files beside another card's, where a second
-    # IMG_0001.JPG would replace the first; the store keeps one folder per card (TC-11).
-    if name in {"", ".."}:
-        message = f"{card_folder} has no name of its own to name its card's folder in the store"
-        raise ValueError(message)
-    return PurePosixPath(name) / file.file
+    return PurePosixPath(folder_label(card_folder, system_path)) / file.file
 
 
 class CardFolder:
@@ -392,7 +394,7 @@ class LocalMediaStore:
             OSError: When the card or the store cannot be read or written.
             ValueError: When the card folder has no name of its own, such as a drive root.
         """
-        source = Path(card_folder).joinpath(*PurePosixPath(file.file).parts)
+        source = joined(Path(card_folder), file.file)
         target = self._inside(store_path(card_folder, file))
         content = source.read_bytes()
         # The check hashes the bytes that the copy writes. Reading the copy back would return
@@ -502,12 +504,14 @@ class LocalMediaStore:
         """Gives the place of a path inside the store, and refuses one that would leave it.
 
         Raises:
-            ValueError: When the path is absolute or climbs out of a folder with «..».
+            ValueError: When the path is absolute, or when this computer's system reads it
+                outside the store or climbing out of it with «..».
         """
-        if path.is_absolute() or ".." in path.parts:
+        try:
+            return inside(self._root, path)
+        except ValueError as leaving:
             message = f"{path} leaves the local store"
-            raise ValueError(message)
-        return self._root.joinpath(*path.parts)
+            raise ValueError(message) from leaving
 
 
 class AnnotationAssignments:

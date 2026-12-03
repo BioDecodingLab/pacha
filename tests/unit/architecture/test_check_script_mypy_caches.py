@@ -1,15 +1,25 @@
-"""Tests that the check «mypy» of scripts/check.sh keeps a cache apart from the hook «mypy».
+"""Tests that the check «mypy» of scripts/check.sh runs as each system, with caches of its own.
 
 The check «pre-commit» runs the hook «mypy» in the same phase as the check «mypy», so both
 start within seconds of each other. Two mypy runs on one cache can read each other's
 half-written entries. On 20 November 2026 the hook crashed on main with mypy's «INTERNAL
 ERROR», an assertion on a duplicated dependency list, while the check «mypy» passed (D-1119).
+
+The node runs Linux, so the check also runs mypy as Windows and as macOS, which GitHub's
+machines run only on their schedule. The tests of that run call the script's own function in
+bash, beside a stand-in for `uv run` that prints the words it receives.
 """
 
+import os
 import re
 import shlex
+import shutil
+import subprocess
+import sys
 import tomllib
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[3]
 CHECK_SCRIPT = ROOT / "scripts" / "check.sh"
@@ -23,6 +33,24 @@ HOOK_ENTRY = re.compile(r"^\s*- id: mypy\n(?:\s+\w+: .*\n)*?\s+entry: (?P<entry>
 # never runs, however it calls mypy.
 START_MYPY = re.compile(r"^start mypy (?P<command>.+)$", re.MULTILINE)
 RUN_MYPY = re.compile(r"^\s*run mypy(?P<arguments>.*)$", re.MULTILINE)
+BASH = shutil.which("bash") or "bash"
+# mypy's names of the three systems that PACHA ships for, in the order the check runs them.
+SYSTEMS = ("linux", "win32", "darwin")
+# The stand-in for `uv run` prints the words it receives. As the system that FAILING names, it
+# prints an error as mypy writes one and fails, so a test can tell which system's run failed.
+STAND_IN = """run() {
+  echo "$*"
+  if [ "$3" = "$FAILING" ]; then
+    echo "src/pacha/clock.py:294: error: Module has no attribute" >&2
+    return 1
+  fi
+}
+"""
+
+# check.sh runs only on the node, which runs Linux, so its function needs a POSIX shell and sed.
+needs_posix_shell = pytest.mark.skipif(
+    sys.platform == "win32", reason="scripts/check.sh runs on the node, which runs Linux"
+)
 
 
 def _function_body(script: str, name: str) -> str:
@@ -137,3 +165,51 @@ def test_a_command_reads_the_cache_folder_in_either_form() -> None:
     caches = (_cache_dir(spaced), _cache_dir(joined))
 
     assert caches == ("$OUT/mypy-cache", "build/checks/mypy-cache")
+
+
+def _run_mypy_check(out: Path, failing: str) -> subprocess.CompletedProcess[str]:
+    """Run the function check_mypy of scripts/check.sh in bash, beside the stand-in for uv run.
+
+    Args:
+        out: The folder that the script names OUT, which holds each system's cache.
+        failing: The system whose run fails, or a word that names no system.
+
+    Returns:
+        The finished bash run, with its output as text.
+    """
+    script = CHECK_SCRIPT.read_text(encoding="utf-8")
+    definition = f"check_mypy() {{\n{_function_body(script, 'check_mypy')}}}\n"
+    # check.sh sets pipefail, so a failed mypy fails its pipe into sed.
+    program = f"set -uo pipefail\n{STAND_IN}{definition}check_mypy\n"
+    return subprocess.run(  # noqa: S603  # bash runs the repository's own script function.
+        [BASH, "-c", program],
+        env={"PATH": os.environ.get("PATH", ""), "OUT": str(out), "FAILING": failing},
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+
+
+@needs_posix_shell
+def test_the_mypy_check_runs_as_each_system_with_a_cache_of_its_own(tmp_path: Path) -> None:
+    run = _run_mypy_check(tmp_path, failing="none")
+
+    assert run.returncode == 0
+    assert run.stdout.splitlines() == [
+        f"{system}: mypy --platform {system} --cache-dir {tmp_path}/mypy-cache-{system}"
+        for system in SYSTEMS
+    ]
+
+
+@needs_posix_shell
+@pytest.mark.parametrize("failing", SYSTEMS)
+def test_an_error_as_one_system_fails_the_mypy_check_and_names_that_system(
+    tmp_path: Path, failing: str
+) -> None:
+    run = _run_mypy_check(tmp_path, failing)
+
+    lines = run.stdout.splitlines()
+    assert run.returncode == 1
+    assert f"{failing}: src/pacha/clock.py:294: error: Module has no attribute" in lines
+    assert [line.split(": ", 1)[0] for line in lines if "--platform" in line] == list(SYSTEMS)

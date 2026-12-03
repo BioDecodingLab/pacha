@@ -122,3 +122,15 @@ def test_windows_python_reads_the_tick_count_that_counts_sleep() -> None:
     implementation = time.get_clock_info("monotonic").implementation
 
     assert implementation == "GetTickCount64()"
+
+
+def test_windows_refuses_a_counter_of_clock_gettime_instead_of_reading_another(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Windows's time module lacks clock_gettime, and SLEEP_COUNTING_CLOCKS gives Windows
+    # time.monotonic. A reader asked for Linux's counter there fails at once, so a wrong row of
+    # that table shows as an error and never as a reading of another counter (D-371).
+    monkeypatch.setattr(sys, "platform", "win32")
+
+    with pytest.raises(AttributeError, match="CLOCK_BOOTTIME"):
+        read_clock(SleepCountingClock.CLOCK_BOOTTIME)

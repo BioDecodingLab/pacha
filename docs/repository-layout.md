@@ -39,6 +39,7 @@ The following table defines each term that this page relies on, with one example
 | Allure report | One web page that gathers the results of a run. | `build/checks/allure-report/index.html` after `scripts/check.sh`. |
 | crate and Cargo | A crate is a Rust package. Cargo, Rust's build tool, builds, tests and lints it, and `Cargo.lock` fixes the version of each crate it uses. | `cargo test --manifest-path rust/Cargo.toml` runs the loops' tests. |
 | PyO3, maturin and wheel | PyO3 lets Python call Rust functions. maturin builds a crate into a wheel, the file that installs a Python package ([D-1050](decisions.md#technology-of-the-modules)). | `uv sync` builds the wheel of `pacha_loops` and installs it in `.venv`. |
+| pure path class | A class of Python's `pathlib` that reads a path in one system's form without touching a disk: `PureWindowsPath` for Windows, `PurePosixPath` for Linux and macOS. | `PureWindowsPath("E:\\Survey 2026\\CAM03_R4").name` gives `CAM03_R4` on Linux too. |
 | stub | A `.pyi` file that declares a module's functions and types for mypy, without their code. | `rust/pacha_loops.pyi` declares `digest_media(content: bytes)`. |
 | rustfmt and clippy | Rust's formatter and Rust's linter. | clippy fails a function that copies an argument it only reads. |
 | proptest | Rust's library for property-based tests, as Hypothesis is for Python. | A property checks that every key of a length other than 32 bytes is refused. |
@@ -226,7 +227,7 @@ The program on the node runs `bash scripts/check.sh` on every pull request, and 
 | Check | Tool | Fails when |
 | --- | --- | --- |
 | ruff-lint, ruff-format | Ruff, the linter and formatter, with every rule but two, lines of 100 characters and a complexity of at most 10 | A rule breaks, or a file is not formatted. |
-| mypy | mypy, the type checker, in strict mode with its plugin for Pydantic models, with a cache of its own under `build/checks/`, apart from the hook `mypy` that the check `pre-commit` starts beside it when the branch changes a Python file, `pyproject.toml` or `uv.lock` | A type error. |
+| mypy | mypy, the type checker, in strict mode with its plugin for Pydantic models, run as Linux, Windows and macOS (`--platform linux`, `win32` and `darwin`), one after another, each with a cache of its own under `build/checks/`, apart from the hook `mypy` that the check `pre-commit` starts beside it when the branch changes a Python file, `pyproject.toml` or `uv.lock` | A type error as any of the three systems, such as `signal.SIGKILL`, which Windows lacks. Each line of the log starts with its system. |
 | pylint | Pylint, a second linter, on the core, the tools and the tests | Any message. |
 | bandit | Bandit, a scanner of security flaws, on the core and the tools | A finding. |
 | import-linter | import-linter's layers contract | A forbidden import (M3, M4). |
@@ -347,13 +348,26 @@ mutmut runs pytest twice in one process, its stats run and then its clean run, a
 
 ## Three workflows run on GitHub's machines, none on a pull request
 
-The node runs every check of a pull request ([D-1119](decisions.md#rules-of-the-code)), so GitHub's machines run the suite on Windows and macOS, which the node cannot run, and build the installers ([D-1047](decisions.md#rules-of-the-code), [D-1104](decisions.md#repository-release-and-documents)). In November 2026, while the repository was private, a job on GitHub's machines for each pull request spent about 8 of the 12 free dollars of the month. The repository has been public since 1 December 2026, so those runs cost nothing, yet no workflow starts on a pull request until the Python suite passes on Windows and on macOS ([ADR-0044](adr/0044-make-the-repository-public.md)). `tests/unit/architecture/test_workflows_leave_pull_requests_to_the_node.py` therefore fails when a workflow starts on a pull request or on a push to a branch, and lets a workflow start by hand, on a schedule or on a push of a version tag. The test reads the block under `on:` as text and refuses every form that it does not know, such as a flow mapping, so a new workflow writes its starts as plain keys. Actions are pinned to the commit of their release, and no run is cancelled by a newer one, because the program reads a cancelled run as a failure. The following table gives the three workflows:
+The node runs every check of a pull request ([D-1119](decisions.md#rules-of-the-code)), so GitHub's machines run the suite on Windows and macOS, which the node cannot run, and build the installers ([D-1047](decisions.md#rules-of-the-code), [D-1104](decisions.md#repository-release-and-documents)). In November 2026, while the repository was private, a job on GitHub's machines for each pull request spent about 8 of the 12 free dollars of the month. The repository has been public since 1 December 2026, so those runs cost nothing, yet no workflow starts on a pull request until the Python suite passes on Windows and on macOS ([ADR-0044](adr/0044-make-the-repository-public.md)). `tests/unit/architecture/test_workflows_leave_pull_requests_to_the_node.py` therefore fails when a workflow starts on a pull request or on a push to a branch, and lets a workflow start by hand, on a schedule or on a push of a version tag. The test reads the block under `on:` as text and refuses every form that it does not know, such as a flow mapping, so a new workflow writes its starts as plain keys. Two more tests in that file hold the starts of `installers.yml` and `systems.yml` exactly, so a change to when GitHub's machines run changes a test in the same pull request. Actions are pinned to the commit of their release, and no run is cancelled by a newer one, because the program reads a cancelled run as a failure. The following table gives the three workflows:
 
 | Workflow | When it runs | What it runs |
 | --- | --- | --- |
 | `pull-request.yml` | By hand only | Ruff, mypy, import-linter and the unit tests on Ubuntu 24.04, steps that `scripts/check.sh` runs on every pull request. |
 | `systems.yml` | Windows on days 1, 4, 7 and every third day after; macOS on days 1, 7, 13, 19, 25 and 31; either by hand | The Python suite without the `network` and `private_data` tests, on Windows Server 2025 and macOS 15. `uv sync` builds the Rust loops on each system, so the tests of `pacha_loops` run there too. Each job installs rclone v1.76.0 and skips the benchmarks, and the macOS job stops at 20 minutes. |
 | `installers.yml` | A version tag such as `v1.0.0` or `v1.0.0-rc.1`; or by hand | `scripts/installer.sh` on Ubuntu 24.04, Windows Server 2025 and macOS 15 with Apple silicon: each installer, its install, the packed core's tests and the smoke journey ([contributing](contributing.md#a-version-tag-builds-the-three-installers-on-githubs-machines)). |
+
+The node's own checks catch most faults that only Windows or macOS would show, so no task waits for a run on GitHub's machines to find them ([D-1119](decisions.md#rules-of-the-code)). The check `mypy` runs as each system, as the table of `scripts/check.sh` says. A function that reads a path that the system gives takes that system's pure path class, with this computer's as the default, so a test on Linux hands it `PureWindowsPath`. The following table gives each place and what its tests check:
+
+| Place | What its tests check on the node |
+| --- | --- |
+| `src/pacha/shared_kernel/paths.py` | `joined` puts a store path such as `CAM03_R4/DCIM/100MEDIA/IMG_0042.JPG` inside a folder of Windows, macOS or Linux; `inside` also refuses a path that leaves the folder on the folder's system, such as `..\notes.txt` or `D:notes.txt` on Windows. |
+| `folder_label` and `card_named` in `src/pacha/shared_kernel/records.py`; `store_path` in `src/pacha/media/adapters.py` | A card folder on a Windows drive, on a Windows share or on a macOS volume names the same card, and a drive's or a share's root names none. |
+| `_flush_folder` in `src/pacha/shared_kernel/record_files.py` | Linux and macOS flush the folder after a rename; Windows flushes none. |
+| `read_clock` in `src/pacha/synchronisation/adapters/clock.py` | Windows refuses a counter of `clock_gettime`, which its time module lacks. |
+| `problem` in `src/pacha/media/backup_destination.py` | A drive, a share and a macOS volume are folders whose disk decides, never rclone remotes. |
+| `network_drives.py`, `disk_lock.py` and `system_language.py` in `src/pacha/synchronisation/adapters/` | Each takes the system's name, and its tests hold a Windows case and a macOS case. |
+
+`tests/integration/checks/test_advisory_queue.py` and `test_stop_on_signal.py` test the node's shell scripts with what Windows lacks, such as `fcntl` and `signal.SIGKILL`. Each asserts that it runs elsewhere than on Windows, which tells mypy to skip it as Windows, and `tests/integration/checks/conftest.py` keeps pytest on Windows from importing them.
 
 ## Three test folders belong to their authors
 

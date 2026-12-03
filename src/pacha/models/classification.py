@@ -37,7 +37,7 @@ import queue
 import uuid
 from collections import defaultdict, deque
 from collections.abc import Iterable, Mapping, Sequence
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Annotated, Final
 
 from pydantic import Field, JsonValue, ValidationError
@@ -82,6 +82,7 @@ from pacha.shared_kernel.identifiers import (
     SequenceId,
     SurveyId,
 )
+from pacha.shared_kernel.paths import joined
 from pacha.shared_kernel.records import Record, make_record
 from pacha.shared_kernel.services import TrustedClock
 from pacha.shared_kernel.work import BackgroundWork, HardwareUse, TaskProgress
@@ -636,7 +637,7 @@ class CardClassifications:
                 (str(sequence),),
             ).fetchall()
             for medium, card, store_path in rows:
-                path = self._ports.media_store / PurePosixPath(str(store_path))
+                path = joined(self._ports.media_store, str(store_path))
                 # A cancelled import removes the copies of the files it took back, so only the
                 # media whose copy stays in the store are sent (UC-14 V15).
                 if path.is_file():

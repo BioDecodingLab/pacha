@@ -321,3 +321,29 @@ def test_a_recorded_disk_that_is_not_plugged_in_is_no_disk_of_the_local_store(
 
     assert not unplugged.exists()
     assert found is None
+
+
+@pytest.mark.parametrize(
+    "location",
+    [
+        pytest.param("D:\\", id="a Windows drive"),
+        pytest.param("\\\\files-server\\backup", id="a Windows share"),
+        pytest.param("/Volumes/BACKUP_1", id="a macOS volume"),
+    ],
+)
+def test_a_drive_a_share_or_a_volume_is_a_folder_whose_disk_decides(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, location: str
+) -> None:
+    # Each location is a folder of this computer and never an rclone remote, so its disk
+    # decides. Here every folder reads as the local store's disk, which only a folder can share
+    # (UC-15 E4.1).
+    def disk_of(folder: Path, *, walk_up: bool) -> str:
+        del folder, walk_up  # Every folder reads as the store's disk.
+        return "store-disk"
+
+    monkeypatch.setattr(backup_destination, "_disk_of", disk_of)
+    destination, _ = _destination(tmp_path, FakeControl(hashes=[]), BackupPlaceKind.CLOUD_ACCOUNT)
+
+    found = destination.problem(location)
+
+    assert found is BackupPlaceProblemReason.SAME_DISK_AS_LOCAL_STORE
