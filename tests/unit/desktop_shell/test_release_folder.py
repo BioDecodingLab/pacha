@@ -1,6 +1,7 @@
 """The folder of releases: which record it offers, what it requires and how it downloads."""
 
 import hashlib
+import itertools
 import logging
 import threading
 import uuid
@@ -104,6 +105,21 @@ def test_the_folder_orders_versions_by_number_and_not_by_text(tmp_path: Path) ->
 
         assert offered is not None
         assert offered.version == Version(1, 10)
+
+
+@pytest.mark.parametrize("order", list(itertools.permutations(range(3))))
+def test_three_records_of_one_version_give_the_record_whose_signed_text_sorts_last(
+    tmp_path: Path, order: tuple[int, ...]
+) -> None:
+    installers = [release("1.1", package=f"installer {system}".encode()) for system in range(3)]
+    last = max(installers, key=lambda made: made.record.signed_text())
+    with _world(tmp_path) as world:
+        for index in order:
+            world.files.add(installers[index])
+
+        offered = world.folder.newer_version()
+
+        assert offered == last.record
 
 
 @pytest.mark.parametrize(
