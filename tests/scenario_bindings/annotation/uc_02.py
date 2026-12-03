@@ -11,6 +11,12 @@ what other modules do (tests/support/answers.py). Its batch asks a list field th
 species and the count, and a flow adds the behaviour, the sex or the life stage when its
 background names them. The window counts the tracks of each species and sends that number as the
 count (UC-02 main.3), so this world sends it too unless a step raises it.
+
+The screen names each field and value through ``list_fields_to_answer``, because
+``get_next_sequence`` gives no names (UC-02 main.1). Each step of main.1 therefore lists the
+fields beside the next sequence, and the steps that read a name or a definition read that list.
+Setting a sequence aside opens the next one without the list, as V11.1 calls no such query. The
+world stores each name and definition as a wording, the form that query reads (D-807).
 """
 
 import hashlib
@@ -37,6 +43,7 @@ from pacha.shared_kernel.dtos import (
     BoxPlacement,
     CommentPreview,
     FieldAnswer,
+    FieldToAnswer,
     FrameRef,
     HeightBand,
     RaisedCount,
@@ -53,7 +60,7 @@ from pacha.shared_kernel.enumerations import (
     TrackKind,
     ViolationSeverity,
 )
-from pacha.shared_kernel.files import database_digest
+from pacha.shared_kernel.files import database_digest, to_column
 from pacha.shared_kernel.identifiers import (
     FieldValueId,
     MediaId,
@@ -62,7 +69,7 @@ from pacha.shared_kernel.identifiers import (
     TrackId,
 )
 from tests.acceptance.steps.scenario import PENDING, Step
-from tests.support.annotation import PartitionWorld
+from tests.support.annotation import PartitionWorld, wording_of
 from tests.support.annotation_founding import founding_record
 from tests.support.answers import START, AnswerScene, given_value, unseen
 
@@ -113,6 +120,7 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
         draft: What Nora answered on each track and has not saved yet.
         comment: Her comment on the answer, or None.
         shown: The sequence that the screen shows now.
+        asked: The fields that the screen names for her assignment, with their choices.
         first_shown: The first sequence that the screen showed her.
         violations: The rules that her last save broke.
         refused: Whether PACHA refused her last save.
@@ -127,6 +135,7 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
     draft: dict[TrackId, dict[ObservationFieldId, FieldAnswer]] = field(default_factory=dict)
     comment: str | None = None
     shown: SequenceToAnswer | None = None
+    asked: list[FieldToAnswer] = field(default_factory=list)
     first_shown: SequenceToAnswer | None = None
     violations: list[RuleViolation] = field(default_factory=list)
     refused: bool = False
@@ -269,11 +278,19 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
         self, name: str, *, on: ObservationFieldId | None = None, definition: str | None = None
     ) -> FieldValueId:
         value = FieldValueId(uuid.uuid4())
+        # Annotation's file keeps a value's name and definition as wordings (D-807).
+        wording = None if definition is None else to_column(wording_of(definition))
         with self.world.own.transaction() as connection:
             connection.execute(
                 "INSERT INTO field_value (id, name, definition, shown_first, camtrap_term,"
                 " added_at, retired, field, position) VALUES (?, ?, ?, 0, NULL, ?, 0, ?, 3)",
-                (str(value), name, definition, START.isoformat(), str(on or self._scene.listed)),
+                (
+                    str(value),
+                    to_column(wording_of(name)),
+                    wording,
+                    START.isoformat(),
+                    str(on or self._scene.listed),
+                ),
             )
         self.values[name] = value
         return value
@@ -372,7 +389,7 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
         acts: dict[str, Callable[[Step], None]] = {
             "Nora flags the species and writes no doubt": self._flag,
             'Nora answers the genus "Leopardus"': self._genus,
-            "Nora asks for the next sequence of the batch": self._ask_next,
+            "Nora asks for the next sequence of the batch": self._open_next,
             'Nora answers the species "Andean fox"': self._name_species,
             'Nora answers "tapir"': self._name_species,
             'Nora answers the behaviour "Camina", the sex "No se ve" and the life stage "adult"': (
@@ -415,6 +432,13 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
         del step
         self.shown = self._service.get_next_sequence(self._scene.holder, self._scene.assignment)
         self.first_shown = self.first_shown or self.shown
+
+    def _open_next(self, step: Step) -> None:
+        # The screen opens the next sequence with the names and choices of the fields she answers,
+        # which list_fields_to_answer alone gives (UC-02 main.1).
+        self._ask_next(step)
+        scene = self._scene
+        self.asked = self._service.list_fields_to_answer(scene.holder, scene.assignment)
 
     def _species_on(self, name: str) -> dict[ObservationFieldId, FieldAnswer]:
         return {self._scene.listed: self._scene.chose(self._value(name))}
@@ -482,7 +506,7 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
             given = (scene.chose(self._value("Andean guan")), given_value(scene.number, "1"))
             scene.record(scene.answer_tracks({track: given}, sequence=sequence), sequence=sequence)
         self._land_what_was_written()
-        self._ask_next(step)
+        self._open_next(step)
 
     def _finish_the_clip(self, step: Step) -> None:
         del step
@@ -622,13 +646,17 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
 
     def _labelling(self, step: Step) -> bool:
         # She labels: the proposals show, surest first, beside the media in the camera's order
-        # and the deployment's station with its 500 m band (UC-02 main.2).
+        # and the deployment's station with its 500 m band. The screen names the five fields the
+        # batch asks, the same fields whose progress the sequence shows (UC-02 main.2, A92).
         del step
         shown = self.shown
         kinds = [MediaKind.STILL] * 3 + [MediaKind.CLIP]
+        scene = self._scene
+        batch_asks = {scene.listed, scene.number, *self.fields.values()}
         return (
             shown is not None
-            and shown.sequence == self._scene.sequence
+            and shown.sequence == scene.sequence
+            and {f.field for f in self.asked} == {s.field for s in shown.fields} == batch_asks
             and not shown.blind
             and [m.kind for m in shown.media] == kinds
             and shown.deployment.station_code == "KUY03"
@@ -651,12 +679,18 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
         )
 
     def _defined(self, step: Step) -> bool:
-        shown = self.shown
-        if shown is None:
-            return False
-        (status,) = [f for f in shown.fields if f.field == self.fields["behaviour"]]
-        value = str(self.values[step.quoted[0]])
-        return [c.definition for c in status.choices if c.value == value] == [_DEFINITION]
+        # The screen shows a choice's name and definition from list_fields_to_answer, which gives
+        # each as its author wrote it (D-806, D-808).
+        name = step.quoted[0]
+        value = str(self.values[name])
+        shown = [
+            (choice.name, choice.definition)
+            for asked in self.asked
+            if asked.field == self.fields["behaviour"]
+            for choice in asked.choices
+            if choice.value == value
+        ]
+        return shown == [(name, _DEFINITION)]
 
     def _saved(self, step: Step) -> bool:
         # The saved answer reads back as she gave it, count included, beside the sequences
