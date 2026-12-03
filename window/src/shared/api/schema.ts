@@ -3104,6 +3104,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/annotation/list_fields_to_answer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Lists the fields that the annotator answers in the assignment.
+         * @description Describe the input for the OpenAPI document; the route's own handler answers.
+         */
+        post: operations["list_fields_to_answer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/annotation/list_finality_warnings": {
         parameters: {
             query?: never;
@@ -14139,10 +14159,10 @@ export interface components {
         AnswerDisposition: "Keep" | "Discard";
         /**
          * AnswerGranularity
-         * @description The values that ObservationFieldDraft.answer_granularity takes.
+         * @description The values that FieldToAnswer.answer_granularity takes.
          *
-         *     The same values serve ObservationFieldView.answer_granularity and
-         *     ObservationField.answer_granularity.
+         *     The same values serve ObservationFieldDraft.answer_granularity,
+         *     ObservationFieldView.answer_granularity and ObservationField.answer_granularity.
          *
          *     A new field takes one answer per animal or time ranges along the track, as its creator chooses
          *     (D-804).
@@ -16895,6 +16915,29 @@ export interface components {
              * Format: date-time
              */
             since: string;
+        };
+        /**
+         * ChoiceView
+         * @description Holds one value that an annotator may choose, a part of the field to answer.
+         */
+        ChoiceView: {
+            /** Definition */
+            definition: string | null;
+            /** Definition Translations */
+            definition_translations: components["schemas"]["LocalisedText"][];
+            /** Last Answered At */
+            last_answered_at: string | null;
+            /** Name */
+            name: string;
+            /** Name Translations */
+            name_translations: components["schemas"]["LocalisedText"][];
+            rank: components["schemas"]["TaxonRank"] | null;
+            /** Scientific Name */
+            scientific_name: string | null;
+            /** Shown First */
+            shown_first: boolean;
+            /** Value */
+            value: string;
         };
         /**
          * ChosenEpochs
@@ -20951,9 +20994,10 @@ export interface components {
         };
         /**
          * FieldKind
-         * @description The values that ObservationFieldDraft.kind takes.
+         * @description The values that FieldToAnswer.kind takes.
          *
-         *     The same values serve ObservationFieldView.kind and ObservationField.kind.
+         *     The same values serve ObservationFieldDraft.kind, ObservationFieldView.kind and
+         *     ObservationField.kind.
          *
          *     A field holds a list, one or several values per answer, or a number with unit, range and
          *     tolerance (D-803).
@@ -21169,6 +21213,32 @@ export interface components {
              */
             field: string;
             progress: components["schemas"]["FieldProgress"];
+        };
+        /**
+         * FieldToAnswer
+         * @description Holds one field that an annotator answers, which list_fields_to_answer returns.
+         */
+        FieldToAnswer: {
+            answer_granularity: components["schemas"]["AnswerGranularity"];
+            /** Choices */
+            choices: components["schemas"]["ChoiceView"][];
+            /** Depends On */
+            depends_on: string[];
+            /**
+             * Field
+             * Format: uuid
+             */
+            field: string;
+            kind: components["schemas"]["FieldKind"];
+            /** Name */
+            name: string;
+            /** Name Translations */
+            name_translations: components["schemas"]["LocalisedText"][];
+            range: components["schemas"]["NumberRange"] | null;
+            /** Several Values */
+            several_values: boolean;
+            /** Unit */
+            unit: string | null;
         };
         /**
          * FieldValueView
@@ -27360,6 +27430,19 @@ export interface components {
              */
             person: string;
             role: components["schemas"]["Role"];
+        };
+        /** ListFieldsToAnswerInput */
+        ListFieldsToAnswerInput: {
+            /**
+             * Annotator
+             * Format: uuid
+             */
+            annotator: string;
+            /**
+             * Assignment
+             * Format: uuid
+             */
+            assignment: string;
         };
         /** ListFilesInOtherDeploymentInput */
         ListFilesInOtherDeploymentInput: {
@@ -35199,8 +35282,8 @@ export interface components {
          * TaxonRank
          * @description The values that AcceptedRank.rank takes.
          *
-         *     The same values serve Answer.rank, AnswerView.rank, CategoryPreview.rank,
-         *     VersionFigure.taxon_rank and 8 more.
+         *     The same values serve Answer.rank, AnswerView.rank, CategoryPreview.rank, ChoiceView.rank and 9
+         *     more.
          *
          *     The species field becomes Final at the finest rank the answers support; an answer counts at its
          *     rank and above (D-293). A coordinator sets each species group's accepted rank; a species field
@@ -49159,6 +49242,84 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FieldLeavingFinal"][];
+                };
+            };
+            /** @description The act is outside a role. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoleRefusal"];
+                };
+            };
+            /** @description The input names nothing. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnknownIdentifierRefusal"];
+                };
+            };
+            /** @description The input is not valid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InputRefusal"];
+                };
+            };
+            /** @description The result broke its type. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoreFault"];
+                };
+            };
+            /** @description No task built it yet. */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotBuiltRefusal"];
+                };
+            };
+            /** @description The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+        };
+    };
+    list_fields_to_answer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ListFieldsToAnswerInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FieldToAnswer"][];
                 };
             };
             /** @description The act is outside a role. */

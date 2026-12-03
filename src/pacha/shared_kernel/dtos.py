@@ -5971,6 +5971,35 @@ class NumberRange(FrozenModel):
     highest: float
 
 
+class ChoiceView(FrozenModel):
+    """Holds one value that an annotator may choose, a part of the field to answer."""
+
+    value: str
+    name: str
+    name_translations: tuple[LocalisedText, ...]
+    definition: str | None
+    definition_translations: tuple[LocalisedText, ...]
+    scientific_name: str | None
+    rank: TaxonRank | None
+    shown_first: bool
+    last_answered_at: dt.datetime | None
+
+
+class FieldToAnswer(FrozenModel):
+    """Holds one field that an annotator answers, which list_fields_to_answer returns."""
+
+    field: ObservationFieldId
+    name: str
+    name_translations: tuple[LocalisedText, ...]
+    kind: FieldKind
+    several_values: bool
+    answer_granularity: AnswerGranularity
+    unit: str | None
+    range: NumberRange | None
+    depends_on: tuple[ObservationFieldId, ...]
+    choices: tuple[ChoiceView, ...]
+
+
 class TextChange(FrozenModel):
     """Holds the text change, a part of the observation field change."""
 

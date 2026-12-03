@@ -4,7 +4,7 @@
 
 ## Overview
 
-Annotation, module BC1, hands out batches of sequences, records the answers of annotators and experts, and derives the state of each field with the consensus rule. The module is an event-sourced domain model with CQRS: every answer is a record, and SQLite read models answer the queries ([D-1050](../decisions.md#technology-of-the-modules)). The consensus vote is a Rust loop, so each rule exists once ([D-1046](../decisions.md#technology-of-the-modules)), and it adds whole millionths of a point, so every computer reaches the same total ([D-1044](../decisions.md#technology-of-the-modules)). The design has two files, BC1a and BC1b, because of the module's size, and this page merges them. The page holds 80 design classes, the services and stores, the path of one command and one query, and 226 operations by use case. [D-1056](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) makes a saved record the event, and [D-1085](../decisions.md#design-points-fixed-before-the-code) and [D-1095](../decisions.md#design-points-fixed-before-the-code) make every computer draw the same random check. [D-1098](../decisions.md#design-points-fixed-before-the-code) gives Annotation's subscriber the default rule and fields of a new organisation. The three partition commands lock a level, create batches and end the lock, and a lock holds until 10 minutes after its holder's computer last answered ([D-904](../decisions.md#phase-2-requirements-september-to-november-2026)). A take writes one assignment record, which counts only if it is among the first that the batch's limit allows ([D-370](../decisions.md#records-and-trust)). The subscriber judges each field again with the consensus rule after every answer, flag and rule version that arrives, so every computer derives the same states ([D-694](../decisions.md#phase-2-requirements-september-to-november-2026)).
+Annotation, module BC1, hands out batches of sequences, records the answers of annotators and experts, and derives the state of each field with the consensus rule. The module is an event-sourced domain model with CQRS: every answer is a record, and SQLite read models answer the queries ([D-1050](../decisions.md#technology-of-the-modules)). The consensus vote is a Rust loop, so each rule exists once ([D-1046](../decisions.md#technology-of-the-modules)), and it adds whole millionths of a point, so every computer reaches the same total ([D-1044](../decisions.md#technology-of-the-modules)). The design has two files, BC1a and BC1b, because of the module's size, and this page merges them. The page holds 80 design classes, the services and stores, the path of one command and one query, and 227 operations by use case. [D-1056](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) makes a saved record the event, and [D-1085](../decisions.md#design-points-fixed-before-the-code) and [D-1095](../decisions.md#design-points-fixed-before-the-code) make every computer draw the same random check. [D-1098](../decisions.md#design-points-fixed-before-the-code) gives Annotation's subscriber the default rule and fields of a new organisation. The three partition commands lock a level, create batches and end the lock, and a lock holds until 10 minutes after its holder's computer last answered ([D-904](../decisions.md#phase-2-requirements-september-to-november-2026)). A take writes one assignment record, which counts only if it is among the first that the batch's limit allows ([D-370](../decisions.md#records-and-trust)). The subscriber judges each field again with the consensus rule after every answer, flag and rule version that arrives, so every computer derives the same states ([D-694](../decisions.md#phase-2-requirements-september-to-november-2026)).
 
 ## Background
 
@@ -655,6 +655,8 @@ Ten queries of UC-02 read Annotation's own file, and the pure rules live in `ann
 
 `get_comment_preview` reads the sequence's fields from Annotation's own file, so it needs no Media view ([D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)).
 
+The query `list_fields_to_answer` gives the answer panel the fields of the annotator's assignment, each with its name, kind and choices ([UC-02](../use-cases/UC-02.md) main step 1 and V10). The panel needs the query for two reasons: `get_next_sequence` names each field and value by its identifier alone, and V10 shows the panel on a sequence she answered earlier, which `get_next_sequence` never returns. The planner added the query to the catalog on 28 November 2026 as its 667th operation ([D-1114](../decisions.md#how-the-coding-runs)). The query has no body yet, so its address answers 501 and its contract test reports pending until a later task writes the body.
+
 ## How a query travels
 
 A query reads the module's read models and changes nothing. The following steps follow `get_open_assignment` (UC-01):
@@ -682,12 +684,12 @@ sequenceDiagram
 
 ## Operations by use case
 
-The module has 226 operations: 72 commands and 154 queries, 129 of them in BC1a and 97 in BC1b. The following table counts them by use case, and an operation that serves two use cases appears under both:
+The module has 227 operations: 72 commands and 155 queries, 130 of them in BC1a and 97 in BC1b. The following table counts them by use case, and an operation that serves two use cases appears under both:
 
 | Use case | Operations | Commands | Queries | Commands named |
 |---|---|---|---|---|
 | UC-01 Take a batch | 7 | 1 | 6 | `take_batch` |
-| UC-02 Annotate sequence | 31 | 13 | 18 | `accept_proposals`, `clear_proposals`, `close_guide` and 10 more |
+| UC-02 Annotate sequence | 32 | 13 | 19 | `accept_proposals`, `clear_proposals`, `close_guide` and 10 more |
 | UC-05 Hand back a batch | 5 | 2 | 3 | `hand_back_assignment`, `hand_back_overdue_assignments` |
 | UC-06 Partition sequences into batches | 24 | 8 | 16 | `abandon_partition`, `accept_partition`, `cancel_batch` and 5 more |
 | UC-07 Assign batch | 24 | 8 | 16 | `assign_batch`, `cancel_assignment`, `discard_assignment_answers` and 5 more |
@@ -711,4 +713,4 @@ The module has 226 operations: 72 commands and 154 queries, 129 of them in BC1a 
 | UC-51 Consult pending work | 1 | 0 | 1 | none |
 | UC-52 Consult sequences | 9 | 2 | 7 | `open_field_answers`, `open_sequence_answers` |
 
-Use case UC-02 holds 31 operations, and UC-06, UC-07 and UC-43 hold 24 each.
+Use case UC-02 holds 32 operations, and UC-06, UC-07 and UC-43 hold 24 each.

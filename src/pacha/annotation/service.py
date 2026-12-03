@@ -215,6 +215,7 @@ from pacha.shared_kernel.dtos import (
     FieldProgressFigure,
     FieldStanding,
     FieldStatus,
+    FieldToAnswer,
     FinalityWarning,
     FlaggedDoubt,
     GuidePart,
@@ -604,7 +605,7 @@ _WORDING_LANGUAGE: Final = InterfaceLanguage.SPANISH
 
 # pylint: disable-next=too-many-public-methods,too-many-instance-attributes  # The design gives each method, and the module needs each outside part.
 class Annotation:
-    """Runs the 226 operations of the catalog that Annotation owns.
+    """Runs the 227 operations of the catalog that Annotation owns.
 
     Each public method is one operation of the operations catalog, with the catalog's signature and
     the design contract in its docstring; the local API gives each operation an address of its own
@@ -5880,6 +5881,41 @@ class Annotation:
             Each field of the result and the data it comes from:
             sequence: f.sequence.id (A81).
             field: f.field.id (A82).
+        """
+        raise NotImplementedError
+
+    def list_fields_to_answer(
+        self, annotator: PersonId, assignment: AssignmentId
+    ) -> list[FieldToAnswer]:
+        """Lists the fields that the annotator answers in the assignment.
+
+        Each field comes with its name, its kind and its choices.
+
+        Use-case steps: UC-02 main.1, UC-02 V10.1.
+
+        Args:
+            annotator: A person with this identifier exists in the organisation (UC-02 pre).
+            assignment: An assignment with this identifier exists in Annotation's store (UC-02
+                main.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            field: f.id; each field follows the fields of asked that it depends on (A66, D-805), and
+                the others follow by name.
+            name: f.name as its author wrote it (C41.name; D-806, D-807).
+            name_translations: the translations of f.name, at most one per language (C41.name;
+                D-807).
+            kind: f.kind (C41.kind).
+            several_values: f.severalValues (C41.severalValues); true for the behaviour (D-688).
+            answer_granularity: f.answerGranularity (C41.answerGranularity; D-804).
+            unit: f.unit (C106.unit); None unless f is a number field.
+            range: the range of the NumberFieldSetting of rule for f (A238, C107.range); None unless
+                f is a number field.
+            depends_on: the ids of f.dependsOn (A66, D-805).
+            choices: each value of f.values that is not retired (A65, C42.retired), in the order of
+                get_next_sequence, with its name and definition beside their translations (C42,
+                D-808), the scientific name and rank of a species (C43) and the time of her latest
+                answer that names it.
         """
         raise NotImplementedError
 

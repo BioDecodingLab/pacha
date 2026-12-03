@@ -535,6 +535,10 @@
   "Lists the field values that the model's categories do not name.",
   "The expert thus sees what would stop being proposed."
  ],
+ "Lists the fields that the annotator answers in the assignment, with their names, kinds and choices.": [
+  "Lists the fields that the annotator answers in the assignment.",
+  "Each field comes with its name, its kind and its choices."
+ ],
  "Lists the fields that would stop being Final if the person's answers in the role were discarded.": [
   "Lists the fields that would stop being Final if the person's answers were discarded.",
   "The answers are those she gave in the role."

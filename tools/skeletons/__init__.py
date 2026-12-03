@@ -1,7 +1,7 @@
 """Write the skeletons of PACHA's operations, classes and types from the design files.
 
 The generator reads the operations catalog, the bounded contexts, the design contracts, the
-design class diagrams and the conceptual model. It writes each of the 666 operations as a
+design class diagrams and the conceptual model. It writes each of the 667 operations as a
 method of its module's service class, with the catalog's signature and its contract in its
 docstring, and a body that raises NotImplementedError. Every later task then fills a body
 instead of inventing an interface (D-1114).
