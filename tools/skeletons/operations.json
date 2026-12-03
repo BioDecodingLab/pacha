@@ -7248,6 +7248,21 @@
   ],
   "returns": "list[pacha.shared_kernel.dtos.FieldLeavingFinal]"
  },
+ "list_fields_to_answer": {
+  "module": "annotation",
+  "service": "Annotation",
+  "params": [
+   [
+    "annotator",
+    "pacha.shared_kernel.identifiers.PersonId"
+   ],
+   [
+    "assignment",
+    "pacha.shared_kernel.identifiers.AssignmentId"
+   ]
+  ],
+  "returns": "list[pacha.shared_kernel.dtos.FieldToAnswer]"
+ },
  "list_files_in_other_deployment": {
   "module": "media",
   "service": "MediaService",

@@ -457,6 +457,7 @@
   "list_field_missing_media": {"roles": ["expert"], "any_person": false, "source": "use cases"},
   "list_field_needs": {"roles": ["annotator"], "any_person": false, "source": "use cases"},
   "list_fields_leaving_final": {"roles": ["coordinator"], "any_person": false, "source": "use cases"},
+  "list_fields_to_answer": {"roles": ["annotator"], "any_person": false, "source": "use cases"},
   "list_files_in_other_deployment": {"roles": ["coordinator"], "any_person": false, "source": "contract"},
   "list_files_of_other_camera": {"roles": ["coordinator"], "any_person": false, "source": "contract"},
   "list_files_outside_period": {"roles": ["coordinator"], "any_person": false, "source": "contract"},

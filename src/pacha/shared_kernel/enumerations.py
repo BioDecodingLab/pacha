@@ -108,10 +108,10 @@ class AnswerDisposition(StrEnum):
 
 
 class AnswerGranularity(StrEnum):
-    """The values that ObservationFieldDraft.answer_granularity takes.
+    """The values that FieldToAnswer.answer_granularity takes.
 
-    The same values serve ObservationFieldView.answer_granularity and
-    ObservationField.answer_granularity.
+    The same values serve ObservationFieldDraft.answer_granularity,
+    ObservationFieldView.answer_granularity and ObservationField.answer_granularity.
 
     A new field takes one answer per animal or time ranges along the track, as its creator chooses
     (D-804).
@@ -997,9 +997,10 @@ class FeasibilityKind(StrEnum):
 
 
 class FieldKind(StrEnum):
-    """The values that ObservationFieldDraft.kind takes.
+    """The values that FieldToAnswer.kind takes.
 
-    The same values serve ObservationFieldView.kind and ObservationField.kind.
+    The same values serve ObservationFieldDraft.kind, ObservationFieldView.kind and
+    ObservationField.kind.
 
     A field holds a list, one or several values per answer, or a number with unit, range and
     tolerance (D-803).
@@ -2387,8 +2388,8 @@ class TaskState(StrEnum):
 class TaxonRank(StrEnum):
     """The values that AcceptedRank.rank takes.
 
-    The same values serve Answer.rank, AnswerView.rank, CategoryPreview.rank,
-    VersionFigure.taxon_rank and 8 more.
+    The same values serve Answer.rank, AnswerView.rank, CategoryPreview.rank, ChoiceView.rank and 9
+    more.
 
     The species field becomes Final at the finest rank the answers support; an answer counts at its
     rank and above (D-293). A coordinator sets each species group's accepted rank; a species field

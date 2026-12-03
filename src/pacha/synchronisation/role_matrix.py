@@ -455,6 +455,7 @@ ROLE_MATRIX: Final = RoleMatrix(
             "list_field_missing_media": (_EXPERT,),
             "list_field_needs": (_ANNOTATOR,),
             "list_fields_leaving_final": (_COORDINATOR,),
+            "list_fields_to_answer": (_ANNOTATOR,),
             "list_files_in_other_deployment": (_COORDINATOR,),
             "list_files_of_other_camera": (_COORDINATOR,),
             "list_files_outside_period": (_COORDINATOR,),

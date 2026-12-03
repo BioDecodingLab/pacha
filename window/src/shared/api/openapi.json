@@ -1930,7 +1930,7 @@
         "type": "string"
       },
       "AnswerGranularity": {
-        "description": "The values that ObservationFieldDraft.answer_granularity takes.\n\nThe same values serve ObservationFieldView.answer_granularity and\nObservationField.answer_granularity.\n\nA new field takes one answer per animal or time ranges along the track, as its creator chooses\n(D-804).",
+        "description": "The values that FieldToAnswer.answer_granularity takes.\n\nThe same values serve ObservationFieldDraft.answer_granularity,\nObservationFieldView.answer_granularity and ObservationField.answer_granularity.\n\nA new field takes one answer per animal or time ranges along the track, as its creator chooses\n(D-804).",
         "enum": [
           "one answer per animal",
           "time ranges along the track"
@@ -8557,6 +8557,95 @@
           "since"
         ],
         "title": "ChoiceNotice",
+        "type": "object"
+      },
+      "ChoiceView": {
+        "additionalProperties": false,
+        "description": "Holds one value that an annotator may choose, a part of the field to answer.",
+        "properties": {
+          "definition": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Definition"
+          },
+          "definition_translations": {
+            "items": {
+              "$ref": "#/components/schemas/LocalisedText"
+            },
+            "title": "Definition Translations",
+            "type": "array"
+          },
+          "last_answered_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Answered At"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "name_translations": {
+            "items": {
+              "$ref": "#/components/schemas/LocalisedText"
+            },
+            "title": "Name Translations",
+            "type": "array"
+          },
+          "rank": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TaxonRank"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scientific_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scientific Name"
+          },
+          "shown_first": {
+            "title": "Shown First",
+            "type": "boolean"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "name",
+          "name_translations",
+          "definition",
+          "definition_translations",
+          "scientific_name",
+          "rank",
+          "shown_first",
+          "last_answered_at"
+        ],
+        "title": "ChoiceView",
         "type": "object"
       },
       "ChosenEpochs": {
@@ -17983,7 +18072,7 @@
         "type": "object"
       },
       "FieldKind": {
-        "description": "The values that ObservationFieldDraft.kind takes.\n\nThe same values serve ObservationFieldView.kind and ObservationField.kind.\n\nA field holds a list, one or several values per answer, or a number with unit, range and\ntolerance (D-803).\n\nPACHA gives each organisation one species field; the individual field exists only where it\nidentifies individuals (I-50).",
+        "description": "The values that FieldToAnswer.kind takes.\n\nThe same values serve ObservationFieldDraft.kind, ObservationFieldView.kind and\nObservationField.kind.\n\nA field holds a list, one or several values per answer, or a number with unit, range and\ntolerance (D-803).\n\nPACHA gives each organisation one species field; the individual field exists only where it\nidentifies individuals (I-50).",
         "enum": [
           "list of values",
           "number",
@@ -18355,6 +18444,88 @@
           "choices"
         ],
         "title": "FieldStatus",
+        "type": "object"
+      },
+      "FieldToAnswer": {
+        "additionalProperties": false,
+        "description": "Holds one field that an annotator answers, which list_fields_to_answer returns.",
+        "properties": {
+          "answer_granularity": {
+            "$ref": "#/components/schemas/AnswerGranularity"
+          },
+          "choices": {
+            "items": {
+              "$ref": "#/components/schemas/ChoiceView"
+            },
+            "title": "Choices",
+            "type": "array"
+          },
+          "depends_on": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Depends On",
+            "type": "array"
+          },
+          "field": {
+            "format": "uuid",
+            "title": "Field",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/FieldKind"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "name_translations": {
+            "items": {
+              "$ref": "#/components/schemas/LocalisedText"
+            },
+            "title": "Name Translations",
+            "type": "array"
+          },
+          "range": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NumberRange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "several_values": {
+            "title": "Several Values",
+            "type": "boolean"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          }
+        },
+        "required": [
+          "field",
+          "name",
+          "name_translations",
+          "kind",
+          "several_values",
+          "answer_granularity",
+          "unit",
+          "range",
+          "depends_on",
+          "choices"
+        ],
+        "title": "FieldToAnswer",
         "type": "object"
       },
       "FieldValueView": {
@@ -30831,6 +31002,27 @@
           "role"
         ],
         "title": "ListFieldsLeavingFinalInput",
+        "type": "object"
+      },
+      "ListFieldsToAnswerInput": {
+        "additionalProperties": false,
+        "properties": {
+          "annotator": {
+            "format": "uuid",
+            "title": "Annotator",
+            "type": "string"
+          },
+          "assignment": {
+            "format": "uuid",
+            "title": "Assignment",
+            "type": "string"
+          }
+        },
+        "required": [
+          "annotator",
+          "assignment"
+        ],
+        "title": "ListFieldsToAnswerInput",
         "type": "object"
       },
       "ListFilesInOtherDeploymentInput": {
@@ -48635,7 +48827,7 @@
         "type": "string"
       },
       "TaxonRank": {
-        "description": "The values that AcceptedRank.rank takes.\n\nThe same values serve Answer.rank, AnswerView.rank, CategoryPreview.rank,\nVersionFigure.taxon_rank and 8 more.\n\nThe species field becomes Final at the finest rank the answers support; an answer counts at its\nrank and above (D-293). A coordinator sets each species group's accepted rank; a species field\nFinal there or finer lets the sequence complete (D-294).",
+        "description": "The values that AcceptedRank.rank takes.\n\nThe same values serve Answer.rank, AnswerView.rank, CategoryPreview.rank, ChoiceView.rank and 9\nmore.\n\nThe species field becomes Final at the finest rank the answers support; an answer counts at its\nrank and above (D-293). A coordinator sets each species group's accepted rank; a species field\nFinal there or finer lets the sequence complete (D-294).",
         "enum": [
           "species",
           "genus",
@@ -66972,6 +67164,102 @@
           }
         },
         "summary": "Lists the fields that would stop being Final if the person's answers were discarded.",
+        "tags": [
+          "annotation"
+        ]
+      }
+    },
+    "/annotation/list_fields_to_answer": {
+      "post": {
+        "description": "Describe the input for the OpenAPI document; the route's own handler answers.",
+        "operationId": "list_fields_to_answer",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ListFieldsToAnswerInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/FieldToAnswer"
+                  },
+                  "title": "Response List Fields To Answer",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoleRefusal"
+                }
+              }
+            },
+            "description": "The act is outside a role."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnknownIdentifierRefusal"
+                }
+              }
+            },
+            "description": "The input names nothing."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InputRefusal"
+                }
+              }
+            },
+            "description": "The input is not valid."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoreFault"
+                }
+              }
+            },
+            "description": "The result broke its type."
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotBuiltRefusal"
+                }
+              }
+            },
+            "description": "No task built it yet."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableRefusal"
+                }
+              }
+            },
+            "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          }
+        },
+        "summary": "Lists the fields that the annotator answers in the assignment.",
         "tags": [
           "annotation"
         ]

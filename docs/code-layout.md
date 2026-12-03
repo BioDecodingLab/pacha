@@ -4,7 +4,7 @@
 
 ## Overview
 
-This page says which file of the Python core holds each operation, class and type. The generator `tools/skeletons` wrote the skeletons of the catalog's first 665 operations from the design files, and `tools/skeletons/operations.json` lists all 666 operations of today's catalog. Each operation is one public method of its module's service class, with the catalog's signature and its design contract in its docstring, and a body that raises `NotImplementedError` until the task that builds the operation fills it ([D-1114](decisions.md#how-the-coding-runs)). The local API will give each such method an address of its own (S1 of [D-1061](decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The shared kernel holds the types that cross module boundaries: the catalog's identifiers, enumerations and DTOs, the views and the record envelope ([D-1038](decisions.md#technology-of-the-modules), [D-1050](decisions.md#technology-of-the-modules)). A test checks that every operation exists exactly once, in its module, with the catalog's signature. The last section lists the points that the design leaves open, with the planner's decision on each ([D-1114](decisions.md#how-the-coding-runs)).
+This page says which file of the Python core holds each operation, class and type. The generator `tools/skeletons` wrote the skeletons of the catalog's first 665 operations from the design files, and `tools/skeletons/operations.json` lists all 667 operations of today's catalog. Each operation is one public method of its module's service class, with the catalog's signature and its design contract in its docstring, and a body that raises `NotImplementedError` until the task that builds the operation fills it ([D-1114](decisions.md#how-the-coding-runs)). The local API will give each such method an address of its own (S1 of [D-1061](decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The shared kernel holds the types that cross module boundaries: the catalog's identifiers, enumerations and DTOs, the views and the record envelope ([D-1038](decisions.md#technology-of-the-modules), [D-1050](decisions.md#technology-of-the-modules)). A test checks that every operation exists exactly once, in its module, with the catalog's signature. The last section lists the points that the design leaves open, with the planner's decision on each ([D-1114](decisions.md#how-the-coding-runs)).
 
 ## Background
 
@@ -13,7 +13,7 @@ The following table defines each term that this page relies on, with one example
 | Term | Definition | Example |
 | --- | --- | --- |
 | skeleton | A method or class with its final name, signature and docstring, whose body only raises `NotImplementedError`. | `DesktopShell.cancel_task` states its contract and raises `NotImplementedError`. |
-| operations catalog | The list of the 666 system operations, each with its parameters and its result; the local API takes one address from each. | `cancel_task(member: PersonId, task: TaskId) -> None`. |
+| operations catalog | The list of the 667 system operations, each with its parameters and its result; the local API takes one address from each. | `cancel_task(member: PersonId, task: TaskId) -> None`. |
 | design contract | The preconditions, postconditions and exceptions of one operation, with the use-case steps and decisions behind each. | `cancel_task` requires a task that runs or waits, and leaves it Cancelled or Stopping. |
 | class diagram | The design classes of one module, with their attributes, their method signatures and their stereotypes: service, entity, value, view or port. | The class diagram of the Desktop shell holds 16 classes. |
 | service class | The class whose public methods are its module's operations; its private methods are the internal steps that the class diagram gives it. | `DesktopShell._find_task` is a step of `cancel_task`. |
@@ -33,7 +33,7 @@ The service class of a module holds one public method per operation of the catal
 
 | Module | Package | Service class | Operations | Internal steps |
 | --- | --- | --- | --- | --- |
-| BC1 Annotation | `pacha.annotation` | `Annotation` | 226 | 135 |
+| BC1 Annotation | `pacha.annotation` | `Annotation` | 227 | 135 |
 | BC2 Synchronisation and membership | `pacha.synchronisation` | `Synchronisation` | 61 | 39 |
 | BC3 Models and datasets | `pacha.models` | `Models` | 155 | 63 |
 | BC4 Field register | `pacha.field_register` | `FieldRegister` | 98 | 69 |

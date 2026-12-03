@@ -510,7 +510,7 @@ sequenceDiagram
 
 ## How the window learns who uses PACHA on this computer
 
-Of the catalog's 666 operations, 637 name the person who acts, so the window must know her before it acts. The query `get_signed_in_person()` tells the window, at each start of PACHA (UC-50 V3.1). The query takes no person, since the window does not know her yet; the 28 other operations without a person act before sign-up, for a computer or for the Clock. The planner fixed its form on 26 November 2026 under [D-1114](../decisions.md#how-the-coding-runs).
+Of the catalog's 667 operations, 638 name the person who acts, so the window must know her before it acts. The query `get_signed_in_person()` tells the window, at each start of PACHA (UC-50 V3.1). The query takes no person, since the window does not know her yet; the 28 other operations without a person act before sign-up, for a computer or for the Clock. The planner fixed its form on 26 November 2026 under [D-1114](../decisions.md#how-the-coding-runs).
 
 The query answers None before a founding or a sign-up. Otherwise it finds the person in the following steps:
 
