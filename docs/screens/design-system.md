@@ -40,7 +40,7 @@ The following table lists the components. A screen gives each one its icon as a 
 | Badge | `Badge.tsx`, `badge.css` | «Contenido/Insignia» [395:699] | Six tones, an icon or a dot. |
 | Toast, notice, notification row, offline reminder | `Notice.tsx`, `notice.css` | «Contenido/Aviso» [395:703] | The notice's look, icon, text and action. |
 | Page header | `PageHeader.tsx`, `page-header.css` | «Contenido/Encabezado de página» [395:702] | Title, description, actions and heading level. |
-| Card header | `CardHeader.tsx`, `card-header.css`, `IconTile.tsx` | «Contenido/Encabezado de tarjeta» [395:701] | Title, subtitle, icon and its tone, note, action. |
+| Card header | `CardHeader.tsx`, `card-header.css`, `IconTile.tsx` | «Contenido/Encabezado de tarjeta» [395:701] | Title, subtitle, icon and its tone (warning, success, info, violet or neutral), note, action. |
 | Segmented control | `SegmentedControl.tsx`, `segmented-control.css` | «Contenido/Segmentado» [395:700] | A name, two to five options, the chosen value, a layout (hugging, filling its column with options at their label's width, or equal-width options) and a regular or a compact size. |
 | Avatar | `Avatar.tsx`, `avatar.css` | «Avatar» [395:692] | A name, a tone, one of seven sizes. |
 | Text field, search field | `TextField.tsx`, `field.css` | «Sistema de diseño · Formularios» [72:510], «campo» [73:375] | Label, example text, icon, optional mark, a check that is an error with its message or a valid value, disabled. |

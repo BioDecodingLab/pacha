@@ -16,6 +16,8 @@ export const TileTone = {
   Success: 'success',
   /** Pale blue, for information. */
   Info: 'info',
+  /** Pale violet, for what the person answers or what a model proposes. */
+  Violet: 'violet',
   /** Pale grey, for a plain topic. */
   Neutral: 'neutral',
 } as const;

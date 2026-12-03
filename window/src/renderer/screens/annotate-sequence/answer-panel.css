@@ -1,0 +1,339 @@
+/*
+ * The answer panel of Figma frame 46:841, tab «Etiquetar»: cards of 14 px inside and a 16 px
+ * radius, 10 px apart inside and 14 px apart in the column, which holds 16 px above and 20 px at
+ * the sides. The frame's notes use 11 px text and the application sets none under 12 px, so the
+ * notes use the 12 px style (CODING_RULES, section 3). Notes take «Neutros/tinta 2», because
+ * «Neutros/tinta 3» reaches 2.8:1 on the panel and never colours text (D-1106).
+ */
+
+.answer-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px 20px;
+}
+
+.answer-panel--state {
+  align-items: flex-start;
+}
+
+.answer-state__text {
+  margin: 0;
+  color: var(--color-neutros-tinta-2);
+  font: var(--text-cuerpo-14-regular);
+}
+
+.answer-card {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: var(--radius-card);
+}
+
+/* The two cards at the head of the frame stand on the surface with the card shadow, and the
+   field cards sit flat on the pale surface. */
+.answer-card--lifted {
+  background: var(--color-neutros-superficie);
+  box-shadow: var(--shadow-sombra-tarjeta);
+}
+
+.answer-card--field {
+  background: var(--color-neutros-superficie-2);
+}
+
+.answer-note {
+  margin: 0;
+  color: var(--color-neutros-tinta-2);
+  font: var(--text-etiqueta-12-regular);
+}
+
+/* The first card of frame 490:948 sets this text in the subtitle's own style, 13 px regular
+   (Figma text style 71:59), so the screen follows it (D-1117). */
+.answer-note--lead {
+  font: var(--text-etiqueta-13-regular);
+}
+
+.answer-group,
+.answer-field {
+  display: grid;
+  gap: 6px;
+}
+
+.answer-group__label {
+  margin: 0;
+  color: var(--color-neutros-tinta-2);
+  font: var(--text-etiqueta-12-seminegrita);
+}
+
+.answer-field__label {
+  margin: 0;
+  color: var(--color-neutros-tinta);
+  font: var(--text-etiqueta-13-seminegrita);
+}
+
+.answer-done {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 0;
+  color: var(--color-neutros-tinta-2);
+  font: var(--text-etiqueta-12-regular);
+}
+
+/* The list of tracks: a row for each animal, whose whole line is the target of its box. */
+.answer-tracks {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.answer-track__label {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-height: 32px;
+  padding: 4px 8px;
+  border-radius: var(--radius-icon-button);
+  font: var(--text-etiqueta-13-seminegrita);
+  cursor: pointer;
+}
+
+.answer-track__label:hover {
+  background: var(--color-neutros-insignia);
+}
+
+.answer-track__label:has(:focus-visible) {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: 1px;
+}
+
+/* A person or a vehicle takes no field (frame 490:948), so its row has no box and no hover. Its
+   name lines up with the names of the rows that have a box: 8 px inside, 18 px box, 10 px gap. */
+.answer-track__label--static {
+  padding-inline-start: 36px;
+  cursor: default;
+}
+
+.answer-track__label--static:hover {
+  background: none;
+}
+
+.answer-track__box {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--color-marca-bosque);
+}
+
+.answer-track__box:focus-visible {
+  outline: none;
+}
+
+.answer-track__species {
+  margin-inline-start: auto;
+  color: var(--color-neutros-tinta-2);
+  font: var(--text-etiqueta-12-regular);
+}
+
+/* «Tu respuesta»: a box for each species, with its count under the name. */
+.answer-group-box {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: var(--radius-icon-button);
+  background: var(--color-neutros-superficie);
+}
+
+.answer-group-box__head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: baseline;
+  margin: 0;
+  font: var(--text-etiqueta-13-seminegrita);
+}
+
+.answer-group-box__count {
+  color: var(--color-neutros-tinta-2);
+  font: var(--text-etiqueta-13-regular);
+}
+
+.answer-group-box__tracks {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--color-neutros-tinta-2);
+  font: var(--text-etiqueta-12-regular);
+}
+
+.answer-group-box__tracks li {
+  display: grid;
+  gap: 0;
+}
+
+.answer-tracks__action {
+  display: flex;
+  justify-content: flex-start;
+}
+
+.answer-group-box__track {
+  font: var(--text-etiqueta-12-seminegrita);
+}
+
+/* A chip that holds a clock, a name or a mark: its parts sit in one line. */
+.answer-panel .choice-chip {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.answer-choice__lead {
+  display: inline-flex;
+  flex: none;
+}
+
+.choice-chip .answer-choice__lead {
+  width: 12px;
+  height: 12px;
+}
+
+.answer-choice__text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  text-align: start;
+}
+
+.answer-choice__name {
+  font: var(--text-etiqueta-13-seminegrita);
+}
+
+.answer-choice__detail {
+  font: var(--text-etiqueta-12-regular);
+}
+
+.answer-not-visible {
+  justify-self: start;
+}
+
+.choice-chip:disabled,
+.answer-row__button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* A chip between a few and an unknown share of the animals has the value, so its line turns
+   dashed, and the note under the field says that the answers differ. */
+.choice-chip[data-mixed] {
+  border-style: dashed;
+}
+
+/* The rows of a species list and of a list whose values carry a definition. The button covers
+   its row, so the definition under the name belongs to the target. */
+.answer-rows {
+  display: grid;
+  gap: 4px;
+}
+
+.answer-row {
+  position: relative;
+  display: grid;
+  gap: 2px;
+  padding: 7px 10px;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: var(--radius-icon-button);
+  color: var(--color-neutros-tinta);
+  background: var(--color-neutros-superficie);
+}
+
+.answer-row:has([data-mixed]) {
+  border-style: dashed;
+  border-color: var(--color-neutros-tinta-2);
+}
+
+.answer-row:has([data-state='on'], [data-state='checked']) {
+  border-color: transparent;
+  color: light-dark(var(--color-neutros-tinta-inversa), var(--color-neutros-superficie));
+  background: light-dark(var(--color-neutros-superficie-inversa), var(--color-neutros-tinta));
+}
+
+.answer-row:has(:focus-visible) {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: 2px;
+}
+
+.answer-row__button {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  color: inherit;
+  background: none;
+  cursor: pointer;
+}
+
+.answer-row__button::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-icon-button);
+}
+
+.answer-row__button:focus-visible {
+  outline: none;
+}
+
+.answer-row__definition {
+  font: var(--text-etiqueta-12-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+.answer-row:has([data-state='on'], [data-state='checked']) .answer-row__definition,
+.answer-row:has([data-state='on'], [data-state='checked']) .answer-choice__detail {
+  color: light-dark(var(--color-neutros-tinta-inversa-2), var(--color-neutros-superficie));
+}
+
+.answer-row .answer-choice__detail {
+  color: var(--color-neutros-tinta-2);
+}
+
+/* The number of a shortcut, 1 to 9, on the first values of the list. */
+.answer-row .answer-choice__lead {
+  min-width: 22px;
+  justify-content: center;
+  padding: 2px 6px;
+  border-radius: var(--radius-key);
+  color: var(--color-neutros-tinta-2);
+  background: var(--color-neutros-tecla);
+  font: var(--text-etiqueta-12-negrita);
+}
+
+.answer-choice__trail {
+  flex: none;
+}
+
+.answer-number {
+  max-width: 180px;
+}
+
+.answer-number__unit {
+  color: var(--color-neutros-tinta-2);
+  font: var(--text-etiqueta-13-regular);
+}
+
+/* The search of the species fills the card, as the frame draws it, in place of the 240 px that
+   the table's search has. */
+.answer-card .search-field {
+  flex: 1 1 auto;
+  width: 100%;
+}

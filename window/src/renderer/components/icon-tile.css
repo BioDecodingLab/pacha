@@ -38,6 +38,11 @@
   --tile-ink: var(--color-estados-informacion-tinta);
 }
 
+.icon-tile--violet {
+  --tile-bg: var(--color-estados-violeta-suave);
+  --tile-ink: var(--color-estados-violeta-tinta);
+}
+
 .icon-tile--neutral {
   --tile-bg: var(--color-neutros-insignia);
   --tile-ink: var(--color-neutros-tinta-2);

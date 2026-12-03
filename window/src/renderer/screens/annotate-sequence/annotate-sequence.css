@@ -365,6 +365,10 @@
   background: var(--color-neutros-superficie);
 }
 
+/* The line of frame 46:841 («resumen de la respuesta») follows the frame exactly (D-1117): 6 px
+   between every icon, text and dot, in 12 px semibold, with the dot in regular weight. The gap
+   sits on each span too, because an icon and its text are children of that span and not of the
+   line, so the line's own gap never reaches them. */
 .annotate-footer__fields {
   display: flex;
   flex-wrap: wrap;
@@ -372,13 +376,24 @@
   align-items: center;
   margin: 0;
   color: var(--color-neutros-tinta-2);
-  font: var(--text-etiqueta-12-negrita);
+  font: var(--text-etiqueta-12-seminegrita);
+}
+
+.annotate-footer__answered,
+.annotate-footer__missing {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.annotate-footer__dot {
+  font: var(--text-etiqueta-12-regular);
 }
 
 .annotate-footer__fields svg {
+  flex: none;
   width: 14px;
   height: 14px;
-  vertical-align: -2px;
 }
 
 .annotate-footer__answered svg {
@@ -416,5 +431,29 @@
 @media (width < 1024px) {
   .annotate {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* From 1024 px the two columns take the height of the window's content area, whatever the
+   panel holds: the canvas keeps its stage and its controls in view, and the panel scrolls inside
+   its own column above the fixed footer, as frame 46:841 draws it (D-1117). Without the bound,
+   the panel's cards set the height of the grid's row and push the photo below the window. A window
+   shorter than the canvas's 560 px scrolls the whole screen instead. Below 1024 px the panel
+   stands under the canvas, and the screen scrolls as a whole. */
+@media (width >= 1024px) {
+  .annotate {
+    grid-template-rows: minmax(0, 1fr);
+    height: 100%;
+    min-height: 560px;
+  }
+
+  .annotate__main,
+  .annotate__panel {
+    min-height: 0;
+  }
+
+  .annotate__panel-body {
+    min-height: 0;
+    overflow-y: auto;
   }
 }
