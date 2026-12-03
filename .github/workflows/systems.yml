@@ -42,14 +42,29 @@ jobs:
       # The tests read DuckDB's sqlite extension from this folder, as scripts/check.sh fills it.
       - name: Install DuckDB's sqlite extension
         run: uv run --no-sync python -m tools.duckdb_extensions build/duckdb-extensions
+      # The tests of the cloud store run rclone (D-263), so each job installs v1.76.0, the version
+      # of the node's container. The installer's own fetcher pins it by its SHA-256, so a changed
+      # archive stops the run, and the tests run the same program that the installer carries
+      # (D-1104). No test runs FFmpeg's programs, since PyAV's wheel carries FFmpeg's libraries
+      # (D-1048), so no job installs FFmpeg.
+      - name: Install rclone
+        shell: bash
+        run: uv run --no-sync python -m tools.installer_parts rclone "$RUNNER_TEMP/parts" >> "$GITHUB_PATH"
+      - name: Show that rclone answers on the PATH
+        run: rclone version
+      # A shared machine's timings vary, so the benchmarks run only on the node, which measures
+      # the budgets (D-1119).
       - name: Python suite
-        run: uv run --no-sync pytest -n auto -m "not network and not private_data and not nightly" -p no:cacheprovider
+        run: uv run --no-sync pytest -n auto -m "not network and not private_data and not nightly" --benchmark-skip -p no:cacheprovider
 
   macos:
     if: github.event.schedule == '0 4 */6 * *' || inputs.system == 'macos'
     name: Python suite on macOS
     runs-on: macos-15
-    timeout-minutes: 15
+    # The suite grows with each task: the run of 27 November 2026 took 12 min 35 s of the former
+    # 15. A job that reaches its limit is cancelled, which spends its minutes and gives no result
+    # (D-1119).
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -63,5 +78,17 @@ jobs:
       # The tests read DuckDB's sqlite extension from this folder, as scripts/check.sh fills it.
       - name: Install DuckDB's sqlite extension
         run: uv run --no-sync python -m tools.duckdb_extensions build/duckdb-extensions
+      # The tests of the cloud store run rclone (D-263), so each job installs v1.76.0, the version
+      # of the node's container. The installer's own fetcher pins it by its SHA-256, so a changed
+      # archive stops the run, and the tests run the same program that the installer carries
+      # (D-1104). No test runs FFmpeg's programs, since PyAV's wheel carries FFmpeg's libraries
+      # (D-1048), so no job installs FFmpeg.
+      - name: Install rclone
+        shell: bash
+        run: uv run --no-sync python -m tools.installer_parts rclone "$RUNNER_TEMP/parts" >> "$GITHUB_PATH"
+      - name: Show that rclone answers on the PATH
+        run: rclone version
+      # A shared machine's timings vary, so the benchmarks run only on the node, which measures
+      # the budgets (D-1119).
       - name: Python suite
-        run: uv run --no-sync pytest -n auto -m "not network and not private_data and not nightly" -p no:cacheprovider
+        run: uv run --no-sync pytest -n auto -m "not network and not private_data and not nightly" --benchmark-skip -p no:cacheprovider

@@ -247,7 +247,14 @@ addopts = [
   "-ra",
 ]
 xfail_strict = true
-filterwarnings = ["error"]
+filterwarnings = [
+  "error",
+  # PyTorch warns once per process when a Mac's only graphics lack Metal 2.0, as GitHub's
+  # virtual Macs do, the first time it counts its devices. The worker never trains on Apple's
+  # graphics, so the warning names no fault of PACHA. As an error, it failed whichever test of
+  # the process trained first on macOS (D-1047, D-1119).
+  'ignore:Skipping device .* that does not support Metal 2\.0:UserWarning',
+]
 bdd_features_base_dir = "tests/acceptance/features/"
 markers = [
   "network: reaches an outside service, so it runs only in the nightly run (D-1119)",
