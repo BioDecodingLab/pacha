@@ -15,7 +15,7 @@ def world_services(world: World, cloud: CloudStore, shared: SharedFolder) -> Exc
     """Give a composed core the parts of its exchanges from a test's world.
 
     Args:
-        world: The test's notaries, clock and countersigned keys.
+        world: The test's notaries, clock and registry of keys.
         cloud: The cloud store that the test arranges.
         shared: The one folder that the computer exchanges.
 
@@ -27,7 +27,7 @@ def world_services(world: World, cloud: CloudStore, shared: SharedFolder) -> Exc
         folders=FolderList((shared,)),
         notary=NotaryList(world.notaries, world.stopwatch),
         stamps=FakeStampChecker(),
-        countersigned=world.registry,
+        extra_keys=world.registry,
         time=world.clock,
     )
 

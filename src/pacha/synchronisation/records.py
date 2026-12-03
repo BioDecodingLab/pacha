@@ -15,7 +15,7 @@ import datetime as dt
 import json
 import uuid
 from dataclasses import dataclass
-from typing import Annotated, Final
+from typing import Annotated, Final, Literal
 
 from pydantic import Field
 
@@ -47,6 +47,10 @@ ROLE_GRANT: Final = "RoleGrant"
 FOUNDING_RECORD: Final = "FoundingRecord"
 CLIENT_RECORD: Final = "ClientRecord"
 COMPUTER_KEY_REGISTRATION: Final = "ComputerKeyRegistration"
+# The types that a coordinator's computer writes in answer to a key registration, and the type
+# that a spare key writes through the recovery code (UC-10 V6, E15, E30).
+COUNTERSIGNATURE: Final = "Countersignature"
+REGISTRATION_REJECTION: Final = "RegistrationRejection"
 # The types that delete_person and anonymise_person write, as their contracts list them.
 PERSON_REMOVAL: Final = "PersonRemoval"
 BLANKING_ACT: Final = "BlankingAct"
@@ -59,6 +63,11 @@ VERSION: Final = 1
 # so that another computer can check a signature with the key that the record carries (D-954).
 type PublicKeyHex = Annotated[str, Field(pattern=SHA256_HEX)]
 type KeyFingerprint = Annotated[ComputerKeyId, Field(pattern=SHA256_HEX)]
+# The 64 bytes of an Ed25519 signature, written as 128 lower-case hexadecimal characters.
+type SignatureHex = Annotated[str, Field(pattern=r"^[0-9a-f]{128}$")]
+# The two commands that add a computer to a person who already has a key. The shell tells the
+# coordinators about a new computer only for these (UC-44 V4.1, UC-10 E12.3).
+type AddedComputerAct = Literal["register_computer_key", "make_computer_key"]
 
 
 class OrganisationBody(FrozenModel):
@@ -180,12 +189,56 @@ class ComputerKeyRegistrationBody(FrozenModel):
         computer: The computer that holds the key.
         computer_key: The key's fingerprint.
         public_key: The key's 32 bytes, as 64 lower-case hexadecimal characters.
+        act: The command that added a computer to a person who has a key, or None for the key
+            of her first computer.
     """
 
     person: PersonId
     computer: ComputerId
     computer_key: KeyFingerprint
     public_key: PublicKeyHex
+    act: AddedComputerAct | None = None
+
+
+class CountersignatureBody(FrozenModel):
+    """The body of a Countersignature record: a coordinator's key vouches for a new key (D-954).
+
+    The record carries the new key's public part, so a computer trusts the key from the
+    countersignature alone, even when the file that registered the key was deleted and uploaded
+    again by another account (UC-10 V6.2). A coordinator's computer signs the record through its
+    own record file. A spare key cannot sign a file, so its signature of the new key's
+    fingerprint travels in the body (D-1004).
+
+    Attributes:
+        person: The person whose key is countersigned.
+        computer_key: The new key's fingerprint.
+        public_key: The new key's 32 bytes, as 64 lower-case hexadecimal characters.
+        signed_by: The coordinator's key or spare key that countersigns, by fingerprint.
+        spare_signature: The spare key's signature of the new key's fingerprint, or None when a
+            coordinator's computer countersigns.
+    """
+
+    person: PersonId
+    computer_key: KeyFingerprint
+    public_key: PublicKeyHex
+    signed_by: KeyFingerprint
+    spare_signature: SignatureHex | None
+
+
+class RegistrationRejectionBody(FrozenModel):
+    """The body of a RegistrationRejection record: a coordinator's computer refuses a new key.
+
+    Attributes:
+        person: The person whose record the registration names.
+        computer_key: The refused key's fingerprint.
+        signed_by: The coordinator's key that refuses, by fingerprint.
+        reason: Why the registration fails its check (UC-10 E15, UC-44 E15.1).
+    """
+
+    person: PersonId
+    computer_key: KeyFingerprint
+    signed_by: KeyFingerprint
+    reason: Annotated[str, Field(min_length=1)]
 
 
 class PersonRemovalBody(FrozenModel):

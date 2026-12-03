@@ -21,7 +21,11 @@ from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from typing import Annotated, Final, Self
 
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import (
+    Ed25519PrivateKey,
+    Ed25519PublicKey,
+)
 from cryptography.hazmat.primitives.kdf.argon2 import Argon2id
 from cryptography.hazmat.primitives.serialization import (
     Encoding,
@@ -229,6 +233,20 @@ def _public_bytes(private: Ed25519PrivateKey) -> bytes:
     return private.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
 
 
+def _public_part(private: Ed25519PrivateKey | None, public_key: bytes | None) -> bytes:
+    """Give a key's public part from exactly one of its two parts, as a key's constructor needs.
+
+    Raises:
+        ValueError: When both parts or neither part is given.
+    """
+    if private is None and public_key is not None:
+        return public_key
+    if private is not None and public_key is None:
+        return _public_bytes(private)
+    message = "a key takes its private part or its public part, exactly one of them"
+    raise ValueError(message)
+
+
 def recovery_code_of(private: Ed25519PrivateKey) -> str:
     """Write a spare key's private part as the recovery code that the founder keeps on paper.
 
@@ -267,6 +285,46 @@ def private_key_of_recovery_code(code: str) -> Ed25519PrivateKey:
         message = "the recovery code has the wrong length"
         raise ValueError(message)
     return Ed25519PrivateKey.from_private_bytes(seed)
+
+
+# A spare key signs these bytes, never the bare fingerprint, so its signature cannot pass for a
+# signature of any other PACHA message (D-1004).
+_COUNTERSIGNED_PREFIX: Final = b"PACHA countersigns the computer key "
+
+
+def countersigned_text(key: ComputerKeyId) -> bytes:
+    """Give the bytes that a spare key signs to countersign a new computer key (D-1004).
+
+    The key's full fingerprint is the SHA-256 of its public part, so the signature binds the
+    public part too.
+
+    Args:
+        key: The new key, by its full fingerprint.
+
+    Returns:
+        A fixed prefix followed by the fingerprint in ASCII.
+    """
+    return _COUNTERSIGNED_PREFIX + key.encode("ascii")
+
+
+def spare_signature_holds(spare_public_key: bytes, key: ComputerKeyId, signature: bytes) -> bool:
+    """Tell whether a spare key signed its countersignature of a new computer key (D-1004).
+
+    Args:
+        spare_public_key: The 32 bytes of the spare key's public part.
+        key: The new key, by its full fingerprint.
+        signature: The 64 bytes that the countersignature carries.
+
+    Returns:
+        Whether the signature checks against the spare key.
+    """
+    try:
+        Ed25519PublicKey.from_public_bytes(spare_public_key).verify(
+            signature, countersigned_text(key)
+        )
+    except (InvalidSignature, ValueError):
+        return False
+    return True
 
 
 # The fingerprint of a contact sits in a file that every member reads, so a member who guesses
@@ -1488,22 +1546,43 @@ class ComputerKey:
         self,
         person: PersonId,
         computer: ComputerId,
-        private: Ed25519PrivateKey,
+        private: Ed25519PrivateKey | None,
+        *,
+        public_key: bytes | None = None,
     ) -> None:
-        """Make a key from its private part, which the entity keeps until the secure store has it.
+        """Make a key from its private part, or another computer's key from its public part.
 
         Args:
             person: The person whose computer holds the key.
             computer: The computer that holds it.
-            private: The key's private part, which the class diagram's attributes leave out; the
-                secure store keeps it (D-885).
+            private: The key's private part, which the class diagram's attributes leave out and
+                the entity keeps until the secure store has it (D-885); None for a key that only
+                another computer holds.
+            public_key: The 32 bytes of the public part of a key given without its private part.
+
+        Raises:
+            ValueError: When both parts or neither part is given.
         """
-        self._private: Ed25519PrivateKey | None = private
+        self._private = private
+        self.public_key = _public_part(private, public_key)
         self.person = person
         self.computer = computer
-        self.public_key = _public_bytes(private)
         self.computer_key = computer_key_of(self.public_key)
         self.revoked = False
+
+    @classmethod
+    def registered(cls, person: PersonId, computer: ComputerId, public_key: bytes) -> Self:
+        """Restore another computer's key from its registration, which carries no private part.
+
+        Args:
+            person: The person whose computer holds the key.
+            computer: The computer that holds it.
+            public_key: The 32 bytes of the key's public part.
+
+        Returns:
+            The key, whose ``private`` raises, since only its own computer holds that part.
+        """
+        return cls(person, computer, None, public_key=public_key)
 
     @property
     def private(self) -> Ed25519PrivateKey:
@@ -1542,7 +1621,9 @@ class ComputerKey:
             person, ComputerId(record_bodies.new_identifier(clock)), Ed25519PrivateKey.generate()
         )
 
-    def record_of(self, maker: RecordMaker) -> Record:
+    def record_of(
+        self, maker: RecordMaker, act: record_bodies.AddedComputerAct | None = None
+    ) -> Record:
         """Make the ComputerKeyRegistration record that registers this key under her person.
 
         The key signs the record itself, since it is the first act of a new computer, and the
@@ -1550,6 +1631,8 @@ class ComputerKey:
 
         Args:
             maker: Makes the record with this key and the trusted clock.
+            act: The command that adds this computer to a person who has a key, which the shell
+                reads to tell the coordinators; None for her first key (UC-10 E12.3).
 
         Returns:
             The record, whose author is the person who holds the key.
@@ -1559,22 +1642,36 @@ class ComputerKey:
             computer=self.computer,
             computer_key=self.computer_key,
             public_key=self.public_key.hex(),
+            act=act,
         )
         return maker.make(record_bodies.COMPUTER_KEY_REGISTRATION, body, author=self.person)
 
     def countersign(self, signer: ComputerKeyId) -> "Countersignature":
-        """Delegated step: carries out part of an operation on the data this object holds.
+        """Make the countersignature of a coordinator's key, which vouches for this key (D-954).
 
         Steps that call it: countersign_key_registration 3.
+
+        Args:
+            signer: The coordinator's key on this computer, whose record file signs the act.
+
+        Returns:
+            The countersignature, which needs no signature of its own.
         """
-        raise NotImplementedError
+        return Countersignature.create(self.computer_key, signer)
 
     def reject(self, signer: ComputerKeyId, reason: str) -> "RegistrationRejection":
-        """Delegated step: carries out part of an operation on the data this object holds.
+        """Make the refusal of a coordinator's key to countersign this key (UC-10 E15).
 
         Steps that call it: reject_key_registration 3.
+
+        Args:
+            signer: The coordinator's key on this computer.
+            reason: Why the registration failed its check.
+
+        Returns:
+            The rejection.
         """
-        raise NotImplementedError
+        return RegistrationRejection.create(self.computer_key, signer, reason)
 
     def describe(self, this_computer: ComputerKeyId) -> ConnectedDevice:
         """Delegated step: carries out part of an operation on the data this object holds.
@@ -1602,18 +1699,58 @@ class SpareKey:
     public_key: bytes
     fingerprint: ComputerKeyId
 
-    def __init__(self, person: PersonId, private: Ed25519PrivateKey) -> None:
+    def __init__(
+        self,
+        person: PersonId,
+        private: Ed25519PrivateKey | None,
+        *,
+        public_key: bytes | None = None,
+    ) -> None:
         """Make a spare key from its private part, which only the recovery code keeps.
 
         Args:
             person: The coordinator whose spare key it is.
             private: The key's private part. The object keeps it until the founder has read the
-                recovery code once, and PACHA keeps no copy on the computer (D-1004).
+                recovery code once, and PACHA keeps no copy on the computer (D-1004). None for a
+                spare key that a record names.
+            public_key: The 32 bytes of the public part of a spare key given without its code.
+
+        Raises:
+            ValueError: When both parts or neither part is given.
         """
-        self._private: Ed25519PrivateKey | None = private
+        self._private = private
         self.person = person
-        self.public_key = _public_bytes(private)
+        self.public_key = _public_part(private, public_key)
         self.fingerprint = computer_key_of(self.public_key)
+
+    @classmethod
+    def registered(cls, person: PersonId, public_key: bytes) -> Self:
+        """Restore a coordinator's spare key from the record that names it, without its code.
+
+        Args:
+            person: The coordinator whose spare key it is.
+            public_key: The 32 bytes of the spare key's public part.
+
+        Returns:
+            The spare key, which can check a recovery code but cannot sign.
+        """
+        return cls(person, None, public_key=public_key)
+
+    @classmethod
+    def unlocked(cls, person: PersonId, recovery_code: str) -> Self:
+        """Restore a coordinator's spare key, with its private part, from the code she types.
+
+        Args:
+            person: The coordinator whose spare key it is.
+            recovery_code: The code, as ``private_key_of_recovery_code`` reads it.
+
+        Returns:
+            The spare key, which can sign.
+
+        Raises:
+            ValueError: When the code is no base32 text of a 32-byte seed.
+        """
+        return cls(person, private_key_of_recovery_code(recovery_code))
 
     @property
     def recovery_code(self) -> str:
@@ -1628,18 +1765,47 @@ class SpareKey:
         return recovery_code_of(self._private)
 
     def spells(self, recovery_code: str) -> bool:
-        """Derived query: computes its answer from stored data and changes nothing.
+        """Tell whether a typed recovery code is this spare key's private part (D-1004).
 
         Steps that call it: enter_recovery_code 3.
+
+        Args:
+            recovery_code: The code as she typed it, in any letter case, with or without hyphens
+                and spaces.
+
+        Returns:
+            Whether the code's key has this spare key's public part; False for a text that is no
+            recovery code at all.
         """
-        raise NotImplementedError
+        try:
+            typed = private_key_of_recovery_code(recovery_code)
+        except ValueError:
+            return False
+        return hmac.compare_digest(_public_bytes(typed), self.public_key)
 
     def countersign(self, new_key: ComputerKeyId) -> "Countersignature":
-        """Delegated step: carries out part of an operation on the data this object holds.
+        """Make the spare key's countersignature of a coordinator's new key (D-1004).
 
         Steps that call it: enter_recovery_code 5.
+
+        The new key's computer is not trusted yet, so its record file proves nothing. The spare
+        key therefore signs the new key's fingerprint itself, and every computer checks that
+        signature against the spare key that the founding record carries.
+
+        Args:
+            new_key: The coordinator's new key, by its full fingerprint.
+
+        Returns:
+            The countersignature, with the spare key's signature.
+
+        Raises:
+            ValueError: When this object was made without the private part.
         """
-        raise NotImplementedError
+        if self._private is None:
+            message = f"spare key {self.fingerprint} holds no private part"
+            raise ValueError(message)
+        signature = self._private.sign(countersigned_text(new_key))
+        return Countersignature.create(new_key, self.fingerprint, signature)
 
     @classmethod
     def create(cls, person: PersonId) -> Self:
@@ -1665,14 +1831,63 @@ class Countersignature:
 
     key: ComputerKeyId
     signed_by: ComputerKeyId
+    spare_signature: bytes | None
+
+    def __init__(
+        self, key: ComputerKeyId, signed_by: ComputerKeyId, spare_signature: bytes | None
+    ) -> None:
+        """Keep the countersigned key, the key that signs and a spare key's signature.
+
+        Args:
+            key: The new key, by its full fingerprint.
+            signed_by: The coordinator's key or spare key that countersigns.
+            spare_signature: The spare key's signature of the new key, which the class diagram
+                leaves out; None when a coordinator's computer signs through its record file.
+        """
+        self.key = key
+        self.signed_by = signed_by
+        self.spare_signature = spare_signature
 
     @classmethod
-    def create(cls, key: ComputerKeyId, signed_by: ComputerKeyId) -> Self:
+    def create(
+        cls,
+        key: ComputerKeyId,
+        signed_by: ComputerKeyId,
+        spare_signature: bytes | None = None,
+    ) -> Self:
         """Creates an object of this class with its mandatory attributes and links.
 
         Steps that call it: countersign_key_registration 3.1 and enter_recovery_code 5.1.
+
+        Args:
+            key: The new key, by its full fingerprint.
+            signed_by: The coordinator's key or spare key that countersigns.
+            spare_signature: The spare key's signature, or None for a coordinator's computer.
+
+        Returns:
+            The countersignature.
         """
-        raise NotImplementedError
+        return cls(key, signed_by, spare_signature)
+
+    def record_of(self, maker: RecordMaker, registered: ComputerKey, author: PersonId) -> Record:
+        """Make the Countersignature record, which carries the new key's public part (D-954).
+
+        Args:
+            maker: Makes the record with this computer's key and the trusted clock.
+            registered: The key that the countersignature vouches for.
+            author: The coordinator who countersigns.
+
+        Returns:
+            The record.
+        """
+        body = record_bodies.CountersignatureBody(
+            person=registered.person,
+            computer_key=self.key,
+            public_key=registered.public_key.hex(),
+            signed_by=self.signed_by,
+            spare_signature=None if self.spare_signature is None else self.spare_signature.hex(),
+        )
+        return maker.make(record_bodies.COUNTERSIGNATURE, body, author=author)
 
 
 class RegistrationRejection:
@@ -1686,13 +1901,52 @@ class RegistrationRejection:
     signed_by: ComputerKeyId
     reason: str
 
+    def __init__(self, key: ComputerKeyId, signed_by: ComputerKeyId, reason: str) -> None:
+        """Keep the refused key, the coordinator's key that refuses it and why.
+
+        Args:
+            key: The refused key, by its full fingerprint.
+            signed_by: The coordinator's key on the computer that refuses.
+            reason: Why the registration failed its check.
+        """
+        self.key = key
+        self.signed_by = signed_by
+        self.reason = reason
+
     @classmethod
     def create(cls, key: ComputerKeyId, signed_by: ComputerKeyId, reason: str) -> Self:
         """Creates an object of this class with its mandatory attributes and links.
 
         Steps that call it: reject_key_registration 3.1.
+
+        Args:
+            key: The refused key.
+            signed_by: The coordinator's key that refuses it.
+            reason: Why the registration failed its check.
+
+        Returns:
+            The rejection.
         """
-        raise NotImplementedError
+        return cls(key, signed_by, reason)
+
+    def record_of(self, maker: RecordMaker, registered: ComputerKey, author: PersonId) -> Record:
+        """Make the RegistrationRejection record, which every computer reads (UC-10 E15).
+
+        Args:
+            maker: Makes the record with this computer's key and the trusted clock.
+            registered: The refused key.
+            author: The coordinator who refuses it.
+
+        Returns:
+            The record.
+        """
+        body = record_bodies.RegistrationRejectionBody(
+            person=registered.person,
+            computer_key=self.key,
+            signed_by=self.signed_by,
+            reason=self.reason,
+        )
+        return maker.make(record_bodies.REGISTRATION_REJECTION, body, author=author)
 
 
 @dataclass(frozen=True, slots=True)

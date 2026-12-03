@@ -44,7 +44,7 @@ from pacha.synchronisation.adapters.signed_in_store import SignedInStore
 from pacha.synchronisation.exchange_sources import (
     ExchangeServices,
     KeptFolders,
-    NoCountersignedKeys,
+    NoExtraKeys,
     ThisComputersKey,
     folders_in,
 )
@@ -121,7 +121,7 @@ def running_parts(outside: OutsideServices, control: RcloneControl | None) -> Pa
             # holds for every exchange that the process runs (D-371).
             notary=NotaryList.from_table(outside.notaries, stopwatch),
             stamps=Rfc3161StampChecker.from_table(outside.notaries),
-            countersigned=NoCountersignedKeys(),
+            extra_keys=NoExtraKeys(),
             time=clock,
             # The one store also gives its storage's hashes, which check each medium after its
             # upload, and the media go into the kept organisation's folder (D-584, D-227).

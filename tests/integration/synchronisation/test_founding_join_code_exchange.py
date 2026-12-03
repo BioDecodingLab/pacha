@@ -42,7 +42,7 @@ from pacha.synchronisation.exchange_sources import (
     ExchangeServices,
     FolderList,
     FoundedExchange,
-    NoCountersignedKeys,
+    NoExtraKeys,
     ThisComputersWaiting,
 )
 from pacha.synchronisation.exchange_store import ArrivalHistory, FileState
@@ -118,7 +118,7 @@ def _founder_computer(world: World, folder: Path) -> Iterator[_Founder]:
             folders=folders,
             notary=NotaryList(world.notaries, world.stopwatch),
             stamps=FakeStampChecker(),
-            countersigned=NoCountersignedKeys(),
+            extra_keys=NoExtraKeys(),
             time=world.clock,
         )
         parts = ExchangeParts(

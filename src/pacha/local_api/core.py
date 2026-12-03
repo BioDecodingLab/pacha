@@ -141,7 +141,7 @@ from pacha.synchronisation.exchange_sources import (
     ExchangeServices,
     FolderList,
     FoundedExchange,
-    NoCountersignedKeys,
+    NoExtraKeys,
     ThisComputersWaiting,
 )
 from pacha.synchronisation.exchange_store import ArrivalHistory
@@ -669,7 +669,7 @@ NO_STORE_SIGNED_IN: Final = ExchangeServices(
     folders=FolderList(()),
     notary=NotaryList.from_table(PACHA_NOTARIES, MonotonicStopwatch()),
     stamps=Rfc3161StampChecker.from_table(PACHA_NOTARIES),
-    countersigned=NoCountersignedKeys(),
+    extra_keys=NoExtraKeys(),
     time=NoTrustedTime(),
 )
 """The exchange's services of a core that reaches no store: PACHA's notaries, and nothing else.

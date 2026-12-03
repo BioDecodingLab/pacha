@@ -39,6 +39,7 @@ from pacha.synchronisation.arrival_check import FileCheck, rust_file_check
 from pacha.synchronisation.domain import LocalSettings, StampAnswer
 from pacha.synchronisation.exchange import Exchange
 from pacha.synchronisation.exchange_parts import FolderPlan, ThisComputer
+from pacha.synchronisation.exchange_sources import signing_keys
 from pacha.synchronisation.exchange_store import (
     ArrivalHistory,
     ExchangeStore,
@@ -492,6 +493,7 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
         plan: FolderPlan | None = None,
         organisation: OrganisationId = ORGANISATION,
         reacts: bool = False,
+        countersigned: bool = False,
     ) -> Computer:
         """Add a computer with its own folder, key, files and exchange.
 
@@ -505,6 +507,8 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
             organisation: The organisation that its files name.
             reacts: Whether the module's own subscriber writes the rows of the arrived records,
                 as on a real computer; by default a collector only remembers them.
+            countersigned: Whether the computer checks the files with the sources of keys
+                that the running core composes, the registry asked last (D-954).
 
         Returns:
             The computer.
@@ -549,7 +553,11 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
             store=store,
             cloud=self.cloud,
             folders=plan,
-            keys=self.registry,
+            keys=(
+                signing_keys(own, outbox, plan, signer, self.registry)
+                if countersigned
+                else self.registry
+            ),
             check=self.check,
             stamps=FakeStampChecker(),
             clock=clock,

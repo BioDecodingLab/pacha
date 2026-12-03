@@ -44,6 +44,24 @@ _FLOWS: Final = frozenset({"V1", "V3"}) | UPDATE_FLOWS
 _DAY: Final = START.replace(hour=0, minute=0)
 # Seven seconds after the world's clock, so a time read from the servers differs from it.
 _RIDGE_TIME: Final = dt.datetime(2030, 1, 7, 10, 20, 7, tzinfo=dt.UTC)
+# The flows whose own commands exist and whose scenarios wait for other operations. Task S4
+# built make_computer_key, countersign_key_registration, reject_key_registration and
+# enter_recovery_code, and each scenario still has a step that needs another operation, so it
+# reports pending with that operation's name (D-1114).
+_FLOWS_WAITING: Final = {
+    "V6": (
+        "register_computer_key (task S9), by which the second laptop registers its key, and the "
+        "storage adapter naming the account that wrote a file, which the countersigning check reads"
+    ),
+    "E15": (
+        "task S3, which tells the coordinators about a rejected file, and the storage adapter "
+        "naming the account that wrote a key registration"
+    ),
+    "E30": (
+        "revoke_computer_key (task S9), by which the coordinator's new laptop revokes the "
+        "stolen laptop's key"
+    ),
+}
 _NOTICE_TASK: Final = "task S3, which tells the coordinators about a rejected file"
 _WAITING_MEDIA_TASKS: Final = (
     "tasks S7 and Q-S, which upload media and list the media still waiting"
@@ -168,10 +186,10 @@ class Uc10World:  # pylint: disable=too-many-instance-attributes  # One scenario
 
     def _only_built_flows(self, step: Step) -> None:
         if step.flow not in _FLOWS:
-            pytest.skip(
-                f"pending: UC-10 flow {step.flow} waits for the tasks that build its checks and "
-                "its queries (S3, S4 and Q-S)"
+            waits = _FLOWS_WAITING.get(
+                step.flow, "the tasks that build its checks and its queries (S3 and Q-S)"
             )
+            pytest.skip(f"pending: UC-10 flow {step.flow} waits for {waits}")
 
     def _dispatch(
         self, table: Mapping[str, Callable[["Uc10World", Step], bool]], step: Step
