@@ -262,6 +262,19 @@ class ShellWork:
             )
         return ShellTaskProgress(self._own, self._clock, self._counter, task)
 
+    def is_cancelled(self, task: TaskId) -> bool:
+        """Tell whether the person cancelled a listed task, or dismissed it after a failure.
+
+        Args:
+            task: The task.
+
+        Returns:
+            True when the list shows the task cancelled or stopping; False otherwise, also for
+            a task that the list no longer holds.
+        """
+        found = store.find_task(self._own.connection, task)
+        return found is not None and found.state in _STOP
+
     @staticmethod
     def _first_state(connection: sqlite3.Connection, hardware: HardwareUse) -> TaskState:
         # A long run waits while another holds the hardware; a quick request runs ahead of the

@@ -11,11 +11,13 @@ from typing import Final
 import pytest
 
 from pacha.local_api.core import FOLDER_TABLE, OrganisationFolderUnknownError
-from pacha.local_api.running import KeptFolderRule
+from pacha.local_api.running import KeptFolderRule, running_parts
 from pacha.shared_kernel.dtos import SharedFolder
 from pacha.synchronisation.adapters.key_store import KeyringSecretStore
+from pacha.synchronisation.adapters.organisation_folder import KeptOrganisationFolder
 from pacha.synchronisation.exchange_sources import KeptFolders, ThisComputersKey
 from pacha.synchronisation.tables import open_own_file
+from tests.support.outside import NO_OUTSIDE
 from tests.support.records import sample_record
 from tests.support.synchronisation import FakeOrganisationFolders, InMemoryKeyring
 
@@ -65,3 +67,16 @@ def test_a_computer_of_no_organisation_holds_no_key(tmp_path: Path) -> None:
         key = ThisComputersKey(own, KeyringSecretStore(InMemoryKeyring())).key()
 
     assert key is None
+
+
+def test_the_exchange_checks_uploaded_media_with_the_store_s_hashes_in_the_kept_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("keyring.get_keyring", InMemoryKeyring)
+    with open_own_file(tmp_path) as own:
+        exchange = running_parts(NO_OUTSIDE, None)(own).exchange
+
+    # The one store answers both for the files and for their hashes, and the media go into the
+    # organisation's folder that the founding or the joining kept (D-584, D-227).
+    assert id(exchange.hashes) == id(exchange.cloud)
+    assert isinstance(exchange.kept, KeptOrganisationFolder)

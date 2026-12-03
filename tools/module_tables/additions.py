@@ -596,6 +596,44 @@ ADDITIONS: Final[Mapping[Module, tuple[Addition, ...]]] = MappingProxyType(
                 key=("path",),
                 indexes=(("model",),),
             ),
+            # Only the computer that holds a card's files uploads them, so no record carries the
+            # upload and no replay clears the row (D-574, D-584).
+            Addition(
+                "uploaded_medium",
+                "D-584: the computer notes each medium whose every copy matched the storage's "
+                "hash, so an upload that stopped resumes at the first file not noted",
+                (
+                    _required("medium", "TEXT", "MediaId: the medium"),
+                    _required("checked_at", "TEXT", "DateTime (D-371): the check that matched"),
+                ),
+                key=("medium",),
+            ),
+            # Media's record of a card file notes its card, and the upload reads only the noted
+            # cards, so a season whose files are all up costs the exchange no read (D-1056, D-379).
+            Addition(
+                "changed_card",
+                "D-1056: the computer notes each card that a record of one of its files named, "
+                "until the upload read the card with that record",
+                (
+                    _required("card", "TEXT", "CardId: the card whose media changed"),
+                    _required("record", "TEXT", "RecordId: the latest record that named it"),
+                ),
+                key=("card",),
+            ),
+            # The list of background work keeps each task; this row ties a card to its task, so
+            # the next run goes on with the same task and a cancelled card waits for its restart
+            # (UC-50 V1.2, V5; D-575, D-936).
+            Addition(
+                "upload_task",
+                "D-936: the computer keeps the task of each card whose upload did not finish, so "
+                "the card keeps one task and a cancelled card waits for its restart",
+                (
+                    _required("card", "TEXT", "CardId: the card whose files the task uploads"),
+                    _required("task", "TEXT", "TaskId: the card's task in the list (D-1059)"),
+                    _required("state", "TEXT", "UploadTaskState: why the upload did not finish"),
+                ),
+                key=("card",),
+            ),
         ),
         Module.MODELS: _MODELS,
         Module.FIELD_REGISTER: _FIELD_REGISTER,

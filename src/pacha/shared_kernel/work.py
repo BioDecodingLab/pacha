@@ -14,6 +14,7 @@ module that hears «stop» stops at that safe point and calls ``stopped``.
 """
 
 import datetime as dt
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Protocol
@@ -189,4 +190,70 @@ class BackgroundWork(Protocol):
 
         Raises:
             LookupError: When the list holds no such task.
+        """
+
+    def is_cancelled(self, task: TaskId) -> bool:
+        """Tell whether the person cancelled a listed task, or dismissed it after a failure.
+
+        A module reads it before it resumes a task of its own. A dismissed upload stays listed
+        as cancelled, with its daily reminder, until the person starts it again, and its files
+        wait until then (UC-50 V4.2, V5; D-936). A task cancelled while its module was not
+        running it shows stopping, and the module ends it through ``resume``, then ``stopped``.
+
+        Args:
+            task: The task.
+
+        Returns:
+            True when the list shows the task cancelled or stopping; False otherwise, also for
+            a task that the list no longer holds.
+        """
+
+
+class ThreadApart(Protocol):
+    """What work that runs on a thread of its own uses to reach the core's thread.
+
+    Such work, such as the upload of a card's files, may read files and call outside services,
+    but it never writes a module file or the list of background work, because Python's sqlite3
+    lets a connection serve only the core's thread. It hands each such write back instead.
+    """
+
+    def hand_back(self, step: Callable[[], None]) -> None:
+        """Queue a step that the core's thread runs soon, in the order handed back.
+
+        Args:
+            step: The write, such as noting a file and advancing its task.
+        """
+
+    @property
+    def stopping(self) -> bool:
+        """Whether the core is closing, so the work stops after the unit in hand."""
+
+
+class WorkApart(Protocol):
+    """Runs long work on a thread of its own, so the core's thread stays free (D-1059).
+
+    The core's thread runs every call of the local API and every exchange one at a time. A card
+    of 2,412 files that goes up at one file per second would hold it 40 minutes, so the window
+    would get no answer and no record would travel meanwhile (D-575, D-379).
+    """
+
+    def runs(self, name: str) -> bool:
+        """Tell whether work of a name still runs, its last handed-back step included.
+
+        Args:
+            name: What the work does.
+        """
+
+    def run_apart(self, name: str, work: Callable[[ThreadApart], None]) -> bool:
+        """Start work on a thread of its own, unless work of that name still runs.
+
+        The name counts as running until the last step that its work handed back has run on the
+        core's thread, so a later start never reads the module's file before those writes.
+
+        Args:
+            name: What the work does, such as «media upload»; one such work runs at a time.
+            work: The work, which receives its way back to the core's thread.
+
+        Returns:
+            True when the work started; False when work of that name still runs.
         """

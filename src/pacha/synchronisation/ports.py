@@ -236,6 +236,56 @@ class CloudStore(Protocol):
         """
 
 
+class HashKind(StrEnum):
+    """A hash that a storage computes for its files, by rclone's name of it (D-584)."""
+
+    SHA256 = "sha256"
+    QUICK_XOR = "quickxor"
+    SHA1 = "sha1"
+    MD5 = "md5"
+
+
+class ProviderHashes(Protocol):
+    """Gives the hashes that the storage behind the cloud store computes for its files.
+
+    Google Drive gives MD5, SHA-1 and SHA-256 and OneDrive gives QuickXorHash, each without a
+    download, so PACHA checks an uploaded file by its hash and never reads it back (D-584).
+    A path joins its parts with «/» from the store's root, as in ``CloudStore``.
+    """
+
+    def offered(self, folder: str) -> frozenset[HashKind]:
+        """Name the hashes that the storage holding a folder computes.
+
+        Returns:
+            The hashes; none for a storage that computes no hash PACHA knows.
+
+        Raises:
+            CloudStoreError: When the store did not answer.
+        """
+
+    def hashes_under(self, folder: str, kind: HashKind) -> dict[str, str]:
+        """Give one hash of every file under a folder, at any depth.
+
+        Returns:
+            Each file's hash in lower-case hexadecimal, by the file's path; none for a missing
+            folder, and no entry for a file whose hash the storage does not know.
+
+        Raises:
+            CloudStoreError: When the store did not answer.
+        """
+
+    def hash_of(self, path: str, kind: HashKind) -> str | None:
+        """Give one hash of the file at a path.
+
+        Returns:
+            The hash in lower-case hexadecimal, or None when no file lies at the path or the
+            storage does not know its hash.
+
+        Raises:
+            CloudStoreError: When the store did not answer.
+        """
+
+
 class NetworkDrives(Protocol):
     """Names the network drives of this computer, where an organisation without accounts works.
 

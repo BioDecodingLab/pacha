@@ -8,11 +8,15 @@ the founder's first key (D-954). The other computers' keys stand in for counters
 task S4 reads.
 """
 
+import dataclasses
+import hashlib
 import shutil
 import sqlite3
-from collections.abc import Iterator
+import threading
+import time
+from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final
 from uuid import UUID
@@ -25,17 +29,21 @@ from pacha.local_api.app import create_app
 from pacha.local_api.changes import ChangeFeed
 from pacha.local_api.core import Core, CoreThread, KernelPorts
 from pacha.local_api.launch_key import LaunchKey
+from pacha.media.adapters import MEDIA_STORE_FOLDER
 from pacha.shared_kernel.dtos import SharedFolder
+from pacha.shared_kernel.enumerations import FileState
 from pacha.shared_kernel.files import Module, own_file_path
 from pacha.shared_kernel.identifiers import OrganisationId
 from pacha.shared_kernel.services import OUTBOX_FILE, MarkedTime, OneFolder
+from pacha.synchronisation.adapters.provider_hashes import RcloneHashes
 from pacha.synchronisation.adapters.rclone import RcloneControl, RcloneDaemon, RcloneStore
 from pacha.synchronisation.domain import SHARED_FOLDER, folder_name_of
-from pacha.synchronisation.exchange_sources import FolderList
+from pacha.synchronisation.exchange_sources import ExchangeServices, FolderList
 from pacha.synchronisation.ports import TimeSourceError
 from tests.support.annotation import KEY
 from tests.support.core_founding import found_on_network_drive, world_services
 from tests.support.exchange_world import Computer, World, world_in
+from tests.support.module_files import ModuleFiles
 from tests.support.synchronisation import InMemoryKeyring
 
 _LAUNCH: Final = "a-key-made-by-the-window-at-launch-for-the-exchange"
@@ -87,6 +95,7 @@ class _Founded:
     world: World
     founder: str
     remote: Path
+    opened: list[Core] = field(default_factory=list)
 
     def synchronise(self) -> None:
         """Run one exchange of the founder's computer through the local API."""
@@ -98,9 +107,31 @@ class _Founded:
         return self.world.computer(name, plan=plan, organisation=_organisation(self.data))
 
 
+@dataclass(frozen=True)
+class _KeptRoot:
+    """The organisation's folder that the founding keeps, as the running core reads it."""
+
+    root: str
+
+    def keep(self, root: str) -> None:
+        """Keep nothing, since the test names the folder."""
+        del root  # The founding keeps its folder in Synchronisation's file too.
+
+    def forget(self) -> None:
+        """Forget nothing, since the test names the folder."""
+
+    def last(self) -> str:
+        """Give the folder."""
+        return self.root
+
+
 @contextmanager
 def _founded(
-    control: RcloneControl, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    control: RcloneControl,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    uploads: bool = False,
 ) -> Iterator[_Founded]:
     # The node's keyring refuses every key, so the founder's key goes to a store of the test's own.
     monkeypatch.setattr(keyring, "get_keyring", InMemoryKeyring)
@@ -111,12 +142,31 @@ def _founded(
     feed = ChangeFeed()
     with world_in(tmp_path / "other", cloud) as world:
         services = world_services(world, cloud, _SHARED)
+        if uploads:
+            services = _with_uploads(services, control, remote)
         ports = KernelPorts(None, None, OneFolder(_SHARED), world.clock, KEY)
+        opened: list[Core] = []
+
+        def open_core() -> Core:
+            opened.append(Core.open(data, ports, feed, services))
+            return opened[-1]
+
         with (
-            CoreThread(lambda: Core.open(data, ports, feed, services)) as core,
+            CoreThread(open_core) as core,
             TestClient(create_app(LaunchKey(_LAUNCH), core, feed)) as client,
         ):
-            yield _Founded(client, data, world, _found(client, data), remote)
+            yield _Founded(client, data, world, _found(client, data), remote, opened)
+
+
+def _with_uploads(
+    services: ExchangeServices, control: RcloneControl, remote: Path
+) -> ExchangeServices:
+    """Give the exchange the store's hashes and the kept folder, as the running core does."""
+    # The running core checks each medium with its store's hashes and sends it into the kept
+    # organisation's folder (D-584, D-227).
+    root = f"{_PLACE}/{folder_name_of(_NAME)}"
+    hashes = RcloneHashes(control, str(remote))
+    return dataclasses.replace(services, hashes=hashes, kept=_KeptRoot(root))
 
 
 def test_the_core_sends_the_founding_and_hands_on_what_another_computer_sent(
@@ -225,3 +275,62 @@ def test_an_exchange_runs_when_its_time_check_is_refused(
 
         sent = list(founded.remote.rglob("*.jsonl"))
     assert len(sent) == 1
+
+
+def test_an_exchange_of_records_and_media_uploads_a_finished_card_through_the_core(
+    control: RcloneControl, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with _founded(control, tmp_path, monkeypatch, uploads=True) as founded:
+        paths = _finished_card(founded.data, founded.founder)
+        body = {"member": founded.founder, "trigger": "Request", "scope": "RecordsAndMedia"}
+
+        response = founded.client.post("/synchronisation/synchronise", json=body, headers=_HEADERS)
+        noted = "SELECT medium FROM uploaded_medium"
+        up = _waits_for(lambda: len(_rows("synchronisation", founded.data, noted)) == len(paths))
+
+    card_folder = founded.remote / _PLACE / folder_name_of(_NAME) / SHARED_FOLDER / "media"
+    sent = sorted(path.relative_to(card_folder).as_posix() for path in card_folder.rglob("*.JPG"))
+    assert response.status_code == 204, response.text
+    assert up, "the card's files never went up"
+    assert sent == paths
+    # Closing the core stopped its work apart before its files closed (UC-50 E2).
+    assert founded.opened[0].apart.stopping
+
+
+def _finished_card(data: Path, importer: str) -> list[str]:
+    """Arrange a card that the founder imported and grouped, with its files in the local store."""
+    files = ModuleFiles(data)
+    card = files.arrange(Module.MEDIA, "card", {"label": "CAM03_R1"})[0]
+    paths = [f"CAM03_R1/DCIM/0515{number:04}.JPG" for number in (1, 2)]
+    for path in paths:
+        content = f"invented photo at {path}".encode()
+        local = data / MEDIA_STORE_FOLDER / path
+        local.parent.mkdir(parents=True, exist_ok=True)
+        local.write_bytes(content)
+        sequence = files.arrange(Module.MEDIA, "sequence", {})[0]
+        row = {
+            "fingerprint": hashlib.sha256(content).hexdigest(),
+            "imported_by": importer,
+            "file_state": FileState.AVAILABLE,
+        }
+        medium = files.arrange(Module.MEDIA, "media", row)[0]
+        placed = {"id": medium, "card": card, "sequence": sequence, "store_path": path}
+        files.arrange(Module.MEDIA, "card_medium", placed)
+    # Media's records of the card's files would note the card through the bus (D-1056).
+    note = "INSERT INTO changed_card (card, record) VALUES (?, ?)"
+    own = own_file_path(data, Module.SYNCHRONISATION)
+    with closing(sqlite3.connect(own)) as synchronisation:
+        synchronisation.execute(note, (card, "0190f2a4-7c3e-7d1a-9b2c-3d4e5f6071b0"))
+        synchronisation.commit()
+    return paths
+
+
+def _waits_for(condition: Callable[[], bool], seconds: float = 60) -> bool:
+    """Wait until a condition holds, looking again every 50 ms, or give False at the deadline."""
+    deadline = time.monotonic() + seconds
+    pause = threading.Event()
+    while not condition():
+        if time.monotonic() > deadline:
+            return False
+        pause.wait(0.05)
+    return True

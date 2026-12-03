@@ -34,6 +34,9 @@ class _NoWork:
     def resume(self, task: TaskId) -> TaskProgress:
         raise AssertionError(task)
 
+    def is_cancelled(self, task: TaskId) -> bool:
+        raise AssertionError(task)
+
 
 def _folder(files: FakeReleaseFiles, running: Version) -> ReleaseFolder:
     return ReleaseFolder(files, InventedReleaseKey(), _NoWork(), Path("unused"), running)
