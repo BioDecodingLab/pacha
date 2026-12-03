@@ -4,7 +4,7 @@
 
 ## Overview
 
-This record says what uninstalling PACHA removes, how a person erases PACHA's data from a computer, and where PACHA takes its updates while the repository is private. [D-1074](../decisions.md#repository-release-and-documents) sets the three rules. The release key of C50 of [D-1075](../decisions.md#repository-release-and-documents) checks every update.
+This record says what uninstalling PACHA removes, how a person erases PACHA's data from a computer, and where PACHA takes its updates until the preprint. [D-1074](../decisions.md#repository-release-and-documents) sets the three rules. The release key of C50 of [D-1075](../decisions.md#repository-release-and-documents) checks every update.
 
 ## Background
 
@@ -18,9 +18,9 @@ The following table defines each term this page relies on:
 | Term | Definition | Example |
 |---|---|---|
 | waiting record | A record that this computer wrote and has not yet sent to the cloud store. | An answer saved offline waits until the next synchronisation. |
-| update source | The place from which PACHA reads its new versions and checks them against its release key ([D-1074](../decisions.md#repository-release-and-documents), C50 of [D-1075](../decisions.md#repository-release-and-documents)). | While the repository is private, the source is a folder of releases in the organisation's cloud folder. |
+| update source | The place from which PACHA reads its new versions and checks them against its release key ([D-1074](../decisions.md#repository-release-and-documents), C50 of [D-1075](../decisions.md#repository-release-and-documents)). | Until the preprint, the source is a folder of releases in the organisation's cloud folder. |
 | release key | PACHA's own key, which signs every version; PACHA checks it before installing (C50 of [D-1075](../decisions.md#repository-release-and-documents)). | An update installs only if its signature checks. |
-| preprint | The paper on PACHA that its authors publish; the repository goes public after it is out ([D-1065](../decisions.md#repository-release-and-documents)). | The updates move to GitHub after the preprint. |
+| preprint | The paper on PACHA that its authors publish. The repository went public before it, on 1 December 2026 ([ADR-0044](0044-make-the-repository-public.md)). | The updates move to GitHub after the preprint. |
 
 ## Status
 
@@ -40,7 +40,7 @@ PACHA follows the following three rules:
 
 ## Consequences
 
-No uninstall ever touches the organisation's cloud folders. The self-updating of [D-592](../decisions.md#phase-2-requirements-september-to-november-2026) works from the first release, and neither the code nor the program becomes public before the preprint ([D-1065](../decisions.md#repository-release-and-documents)). Reading the releases from the cloud folder takes a small update source of PACHA's own, checked against PACHA's release key (C50 of [D-1075](../decisions.md#repository-release-and-documents)).
+No uninstall ever touches the organisation's cloud folders. The self-updating of [D-592](../decisions.md#phase-2-requirements-september-to-november-2026) works from the first release, without a release on GitHub. The code became public on 1 December 2026, and the releases stay in the cloud folder until the preprint ([ADR-0044](0044-make-the-repository-public.md)). Reading the releases from the cloud folder takes a small update source of PACHA's own, checked against PACHA's release key (C50 of [D-1075](../decisions.md#repository-release-and-documents)).
 
 ## Governance
 
@@ -48,4 +48,4 @@ The update source installs a version only after its signature checks against the
 
 ## Notes
 
-[D-1075](../decisions.md#repository-release-and-documents) sets the installers of each system ([ADR-0043](0043-one-installer-per-system-built-on-github.md)). [D-1065](../decisions.md#repository-release-and-documents) keeps the repository private until the preprint ([ADR-0028](0028-private-repository-until-the-preprint.md)).
+[D-1075](../decisions.md#repository-release-and-documents) sets the installers of each system ([ADR-0043](0043-one-installer-per-system-built-on-github.md)). [D-1065](../decisions.md#repository-release-and-documents) kept the repository private until the preprint ([ADR-0028](0028-private-repository-until-the-preprint-superseded.md)). The project lead made it public on 1 December 2026, before the preprint, and changed no update source, so the cloud folder serves until the preprint ([ADR-0044](0044-make-the-repository-public.md)).

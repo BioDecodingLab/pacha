@@ -1,11 +1,12 @@
 # Light checks on one of GitHub's Linux machines, started by hand: lint, types and unit tests.
 #
 # The node runs every check of each pull request through scripts/check.sh, these steps
-# included, and posts its results on the pull request (D-1119). A hosted run on each pull
-# request spends free minutes that macOS, Windows and the installers need (ADR-0028, D-1065).
-# In November 2026 this job's runs cost about 8 of the 12.51 dollars that the repository's
-# jobs spent. The job therefore starts only by hand, for a person who wants these checks on a
-# clean machine, and it stops after ten minutes.
+# included, and posts its results on the pull request (D-1119). While the repository was
+# private, this job's runs on each pull request cost about 8 of the 12.51 dollars that the
+# repository's jobs spent in November 2026 (D-1065). The runs have cost nothing since the
+# repository went public, yet the job starts only by hand until the Python suite passes on Windows and on
+# macOS (ADR-0044). It serves a person who wants these checks on a clean machine, and it stops
+# after ten minutes.
 name: pull-request
 
 on:

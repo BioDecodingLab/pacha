@@ -312,8 +312,8 @@ check_vale() {
 # gitleaks reads every file that git lists, committed or not, from a copy, because gitleaks
 # reads no .gitignore and would search node_modules and every build folder. It then reads
 # every commit that HEAD holds, because a key that a later commit deletes stays in the
-# history, which goes public with the preprint (C22 of D-1066, D-1065). --redact keeps a found
-# secret out of the log.
+# history, which anyone can read now that the repository is public (C22 of D-1066, ADR-0044).
+# --redact keeps a found secret out of the log.
 check_gitleaks() {
   local copy="$OUT/gitleaks-files"
   rm -rf "$copy"
