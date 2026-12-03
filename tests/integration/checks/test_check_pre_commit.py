@@ -8,7 +8,8 @@ none. The check keeps its status by hand across the two runs, so these tests sho
 still runs every hook once on that selection and fails when any hook fails. Each test arranges
 a throwaway repository with a main, an origin/main and a branch, as test_hook_files.py does.
 The stand-in pre-commit knows three hooks of the hooks file. It logs each hook that it runs,
-whether the queue was held at that moment and the options that it received.
+whether the queue was held at that moment, the Rust build folder that the run's slot gives it
+and the options that it received.
 """
 
 import os
@@ -31,6 +32,8 @@ BASH = shutil.which("bash") or "bash"
 GIT = shutil.which("git") or "git"
 FLOCK = shutil.which("flock")
 HOOKS = ("ruff-lint", "cargo-deny", "vale")
+# The slot of the lasting Rust build folder that check.sh takes before this check starts.
+RUST_TARGET = "/slots/rust-target/1"
 FIRST_FILES = {"core.py": "one", "kept.txt": "kept"}
 # Each selection gives the files that the branch writes and the options that both calls of
 # pre-commit must then receive. git lists the changed files in the order of their paths.
@@ -56,7 +59,8 @@ for hook in $FAKE_HOOKS; do
   case ",${SKIP-}," in *",$hook,"*) continue ;; esac
   flock --nonblock --conflict-exit-code 75 "$QUEUE_LOCK" true
   case $? in 0) queue=free ;; 75) queue=held ;; *) queue=unreadable ;; esac
-  echo "$hook queue=$queue concurrency=${PRE_COMMIT_NO_CONCURRENCY-unset} $*" >>"$FAKE_LOG"
+  echo "$hook queue=$queue concurrency=${PRE_COMMIT_NO_CONCURRENCY-unset}" \\
+    "target=${CARGO_TARGET_DIR-unset} $*" >>"$FAKE_LOG"
   case " $FAKE_FAILING " in *" $hook "*) status=1 ;; esac
 done
 exit "$status"
@@ -72,13 +76,14 @@ pytestmark = [
 def _every_hook_once(selection: str) -> list[str]:
     """Give each hook's line in the stand-in's log, in the order of a check that passes.
 
-    The queue is free while the other hooks run and held while cargo-deny runs, and every
-    hook receives the same selection of files.
+    The queue is free while the other hooks run and held while cargo-deny runs, every hook
+    builds in the run's slot of the Rust build folder, and every hook receives the same
+    selection of files.
     """
     return [
-        f"ruff-lint queue=free concurrency=1 --color never {selection}",
-        f"vale queue=free concurrency=1 --color never {selection}",
-        f"cargo-deny queue=held concurrency=1 --color never {selection}",
+        f"ruff-lint queue=free concurrency=1 target={RUST_TARGET} --color never {selection}",
+        f"vale queue=free concurrency=1 target={RUST_TARGET} --color never {selection}",
+        f"cargo-deny queue=held concurrency=1 target={RUST_TARGET} --color never {selection}",
     ]
 
 
@@ -170,6 +175,7 @@ def _run_check(
             f". {shlex.quote(str(ADVISORIES_LIBRARY))}",
             f". {shlex.quote(str(BASE_LIBRARY))}",
             f"OUT={shlex.quote(str(out))}",
+            f"RUST_TARGET={RUST_TARGET}",
             'run() { "$@"; }',
             _check_pre_commit(),
             "check_pre_commit",

@@ -804,3 +804,59 @@ def test_a_clean_run_says_that_no_advisory_failed(
 
 def test_the_command_line_needs_three_files() -> None:
     assert main(["window/audit-exceptions.json"]) == 2
+
+
+# The record that a run prints when scripts/check.sh skips the audit on a branch.
+
+
+def test_the_record_prints_each_entry_with_its_dates_its_issue_and_its_reason(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    exceptions = tmp_path / "exceptions.json"
+    entries = [_entry(), _entry(package="micromatch", issue=325)]
+    exceptions.write_text(
+        json.dumps({"exceptions": [entry.model_dump(mode="json") for entry in entries]}),
+        encoding="utf-8",
+    )
+
+    status = main(["--record", str(exceptions)])
+
+    assert status == 0
+    assert capsys.readouterr().out == (
+        f"{_ADVISORY} in picomatch: excepted from 2026-11-17 until 2026-12-17, tracked in issue"
+        " #324: Only the build and test tools require it.\n"
+        f"{_ADVISORY} in micromatch: excepted from 2026-11-17 until 2026-12-17, tracked in issue"
+        " #325: Only the build and test tools require it.\n"
+    )
+
+
+def test_the_record_of_a_file_without_entries_says_so(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    exceptions = tmp_path / "exceptions.json"
+    exceptions.write_text('{"exceptions": []}', encoding="utf-8")
+
+    status = main(["--record", str(exceptions)])
+
+    assert status == 0
+    assert capsys.readouterr().out == "the exceptions file lists no advisory\n"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param(None, id="missing-file"),
+        pytest.param('{"exceptions": [{"advisory": "GHSA-0"}]}', id="invalid-entry"),
+    ],
+)
+def test_the_record_fails_when_the_exceptions_file_does_not_read(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], text: str | None
+) -> None:
+    exceptions = tmp_path / "exceptions.json"
+    if text is not None:
+        exceptions.write_text(text, encoding="utf-8")
+
+    status = main(["--record", str(exceptions)])
+
+    assert status == 1
+    assert capsys.readouterr().out.startswith("cannot read the exceptions file:")

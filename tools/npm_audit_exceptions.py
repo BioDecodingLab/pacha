@@ -24,6 +24,11 @@ file::
 
     python -m tools.npm_audit_exceptions window/audit-exceptions.json \
         build/checks/npm-audit.json build/checks/npm-audit-shipped.json
+
+On a branch that changes none of the audit's inputs, scripts/check.sh skips the audit and
+prints only the dated record of the exceptions, one line per entry::
+
+    python -m tools.npm_audit_exceptions --record window/audit-exceptions.json
 """
 
 import operator
@@ -56,6 +61,10 @@ _ADVISORY_PATTERN: Final = r"^GHSA(-[23456789cfghjmpqrvwx]{4}){3}$"
 # The command line names the exceptions file, the report of every package and the report
 # of the shipped packages.
 _ARGUMENT_COUNT: Final = 3
+# The option that prints the record of the exceptions file named after it, and judges nothing;
+# the command line then holds the option and the file.
+RECORD_OPTION: Final = "--record"
+_RECORD_ARGUMENT_COUNT: Final = 2
 
 
 class Severity(Enum):
@@ -585,20 +594,64 @@ def run(
     return 0 if all(verdict.passed for verdict in verdicts) else 1
 
 
+def record_line(entry: ExceptedAdvisory) -> str:
+    """Give the line of the record that states one entry with its dates.
+
+    Args:
+        entry: One entry of the exceptions file.
+
+    Returns:
+        The advisory and its package, the day the entry was added, its lapse date, its issue
+        and its reason.
+    """
+    return (
+        f"{entry.advisory} in {entry.package}: excepted from {entry.added.isoformat()}"
+        f" until {entry.lapses.isoformat()}, tracked in issue #{entry.issue}: {entry.reason}"
+    )
+
+
+def print_record(exceptions: Path) -> int:
+    """Print the dated record of the exceptions file, one line per entry, without an audit.
+
+    The coding rules ask every run of the checks to print this record, the run that skips
+    the audit included (CODING_RULES §2).
+
+    Args:
+        exceptions: The exceptions file.
+
+    Returns:
+        0 when the file reads, 1 otherwise.
+    """
+    try:
+        entries = read_exceptions(exceptions.read_text(encoding="utf-8"))
+    except (OSError, ValidationError) as error:
+        _print(f"cannot read the exceptions file: {error}")
+        return 1
+    if not entries:
+        _print("the exceptions file lists no advisory")
+    for entry in entries:
+        _print(record_line(entry))
+    return 0
+
+
 def _print(line: str) -> None:
     print(line)  # noqa: T201 -- the log of the check reads this output.
 
 
 def main(arguments: Sequence[str]) -> int:
-    """Run the filter on today's date in UTC, with npm as the registry, asked once per question.
+    """Run the filter on today's date in UTC, or print the record of the exceptions file.
+
+    The filter asks npm as the registry, once per question.
 
     Args:
         arguments: The exceptions file, the report of every package and the report of the
-            shipped packages, in this order.
+            shipped packages, in this order; or ``--record`` and the exceptions file.
 
     Returns:
-        The exit status of :func:`run`.
+        The exit status of :func:`run`, or of :func:`print_record` after ``--record``.
     """
+    if len(arguments) == _RECORD_ARGUMENT_COUNT and arguments[0] == RECORD_OPTION:
+        return print_record(Path(arguments[1]))
     if len(arguments) != _ARGUMENT_COUNT:
         _print(__doc__ or "")
         return 2

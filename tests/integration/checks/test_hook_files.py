@@ -158,6 +158,8 @@ class Throwaway:
                 f". {shlex.quote(str(ADVISORIES_LIBRARY))}",
                 f". {shlex.quote(str(BASE_LIBRARY))}",
                 f"OUT={shlex.quote(str(self.logs))}",
+                # check.sh takes the run's slot of the Rust build folder before this check.
+                f"RUST_TARGET={shlex.quote(str(self.logs / 'rust-target'))}",
                 'run() { "$@"; }',
                 _function(CHECK_SCRIPT.read_text(encoding="utf-8"), "check_pre_commit"),
                 "check_pre_commit",
