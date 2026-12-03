@@ -12,6 +12,10 @@ describe('coreOrigin', () => {
     expect(coreOrigin(port)).toBe(`http://127.0.0.1:${String(port)}`);
   });
 
+  it('leaves out port 80, as the URL standard writes the origin of http on its default port', () => {
+    expect(coreOrigin(80)).toBe('http://127.0.0.1');
+  });
+
   it.each([0, 65_536, 80.5, Number.NaN, -1])('refuses %d, which is no port', (port) => {
     expect(() => coreOrigin(port)).toThrow(RangeError);
   });

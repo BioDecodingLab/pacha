@@ -272,6 +272,8 @@ describe('ProgressBar', () => {
     expect(shareOf(3, 4)).toBe(0.75);
     expect(shareOf(5, 0)).toBe(0);
     expect(shareOf(120, 100)).toBe(1);
+    // The property draws this pair in about one run of 1,700, so the check states it every run.
+    expect(shareOf(Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY)).toBe(1);
   });
 });
 

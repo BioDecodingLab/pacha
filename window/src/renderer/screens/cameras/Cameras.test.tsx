@@ -103,7 +103,14 @@ const LOST_209 = {
   ),
 };
 
-describe('the list and a camera (UC-12 Listing, Retrieve)', () => {
+// Each test renders the whole screen, and most walk its dialogs through user-event. Under the
+// node's parallel checks, the register walk took 5.1 s against vitest's default limit of 5 s.
+// Vitest then started the next test while the cut walk still typed, and its keys broke that test
+// too. These tests get 20 s, as the founding and survey walks do; a walk that hangs still fails
+// (D-1119).
+const WALK = { timeout: 20_000 };
+
+describe('the list and a camera (UC-12 Listing, Retrieve)', WALK, () => {
   it('counts the cameras by state and shows the first camera history', async () => {
     arrange();
 
@@ -306,7 +313,7 @@ describe('the list and a camera (UC-12 Listing, Retrieve)', () => {
   });
 });
 
-describe('register a camera (Create, E1, E6)', () => {
+describe('register a camera (Create, E1, E6)', WALK, () => {
   it('names the camera that holds the identifier and registers once it is free', async () => {
     const api = camerasApi().answer(
       '/field_register/get_camera_holding_identifier',
@@ -413,7 +420,7 @@ describe('register a camera (Create, E1, E6)', () => {
   });
 });
 
-describe('record an event (Update, E2, E4, E10)', () => {
+describe('record an event (Update, E2, E4, E10)', WALK, () => {
   it('names the events that fit the state and refuses a date outside the allowed ones', async () => {
     const api = arrange(undefined, { selected: IDS.r205 });
     const dialog = await openDialog('Registrar un evento');
@@ -482,7 +489,7 @@ describe('record an event (Update, E2, E4, E10)', () => {
   });
 });
 
-describe('undo and change a result (V5, V7, V8, E5, E8)', () => {
+describe('undo and change a result (V5, V7, V8, E5, E8)', WALK, () => {
   it('says what the undo changes and undoes the named event', async () => {
     const api = arrange(undefined, { selected: IDS.r205 });
     const dialog = await openDialog('Deshacer el último evento');
@@ -826,7 +833,7 @@ describe('undo and change a result (V5, V7, V8, E5, E8)', () => {
   });
 });
 
-describe('delete and restore (Delete, E3, V4)', () => {
+describe('delete and restore (Delete, E3, V4)', WALK, () => {
   it('warns which deployments name the camera before it deletes it', async () => {
     const api = arrange(undefined, { selected: IDS.r205 });
     const dialog = await openDialog('Borrar');
@@ -876,7 +883,7 @@ describe('delete and restore (Delete, E3, V4)', () => {
   });
 });
 
-describe('many cameras, photos and the register (V3, V6, V9)', () => {
+describe('many cameras, photos and the register (V3, V6, V9)', WALK, () => {
   it('says what it will do with each row and registers the rows she keeps', async () => {
     const api = camerasApi().answer(
       '/field_register/list_registration_outcomes',
