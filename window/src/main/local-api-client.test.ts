@@ -259,4 +259,10 @@ describe('addressOnLocalApi', () => {
       }),
     );
   });
+
+  it('accepts a path on a core at port 80, whose origin leaves the port out', () => {
+    expect(addressOnLocalApi(coreOrigin(80), '/list_cards')?.href).toBe(
+      'http://127.0.0.1/list_cards',
+    );
+  });
 });

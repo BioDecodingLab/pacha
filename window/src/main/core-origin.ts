@@ -16,14 +16,16 @@ const HIGHEST_PORT = 65_535;
  * Makes the origin of the local API from the port that the core reports.
  *
  * @param port - The port that the core bound.
- * @returns The origin on the loopback address.
+ * @returns The origin on the loopback address, as the URL standard writes it.
  * @throws RangeError when the port is not a whole number from 1 to 65535.
  */
 export function coreOrigin(port: number): CoreOrigin {
   if (!Number.isInteger(port) || port < 1 || port > HIGHEST_PORT) {
     throw new RangeError(`${String(port)} is not a port from 1 to ${String(HIGHEST_PORT)}.`);
   }
-  return `http://127.0.0.1:${String(port)}` as CoreOrigin;
+  // The URL standard leaves out http's default port 80, and the client refuses every address
+  // whose origin differs from this text, so the text comes from the same parser (S9 of D-1061).
+  return new URL(`http://127.0.0.1:${String(port)}`).origin as CoreOrigin;
 }
 
 /**

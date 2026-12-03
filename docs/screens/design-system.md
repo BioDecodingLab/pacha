@@ -85,6 +85,7 @@ The following table gives the states that a screen meets, beyond the button's:
 | Select | Closed, open | The chosen value and a caret; a list that the arrow keys, Home, End and letters move through. |
 | Switch and choice chips | On, off | The thumb at the right on green, or at the left with a ring; a chosen chip, dark with white text in the light mode and pale with dark text in the dark one, or an unchosen chip in the surface's colour with a grey line. A screen reader hears «on», «pressed». |
 | Data table | 1024 px and wider, below 1024 px, no row | A table whose first cell names its row; one card per row with the columns' names ([D-403](../decisions.md#phase-2-requirements-september-to-november-2026)); the empty state. |
+| Progress bar | Done, nothing done | A full track, read as «100 %», once the count reaches its whole, an infinite count over an infinite whole included; an empty track, read as «0 %», when nothing is done or the whole is zero or less. |
 | Pages and filter | First or last page, values ticked | The step outside the pages is off; the button reads «Estado · 2». |
 | Dialog | Plain, destructive, closed | The focus starts on Cancel; the red decision stays off until the typed name matches; Escape or Cancel closes it and the focus returns to the control that opened it. |
 | Brief notice | Without an action, with one | The notice leaves after 5 seconds, and the timer stops while the pointer or the focus rests on it; a notice with an action stays until the person acts or presses Escape. F8 moves the focus to the notices. |

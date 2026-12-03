@@ -45,7 +45,12 @@ export function shareOf(done: number, total: number): number {
   if (!(total > 0) || !(done > 0)) {
     return 0;
   }
-  return Math.min(done / total, 1);
+  // Compare before dividing: an infinite count over an infinite whole divides to NaN, which
+  // Math.min passes on, and a screen reader would then hear «NaN %» (D-1106).
+  if (done >= total) {
+    return 1;
+  }
+  return done / total;
 }
 
 /**
