@@ -207,7 +207,7 @@ The coder of a use case's operations writes its scenario binding, `tests/scenari
 | Use case | Feature file | Steps with a row | Binding to write |
 | --- | --- | --- | --- |
 | UC-01 Take a batch | `annotation/uc_01_take_a_batch.feature` | 32, calling 7 operations | `tests/scenario_bindings/annotation/uc_01.py` |
-| UC-02 Annotate sequence | `annotation/uc_02_annotate_sequence.feature` | 122, calling 54 operations | `tests/scenario_bindings/annotation/uc_02.py` |
+| UC-02 Annotate sequence | `annotation/uc_02_annotate_sequence.feature` | 122, calling 55 operations | `tests/scenario_bindings/annotation/uc_02.py` |
 | UC-05 Hand back a batch | `annotation/uc_05_hand_back_a_batch.feature` | 35, calling 13 operations | `tests/scenario_bindings/annotation/uc_05.py` |
 | UC-06 Partition sequences into batches | `annotation/uc_06_partition_sequences_into_batches.feature` | 90, calling 29 operations | `tests/scenario_bindings/annotation/uc_06.py` |
 | UC-07 Assign batch | `annotation/uc_07_assign_batch.feature` | 56, calling 32 operations | `tests/scenario_bindings/annotation/uc_07.py` |

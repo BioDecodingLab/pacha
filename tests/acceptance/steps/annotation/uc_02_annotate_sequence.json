@@ -15,6 +15,12 @@
           "cqs": "query",
           "module": "annotation",
           "service": "Annotation"
+        },
+        {
+          "name": "list_fields_to_answer",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
         }
       ]
     },
@@ -72,6 +78,12 @@
       "operations": [
         {
           "name": "get_next_sequence",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_fields_to_answer",
           "cqs": "query",
           "module": "annotation",
           "service": "Annotation"
@@ -779,6 +791,12 @@
           "service": "Annotation"
         },
         {
+          "name": "list_fields_to_answer",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
           "name": "list_sequences_answered_in_assignment",
           "cqs": "query",
           "module": "annotation",
@@ -856,6 +874,12 @@
       "operations": [
         {
           "name": "get_next_sequence",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_fields_to_answer",
           "cqs": "query",
           "module": "annotation",
           "service": "Annotation"
@@ -977,6 +1001,12 @@
       "operations": [
         {
           "name": "get_current_answer",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_fields_to_answer",
           "cqs": "query",
           "module": "annotation",
           "service": "Annotation"
@@ -1312,6 +1342,12 @@
           "cqs": "query",
           "module": "annotation",
           "service": "Annotation"
+        },
+        {
+          "name": "list_fields_to_answer",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
         }
       ]
     },
@@ -1358,6 +1394,12 @@
       "operations": [
         {
           "name": "get_next_sequence",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_fields_to_answer",
           "cqs": "query",
           "module": "annotation",
           "service": "Annotation"
@@ -1489,6 +1531,12 @@
           "service": "Annotation"
         },
         {
+          "name": "list_fields_to_answer",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
           "name": "get_medium",
           "cqs": "query",
           "module": "media",
@@ -1560,6 +1608,12 @@
           "cqs": "query",
           "module": "annotation",
           "service": "Annotation"
+        },
+        {
+          "name": "list_fields_to_answer",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
         }
       ]
     },
@@ -1611,6 +1665,12 @@
       "operations": [
         {
           "name": "get_next_sequence",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_fields_to_answer",
           "cqs": "query",
           "module": "annotation",
           "service": "Annotation"
@@ -1767,6 +1827,12 @@
           "cqs": "query",
           "module": "annotation",
           "service": "Annotation"
+        },
+        {
+          "name": "list_fields_to_answer",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
         }
       ]
     },
@@ -1834,6 +1900,12 @@
           "service": "Annotation"
         },
         {
+          "name": "list_fields_to_answer",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
           "name": "get_preparation_progress",
           "cqs": "query",
           "module": "media",
@@ -1890,6 +1962,12 @@
       "operations": [
         {
           "name": "get_next_sequence",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_fields_to_answer",
           "cqs": "query",
           "module": "annotation",
           "service": "Annotation"
@@ -2171,6 +2249,12 @@
       "operations": [
         {
           "name": "get_next_sequence",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "list_fields_to_answer",
           "cqs": "query",
           "module": "annotation",
           "service": "Annotation"
