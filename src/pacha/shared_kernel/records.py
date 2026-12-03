@@ -233,11 +233,13 @@ def sequence_opened_by(card: CardId, first_medium: Fingerprint) -> SequenceId:
     return SequenceId(uuid.uuid5(_SEQUENCE_NAMESPACE, f"{card}|{first_medium}"))
 
 
-def folder_label(card_folder: str) -> str:
+def folder_label(card_folder: str, system_path: type[PurePath] = PurePath) -> str:
     """Name the card that a folder holds: the folder's own name, such as CAM03_R4 (C36, TC-11).
 
     Args:
         card_folder: The card folder's path, or its own name.
+        system_path: The pure path class of the system that names the folder, such as
+            PureWindowsPath; this computer's by default.
 
     Returns:
         The folder's name.
@@ -246,14 +248,14 @@ def folder_label(card_folder: str) -> str:
         ValueError: When the folder has no name of its own, such as a drive root, since the store
             keeps one folder per card and two cards would share it (MR9 in docs/design/media.md).
     """
-    name = PurePath(card_folder).name
+    name = system_path(card_folder).name
     if name in {"", ".", ".."}:
         message = f"{card_folder} has no name of its own to name its card"
         raise ValueError(message)
     return name
 
 
-def card_named(card_folder: str) -> CardId:
+def card_named(card_folder: str, system_path: type[PurePath] = PurePath) -> CardId:
     """Give the identifier of the card that a folder stands for, the same on every computer.
 
     Media names a card by its folder's own name, so two computers that import one card meanwhile
@@ -264,6 +266,8 @@ def card_named(card_folder: str) -> CardId:
     Args:
         card_folder: The card folder's path or its own name, such as /cards/ST03_R1 or ST03_R1,
             which give the same identifier.
+        system_path: The pure path class of the system that names the folder, such as
+            PureWindowsPath; this computer's by default.
 
     Returns:
         The card's identifier.
@@ -271,7 +275,7 @@ def card_named(card_folder: str) -> CardId:
     Raises:
         ValueError: When the folder has no name of its own (``folder_label``).
     """
-    return CardId(uuid.uuid5(_CARD_NAMESPACE, folder_label(card_folder)))
+    return CardId(uuid.uuid5(_CARD_NAMESPACE, folder_label(card_folder, system_path)))
 
 
 def new_record_id(instant: dt.datetime) -> RecordId:

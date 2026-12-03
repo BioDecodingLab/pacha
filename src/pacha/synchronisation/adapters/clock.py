@@ -16,6 +16,7 @@ import platform
 import secrets
 import socket
 import sqlite3
+import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -285,13 +286,25 @@ def read_clock(clock: SleepCountingClock) -> float:
 
     Returns:
         Seconds from a start that the system chooses.
+
+    Raises:
+        AttributeError: When this computer's time module lacks the counter, as macOS lacks
+            CLOCK_BOOTTIME and Windows lacks clock_gettime; SLEEP_COUNTING_CLOCKS never asks
+            a system for a counter that it lacks.
     """
     if clock is SleepCountingClock.TIME_MONOTONIC:
         return time.monotonic()
-    # Each system's time module defines only its own counters, so the name is looked up when
-    # read, and a Mac never asks for Linux's CLOCK_BOOTTIME.
-    clock_id: int = getattr(time, clock.value)
-    return time.clock_gettime(clock_id)
+    # mypy, which checks the code as Windows too, follows a test of sys.platform and never one
+    # of platform.system(), which chooses the counter. This test therefore keeps the call to
+    # clock_gettime away from Windows, whose time module lacks it (D-1119). On Linux and macOS
+    # mypy reads the raise below as unreachable and accepts it only with no statement before
+    # it, so the error carries the counter's name alone.
+    if sys.platform != "win32":
+        # Each system's time module defines only its own counters, so the name is looked up
+        # when read, and a Mac never asks for Linux's CLOCK_BOOTTIME.
+        clock_id: int = getattr(time, clock.value)
+        return time.clock_gettime(clock_id)
+    raise AttributeError(clock.value)
 
 
 class MonotonicStopwatch(Stopwatch):

@@ -276,10 +276,12 @@ def discard_partial_files(folder: Path) -> list[Path]:
     return partials
 
 
-def _flush_folder(folder: Path) -> None:
+def _flush_folder(folder: Path, system: str = os.name) -> None:
     # A rename lives in the folder's own entry, so POSIX systems flush the folder too. Windows
-    # cannot open a folder this way; NTFS journals the rename, which keeps it in one step.
-    if os.name != "posix":
+    # cannot open a folder this way; NTFS journals the rename, which keeps it in one step. The
+    # system's name, as os.name gives it, comes as an argument, because a test that patched
+    # os.name to «nt» would break pathlib on Linux.
+    if system != "posix":
         return
     descriptor = os.open(folder, os.O_RDONLY)
     try:

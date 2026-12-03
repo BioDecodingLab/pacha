@@ -20,6 +20,12 @@ from pathlib import Path
 
 import pytest
 
+# The node runs check.sh on Linux, and Windows's signal module lacks SIGHUP and SIGKILL
+# (D-1119). mypy, which checks the code as Windows too, follows only a test of sys.platform, so
+# this assertion tells it the module's systems. conftest.py keeps pytest on Windows from
+# importing the module.
+assert sys.platform != "win32"
+
 REPOSITORY = Path(__file__).resolve().parents[3]
 STOP_LIBRARY = REPOSITORY / "scripts" / "lib" / "stop.sh"
 BASH = shutil.which("bash") or "bash"

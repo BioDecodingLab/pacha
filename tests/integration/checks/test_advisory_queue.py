@@ -37,10 +37,11 @@ BLOCK_DEADLINE_SECONDS = float(LONG_WAIT)
 LOCK_TABLE_POLL_SECONDS = 0.01
 
 # The program runs scripts/check.sh and scripts/nightly.sh only on the node, which runs Linux,
-# and fcntl does not exist on Windows (D-1119).
-pytestmark = pytest.mark.skipif(
-    sys.platform == "win32", reason="the queue serves the node's scripts, which run on Linux"
-)
+# and Windows lacks fcntl's locks and os.major (D-1119). mypy, which checks the code as Windows
+# too, follows only a test of sys.platform, so this assertion tells it the module's systems.
+# conftest.py keeps pytest on Windows from importing the module.
+assert sys.platform != "win32"
+
 needs_flock = pytest.mark.skipif(FLOCK is None, reason="flock is not on the PATH of this computer")
 needs_lock_table = pytest.mark.skipif(
     not LOCK_TABLE.exists(), reason="this computer lists no locks in /proc/locks"

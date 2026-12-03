@@ -2,6 +2,8 @@
 
 import hashlib
 import json
+import os
+import sys
 import uuid
 from pathlib import Path
 
@@ -17,6 +19,7 @@ from pacha.shared_kernel.record_files import (
     PARTIAL_SUFFIX,
     Ed25519Signer,
     FirstLine,
+    _flush_folder,
     computer_key_of,
     discard_partial_files,
     save_whole,
@@ -217,3 +220,28 @@ def test_the_partial_copies_of_a_cut_are_deleted_and_whole_files_stay(tmp_path: 
 
     assert deleted == [partial]
     assert list(tmp_path.iterdir()) == [whole]
+
+
+# os.name names every POSIX system «posix», so one case stands for Linux and macOS. Windows
+# cannot open a folder to flush it, so the POSIX case runs only elsewhere (D-577).
+@pytest.mark.parametrize(
+    ("system", "flushes"),
+    [
+        pytest.param(
+            "posix",
+            1,
+            id="Linux and macOS",
+            marks=pytest.mark.skipif(sys.platform == "win32", reason="Windows opens no folder"),
+        ),
+        pytest.param("nt", 0, id="Windows"),
+    ],
+)
+def test_only_a_posix_system_flushes_the_folder_after_the_rename(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, system: str, flushes: int
+) -> None:
+    synced: list[int] = []
+    monkeypatch.setattr(os, "fsync", lambda descriptor: synced.append(os.fstat(descriptor).st_ino))
+
+    _flush_folder(tmp_path, system)
+
+    assert synced == [tmp_path.stat().st_ino] * flushes

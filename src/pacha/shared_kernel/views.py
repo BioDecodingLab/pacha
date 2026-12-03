@@ -23,7 +23,7 @@ import sqlite3
 import unicodedata
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Final, cast
 from uuid import UUID
 
@@ -141,6 +141,7 @@ from pacha.shared_kernel.identifiers import (
     TrainingRunId,
     VisitId,
 )
+from pacha.shared_kernel.paths import inside
 from pacha.shared_kernel.records import Verdict
 from pacha.shared_kernel.role_grants import role_grant_at
 from pacha.shared_kernel.services import TrustedClock
@@ -1917,14 +1918,16 @@ class MediaView(ReadOnlyView):
         """Tell whether the local store keeps a file at the path that a medium's import recorded.
 
         The store copies a file under a hidden name and renames it only once its fingerprint
-        checks, so a file at the path is the medium's whole file (D-584). A path that is empty,
-        absolute or climbs out with «..» names no file inside the store, as Media's own store
-        refuses such a path.
+        checks, so a file at the path is the medium's whole file (D-584). An empty path names
+        the store itself, which is no file. A path that is absolute, or that this computer's
+        system reads outside the store or climbing out with «..», names no file inside the
+        store, as Media's own store refuses such a path.
         """
-        path = PurePosixPath(store_path)
-        if not path.parts or path.is_absolute() or ".." in path.parts:
+        try:
+            place = inside(self._local_store, store_path)
+        except ValueError:
             return False
-        return self._local_store.joinpath(*path.parts).is_file()
+        return place.is_file()
 
     def get_sequence(self, sequence: SequenceId) -> Sequence:
         """Reads data that another module offers through this read-only view.

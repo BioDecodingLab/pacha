@@ -81,8 +81,20 @@ def test_the_real_kernels_pins_keep_mutmut_off_the_benchmarks_cores() -> None:
     if pins is None:
         pytest.skip("this computer has too few CPUs or cores to pin, or gives no affinity")
     timed_cores = {cpu for timed in pins.benchmarks for cpu in read_siblings(timed) or {timed}}
-    assert set(pins.benchmarks) | set(pins.others) <= os.sched_getaffinity(0)
+    assert set(pins.benchmarks) | set(pins.others) <= _affinity()
     assert not timed_cores & set(pins.others)
+
+
+def _affinity() -> set[int]:
+    """Give the CPUs that this process may use, which Linux alone of PACHA's systems reports.
+
+    pins_of_this_process returns None on macOS and Windows, so the test skips before it calls
+    this function there. The function tests sys.platform, because mypy, which checks the code
+    as each system, skips a call behind that test on the systems that lack it (D-1119).
+    """
+    if sys.platform == "linux":
+        return os.sched_getaffinity(0)
+    raise NotImplementedError(sys.platform)
 
 
 def _fake_tools(

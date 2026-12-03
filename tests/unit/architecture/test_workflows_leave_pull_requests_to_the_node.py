@@ -7,6 +7,11 @@ Each refused run of the hosted pull-request job then stopped a merge, because th
 merges no head that carries a failed check (D-1114). A workflow may still start by hand, on a
 schedule or on a push of a version tag.
 
+Two more tests hold the starts that the project lead set on 27 November 2026: installers.yml
+starts on a version tag or by hand, and systems.yml runs Windows every third day, macOS every
+sixth day, and either by hand. A change to when GitHub's machines run then changes these tests
+in the same pull request, where a reviewer sees it (D-1119).
+
 pyproject.toml declares no YAML reader, so these tests read the block under the key `on` as
 text. The reader knows the plain forms: one event name or a list of names on the line of `on`,
 a block list of event names, and a block of event keys with their filter keys under them. It
@@ -114,6 +119,58 @@ def _filters(lines: list[str]) -> frozenset[str]:
     return frozenset(keys)
 
 
+def _event_blocks(workflow: str) -> dict[str, list[str]]:
+    """Give each event that starts the workflow, with the lines of its block.
+
+    Args:
+        workflow: The text of a workflow file, whose key `on` begins at the first column.
+
+    Returns:
+        Each event's name, mapped to the lines below it without their comments, such as the
+        lines of `tags` under `push`. An event written without a block maps to no line.
+
+    Raises:
+        UnreadableStartError: When the text has no key `on`, or writes its starts in a form
+            that the module's docstring lists as refused.
+    """
+    lines = [_without_comment(line) for line in workflow.splitlines()]
+    index = next((at for at, line in enumerate(lines) if ON_LINE.match(line)), None)
+    if index is None:
+        raise UnreadableStartError(workflow)
+    inline = lines[index][lines[index].index(":") + 1 :].strip()
+    if inline:
+        return {name: [] for name in _flow_names(inline)}
+    # The block ends at the next key that starts at the first column. YAML lets the items of a
+    # list under `on` start there too.
+    block = [
+        line
+        for line in itertools.takewhile(
+            lambda line: not line or line[0] in " -", lines[index + 1 :]
+        )
+        if line
+    ]
+    if not block:
+        return {}
+    level = _indent(block[0])
+    starts: dict[str, list[str]] = {}
+    for at, line in enumerate(block):
+        if _indent(line) != level:
+            continue
+        if (item := ITEM_LINE.match(line)) is not None:
+            starts[item["item"]] = []
+            continue
+        found = KEY_LINE.match(line)
+        if found is None:
+            raise UnreadableStartError(line)
+        # A value on the event's line, such as a flow mapping or an alias, would hide its
+        # filters from this reader, so only a block below the event counts.
+        if found["rest"].strip():
+            raise UnreadableStartError(line)
+        own = itertools.takewhile(lambda deeper: _indent(deeper) > level, block[at + 1 :])
+        starts[found["key"]] = list(own)
+    return starts
+
+
 def _starts(workflow: str) -> dict[str, frozenset[str]]:
     """Give each event that starts the workflow, with the filter keys written under it.
 
@@ -128,42 +185,7 @@ def _starts(workflow: str) -> dict[str, frozenset[str]]:
         UnreadableStartError: When the text has no key `on`, or writes its starts in a form
             that the module's docstring lists as refused.
     """
-    lines = [_without_comment(line) for line in workflow.splitlines()]
-    index = next((at for at, line in enumerate(lines) if ON_LINE.match(line)), None)
-    if index is None:
-        raise UnreadableStartError(workflow)
-    inline = lines[index][lines[index].index(":") + 1 :].strip()
-    if inline:
-        return dict.fromkeys(_flow_names(inline), frozenset())
-    # The block ends at the next key that starts at the first column. YAML lets the items of a
-    # list under `on` start there too.
-    block = [
-        line
-        for line in itertools.takewhile(
-            lambda line: not line or line[0] in " -", lines[index + 1 :]
-        )
-        if line
-    ]
-    if not block:
-        return {}
-    level = _indent(block[0])
-    starts: dict[str, frozenset[str]] = {}
-    for at, line in enumerate(block):
-        if _indent(line) != level:
-            continue
-        if (item := ITEM_LINE.match(line)) is not None:
-            starts[item["item"]] = frozenset()
-            continue
-        found = KEY_LINE.match(line)
-        if found is None:
-            raise UnreadableStartError(line)
-        # A value on the event's line, such as a flow mapping or an alias, would hide its
-        # filters from this reader, so only a block below the event counts.
-        if found["rest"].strip():
-            raise UnreadableStartError(line)
-        own = itertools.takewhile(lambda deeper: _indent(deeper) > level, block[at + 1 :])
-        starts[found["key"]] = _filters(list(own))
-    return starts
+    return {event: _filters(lines) for event, lines in _event_blocks(workflow).items()}
 
 
 def _hosted_starts(starts: dict[str, frozenset[str]]) -> frozenset[str]:
@@ -330,3 +352,39 @@ def test_no_workflow_starts_for_a_pull_request_or_a_branch() -> None:
 
     assert workflows, f"no workflow found in {WORKFLOWS}"
     assert hosted == {}
+
+
+def test_the_installers_start_only_on_a_version_tag_or_by_hand() -> None:
+    workflow = (WORKFLOWS / "installers.yml").read_text(encoding="utf-8")
+
+    blocks = _event_blocks(workflow)
+
+    assert _starts(workflow) == {"push": frozenset({"tags"}), "workflow_dispatch": frozenset()}
+    assert [line.strip() for line in blocks["push"]] == [
+        "tags:",
+        '- "v[0-9]+.[0-9]+.[0-9]+"',
+        '- "v[0-9]+.[0-9]+.[0-9]+-*"',
+    ]
+
+
+def test_the_systems_run_windows_every_third_day_macos_every_sixth_or_by_hand() -> None:
+    workflow = (WORKFLOWS / "systems.yml").read_text(encoding="utf-8")
+
+    blocks = _event_blocks(workflow)
+
+    assert sorted(blocks) == ["schedule", "workflow_dispatch"]
+    assert [line.strip() for line in blocks["schedule"]] == [
+        '- cron: "0 3 */3 * *"',
+        '- cron: "0 4 */6 * *"',
+    ]
+
+
+def test_the_reader_gives_the_lines_of_each_event_without_their_comments() -> None:
+    workflow = (
+        "on:\n  schedule: # Windows\n    - cron: '0 3 */3 * *' # every third day\n"
+        "  workflow_dispatch:\njobs:\n"
+    )
+
+    blocks = _event_blocks(workflow)
+
+    assert blocks == {"schedule": ["    - cron: '0 3 */3 * *'"], "workflow_dispatch": []}

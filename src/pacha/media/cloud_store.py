@@ -13,7 +13,7 @@ through the protocol RemoteControl, which that adapter's RcloneControl serves.
 
 import hashlib
 from collections.abc import Mapping
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from types import MappingProxyType
 from typing import Final
 
@@ -24,6 +24,7 @@ from pacha.media.card_files import CardFile
 from pacha.media.domain import CardMedium
 from pacha.shared_kernel.enumerations import FolderKind
 from pacha.shared_kernel.identifiers import MediaId
+from pacha.shared_kernel.paths import joined
 
 # A coordinator's computer reads an original with GPS first; a member's computer reaches only
 # the shared folder, which holds the copy without GPS (D-354, D-881).
@@ -82,7 +83,7 @@ class RcloneCloudStore:
         Raises:
             OSError: When the card folder cannot be read.
         """
-        content = Path(card_folder).joinpath(*PurePosixPath(file.file).parts).read_bytes()
+        content = joined(Path(card_folder), file.file).read_bytes()
         medium = CardMedium.id_of(file.fingerprint)
         return self.restore_file(medium, content, folder)
 

@@ -5,7 +5,7 @@ its card. The shared behaviour of each fake and its adapter lives in test_port_c
 """
 
 import uuid
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 
 import pytest
 
@@ -177,3 +177,33 @@ def test_a_folder_with_a_camera_folder_is_one_card_with_all_below_it(tmp_path: P
 
 def test_the_table_names_the_adapter_of_each_port() -> None:
     assert (ADAPTERS.source_folder, ADAPTERS.media_store) == (CardFolder, LocalMediaStore)
+
+
+# The import reads the file on this computer, and each system names the card folder in its own
+# form; the node runs Linux, so each case hands store_path that system's pure path class.
+@pytest.mark.parametrize(
+    ("card_folder", "system_path"),
+    [
+        pytest.param("E:\\Survey 2026\\CAM03_R4", PureWindowsPath, id="a Windows drive"),
+        pytest.param("\\\\files-server\\pacha\\CAM03_R4", PureWindowsPath, id="a Windows share"),
+        pytest.param("/Volumes/CARD_A/CAM03_R4", PurePosixPath, id="a macOS volume"),
+    ],
+)
+def test_each_system_s_card_folder_puts_its_file_in_the_card_s_folder_of_the_store(
+    tmp_path: Path, card_folder: str, system_path: type[PurePath]
+) -> None:
+    card = _write(tmp_path / "CAM03_R4", {"DCIM/100MEDIA/IMG_0042.JPG": photo("JPEG")})
+    [file] = CardFolder().files(str(card))
+
+    path = store_path(card_folder, file, system_path)
+
+    assert path == PurePosixPath("CAM03_R4/DCIM/100MEDIA/IMG_0042.JPG")
+
+
+def test_a_windows_drive_root_names_no_card_folder_in_the_store(tmp_path: Path) -> None:
+    # TC-11 reads one named folder per card retrieval, so a whole drive names no card.
+    card = _write(tmp_path / "CAM03_R4", {"DCIM/100MEDIA/IMG_0042.JPG": photo("JPEG")})
+    [file] = CardFolder().files(str(card))
+
+    with pytest.raises(ValueError, match="no name of its own"):
+        store_path("E:\\", file, PureWindowsPath)
