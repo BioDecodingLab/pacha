@@ -297,6 +297,12 @@ The following suites run before every release. Each case of the tampering suite 
 
 [D-1047](decisions.md#rules-of-the-code) runs the same tests on Windows, macOS and Linux. Until the repository goes public, the macOS tests run a few times a week instead of on every change. A private repository on GitHub's free plan gets about 190 minutes of macOS build time a month, and the tests stay within it ([D-1065](decisions.md#repository-release-and-documents)). [D-1104](decisions.md#repository-release-and-documents) builds every installer on GitHub's machines. A candidate tag's installers have a budget of about 65 minutes, 15 on Linux and 25 each on Windows and macOS, which cost about 1.89 of the 12 dollars that GitHub gives each month.
 
+The workflow `.github/workflows/systems.yml` runs the Python suite on Windows every third night and on macOS every sixth, and a person can start either by hand. Both jobs install rclone v1.76.0, the version of the node's container, through `tools/installer_parts.py`, which checks the archive's SHA-256. The tests of the cloud store run that program ([D-263](decisions.md#privacy-and-storage)). Neither job installs FFmpeg, because no test runs FFmpeg's programs and PyAV's wheel carries FFmpeg's libraries. Both jobs skip the benchmarks, since a shared machine's timings vary, and the node measures the budgets instead ([D-1119](decisions.md#rules-of-the-code)).
+
+The macOS job stops at 20 minutes. Its run of 27 November 2026 took 12 minutes 35 seconds against a former limit of 15, and the suite grows with each task. A job that reaches its limit is cancelled: it spends its minutes and gives no result.
+
+Every warning fails its test, with one exception that `pyproject.toml` names. PyTorch warns once per process when a Mac's only graphics lack Metal 2.0, as GitHub's virtual Macs do. The worker never trains on Apple's graphics, so the suite ignores that warning, and `tests/unit/support/test_warning_filters.py` checks that a warning about another Metal version still fails.
+
 ## Rules for writing a test
 
 The following rules apply to every test:

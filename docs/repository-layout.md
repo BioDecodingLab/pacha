@@ -345,7 +345,7 @@ The node runs every check of a pull request ([D-1119](decisions.md#rules-of-the-
 | Workflow | When it runs | What it runs |
 | --- | --- | --- |
 | `pull-request.yml` | By hand only | Ruff, mypy, import-linter and the unit tests on Ubuntu 24.04, steps that `scripts/check.sh` runs on every pull request. |
-| `systems.yml` | Windows on days 1, 4, 7 and every third day after; macOS on days 1, 7, 13, 19, 25 and 31; either by hand | The Python suite without the `network` and `private_data` tests, on Windows Server 2025 and macOS 15. `uv sync` builds the Rust loops on each system, so the tests of `pacha_loops` run there too. |
+| `systems.yml` | Windows on days 1, 4, 7 and every third day after; macOS on days 1, 7, 13, 19, 25 and 31; either by hand | The Python suite without the `network` and `private_data` tests, on Windows Server 2025 and macOS 15. `uv sync` builds the Rust loops on each system, so the tests of `pacha_loops` run there too. Each job installs rclone v1.76.0 and skips the benchmarks, and the macOS job stops at 20 minutes. |
 | `installers.yml` | A version tag such as `v1.0.0` or `v1.0.0-rc.1`; or by hand | `scripts/installer.sh` on Ubuntu 24.04, Windows Server 2025 and macOS 15 with Apple silicon: each installer, its install, the packed core's tests and the smoke journey ([contributing](contributing.md#a-version-tag-builds-the-three-installers-on-githubs-machines)). |
 
 ## Three test folders belong to their authors
