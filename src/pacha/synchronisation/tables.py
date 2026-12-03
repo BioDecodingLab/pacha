@@ -16,7 +16,7 @@ from pacha.shared_kernel.files import Module, OwnFile, Tables, own_file_path
 
 TABLES: Final = Tables(
     module=Module.SYNCHRONISATION,
-    version=11,
+    version=12,
     statements=(
         (
             'CREATE TABLE "blanking_act" (\n'
@@ -297,7 +297,10 @@ TABLES: Final = Tables(
             "  -- CardId: the card whose files the task uploads\n"
             '  "card" TEXT NOT NULL PRIMARY KEY,\n'
             '  "task" TEXT NOT NULL, -- TaskId: the card\'s task in the list (D-1059)\n'
-            '  "state" TEXT NOT NULL -- UploadTaskState: why the upload did not finish\n'
+            '  "state" TEXT NOT NULL, -- UploadTaskState: why the upload did not finish\n'
+            "  -- Optional[DateTime] (D-371): the later stamp of its last restart\n"
+            '  "restart_stamp" TEXT,\n'
+            '  "restart_record" TEXT -- Optional[RecordId]: the record of its last restart\n'
             ") STRICT"
         ),
         (

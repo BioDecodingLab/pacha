@@ -10,7 +10,8 @@ A file counts only after the following, in this order (D-370, D-581, D-590):
    file's place in its key's series (D-1046, UC-10 E13, E15).
 5. Every stamp it carries verifies, and two notaries' stamps fix the file's arrival (D-371,
    UC-10 E16). Until two stamps check out the file waits, and its author's next file carries
-   them (D-597).
+   them (D-597). A file that comes back after that next file, such as one restored from a
+   backup, takes the stamps that the next file carried (UC-15 V5.4).
 6. No accepted file with the same fingerprint arrived as early. A copy of an accepted file is
    kept, marked repeated or rejected, and adds nothing, unless its stamps give the earlier
    arrival: then it takes that file's place (UC-10 E16, E17, D-601).

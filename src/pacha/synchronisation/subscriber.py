@@ -21,7 +21,7 @@ from pacha.shared_kernel.files import Module, OwnFile
 from pacha.shared_kernel.frozen import FrozenModel
 from pacha.shared_kernel.records import Record, Verdict
 from pacha.shared_kernel.values import ArrivalKey, Fingerprint
-from pacha.synchronisation import card_changes, records, weights
+from pacha.synchronisation import card_changes, records, transfer_restarts, weights
 from pacha.synchronisation.store import MembershipRows
 
 
@@ -207,6 +207,9 @@ HANDLERS: Final[Mapping[str, AnyHandlerFactory[OwnFile]]] = MappingProxyType(
         # Media's record of each card file notes its card, so the upload reads only the cards
         # whose media changed since it last read them (pacha.synchronisation.card_changes).
         **card_changes.HANDLERS,
+        # Media's record of a restarted photo transfer starts the card's cancelled upload again
+        # (pacha.synchronisation.transfer_restarts).
+        **transfer_restarts.HANDLERS,
     }
 )
 
@@ -221,6 +224,8 @@ HANDLERS: Final[Mapping[str, AnyHandlerFactory[OwnFile]]] = MappingProxyType(
 # them, so her row comes back and goes again.
 # The table changed_card stays out too: the upload clears a card once it read the card, which no
 # replay could rebuild. A replay notes every card again, which costs one read of each card.
+# The table upload_task stays out as well: the upload writes its rows, and each row keeps the
+# arrival key of its last restart, so a replay restarts no upload twice.
 _DERIVED_TABLES: Final = (
     "organisation",
     "role_grant",

@@ -683,6 +683,18 @@ ADDITIONS: Final[Mapping[Module, tuple[Addition, ...]]] = MappingProxyType(
                     _required("card", "TEXT", "CardId: the card whose files the task uploads"),
                     _required("task", "TEXT", "TaskId: the card's task in the list (D-1059)"),
                     _required("state", "TEXT", "UploadTaskState: why the upload did not finish"),
+                    # The arrival key of the last restart that the card took, so a replay of
+                    # that record or of an earlier one restarts nothing (C52 of D-1079, D-1091).
+                    _optional(
+                        "restart_stamp",
+                        "TEXT",
+                        "Optional[DateTime] (D-371): the later stamp of its last restart",
+                    ),
+                    _optional(
+                        "restart_record",
+                        "TEXT",
+                        "Optional[RecordId]: the record of its last restart",
+                    ),
                 ),
                 key=("card",),
             ),
