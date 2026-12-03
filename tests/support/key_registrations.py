@@ -1,0 +1,156 @@
+"""Key registrations that wait on a computer, for the tests of countersigning (UC-10 V6, E30).
+
+A new computer's first record file carries the registration of its key and waits on every other
+computer until a countersignature makes the key trusted (D-954). These helpers write such a file
+with the core's own writer and keep it as the exchange keeps a file that waits for its key, or
+keep a record as arrived in an accepted file of a given key.
+"""
+
+import dataclasses
+import datetime as dt
+import hashlib
+from collections.abc import Sequence
+from typing import Final
+
+from pacha.shared_kernel.files import OwnFile
+from pacha.shared_kernel.identifiers import ComputerKeyId, PersonId
+from pacha.shared_kernel.record_files import Ed25519Signer, WrittenRecordFile, write_record_file
+from pacha.shared_kernel.records import Record, Verdict, encode_record
+from pacha.shared_kernel.services import TrustedClock
+from pacha.shared_kernel.values import Fingerprint
+from pacha.synchronisation.domain import ComputerKey
+from pacha.synchronisation.exchange_store import (
+    ExchangeStore,
+    FileState,
+    ReadRecord,
+    ReceivedFile,
+)
+from pacha.synchronisation.records import RecordMaker
+from tests.support.record_check import first_line_for
+
+_CHANGED: Final = "its line no longer matches the fingerprint that its author signed"
+
+
+def new_key_file(
+    person: PersonId, clock: TrustedClock, *, more: Sequence[Record] = ()
+) -> tuple[ComputerKey, WrittenRecordFile]:
+    """Make a new key and the first record file that it signs, with its registration first.
+
+    Args:
+        person: The person whose new computer makes the key.
+        clock: The trusted clock, which times the key and its records.
+        more: Records that follow the registration in the same file.
+
+    Returns:
+        The key, with its private part, and its file.
+    """
+    key = ComputerKey.create(person, clock=clock)
+    registration = key.record_of(RecordMaker(clock, key.computer_key), act="make_computer_key")
+    return key, record_file_of(key, [registration, *more])
+
+
+def record_file_of(key: ComputerKey, records: Sequence[Record]) -> WrittenRecordFile:
+    """Write a key's first record file with the records given, in their order.
+
+    Args:
+        key: The key that signs the file, with its private part.
+        records: The file's records.
+
+    Returns:
+        The file.
+    """
+    signer = Ed25519Signer(key.private)
+    lines = [encode_record(record) for record in records]
+    return write_record_file(first_line_for(signer, 1, None), lines, signer)
+
+
+def keep_waiting(
+    own: OwnFile, key: ComputerKey, file: WrittenRecordFile, clock: TrustedClock
+) -> str:
+    """Keep a file in a computer's exchange rows as a file that waits for its key (UC-10 V6).
+
+    Args:
+        own: The computer's module file.
+        key: The key that signed the file.
+        file: The file.
+        clock: The trusted clock, which dates the sight of the file.
+
+    Returns:
+        The file's path in the store.
+    """
+    path = f"shared-folder/records/{key.computer_key[:16]}-0001.jsonl"
+    ExchangeStore(own).note_file(
+        ReceivedFile(
+            path=path,
+            key=key.computer_key,
+            folder="shared-folder",
+            number=1,
+            fingerprint=None,
+            state=FileState.WAITING_FOR_KEY,
+            reason="this computer holds no registration of the file's key yet",
+            arrived_at=None,
+            seen_at=clock.now(),
+            content=file.content,
+        )
+    )
+    return path
+
+
+def keep_waiting_records(
+    own: OwnFile, key: ComputerKey, records: Sequence[Record], clock: TrustedClock
+) -> str:
+    """Write a key's first record file with the records given, and keep it as a file that waits.
+
+    Args:
+        own: The computer's module file.
+        key: The key that signs the file, with its private part.
+        records: The file's records, in their order.
+        clock: The trusted clock, which dates the sight of the file.
+
+    Returns:
+        The file's path in the store.
+    """
+    return keep_waiting(own, key, record_file_of(key, records), clock)
+
+
+def keep_arrived_in_file(
+    own: OwnFile,
+    record: Record,
+    file_key: ComputerKeyId,
+    *,
+    arrived_at: dt.datetime | None = None,
+    counts: bool = True,
+) -> None:
+    """Keep a record as arrived in an accepted file that a key signed, as the exchange keeps it.
+
+    The trust in a countersignature reads the key that signed the file that carried it, never
+    the record's envelope (D-954). A test therefore names the file's key apart from the record's.
+
+    Args:
+        own: The computer's module file.
+        record: The record; ``counts`` gives its verdict.
+        file_key: The key that signed the file.
+        arrived_at: The file's later stamp; the record's own time by default.
+        counts: Whether the record counts. A record that does not count stands for a line that
+            someone changed in the cloud store, which the file still carries (UC-10 E13).
+    """
+    stamp = record.time if arrived_at is None else arrived_at
+    digest = hashlib.sha256(f"{record.identifier} {file_key}".encode()).hexdigest()
+    file = ReceivedFile(
+        path=f"shared-folder/records/{file_key[:16]}-{digest[:8]}.jsonl",
+        key=file_key,
+        folder="shared-folder",
+        number=1,
+        fingerprint=Fingerprint(digest),
+        state=FileState.WAITING_FOR_STAMPS,
+        reason=None,
+        arrived_at=None,
+        seen_at=stamp,
+        content=None,
+    )
+    read = ReadRecord.read(encode_record(record))
+    if not counts:
+        # The arrival check keeps a changed line's record, with its reason, as not counted (D-370).
+        judged = read.record.model_copy(update={"verdict": Verdict.NOT_COUNTED, "reason": _CHANGED})
+        read = dataclasses.replace(read, record=judged)
+    ExchangeStore(own).settle(file, [read], stamp)

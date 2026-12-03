@@ -8,9 +8,8 @@ exchange once, at its start.
 """
 
 import contextlib
-import json
 import uuid
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
@@ -23,10 +22,9 @@ from pacha.shared_kernel.enumerations import (
     SynchronisationScope,
     SynchronisationTrigger,
 )
-from pacha.shared_kernel.files import OwnFile, to_column
+from pacha.shared_kernel.files import OwnFile
 from pacha.shared_kernel.identifiers import ComputerKeyId, OrganisationId, PersonId
 from pacha.shared_kernel.record_files import RecordSigner
-from pacha.shared_kernel.records import Verdict
 from pacha.shared_kernel.services import RecordOutbox, TrustedClock
 from pacha.shared_kernel.work import BackgroundWork
 from pacha.synchronisation.arrival_check import rust_file_check
@@ -39,6 +37,7 @@ from pacha.synchronisation.exchange_store import (
     OwnWaitingRecords,
 )
 from pacha.synchronisation.incoming import Incoming
+from pacha.synchronisation.key_trust import TrustedKeys
 from pacha.synchronisation.media_upload import MediaUpload, UploadParts
 from pacha.synchronisation.outgoing import Outgoing
 from pacha.synchronisation.ports import (
@@ -151,8 +150,8 @@ class ThisComputersKey:
 
     A founding makes the key while the core runs, so the core asks before each act, as
     ``ThisComputersWaiting`` asks before each hand-on. The key comes from ``this_computer``,
-    which reads the founding records alone, so the key that a sign-up makes counts only once the
-    tasks that join a computer teach ``this_computer`` to find it.
+    which finds a registered key only once the module's file holds the founding record, so the
+    key that a sign-up makes counts only after the founding record arrives.
     """
 
     def __init__(self, own: OwnFile, secrets: SecretStore) -> None:
@@ -178,17 +177,18 @@ class ThisComputersKey:
         return None if computer is None else computer.key
 
 
-class NoCountersignedKeys(SigningKeys):
-    """The keys that a coordinator's computer countersigned, of which none is read yet.
+class NoExtraKeys(SigningKeys):
+    """No key beyond those that the module's own records make trusted.
 
-    Task S4 reads the countersigned registrations (UC-10 V6, D-954). Until then a file of any key
-    but the founder's first one waits for its key, unapplied.
+    The exchange reads the chain of trust from the module's file (``TrustedKeys``), so the
+    running core trusts no key from anywhere else (UC-10 V6, D-954). A test hands the
+    exchange a registry of its computers' keys here instead.
     """
 
     _KNOWN: Final[Mapping[ComputerKeyId, bytes]] = MappingProxyType({})
 
     def public_key_of(self, key: ComputerKeyId) -> bytes | None:
-        """Know no countersigned key.
+        """Know no key that the module's records do not name.
 
         Args:
             key: The computer's key, by its full fingerprint.
@@ -233,65 +233,77 @@ class OwnKey(SigningKeys):
 
 
 class FounderKey(SigningKeys):
-    """Trusts the founder's first key, which the founding record carries, then the countersigned.
+    """Trusts the first key of this computer's own founding record, then the other sources.
 
-    The founding record holds the first key's public part beside its fingerprint, so a computer
-    checks the founder's files with no countersignature (UC-10 V6, D-954). The founding record is
-    a counted arrived record, or a record of this computer's own that waits in the outbox.
+    On the founder's computer, the founding record waits in the outbox until its file goes up,
+    and no arrived record names its first key yet (UC-10 V6, D-954). Once the record arrives,
+    ``TrustedKeys`` trusts the first key of the organisation's founding record on every computer.
+    The outbox holds only this computer's own records, so no other computer's founding record
+    trusts a key here.
     """
 
-    def __init__(
-        self,
-        own: OwnFile,
-        outbox: RecordOutbox,
-        folders: FolderPlan,
-        countersigned: SigningKeys,
-    ) -> None:
-        """Read the founding records from the module's file and the outbox.
+    def __init__(self, outbox: RecordOutbox, folders: FolderPlan, others: SigningKeys) -> None:
+        """Read this computer's founding record from the outbox.
 
         Args:
-            own: The module's own file.
             outbox: The outbox, which holds this computer's records not yet sent.
             folders: The folders whose waiting records the outbox lists.
-            countersigned: The keys that a coordinator's computer countersigned.
+            others: The sources of every other trusted key.
         """
-        self._own = own
         self._outbox = outbox
         self._folders = folders
-        self._countersigned = countersigned
+        self._others = others
 
     def public_key_of(self, key: ComputerKeyId) -> bytes | None:
-        """Give the public key of the founder's first key, or of a countersigned key.
+        """Give the public key of this computer's own founding key, or ask the other sources.
 
         Args:
             key: The computer's key, by its full fingerprint.
 
         Returns:
-            The 32 bytes of the public key, or None while no record makes the key trusted.
+            The 32 bytes of the public key, or None while no source trusts the key.
         """
-        for body in self._founding_bodies():
-            if body.get("computer_key") == key:
-                return bytes.fromhex(str(body["computer_public_key"]))
-        return self._countersigned.public_key_of(key)
-
-    def _founding_bodies(self) -> Iterator[Mapping[str, object]]:
-        rows = self._own.connection.execute(
-            "SELECT body FROM record WHERE type = ? AND verdict = ?",
-            (FOUNDING_RECORD, to_column(Verdict.COUNTS)),
-        ).fetchall()
-        for (body,) in rows:
-            yield json.loads(str(body))
         for folder in self._folders.written():
             for record in self._outbox.records_for(folder):
-                if record.type == FOUNDING_RECORD:
-                    yield record.body
+                if record.type == FOUNDING_RECORD and record.body.get("computer_key") == key:
+                    return bytes.fromhex(str(record.body["computer_public_key"]))
+        return self._others.public_key_of(key)
+
+
+def signing_keys(
+    own: OwnFile,
+    outbox: RecordOutbox,
+    folders: FolderPlan,
+    signer: RecordSigner,
+    others: SigningKeys,
+) -> SigningKeys:
+    """Compose the sources of the public keys that check each arriving file (UC-10 V6, D-954).
+
+    Beside this computer's own key, only the first key of the organisation's founding record and
+    the countersigned keys count. A founding record that another key's file carries trusts no
+    key, so a member cannot make a key trusted without a coordinator's countersignature.
+
+    Args:
+        own: The module's own file, which holds the chain of trust.
+        outbox: The outbox, which holds this computer's records not yet sent.
+        folders: The folders whose waiting records the outbox lists.
+        signer: The signer of this computer's key, from the secure store (D-885).
+        others: The sources of keys that the module's records do not name.
+
+    Returns:
+        This computer's own key first, then its own founding record in the outbox, then the
+        chain of trust of the module's file, and the other sources last.
+    """
+    return OwnKey(signer, FounderKey(outbox, folders, TrustedKeys(own, others)))
 
 
 def this_computer(own: OwnFile, secrets: SecretStore) -> ThisComputer | None:
     """Name this computer's organisation and key, or None on a computer of no organisation.
 
-    The key is the founder's first key whose private part the secure store holds (D-885). The
-    tasks that join a computer to an organisation add the key of a joining computer.
+    The key is the founder's first key whose private part the secure store holds (D-885), or
+    else the newest registered key that it holds. A computer restored from a backup makes a new
+    key and forgets its old one, so only the new key signs from then on (UC-10 E12.3, D-601).
+    The tasks that join a computer to an organisation add the key of a joining computer.
 
     Args:
         own: The module's own file.
@@ -303,13 +315,23 @@ def this_computer(own: OwnFile, secrets: SecretStore) -> ThisComputer | None:
     Raises:
         SecretStoreError: When the secure store refuses to answer.
     """
-    rows = own.connection.execute("SELECT organisation, computer_key FROM founding_record")
-    for organisation, key in rows.fetchall():
-        try:
-            secrets.signer_of(ComputerKeyId(str(key)))
-        except SigningKeyMissingError:
-            continue
-        return ThisComputer(OrganisationId(uuid.UUID(str(organisation))), ComputerKeyId(str(key)))
+    rows = own.connection.execute(
+        "SELECT organisation, computer_key FROM founding_record"
+    ).fetchall()
+    # The row order is the order in which the registrations were written, so the newest key
+    # comes first: after a restore, the new key alone signs (UC-10 E12.3, D-601).
+    registered = own.connection.execute(
+        'SELECT "computer_key" FROM "computer_key" WHERE "revoked" = 0 ORDER BY rowid DESC'
+    ).fetchall()
+    for organisation, founding_key in rows:
+        for key in (founding_key, *(row[0] for row in registered)):
+            try:
+                secrets.signer_of(ComputerKeyId(str(key)))
+            except SigningKeyMissingError:
+                continue
+            return ThisComputer(
+                OrganisationId(uuid.UUID(str(organisation))), ComputerKeyId(str(key))
+            )
     return None
 
 
@@ -354,7 +376,8 @@ class ExchangeServices:  # pylint: disable=too-many-instance-attributes  # One f
         folders: The folders that this computer exchanges (D-354).
         notary: The notaries that stamp each sent file (D-597).
         stamps: The check of the stamps of each arriving file (D-370).
-        countersigned: The keys that a coordinator's computer countersigned (D-954).
+        extra_keys: The keys that the module's records do not name, which the chain of trust
+            asks last; the running core knows none (D-954).
         time: The sources of the time, which every exchange asks again (D-371). The trusted
             clock of the core's ports must be the same object, so that the acts read the
             time that the check kept.
@@ -368,7 +391,7 @@ class ExchangeServices:  # pylint: disable=too-many-instance-attributes  # One f
     folders: FolderPlan
     notary: NotaryPort
     stamps: StampChecker
-    countersigned: SigningKeys
+    extra_keys: SigningKeys
     time: TimeCheck
     hashes: ProviderHashes | None = None
     kept: OrganisationFolderStore | None = None
@@ -440,9 +463,12 @@ class FoundedExchange(ExchangeRun):
         with contextlib.suppress(TimeSourceError):
             services.time.check()
         store = ExchangeStore(parts.own)
-        keys = OwnKey(
+        keys = signing_keys(
+            parts.own,
+            parts.outbox,
+            services.folders,
             parts.secrets.signer_of(computer.key),
-            FounderKey(parts.own, parts.outbox, services.folders, services.countersigned),
+            services.extra_keys,
         )
         outgoing = Outgoing(
             computer=computer,

@@ -34,7 +34,7 @@ from pacha.synchronisation.exchange_sources import (
     ExchangeServices,
     FolderList,
     FoundedExchange,
-    NoCountersignedKeys,
+    NoExtraKeys,
     ThisComputersWaiting,
 )
 from pacha.synchronisation.exchange_store import ArrivalHistory
@@ -121,7 +121,7 @@ def _founder(folder: Path, media: FakeMediaFiles, apart: WorkApart) -> Iterator[
             folders=folders,
             notary=NotaryList(world.notaries, world.stopwatch),
             stamps=FakeStampChecker(),
-            countersigned=NoCountersignedKeys(),
+            extra_keys=NoExtraKeys(),
             time=world.clock,
             hashes=StoreHashes(store),
             kept=FakeOrganisationFolders(ROOT),

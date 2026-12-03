@@ -4,8 +4,9 @@ The steps run in this order, each said in plain words on screen: pack, send, loo
 download and check, apply, tell. ``Outgoing`` does the first two and ``Incoming`` the next
 three, and this class runs them, refuses to send from a restored backup (UC-10 E12), lists the
 exchange as background work that nobody can cancel (D-1059) and keeps one row in the exchange
-log. The schedule that decides when an exchange runs lives apart in ``schedule`` (C15 of
-D-1066).
+log. A computer whose outbox holds records of another key receives before it sends and drops
+those that the store already holds (UC-10 E12.3). The schedule that decides when an exchange runs
+lives apart in ``schedule`` (C15 of D-1066).
 
 A failure of the cloud store ends the exchange without an error for the caller, and the log
 keeps its outcome: the records still wait in the outbox, and the next exchange sends them whole
@@ -126,8 +127,9 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
             self._outgoing.remembers()
             self._refuse_unremembered_files()
             progress = self._work.start(TaskKind.SYNCHRONISATION, member, None)
+            self._drop_stored_records(tally)
             self._send(trigger, started, tally)
-            tally.received = self._incoming.receive()
+            tally.received = _sum(tally.received, self._incoming.receive())
             self._outgoing.carry_stamps(member)
         except CloudStoreError as error:
             outcome, reason = _outcome_of(error), str(error)
@@ -164,6 +166,27 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
             sent = self._outgoing.send(path)
             tally.sent_files += sent.files
             tally.sent_records += sent.records
+
+    def _drop_stored_records(self, tally: _Tally) -> None:
+        """Receive first, then drop each waiting record of another key that already arrived.
+
+        After ``make_computer_key``, a computer restored or copied before its last send still
+        holds records of its old key, and the store may hold them already in a file of that key.
+        Receiving before sending finds them, so the new key sends only the rest (UC-10 E12.3). A
+        record of another key that has not arrived stays and goes up, and a copy that still goes
+        up twice keeps the earliest stamp (D-601).
+        """
+        earlier = [
+            record
+            for folder in self._folders.written()
+            for record in self._outbox.records_for(folder)
+            if record.key != self._computer.key
+        ]
+        if not earlier:
+            return
+        tally.received = _sum(tally.received, self._incoming.receive())
+        stored = self._store.arrived_among([record.identifier for record in earlier])
+        self._outbox.remove([record for record in earlier if record.identifier in stored])
 
     def _refuse_unremembered_files(self) -> None:
         """Raise when the store holds a file of this computer's key that it did not send."""
@@ -260,6 +283,10 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
             progress.finish()
         else:
             progress.fail(reason or outcome.value)
+
+
+def _sum(first: Received, second: Received) -> Received:
+    return Received(files=first.files + second.files, records=first.records + second.records)
 
 
 def _outcome_of(error: CloudStoreError) -> ExchangeOutcome:

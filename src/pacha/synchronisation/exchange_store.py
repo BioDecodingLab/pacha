@@ -379,6 +379,25 @@ class ExchangeStore:
                 fresh += _keep_record(connection, read, arrived_at, fingerprint)
         return fresh
 
+    def arrived_among(self, identifiers: Sequence[RecordId]) -> set[RecordId]:
+        """Tell which of some records already arrived on this computer, in any file.
+
+        Args:
+            identifiers: The records' identifiers.
+
+        Returns:
+            The identifiers of those that the record table holds.
+        """
+        connection = self._own.connection
+        return {
+            identifier
+            for identifier in identifiers
+            if connection.execute(
+                'SELECT 1 FROM "record" WHERE "id" = ?', (str(identifier),)
+            ).fetchone()
+            is not None
+        }
+
     def log(self, entry: ExchangeEntry) -> None:
         """Add one row to the exchange log.
 

@@ -10,6 +10,7 @@ behind it. A body raises NotImplementedError until the task that builds the oper
 # pylint: disable=too-many-lines  # The generator writes every item of the design here.
 
 import datetime as dt
+import uuid
 from dataclasses import dataclass
 
 from pacha.shared_kernel import dtos
@@ -99,6 +100,12 @@ from pacha.synchronisation.domain import (
 )
 from pacha.synchronisation.errors import ComputerLoginInUse
 from pacha.synchronisation.exchange_sources import ExchangeRun
+from pacha.synchronisation.key_trust import (
+    founder_key,
+    spare_keys,
+    vouched_key,
+    waiting_registrations,
+)
 from pacha.synchronisation.ports import (
     CloudStoreError,
     DiskLockPort,
@@ -339,7 +346,12 @@ class Synchronisation:
             computer_key: A key registration with this identifier waits on this computer (UC-10
                 V6.1, UC-44 main.4).
         """
-        raise NotImplementedError
+        registered = self._find_key_by_id(computer_key)
+        countersignature = registered.countersign(coordinator_computer)
+        # The coordinator's own key signs the act, so her record file proves it (D-954).
+        maker = RecordMaker(self._collaborators.clock, coordinator_computer)
+        author = self._holder_here(coordinator_computer)
+        self._send([countersignature.record_of(maker, registered, author)])
 
     def create_person(self, coordinator: PersonId, person: PersonData) -> None:
         """Creates a person and an invitation to sign up.
@@ -553,7 +565,20 @@ class Synchronisation:
             RecoveryCodeNotRecognised: The recovery code does not spell the spare key of the
                 coordinator (UC-10 E30.2).
         """
-        raise NotImplementedError
+        self._find_person(coordinator)
+        spare = self._find_spare_key(coordinator)
+        spelled = spare.spells(recovery_code)
+        new_key = self._find_uncountersigned_key(coordinator)
+        if not spelled:
+            message = "the recovery code does not spell the coordinator's spare key"
+            raise errors.RecoveryCodeNotRecognised(message)
+        countersignature = SpareKey.unlocked(coordinator, recovery_code).countersign(
+            new_key.computer_key
+        )
+        # The new key's computer writes the record; the spare key's signature inside it is
+        # what every computer checks (D-1004).
+        maker = RecordMaker(self._collaborators.clock, new_key.computer_key)
+        self._send([countersignature.record_of(maker, new_key, coordinator)])
 
     def found_organisation(
         self, founder: StorageAccess, place: StoragePlaceId, details: FoundingDetails
@@ -1775,7 +1800,20 @@ class Synchronisation:
         Args:
             member: A person with this identifier exists in the organisation (UC-10 pre).
         """
-        raise NotImplementedError
+        self._find_person(member)
+        with self._own.transaction() as connection:
+            old_keys = MembershipRows(connection).keys_of(member)
+        secrets = self._collaborators.secrets
+        new_key = ComputerKey.create(member, clock=self._collaborators.clock)
+        secrets.store_key(new_key)
+        # The new key signs its own registration, as the first act of a new computer, and a
+        # coordinator's computer countersigns it later (D-954).
+        maker = RecordMaker(self._collaborators.clock, new_key.computer_key)
+        self._send([new_key.record_of(maker, act="make_computer_key")])
+        # Another computer may hold the old key too, and two writers of one key would clash in
+        # its series, so this computer never signs with the old key again (D-601).
+        for key in old_keys:
+            secrets.forget_private_key(key)
 
     def pack_bundles(self, coordinator: PersonId) -> None:
         """Packs the record files of each past week not yet bundled into one bundle per folder.
@@ -1872,7 +1910,11 @@ class Synchronisation:
                 V6.1, UC-44 main.4).
             reason: The reason is not empty (UC-10 V6.1, UC-44 E15.1).
         """
-        raise NotImplementedError
+        registered = self._find_key_by_id(computer_key)
+        rejection = registered.reject(coordinator_computer, reason)
+        maker = RecordMaker(self._collaborators.clock, coordinator_computer)
+        author = self._holder_here(coordinator_computer)
+        self._send([rejection.record_of(maker, registered, author)])
 
     def replace_storage_client(self, coordinator: PersonId, client: StorageClient) -> None:
         """Creates a client record, signed by the coordinator.
@@ -2376,21 +2418,80 @@ class Synchronisation:
         Steps that call it: countersign_key_registration 2, reject_key_registration 2 and
         get_computer_key_state 2.
         """
-        raise NotImplementedError
+        waiting = waiting_registrations(self._own).get(computer_key)
+        if waiting is None:
+            # P2 makes the caller name a registration that waits here (UC-10 V6.1).
+            message = f"no registration of key {computer_key} waits on this computer"
+            raise UnknownIdentifierError(message)
+        return waiting.key()
 
     def _find_spare_key(self, coordinator: PersonId) -> SpareKey:
         """Basic query: returns stored data and changes nothing.
 
         Steps that call it: enter_recovery_code 2.
         """
-        raise NotImplementedError
+        for spare in spare_keys(self._own).values():
+            if spare.person == coordinator:
+                return spare
+        message = f"no counted founding record names a spare key of {coordinator}"
+        raise UnknownIdentifierError(message)
 
     def _find_uncountersigned_key(self, coordinator: PersonId) -> ComputerKey:
         """Basic query: returns stored data and changes nothing.
 
         Steps that call it: enter_recovery_code 4.
         """
-        raise NotImplementedError
+        with self._own.transaction() as connection:
+            keys = MembershipRows(connection).keys_of(coordinator)
+        founder = founder_key(self._own)
+        for key in keys:
+            # The founder's first key is trusted from the organisation's founding record, and a
+            # countersigned key needs nothing more. A member can plant a later founding record
+            # that names her new key, so only the chain of trust names the founder's (D-954).
+            if key == founder or vouched_key(self._own, key) is not None:
+                continue
+            try:
+                public_key = self._collaborators.secrets.signer_of(key).public_key()
+            except SigningKeyMissingError:
+                continue
+            return ComputerKey.registered(coordinator, self._computer_of(key), public_key)
+        # P2 makes the caller come here only while her new key waits (UC-10 E30.1).
+        message = f"no key of {coordinator} on this computer waits for a countersignature"
+        raise UnknownIdentifierError(message)
+
+    def _holder_here(self, key: ComputerKeyId) -> PersonId:
+        """Give the person whose key this computer holds, for the author of a key's answer.
+
+        Args:
+            key: A key whose private part this computer's secure store keeps (D-885).
+
+        Returns:
+            The person registered under the key.
+
+        Raises:
+            UnknownIdentifierError: When no key of a person has the fingerprint here, or this
+                computer does not hold it.
+        """
+        row = self._own.connection.execute(
+            'SELECT "person" FROM "computer_key" WHERE "computer_key" = ? AND "revoked" = 0',
+            (key,),
+        ).fetchone()
+        try:
+            self._collaborators.secrets.signer_of(key)
+        except SigningKeyMissingError:
+            row = None
+        if row is None:
+            # P1 makes the caller name a coordinator's key that this computer holds (UC-10 V6.1).
+            message = f"this computer holds no registered key {key}"
+            raise UnknownIdentifierError(message)
+        return PersonId(uuid.UUID(str(row[0])))
+
+    def _computer_of(self, key: ComputerKeyId) -> ComputerId:
+        """Give the computer that a registered key names."""
+        row = self._own.connection.execute(
+            'SELECT "computer" FROM "computer_key" WHERE "computer_key" = ?', (key,)
+        ).fetchone()
+        return ComputerId(uuid.UUID(str(row[0])))
 
     def _find_founding_record(self) -> FoundingRecord:
         """Basic query: returns stored data and changes nothing.
