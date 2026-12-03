@@ -434,6 +434,8 @@ def _models(parts: ComposedModule) -> Models:
         cloud_files=unbuilt,
         scopes=unbuilt,
         runs=unbuilt,
+        values=unbuilt,
+        hardware=unbuilt,
     )
     return Models(parts.own, ports)
 

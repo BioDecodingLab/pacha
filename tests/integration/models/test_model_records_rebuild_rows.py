@@ -59,7 +59,7 @@ def test_a_second_computer_rebuilds_the_same_models_from_the_record_file(tmp_pat
             reader.history.land(*arrivals[3:])
             reader.outbox.bus.catch_up()
             assert _digest(tmp_path / "reader") == _digest(tmp_path / "author")
-            gone = reader.rows("SELECT model FROM file_deleted_for_good")
+            gone = reader.rows("SELECT model, space_freed FROM file_deleted_for_good")
     assert read_back == records
     assert [r.type for r in records] == [
         "Model",
@@ -69,4 +69,4 @@ def test_a_second_computer_rebuilds_the_same_models_from_the_record_file(tmp_pat
         "WeightsDeletion",
         "FileDeletedForGood",
     ]
-    assert gone == [(str(detector),)]
+    assert gone == [(str(detector), 280_000_000)]

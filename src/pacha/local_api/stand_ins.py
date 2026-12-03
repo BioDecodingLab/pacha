@@ -15,6 +15,7 @@ from pacha.models.ports import ScopedSequences
 from pacha.models.runs import RunOrder
 from pacha.shared_kernel.dtos import (
     DownloadOutcome,
+    HardwareNeed,
     InferenceScope,
     ModelToImport,
     PendingItem,
@@ -22,8 +23,10 @@ from pacha.shared_kernel.dtos import (
 )
 from pacha.shared_kernel.enumerations import Role
 from pacha.shared_kernel.identifiers import (
+    FieldValueId,
     InferenceRunId,
     ModelId,
+    ObservationFieldId,
     PersonId,
     SequenceId,
     StorageAccountId,
@@ -163,11 +166,13 @@ class ReleaseKeyNotBuilt:
 class ModelsPartsNotBuilt:
     """Serves the ports of Models and datasets that no adapter serves yet.
 
-    The public model source (S12 of D-1061), the cloud store's removal of a weights file and the
-    weights files that the cloud store holds wait for the tasks that build their adapters and read
-    the views of Synchronisation and membership (D-1038). Until then each call raises
-    NotImplementedError, which the local API answers as an operation that its task has not built
-    (501).
+    The public model source (S12 of D-1061), the cloud store's removal of a weights file, the
+    weights files that the cloud store holds, the values of the fields and the hardware of this
+    computer wait for the tasks that build their adapters and read the views of Synchronisation
+    and membership and of Annotation (D-1038). Task MD-VALUES serves ``JobValues``, task
+    MD-HARDWARE serves ``HardwareFit``, and task MD-FILES serves ``CloudFiles.file_size`` with the
+    other methods of ``CloudFiles``. Until then each call raises NotImplementedError, which the
+    local API answers as an operation that its task has not built (501).
     """
 
     def check_runnable(self, model_to_import: ModelToImport) -> bool:
@@ -265,6 +270,55 @@ class ModelsPartsNotBuilt:
         """
         del m  # No view reads the cloud files.
         not_built("the weights files of the cloud store")
+
+    def file_size(self, model: ModelId) -> int:
+        """Refuse to size a weights file in the cloud store, since no view serves it.
+
+        Args:
+            model: The model.
+
+        Raises:
+            NotImplementedError: Always.
+        """
+        del model  # No view reads the cloud files.
+        not_built("the weights files of the cloud store")
+
+    def has_job(self, job: ObservationFieldId) -> bool:
+        """Refuse to say whether a field exists, since no view of Annotation serves it yet.
+
+        Args:
+            job: The field.
+
+        Raises:
+            NotImplementedError: Always.
+        """
+        del job  # No view reads the fields.
+        not_built("the fields and their values")
+
+    def closest_to(self, category: str, job: ObservationFieldId) -> FieldValueId | None:
+        """Refuse to match a category to a value, since no view of Annotation serves it yet.
+
+        Args:
+            category: The category of a model.
+            job: The field.
+
+        Raises:
+            NotImplementedError: Always.
+        """
+        del category, job  # No view reads the values of a field.
+        not_built("the fields and their values")
+
+    def need_of(self, model_to_import: ModelToImport) -> HardwareNeed:
+        """Refuse to say what a model needs, since no adapter knows this computer's hardware.
+
+        Args:
+            model_to_import: The model.
+
+        Raises:
+            NotImplementedError: Always.
+        """
+        del model_to_import  # No adapter reads the hardware.
+        not_built("the hardware of this computer")
 
     def sequences_in(self, scope: InferenceScope) -> list[ScopedSequences]:
         """Refuse to list the sequences of what a person chose, since no view serves it yet.

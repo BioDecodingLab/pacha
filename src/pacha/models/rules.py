@@ -4,13 +4,18 @@ Each rule reads only its arguments, so a property-based test can check it over g
 (D-1047). The service reads the store and the ports, then asks these rules.
 """
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Final
 
-from pacha.shared_kernel.dtos import CategoryMapping, DeclaredTraining
-from pacha.shared_kernel.enumerations import DeclaredPart, LicenceRestriction, TrainingAnswer
-from pacha.shared_kernel.identifiers import DatasetVersionId, StationId
+from pacha.shared_kernel.dtos import CategoryMapping, DeclaredTraining, ValidationFailure
+from pacha.shared_kernel.enumerations import (
+    DeclaredPart,
+    LicenceRestriction,
+    TrainingAnswer,
+    ValidationFailureReason,
+)
+from pacha.shared_kernel.identifiers import DatasetVersionId, FieldValueId, StationId
 
 # The licences that allow both redistribution and commercial use, by their SPDX identifiers in
 # lower case. A model under one of them may travel with PACHA and its exports; any other licence
@@ -46,6 +51,17 @@ _NON_COMMERCIAL: Final = ("-nc", "noncommercial", "non-commercial")
 
 # The words of a licence text that forbid passing the model on (D-849).
 _CLOSED: Final = ("proprietary", "all rights reserved")
+
+
+# The detection threshold that a public detector carries from its registration, by its lower-case
+# name, version and size: 0.2 for MegaDetector v6 in its compact size, the benchmark's choice
+# (D-965). Another public detector has none until an expert types one (UC-26 V3). The table grows
+# by one line (C13 of D-1066).
+DEFAULT_DETECTION_THRESHOLDS: Final = {("megadetector", "v6", "mdv6-mit-yolov9-c"): 0.2}
+
+# A megabyte counts a million bytes, as the Desktop shell writes a size on its screens, so a
+# file of 610,000,000 bytes shows as the 610 MB of UC-28 V1.2.
+BYTES_PER_MEGABYTE: Final = 1_000_000
 
 
 def licence_restrictions(licence: str) -> frozenset[LicenceRestriction]:
@@ -104,6 +120,64 @@ def unmapped_categories(categories: Iterable[str], mapping: Iterable[CategoryMap
     return sorted(set(categories) - mapped)
 
 
+def distinct_categories(categories: Iterable[str]) -> list[str]:
+    """Keep each category once, in the order that the model's file or source names them.
+
+    Args:
+        categories: The categories that the source declares, which may name one twice.
+
+    Returns:
+        The categories without repeats.
+    """
+    return list(dict.fromkeys(categories))
+
+
+def mapping_lines(mapping: Mapping[str, FieldValueId]) -> tuple[CategoryMapping, ...]:
+    """Give the lines of a stored mapping, sorted by category so every read agrees (UC-28 V4.2).
+
+    Args:
+        mapping: The value that each category of a registered model stands for.
+
+    Returns:
+        One line per category, in the order of the category names.
+    """
+    return tuple(
+        CategoryMapping(model_category=category, mapped_value=value)
+        for category, value in sorted(mapping.items())
+    )
+
+
+def validation_failures(
+    *, runnable: bool, categories: Iterable[str], mapping: Iterable[CategoryMapping]
+) -> list[ValidationFailure]:
+    """List the checks that a declared model fails, a file PACHA cannot run first (UC-28 E1.1).
+
+    A file that PACHA cannot run has no categories to read, so it reports only that failure.
+
+    Example: a compressed folder of photos fails with NotRunnableModel and no category; a
+    detector with the categories «animal» and «person» and a mapping for «animal» fails with
+    CategoryUnmapped for «person».
+
+    Args:
+        runnable: Whether the file opens as a model that PACHA can run.
+        categories: The categories that the file or the public source declares.
+        mapping: The lines that map a category to a value of the job.
+
+    Returns:
+        The failures; empty when the model passes.
+    """
+    if not runnable:
+        return [
+            ValidationFailure(
+                reason=ValidationFailureReason.NOT_RUNNABLE_MODEL, model_category=None
+            )
+        ]
+    return [
+        ValidationFailure(reason=ValidationFailureReason.CATEGORY_UNMAPPED, model_category=category)
+        for category in unmapped_categories(categories, mapping)
+    ]
+
+
 @dataclass(frozen=True)
 class DeclaredFacts:
     """What the model keeps of the practitioner's declaration about its training (D-922).
@@ -154,3 +228,59 @@ def declared_facts(training: DeclaredTraining) -> DeclaredFacts:
         declared_version=None,
         stations_may_have_seen=frozenset(),
     )
+
+
+def declared_training(facts: DeclaredFacts) -> DeclaredTraining:
+    """Give back the declaration that a model keeps: the inverse of declared_facts (UC-28 V3.1).
+
+    Args:
+        facts: What the model kept of the practitioner's declaration.
+
+    Returns:
+        The answer, and for «learned from the organisation's photos» the version and the stations
+        she named.
+    """
+    if facts.learned_from_own_photos:
+        return DeclaredTraining(
+            training_answer=TrainingAnswer.LEARNED_FROM_ORGANISATION_PHOTOS,
+            dataset_version=facts.declared_version,
+            stations=facts.stations_may_have_seen,
+        )
+    answer = (
+        TrainingAnswer.NOBODY_KNOWS
+        if facts.learned_from_own_photos is None
+        else TrainingAnswer.DID_NOT_LEARN
+    )
+    return DeclaredTraining(training_answer=answer, dataset_version=None, stations=frozenset())
+
+
+def default_detection_threshold(name: str, version: str, model_size: str) -> float | None:
+    """Give the detection threshold that a public detector carries from its registration.
+
+    Example: MegaDetector v6 in its compact size, MDV6-mit-yolov9-c, gives 0.2, and its large
+    size gives none, so the screen shows no threshold until an expert sets one (UC-28 main.2).
+
+    Args:
+        name: The model's name.
+        version: Its version.
+        model_size: Its size; each size is a model of its own (D-818).
+
+    Returns:
+        The default, or None when the detector has none.
+    """
+    key = (name.casefold(), version.casefold(), model_size.casefold())
+    return DEFAULT_DETECTION_THRESHOLDS.get(key)
+
+
+def megabytes(size: int) -> float:
+    """Convert a size in bytes to the megabytes that a screen of Models shows.
+
+    Example: the 610,000,000 bytes that a record of FileDeletedForGood keeps give 610.0.
+
+    Args:
+        size: The size in bytes, as CloudFileView and the record's space_freed give it.
+
+    Returns:
+        The size in megabytes, of BYTES_PER_MEGABYTE bytes each.
+    """
+    return size / BYTES_PER_MEGABYTE

@@ -25,6 +25,7 @@ from pacha.desktop_shell.domain import BackgroundTask
 from pacha.desktop_shell.store import all_tasks
 from pacha.models.classification import CardClassifications, ClassificationPorts
 from pacha.models.ports import ModelsPorts, RunnableModel, ScopedSequences
+from pacha.models.rules import BYTES_PER_MEGABYTE
 from pacha.models.service import Models
 from pacha.models.subscriber import ModelsSubscriber
 from pacha.models.tables import open_own_file
@@ -34,12 +35,13 @@ from pacha.shared_kernel.dtos import (
     CategoryMapping,
     DeclaredTraining,
     DownloadOutcome,
+    HardwareNeed,
     InferenceScope,
     ModelImportDeclaration,
     ModelToImport,
 )
-from pacha.shared_kernel.enumerations import ModelKind, ModelState, TrainingAnswer
-from pacha.shared_kernel.files import Module, OwnFile, own_file_path
+from pacha.shared_kernel.enumerations import Hardware, ModelKind, ModelState, TrainingAnswer
+from pacha.shared_kernel.files import Module, OwnFile, own_file_path, to_column
 from pacha.shared_kernel.identifiers import (
     BatchId,
     CardId,
@@ -143,12 +145,16 @@ class FakeSource:
         sizes: The size of each model's weights in megabytes, by model name.
         broken: The names of the models whose file PACHA cannot run.
         stored: The models whose weights the source stored, in order.
+        downloads: How the last download of each model ended, by model name.
+        failing: The names of the models whose download stops before it ends.
     """
 
     categories: dict[str, tuple[str, ...]] = dataclasses.field(default_factory=dict)
     sizes: dict[str, float] = dataclasses.field(default_factory=dict)
     broken: set[str] = dataclasses.field(default_factory=set)
     stored: list[ModelToImport] = dataclasses.field(default_factory=list)
+    downloads: dict[str, DownloadOutcome] = dataclasses.field(default_factory=dict)
+    failing: set[str] = dataclasses.field(default_factory=set)
 
     def check_runnable(self, model_to_import: ModelToImport) -> bool:
         """Tell whether the test marked the model's file broken."""
@@ -159,12 +165,15 @@ class FakeSource:
         return self.sizes.get(model_to_import.model_name, 280 * MB)
 
     def store_weights(self, model_to_import: ModelToImport) -> None:
-        """Note that the weights were stored."""
+        """Note that the weights were stored, or stop as a dropped connection does (UC-28 E7)."""
+        if model_to_import.model_name in self.failing:
+            message = f"the download of {model_to_import.model_name} stopped"
+            raise ConnectionError(message)
         self.stored.append(model_to_import)
 
     def last_download(self, model_to_import: ModelToImport) -> DownloadOutcome:
-        """No test of this world reads a download's outcome."""
-        raise NotImplementedError(model_to_import)
+        """Give the outcome that the test set for the model's name."""
+        return self.downloads[model_to_import.model_name]
 
     def categories_of(self, model_to_import: ModelToImport) -> list[str]:
         """Give the categories that the test set, those of a detector by default."""
@@ -179,15 +188,19 @@ class FakeCloud:
         files: The models whose weights file the store holds.
         deleters: The people whose account may delete a weights file.
         removed: The models whose file the store removed, in order.
+        sizes: The size in bytes that the listing of each model's files reports, which goes
+            with the file as the real view's does once a record says the file left (D-895).
     """
 
     files: set[ModelId] = dataclasses.field(default_factory=set)
     deleters: set[PersonId] = dataclasses.field(default_factory=lambda: {PRACTITIONER})
     removed: list[ModelId] = dataclasses.field(default_factory=list)
+    sizes: dict[ModelId, int] = dataclasses.field(default_factory=dict)
 
     def remove_file(self, model: ModelId) -> None:
-        """Remove the model's file for good."""
+        """Remove the model's file for good, and the size that the listing held with it."""
         self.files.discard(model)
+        self.sizes.pop(model, None)
         self.removed.append(model)
 
     def file_exists(self, m: ModelId) -> bool:
@@ -197,6 +210,10 @@ class FakeCloud:
     def may_delete(self, member: PersonId) -> bool:
         """Tell whether the test let the person's account delete files."""
         return member in self.deleters
+
+    def file_size(self, model: ModelId) -> int:
+        """Give the bytes that the test set, 0 for a model whose listing shows no file."""
+        return self.sizes.get(model, 0)
 
 
 @dataclasses.dataclass
@@ -212,6 +229,49 @@ class FakeRoom:
     def free_room(self) -> float:
         """Give the room that the test set."""
         return self.free
+
+
+@dataclasses.dataclass
+class FakeFields:
+    """The fields of the organisation and the names of their values, which Annotation holds.
+
+    A category matches the value whose name is the same text, whatever its case, as the
+    name-matching rule of UC-28 main.1 asks of the view.
+
+    Attributes:
+        values: The value of each field by its lower-case name.
+    """
+
+    values: dict[ObservationFieldId, dict[str, FieldValueId]] = dataclasses.field(
+        default_factory=lambda: {
+            OBSERVATION_TYPE: {"animal": ANIMAL, "person": PERSON, "vehicle": VEHICLE},
+            SPECIES: {"animal, sin especie": NO_SPECIES},
+        }
+    )
+
+    def has_job(self, job: ObservationFieldId) -> bool:
+        """Tell whether the test arranged the field."""
+        return job in self.values
+
+    def closest_to(self, category: str, job: ObservationFieldId) -> FieldValueId | None:
+        """Give the value of the job whose name equals the category, case aside."""
+        return self.values[job].get(category.casefold())
+
+
+@dataclasses.dataclass
+class FakeHardware:
+    """What each model size needs of the hardware, as the test set it.
+
+    Attributes:
+        needs: The need of each model size; a size that the test did not set needs a processor.
+    """
+
+    needs: dict[str, HardwareNeed] = dataclasses.field(default_factory=dict)
+
+    def need_of(self, model_to_import: ModelToImport) -> HardwareNeed:
+        """Give the need that the test set for the model's size."""
+        default = HardwareNeed(hardware=Hardware.PROCESSOR, slowdown=1.0)
+        return self.needs.get(model_to_import.model_size, default)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -284,6 +344,8 @@ class _Fakes:
     room: FakeRoom = dataclasses.field(default_factory=FakeRoom)
     scopes: FakeScopes = dataclasses.field(default_factory=FakeScopes)
     worker: FakeWorker = dataclasses.field(default_factory=FakeWorker)
+    fields: FakeFields = dataclasses.field(default_factory=FakeFields)
+    hardware: FakeHardware = dataclasses.field(default_factory=FakeHardware)
 
 
 def _recording(own: OwnFile, *, accepting: bool) -> tuple[History, FakeOutbox, FakeClock]:
@@ -335,6 +397,8 @@ class ModelsWorld:
         store: Media's local store, which holds the copies of the imported cards' media.
         ports: The ports of the service.
         line_ports: The ports of the line of runs.
+        fields: The fields of the organisation and the names of their values.
+        hardware: What each model size needs of the hardware.
     """
 
     folder: Path
@@ -354,6 +418,8 @@ class ModelsWorld:
     store: Path
     ports: ModelsPorts
     line_ports: ClassificationPorts
+    fields: FakeFields
+    hardware: FakeHardware
 
     @classmethod
     @contextlib.contextmanager
@@ -384,6 +450,8 @@ class ModelsWorld:
                 cloud_files=fakes.cloud,
                 scopes=fakes.scopes,
                 runs=runs,
+                values=fakes.fields,
+                hardware=fakes.hardware,
             )
             people = {
                 PRACTITIONER: frozenset({"MLPractitioner"}),
@@ -407,6 +475,8 @@ class ModelsWorld:
                 folder / "store",
                 ports,
                 line_ports,
+                fakes.fields,
+                fakes.hardware,
             )
 
     def restart(self) -> None:
@@ -470,6 +540,7 @@ class ModelsWorld:
             job=str(job),
             current_model=str(model),
             comparison_model=None if comparison is None else str(comparison),
+            current_since=to_column(self.clock.now()),
         )
 
     def tasks(self) -> list[BackgroundTask]:
@@ -556,6 +627,8 @@ class ModelsWorld:
         model = ModelId(uuid.UUID(str(new)))
         # Synchronisation and membership moves the weights to the cloud store (task S15).
         self.cloud.files.add(model)
+        size = self.source.weights_size(declaration.model_to_import)
+        self.cloud.sizes[model] = round(size * BYTES_PER_MEGABYTE)
         return model
 
     def detector(self, name: str = "MegaDetector", size: str = "MDV6-mit-yolov9-c") -> ModelId:

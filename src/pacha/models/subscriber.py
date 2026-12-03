@@ -20,7 +20,7 @@ later of two records of one row (D-1091).
 
 The handlers of ``pacha.models.records`` keep the models themselves (UC-27, UC-28):
 ``ModelHandler`` derives each model from its Model records, ``ActHandler`` keeps a removal or a
-weights deletion, and ``FileGoneHandler`` keeps a weights file gone from the cloud store.
+weights deletion, and ``FileGoneWithSizeHandler`` keeps a weights file gone from the cloud store.
 """
 
 import contextlib
@@ -37,7 +37,7 @@ from pacha.models.records import (
     DELETIONS,
     REMOVALS,
     ActHandler,
-    FileGoneHandler,
+    FileGoneWithSizeHandler,
     ModelHandler,
     RecordType,
 )
@@ -324,7 +324,7 @@ HANDLERS: Final[Mapping[str, HandlerFactory[OwnFile]]] = MappingProxyType(
         RecordType.MODEL: ModelHandler,
         RecordType.MODEL_REMOVAL: lambda own: ActHandler(own, REMOVALS),
         RecordType.WEIGHTS_DELETION: lambda own: ActHandler(own, DELETIONS),
-        RecordType.FILE_DELETED_FOR_GOOD: FileGoneHandler,
+        RecordType.FILE_DELETED_FOR_GOOD: FileGoneWithSizeHandler,
         "CardMedium": MediumImported,
         "Sequence": SequenceRecorded,
         "InferenceRun": ScopedRunRecorded,

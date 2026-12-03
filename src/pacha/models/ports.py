@@ -10,13 +10,15 @@ from typing import Protocol
 
 from pacha.models.domain import Evaluation, InferenceRun, JobSheet, RunSettings, TrainingRun
 from pacha.models.runs import RunOrder
-from pacha.shared_kernel.dtos import DownloadOutcome, InferenceScope, ModelToImport
+from pacha.shared_kernel.dtos import DownloadOutcome, HardwareNeed, InferenceScope, ModelToImport
 from pacha.shared_kernel.identifiers import (
     BatchId,
     ComputerKeyId,
     EvaluationId,
+    FieldValueId,
     InferenceRunId,
     ModelId,
+    ObservationFieldId,
     OrganisationId,
     PersonId,
     SequenceId,
@@ -221,6 +223,67 @@ class CloudFiles(Protocol):
             True while the file is there.
         """
 
+    def file_size(self, model: ModelId) -> int:
+        """Give the size of a model's weights files in the cloud store.
+
+        Args:
+            model: The model.
+
+        Returns:
+            The bytes, as CloudFileView.file_size gives them; 0 when the folder holds no file of
+            the model, as CloudFileView reports it once a record says the file left for good
+            (D-895). Models keeps the size in that record's space_freed, and a screen that shows
+            a removal reads it there once the record exists.
+        """
+
+
+class JobValues(Protocol):
+    """The values of a job's field, which FieldView and FieldValueView read from Annotation.
+
+    Design source: FieldValueView of BC1 (D-1038); UC-28 main.1 and E5.
+    """
+
+    def has_job(self, job: ObservationFieldId) -> bool:
+        """Tell whether a field with this identifier exists (P2 of the queries on a job).
+
+        Args:
+            job: The field that the model's categories map to.
+
+        Returns:
+            True when the organisation holds the field.
+        """
+
+    def closest_to(self, category: str, job: ObservationFieldId) -> FieldValueId | None:
+        """Find the value of the job's field whose name matches a category of a model.
+
+        Args:
+            category: The category, as the model's file or its public source names it.
+            job: The field.
+
+        Returns:
+            The matching value; None when no value of the field has that name.
+        """
+
+
+class HardwareFit(Protocol):
+    """What a model to import needs of the hardware, and how this computer fares with it.
+
+    The catalog files both fields as hardware data, which belongs to technology and not to the
+    model of the domain (UC-28 E4.1, ssd/ops_catalog.json).
+    """
+
+    def need_of(self, model_to_import: ModelToImport) -> HardwareNeed:
+        """Say which hardware the declared model size needs and how slow this computer runs it.
+
+        Args:
+            model_to_import: The model, by its source or file, name, version and size.
+
+        Returns:
+            The hardware that the size and the architecture need, and the slowdown: how many
+            times as long 1,000 media take on this computer as with the reference model that
+            UC-28 E4 names, 1.0 when this computer has the hardware the model needs.
+        """
+
 
 @dataclass(frozen=True, slots=True)
 class ScopedSequences:
@@ -334,3 +397,5 @@ class ModelsPorts:
     cloud_files: CloudFiles
     scopes: RunScopes
     runs: InferenceLine
+    values: JobValues
+    hardware: HardwareFit

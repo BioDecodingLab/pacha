@@ -5,6 +5,7 @@ These reads are the store role models[ModelId] of the internal sequence diagrams
 as removed once its removal's record arrived and counts (D-228, D-370).
 """
 
+import datetime as dt
 import json
 import uuid
 from collections.abc import Mapping
@@ -12,8 +13,10 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
 
 from pacha.models.records import ModelBody
+from pacha.models.rules import DeclaredFacts
 from pacha.models.runs import JobChoice
 from pacha.shared_kernel.enumerations import (
+    DeclaredPart,
     InferenceRunState,
     ModelKind,
     ModelState,
@@ -23,12 +26,15 @@ from pacha.shared_kernel.enumerations import (
 from pacha.shared_kernel.errors import UnknownIdentifierError
 from pacha.shared_kernel.files import OwnFile
 from pacha.shared_kernel.identifiers import (
+    DatasetVersionId,
     FieldValueId,
     InferenceRunId,
     ModelId,
     ObservationFieldId,
     RecordId,
     SequenceId,
+    StationId,
+    TrainingRunId,
 )
 
 if TYPE_CHECKING:
@@ -40,20 +46,32 @@ if TYPE_CHECKING:
 # base later (UC-27 E2).
 
 # The work that keeps a model from being deleted whole, one kind per branch (UC-28 E9, UC-29
-# V2.1). A finished run or evaluation counts too, since every record of work done is kept (D-216).
-# A training run keeps the model it takes as its base, in any state, so the chain of bases stays
-# whole (D-888). The model that a run made is no use of it: UC-29 V2.1 deletes the model of a
-# Finished run, and the run stays Finished.
+# V2.1), with the time of the record that made the use. A finished run or evaluation counts too,
+# since every record of work done is kept (D-216). A training run keeps the model it takes as its
+# base, in any state, so the chain of bases stays whole (D-888). The model that a run made is no
+# use of it: UC-29 V2.1 deletes the model of a Finished run, and the run stays Finished. A run
+# that used the model in two roles is one use, and it began when its period did, or at its
+# latest record while it waits. A classifier's use began with the record that registered it.
 _USES: Final = """
-SELECT 'Evaluation' FROM evaluation
- WHERE model = :m OR model_in_use = :m OR detector_in_use = :m
-UNION ALL SELECT 'Run' FROM model_use WHERE model = :m
-UNION ALL SELECT 'Acceptance' FROM model_decision JOIN acceptance USING (id) WHERE model = :m
-UNION ALL SELECT 'CurrentModelOfJob' FROM job_setting WHERE current_model = :m
-UNION ALL SELECT 'DetectorOfClassifier' FROM classifier JOIN model USING (id)
+SELECT 'Evaluation' AS kind, ran_at AS since, NULL AS other_model, NULL AS training_run,
+ NULL AS job
+ FROM evaluation WHERE model = :m OR model_in_use = :m OR detector_in_use = :m
+UNION ALL SELECT 'Run', COALESCE(json_extract(run.period, '$.start'), run.recorded_at),
+ NULL, NULL, NULL
+ FROM (SELECT DISTINCT inference_run FROM model_use WHERE model = :m) AS used
+ LEFT JOIN inference_run AS run ON run.id = used.inference_run
+UNION ALL SELECT 'Acceptance', decided_at, NULL, NULL, NULL
+ FROM model_decision JOIN acceptance USING (id) WHERE model = :m
+UNION ALL SELECT 'CurrentModelOfJob', current_since, NULL, NULL, job
+ FROM job_setting WHERE current_model = :m
+UNION ALL SELECT 'DetectorOfClassifier',
+ (SELECT MIN(recorded_at) FROM model_record WHERE model_record.model = classifier.id),
+ classifier.id, NULL, NULL
+ FROM classifier JOIN model USING (id)
  WHERE reads_detector = :m
  AND model.id NOT IN (SELECT model FROM model_removal WHERE counted)
-UNION ALL SELECT 'BaseOfConfiguredRun' FROM training_run WHERE base_model = :m
+UNION ALL SELECT 'BaseOfConfiguredRun', configured_at, NULL, id, NULL
+ FROM training_run WHERE base_model = :m
 """
 
 # The runs that still need a model's weights (UC-27 E2).
@@ -118,6 +136,26 @@ FROM model LEFT JOIN detector USING (id) WHERE model.id = ?
  AND model.id NOT IN (SELECT model FROM model_removal WHERE counted)
 """
 
+# One model by the name, version and size it was registered under, with what its summary shows.
+# The registration is the model's earliest Model record, since a change of mapping writes later
+# ones (D-265).
+_SUMMARY: Final = """
+SELECT model.id, model.state, model.name, model.version, model.model_size, model.provenance,
+ model.licence, model.local_use_only, model.mapped_value, model.learned_from_own_photos,
+ model.declared_version, model.declared_part, model.stations_may_have_seen,
+ model.architecture, detector.detection_threshold, detector.id IS NOT NULL,
+ (SELECT MIN(recorded_at) FROM model_record WHERE model_record.model = model.id)
+FROM model LEFT JOIN detector USING (id)
+WHERE model.name = ? AND model.version = ? AND model.model_size = ?
+ AND model.id NOT IN (SELECT model FROM model_removal WHERE counted)
+"""
+
+# A model whose removal counts, which still has its row (D-228, UC-28 V1.2).
+_REMOVED: Final = """
+SELECT model.name, model.version, model.model_size FROM model
+WHERE model.id = ? AND model.id IN (SELECT model FROM model_removal WHERE counted)
+"""
+
 
 @dataclass(frozen=True)
 # pylint: disable-next=too-many-instance-attributes  # One field for each column that a run reads.
@@ -160,6 +198,79 @@ class StoredModel:
     kind: ModelKind
     state: ModelState
     weights_retired: bool
+
+
+@dataclass(frozen=True)
+# pylint: disable-next=too-many-instance-attributes  # One field for each column that a summary shows.
+class StoredSummary:
+    """What the summary of UC-28 shows of one registered model's row.
+
+    Attributes:
+        id: The model.
+        state: Its state (D-851).
+        name: Its name.
+        version: Its version.
+        model_size: Its size; each size is a model of its own (D-818).
+        provenance: Where it comes from, as the practitioner stated it.
+        licence: Its licence, as she gave it.
+        local_use_only: Whether it stays on the organisation's computers (D-849).
+        mapping: The value of its job's field that each of its categories maps to.
+        declared: What was declared about the organisation's photos it learned from (D-922).
+        trainable: Whether the row holds an architecture that PACHA ships (D-848).
+        detection_threshold: The detection threshold that an expert set; None for a classifier and
+            for a detector with none set (D-965).
+        detector: Whether it is a detector.
+        registered_at: The time of its registration record (D-580).
+    """
+
+    id: ModelId
+    state: ModelState
+    name: str
+    version: str
+    model_size: str
+    provenance: str
+    licence: str
+    local_use_only: bool
+    mapping: Mapping[str, FieldValueId]
+    declared: DeclaredFacts
+    trainable: bool
+    detection_threshold: float | None
+    detector: bool
+    registered_at: dt.datetime
+
+
+@dataclass(frozen=True)
+class ModelName:
+    """The name, version and size of a model, which a removal still shows (UC-28 V1.2).
+
+    Attributes:
+        name: The model's name.
+        version: Its version.
+        model_size: Its size.
+    """
+
+    name: str
+    version: str
+    model_size: str
+
+
+@dataclass(frozen=True)
+class StoredUse:
+    """One use that keeps a model from being deleted, with the time of the record that made it.
+
+    Attributes:
+        kind: The kind of use.
+        since: When the record of the use was made (D-580).
+        other_model: The classifier that reads a detector's boxes (A133).
+        training_run: The run that takes the model as its base (A153).
+        job: The job whose current model it is (A210).
+    """
+
+    kind: ModelUseKind
+    since: dt.datetime
+    other_model: ModelId | None
+    training_run: TrainingRunId | None
+    job: ObservationFieldId | None
 
 
 class ModelStore:
@@ -241,6 +352,105 @@ class ModelStore:
         """
         rows = self._connection.execute(_USES, {"m": str(model)}).fetchall()
         return [ModelUseKind(row[0]) for row in rows]
+
+    def model_uses(self, model: ModelId) -> list[StoredUse]:
+        """List the work that uses a model, each use with the time of its record.
+
+        Args:
+            model: The model, which exists (P2).
+
+        Returns:
+            One use per evaluation, run, acceptance, job, classifier and training run that keeps
+            the model, the oldest first, and by kind and identifier when two began together.
+
+        Raises:
+            ValueError: When a row of a use holds no time, which the handler that wrote it must
+                have set (D-580).
+        """
+        rows = self._connection.execute(_USES, {"m": str(model)}).fetchall()
+        uses = [_use_of(row) for row in rows]
+        return sorted(uses, key=_oldest_first)
+
+    def summary(self, name: str, version: str, model_size: str) -> StoredSummary:
+        """Read the model registered under a name, a version and a size.
+
+        Args:
+            name: The model's name.
+            version: Its version.
+            model_size: Its size.
+
+        Returns:
+            Its summary row.
+
+        Raises:
+            UnknownIdentifierError: When no such model is registered, so the local API answers
+                404.
+        """
+        row = self._connection.execute(_SUMMARY, (name, version, model_size)).fetchone()
+        if row is None:
+            message = f"no model registered as {name} {version} {model_size}"
+            raise UnknownIdentifierError(message)
+        learned = None if row[9] is None else bool(row[9])
+        return StoredSummary(
+            id=ModelId(uuid.UUID(row[0])),
+            state=ModelState(row[1]),
+            name=str(row[2]),
+            version=str(row[3]),
+            model_size=str(row[4]),
+            # An optional column of a row that another task wrote reads as an empty text.
+            provenance=str(row[5] or ""),
+            licence=str(row[6] or ""),
+            local_use_only=bool(row[7]),
+            mapping=_mapping_of(row[8]),
+            declared=DeclaredFacts(
+                learned_from_own_photos=learned,
+                declared_part=None if row[11] is None else DeclaredPart(row[11]),
+                declared_version=None if row[10] is None else DatasetVersionId(uuid.UUID(row[10])),
+                stations_may_have_seen=frozenset(
+                    StationId(uuid.UUID(station)) for station in json.loads(row[12])
+                ),
+            ),
+            trainable=row[13] is not None,
+            detection_threshold=None if row[14] is None else float(row[14]),
+            detector=bool(row[15]),
+            registered_at=dt.datetime.fromisoformat(str(row[16])),
+        )
+
+    def removed(self, model: ModelId) -> ModelName:
+        """Read the name of a model whose removal counts (UC-28 V1.2).
+
+        Args:
+            model: The model, which exists (P2).
+
+        Returns:
+            Its name, version and size.
+
+        Raises:
+            UnknownIdentifierError: When no such model has a counted removal (P3), so the local
+                API answers 404.
+        """
+        row = self._connection.execute(_REMOVED, (str(model),)).fetchone()
+        if row is None:
+            message = f"no counted removal of model {model}"
+            raise UnknownIdentifierError(message)
+        return ModelName(str(row[0]), str(row[1]), str(row[2]))
+
+    def weights_freed(self, model: ModelId) -> int | None:
+        """Read the size of the weights file that a record says left the cloud store (D-895).
+
+        Args:
+            model: The model.
+
+        Returns:
+            The bytes that the file had when its author deleted it, from the first such record
+            when two computers deleted a file in turn; None while no record says the file left.
+        """
+        row = self._connection.execute(
+            "SELECT space_freed FROM file_deleted_for_good WHERE model = ?"
+            " ORDER BY deleted_at, id LIMIT 1",
+            (str(model),),
+        ).fetchone()
+        return None if row is None else int(row[0])
 
     def blocking_runs(self, model: ModelId) -> list[RunKind]:
         """List the runs that still need a model's weights (UC-27 E2).
@@ -328,10 +538,7 @@ class ModelStore:
             weights_retired=bool(row[2]),
             untested=bool(row[3]),
             jobs=frozenset(ObservationFieldId(uuid.UUID(job)) for job in json.loads(row[4])),
-            mapping={
-                str(name): FieldValueId(uuid.UUID(str(value)))
-                for name, value in json.loads(row[5]).items()
-            },
+            mapping=_mapping_of(row[5]),
             detector=bool(row[6]),
             detection_threshold=None if row[7] is None else float(row[7]),
         )
@@ -403,3 +610,32 @@ class ModelStore:
             message = f"no inference run {run}"
             raise UnknownIdentifierError(message)
         return InferenceRunState(row[0])
+
+
+def _mapping_of(column: object) -> dict[str, FieldValueId]:
+    """Read a model's mapped_value column: each category and the value it stands for."""
+    return {
+        str(name): FieldValueId(uuid.UUID(str(value)))
+        for name, value in json.loads(str(column)).items()
+    }
+
+
+def _use_of(row: tuple[object, ...]) -> StoredUse:
+    """Read one row of the uses query: its kind, its time and the identifier that names it."""
+    kind = ModelUseKind(str(row[0]))
+    if row[1] is None or row[1] == "":
+        message = f"a {kind} use of the model holds no time"
+        raise ValueError(message)
+    return StoredUse(
+        kind=kind,
+        since=dt.datetime.fromisoformat(str(row[1])),
+        other_model=None if row[2] is None else ModelId(uuid.UUID(str(row[2]))),
+        training_run=None if row[3] is None else TrainingRunId(uuid.UUID(str(row[3]))),
+        job=None if row[4] is None else ObservationFieldId(uuid.UUID(str(row[4]))),
+    )
+
+
+def _oldest_first(use: StoredUse) -> tuple[dt.datetime, str, str]:
+    """Order two uses by their time, then by kind and by the identifier that names them."""
+    named = use.other_model or use.training_run or use.job
+    return use.since, use.kind.value, "" if named is None else str(named)
