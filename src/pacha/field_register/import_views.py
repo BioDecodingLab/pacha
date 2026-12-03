@@ -214,7 +214,7 @@ def file_problem(register_file: Path) -> RegisterFileProblem:
     head = _head_of(register_file)
     if register_file.suffix.lower() in EXCEL_SUFFIXES or head.startswith((_ZIP, _OLE)):
         return RegisterFileProblem.EXCEL_MATRIX
-    if register_file.suffix.lower() in EXPORT_SUFFIXES and _rows_of(register_file) is None:
+    if register_file.suffix.lower() in EXPORT_SUFFIXES and export_rows(register_file) is None:
         return RegisterFileProblem.DAMAGED
     return RegisterFileProblem.NOT_AN_EPICOLLECT_EXPORT
 
@@ -228,7 +228,7 @@ def is_readable_export(register_file: Path) -> bool:
     Returns:
         True when the file's text parses and each of its rows names its entry.
     """
-    rows = _rows_of(register_file)
+    rows = export_rows(register_file)
     return rows is not None and all(ENTRY_KEY in row for row in rows)
 
 
@@ -251,8 +251,15 @@ def _head_of(register_file: Path) -> bytes:
         return b""
 
 
-def _rows_of(register_file: Path) -> list[Mapping[str, object]] | None:
-    """Read an export's rows, or give None when its text does not parse as CSV or JSON."""
+def export_rows(register_file: Path) -> list[Mapping[str, object]] | None:
+    """Read the rows of an export of the project in CSV or JSON (D-676).
+
+    Args:
+        register_file: The file that the coordinator gave.
+
+    Returns:
+        Each row by column, or None when the text does not parse as CSV or JSON.
+    """
     text = _text_of(register_file)
     if text is None:
         return None

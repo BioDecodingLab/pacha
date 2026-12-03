@@ -35,6 +35,14 @@ class EpicollectAccessError(Exception):
     """
 
 
+class SecureStoreError(Exception):
+    """This computer's secure store refuses to keep, give or forget the client app (D-677).
+
+    The secure store's adapter raises it, as on a computer whose keyring has no backend. The
+    local API answers it as a secure store that cannot serve for now, which the window shows.
+    """
+
+
 class RegisterFileUnreadableError(Exception):
     """A register file is no export of the Epicollect project that the import can read (D-676).
 
@@ -70,18 +78,27 @@ class SecretStore(Protocol):
         """Asks the outside service behind this port to act.
 
         Steps that call it: connect_epicollect_project 5.
+
+        Raises:
+            SecureStoreError: The computer's secure store refuses the act.
         """
 
     def replace_secret(self, client_id: str, client_secret: str) -> None:
         """Asks the outside service behind this port to act.
 
         Steps that call it: replace_epicollect_client_app 6.
+
+        Raises:
+            SecureStoreError: The computer's secure store refuses the act.
         """
 
     def remove_secret(self) -> None:
         """Asks the outside service behind this port to act.
 
         Steps that call it: disconnect_epicollect_project 5.
+
+        Raises:
+            SecureStoreError: The computer's secure store refuses the act.
         """
 
 

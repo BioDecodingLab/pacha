@@ -27,3 +27,9 @@ and Annotation that protect a station, archive a deployment or mark a card's
 nights as worked without data. The columns that only coordinators
 read, such as a station's exact position, travel in a second record whose type
 ends in «ForCoordinators», for the coordinators' folder.
+
+Four files serve the outside ports. `epicollect.py` reads the organisation's
+Epicollect5 project through its read-only interface, within its published
+limits, and `epicollect_replies.py` maps each reply into the module's values.
+`client_apps.py` keeps the project's client app in the secure store and in the
+coordinators' folder. `adapters.py` lists the adapter of each port.

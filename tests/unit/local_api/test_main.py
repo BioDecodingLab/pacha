@@ -34,29 +34,23 @@ from pacha.local_api.no_store_signed_in import NoStoreSignedIn
 from pacha.local_api.no_trusted_time import NoTrustedTime
 from pacha.local_api.outside import REPLACED_SERVICES_VARIABLE, OutsideServices
 from pacha.local_api.stand_ins import (
-    EpicollectNotBuilt,
     ModelsPartsNotBuilt,
     PendingWorkNotBuilt,
     SearchNotBuilt,
-    SecretPlacesNotBuilt,
 )
 from pacha.shared_kernel.enumerations import (
     FolderKind,
     RestartReason,
     Role,
     TaskKind,
-    VisitAction,
 )
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import (
     BackupPlaceId,
-    CameraId,
     CardId,
-    EpicollectEntryId,
     MediaId,
     ModelId,
     PersonId,
-    StationId,
     TaskId,
 )
 from pacha.shared_kernel.records import new_record_id
@@ -72,7 +66,7 @@ from tests.support.records import sample_record
 if TYPE_CHECKING:
     from pacha.media.card_files import CardFile
     from pacha.media.domain import BackupPlace, ProtectedPassword
-    from pacha.shared_kernel.dtos import ImportRequest, ModelToImport
+    from pacha.shared_kernel.dtos import ModelToImport
     from pacha.shared_kernel.values import Fingerprint
 
 THE_KEY: Final = "a-key-made-by-the-window-at-launch-0123456789"
@@ -284,13 +278,10 @@ A_FILE: Final = cast("CardFile", object())
 A_PLACE: Final = cast("BackupPlace", object())
 A_PASSWORD: Final = cast("ProtectedPassword", object())
 A_FINGERPRINT: Final = cast("Fingerprint", object())
-A_REQUEST: Final = cast("ImportRequest", object())
 PLACE: Final = BackupPlaceId(uuid.UUID("0190f2a4-7c3e-7d1a-9b2c-3d4e5f6071b7"))
 LOCATION: Final = "/media/invented-backup-disk"
 MODEL: Final = ModelId(uuid.UUID("0190f2a4-7c3e-7d1a-9b2c-3d4e5f6071b3"))
 MEDIUM: Final = MediaId(uuid.UUID("0190f2a4-7c3e-7d1a-9b2c-3d4e5f6071b4"))
-STATION: Final = StationId(uuid.UUID("0190f2a4-7c3e-7d1a-9b2c-3d4e5f6071b8"))
-ENTRY: Final = EpicollectEntryId("invented-entry")
 OUTSIDE_PARTS: Final[dict[str, Callable[[], object]]] = {
     "check_runnable": lambda: ModelsPartsNotBuilt().check_runnable(TO_IMPORT),
     "weights_size": lambda: ModelsPartsNotBuilt().weights_size(TO_IMPORT),
@@ -330,25 +321,6 @@ OUTSIDE_PARTS: Final[dict[str, Callable[[], object]]] = {
         PLACE, "invented words"
     ),
     "read_file from a place": lambda: BackupPlacesNotBuilt().read_file(PLACE, MEDIUM, A_PASSWORD),
-    "check_access": lambda: EpicollectNotBuilt().check_access("invented-id", "invented-secret"),
-    "find_entry": lambda: EpicollectNotBuilt().find_entry(
-        CameraId(uuid.uuid4()), STATION, dt.date(2030, 1, 7), VisitAction.REVISION
-    ),
-    "read_entries": lambda: EpicollectNotBuilt().read_entries(A_REQUEST),
-    "read_questions": lambda: EpicollectNotBuilt().read_questions(None),
-    "has_entry": lambda: EpicollectNotBuilt().has_entry(ENTRY),
-    "read_entries_of_station": lambda: EpicollectNotBuilt().read_entries_of_station(
-        STATION, None, None
-    ),
-    "read_chosen_entries": lambda: EpicollectNotBuilt().read_chosen_entries({ENTRY}),
-    "keep_secret": lambda: SecretPlacesNotBuilt().keep_secret("invented-id", "invented-secret"),
-    "replace_secret": lambda: SecretPlacesNotBuilt().replace_secret(
-        "invented-id", "invented-secret"
-    ),
-    "remove_secret": lambda: SecretPlacesNotBuilt().remove_secret(),
-    "keep_private_values": lambda: SecretPlacesNotBuilt().keep_private_values(
-        None, ("ST41", None), [], []
-    ),
 }
 
 

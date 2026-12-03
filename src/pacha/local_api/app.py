@@ -24,6 +24,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.types import ASGIApp, Receive, Scope, Send
 from starlette.websockets import WebSocket, WebSocketClose
 
+from pacha.field_register.ports import EpicollectAccessError, SecureStoreError
 from pacha.local_api.changes import CHANGES_PATH, ChangeFeed, push_changes
 from pacha.local_api.enforcement import ActOutsideRole
 from pacha.local_api.launch_key import LaunchKey
@@ -110,7 +111,11 @@ class NotBuiltRefusal(FrozenModel):
 
 
 type UnavailableReason = Literal[
-    "CoreNotStarted", "TrustedTimeUnknown", "CloudStoreUnavailable", "SecureStoreUnavailable"
+    "CoreNotStarted",
+    "TrustedTimeUnknown",
+    "CloudStoreUnavailable",
+    "SecureStoreUnavailable",
+    "EpicollectUnavailable",
 ]
 """The name of each reason why the core cannot run an act for now, as a 503 body gives it."""
 
@@ -127,7 +132,10 @@ class UnavailableRefusal(FrozenModel):
             - ``CloudStoreUnavailable``: the cloud store does not answer, so the act cannot be
               recorded (B1 of create_person, sign_up and update_person).
             - ``SecureStoreUnavailable``: the operating system's secure store refuses to keep,
-              give or forget a key (D-885).
+              give or forget a key (D-885) or the Epicollect5 client app (D-677).
+            - ``EpicollectUnavailable``: Epicollect5 refuses the client app or does not
+              answer, so the act or the read cannot run (B1 of connect_epicollect_project,
+              replace_epicollect_client_app and get_import_preview; UC-13 E9).
     """
 
     exception: UnavailableReason
@@ -164,6 +172,8 @@ UNAVAILABLE_REASONS: Final[Mapping[type[Exception], UnavailableReason]] = Mappin
         TimeSourceError: "TrustedTimeUnknown",
         CloudStoreError: "CloudStoreUnavailable",
         SecretStoreError: "SecureStoreUnavailable",
+        SecureStoreError: "SecureStoreUnavailable",
+        EpicollectAccessError: "EpicollectUnavailable",
     }
 )
 """The errors that answer 503, each with the name of its reason; none derives from another."""

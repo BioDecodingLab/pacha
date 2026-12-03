@@ -18,6 +18,8 @@ from typing import Final, cast
 import pytest
 from fastapi.testclient import TestClient
 
+from pacha.field_register.epicollect import EpicollectRefusedError, EpicollectUnreachableError
+from pacha.field_register.ports import SecureStoreError
 from pacha.local_api.app import create_app
 from pacha.local_api.enforcement import ActOutsideRole
 from pacha.local_api.launch_key import LaunchKey
@@ -294,10 +296,20 @@ def test_an_act_without_a_trusted_time_answers_503_and_names_the_reason(
             "CloudStoreUnavailable",
         ),
         (SecretStoreError("the keyring is locked"), "SecureStoreUnavailable"),
+        (SecureStoreError("the keyring has no backend"), "SecureStoreUnavailable"),
+        (EpicollectRefusedError("Epicollect5 refused the client app"), "EpicollectUnavailable"),
+        (EpicollectUnreachableError("Epicollect5 did not answer"), "EpicollectUnavailable"),
     ],
-    ids=["store refused", "store unreachable", "secure store refused"],
+    ids=[
+        "store refused",
+        "store unreachable",
+        "secure store refused",
+        "client app's secure store refused",
+        "Epicollect5 refused",
+        "Epicollect5 silent",
+    ],
 )
-def test_a_store_that_fails_the_act_answers_503_and_names_the_store(
+def test_an_outside_service_that_fails_the_act_answers_503_and_names_it(
     client: TestClient, core: FakeCore, error: Exception, name: str
 ) -> None:
     core.error = error

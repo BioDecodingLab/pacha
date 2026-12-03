@@ -26,6 +26,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 from keyring.backend import KeyringBackend
+from keyring.backends import fail
 from keyring.errors import PasswordDeleteError
 
 from pacha.local_api.loopback import bind_loopback_socket
@@ -499,6 +500,15 @@ class InMemoryKeyring(KeyringBackend):
         """
         if self.passwords.pop((service, username), None) is None:
             raise PasswordDeleteError(username)
+
+
+def keyring_without_a_backend() -> KeyringBackend:
+    """Give keyring's fail backend, which raises NoKeyringError at every act.
+
+    keyring falls back to it on a computer where it finds no secure store, such as a Linux
+    computer that runs no Secret Service.
+    """
+    return fail.Keyring()  # type: ignore[no-untyped-call]  # keyring gives this constructor no types.
 
 
 def record_file_with(folder: SharedFolder, fingerprint: Fingerprint) -> RecordFile:
