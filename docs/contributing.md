@@ -4,7 +4,7 @@
 
 ## Overview
 
-This guide tells a contributor how a change enters PACHA. The change goes on its own branch, through a pull request, past the tools of [D-1105](decisions.md#rules-of-the-code). Its text follows channel 2, its page of `docs/` changes with it, and it keeps to the points C1 to C26. [D-1084](decisions.md#repository-release-and-documents) puts every change on a branch and keeps every branch, because the branches are the project's history. [D-1105](decisions.md#rules-of-the-code) lints and formats every file before it is committed. [D-1063](decisions.md#rules-of-the-code) makes channel 2 of the writing directive mandatory and has every comment state its reason, so a developer who reads only the code understands why it does what it does. [D-1063](decisions.md#rules-of-the-code) sets C1 to C6 and [D-1066](decisions.md#rules-of-the-code) sets C7 to C26, each point of [D-1066](decisions.md#rules-of-the-code) reopenable by its number. A version tag builds the three systems' installers on GitHub's machines ([D-1104](decisions.md#repository-release-and-documents)). The testing strategy has its own page: [testing.md](testing.md).
+This guide tells a contributor how a change enters PACHA. The change goes on its own branch, through a pull request, past the tools of [D-1105](decisions.md#rules-of-the-code). Its text follows channel 2, its page of `docs/` changes with it, and it keeps to the points C1 to C26. [D-1084](decisions.md#repository-release-and-documents) puts every change on a branch and keeps every branch, because the branches are the project's history. [D-1105](decisions.md#rules-of-the-code) lints and formats every file before it is committed. [D-1063](decisions.md#rules-of-the-code) makes channel 2 of the writing directive mandatory and has every comment state its reason, so a developer who reads only the code understands why it does what it does. [D-1063](decisions.md#rules-of-the-code) sets C1 to C6 and [D-1066](decisions.md#rules-of-the-code) sets C7 to C26, each point of [D-1066](decisions.md#rules-of-the-code) reopenable by its number. A version tag builds the three systems' installers on GitHub's machines ([D-1104](decisions.md#repository-release-and-documents)). Until 1 June 2027, only the repository's collaborators take part, under the code of conduct and the security policy at the repository's root (C25 of [D-1066](decisions.md#rules-of-the-code)). The testing strategy has its own page: [testing.md](testing.md).
 
 ## Background
 
@@ -12,6 +12,8 @@ The following table defines each term the guide relies on. Tool and practice nam
 
 | Term | Definition | Example |
 | --- | --- | --- |
+| code of conduct and security policy | The code of conduct says how people behave in the project's spaces and how to report a breach. The security policy says how to report a vulnerability without making it public. | `SECURITY.md` sends a reader to the Security tab's button «Report a vulnerability». |
+| issue and pull request templates | Files in `.github/` whose text GitHub puts into a new issue or pull request, so that each starts with the project's headings. | `.github/pull_request_template.md` starts a body with «What the change does». |
 | pull request | The only way a change reaches main; the reviewer agent reviews it and the coordinating agent merges it ([D-1084](decisions.md#repository-release-and-documents)). | A task's pull request closes its issue with «Closes #n» ([D-1102](decisions.md#repository-release-and-documents)). |
 | merge commit | The kind of merge that the coordinating agent uses, and the only one that the repository offers; no merge uses the delete-branch option ([D-1084](decisions.md#repository-release-and-documents), [ADR-0044](adr/0044-make-the-repository-public.md)). | The branch of a merged change stays as history. |
 | ruleset | A named set of GitHub rules on branches or tags that no account may bypass ([ADR-0044](adr/0044-make-the-repository-public.md)). | The ruleset on main refuses a merge without the status pacha/checks. |
@@ -76,11 +78,25 @@ The following rules govern the path. Each carries its reason:
 | Never push to main, never merge, never skip a hook with `--no-verify`. | The project's own checks protect main: the coordinating agent alone merges, and a hook stops pushes to main ([D-1103](decisions.md#repository-release-and-documents), [D-1078](decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). From 1 December 2026, a ruleset on main also refuses, for every account, any change that is not a merge commit of a pull request with the status pacha/checks ([ADR-0044](adr/0044-make-the-repository-public.md)). |
 | Make one Conventional Commit per pull request. | C21 of [D-1066](decisions.md#rules-of-the-code) sets the rule, and commitlint checks the format (C6 of [D-1063](decisions.md#rules-of-the-code), [D-1105](decisions.md#rules-of-the-code)). |
 | End the commit message with a Co-Authored-By line that names your model. Put no emoji and no attribution footer in the pull request title or body. | The commit's co-author line is the attribution. |
+| Write the pull request's body under the headings of `.github/pull_request_template.md`, and a new issue under those of its template in `.github/ISSUE_TEMPLATE/`. | The templates keep the form that the project's tasks and pull requests already take, so a reviewer finds each part under its heading (C25 of [D-1066](decisions.md#rules-of-the-code)). |
 | Pick up a task from its issue, and close the issue with «Closes #n» in the pull request. | GitHub holds the work, and the project board moves each issue from the backlog to done ([D-1102](decisions.md#repository-release-and-documents)). |
 | Keep the branch short, and merge it when every check passes. | Trunk-based development (C20 of [D-1066](decisions.md#rules-of-the-code)). |
 | Update the page of `docs/` that your change touches, in the same pull request. | The reviewer rejects a pull request that leaves its page stale ([D-1108](decisions.md#repository-release-and-documents), C31 of [D-1070](decisions.md#repository-release-and-documents)). |
 | State the date of the last release of any new dependency in the pull request. | Every dependency must be well maintained, with a release in the last twelve months ([D-1051](decisions.md#technology-of-the-modules)). |
 | Where the design is silent, follow the book and say so in the pull request. | The design is the authority, and the coding brief asks that nothing be invented. |
+
+## Only collaborators take part until 1 June 2027
+
+PACHA takes no outside contributions before its first release. Until 1 June 2027, only the repository's collaborators can open issues or pull requests, or comment, and the workflows of a pull request from outside the repository wait for a maintainer's approval ([ADR-0044](adr/0044-make-the-repository-public.md)). C25 of [D-1066](decisions.md#rules-of-the-code) asks for the files of a serious open-source project without naming them, so the following table gives the four files that GitHub's community standards list beside `README.md`, `LICENSE` and a guide for contributors:
+
+| File | What it holds |
+| --- | --- |
+| `CODE_OF_CONDUCT.md` | How people behave in the project's spaces, adapted from the Contributor Covenant 3.0 under its licence CC BY-SA 4.0, and the two channels for reporting a breach. |
+| `SECURITY.md` | How to report a vulnerability privately, through the Security tab, and the guards that already run on the code. |
+| `.github/ISSUE_TEMPLATE/` | The templates of a task and of a fault, and a link from the chooser of new issues to the private report of a vulnerability. |
+| `.github/pull_request_template.md` | The headings of a pull request's body, from «What the change does» to «Closes #n». |
+
+The code of conduct and the security policy name the maintainers of the repository on GitHub as their contact, and none of the four files names a person, an e-mail address or an institution of the project ([D-1082](decisions.md#repository-release-and-documents), C22 of [D-1066](decisions.md#rules-of-the-code)).
 
 ## Every change passes the tools of D-1105
 
@@ -246,5 +262,5 @@ The following table gives the repository points of [D-1066](decisions.md#rules-o
 | C22 | Let nothing private enter, with a secret scanner and a list of forbidden paths before every commit and in CI. | The repository has been public since 1 December 2026, so anyone can read its whole history ([ADR-0044](adr/0044-make-the-repository-public.md)). |
 | C23 | Keep model weights and real media out of the repository. | [D-1066](decisions.md#rules-of-the-code) |
 | C24 | Use Semantic Versioning, with a version tag that builds the installers and a release. | [D-1104](decisions.md#repository-release-and-documents) builds every installer on GitHub's machines. |
-| C25 | Add the files of a serious open-source project before the repository goes public. | [D-1065](decisions.md#repository-release-and-documents) kept the repository private until the preprint, and the project lead made it public on 1 December 2026 ([ADR-0044](adr/0044-make-the-repository-public.md)). |
+| C25 | Add the files of a serious open-source project before the repository goes public. | [D-1065](decisions.md#repository-release-and-documents) kept the repository private until the preprint, and the project lead made it public on 1 December 2026 ([ADR-0044](adr/0044-make-the-repository-public.md)). The code of conduct, the security policy and the templates of issues and pull requests meet the point ([who takes part](#only-collaborators-take-part-until-1-june-2027)). |
 | C26 | Require two-factor sign-in for every account that can change the code, and keep keys only in GitHub's encrypted secrets. | [D-1066](decisions.md#rules-of-the-code) |
