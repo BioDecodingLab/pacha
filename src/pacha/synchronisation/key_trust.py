@@ -28,6 +28,7 @@ from pacha.shared_kernel.record_files import computer_key_of
 from pacha.shared_kernel.records import Record, Verdict, decode_record
 from pacha.shared_kernel.values import Fingerprint
 from pacha.synchronisation import records
+from pacha.synchronisation.act_check import KeyHolders
 from pacha.synchronisation.arrival_check import FileCheck, rust_file_check
 from pacha.synchronisation.domain import ComputerKey, SpareKey, spare_signature_holds
 from pacha.synchronisation.exchange_parts import SigningKeys
@@ -126,6 +127,30 @@ class TrustedKeys(SigningKeys):
             return None
         vouched = _vouched(self._own, chain, key)
         return vouched if vouched is not None else self._others.public_key_of(key)
+
+
+class ChainHolders(KeyHolders):
+    """Names the holder of each key of the chain of trust, which the arrival check of acts reads.
+
+    The holder of a key is fixed by the record that made the key trusted, so a registration that
+    another member writes about the key hands it to nobody (UC-10 E15, D-954).
+    """
+
+    def __init__(self, own: OwnFile) -> None:
+        """Read the chain of trust from the module's file.
+
+        Args:
+            own: The module's own file, which holds the arrived records.
+        """
+        self._own = own
+
+    def holders(self) -> Mapping[ComputerKeyId, PersonId]:
+        """Give the holder of each key that the founding record or a countersignature names.
+
+        Returns:
+            Each such key's holder, under the key's fingerprint; none before the founding.
+        """
+        return _Chain.read(self._own.connection).holders
 
 
 def founder_key(own: OwnFile) -> ComputerKeyId | None:

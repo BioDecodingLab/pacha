@@ -2,14 +2,16 @@
 
 A coordinator adds a person who holds the expert role, grants her a specialist role that ends on
 30 June 2030, and later removes her expert role, each through ``update_person``, so the module's
-handler writes the grants' rows (UC-36). The exchange then keeps the records as arrived, at a
-stamp that each test chooses. The people view counts a grant and its removal only once their
-records arrived, and reads the grants' instants at the arrival's stamp (D-273, D-947, D-1091).
+handler writes the grants' rows (UC-36). The exchange then keeps the records as arrived and
+counted, at a stamp that each test chooses. The people view counts a grant and its removal only
+once their records arrived, and reads the grants' instants at the arrival's stamp (D-273, D-947,
+D-1091).
 """
 
 import datetime as dt
 import hashlib
 import uuid
+from dataclasses import replace
 from pathlib import Path
 from typing import Final
 
@@ -25,7 +27,7 @@ from pacha.shared_kernel.views import OwnerFile, PeopleView
 from pacha.synchronisation.domain import last_instant_of
 from pacha.synchronisation.exchange_store import ExchangeStore, ReadRecord
 from tests.support.clock import START, FakeClock
-from tests.support.exchange_world import waiting_file
+from tests.support.exchange_world import EveryActCounts, waiting_file
 from tests.support.founding import SHARED, FoundingWorld
 from tests.support.people import (
     NUNO,
@@ -52,13 +54,19 @@ def _changes(**fields: object) -> PersonChanges:
 def _land(world: FoundingWorld, stamp: dt.datetime) -> None:
     # The exchange keeps every waiting record as arrived at its file's stamp; a record that
     # arrived earlier keeps its first arrival (D-601, D-1091).
-    lines = [encode_record(record) for record in world.outbox.records_for(SHARED)]
+    records = world.outbox.records_for(SHARED)
     name = stamp.strftime("%H%M%S")
-    ExchangeStore(world.own).settle(
-        waiting_file(name, hashlib.sha256(name.encode()).hexdigest()),
-        [ReadRecord.read(line) for line in lines],
+    store = ExchangeStore(world.own)
+    # The arrival check reads the key that signed each record's file (UC-10 E15). The founder's
+    # computer wrote every record here, so its key signs the file.
+    store.settle(
+        replace(waiting_file(name, hashlib.sha256(name.encode()).hexdigest()), key=records[0].key),
+        [ReadRecord.read(encode_record(record)) for record in records],
         stamp,
     )
+    # A kept record counts only once the arrival check judges it at the end of its turn (D-370).
+    # Every act of these tests comes from the founder, so the stand-in check refuses none.
+    store.judge_acts(EveryActCounts(), {})
 
 
 def _after_every_record_of(stamp: dt.datetime) -> ArrivalKey:

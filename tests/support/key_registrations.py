@@ -6,13 +6,12 @@ with the core's own writer and keep it as the exchange keeps a file that waits f
 keep a record as arrived in an accepted file of a given key.
 """
 
-import dataclasses
 import datetime as dt
 import hashlib
 from collections.abc import Sequence
 from typing import Final
 
-from pacha.shared_kernel.files import OwnFile
+from pacha.shared_kernel.files import OwnFile, to_column
 from pacha.shared_kernel.identifiers import ComputerKeyId, PersonId
 from pacha.shared_kernel.record_files import Ed25519Signer, WrittenRecordFile, write_record_file
 from pacha.shared_kernel.records import Record, Verdict, encode_record
@@ -148,9 +147,13 @@ def keep_arrived_in_file(
         seen_at=stamp,
         content=None,
     )
-    read = ReadRecord.read(encode_record(record))
-    if not counts:
-        # The arrival check keeps a changed line's record, with its reason, as not counted (D-370).
-        judged = read.record.model_copy(update={"verdict": Verdict.NOT_COUNTED, "reason": _CHANGED})
-        read = dataclasses.replace(read, record=judged)
-    ExchangeStore(own).settle(file, [read], stamp)
+    ExchangeStore(own).settle(file, [ReadRecord.read(encode_record(record))], stamp)
+    # The exchange keeps each record unjudged until the arrival check of acts judges it at the
+    # end of its turn (D-370). The test stands in for that judgement: a changed line's record
+    # stays not counted with its reason, and any other record counts.
+    verdict, reason = (Verdict.COUNTS, None) if counts else (Verdict.NOT_COUNTED, _CHANGED)
+    with own.transaction() as connection:
+        connection.execute(
+            "UPDATE record SET verdict = ?, reason = ? WHERE id = ?",
+            (to_column(verdict), reason, str(record.identifier)),
+        )

@@ -91,3 +91,27 @@ def arrival_of(
     if len(certified) < STAMPS_NEEDED:
         return None
     return max(certified.values())
+
+
+def forged_stamps(checker: StampChecker, fingerprint: Fingerprint, stamps: Sequence[str]) -> bool:
+    """Tell whether a file carries a stamp that does not verify against the file's fingerprint.
+
+    A missing stamp only leaves the file waiting (D-597). A stamp that is present and fails its
+    notary's check was forged or altered, and the file counts as edited (UC-10 E16, D-599).
+
+    Args:
+        checker: The check of a stamp against the file's fingerprint.
+        fingerprint: The file's fingerprint, which the notaries stamped.
+        stamps: The stamps that the file's last line carries.
+
+    Returns:
+        True when one stamp is no stamp or fails the check.
+    """
+    for text in stamps:
+        try:
+            answer = decode_stamp(text)
+        except ValueError:  # Pydantic's ValidationError is a ValueError.
+            return True
+        if checker.certified_time(fingerprint, answer) is None:
+            return True
+    return False
