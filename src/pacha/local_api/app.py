@@ -24,6 +24,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.types import ASGIApp, Receive, Scope, Send
 from starlette.websockets import WebSocket, WebSocketClose
 
+from pacha.desktop_shell.errors import ReleaseFolderUnreachableError
 from pacha.field_register.ports import EpicollectAccessError, SecureStoreError
 from pacha.local_api.changes import CHANGES_PATH, ChangeFeed, push_changes
 from pacha.local_api.enforcement import ActOutsideRole
@@ -171,6 +172,8 @@ UNAVAILABLE_REASONS: Final[Mapping[type[Exception], UnavailableReason]] = Mappin
         CoreNotStartedError: "CoreNotStarted",
         TimeSourceError: "TrustedTimeUnknown",
         CloudStoreError: "CloudStoreUnavailable",
+        # The folder of releases is a part of the cloud store, so its silence has the same reason.
+        ReleaseFolderUnreachableError: "CloudStoreUnavailable",
         SecretStoreError: "SecureStoreUnavailable",
         SecureStoreError: "SecureStoreUnavailable",
         EpicollectAccessError: "EpicollectUnavailable",

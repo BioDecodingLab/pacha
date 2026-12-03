@@ -16,7 +16,7 @@ tests decide when a task is done (D-1114). Each step waits for the following tas
 
 import datetime as dt
 from collections.abc import Callable, Iterator, Mapping
-from contextlib import ExitStack, contextmanager
+from contextlib import AbstractContextManager, ExitStack, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, NoReturn
@@ -29,6 +29,8 @@ from pacha.synchronisation.exchange_store import FileState
 from pacha.synchronisation.file_parts import last_line_of
 from pacha.synchronisation.schedule import ExchangeTimer
 from tests.acceptance.steps.scenario import Step
+from tests.scenario_bindings.synchronisation import uc_10_update
+from tests.scenario_bindings.synchronisation.uc_10_update import UPDATE_FLOWS, UpdateEpisode
 from tests.support.clock import START
 from tests.support.exchange_world import SHARED, Computer, HalfWritingStore, World, world_in
 from tests.support.synchronisation import (
@@ -38,7 +40,7 @@ from tests.support.synchronisation import (
     FakeStopwatch,
 )
 
-_FLOWS: Final = frozenset({"V1", "V3"})
+_FLOWS: Final = frozenset({"V1", "V3"}) | UPDATE_FLOWS
 _DAY: Final = START.replace(hour=0, minute=0)
 # Seven seconds after the world's clock, so a time read from the servers differs from it.
 _RIDGE_TIME: Final = dt.datetime(2030, 1, 7, 10, 20, 7, tzinfo=dt.UTC)
@@ -85,10 +87,31 @@ class Uc10World:  # pylint: disable=too-many-instance-attributes  # One scenario
         self.sent_ids: set[object] = set()
         self.ridge: tuple[Computer, list[FakeServerTime]] | None = None
         self.forged_path = ""
+        self.update: UpdateEpisode | None = None
 
     def close(self) -> None:
         """Close every episode's files."""
         self._stack.close()
+
+    def open_episode(self, start: dt.datetime, *names: str) -> None:
+        """Open an episode for the steps of another module of the binding.
+
+        Args:
+            start: The first instant of the episode's clock.
+            *names: The names of its computers.
+        """
+        self._episode(start, *names)
+
+    def keep_open[T](self, context: AbstractContextManager[T]) -> T:
+        """Enter a context that stays open until the scenario ends.
+
+        Args:
+            context: The context to enter.
+
+        Returns:
+            What the context gives.
+        """
+        return self._stack.enter_context(context)
 
     # The three kinds of step -------------------------------------------------------------
 
@@ -350,6 +373,7 @@ class Uc10World:  # pylint: disable=too-many-instance-attributes  # One scenario
         ),
         "Greta's outbox holds her answers and the import records of card CAM03_R2, whose "
         "2,412 photos are not yet in the store": _the_outbox_holds_answers_and_imports,
+        **uc_10_update.GIVEN,
     }
     _WHEN: Final[Mapping[str, Callable[["Uc10World", Step], bool]]] = {
         "the clock reaches 10:00, 10:05 and 10:10": _the_clock_reaches_ten_oclock_to_ten_ten,
@@ -362,6 +386,7 @@ class Uc10World:  # pylint: disable=too-many-instance-attributes  # One scenario
         ),
         "Greta asks to synchronise the records only": _greta_asks_for_the_records_only,
         "the card also holds videos": _the_card_also_holds_videos,
+        **uc_10_update.WHEN,
     }
     _THEN: Final[Mapping[str, Callable[["Uc10World", Step], bool]]] = {
         "Iker's computer receives at 10:00, at 10:05 and at 10:10": _iker_receives_at_each_tick,
@@ -387,6 +412,7 @@ class Uc10World:  # pylint: disable=too-many-instance-attributes  # One scenario
         "photos are in the store": _no_computer_reports_the_photos_missing,
         "Greta's computer records that the card's media are in the store only once its last "
         "video has reached the store too": _the_media_record_waits_for_the_last_video,
+        **uc_10_update.THEN,
     }
 
 

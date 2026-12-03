@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Final, cast
 import pytest
 import requests
 
-from pacha.desktop_shell.domain import OutsideFacts
+from pacha.desktop_shell.domain import OutsideFacts, Version
 from pacha.local_api import __main__ as start
 from pacha.local_api import core
 from pacha.local_api.core import (
@@ -97,6 +97,29 @@ def test_a_start_without_a_data_folder_is_refused(environment: dict[str, str]) -
         start.data_folder(environment)
 
 
+def test_the_running_version_comes_from_the_variable_that_the_window_sets() -> None:
+    assert start.VERSION_VARIABLE == "PACHA_VERSION"
+    assert start.running_version({"PACHA_VERSION": "1.1"}) == Version(1, 1)
+    assert start.running_version({"PACHA_VERSION": "2.4.1"}) == Version(2, 4, 1)
+
+
+@pytest.mark.parametrize("environment", [{}, {"PACHA_VERSION": ""}])
+def test_a_core_that_no_window_started_counts_as_the_first_version(
+    environment: dict[str, str],
+) -> None:
+    assert start.running_version(environment) == Version(0)
+
+
+def test_a_candidate_runs_as_the_numbers_before_its_pre_release_part() -> None:
+    assert start.running_version({"PACHA_VERSION": "1.0.0-rc.1"}) == Version(1, 0, 0)
+
+
+@pytest.mark.parametrize("text", ["latest", "1.x", "v1.1", "-rc.1", "1.1.1.1"])
+def test_a_start_with_a_version_that_is_none_is_refused(text: str) -> None:
+    with pytest.raises(start.StartError, match="PACHA_VERSION"):
+        start.running_version({"PACHA_VERSION": text})
+
+
 def test_the_key_is_the_first_line_without_its_end() -> None:
     key = start.read_launch_key(io.StringIO(f"{THE_KEY}\r\nmore"))
 
@@ -129,7 +152,7 @@ def _start_with_a_missing_file_of_services(
     monkeypatch.setattr("sys.stdin", io.StringIO(f"{THE_KEY}\n"))
     served: list[OutsideServices] = []
     monkeypatch.setattr(start, "_keep_log", lambda _folder: None)
-    monkeypatch.setattr(start, "serve", lambda *arguments: served.append(arguments[-1]))
+    monkeypatch.setattr(start, "serve", lambda *arguments: served.append(arguments[4]))
     return served
 
 
@@ -145,6 +168,34 @@ def test_the_packed_core_serves_the_release_s_services_although_a_file_is_named(
     assert status == 0
     assert [outside.notaries for outside in served] == [PACHA_NOTARIES]
     assert [len(outside.time.outside) for outside in served] == [len(TIME_SERVERS)]
+
+
+def test_main_hands_serve_the_version_that_the_window_set(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("PACHA_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("PACHA_VERSION", "1.1.2")
+    monkeypatch.setattr("sys.stdin", io.StringIO(f"{THE_KEY}\n"))
+    monkeypatch.setattr(start, "_keep_log", lambda _folder: None)
+    served: list[object] = []
+    monkeypatch.setattr(start, "serve", lambda *arguments: served.append(arguments[5]))
+
+    status = start.main()
+
+    assert (status, served) == (0, [Version(1, 1, 2)])
+
+
+def test_main_answers_2_when_the_window_gave_no_version_that_it_can_read(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("PACHA_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("PACHA_VERSION", "latest")
+    monkeypatch.setattr("sys.stdin", io.StringIO(f"{THE_KEY}\n"))
+
+    status = start.main()
+
+    assert status == 2
+    assert "PACHA_VERSION" in capsys.readouterr().err
 
 
 def test_a_core_from_the_source_answers_2_when_its_file_of_services_is_missing(

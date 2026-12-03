@@ -2588,15 +2588,25 @@ class OutboxView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
     The following modules read OutboxView: Desktop shell. Each method reads the owner's SQLite file,
-    opened read-only, and never writes it (D-1038, D-1057).
+    opened read-only, and never writes it (D-1038, D-1057). The owner is Synchronisation and
+    membership, and its outbox keeps a SQLite file of its own, ``OUTBOX_FILE``, which an update
+    never rebuilds (S2 of D-1061), so the view's file is that one and no module's own file.
     """
 
     def size(self) -> int:
-        """Reads data that another module offers through this read-only view.
+        """Count the records that wait in the outbox to be sent.
+
+        A record that a written record file already carries still counts, since it stays in the
+        outbox until the store holds the file (D-577). The restart warning names the count
+        (UC-10 V5.2).
 
         Steps that call it: get_update_offer 3.
+
+        Returns:
+            The number of waiting records.
         """
-        raise NotImplementedError
+        ((waiting,),) = self._owner_file.rows('SELECT COUNT(*) FROM "outbox_records"')
+        return int(str(waiting))
 
 
 class PackageView(ReadOnlyView):

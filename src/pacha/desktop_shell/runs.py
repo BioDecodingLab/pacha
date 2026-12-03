@@ -28,7 +28,7 @@ from typing import Final
 from pydantic import Field
 
 from pacha.desktop_shell import store
-from pacha.desktop_shell.domain import CANCELLED_RUN_REASON, KeptUnits, TaskSource
+from pacha.desktop_shell.domain import CANCELLED_RUN_REASON, ENDED, KeptUnits, TaskSource
 from pacha.desktop_shell.ports import TrainingPackSource
 from pacha.desktop_shell.reactions import Reading, read_body
 from pacha.shared_kernel.bus import RecordHandler
@@ -61,11 +61,6 @@ _STARTED: Final = frozenset({TaskState.QUEUED, TaskState.RUNNING})
 
 # Evaluations and inference runs name the same state when an HPC runs them.
 _OUT_ON_AN_HPC: Final = EvaluationState.OUT_ON_AN_HPC.value
-
-# A download that ended may start again for a later run; one that runs or waits serves it.
-_ENDED: Final = frozenset(
-    {TaskState.FINISHED, TaskState.FAILED, TaskState.INTERRUPTED, TaskState.CANCELLED}
-)
 
 
 def task_of_run(run: uuid.UUID) -> TaskId:
@@ -560,26 +555,9 @@ def list_pack_download(connection: sqlite3.Connection, person: PersonId, at: dt.
             units_total=None,
         )
         return
-    if listed.state not in _ENDED or at <= listed.changed_at:
+    if listed.state not in ENDED or at <= listed.changed_at:
         return
-    store.drop_change(connection, PACK_DOWNLOAD)
-    connection.execute(
-        "UPDATE background_task SET state = ?, kept = ?, restart_reason = NULL, person = ?,"
-        " started_at = ?, changed_at = ?, result = NULL, failure = NULL WHERE id = ?",
-        (
-            TaskState.RUNNING.value,
-            store.kept_column(KeptUnits(0)),
-            str(person),
-            to_column(at),
-            to_column(at),
-            str(PACK_DOWNLOAD),
-        ),
-    )
-    connection.execute(
-        "UPDATE progress_record SET units_done = 0, units_total = NULL, elapsed = 0,"
-        " reported_at = ? WHERE id = ?",
-        (to_column(at), str(PACK_DOWNLOAD)),
-    )
+    store.restart_task(connection, PACK_DOWNLOAD, person, at)
 
 
 type RunReactionMaker = Callable[[OwnFile, RunParts], RecordHandler]

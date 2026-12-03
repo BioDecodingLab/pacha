@@ -21,6 +21,7 @@ from pacha.shared_kernel.services import MarkedTime, TimeMark
 from pacha.shared_kernel.work import HardwareUse, Progress
 from tests.support.clock import START
 from tests.support.desktop_shell import FakeDiskLock, FakeReadings, FakeViews, shell_in
+from tests.support.releases import FakeReleases
 
 _MEMBER = PersonId(uuid.UUID("0f6b3c1a-8d2e-4a57-b9c4-71e2d5a8f603"))
 
@@ -133,6 +134,7 @@ def test_each_report_and_command_shows_in_turn_while_the_clock_steps_back(tmp_pa
             people=views.people,
             pending_work=views.pending_work,
             search=views.search,
+            releases=FakeReleases().parts(),
         )
         shown: list[TaskState] = []
 

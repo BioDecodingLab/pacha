@@ -34,9 +34,9 @@ import { isConsolePage } from './console-pages.ts';
 import { coreSocketUrl } from './core-origin.ts';
 import {
   CoreProcess,
+  coreEnvironment,
   DATA_FOLDER_VARIABLE,
   installedParts,
-  RCLONE_VARIABLE,
 } from './core-process.ts';
 import { CoreSocket } from './core-socket.ts';
 import { KeepAwake } from './keep-awake.ts';
@@ -105,11 +105,16 @@ function relay(message: string): void {
 async function startCore(): Promise<void> {
   const parts = installedParts(process.resourcesPath, process.platform);
   const key = LaunchKey.create();
-  const started = await CoreProcess.start(parts.core, key, {
-    ...process.env,
-    [DATA_FOLDER_VARIABLE]: join(app.getPath('userData'), CORE_FOLDER),
-    [RCLONE_VARIABLE]: parts.rclone,
-  });
+  // The installer stamps the tag's version into the window's package, and Electron reports it.
+  const started = await CoreProcess.start(
+    parts.core,
+    key,
+    coreEnvironment(process.env, {
+      dataFolder: join(app.getPath('userData'), CORE_FOLDER),
+      version: app.getVersion(),
+      rclone: parts.rclone,
+    }),
+  );
   core = started;
   bridgeHost.connect(new LocalApiClient(started.origin, key));
   coreSocket = new CoreSocket(coreSocketUrl(started.origin, CHANGES_PATH), key, {
