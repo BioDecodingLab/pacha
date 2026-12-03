@@ -6,7 +6,9 @@ runs on the loopback address and a time source that states the time (D-1119). Th
 through the local API, and the drive then holds the organisation's folders and the founding's
 record file. After a restart over the same data folder, the core reaches the same folder without
 a new sign-in (D-361). A core whose rclone does not start still answers, and its founding answers
-503. No log line and no reply holds rclone's configuration or the drive's login (QA-0).
+503. No log line and no reply holds rclone's configuration or the drive's login (QA-0). Media
+backs up an imported card to a folder of the test through the same rclone, and a backup while no
+drive holds the organisation's folder answers 503 (UC-15 main.4, D-591).
 """
 
 import datetime as dt
@@ -22,6 +24,7 @@ from contextlib import ExitStack, closing
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Final
+from uuid import UUID
 
 import keyring
 import pytest
@@ -30,7 +33,10 @@ from cryptography.hazmat.primitives.serialization import Encoding
 
 from pacha.local_api.__main__ import RCLONE_CONFIG, STARTS
 from pacha.local_api.outside import OutsideServices
+from pacha.shared_kernel.dtos import Period, SurveyData
+from pacha.shared_kernel.enumerations import BackupPlaceKind, SamplingDesign, VisitAction
 from pacha.shared_kernel.files import Module, own_file_path
+from pacha.shared_kernel.identifiers import CameraId, SurveyId, VisitId
 from pacha.shared_kernel.services import OUTBOX_FILE
 from pacha.synchronisation.adapters.clock import TimeSources
 from pacha.synchronisation.adapters.network_drives import (
@@ -39,6 +45,8 @@ from pacha.synchronisation.adapters.network_drives import (
 )
 from pacha.synchronisation.adapters.notaries import ListedNotary, RootSource
 from pacha.synchronisation.domain import COORDINATORS_FOLDER, SHARED_FOLDER, folder_name_of
+from tests.support.field_register import camera_details, new_deployment, new_visit
+from tests.support.media_world import jpeg, plain_confirmation
 from tests.support.network_drive import FOUNDER_ACCESS, PASSWORD
 from tests.support.outside import ServedCore, served_core
 from tests.support.synchronisation import (
@@ -308,3 +316,147 @@ def _outbox(data: Path) -> list[tuple[str, str]]:
     with closing(sqlite3.connect(f"file:{data / OUTBOX_FILE}?mode=ro", uri=True)) as connection:
         rows = connection.execute("SELECT folder, line FROM outbox_records").fetchall()
     return [(str(folder), json.loads(line)["type"]) for folder, line in rows]
+
+
+# The camera stood from 30 days before the test until its retrieval 2 days before, and it took
+# three photos 10 days before, 10 seconds apart, on its own clock in UTC-5 (new_deployment).
+_TODAY: Final = dt.datetime.now(dt.UTC).replace(hour=15, minute=0, second=0, microsecond=0)
+_CAMERA_TIMES: Final = tuple(
+    _TODAY - dt.timedelta(days=10, hours=5) + dt.timedelta(seconds=10 * n) for n in range(3)
+)
+_BACKUP_WORDS: Final = "invented words that lock the backup"
+
+
+def _register_id(world: _World, query: str) -> str:
+    """Give the identifier that a query of the Field register's file finds in its one row."""
+    ((identifier,),) = _rows(world.data, Module.FIELD_REGISTER, query)
+    return str(identifier)
+
+
+def _register_a_retrieval(calls: _Calls, world: _World, founder: str) -> VisitId:
+    """Register a survey, a camera and its deployment, then its retrieval by hand (UC-13)."""
+    survey = SurveyData(
+        name=_SURVEY_NAME,
+        period=Period(start=(_TODAY - dt.timedelta(days=365)).date(), end=_TODAY.date()),
+        design=SamplingDesign.SYSTEMATIC_RANDOM,
+        contributors=(),
+    )
+    asked = {"coordinator": founder}
+    calls.act("/field_register/create_survey", {**asked, "survey": survey.model_dump(mode="json")})
+    details = camera_details("CAM 207").model_dump(mode="json")
+    calls.act("/field_register/create_camera", {**asked, "details": details})
+    placed = new_deployment(
+        CameraId(UUID(_register_id(world, "SELECT id FROM camera"))),
+        frozenset({SurveyId(UUID(_register_id(world, "SELECT id FROM survey")))}),
+        start=_TODAY - dt.timedelta(days=30),
+    )
+    deployment = {"new_deployment": placed.model_dump(mode="json")}
+    calls.act("/field_register/create_deployment", {**asked, **deployment})
+    retrieval = new_visit(VisitAction.RETRIEVAL, _TODAY - dt.timedelta(days=2))
+    visit = {
+        "deployment": _register_id(world, "SELECT id FROM deployment"),
+        "visit": retrieval.model_dump(mode="json"),
+    }
+    calls.act("/field_register/add_visit_by_hand", {**asked, **visit})
+    return VisitId(UUID(_register_id(world, "SELECT id FROM visit WHERE action = 'retrieval'")))
+
+
+def _import_a_card(calls: _Calls, world: _World, founder: str) -> str:
+    """Import the card of three photos that a retrieval took out, and give its id (UC-14)."""
+    visit = _register_a_retrieval(calls, world, founder)
+    card = world.data.parent / "cards" / "ST22_R1"
+    (card / "DCIM").mkdir(parents=True)
+    for number, taken in enumerate(_CAMERA_TIMES, start=1):
+        (card / "DCIM" / f"IMG_{number:04}.JPG").write_bytes(jpeg(taken))
+    confirmation = plain_confirmation(str(card), visit=visit).model_dump(mode="json")
+    calls.act("/media/import_card", {"coordinator": founder, "confirmation": confirmation})
+    ((card_id,),) = _rows(world.data, Module.MEDIA, "SELECT id FROM card")
+    return str(card_id)
+
+
+def _record_a_place(calls: _Calls, world: _World, founder: str, place: Path) -> str:
+    """Set the coordinators' backup password and record a folder as a disk (UC-15 V8, V2)."""
+    words = {"backup_password": _BACKUP_WORDS, "repeated_password": _BACKUP_WORDS}
+    calls.act("/media/set_backup_password", {"coordinator": founder, **words})
+    new_place = {
+        "name": "Invented backup disk",
+        "kind": BackupPlaceKind.DISK,
+        "location": place.as_posix(),
+        "keeper": founder,
+    }
+    calls.act("/media/create_backup_place", {"coordinator": founder, "new_place": new_place})
+    ((place_id,),) = _rows(world.data, Module.MEDIA, "SELECT id FROM backup_place")
+    return str(place_id)
+
+
+def _backup_request(card: str, place: str) -> dict[str, object]:
+    return {
+        "deployments": [],
+        "cards": [card],
+        "every_card_not_backed_up": False,
+        "backup_place": place,
+        "verify_again": False,
+        "only_what_the_place_lacks": False,
+    }
+
+
+def test_a_coordinator_backs_up_an_imported_card_to_a_folder_through_the_served_core(
+    world: _World, tmp_path: Path
+) -> None:
+    backup = tmp_path / "invented backup disk"
+    replies: list[str] = []
+
+    with served_core(_LAUNCH, world.data, world.outside) as core:
+        calls = _Calls(core, replies)
+        _found(calls, world.place)
+        founder = _founder(world.data)
+        card = _import_a_card(calls, world, founder)
+        place = _record_a_place(calls, world, founder, backup)
+        request = {"coordinator": founder, "request": _backup_request(card, place)}
+        calls.act("/media/back_up_media", request)
+
+    media = _rows(world.data, Module.MEDIA, "SELECT id, fingerprint FROM media")
+    copied = {
+        str(medium): hashlib.sha256((backup / "media" / str(medium)).read_bytes()).hexdigest()
+        for medium, _ in media
+    }
+    verified = _rows(
+        world.data, Module.MEDIA, "SELECT media, counts_as_verified FROM verified_copy"
+    )
+    # The place holds each file of the card, which equals its fingerprint (UC-15 main.4, D-584),
+    # and the run recorded a verified copy of each (UC-15 main.4).
+    assert len(media) == len(_CAMERA_TIMES)
+    assert copied == {str(medium): fingerprint for medium, fingerprint in media}
+    assert sorted(verified) == sorted((medium, 1) for medium, _ in media)
+    # The place's location stays on this computer, in its data folder (UC-15 V2.1).
+    assert backup.as_posix() in (world.data / "backup_places.json").read_text(encoding="utf-8")
+
+
+def test_a_backup_while_no_drive_holds_the_organisation_answers_503_and_records_nothing(
+    world: _World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    backup = tmp_path / "invented backup disk"
+    with served_core(_LAUNCH, world.data, world.outside) as core:
+        calls = _Calls(core, [])
+        _found(calls, world.place)
+        founder = _founder(world.data)
+        card = _import_a_card(calls, world, founder)
+        place = _record_a_place(calls, world, founder, backup)
+    waiting = _outbox(world.data)
+    # The office's drive is gone, so no storage that this computer reaches holds the folder
+    # «PACHA · name», as before a sign-in (D-812).
+    elsewhere = tmp_path / "another drive"
+    elsewhere.mkdir()
+    monkeypatch.setenv(NETWORK_DRIVES_VARIABLE, str(elsewhere))
+
+    with served_core(_LAUNCH, world.data, world.outside) as core:
+        request = {"coordinator": founder, "request": _backup_request(card, place)}
+        refused = _Calls(core, []).post("/media/back_up_media", request)
+
+    assert refused.status_code == 503
+    assert refused.json() == {"exception": "CloudStoreUnavailable"}
+    # Nothing reached the place, and Media wrote no record (D-591).
+    assert not list(backup.rglob("*"))
+    assert _rows(world.data, Module.MEDIA, "SELECT id FROM verified_copy") == []
+    assert _rows(world.data, Module.MEDIA, "SELECT id FROM backup_run") == []
+    assert _outbox(world.data) == waiting

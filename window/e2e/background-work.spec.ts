@@ -141,7 +141,11 @@ test('the keyboard alone opens the work, filters it, closes it and reaches the n
   // Radix puts the focus on the dialog's first control, the chosen chip «Todas».
   const dialogStart = dialog.getByRole('radio', { name: 'Todas 4' });
   await expect(dialogStart).toBeFocused();
+  // Radix moves the focus in a timer after each arrow key. Under load, a second key could reach
+  // «Todas» before that timer runs and move the focus to «En curso» again, so each key waits for
+  // the focus to move (D-1119).
   await page.keyboard.press('ArrowRight');
+  await expect(dialog.getByRole('radio', { name: /^En curso/u })).toBeFocused();
   await page.keyboard.press('ArrowRight');
   await expect(dialog.getByRole('radio', { name: 'Terminadas 2' })).toBeFocused();
   await page.keyboard.press('Enter');

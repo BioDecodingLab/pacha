@@ -13,6 +13,7 @@ import hashlib
 import uuid
 from collections.abc import Mapping
 from pathlib import Path
+from typing import Final
 
 import pytest
 
@@ -347,3 +348,79 @@ def test_a_drive_a_share_or_a_volume_is_a_folder_whose_disk_decides(
     found = destination.problem(location)
 
     assert found is BackupPlaceProblemReason.SAME_DISK_AS_LOCAL_STORE
+
+
+# The organisation's folder on a network drive, mounted at «/office-drive» or as the drive «Z:» of
+# a Windows computer, which the core names from the root as rclone's local backend serves it.
+ON_A_MOUNT: Final = "/office-drive/Proyectos/PACHA · Invented Group"
+ON_A_LETTER: Final = "/Z:/Proyectos/PACHA · Invented Group"
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        (ON_A_MOUNT, "/office-drive/Copias PACHA", BackupPlaceProblemReason.IN_CLOUD_STORE_ACCOUNT),
+        (
+            ON_A_MOUNT,
+            "/other-disk/backups",
+            BackupPlaceProblemReason.NOT_RECORDED_AS_ORGANISATION_PLACE,
+        ),
+        (
+            ON_A_MOUNT,
+            "/unplugged/backups",
+            BackupPlaceProblemReason.NOT_RECORDED_AS_ORGANISATION_PLACE,
+        ),
+        (ON_A_MOUNT, "/store-disk/backups", BackupPlaceProblemReason.SAME_DISK_AS_LOCAL_STORE),
+        (ON_A_LETTER, "Z:/Copias PACHA", BackupPlaceProblemReason.IN_CLOUD_STORE_ACCOUNT),
+        (ON_A_LETTER, "/Z:/Copias PACHA", BackupPlaceProblemReason.IN_CLOUD_STORE_ACCOUNT),
+        (
+            ON_A_LETTER,
+            "C:/Copias PACHA",
+            BackupPlaceProblemReason.NOT_RECORDED_AS_ORGANISATION_PLACE,
+        ),
+    ],
+    ids=[
+        "the store's drive",
+        "another disk",
+        "a disk not plugged in",
+        "the local store's disk",
+        "the store's drive letter",
+        "the store's drive letter from the root",
+        "the system disk beside a drive letter",
+    ],
+)
+@pytest.mark.parametrize("store_mounted", [True, False], ids=["drive mounted", "drive gone"])
+def test_a_folder_on_the_network_drive_of_the_cloud_store_is_in_its_account(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    case: tuple[str, str, BackupPlaceProblemReason],
+    store_mounted: bool,  # noqa: FBT001  # pytest hands a parameter by its name.
+) -> None:
+    cloud_store, location, problem = case
+
+    # Each folder reads as the disk named first in its path, and «/unplugged» as no disk at all.
+    # Windows reads a path from the root on its system disk «C:», so «/Z:/…» lies there unless
+    # the destination drops the root first (MB24). The cloud store's drive reads as no disk
+    # while it is gone, which shares nothing (D-812).
+    def disk_of(folder: Path, *, walk_up: bool) -> str | None:
+        del walk_up  # Every folder here reads as a disk of its own, found or not.
+        parts = folder.as_posix().split("/")
+        disk = parts[0] or ("C:" if parts[1].endswith(":") else parts[1])
+        if folder == tmp_path:
+            disk = "store-disk"
+        gone = disk == "unplugged" or (disk in {"office-drive", "Z:"} and not store_mounted)
+        return None if gone else disk
+
+    monkeypatch.setattr(backup_destination, "_disk_of", disk_of)
+    destination = RcloneBackupDestination(
+        FakeControl(hashes=[]),
+        tmp_path / "backup_places.json",
+        local_store=tmp_path,
+        cloud_store=cloud_store,
+    )
+
+    found = destination.problem(location)
+
+    on_the_drive = problem is BackupPlaceProblemReason.IN_CLOUD_STORE_ACCOUNT
+    expected = BackupPlaceProblemReason.NOT_RECORDED_AS_ORGANISATION_PLACE
+    assert found is (problem if store_mounted or not on_the_drive else expected)

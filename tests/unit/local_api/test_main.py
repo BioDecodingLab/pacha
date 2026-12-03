@@ -25,10 +25,6 @@ from pacha.local_api.core import (
     ViewReadings,
 )
 from pacha.local_api.launch_key import LaunchKey
-from pacha.local_api.media_stand_ins import (
-    BackupPlacesNotBuilt,
-    MediaCloudNotBuilt,
-)
 from pacha.local_api.no_store_signed_in import NoStoreSignedIn
 from pacha.local_api.no_trusted_time import NoTrustedTime
 from pacha.local_api.outside import REPLACED_SERVICES_VARIABLE, OutsideServices
@@ -38,15 +34,12 @@ from pacha.local_api.stand_ins import (
     SearchNotBuilt,
 )
 from pacha.shared_kernel.enumerations import (
-    FolderKind,
     RestartReason,
     Role,
     TaskKind,
 )
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import (
-    BackupPlaceId,
-    MediaId,
     ModelId,
     PersonId,
     TaskId,
@@ -62,10 +55,7 @@ from tests.support.outside import NO_OUTSIDE
 from tests.support.records import sample_record
 
 if TYPE_CHECKING:
-    from pacha.media.card_files import CardFile
-    from pacha.media.domain import BackupPlace, ProtectedPassword
     from pacha.shared_kernel.dtos import ModelToImport
-    from pacha.shared_kernel.values import Fingerprint
 
 THE_KEY: Final = "a-key-made-by-the-window-at-launch-0123456789"
 WAIT_SECONDS: Final = 30
@@ -321,16 +311,9 @@ def test_now_marked_now_and_check_each_refuse_before_a_key_or_without_a_storage(
 
 # An invented person, whom the calls of the stand-ins below name.
 PERSON: Final = PersonId(uuid.UUID("0190f2a4-7c3e-7d1a-9b2c-3d4e5f6071b0"))
-# The stand-ins never read their arguments, so an unchecked model, card file and request serve.
+# The stand-ins never read their arguments, so an unchecked model serves.
 TO_IMPORT: Final = cast("ModelToImport", object())
-A_FILE: Final = cast("CardFile", object())
-A_PLACE: Final = cast("BackupPlace", object())
-A_PASSWORD: Final = cast("ProtectedPassword", object())
-A_FINGERPRINT: Final = cast("Fingerprint", object())
-PLACE: Final = BackupPlaceId(uuid.UUID("0190f2a4-7c3e-7d1a-9b2c-3d4e5f6071b7"))
-LOCATION: Final = "/media/invented-backup-disk"
 MODEL: Final = ModelId(uuid.UUID("0190f2a4-7c3e-7d1a-9b2c-3d4e5f6071b3"))
-MEDIUM: Final = MediaId(uuid.UUID("0190f2a4-7c3e-7d1a-9b2c-3d4e5f6071b4"))
 OUTSIDE_PARTS: Final[dict[str, Callable[[], object]]] = {
     "check_runnable": lambda: ModelsPartsNotBuilt().check_runnable(TO_IMPORT),
     "weights_size": lambda: ModelsPartsNotBuilt().weights_size(TO_IMPORT),
@@ -340,34 +323,6 @@ OUTSIDE_PARTS: Final[dict[str, Callable[[], object]]] = {
     "remove_file of weights": lambda: ModelsPartsNotBuilt().remove_file(MODEL),
     "may_delete": lambda: ModelsPartsNotBuilt().may_delete(PERSON),
     "file_exists": lambda: ModelsPartsNotBuilt().file_exists(MODEL),
-    "copy_file to the cloud": lambda: MediaCloudNotBuilt().copy_file(
-        A_FILE, "CARD01", FolderKind.SHARED_FOLDER
-    ),
-    "free_space of the cloud": lambda: MediaCloudNotBuilt().free_space(),
-    "restore_file": lambda: MediaCloudNotBuilt().restore_file(
-        MEDIUM, b"", FolderKind.SHARED_FOLDER
-    ),
-    "hash_of": lambda: MediaCloudNotBuilt().hash_of(MEDIUM, FolderKind.COORDINATORS_FOLDER),
-    "reachable": lambda: MediaCloudNotBuilt().reachable(),
-    "fetch": lambda: MediaCloudNotBuilt().fetch(MEDIUM),
-    "keep_location": lambda: BackupPlacesNotBuilt().keep_location(A_PLACE, LOCATION),
-    "keep_password": lambda: BackupPlacesNotBuilt().keep_password("invented words"),
-    "free_space of a place": lambda: BackupPlacesNotBuilt().free_space(PLACE),
-    "copy_and_check": lambda: BackupPlacesNotBuilt().copy_and_check(PLACE, MEDIUM, b"", None),
-    "check_copy": lambda: BackupPlacesNotBuilt().check_copy(PLACE, MEDIUM, A_FINGERPRINT, None),
-    "lock_coordinators_part": lambda: BackupPlacesNotBuilt().lock_coordinators_part(
-        PLACE, A_PASSWORD
-    ),
-    "remove_listed_files": lambda: BackupPlacesNotBuilt().remove_listed_files(
-        PLACE, {MEDIUM}, [A_PASSWORD]
-    ),
-    "restore_record_files": lambda: BackupPlacesNotBuilt().restore_record_files(None, None),
-    "connected": lambda: BackupPlacesNotBuilt().connected(PLACE),
-    "problem": lambda: BackupPlacesNotBuilt().problem(LOCATION),
-    "opens_coordinators_part": lambda: BackupPlacesNotBuilt().opens_coordinators_part(
-        PLACE, "invented words"
-    ),
-    "read_file from a place": lambda: BackupPlacesNotBuilt().read_file(PLACE, MEDIUM, A_PASSWORD),
 }
 
 

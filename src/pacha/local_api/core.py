@@ -46,11 +46,8 @@ from pacha.local_api.key_in_force import (
     key_in_force,
 )
 from pacha.local_api.local_store_without_erasure import LocalStoreWithoutErasure
-from pacha.local_api.media_stand_ins import (
-    BackupPlacesNotBuilt,
-    MediaCloudNotBuilt,
-    MediaPartsNotBuilt,
-)
+from pacha.local_api.media_stand_ins import MediaPartsNotBuilt
+from pacha.local_api.media_stores import RcloneNames, SignedInBackupPlaces, SignedInMediaCloud
 from pacha.local_api.no_store_signed_in import NoStoreSignedIn
 from pacha.local_api.no_trusted_time import NoTrustedTime
 from pacha.local_api.operations import Operation, OperationInput
@@ -99,11 +96,7 @@ from pacha.shared_kernel.enumerations import (
     TaskKind,
 )
 from pacha.shared_kernel.files import Module, OwnFile
-from pacha.shared_kernel.identifiers import (
-    ComputerKeyId,
-    PersonId,
-    TaskId,
-)
+from pacha.shared_kernel.identifiers import ComputerKeyId, PersonId, TaskId
 from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.services import (
     OUTBOX_FILE,
@@ -197,6 +190,7 @@ class ComposedModule:  # pylint: disable=too-many-instance-attributes  # One fie
         releases: What the Desktop shell offers and downloads a version of PACHA with, one for the
             whole core so that a download in flight outlives a new composition (D-592).
         apart: The threads of long work, whose writes return to the core's thread (D-1059).
+        rclone: Names each path of the store as rclone reaches it; None when no rclone runs.
     """
 
     module: Module
@@ -215,6 +209,7 @@ class ComposedModule:  # pylint: disable=too-many-instance-attributes  # One fie
     secrets: SecretStore
     releases: Releases
     apart: ThreadsApart
+    rclone: RcloneNames | None
 
 
 def _made_without_parts(service: Callable[[], object]) -> Callable[[ComposedModule], object]:
@@ -451,9 +446,9 @@ def _media(parts: ComposedModule) -> MediaService:
         store=store,
         work=parts.work,
         visits=MEDIA_ADAPTERS.card_visits(RegisterViews.over(register), organisations),
-        cloud=MediaCloudNotBuilt(),
+        cloud=SignedInMediaCloud(parts.rclone, parts.exchange.folders),
         organisations=organisations,
-        destination=BackupPlacesNotBuilt(),
+        destination=SignedInBackupPlaces(parts.rclone, parts.exchange.folders, parts.folder),
         # Models and the shell own a card's run and import task; Media reads their views (D-1057).
         card_work=MEDIA_ADAPTERS.card_work(parts.folder),
         # Annotation decides when a take counts and when its assignment ends, so Media reads
@@ -728,6 +723,7 @@ class SignedInParts:
         keys: This computer's key at each call (D-580).
         storage: Synchronisation and membership's storage provider, over the exchange's store.
         secrets: The operating system's secure store (D-885).
+        rclone: Names each path of the store as rclone reaches it; None when no rclone runs.
     """
 
     ports: KernelPorts
@@ -735,6 +731,7 @@ class SignedInParts:
     keys: KeyInForce
     storage: StorageProviderPort
     secrets: SecretStore
+    rclone: RcloneNames | None = None
 
 
 type PartsOf = Callable[[OwnFile], SignedInParts]
@@ -788,6 +785,7 @@ class _Shared:  # pylint: disable=too-many-instance-attributes  # One field per 
                     signed.secrets,
                     self.releases,
                     self.apart,
+                    signed.rclone,
                 )
             )
         return Composed(key, MappingProxyType(made))

@@ -2,7 +2,8 @@
 
 The founding, the exchange and every later part reach the store through this one object, so the
 files that a founding writes are the ones that the exchange lists. The same object gives the
-hashes of the storage that holds a path, which the upload of media checks (D-584). A person signs
+hashes of the storage that holds a path, which the upload of media checks (D-584), and rclone's
+name of a path, through which Media's cloud store and backup places call rclone. A person signs
 in and founds while the core runs (UC-46 main.1, UC-44 main.1), so the store reads which remote
 serves a path at each call, as ``FoundedExchange`` reads this computer at each run.
 """
@@ -191,6 +192,28 @@ class SignedInStore(CloudStore, ProviderHashes):
             CloudStoreError: When no signed-in storage holds the path, or the store refuses.
         """
         return self._hashes_of(path).hash_of(path, kind)
+
+    def rclone_name(self, path: str) -> tuple[RcloneControl, str]:
+        """Give the running rclone and rclone's own name of a path of the store.
+
+        Media's adapters call rclone themselves, because a backup place lies outside the store
+        (D-1050), so they reach the organisation's folders by rclone's names. A path inside a
+        network drive lies in rclone's local backend, so «mnt/office/PACHA · Bosque» becomes
+        «/mnt/office/PACHA · Bosque».
+
+        Args:
+            path: The path from the store's root.
+
+        Returns:
+            The control of the rclone that runs with the core, and rclone's name of the path.
+
+        Raises:
+            CloudStoreError: When no rclone runs, or no signed-in storage holds the path.
+        """
+        control, remote = self._remote_of(path)
+        # The store gives a remote's root, «/» of the local backend or «name:» of a web storage,
+        # and rclone joins such a root to a path without a slash between them.
+        return control, f"{remote}{path}"
 
     def _store_of(self, path: str) -> CloudStore:
         return RcloneStore(*self._remote_of(path))
