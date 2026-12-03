@@ -175,7 +175,7 @@ def launched(
     monkeypatch.setattr(
         start,
         "open_running_core",
-        lambda folder, _outside, changes, _control: Core.open(folder, joined, changes),
+        lambda folder, _outside, changes, _control, _version: Core.open(folder, joined, changes),
     )
     core_in, window = _pipe()
     port_in, port_out = _pipe()

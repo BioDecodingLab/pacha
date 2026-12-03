@@ -1,9 +1,10 @@
 """Start the core: python -m pacha.local_api, as the window does at each launch (S9 of D-1061).
 
 The window starts the core with the data folder in the environment variable PACHA_DATA_DIR and
-writes the launch key as the first line of the core's standard input, where no other program on
-the computer can read it, unlike the command line. The core binds the loopback address on a port
-that the system chooses and writes ``{"port": <port>}`` as the first line of its standard output.
+its own version in PACHA_VERSION, and it writes the launch key as the first line of the core's
+standard input, where no other program on the computer can read it, unlike the command line. The
+core binds the loopback address on a port that the system chooses and writes ``{"port": <port>}``
+as the first line of its standard output.
 The core stops when the window closes the core's standard input, as it does when PACHA quits, or
 when it receives SIGINT or SIGTERM. Until then its clock starts an exchange every five minutes,
 and it runs one last exchange before it stops (D-565). rclone runs for as long as the core does
@@ -26,6 +27,7 @@ from typing import Final, TextIO
 
 import uvicorn
 
+from pacha.desktop_shell.domain import Version
 from pacha.local_api.app import create_app
 from pacha.local_api.changes import ChangeFeed
 from pacha.local_api.core_thread import EXCHANGE_TICK, CoreThread
@@ -33,6 +35,7 @@ from pacha.local_api.launch_key import LaunchKey, LaunchKeyTooShortError
 from pacha.local_api.loopback import bind_loopback_socket
 from pacha.local_api.outside import OutsideServices, ReplacedServicesError, outside_services
 from pacha.local_api.running import open_running_core
+from pacha.local_api.shell_releases import UNBUILT
 from pacha.synchronisation.adapters.rclone import RcloneControl, RcloneDaemon
 from pacha.synchronisation.ports import CloudStoreUnreachableError
 
@@ -40,6 +43,8 @@ STARTS: Final = logging.getLogger("pacha.local_api.start")
 """The log of the core's start, which names a part that did not start."""
 DATA_FOLDER_VARIABLE: Final = "PACHA_DATA_DIR"
 """The environment variable that names the data folder, so each test runs in its own (D-1119)."""
+VERSION_VARIABLE: Final = "PACHA_VERSION"
+"""The environment variable that gives the core the version of the PACHA that the window runs."""
 LOG_FILE: Final = "pacha.log"
 """The log in the data folder, which keeps each refused act with actor, action and time (QA-5)."""
 RCLONE_CONFIG: Final = "rclone.conf"
@@ -50,7 +55,7 @@ _USAGE_ERROR: Final = 2
 
 
 class StartError(RuntimeError):
-    """The window started the core without the data folder or the launch key."""
+    """The window started the core without the data folder, a valid version or the launch key."""
 
 
 def data_folder(environment: Mapping[str, str]) -> Path:
@@ -70,6 +75,36 @@ def data_folder(environment: Mapping[str, str]) -> Path:
         message = f"the window must name the data folder in {DATA_FOLDER_VARIABLE}"
         raise StartError(message)
     return Path(folder)
+
+
+def running_version(environment: Mapping[str, str]) -> Version:
+    """Read the version of PACHA that runs from the environment.
+
+    The window runs the version that the installer was built with, which a version tag names
+    (C24 of D-1066), so the window hands that version to the core at each launch, as it hands the
+    launch key (S9 of D-1061). The core's own package carries no release version, since its
+    metadata stays at the version of the source tree. A tag with a pre-release part, such as
+    «1.0.0-rc.1», names a candidate. Its numbers before the hyphen count, so a candidate sees the
+    releases after them and not the release that it may become.
+
+    Args:
+        environment: The core's environment variables.
+
+    Returns:
+        The version; 0.0 when the variable is unset or empty, as in a core that runs from the
+        source, which then counts as the first and offers every release.
+
+    Raises:
+        StartError: When the variable holds no version.
+    """
+    text = environment.get(VERSION_VARIABLE, "")
+    if not text:
+        return UNBUILT
+    try:
+        return Version.parse(text.split("-", 1)[0])
+    except ValueError as unreadable:
+        message = f"{VERSION_VARIABLE} must hold a version such as 1.1 or 1.1.0-rc.1: {unreadable}"
+        raise StartError(message) from unreadable
 
 
 def read_launch_key(stream: TextIO) -> LaunchKey:
@@ -106,8 +141,13 @@ def _keep_log(folder: Path) -> None:
     logging.basicConfig(level=logging.INFO, handlers=[handler])
 
 
-def serve(
-    key: LaunchKey, folder: Path, port_out: TextIO, window_in: TextIO, outside: OutsideServices
+def serve(  # noqa: PLR0913, PLR0917  # pylint: disable=too-many-arguments,too-many-positional-arguments  # One per part that ``main`` reads or opens.
+    key: LaunchKey,
+    folder: Path,
+    port_out: TextIO,
+    window_in: TextIO,
+    outside: OutsideServices,
+    version: Version = UNBUILT,
 ) -> None:
     """Start rclone, compose the core, report the port and answer calls until the window stops.
 
@@ -117,6 +157,7 @@ def serve(
         port_out: Where the port goes, the core's standard output.
         window_in: The core's standard input, whose end tells the core to stop.
         outside: The services outside PACHA, those of a release unless a test gives its own.
+        version: The version of PACHA that runs, which the window handed the core.
     """
     feed = ChangeFeed()
     # rclone's home is the data folder, so the folder exists before rclone starts (D-263).
@@ -127,7 +168,9 @@ def serve(
         control = _start_rclone(running, outside.rclone, folder / RCLONE_CONFIG)
         bound = running.enter_context(bind_loopback_socket())
         core = running.enter_context(
-            CoreThread(lambda: open_running_core(folder, outside, feed, control), EXCHANGE_TICK)
+            CoreThread(
+                lambda: open_running_core(folder, outside, feed, control, version), EXCHANGE_TICK
+            )
         )
         # uvicorn's access log would write one line per call into the same file, and its
         # rotation would then drop the refused acts that the log exists to keep (QA-5).
@@ -177,11 +220,12 @@ def main() -> int:
     """Start the core from the window's environment and standard input.
 
     Returns:
-        0 after a clean stop, 2 when the window gave no data folder, no valid key or a file of
-        replaced services that PACHA cannot read.
+        0 after a clean stop, 2 when the window gave no data folder, no valid version, no valid
+        key or a file of replaced services that PACHA cannot read.
     """
     try:
         folder = data_folder(os.environ)
+        running = running_version(os.environ)
         key = read_launch_key(sys.stdin)
         # PyInstaller marks the packed program as frozen, so an installed core never reads a
         # journey's replaced notaries or time sources.
@@ -191,7 +235,7 @@ def main() -> int:
         return _USAGE_ERROR
     folder.mkdir(parents=True, exist_ok=True)
     _keep_log(folder)
-    serve(key, folder, sys.stdout, sys.stdin, outside)
+    serve(key, folder, sys.stdout, sys.stdin, outside, running)
     return 0
 
 

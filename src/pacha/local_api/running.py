@@ -14,6 +14,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from pacha.desktop_shell.changes import ListChanges
+from pacha.desktop_shell.domain import Version
 from pacha.local_api.core import (
     NO_COMPUTER_KEY,
     Core,
@@ -24,6 +25,7 @@ from pacha.local_api.core import (
     folder_rule_of,
 )
 from pacha.local_api.outside import OutsideServices
+from pacha.local_api.shell_releases import UNBUILT
 from pacha.shared_kernel.dtos import SharedFolder
 from pacha.shared_kernel.enumerations import FolderKind
 from pacha.shared_kernel.files import OwnFile
@@ -133,8 +135,12 @@ def running_parts(outside: OutsideServices, control: RcloneControl | None) -> Pa
     return parts_of
 
 
-def open_running_core(
-    folder: Path, outside: OutsideServices, changes: ListChanges, control: RcloneControl | None
+def open_running_core(  # pylint: disable=too-many-arguments  # One per part that ``serve`` hands over.
+    folder: Path,
+    outside: OutsideServices,
+    changes: ListChanges,
+    control: RcloneControl | None,
+    running: Version = UNBUILT,
 ) -> Core:
     """Open the core that ``serve`` starts.
 
@@ -143,8 +149,9 @@ def open_running_core(
         outside: The services outside PACHA.
         changes: Where the Desktop shell names each list that changed.
         control: The control of the rclone that runs with the core, or None when none runs.
+        running: The version of PACHA that runs, which the window handed the core.
 
     Returns:
         The core, with every subscriber caught up from its checkpoint.
     """
-    return Core.compose(folder, changes, running_parts(outside, control))
+    return Core.compose(folder, changes, running_parts(outside, control), running)

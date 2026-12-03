@@ -1,8 +1,9 @@
 /**
  * The core's process, which the main process starts at each launch and stops when PACHA quits.
  *
- * The main process hands the core its data folder in PACHA_DATA_DIR and the launch key as the
- * first line of the core's standard input, where no other program can read it. The core answers
+ * The main process hands the core its data folder in PACHA_DATA_DIR, its own version in
+ * PACHA_VERSION and the launch key as the first line of the core's standard input, where no other
+ * program can read it. The core answers
  * with `{"port": <port>}` on its first line of output, and it stops once its input ends (S9 of
  * D-1061). An installed PACHA carries the packed core and rclone among its resources.
  */
@@ -51,6 +52,42 @@ export const DATA_FOLDER_VARIABLE = 'PACHA_DATA_DIR';
  * from the PATH instead.
  */
 export const RCLONE_VARIABLE = 'PACHA_RCLONE';
+
+/**
+ * The environment variable in which the window hands the core the version of PACHA that runs. The
+ * installer's version comes from a version tag and reaches only the window's package, so the core
+ * learns it here, at each launch, as it learns its key (S9 of D-1061).
+ */
+export const VERSION_VARIABLE = 'PACHA_VERSION';
+
+/** What the main process hands the core besides the launch key. */
+export interface CoreSettings {
+  /** The folder in which the core keeps its files. */
+  readonly dataFolder: string;
+  /** The version of PACHA that runs, as Electron reports the version of the window's package. */
+  readonly version: string;
+  /** The bundled rclone's program. */
+  readonly rclone: string;
+}
+
+/**
+ * Builds the core's environment from the window's own and the settings of this launch.
+ *
+ * @param inherited - The window's environment, which the core keeps.
+ * @param settings - What the window hands the core.
+ * @returns The inherited variables with the settings' three, which replace any inherited value.
+ */
+export function coreEnvironment(
+  inherited: NodeJS.ProcessEnv,
+  settings: CoreSettings,
+): NodeJS.ProcessEnv {
+  return {
+    ...inherited,
+    [DATA_FOLDER_VARIABLE]: settings.dataFolder,
+    [VERSION_VARIABLE]: settings.version,
+    [RCLONE_VARIABLE]: settings.rclone,
+  };
+}
 
 /** Starts a program with piped input and output; tests hand in a fake. */
 export type Spawner = (

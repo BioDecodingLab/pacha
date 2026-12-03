@@ -13,12 +13,19 @@ under D-1114). ``shown_change`` chooses which of the two the list shows.
 
 # pylint: disable=duplicate-code  # Every skeleton has the same body until its task fills it.
 
+import base64
 import datetime as dt
+import json
+import re
+import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import TYPE_CHECKING, Final, Self
+from typing import TYPE_CHECKING, Final, Literal, Self
 
+from pydantic import Field
+
+from pacha.desktop_shell.errors import UnreadableVersionRecordError
 from pacha.shared_kernel import dtos
 from pacha.shared_kernel.enumerations import (
     NoticeKind,
@@ -28,6 +35,7 @@ from pacha.shared_kernel.enumerations import (
     TaskKind,
     TaskState,
 )
+from pacha.shared_kernel.frozen import FrozenModel
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
     FieldOfASequenceId,
@@ -46,6 +54,21 @@ NETWORK_KINDS: Final = frozenset(
     {TaskKind.UPLOAD, TaskKind.DOWNLOAD, TaskKind.EPICOLLECT_FETCH, TaskKind.NOTARY_STAMP}
 )
 
+# One to three whole numbers of ASCII digits, such as «1», «1.1» or «1.1.2» (C24 of D-1066).
+_VERSION_TEXT: Final = re.compile(r"[0-9]{1,6}(\.[0-9]{1,6}){0,2}")
+
+# A file name of one part, so a record cannot send the download into another folder (D-1074).
+_PACKAGE_NAME: Final = r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+
+_SHA256_HEX: Final = r"^[0-9a-f]{64}$"
+
+LARGEST_RECORD: Final = 65_536
+"""The largest version record PACHA reads, in bytes; the folder is shared, so a member may drop
+any file into it."""
+
+SIGNED_PREFIX: Final = b"pacha-version-record\n"
+"""The first bytes of the text that the release key signs for a version record (C50 of D-1075)."""
+
 # A finished or cancelled task stays in the list for seven days (UC-50 main.2; D-573, D-816).
 LISTED_FOR: Final = dt.timedelta(days=7)
 
@@ -63,6 +86,12 @@ NOT_CANCELLABLE: Final = frozenset(
 
 # The photo transfers that a person may start again after a cancel (UC-50 V5; D-575, D-936).
 PHOTO_TRANSFERS: Final = frozenset({TaskKind.UPLOAD, TaskKind.DOWNLOAD})
+
+# The states of a task that ended. A later need may start such a task again from its first unit,
+# while a task that runs or waits already serves it.
+ENDED: Final = frozenset(
+    {TaskState.FINISHED, TaskState.FAILED, TaskState.INTERRUPTED, TaskState.CANCELLED}
+)
 
 # Models and datasets ends a cancelled training run Failed with this reason, and the run keeps
 # its last checkpoint for the seven days it stays listed (UC-50 V1.2; D-816).
@@ -408,12 +437,42 @@ class BackgroundTask:  # pylint: disable=too-many-instance-attributes  # The lis
         return self.person == member and readings.access_in_force(member)
 
     @classmethod
-    def create(cls, kind: TaskKind, person: PersonId) -> Self:
-        """Creates an object of this class with its mandatory attributes and links.
+    def create(
+        cls,
+        kind: TaskKind,
+        person: PersonId,
+        *,
+        at: dt.datetime,
+        task: TaskId | None = None,
+    ) -> Self:
+        """Create a task that waits, which its starter then sets to run.
+
+        The class diagram gives ``create`` the kind and the person; the start time comes from
+        PACHA's trusted clock, since the list orders tasks by it (D-371). The task has no unit
+        to do known, no hardware use and nothing kept.
+
+        Args:
+            kind: What the task does.
+            person: The person whose act started it.
+            at: When the task starts, by PACHA's trusted time.
+            task: The identifier that a later look names again to find the task, such as the
+                one that a version's download keeps; a new one when None.
+
+        Returns:
+            The new task, Queued, with its own identifier.
 
         Steps that call it: download_new_version 4.
         """
-        raise NotImplementedError
+        return cls(
+            TaskId(uuid.uuid4()) if task is None else task,
+            kind,
+            person,
+            shown=StateChange(TaskState.QUEUED, KeptUnits(0), None, at),
+            hardware=HardwareUse.NONE,
+            started_at=at,
+            reported_at=at,
+            progress=Progress(0, None, dt.timedelta(0)),
+        )
 
     def is_cancelled_run(self) -> bool:
         """Tell whether the task is a training run that a cancel ended, with its checkpoint kept.
@@ -704,14 +763,159 @@ class Notice:
         self.read = read
 
 
+@dataclass(frozen=True, slots=True, order=True)
+class Version:
+    """A version of PACHA: the whole numbers of its release tag, which order the versions.
+
+    Semantic Versioning gives the numbers their meaning (C24 of D-1066). For example, version 1.1
+    comes after 1.0.9 and equals 1.1.0. The text of a version shows its major and minor numbers,
+    and its patch only when it is not 0.
+
+    Attributes:
+        major: The number that a release raises for a change that breaks what came before.
+        minor: The number that a release raises for a new feature that breaks nothing.
+        patch: The number that a release raises for a fix.
+    """
+
+    major: int
+    minor: int = 0
+    patch: int = 0
+
+    def __post_init__(self) -> None:
+        """Refuse a negative number, since a release tag holds whole numbers from 0.
+
+        The constructor keeps the rule that every version must hold (C9 of D-1066).
+        """
+        if min(self.major, self.minor, self.patch) < 0:
+            message = (
+                f"a version holds no negative number, not {self.major}.{self.minor}.{self.patch}"
+            )
+            raise ValueError(message)
+
+    @classmethod
+    def parse(cls, text: str) -> Self:
+        """Read a version from its dotted text.
+
+        Args:
+            text: One to three numbers of ASCII digits joined by dots, such as «1», «1.1» or
+                «1.1.2». A tag with a pre-release part, such as «1.1.0-rc1», is no version that
+                PACHA offers, since only a release reaches the folder of releases (D-1074).
+
+        Returns:
+            The version.
+
+        Raises:
+            ValueError: When the text is not one to three numbers joined by dots.
+        """
+        if _VERSION_TEXT.fullmatch(text) is None:
+            message = f"«{text}» is not a version of one to three whole numbers joined by dots"
+            raise ValueError(message)
+        return cls(*(int(number) for number in text.split(".")))
+
+    def __str__(self) -> str:
+        """Show the version as «1.1», or as «1.1.2» when its patch is not 0."""
+        numbers = [self.major, self.minor, self.patch]
+        if self.patch == 0:
+            numbers.pop()
+        return ".".join(str(number) for number in numbers)
+
+
+class _RecordFile(FrozenModel):
+    """The form of a version record's file, which Pydantic checks in strict mode (D-1047)."""
+
+    format: Literal[1]
+    version: str
+    store_needs: str
+    release_notes: str
+    package: str = Field(pattern=_PACKAGE_NAME)
+    size: int = Field(ge=1)
+    digest: str = Field(pattern=_SHA256_HEX)
+    signature: str
+
+
 @dataclass(frozen=True, slots=True)
 class VersionRecord:
     """The record of a new version of PACHA that the shared folder holds.
 
     PACHA reads the record to learn what changed, downloads the version in the background, checks
     its signature and installs it at the next start. The release record of an export is another
-    thing (D-1097).
+    thing (D-1097). The class diagram gives the record no attributes, so these come from what the
+    use cases show: the notes and the version needed (UC-10 V5.2, E6.1), and the package with the
+    digest that the release key signs (C50 of D-1075).
+
+    Attributes:
+        version: The version that the record offers.
+        store_needs: The oldest version that reads every record file of the folder once this
+            version is out. A version that writes a new record format names itself here.
+        release_notes: What changed, in the words of the release.
+        package: The file name of the version's installer in the folder of releases.
+        size: The installer's size in bytes, which the download reports as its units.
+        digest: The installer's SHA-256, in lower-case hexadecimal.
+        signature: The release key's signature over ``signed_text``.
     """
+
+    version: Version
+    store_needs: Version
+    release_notes: str
+    package: str
+    size: int
+    digest: str
+    signature: bytes
+
+    @classmethod
+    def read(cls, content: bytes) -> Self:
+        """Read a version record from the bytes of its file.
+
+        Args:
+            content: The file's bytes, a JSON object with the keys that the class lists.
+
+        Returns:
+            The record. Its signature is not checked yet: ``signed_text`` says what the key signs.
+
+        Raises:
+            UnreadableVersionRecordError: When the file does not follow that form.
+        """
+        if len(content) > LARGEST_RECORD:
+            message = f"a version record of {len(content)} bytes is larger than {LARGEST_RECORD}"
+            raise UnreadableVersionRecordError(message)
+        try:
+            file = _RecordFile.model_validate_json(content)
+            return cls(
+                Version.parse(file.version),
+                Version.parse(file.store_needs),
+                file.release_notes,
+                file.package,
+                file.size,
+                file.digest,
+                base64.b64decode(file.signature, validate=True),
+            )
+        except ValueError as unreadable:
+            # Pydantic's error, a malformed version and base64's error are all ValueErrors, so
+            # one message serves the three (D-1097).
+            message = f"the file is no version record: {unreadable}"
+            raise UnreadableVersionRecordError(message) from unreadable
+
+    def signed_text(self) -> bytes:
+        """Give the text that the release key signs: everything the record says but the signature.
+
+        A prefix names the text's purpose, so a signature that the same key made over another
+        kind of file, such as the training pack, never passes for a version record (C50 of D-1075).
+        The keys come in alphabetical order and the JSON holds no spaces, so the one version
+        record always has the one text.
+
+        Returns:
+            The text, in UTF-8.
+        """
+        body = {
+            "digest": self.digest,
+            "package": self.package,
+            "release_notes": self.release_notes,
+            "size": self.size,
+            "store_needs": str(self.store_needs),
+            "version": str(self.version),
+        }
+        text = json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        return SIGNED_PREFIX + text.encode("utf-8")
 
 
 class MeasurementEvent:

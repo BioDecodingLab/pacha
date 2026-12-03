@@ -8,9 +8,11 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   type Command,
   CoreProcess,
+  coreEnvironment,
   CoreStartError,
   installedParts,
   type Spawner,
+  VERSION_VARIABLE,
 } from './core-process.ts';
 import { LaunchKey } from './launch-key.ts';
 
@@ -195,5 +197,27 @@ describe('installedParts', () => {
 
     expect(parts.core.program.endsWith('pacha-core.exe')).toBe(true);
     expect(parts.rclone.endsWith('rclone.exe')).toBe(true);
+  });
+});
+
+describe('coreEnvironment', () => {
+  const settings = { dataFolder: '/home/ana/core', version: '1.1.0', rclone: '/opt/PACHA/rclone' };
+
+  it('hands the core the version that Electron reports for the window, beside its folder', () => {
+    const environment = coreEnvironment({ PATH: '/usr/bin' }, settings);
+
+    expect(environment).toEqual({
+      PATH: '/usr/bin',
+      PACHA_DATA_DIR: '/home/ana/core',
+      PACHA_VERSION: '1.1.0',
+      PACHA_RCLONE: '/opt/PACHA/rclone',
+    });
+    expect(VERSION_VARIABLE).toBe('PACHA_VERSION');
+  });
+
+  it('replaces a version that the window inherited from its own environment', () => {
+    const environment = coreEnvironment({ PACHA_VERSION: '9.9' }, settings);
+
+    expect(environment[VERSION_VARIABLE]).toBe('1.1.0');
   });
 });

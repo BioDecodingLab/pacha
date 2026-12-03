@@ -21,7 +21,8 @@ from pacha.annotation.service import Annotation
 from pacha.annotation.subscriber import AnnotationSubscriber
 from pacha.annotation.tables import open_own_file as open_annotation_file
 from pacha.desktop_shell.changes import ListChanges
-from pacha.desktop_shell.domain import OutsideFacts
+from pacha.desktop_shell.domain import OutsideFacts, Version
+from pacha.desktop_shell.releases import Releases
 from pacha.desktop_shell.service import DesktopShell
 from pacha.desktop_shell.subscriber import DesktopShellSubscriber
 from pacha.desktop_shell.tables import open_own_file as open_desktop_shell_file
@@ -54,6 +55,7 @@ from pacha.local_api.no_store_signed_in import NoStoreSignedIn
 from pacha.local_api.no_trusted_time import NoTrustedTime
 from pacha.local_api.operations import Operation, OperationInput
 from pacha.local_api.shell_disk_lock import ShellDiskLock
+from pacha.local_api.shell_releases import UNBUILT, releases_while
 from pacha.local_api.stand_ins import (
     ModelsPartsNotBuilt,
     PendingWorkNotBuilt,
@@ -190,6 +192,8 @@ class ComposedModule:  # pylint: disable=too-many-instance-attributes  # One fie
         storage: Synchronisation and membership's storage provider, over the exchange's store,
             which outlives a new composition of the services.
         secrets: The operating system's secure store, one for the whole core (D-885).
+        releases: What the Desktop shell offers and downloads a version of PACHA with, one for the
+            whole core so that a download in flight outlives a new composition (D-592).
     """
 
     module: Module
@@ -206,6 +210,7 @@ class ComposedModule:  # pylint: disable=too-many-instance-attributes  # One fie
     exchange: ExchangeServices
     storage: StorageProviderPort
     secrets: SecretStore
+    releases: Releases
 
 
 def _made_without_parts(service: Callable[[], object]) -> Callable[[ComposedModule], object]:
@@ -465,6 +470,7 @@ def _desktop_shell(parts: ComposedModule) -> DesktopShell:
         people=parts.people,
         pending_work=PendingWorkNotBuilt(parts.folder),
         search=SearchNotBuilt(parts.folder),
+        releases=parts.releases,
     )
 
 
@@ -729,6 +735,7 @@ class _Shared:  # pylint: disable=too-many-instance-attributes  # One field per 
     people: PeopleView
     work: BackgroundWork
     signed: SignedInParts
+    releases: Releases
 
     def services(self, key: KeyRead) -> "Composed":
         """Make each module's service with what the core read of this computer's key.
@@ -760,6 +767,7 @@ class _Shared:  # pylint: disable=too-many-instance-attributes  # One field per 
                     signed.exchange,
                     signed.storage,
                     signed.secrets,
+                    self.releases,
                 )
             )
         return Composed(key, MappingProxyType(made))
@@ -877,6 +885,7 @@ class Core:
         ports: KernelPorts,
         changes: ListChanges,
         exchange: ExchangeServices = NO_STORE_SIGNED_IN,
+        running: Version = UNBUILT,
     ) -> Self:
         """Open every module's file in the data folder and compose the services with fixed parts.
 
@@ -887,14 +896,17 @@ class Core:
             changes: Where the Desktop shell names each list that changed.
             exchange: The services outside PACHA that the exchange uses; by default PACHA's
                 notaries and their roots, with no store, no folder and no trusted time.
+            running: The version of PACHA that runs, as ``compose`` takes it.
 
         Returns:
             The core, with every subscriber caught up from its checkpoint.
         """
-        return cls.compose(folder, changes, _fixed_parts(ports, exchange))
+        return cls.compose(folder, changes, _fixed_parts(ports, exchange), running)
 
     @classmethod
-    def compose(cls, folder: Path, changes: ListChanges, parts_of: PartsOf) -> Self:
+    def compose(
+        cls, folder: Path, changes: ListChanges, parts_of: PartsOf, running: Version = UNBUILT
+    ) -> Self:
         """Open every module's file in the data folder and compose the services.
 
         Args:
@@ -902,6 +914,8 @@ class Core:
             changes: Where the Desktop shell names each list that changed.
             parts_of: Makes the parts that the store, the clock and the key give, over
                 Synchronisation and membership's own file.
+            running: The version of PACHA that runs, which the window handed the core at its
+                launch (S9 of D-1061); a core that no installer started counts as the first.
 
         Returns:
             The core, with every subscriber caught up from its checkpoint and the register's
@@ -932,13 +946,22 @@ class Core:
             # Every module lists its long work through the shell's file, which only the shell's
             # code writes, so every file opens before the first service is made (D-1057, D-1059).
             work = ShellWork(files[Module.DESKTOP_SHELL], signed.ports.clock)
-            shared = _Shared(files, outbox, bus, changes, folder, people, work, signed)
+            shared = _Shared(
+                files,
+                outbox,
+                bus,
+                changes,
+                folder,
+                people,
+                work,
+                signed,
+                releases_while(closing, folder, work, running),
+            )
             bus.catch_up()
-            # The key comes after the catch-up, which may replay the founding records it reads.
-            composed = shared.services(key_in_force(signed.keys, None))
             return cls(
                 shared,
-                composed,
+                # The key comes after the catch-up, which may replay the founding records it reads.
+                shared.services(key_in_force(signed.keys, None)),
                 EnforcementPoint(ROLE_MATRIX, people, LoggedRefusals()),
                 # The bin needs no key, since its erasure writes no record (D-580, D-1056).
                 _started_bin(folder, files[Module.FIELD_REGISTER], signed.ports.clock),

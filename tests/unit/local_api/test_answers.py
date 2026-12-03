@@ -18,6 +18,7 @@ from typing import Final, cast
 import pytest
 from fastapi.testclient import TestClient
 
+from pacha.desktop_shell.errors import ReleaseFolderUnreachableError
 from pacha.field_register.epicollect import EpicollectRefusedError, EpicollectUnreachableError
 from pacha.field_register.ports import SecureStoreError
 from pacha.local_api.app import create_app
@@ -295,6 +296,10 @@ def test_an_act_without_a_trusted_time_answers_503_and_names_the_reason(
             CloudStoreUnreachableError("neither rclone nor the store answered"),
             "CloudStoreUnavailable",
         ),
+        (
+            ReleaseFolderUnreachableError("the folder of releases answered nothing"),
+            "CloudStoreUnavailable",
+        ),
         (SecretStoreError("the keyring is locked"), "SecureStoreUnavailable"),
         (SecureStoreError("the keyring has no backend"), "SecureStoreUnavailable"),
         (EpicollectRefusedError("Epicollect5 refused the client app"), "EpicollectUnavailable"),
@@ -303,6 +308,7 @@ def test_an_act_without_a_trusted_time_answers_503_and_names_the_reason(
     ids=[
         "store refused",
         "store unreachable",
+        "folder of releases silent",
         "secure store refused",
         "client app's secure store refused",
         "Epicollect5 refused",

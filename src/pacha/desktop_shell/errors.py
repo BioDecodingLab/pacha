@@ -20,3 +20,21 @@ class TrainingPackUnavailableError(Exception):
     The source of the pack raises it, and the shell ends its download task Failed (D-1096). No
     contract names it, so the local API never sends it.
     """
+
+
+class ReleaseFolderUnreachableError(Exception):
+    """The folder of releases did not answer, so PACHA reads and downloads nothing from it.
+
+    The port that reads the folder raises it when the cloud store does not answer (B1 of
+    download_new_version). The shell downloads nothing and looks again at the next opening and
+    the next day (D-592); a query lets the error reach the local API, which answers that the
+    cloud store is unavailable.
+    """
+
+
+class UnreadableVersionRecordError(ValueError):
+    """A file of the folder of releases does not follow the form of a version record.
+
+    The folder is shared, so any member may drop a file into it. The folder's reader skips such a
+    file instead of stopping at it (D-1074, D-1097).
+    """

@@ -7,7 +7,7 @@ that task replaces it with one line in ``core.py``. Media's stand-ins live in
 ``media_stand_ins.py``.
 """
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import NoReturn
 
@@ -21,7 +21,13 @@ from pacha.shared_kernel.dtos import (
     SearchMatch,
 )
 from pacha.shared_kernel.enumerations import Role
-from pacha.shared_kernel.identifiers import InferenceRunId, ModelId, PersonId, SequenceId
+from pacha.shared_kernel.identifiers import (
+    InferenceRunId,
+    ModelId,
+    PersonId,
+    SequenceId,
+    StorageAccountId,
+)
 from pacha.shared_kernel.views import OwnerFile, PendingWorkView, SearchView
 
 
@@ -95,6 +101,63 @@ class SearchNotBuilt(SearchView):
         """
         del name_part, roles  # No view reads the names.
         not_built("the names that a person may find")
+
+
+class ReleaseFilesNotBuilt:
+    """Serves the files of the folder of releases, which no adapter serves yet.
+
+    While the repository is private, the versions come from a folder of releases in the
+    organisation's own cloud folder (D-1074). The release tasks build the adapter over the cloud
+    store, and until then each call raises NotImplementedError, which the local API answers as an
+    operation that its task has not built (501).
+    """
+
+    def version_records(self, account: StorageAccountId | None) -> list[bytes]:
+        """Refuse to read the version records, since no adapter reads the folder.
+
+        Args:
+            account: The storage account whose folder to read, or None for the organisation's.
+
+        Raises:
+            NotImplementedError: Always.
+        """
+        del account  # No adapter reads the folder.
+        not_built("the folder of releases")
+
+    def copy_package(self, package: str, destination: Path, report: Callable[[int], bool]) -> bool:
+        """Refuse to copy a package, since no adapter reads the folder.
+
+        Args:
+            package: The package's file name.
+            destination: The local file to write.
+            report: The caller's report of the bytes copied.
+
+        Raises:
+            NotImplementedError: Always.
+        """
+        del package, destination, report  # No adapter reads the folder.
+        not_built("the folder of releases")
+
+
+class ReleaseKeyNotBuilt:
+    """Serves PACHA's release key, which the release tasks make.
+
+    Until they do, no signature can be checked, so each call raises NotImplementedError and the
+    local API answers that the operation is not built (501, C50 of D-1075).
+    """
+
+    def signature_holds(self, text: bytes, signature: bytes) -> bool:
+        """Refuse to check a signature, since no release key exists yet.
+
+        Args:
+            text: What the key signed.
+            signature: The signature to check.
+
+        Raises:
+            NotImplementedError: Always.
+        """
+        del text, signature  # No key checks them.
+        not_built("PACHA's release key")
 
 
 class ModelsPartsNotBuilt:

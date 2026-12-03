@@ -12,7 +12,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from pacha.desktop_shell import store
-from pacha.desktop_shell.domain import BackgroundTask, OutsideFacts
+from pacha.desktop_shell.domain import BackgroundTask, OutsideFacts, Version
+from pacha.desktop_shell.releases import Releases
 from pacha.desktop_shell.service import DesktopShell
 from pacha.desktop_shell.subscriber import RefusedActNotice, refusal_notice
 from pacha.desktop_shell.tables import open_own_file
@@ -40,6 +41,7 @@ from pacha.shared_kernel.work import HardwareUse
 from tests.support.bus import arrival, stamp_at
 from tests.support.clock import FakeClock
 from tests.support.records import sample_record
+from tests.support.releases import RUNNING, FakeReleases
 
 # Every invented person of the scenarios has one identifier on every computer.
 _NOTICES = uuid.UUID("6e1f2a40-5b3c-4d97-8a10-9c2b7d4e5f61")
@@ -196,15 +198,17 @@ class ShellSetup:  # pylint: disable=too-many-instance-attributes  # A test reac
         disk_lock: The fake disk lock.
         readings: The fake readings of the other modules.
         views: The fake views of the people, the waiting work and the searchable names.
+        releases: The fake folder of releases, release key and outbox of the offer of a version.
         service: The shell's service.
         work: The shell's side of the kernel's way to start a task.
     """
 
-    def __init__(self, own: OwnFile) -> None:
+    def __init__(self, own: OwnFile, running: Version = RUNNING) -> None:
         """Wire the service and the work to the file and to fresh fakes.
 
         Args:
             own: The shell's own file, open for writing.
+            running: The version of PACHA that runs.
         """
         self.own = own
         self.clock = FakeClock()
@@ -212,17 +216,33 @@ class ShellSetup:  # pylint: disable=too-many-instance-attributes  # A test reac
         self.disk_lock = FakeDiskLock()
         self.readings = FakeReadings({self.member})
         self.views = FakeViews()
-        self.service = DesktopShell(
-            own,
+        self.releases = FakeReleases(version=running)
+        self.service = self._service_over(self.releases.parts())
+        self._seconds = 0.0
+        self.work = ShellWork(own, self.clock, counter=lambda: self._seconds)
+
+    def use_releases(self, releases: Releases) -> None:
+        """Serve the three operations on a new version from other parts, such as real ones.
+
+        The shell's file and the rest of its fakes stay as they are, as at a restart of PACHA
+        over the same data folder.
+
+        Args:
+            releases: The parts that the shell then offers and downloads a version with.
+        """
+        self.service = self._service_over(releases)
+
+    def _service_over(self, releases: Releases) -> DesktopShell:
+        return DesktopShell(
+            self.own,
             self.clock,
             self.disk_lock,
             self.readings,
             people=self.views.people,
             pending_work=self.views.pending_work,
             search=self.views.search,
+            releases=releases,
         )
-        self._seconds = 0.0
-        self.work = ShellWork(own, self.clock, counter=lambda: self._seconds)
 
     def later(self, minutes: int = 1) -> None:
         """Move the trusted time and the working counter forward."""
@@ -321,7 +341,7 @@ class ShellSetup:  # pylint: disable=too-many-instance-attributes  # A test reac
 
 
 @contextmanager
-def shell_in(folder: Path) -> Iterator[ShellSetup]:
+def shell_in(folder: Path, *, running: Version = RUNNING) -> Iterator[ShellSetup]:
     """Open the shell's file in the folder and close it at the end of the with block."""
     with open_own_file(folder) as own:
-        yield ShellSetup(own)
+        yield ShellSetup(own, running)

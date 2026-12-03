@@ -258,6 +258,40 @@ def list_task(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One per
     )
 
 
+def restart_task(
+    connection: sqlite3.Connection, task: TaskId, person: PersonId, at: dt.datetime
+) -> None:
+    """Start a task that ended again from its first unit, for the person who needs it now.
+
+    The task keeps its identifier and its row, so the list never holds two tasks for one need.
+    The restart drops the person's kept change, the result, the failure and the count of units.
+
+    Args:
+        connection: The shell's own file, inside a transaction.
+        task: The listed task, whatever state it ended in.
+        person: The person who needs the work now, who owns the task from here on.
+        at: When the task starts again, by PACHA's trusted time (D-371).
+    """
+    drop_change(connection, task)
+    connection.execute(
+        "UPDATE background_task SET state = ?, kept = ?, restart_reason = NULL, person = ?,"
+        " started_at = ?, changed_at = ?, result = NULL, failure = NULL WHERE id = ?",
+        (
+            TaskState.RUNNING.value,
+            kept_column(KeptUnits(0)),
+            str(person),
+            to_column(at),
+            to_column(at),
+            str(task),
+        ),
+    )
+    connection.execute(
+        "UPDATE progress_record SET units_done = 0, units_total = NULL, elapsed = 0,"
+        " reported_at = ? WHERE id = ?",
+        (to_column(at), str(task)),
+    )
+
+
 def notices_among(
     connection: sqlite3.Connection, member: PersonId, notices: Iterable[NoticeId]
 ) -> list[Notice]:
