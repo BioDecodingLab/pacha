@@ -1,6 +1,6 @@
 """Tests of the check that each flow of a use case has its scenario (D-1047, D-412)."""
 
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 import pytest
 from gherkin.errors import ParserError
@@ -243,6 +243,16 @@ def test_a_badly_tagged_scenario_fails(tags: tuple[str, ...], problem: str) -> N
 
     assert problems[0].startswith("count.feature:7: ")
     assert problems[0].endswith(problem)
+
+
+def test_a_message_names_the_page_with_a_slash_on_a_system_whose_folders_use_a_backslash(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("tools.scenario_flows.USE_CASES", PureWindowsPath("docs/use-cases"))
+
+    problems = check([_scenario("@UC-91", "@flow-V9")], PAGES, every_use_case=False)
+
+    assert problems[0].endswith("UC-91 lists no flow V9 in docs/use-cases/UC-91.md")
 
 
 def test_main_reads_the_folders(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

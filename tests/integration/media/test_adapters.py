@@ -4,6 +4,8 @@ CardFolder leaves out what no camera writes, and LocalMediaStore puts each copy 
 its card. The shared behaviour of each fake and its adapter lives in test_port_contracts.py.
 """
 
+import subprocess
+import sys
 import uuid
 from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 
@@ -49,15 +51,43 @@ def test_links_on_a_card_stay_out(tmp_path: Path) -> None:
     assert [file.file for file in files] == ["DCIM/IMG_0001.JPG"]
 
 
+# Windows' security identifier of every account, which icacls takes after a star.
+EVERYONE = "*S-1-1-0"
+
+
+def _icacls(*arguments: str) -> None:
+    subprocess.run(  # noqa: S603  # Windows' own tool, with fixed arguments.
+        ["icacls", *arguments],  # noqa: S607  # The tool sits in Windows' own folder.
+        check=True,
+        capture_output=True,
+    )
+
+
+def _refuse_listing(folder: Path) -> None:
+    # Windows keeps no mode bits for a folder, so its case denies the right to list to everyone
+    # (D-1119).
+    if sys.platform == "win32":
+        _icacls(str(folder), "/deny", f"{EVERYONE}:(RD)")
+    else:
+        folder.chmod(0)
+
+
+def _allow_listing(folder: Path) -> None:
+    if sys.platform == "win32":
+        _icacls(str(folder), "/remove:d", EVERYONE)
+    else:
+        folder.chmod(0o755)
+
+
 def test_a_card_with_a_folder_that_cannot_be_listed_cannot_be_read(tmp_path: Path) -> None:
     card = _write(tmp_path / "CAM03_R4", {"DCIM/100MEDIA/IMG_0001.JPG": photo("JPEG")})
     locked = card / "DCIM" / "100MEDIA"
-    locked.chmod(0)
+    _refuse_listing(locked)
     try:
         with pytest.raises(PermissionError):
             CardFolder().files(str(card))
     finally:
-        locked.chmod(0o755)
+        _allow_listing(locked)
 
 
 def test_a_path_that_names_a_file_is_no_card_folder(tmp_path: Path) -> None:

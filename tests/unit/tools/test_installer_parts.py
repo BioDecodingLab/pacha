@@ -5,6 +5,7 @@ import hashlib
 import io
 import re
 import stat
+import sys
 import tarfile
 import zipfile
 from pathlib import Path, PurePosixPath
@@ -59,13 +60,21 @@ class _Server:
         return self.archive
 
 
-def test_a_zip_part_lands_in_its_folder_and_its_program_stays_executable(tmp_path: Path) -> None:
+def test_a_zip_part_lands_in_its_folder(tmp_path: Path) -> None:
     archive = _zip_with_program()
 
     folder = fetch(Part.RCLONE, _download(archive), tmp_path, _Server(archive))
 
     assert folder == tmp_path / "rclone"
     assert (folder / "README.txt").read_bytes() == b"licence"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows keeps no executable bit in a mode")
+def test_a_zip_part_keeps_its_program_executable(tmp_path: Path) -> None:
+    archive = _zip_with_program()
+
+    folder = fetch(Part.RCLONE, _download(archive), tmp_path, _Server(archive))
+
     assert (folder / "rclone").stat().st_mode & stat.S_IXUSR
 
 

@@ -81,7 +81,9 @@ training = [
 # its release 1.23.2 dates from 6 October 2026.
 # Schemathesis 4.33.4, released on 12 November 2026, sends generated inputs to every address of
 # the local API (D-1119). pillow-heif 1.8.1, released on 11 October 2026, writes the invented HEIC
-# samples of the tests with its encoder, which never ships (TC-2).
+# samples of the tests with its encoder, which never ships (TC-2). hypothesis[zoneinfo] adds
+# tzdata 2026.6, released on 28 October 2026, on Windows only: Windows holds no time-zone
+# database, and the strategy st.timezones() of the tests needs one (D-1119).
 dev = [
   "actionlint-py>=1.7.12.25",
   "allure-pytest>=2.16.2",
@@ -89,7 +91,7 @@ dev = [
   "coverage>=7.17.3",
   "gherkin-official>=42.0.1",
   "httpx2>=2.16.0",
-  "hypothesis>=6.170.15",
+  "hypothesis[zoneinfo]>=6.170.15",
   "import-linter>=2.16",
   "mypy>=2.4.1",
   "onnx>=1.23.2",

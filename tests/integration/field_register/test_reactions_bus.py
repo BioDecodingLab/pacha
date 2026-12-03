@@ -74,7 +74,10 @@ def _acts(scene: Scene) -> list[Record]:
 def _rows(world: RegisterWorld) -> list[list[tuple[object, ...]]]:
     """Read every row that the reactions derive, through Python's sqlite3, read-only."""
     path = own_file_path(world.folder, Module.FIELD_REGISTER)
-    with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as connection:
+    # The connection's own with block commits and leaves the connection open until a garbage
+    # collection, and Windows then refuses to delete the file, so closing() ends it at once
+    # (D-1119).
+    with contextlib.closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as connection:
         return [connection.execute(query).fetchall() for query in _DERIVED]
 
 

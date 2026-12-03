@@ -299,9 +299,23 @@ The following suites run before every release. Each case of the tampering suite 
 
 The workflow `.github/workflows/systems.yml` runs the Python suite on Windows every third night and on macOS every sixth, and a person can start either by hand. Both jobs install rclone v1.76.0, the version of the node's container, through `tools/installer_parts.py`, which checks the archive's SHA-256. The tests of the cloud store run that program ([D-263](decisions.md#privacy-and-storage)). Neither job installs FFmpeg, because no test runs FFmpeg's programs and PyAV's wheel carries FFmpeg's libraries. Both jobs skip the benchmarks, since a shared machine's timings vary, and the node measures the budgets instead ([D-1119](decisions.md#rules-of-the-code)).
 
-The macOS job stops at 20 minutes. Its run of 27 November 2026 took 12 minutes 35 seconds against a former limit of 15, and the suite grows with each task. A job that reaches its limit is cancelled: it spends its minutes and gives no result.
+The macOS job stops at 20 minutes. Its run of 27 November 2026 took 12 minutes 35 seconds against a former limit of 15, and the suite grows with each task. The Windows job stops at 120 minutes, where it stopped at 30 before. The scheduled run of 1 December 2026 was cancelled at that limit, and a run of 3 December 2026 on four cores took 1 hour 2 minutes, since a test takes about six times as long there as on the node. A job that reaches its limit is cancelled: it spends its minutes and gives no result. The Windows run lists each test as it ends, so a cancelled run still names the failed tests, and a finished run prints one line for each failed test and the slowest 60 tests.
 
 Every warning fails its test, with one exception that `pyproject.toml` names. PyTorch warns once per process when a Mac's only graphics lack Metal 2.0, as GitHub's virtual Macs do. The worker never trains on Apple's graphics, so the suite ignores that warning, and `tests/unit/support/test_warning_filters.py` checks that a warning about another Metal version still fails.
+
+A test passes on Windows when it avoids the following:
+
+| A test avoids | Why it fails on Windows | What to write instead |
+| --- | --- | --- |
+| A Linux path in a comparison | `Path` writes «\\» between names, so a path of another system differs. | Give the pure path class of that system: `PurePosixPath("/data/pacha")` in `test_os_disk_lock.py`. Write a path in a message with `as_posix()`. |
+| A backslash that a program reads as an escape | OpenSSL reads a backslash in its configuration as an escape, so the local notary in `tests/support/synchronisation.py` answered status 500. `shlex.split` drops a backslash from an unquoted command. | Write the path with `as_posix()` in the notary's configuration and join a command with `shlex.join`. |
+| A name that Windows refuses | A folder cannot hold «?» or «:». | Keep the case that Windows holds, such as `data #%`, and skip only the other. |
+| A mode bit | Windows keeps no executable bit, and `chmod(0)` blocks nothing. | Test the executable bit off Windows, and deny a listing there with `icacls`, as `test_adapters.py` does. |
+| A call that Windows lacks | `signal.SIGHUP` and `fcntl` raise at import. | Assert the system at the top of the module and list the module in `collect_ignore` of its folder's `conftest.py`. |
+| A program found by its bare name | Windows finds a program by the extension that PATHEXT lists. | Name the file `rclone.exe` there. |
+| The system's own time-zone database | Windows holds none, so `st.timezones()` finds no «UTC». | The dev group installs `tzdata` through `hypothesis[zoneinfo]`. |
+
+Skip a test on Windows only when Windows lacks what the test checks, and write the reason on the same line.
 
 ## Rules for writing a test
 

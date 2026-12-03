@@ -7,6 +7,7 @@ that file, so no setting of an installed PACHA replaces a notary or a time sourc
 
 import json
 import stat
+import sys
 from pathlib import Path
 from typing import Final
 
@@ -47,7 +48,9 @@ def test_the_window_s_rclone_comes_before_the_one_on_the_path(tmp_path: Path) ->
 
 
 def test_a_core_from_the_source_finds_rclone_on_the_path(tmp_path: Path) -> None:
-    program = tmp_path / "rclone"
+    # Windows finds a program by the extension that its PATHEXT lists, so rclone's file there
+    # is «rclone.exe» (D-1119).
+    program = tmp_path / ("rclone.exe" if sys.platform == "win32" else "rclone")
     program.write_text("#!/bin/sh\n", encoding="utf-8")
     program.chmod(program.stat().st_mode | stat.S_IXUSR)
 

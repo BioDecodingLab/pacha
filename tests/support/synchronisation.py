@@ -12,6 +12,7 @@ import datetime as dt
 import shutil
 import socket
 import subprocess
+import sys
 import threading
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
@@ -596,6 +597,9 @@ def local_notary(
             check=False,
         )
         if done.returncode != 0:
+            # The adapter reports only the status, so the failing test's report carries OpenSSL's
+            # own message, which names the file or the line that it refused (D-1119).
+            sys.stderr.write(done.stderr.decode(errors="replace"))
             return 500, done.stderr
         return 200, (folder / "reply.tsr").read_bytes()
 
@@ -818,22 +822,25 @@ def _write_notary_files(folder: Path, *, chain: bool) -> tuple[x509.Certificate,
         )
     )
     (folder / "serial").write_text("01\n", encoding="ascii")
+    # OpenSSL reads a backslash of its configuration as an escape, so a Windows path must use
+    # «/», which Windows accepts as well (D-1119).
+    place = folder.as_posix()
     (folder / "notary.cnf").write_text(
         "\n".join(
             [
                 "[ tsa ]",
                 "default_tsa = notary",
                 "[ notary ]",
-                f"serial = {folder / 'serial'}",
-                f"signer_cert = {folder / 'notary.crt'}",
-                f"signer_key = {folder / 'notary.key'}",
+                f"serial = {place}/serial",
+                f"signer_cert = {place}/notary.crt",
+                f"signer_key = {place}/notary.key",
                 "signer_digest = sha256",
                 "default_policy = 1.3.6.1.4.1.32473.1",
                 # SHA3-256 lets an abuser test ask for a stamp under another hash (D-1092).
                 "digests = sha256, sha3-256",
                 "accuracy = secs:1",
                 "ess_cert_id_alg = sha256",
-                f"certs = {folder / 'chain.pem'}" if chain else "",
+                f"certs = {place}/chain.pem" if chain else "",
                 "",
             ]
         ),

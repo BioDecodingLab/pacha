@@ -239,6 +239,12 @@ def use_cases_of(tags: frozenset[str]) -> list[UseCaseCode]:
     return sorted(UseCaseCode(match.group(1)) for match in matches if match is not None)
 
 
+def _page_of(use_case: UseCaseCode) -> str:
+    # The folder's own separator makes «docs\use-cases/UC-14.md» on Windows, while a writer
+    # looks for the page as docs/testing.md names it, so the message uses «/» (D-1047).
+    return f"{USE_CASES.as_posix()}/{use_case}.md"
+
+
 def _scenario_problems(
     scenario: Scenario,
     pages: Mapping[UseCaseCode, frozenset[FlowCode]],
@@ -258,11 +264,11 @@ def _scenario_problems(
         )
         return
     if use_case not in pages:
-        yield f"{scenario.place}: @{use_case} has no page {USE_CASES}/{use_case}.md for its flows"
+        yield f"{scenario.place}: @{use_case} has no page {_page_of(use_case)} for its flows"
         return
     covered[use_case].update(flows)
     for flow in sorted(flows - accepted_flows(pages[use_case])):
-        yield f"{scenario.place}: {use_case} lists no flow {flow} in {USE_CASES}/{use_case}.md"
+        yield f"{scenario.place}: {use_case} lists no flow {flow} in {_page_of(use_case)}"
 
 
 def check(
