@@ -16,7 +16,7 @@ from pacha.shared_kernel.files import Module, OwnFile, Tables, own_file_path
 
 TABLES: Final = Tables(
     module=Module.MODELS,
-    version=6,
+    version=7,
     statements=(
         (
             'CREATE TABLE "acceptance" (\n'
@@ -255,7 +255,9 @@ TABLES: Final = Tables(
             '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the FileDeletedForGood\n'
             '  "model" TEXT NOT NULL, -- ModelId\n'
             '  "deleted_by" TEXT NOT NULL, -- PersonId\n'
-            '  "deleted_at" TEXT NOT NULL -- DateTime\n'
+            '  "deleted_at" TEXT NOT NULL, -- DateTime\n'
+            "  -- int: the bytes that the file had when its author deleted it\n"
+            '  "space_freed" INTEGER NOT NULL\n'
             ") STRICT"
         ),
         (
@@ -301,7 +303,9 @@ TABLES: Final = Tables(
             '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the JobSetting\n'
             '  "job" TEXT NOT NULL, -- ObservationFieldId\n'
             '  "current_model" TEXT, -- Optional[ModelId]\n'
-            '  "comparison_model" TEXT -- Optional[ModelId]\n'
+            '  "comparison_model" TEXT, -- Optional[ModelId]\n'
+            "  -- DateTime (D-371): when the record that made current_model current was made\n"
+            '  "current_since" TEXT\n'
             ") STRICT"
         ),
         (
@@ -492,7 +496,9 @@ TABLES: Final = Tables(
             '  "base_model" TEXT, -- A153: Model\n'
             '  "continued_from" TEXT, -- A154: TrainingRun\n'
             '  "model" TEXT, -- A20: Model\n'
-            '  "dataset_version" TEXT NOT NULL -- A21: DatasetVersion\n'
+            '  "dataset_version" TEXT NOT NULL, -- A21: DatasetVersion\n'
+            "  -- DateTime (D-371): when the record that configured the run was made\n"
+            '  "configured_at" TEXT NOT NULL\n'
             ") STRICT"
         ),
         (

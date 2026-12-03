@@ -1,4 +1,4 @@
-"""The pure rules of Models and datasets: licences, unmapped categories and declared training."""
+"""The pure rules of Models and datasets: licences, categories, declared training and sizes."""
 
 import uuid
 
@@ -7,10 +7,12 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from pacha.models.rules import (
+    BYTES_PER_MEGABYTE,
     OPEN_LICENCES,
     declared_facts,
     is_local_use_only,
     licence_restrictions,
+    megabytes,
     unmapped_categories,
 )
 from pacha.shared_kernel.dtos import CategoryMapping, DeclaredTraining
@@ -113,3 +115,16 @@ def test_a_model_that_did_not_learn_or_nobody_knows_keeps_no_version(
     assert facts.declared_part is None
     assert facts.declared_version is None
     assert not facts.stations_may_have_seen
+
+
+@pytest.mark.parametrize(
+    ("size", "expected"),
+    [(0, 0.0), (610_000_000, 610.0), (610_500_000, 610.5), (999_999, 0.999999)],
+)
+def test_a_size_in_bytes_shows_in_megabytes_of_a_million_bytes(size: int, expected: float) -> None:
+    assert megabytes(size) == pytest.approx(expected)
+
+
+@given(st.integers(min_value=0, max_value=10**6))
+def test_whole_megabytes_keep_their_count_through_the_bytes(count: int) -> None:
+    assert megabytes(count * BYTES_PER_MEGABYTE) == count

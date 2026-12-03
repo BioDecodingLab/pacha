@@ -281,6 +281,42 @@ _MODELS: Final = (
         indexes=(("model",),),
     ),
     Addition(
+        "job_setting",
+        "task Q-MD9 under D-1114: list_model_uses gives each use the time of its record (D-580), "
+        "and the class diagram keeps that time for no other column of a job's setting",
+        (
+            _optional(
+                "current_since",
+                "TEXT",
+                "DateTime (D-371): when the record that made current_model current was made",
+            ),
+        ),
+    ),
+    Addition(
+        "training_run",
+        "task Q-MD9 under D-1114: list_model_uses gives each use the time of its record (D-580), "
+        "and the class diagram keeps that time for no other column of a training run",
+        (
+            _required(
+                "configured_at",
+                "TEXT",
+                "DateTime (D-371): when the record that configured the run was made",
+            ),
+        ),
+    ),
+    Addition(
+        "file_deleted_for_good",
+        "task Q-MD9 under D-1114: get_model_removal shows the weights' size after the file left, "
+        "and the cloud store's listing reads 0 once a record says so (D-895)",
+        (
+            _required(
+                "space_freed",
+                "INTEGER",
+                "int: the bytes that the file had when its author deleted it",
+            ),
+        ),
+    ),
+    Addition(
         "weights_deletion",
         "D-853 and UC-27 E3, E5: a deletion of weights waits for its arrival",
         (

@@ -60,7 +60,16 @@ from pacha.models.records import (
     RecordType,
     new_model_body,
 )
-from pacha.models.rules import unmapped_categories
+from pacha.models.rules import (
+    declared_training,
+    default_detection_threshold,
+    distinct_categories,
+    licence_restrictions,
+    mapping_lines,
+    megabytes,
+    unmapped_categories,
+    validation_failures,
+)
 from pacha.models.runs import (
     NamedModel,
     OrderedModel,
@@ -68,7 +77,7 @@ from pacha.models.runs import (
     models_of_run,
     sequences_to_classify,
 )
-from pacha.models.store import ModelFacts, ModelStore
+from pacha.models.store import ModelFacts, ModelStore, StoredSummary
 from pacha.shared_kernel import dtos
 from pacha.shared_kernel.dtos import (
     AcceptanceReview,
@@ -224,6 +233,19 @@ _STATES_KEEPING_WEIGHTS: Final = frozenset(
 )
 
 
+def _threshold_shown(stored: StoredSummary) -> float | None:
+    """Give the detection threshold of a detector's summary: the one set, else the default.
+
+    A classifier has no threshold, and a public detector without a default has none until an
+    expert types one (UC-28 main.2, D-965).
+    """
+    if not stored.detector:
+        return None
+    if stored.detection_threshold is not None:
+        return stored.detection_threshold
+    return default_detection_threshold(stored.name, stored.version, stored.model_size)
+
+
 # pylint: disable-next=too-many-public-methods  # The design gives each method.
 class Models:
     """Runs the 155 operations of the catalog that Models and datasets owns.
@@ -270,16 +292,52 @@ class Models:
         The weights count as retired only once the act's record arrives and passes the check,
         so a command whose record still waits removes nothing here. The first PACHA whose
         account may delete the file removes it later, through delete_retired_weight_files (D-853,
-        D-895, D-1023).
+        D-895, D-1023). The record keeps the file's size in its space_freed, read before the file
+        goes, because the listing reads 0 once a record says the file left and the removal's
+        screen still shows the size (UC-28 V1.2).
         """
         files = self._ports.cloud_files
         if not self._store.weights_retired(model) or not files.may_delete(member):
             return
         if not files.file_exists(model):
             return
+        size = files.file_size(model)
         self._ports.cloud.remove_file(model)
-        body = FileGoneBody(id=uuid.uuid4(), model=model).model_dump(mode="json")
+        body = FileGoneBody(id=uuid.uuid4(), model=model, space_freed=size).model_dump(mode="json")
         self._ports.outbox.append(self._record(member, RecordType.FILE_DELETED_FOR_GOOD, body))
+
+    def _require_job(self, job: ObservationFieldId) -> None:
+        """Refuse a field that the organisation does not hold (P2 of the queries on a job).
+
+        Raises:
+            UnknownIdentifierError: When no field has this identifier, so the local API answers 404.
+        """
+        if not self._ports.values.has_job(job):
+            message = f"no field {job}"
+            raise UnknownIdentifierError(message)
+
+    def _require_detector(self, detector: DetectorId) -> None:
+        """Refuse a classifier's detector that is no registered detector (P2 of UC-28 E1.1).
+
+        Raises:
+            UnknownIdentifierError: When no registered model with this identifier is a detector.
+        """
+        if self._store.model(ModelId(detector)).kind is not ModelKind.DETECTOR:
+            message = f"model {detector} is no detector"
+            raise UnknownIdentifierError(message)
+
+    def _closest_values(
+        self, model_to_import: ModelToImport, job: ObservationFieldId
+    ) -> list[tuple[str, FieldValueId | None]]:
+        """Pair each category of a model to import with the value of the job that its name matches.
+
+        Each category appears once, in the order that the source names them, so the proposal and
+        the list of unmatched categories read the same source once and agree (UC-28 main.1, E5.1).
+        """
+        self._require_job(job)
+        values = self._ports.values
+        categories = distinct_categories(self._ports.source.categories_of(model_to_import))
+        return [(category, values.closest_to(category, job)) for category in categories]
 
     def _models_of_plan(self, named: ModelId | None) -> tuple[OrderedModel, ...]:
         """Give the models of a run: each job's current model, the comparison model, the named one.
@@ -1527,7 +1585,8 @@ class Models:
             received: bytes that arrived.
             expected: bytes the source announced.
         """
-        raise NotImplementedError
+        del ml_practitioner  # The local API offers the screen to an ML practitioner only (D-190).
+        return self._ports.source.last_download(model_to_import)
 
     def get_evaluation(self, member: PersonId, evaluation: EvaluationId) -> EvaluationDetail:
         """Returns one evaluation with its figures and its verdict.
@@ -1841,7 +1900,8 @@ class Models:
                 or an HPC (UC-28 E4).
             slowdown: the speed on this computer compared with the hardware it needs (UC-28 E4.1).
         """
-        raise NotImplementedError
+        del ml_practitioner  # The local API offers the screen to an ML practitioner only (D-190).
+        return self._ports.hardware.need_of(model_to_import)
 
     def get_inference_job_kit_offer(
         self, member: PersonId, request: InferenceRequest
@@ -2162,7 +2222,8 @@ class Models:
             value: the restrictions that the licence text carries: ForbidsRedistribution,
                 ForbidsCommercialUse or Unknown (D-849).
         """
-        raise NotImplementedError
+        del ml_practitioner  # The local API offers the screen to an ML practitioner only (D-190).
+        return set(licence_restrictions(licence))
 
     def get_missing_evaluation_notice(
         self, expert: PersonId, model: ModelId
@@ -2248,9 +2309,20 @@ class Models:
             model_name: the removed model's C13.name.
             model_version: the removed model's C13.version.
             model_size: the removed model's C13.modelSize.
-            weights_size: the size of the weights file in the cloud store (BC2 view).
+            weights_size: the size of the weights file in the cloud store (BC2 view), in
+                megabytes. Once a record says the file left, the view reads 0, so the result
+                takes the bytes that record kept in space_freed (D-895).
         """
-        raise NotImplementedError
+        del ml_practitioner  # The local API offers the screen to an ML practitioner only (D-190).
+        removed = self._store.removed(model)
+        kept = self._store.weights_freed(model)
+        size = self._ports.cloud_files.file_size(model) if kept is None else kept
+        return ModelRemoval(
+            model_name=removed.name,
+            model_version=removed.version,
+            model_size=removed.model_size,
+            weights_size=megabytes(size),
+        )
 
     def get_model_state_notice(self, member: PersonId, model: ModelId) -> ModelStateNotice:
         """Returns why the model cannot be used for this act in its present state.
@@ -2305,7 +2377,23 @@ class Models:
                 (C13.architecture).
             detection_threshold: m.detectionThreshold (C92), empty for a classifier.
         """
-        raise NotImplementedError
+        del ml_practitioner  # The local API offers the screen to an ML practitioner only (D-190).
+        stored = self._store.summary(model_name, model_version, model_size)
+        return ModelSummary(
+            model=stored.id,
+            model_name=stored.name,
+            model_version=stored.version,
+            model_size=stored.model_size,
+            state=stored.state,
+            registered_on=stored.registered_at.date(),
+            provenance=stored.provenance,
+            licence=stored.licence,
+            local_use_only=stored.local_use_only,
+            mapping=mapping_lines(stored.mapping),
+            declared_training=declared_training(stored.declared),
+            training_can_start=stored.trainable,
+            detection_threshold=_threshold_shown(stored),
+        )
 
     def get_out_of_memory_proposal(
         self, ml_practitioner: PersonId, training_run: TrainingRunId
@@ -2905,7 +2993,11 @@ class Models:
             weights_size: the size of the declared model's weights file.
             free_room: the free room of this computer's store (BC5 view).
         """
-        raise NotImplementedError
+        del ml_practitioner  # The local API offers the screen to an ML practitioner only (D-190).
+        return WeightsRoom(
+            weights_size=self._ports.source.weights_size(model_to_import),
+            free_room=self._ports.room.free_room(),
+        )
 
     def import_external_model(
         self,
@@ -3122,7 +3214,8 @@ class Models:
             model_category: the qualifier of A134 (the model's own category).
             mapped_value: the FieldValue that A134 maps the category to.
         """
-        raise NotImplementedError
+        del ml_practitioner  # The local API offers the screen to an ML practitioner only (D-190).
+        return list(mapping_lines(self._store.facts(model).mapping))
 
     def list_category_proposals(
         self, member: PersonId, request: DatasetRequest
@@ -3550,7 +3643,18 @@ class Models:
             training_run: the configured training run that takes the model as base (A153).
             job: the job whose current model it is (A210).
         """
-        raise NotImplementedError
+        del ml_practitioner  # The local API offers the screen to an ML practitioner only (D-190).
+        self._store.model(model)  # P2: a removed or unknown model has no uses to list.
+        return [
+            ModelUseView(
+                use_kind=use.kind,
+                since=use.since,
+                other_model=use.other_model,
+                training_run=use.training_run,
+                job=use.job,
+            )
+            for use in self._store.model_uses(model)
+        ]
 
     def list_pending_retraining_requests(
         self, ml_practitioner: PersonId
@@ -3625,7 +3729,12 @@ class Models:
             mapped_value: the value of the job's field whose name matches the category (BC1 view;
                 UC-28 main.1).
         """
-        raise NotImplementedError
+        del ml_practitioner  # The local API offers the screen to an ML practitioner only (D-190).
+        return [
+            CategoryMapping(model_category=category, mapped_value=value)
+            for category, value in self._closest_values(model_to_import, job)
+            if value is not None
+        ]
 
     def list_recomputed_proposals(
         self, annotator: PersonId, sequence: SequenceId
@@ -3880,7 +3989,12 @@ class Models:
             value: a category the public source or the file declares that no value of the job's
                 field matches.
         """
-        raise NotImplementedError
+        del ml_practitioner  # The local API offers the screen to an ML practitioner only (D-190).
+        return [
+            category
+            for category, value in self._closest_values(model_to_import, job)
+            if value is None
+        ]
 
     def list_unnamed_categories(
         self, ml_practitioner: PersonId, model: ModelId, dataset_version: DatasetVersionId
@@ -3926,7 +4040,17 @@ class Models:
                 category without a mapped value.
             model_category: the category without a mapped value, empty for NotRunnableModel.
         """
-        raise NotImplementedError
+        del ml_practitioner  # The local API offers the screen to an ML practitioner only (D-190).
+        self._require_job(declaration.job)
+        if declaration.detector is not None:
+            self._require_detector(declaration.detector)
+        to_import = declaration.model_to_import
+        runnable = self._ports.source.check_runnable(to_import)
+        return validation_failures(
+            runnable=runnable,
+            categories=self._ports.source.categories_of(to_import) if runnable else (),
+            mapping=declaration.mapping,
+        )
 
     def list_values_not_named(
         self, expert: PersonId, job: ObservationFieldId, model: ModelId

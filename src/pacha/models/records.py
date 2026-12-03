@@ -15,7 +15,7 @@ import uuid
 from dataclasses import dataclass
 from typing import Final
 
-from pydantic import JsonValue
+from pydantic import Field, JsonValue
 
 from pacha.models.rules import declared_facts, is_local_use_only
 from pacha.shared_kernel.dtos import ModelImportDeclaration
@@ -156,10 +156,15 @@ class FileGoneBody(FrozenModel):
     Attributes:
         id: The record's object, so a second handing writes no second row.
         model: The model whose weights file is gone.
+        space_freed: The bytes that the file had when its author deleted it, the size that the
+            design calls spaceFreed and the Desktop shell reads (UC-27 V2.2). The record keeps
+            it because the listing of the cloud store reads 0 once a record says the file left
+            (D-895), and the screen of a removal still shows the size (UC-28 V1.2).
     """
 
     id: uuid.UUID
     model: ModelId
+    space_freed: int = Field(ge=0)
 
 
 def read_body[B: FrozenModel](kind: type[B], record: Record) -> B:
@@ -384,8 +389,12 @@ class ActHandler(_Handler):
         self._connection.execute(_RETIRED, {"model": str(model)})
 
 
-class FileGoneHandler(_Handler):
-    """Keeps the record that a retired weights file is gone from the cloud store (D-895)."""
+class FileGoneWithSizeHandler(_Handler):
+    """Keeps the record that a retired weights file is gone from the cloud store, with its size.
+
+    This handler replaces the one that kept no size, so the module's file finds its declaration
+    changed and derives the rows again (C13 of D-1066, D-895).
+    """
 
     def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
         """Keep the row of the record, or drop it when refused.
@@ -402,7 +411,13 @@ class FileGoneHandler(_Handler):
             )
             return
         self._connection.execute(
-            "INSERT OR IGNORE INTO file_deleted_for_good (id, model, deleted_by, deleted_at)"
-            " VALUES (?, ?, ?, ?)",
-            (str(body.id), str(body.model), str(record.author), to_column(record.time)),
+            "INSERT OR IGNORE INTO file_deleted_for_good"
+            " (id, model, deleted_by, deleted_at, space_freed) VALUES (?, ?, ?, ?, ?)",
+            (
+                str(body.id),
+                str(body.model),
+                str(record.author),
+                to_column(record.time),
+                body.space_freed,
+            ),
         )

@@ -396,10 +396,11 @@ def test_the_file_waits_for_an_account_that_may_delete_it(tmp_path: Path) -> Non
         world.service.delete_retired_weight_files(PRACTITIONER)
         world.arrive()
         world.service.delete_retired_weight_files(PRACTITIONER)
-        gone = world.rows("SELECT model, deleted_by FROM file_deleted_for_good")
+        gone = world.rows("SELECT model, deleted_by, space_freed FROM file_deleted_for_good")
     assert kept
     assert world.cloud.removed == [model]
-    assert gone == [(str(model), str(PRACTITIONER))]
+    # The record keeps the 280,000,000 bytes that the listing held before the file went (D-895).
+    assert gone == [(str(model), str(PRACTITIONER), 280_000_000)]
 
 
 def test_a_record_handed_twice_leaves_the_same_rows(tmp_path: Path) -> None:
