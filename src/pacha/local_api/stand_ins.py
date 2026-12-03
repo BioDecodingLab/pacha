@@ -3,7 +3,7 @@
 A stand-in refuses every call with NotImplementedError, which the local API answers as an
 operation that its task has not built (501, D-1114). Each one waits for the task that builds an
 adapter (C12 of D-1066) or reads another module's data through its owner's view (D-1038), and
-that task replaces it with one line in ``core.py``. Media's stand-ins live in
+that task replaces it with one line in ``core.py``. Media's stand-in lives in
 ``media_stand_ins.py``.
 """
 

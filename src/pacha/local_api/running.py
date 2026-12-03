@@ -3,7 +3,8 @@
 The parts follow what this computer knows at each call, because a founding and a sign-up happen
 while the core runs (UC-46 main.1, UC-44 main.1). The following parts make that composition:
 
-- One ``SignedInStore`` serves the founding, the exchange and every later part (D-263, D-583).
+- One ``SignedInStore`` serves the founding, the exchange and every later part (D-263, D-583),
+  and it gives Media rclone's names of the organisation's folders.
 - One ``StoreClock`` asks the three time servers and keeps the computer's error (D-371).
 - This computer's key comes from the secure store before each act (D-580, D-885).
 - The folder rule files each record into the organisation's folders once this computer keeps
@@ -134,7 +135,10 @@ def running_parts(outside: OutsideServices, control: RcloneControl | None) -> Pa
             store, (), organisation_root=kept.last(), drives=outside.drives, kept=kept
         )
         ports = KernelPorts(None, None, KeptFolderRule(kept), clock, NO_COMPUTER_KEY)
-        return SignedInParts(ports, exchange, ThisComputersKey(own, secrets), storage, secrets)
+        keys = ThisComputersKey(own, secrets)
+        # Media calls rclone itself for its cloud store and its backup places, so the one store
+        # also names each folder for rclone, by the sign-in of the call (D-1050, D-263).
+        return SignedInParts(ports, exchange, keys, storage, secrets, rclone=store)
 
     return parts_of
 

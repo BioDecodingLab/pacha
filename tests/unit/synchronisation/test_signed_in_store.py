@@ -6,7 +6,7 @@ control below answers nothing, so a call that reached rclone would fail otherwis
 """
 
 from collections.abc import Callable
-from pathlib import PurePosixPath
+from pathlib import PurePath, PurePosixPath, PureWindowsPath
 from typing import Final
 
 import pytest
@@ -64,3 +64,47 @@ def test_a_computer_without_drives_refuses_any_path(name: str) -> None:
 
     with pytest.raises(CloudStoreError, match="no storage is signed in"):
         store.list_folders(f"mnt/{name}")
+
+
+# Media's backup destination reads «/Z:/…» as the drive «Z:» of a Windows computer (MB24).
+@pytest.mark.parametrize(
+    ("drive", "path"),
+    [
+        (_DRIVE, "mnt/office/PACHA · Invented Group/shared"),
+        (PureWindowsPath("Z:\\"), "Z:/PACHA · Invented Group/shared"),
+    ],
+    ids=["a mounted drive", "a Windows drive"],
+)
+def test_rclone_names_a_drive_s_path_as_a_folder_of_its_local_backend(
+    drive: PurePath, path: str
+) -> None:
+    store = SignedInStore(_NOWHERE, FakeNetworkDrives([drive]))
+
+    control, name = store.rclone_name(path)
+
+    assert control is _NOWHERE
+    assert name == f"/{path}"
+
+
+@pytest.mark.parametrize(
+    ("control", "refusal"),
+    [(_NOWHERE, "no storage is signed in"), (None, "runs no rclone")],
+    ids=["path outside every drive", "no rclone"],
+)
+def test_rclone_names_no_path_that_the_store_does_not_reach(
+    control: RcloneControl | None, refusal: str
+) -> None:
+    store = SignedInStore(control, FakeNetworkDrives([_DRIVE]))
+    path = "My Drive/PACHA · Invented Group" if control else "mnt/office/PACHA · Invented Group"
+
+    with pytest.raises(CloudStoreError, match=refusal):
+        store.rclone_name(path)
+
+
+@given(name=st.text(st.characters(exclude_characters="/\x00"), min_size=1))
+def test_every_path_inside_a_drive_keeps_its_text_after_the_file_system_s_root(name: str) -> None:
+    store = SignedInStore(_NOWHERE, FakeNetworkDrives([_DRIVE]))
+
+    _, named = store.rclone_name(f"mnt/office/{name}")
+
+    assert named == f"/mnt/office/{name}"

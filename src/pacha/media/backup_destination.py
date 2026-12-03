@@ -48,6 +48,13 @@ _PROVIDER_HASHES: Final[tuple[tuple[str, Callable[[MediaDigests], bytes]], ...]]
 _WINDOWS_DRIVE: Final = re.compile(r"^[A-Za-z]:[\\/]")
 """A location that starts with a drive letter, which rclone reads as a folder on Windows."""
 
+_ROOTED_WINDOWS_DRIVE: Final = re.compile(r"^/[A-Za-z]:/")
+"""A drive's folder named from the root of the file system, such as «/Z:/Proyectos».
+
+The core names a cloud store on a Windows network drive this way, since rclone's local backend
+serves every drive from the root «/».
+"""
+
 
 class RemoteControl(Protocol):
     """The calls of a running rclone daemon that a backup needs."""
@@ -127,12 +134,25 @@ def _joined(root: str, *parts: str) -> str:
 def _remote_of(location: str) -> str | None:
     """Give the rclone remote that a location names, or None for a folder of this computer.
 
-    rclone reads «name:path» as a remote, except a Windows drive such as «C:/Backups», which is
-    a folder of this computer.
+    rclone reads «name:path» as a remote, except a Windows drive such as «C:/Backups» or
+    «/Z:/Proyectos», which is a folder of this computer.
     """
-    if _WINDOWS_DRIVE.match(location) or ":" not in location:
+    if _WINDOWS_DRIVE.match(location) or _ROOTED_WINDOWS_DRIVE.match(location):
+        return None
+    if ":" not in location:
         return None
     return location.split(":", 1)[0]
+
+
+def _folder_of(location: str) -> Path:
+    """Give the folder of this computer that a location names.
+
+    Windows reads a path that starts with «/» on the current drive, where «/Z:/Proyectos» would
+    name a folder «Z:». A drive's folder named from the root therefore loses that root first.
+    """
+    if _ROOTED_WINDOWS_DRIVE.match(location):
+        return Path(location.removeprefix("/"))
+    return Path(location)
 
 
 def _disk_of(folder: Path, *, walk_up: bool) -> int | None:
@@ -354,8 +374,9 @@ class RcloneBackupDestination:
         The following rules apply, in this order. A failed disk would take both the local store
         and a folder on its disk, and closing the cloud store's account would take both the
         cloud store and a folder in that account, so neither location keeps a second copy
-        (UC-15 E4.1). Any other location must be one that a coordinator recorded as a place on
-        this computer (UC-15 E5.1; D-862).
+        (UC-15 E4.1). A cloud store on a network drive counts the drive as its account. Any
+        other location must be one that a coordinator recorded as a place on this computer
+        (UC-15 E5.1; D-862).
 
         Args:
             location: A disk folder or a cloud account as rclone names it, such as «E:/PACHA»
@@ -371,9 +392,14 @@ class RcloneBackupDestination:
             # the folder above its mount point lies on another disk, such as the system disk
             # under «/media», so only a new place's folder is judged by the folder above it
             # (UC-15 E1.1, E4.1).
-            disk = _disk_of(Path(location), walk_up=not recorded)
+            disk = _disk_of(_folder_of(location), walk_up=not recorded)
             if disk == _disk_of(self._local_store, walk_up=True):
                 return BackupPlaceProblemReason.SAME_DISK_AS_LOCAL_STORE
+            # A cloud store on a network drive is a folder of this computer, and the loss of the
+            # drive takes both the store and any folder on it (UC-15 E4.1, D-812). A disk that
+            # is not plugged in has no device to compare, so it shares nothing.
+            if disk is not None and disk == self._cloud_store_disk():
+                return BackupPlaceProblemReason.IN_CLOUD_STORE_ACCOUNT
         elif remote == _remote_of(self._cloud_store):
             return BackupPlaceProblemReason.IN_CLOUD_STORE_ACCOUNT
         if not recorded:
@@ -414,6 +440,12 @@ class RcloneBackupDestination:
             message = f"the place {place} holds no copy of the medium {medium} that rclone reads"
             raise FileNotFoundError(message)
         return content
+
+    def _cloud_store_disk(self) -> int | None:
+        """Give the device of a cloud store that is a folder of this computer, or None."""
+        if _remote_of(self._cloud_store) is not None:
+            return None
+        return _disk_of(_folder_of(self._cloud_store), walk_up=True)
 
     def _read(self) -> dict[str, _Location]:
         if not self._locations.exists():

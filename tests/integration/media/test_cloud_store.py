@@ -1,7 +1,9 @@
-"""One set of contract tests for CloudStore, run on its fake and on its rclone adapter (C12).
+"""One set of contract tests for CloudStore, run on its fake, its rclone adapter and the core's.
 
 rclone treats a local folder as a remote, so the adapter's tests give it two folders of the
-test's own: the shared folder and the coordinators' folder (D-354). Every file is invented.
+test's own: the shared folder and the coordinators' folder (D-354). The running core's store
+reaches the same folders by rclone's names, inside a network drive of the test (D-812). Every
+file is invented.
 """
 
 import hashlib
@@ -14,6 +16,7 @@ from typing import Protocol
 
 import pytest
 
+from pacha.local_api.media_stores import SignedInMediaCloud
 from pacha.media.backup_destination import MEDIA_FOLDER
 from pacha.media.cloud_store import RcloneCloudStore
 from pacha.media.domain import CardMedium
@@ -21,9 +24,12 @@ from pacha.media.ports import CloudStore
 from pacha.shared_kernel.enumerations import FolderKind
 from pacha.shared_kernel.identifiers import MediaId
 from pacha.synchronisation.adapters.rclone import RcloneControl, RcloneDaemon
+from pacha.synchronisation.adapters.signed_in_store import SignedInStore
+from pacha.synchronisation.exchange_sources import FolderList, folders_in
 from tests.support.backup_places import FakeMediaCloud, silent_rclone_control
 from tests.support.media import card_file_of
 from tests.support.media_samples import photo
+from tests.support.network_drive import FakeNetworkDrives
 
 SHARED = FolderKind.SHARED_FOLDER
 COORDINATORS = FolderKind.COORDINATORS_FOLDER
@@ -55,16 +61,49 @@ class _RcloneWorld:
         )
 
     def card(self, name: str, content: bytes) -> str:
-        photo_path = self.folder / "cards" / name / "DCIM" / "IMG_0001.JPG"
-        photo_path.parent.mkdir(parents=True)
-        photo_path.write_bytes(content)
-        return str(self.folder / "cards" / name)
+        return _card_in(self.folder, name, content)
 
     def silence(self) -> None:
         roots = {SHARED: self.folder / "shared", COORDINATORS: self.folder / "coordinators"}
         self.cloud = RcloneCloudStore(
             silent_rclone_control(), {kind: str(root) for kind, root in roots.items()}
         )
+
+
+@dataclass
+class _SignedInWorld:
+    """The running core's cloud store over an organisation's folder in a drive of the test.
+
+    A coordinator's computer reads both folders, which the founding made (D-354, D-779).
+    """
+
+    folder: Path
+    control: RcloneControl
+
+    def __post_init__(self) -> None:
+        root = self.folder / "PACHA · Invented Group"
+        for name in ("shared", "coordinators"):
+            (root / name).mkdir(parents=True)
+        self._folders = FolderList(tuple(folders_in(root.as_posix().strip("/")).values()))
+        self.cloud: CloudStore = self._signed_in(self.control)
+
+    def card(self, name: str, content: bytes) -> str:
+        return _card_in(self.folder, name, content)
+
+    def silence(self) -> None:
+        self.cloud = self._signed_in(silent_rclone_control())
+
+    def _signed_in(self, control: RcloneControl) -> CloudStore:
+        store = SignedInStore(control, FakeNetworkDrives([self.folder]))
+        return SignedInMediaCloud(store, self._folders)
+
+
+def _card_in(folder: Path, name: str, content: bytes) -> str:
+    """Arrange a card folder with one photo at DCIM/IMG_0001.JPG, and give its path."""
+    photo_path = folder / "cards" / name / "DCIM" / "IMG_0001.JPG"
+    photo_path.parent.mkdir(parents=True)
+    photo_path.write_bytes(content)
+    return str(folder / "cards" / name)
 
 
 @dataclass
@@ -90,11 +129,13 @@ def control(tmp_path_factory: pytest.TempPathFactory) -> Iterator[RcloneControl]
         yield daemon
 
 
-@pytest.fixture(params=["fake", "adapter"])
+@pytest.fixture(params=["fake", "adapter", "signed in"])
 def world(request: pytest.FixtureRequest, tmp_path: Path) -> CloudWorld:
     if request.param == "fake":
         return _MemoryWorld()
-    return _RcloneWorld(tmp_path, request.getfixturevalue("control"))
+    if request.param == "adapter":
+        return _RcloneWorld(tmp_path, request.getfixturevalue("control"))
+    return _SignedInWorld(tmp_path, request.getfixturevalue("control"))
 
 
 def _medium() -> MediaId:
