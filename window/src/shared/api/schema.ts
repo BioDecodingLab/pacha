@@ -17404,7 +17404,8 @@ export interface components {
          * ControlPhotoOffer
          * @description Holds the control photo offer, a part of the clock check.
          *
-         *     A str names a file of the card folder, as FileView.file holds it.
+         *     A str names a file of the card folder, as FileView.file holds it, or the identifier of an
+         *     entry's control photo that no card's import has linked yet (MV1 in docs/design/media.md).
          */
         ControlPhotoOffer: {
             /** Control Photo */

@@ -122,7 +122,7 @@ The following table lists where the module keeps and reads its data:
 | `CloudStore` | Copies a card file, or writes a restored file or a brought photo, into a named folder of the cloud store, gives the SHA-256 of a file in a folder and fetches a file again. Adapter `RcloneCloudStore` over rclone's remote control (MA5); fake `FakeMediaCloud`. | [D-1063](../decisions.md#rules-of-the-code) |
 | `Assignments` | Tells whether a person's assignment of a batch counted and stays open, and lists the sequences that a batch holds now and those it has ever held. Adapter `AnnotationAssignments` over Annotation's views; fake `FakeAssignments`. | [D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) |
 | `Computers` | Gives the person whose computer a key signs for, tells whether a removal deleted a person, and gives a person's status. `ComputerView` serves it from Synchronisation and membership's file; fake `FakeComputers`. | [D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) |
-| `CardVisits` and `Organisations` | Read the Field register's visits, deployments, stations and camera serials, and the organisation with its default grouping interval, which an archive card groups by. Adapters `RegisterVisits` over the Field register's views and the kernel's `OrganisationView`, fakes `FakeCardVisits` and `FakeOrganisation`; each read that no view serves yet, such as the default grouping interval, answers 501. | [D-1038](../decisions.md#technology-of-the-modules), [D-260](../decisions.md#phase-2-requirements-september-to-november-2026) |
+| `CardVisits` and `Organisations` | Read the Field register's visits, deployments, stations, surveys, camera records and entries' control photos, and the organisation's default grouping interval and arrival photo tolerance. Adapter `RegisterVisits` reads `RegisterViews` and `OrganisationView`, fakes `FakeCardVisits` and `FakeOrganisation`; only the default grouping interval, which an archive card groups by, still answers 501. | [D-1038](../decisions.md#technology-of-the-modules), [D-260](../decisions.md#phase-2-requirements-september-to-november-2026) |
 | `BackupDestination` | Copies a file to a backup place, checks the copy, reads it back for a restore, tells whether a place is connected and why a location cannot be one, and restores the record files. `RcloneBackupDestination` serves it through rclone's remote control (MB8 to MB16, MB24, MB27, RS2). | [D-1063](../decisions.md#rules-of-the-code) |
 | File readers | `FileReader` is the one interface of `PillowReader` (JPEG, PNG, TIFF, BMP and WebP), `HeifReader` (HEIC) and `PyAvReader` (every format FFmpeg reads, and every other file). A file that no reader opens, and a recording of sound alone, read as a clip marked unreadable with its reason (MR7). | [D-1048](../decisions.md#technology-of-the-modules), [D-1052](../decisions.md#technology-of-the-modules) |
 | Rust digests | `MediaDigests.of` calls the Rust loop once per file for SHA-256, SHA-1, MD5 and QuickXorHash; SHA-256 is the fingerprint. `fingerprint_of` asks the loop for SHA-256 alone, `digest_media(content, 1)`, which computes it through the same Rust function. | [D-1046](../decisions.md#technology-of-the-modules), [D-584](../decisions.md#phase-2-requirements-september-to-november-2026) |
@@ -130,9 +130,32 @@ The following table lists where the module keeps and reads its data:
 
 `ADAPTERS` in `adapters.py` names the adapter of each port, and mypy checks each adapter against its port. The contract tests in `tests/integration/media/` run on each fake and its adapter.
 
-The core gives the service `CardFolder`, a `LocalMediaStore` in the folder `media` of the data folder, and `RegisterVisits`, the adapter of `CardVisits` over the kernel's `VisitView` and `DeploymentView` of the Field register's file ([D-1038](../decisions.md#technology-of-the-modules)). `RegisterVisits` gives the import a visit, its deployment and the deployment's visits with their answers on the camera's clock ([D-1036](../decisions.md#the-model-and-how-it-is-reviewed)); each of its other reads answers 501 until a task builds that read in the kernel's views.
+The core gives the service `CardFolder`, a `LocalMediaStore` in the folder `media` of the data folder, and `RegisterVisits`, the adapter of `CardVisits` over the kernel's views of the Field register's file and of Synchronisation's file, each opened read-only ([D-1038](../decisions.md#technology-of-the-modules)). `RegisterViews.over` opens the register's five views. The following table names the view method behind each read; a method marked «added» is one that the class diagrams lack ([D-1114](../decisions.md#how-the-coding-runs)):
+
+| Read of `CardVisits` | View method | What it reads |
+|---|---|---|
+| `get_visit`, `get_deployment` | `VisitView.get_visit`, `DeploymentView.get_deployment` | A visit with its deployment, camera, state and station code, and the deployment's row. |
+| `get_visits`, `get_visits_by_id` | `VisitView.get_visits`, `VisitView.get_visits_by_id` (added) | The deployment's visits in time order, with their answers on the camera's clock ([D-1036](../decisions.md#the-model-and-how-it-is-reviewed)). |
+| `find_visits` | `VisitView.find_card_visits` (added) | The candidate visits of MQ1 and MV2. |
+| `find_station` | `StationView.find_station` (added) | The station whose code equals the folder's code exactly. |
+| `find_deployment` | `DeploymentView.find_deployment` (added) | A deployment's row by its identifier, a deleted one with its deletion time. |
+| `survey_name_of` | `SurveyView.survey_name_of` (added) | The name of MV3. |
+| `get_camera` | `CameraView.identity_of` (added) | The make, model and serial number of the deployment's camera record, as a `CameraIdentity`. |
+| `entry_control_photos` | `VisitView.entry_control_photos` (added) | The offers of MV1. |
+| `taking_out` | `VisitView.taking_out` | The earliest visit of the deployment that names the card, or None (MC4). |
+| `arrival_photo_tolerance` | `OrganisationView.get_arrival_tolerance` | Column `arrival_photo_tolerance` of Synchronisation's organisation row, 30 minutes from the founding. |
 
 An operation answers a broken precondition with one of the kernel's two refusals ([architecture.md](../architecture.md#process-boundaries)). A card, a medium, a backup place or a backup password that Media lacks raises `UnknownIdentifierError`, which answers 404, and so does a move that names no recorded medium. MR12 to MR14 give the answers to a card folder or an archive that this computer cannot read.
+
+### What the reads of the Field register decide beyond the design
+
+The following table gives each point of the reads that the design leaves open and how the views decide it:
+
+| ID | Rule in the code | Reason |
+|---|---|---|
+| MV1 | An entry's control photo offers its medium once a card's import links one, else the control photo's own identifier as text. The offer shows the camera's time once known, else its visit's typed time. | The catalog defines `time_shown` as the time that the camera wrote, and the register keeps no file name and no time of an entry's photo until a card's import reads them ([D-1036](../decisions.md#the-model-and-how-it-is-reviewed)). The typed time claims no clock error without evidence, and the visit alone tells that the team used a phone ([D-1094](../decisions.md#design-points-fixed-before-the-code)). |
+| MV2 | `find_card_visits` gives the station's visits when the request names a station, else the named deployment's, else every deployment's, in time order. A deleted deployment's visits never come. | A deleted deployment's media stop counting ([D-390](../decisions.md#phase-2-requirements-september-to-november-2026)), so it can take no card. The service picks the visit after the first photo itself (MQ2). |
+| MV3 | `survey_name_of` gives the first name, in alphabetical order with case and accents ignored, of the deployment's surveys that no coordinator deleted, or None. | A deployment belongs to several surveys or to none, and the screens name one survey. A tie falls to the name as written, then to the identifier, so every computer shows the same one. |
 
 ### What the reading of a card decides beyond the design
 

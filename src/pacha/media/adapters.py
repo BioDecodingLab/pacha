@@ -16,7 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Final, NoReturn
+from typing import Final
 
 from pacha.media.archive import first_photo, marks_card_folder
 from pacha.media.backup_destination import RemoteControl
@@ -53,9 +53,13 @@ from pacha.shared_kernel.identifiers import (
 from pacha.shared_kernel.views import (
     AssignmentView,
     BatchView,
+    CameraView,
     Deployment,
     DeploymentView,
     OrganisationView,
+    OwnerFile,
+    StationView,
+    SurveyView,
     Visit,
     VisitView,
 )
@@ -598,33 +602,59 @@ def recorded_paths(own: OwnRows) -> MediumPaths:
     return path_of
 
 
-def _no_view(read: str) -> NoReturn:
-    """Refuse a read of the Field register that no view serves yet (D-1114)."""
-    message = f"no view of the Field register gives {read} yet"
-    raise NotImplementedError(message)
+@dataclass(frozen=True, slots=True)
+class RegisterViews:
+    """The views of the Field register's file that Media reads, each opened read-only (D-1038).
+
+    Attributes:
+        visits: The view of the visits and of the control photos of their entries.
+        deployments: The view of the deployments.
+        cameras: The view of the cameras' makes, models and serial numbers.
+        surveys: The view of the surveys that group the deployments.
+        stations: The view of the stations.
+    """
+
+    visits: VisitView
+    deployments: DeploymentView
+    cameras: CameraView
+    surveys: SurveyView
+    stations: StationView
+
+    @classmethod
+    def over(cls, register: OwnerFile) -> "RegisterViews":
+        """Open every view over the Field register's file.
+
+        Args:
+            register: The Field register's own file, which the views only read.
+
+        Returns:
+            The views.
+        """
+        return cls(
+            visits=VisitView(register),
+            deployments=DeploymentView(register),
+            cameras=CameraView(register),
+            surveys=SurveyView(register),
+            stations=StationView(register),
+        )
 
 
 class RegisterVisits:
     """Serves CardVisits from the views of the Field register's file, which Media only reads.
 
     Media never opens the Field register's file for writing, so each read goes through a view,
-    opened read-only (D-1038, D-1057). The import of a card reads the visit, its deployment and
-    the deployment's visits. Each other read waits for its view, and raises NotImplementedError
-    until a task fills it, as the local API's stand-ins do.
+    opened read-only (D-1038, D-1057). The register decides what its rows mean, such as which
+    deployment a coordinator deleted, and Media never repeats that rule.
     """
 
-    def __init__(
-        self, visits: VisitView, deployments: DeploymentView, organisations: OrganisationView
-    ) -> None:
+    def __init__(self, register: RegisterViews, organisations: OrganisationView) -> None:
         """Keeps the views that the reads go through.
 
         Args:
-            visits: The view of the Field register's visits.
-            deployments: The view of the Field register's deployments.
+            register: The views of the Field register's file.
             organisations: The view of the organisation's settings, in Synchronisation's file.
         """
-        self._visits = visits
-        self._deployments = deployments
+        self._register = register
         self._organisations = organisations
 
     def get_visit(self, visit: VisitId) -> CardVisit:
@@ -636,7 +666,7 @@ class RegisterVisits:
         Returns:
             The visit with its deployment.
         """
-        return self._visits.get_visit(visit)
+        return self._register.visits.get_visit(visit)
 
     def get_deployment(self, visit: VisitId) -> Deployment:
         """Gives the deployment of a visit, with its period and its UTC offset.
@@ -647,7 +677,7 @@ class RegisterVisits:
         Returns:
             The deployment.
         """
-        return self._deployments.get_deployment(visit)
+        return self._register.deployments.get_deployment(visit)
 
     def get_visits(self, deployment: DeploymentId) -> list[Visit]:
         """Gives every visit of a deployment, with its answers on the camera's clock (D-1036).
@@ -658,19 +688,18 @@ class RegisterVisits:
         Returns:
             The visits, in time order.
         """
-        return self._visits.get_visits(deployment)
+        return self._register.visits.get_visits(deployment)
 
     def find_station(self, code: str) -> StationId | None:
-        """Refuses to find the station of a folder's code, which no view reads (UC-14 V9.2).
+        """Gives the station with the code that a folder's name carries (UC-14 V9.2).
 
         Args:
             code: The station's code, such as ST03.
 
-        Raises:
-            NotImplementedError: Always.
+        Returns:
+            The station, or None when no station has the code.
         """
-        del code  # No view gives a station by its code.
-        _no_view("a station by its code")
+        return self._register.stations.find_station(code)
 
     def taking_out(self, deployment: DeploymentId, card: CardId) -> VisitId | None:
         """Gives the visit that took a card out in a deployment that the card moves to.
@@ -680,84 +709,80 @@ class RegisterVisits:
             card: The card.
 
         Returns:
-            The visit, as the view gives it.
+            The visit, or None while the deployment holds none (MC4 in docs/design/media.md).
         """
-        return self._visits.taking_out(deployment, card)
+        return self._register.visits.taking_out(deployment, card)
 
     def get_visits_by_id(self, deployment: DeploymentId) -> Mapping[VisitId, Visit]:
-        """Refuses to give the visits by identifier, since the view's Visit carries none.
+        """Gives every visit of a deployment by its identifier, with its answers on the clock.
 
         Args:
             deployment: The deployment.
 
-        Raises:
-            NotImplementedError: Always.
+        Returns:
+            The visits, by their identifiers, in time order.
         """
-        del deployment  # No view gives the visits with their identifiers.
-        _no_view("the visits of a deployment by their identifiers")
+        return self._register.visits.get_visits_by_id(deployment)
 
     def find_visits(
         self, station: StationId | None, deployment: DeploymentId | None
     ) -> list[CardVisit]:
-        """Refuses to find the visits that may have taken a card out (MQ1 in docs/design/media.md).
+        """Gives the visits that may have taken a card out (MQ1 in docs/design/media.md).
 
         Args:
             station: The station that the folder's name matches, or None.
             deployment: The deployment that the coordinator named, or None.
 
-        Raises:
-            NotImplementedError: Always.
+        Returns:
+            The visits at the station, else those of the deployment, else those of every
+            deployment that no coordinator deleted.
         """
-        del station, deployment  # The view's read takes the first photo's time instead.
-        _no_view("the visits of a station or of a deployment")
+        return self._register.visits.find_card_visits(station, deployment)
 
     def find_deployment(self, deployment: DeploymentId) -> Deployment:
-        """Refuses to give a deployment by its identifier, which no view reads.
+        """Gives a deployment by its identifier, with its period, its offset and its code.
 
         Args:
             deployment: The deployment's identifier.
 
-        Raises:
-            NotImplementedError: Always.
+        Returns:
+            The deployment.
         """
-        del deployment  # No view gives a deployment by its identifier.
-        _no_view("a deployment by its identifier")
+        return self._register.deployments.find_deployment(deployment)
 
     def survey_name_of(self, deployment: DeploymentId) -> str | None:
-        """Refuses to give the name of a deployment's survey, which no view reads.
+        """Gives the name of a survey that groups a deployment.
 
         Args:
             deployment: The deployment's identifier.
 
-        Raises:
-            NotImplementedError: Always.
+        Returns:
+            The first name of its surveys, or None when no survey groups it.
         """
-        del deployment  # No view gives the survey of a deployment.
-        _no_view("the survey of a deployment")
+        return self._register.surveys.survey_name_of(deployment)
 
     def get_camera(self, deployment: DeploymentId) -> CameraTags:
-        """Refuses to give the make, model and serial number of a deployment's camera.
+        """Gives the make, model and serial number that the camera record of a deployment holds.
 
         Args:
             deployment: The deployment's identifier.
 
-        Raises:
-            NotImplementedError: Always.
+        Returns:
+            The record's three fields, each None when the record leaves it empty.
         """
-        del deployment  # The view's Camera carries no make and no model.
-        _no_view("the make and model of a deployment's camera")
+        identity = self._register.cameras.identity_of(deployment)
+        return CameraTags(identity.make, identity.model, identity.serial_number)
 
     def entry_control_photos(self, deployment: DeploymentId) -> list[ControlPhotoOffer]:
-        """Refuses to give the control photos of the entries of a deployment's visits.
+        """Gives the control photos attached to the entries of a deployment's visits.
 
         Args:
             deployment: The deployment's identifier.
 
-        Raises:
-            NotImplementedError: Always.
+        Returns:
+            One offer per photo, with its visit (UC-14 E4.1, D-1094).
         """
-        del deployment  # No view gives the entries' control photos.
-        _no_view("the control photos of a deployment's entries")
+        return self._register.visits.entry_control_photos(deployment)
 
     def arrival_photo_tolerance(self) -> dt.timedelta:
         """Gives how far a clock may lie from a visit's time and still count as right.
@@ -784,15 +809,15 @@ class PortsAndAdapters:
             and rclone's name of each folder that this computer reaches.
         assignments: The adapter of Assignments, made from Annotation's views of its
             assignments and batches.
-        card_visits: The adapter of CardVisits, made from the Field register's views of visits
-            and deployments and the view of the organisation's settings.
+        card_visits: The adapter of CardVisits, made from the Field register's views and the
+            view of the organisation's settings.
     """
 
     source_folder: Callable[[], SourceFolder]
     media_store: Callable[[Path, MediumPaths], MediaStore]
     cloud_store: Callable[[RemoteControl, Mapping[FolderKind, str]], CloudStore]
     assignments: Callable[[AssignmentView, BatchView], Assignments]
-    card_visits: Callable[[VisitView, DeploymentView, OrganisationView], CardVisits]
+    card_visits: Callable[[RegisterViews, OrganisationView], CardVisits]
 
 
 ADAPTERS: Final = PortsAndAdapters(
