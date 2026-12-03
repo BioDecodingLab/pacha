@@ -7,6 +7,7 @@ D-1038). Publication and analysis reads several files at once with DuckDB, also 
 """
 
 import sqlite3
+import sys
 from pathlib import Path
 
 import duckdb
@@ -77,8 +78,20 @@ def test_every_view_is_built_on_its_owner_file(module_files: ModuleFiles) -> Non
     assert isinstance(built, ReadOnlyView)
 
 
-def test_a_view_reads_a_path_with_characters_that_a_uri_escapes(tmp_path: Path) -> None:
-    folder = tmp_path / "data ?#%"
+@pytest.mark.parametrize(
+    "name",
+    [
+        "data #%",
+        pytest.param(
+            "data ?#%",
+            marks=pytest.mark.skipif(
+                sys.platform == "win32", reason="Windows refuses a «?» in a folder's name"
+            ),
+        ),
+    ],
+)
+def test_a_view_reads_a_path_with_characters_that_a_uri_escapes(tmp_path: Path, name: str) -> None:
+    folder = tmp_path / name
     folder.mkdir()
     ModuleFiles(folder).arrange(Module.MEDIA, "card", {"id": "card-1"})
 

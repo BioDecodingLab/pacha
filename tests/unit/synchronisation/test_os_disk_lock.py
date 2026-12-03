@@ -5,7 +5,7 @@ computer; the contract test in tests/integration/ runs the real commands of this
 """
 
 from collections.abc import Sequence
-from pathlib import Path
+from pathlib import PurePosixPath, PureWindowsPath
 
 import pytest
 
@@ -32,7 +32,7 @@ def test_linux_reads_a_crypt_device_below_the_folder(
 ) -> None:
     answers = CommandAnswers({"findmnt": "/dev/mapper/home\n", "lsblk": types})
 
-    lock = OsDiskLock(Path("/data/pacha"), "Linux", answers)
+    lock = OsDiskLock(PurePosixPath("/data/pacha"), "Linux", answers)
 
     assert lock.state() is state
     assert answers.run == [
@@ -53,7 +53,7 @@ def _findmnt_on_a_subvolume(arguments: Sequence[str]) -> str | None:
 
 
 def test_linux_reads_the_device_of_a_btrfs_subvolume_without_its_root() -> None:
-    lock = OsDiskLock(Path("/home/ana/PACHA"), "Linux", _findmnt_on_a_subvolume)
+    lock = OsDiskLock(PurePosixPath("/home/ana/PACHA"), "Linux", _findmnt_on_a_subvolume)
 
     assert lock.state() is DiskLockState.LOCKED
 
@@ -62,7 +62,7 @@ def test_linux_reads_the_device_of_a_btrfs_subvolume_without_its_root() -> None:
 def test_linux_without_a_device_is_not_locked(source: str | None) -> None:
     answers = CommandAnswers({"findmnt": source, "lsblk": "crypt\n"})
 
-    assert OsDiskLock(Path("/data"), "Linux", answers).state() is DiskLockState.NOT_LOCKED
+    assert OsDiskLock(PurePosixPath("/data"), "Linux", answers).state() is DiskLockState.NOT_LOCKED
     assert [command[0] for command in answers.run] == ["findmnt"]
 
 
@@ -81,7 +81,7 @@ def test_linux_without_a_device_is_not_locked(source: str | None) -> None:
 def test_a_mac_reads_filevault(status: str | None, state: DiskLockState) -> None:
     answers = CommandAnswers({"fdesetup": status})
 
-    assert OsDiskLock(Path("/Users/ana/PACHA"), "Darwin", answers).state() is state
+    assert OsDiskLock(PurePosixPath("/Users/ana/PACHA"), "Darwin", answers).state() is state
     assert answers.run == [["fdesetup", "status"]]
 
 
@@ -100,7 +100,7 @@ def test_windows_reads_bitlocker_of_the_folder_drive(
 ) -> None:
     answers = CommandAnswers({"powershell": protection})
 
-    lock = OsDiskLock(Path("D:/PACHA"), "Windows", answers)
+    lock = OsDiskLock(PureWindowsPath("D:/PACHA"), "Windows", answers)
 
     assert lock.state() is state
     assert len(answers.run) == 1
@@ -111,7 +111,7 @@ def test_windows_reads_bitlocker_of_the_folder_drive(
 def test_windows_without_a_drive_letter_runs_no_command() -> None:
     answers = CommandAnswers({"powershell": "1\r\n"})
 
-    lock = OsDiskLock(Path("//server/share/PACHA"), "Windows", answers)
+    lock = OsDiskLock(PureWindowsPath("//server/share/PACHA"), "Windows", answers)
 
     assert lock.state() is DiskLockState.NOT_LOCKED
     assert not answers.run
@@ -120,7 +120,7 @@ def test_windows_without_a_drive_letter_runs_no_command() -> None:
 def test_another_system_is_not_locked() -> None:
     answers = CommandAnswers({})
 
-    assert OsDiskLock(Path("/data"), "Plan9", answers).state() is DiskLockState.NOT_LOCKED
+    assert OsDiskLock(PurePosixPath("/data"), "Plan9", answers).state() is DiskLockState.NOT_LOCKED
     assert not answers.run
 
 
@@ -130,7 +130,7 @@ def test_another_system_is_not_locked() -> None:
 def test_is_locked_agrees_with_the_state(protection: str, state: DiskLockState) -> None:
     answers = CommandAnswers({"powershell": protection})
 
-    locked = OsDiskLock(Path("C:/PACHA"), "Windows", answers).is_locked(KEY)
+    locked = OsDiskLock(PureWindowsPath("C:/PACHA"), "Windows", answers).is_locked(KEY)
 
     assert locked is (state is DiskLockState.LOCKED)
 

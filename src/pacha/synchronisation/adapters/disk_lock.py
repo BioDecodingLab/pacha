@@ -10,7 +10,7 @@ import re
 import shutil
 import subprocess  # nosec B404  # PACHA runs fixed system commands, with no shell (D-959).
 from collections.abc import Callable, Sequence
-from pathlib import Path, PureWindowsPath
+from pathlib import PurePath, PureWindowsPath
 from typing import Final
 
 from pacha.shared_kernel.enumerations import DiskLockState
@@ -62,14 +62,15 @@ class OsDiskLock(DiskLockPort):
 
     def __init__(
         self,
-        data_folder: Path,
+        data_folder: PurePath,
         system: str | None = None,
         run: CommandRunner = run_command,
     ) -> None:
         """Point the check at the disk of a folder.
 
         Args:
-            data_folder: PACHA's data folder, whose disk the check reads.
+            data_folder: PACHA's data folder, whose disk the check reads. The check reads only
+                the folder's text, so a test gives the pure path class of the system it names.
             system: The operating system, as ``platform.system()`` names it; this computer's by
                 default.
             run: The runner of system commands; a test passes one with set answers.

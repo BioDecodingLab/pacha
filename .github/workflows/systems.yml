@@ -27,7 +27,12 @@ jobs:
     if: github.event.schedule == '0 3 */3 * *' || inputs.system == 'windows'
     name: Python suite on Windows
     runs-on: windows-2025
-    timeout-minutes: 30
+    # The scheduled run of 1 December 2026 was cancelled at the former limit of 30 min, and the
+    # suite took 1 h 2 min on a commit of 3 December 2026, with its slowest acceptance tests
+    # about six times as long as on the node. The suite grows with each task, so the limit is
+    # 120 min. A job that reaches its limit is cancelled, which spends its minutes and gives no
+    # result (D-1119).
+    timeout-minutes: 120
     steps:
       # Each action is pinned to the commit of its release, so a moved tag cannot change it.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -53,9 +58,11 @@ jobs:
       - name: Show that rclone answers on the PATH
         run: rclone version
       # A shared machine's timings vary, so the benchmarks run only on the node, which measures
-      # the budgets (D-1119).
+      # the budgets (D-1119). A run of more than an hour lists each test as it ends, so a run that
+      # reaches its limit still names the tests that failed, and a finished run prints a short
+      # line for each failed test and the 60 slowest tests.
       - name: Python suite
-        run: uv run --no-sync pytest -n auto -m "not network and not private_data and not nightly" --benchmark-skip -p no:cacheprovider
+        run: uv run --no-sync pytest -n auto -m "not network and not private_data and not nightly" --benchmark-skip -p no:cacheprovider -v -rfE --tb=short --durations=60
 
   macos:
     if: github.event.schedule == '0 4 */6 * *' || inputs.system == 'macos'

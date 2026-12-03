@@ -95,7 +95,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m tools.run_in_project", description=__doc__)
     parser.add_argument("manifest", help="the manifest that marks a project, such as package.json")
     parser.add_argument("mode", type=Mode, help="«files» appends the files, «project» omits them")
-    parser.add_argument("command", help="the command, as one quoted string")
+    parser.add_argument(
+        "command",
+        help="the command, as one string that a POSIX shell would split into its words",
+    )
     parser.add_argument("files", nargs="*", type=Path, help="the files that pre-commit hands over")
     arguments = parser.parse_args(argv)
     root = Path.cwd()

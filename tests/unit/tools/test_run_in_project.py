@@ -1,5 +1,6 @@
 """Tests of the helper that runs a window or crate tool in the project of each file."""
 
+import shlex
 import sys
 from pathlib import Path
 
@@ -39,7 +40,9 @@ def test_files_group_by_project_relative_to_it(repository: Path) -> None:
 
 
 def _python(code: str) -> str:
-    return f'{sys.executable} -c "{code}"'
+    # The helper splits a command by the rules of a POSIX shell on every system, and these rules
+    # read a backslash as an escape, so a Windows path in the command needs its quotes (D-1119).
+    return shlex.join([sys.executable, "-c", code])
 
 
 def test_files_mode_appends_each_file(repository: Path) -> None:
@@ -47,7 +50,7 @@ def test_files_mode_appends_each_file(repository: Path) -> None:
     command = _python(f"import sys; open({str(record)!r}, 'w').write(' '.join(sys.argv[1:]))")
 
     assert main(["package.json", "files", command, "window/src/app.ts"]) == 0
-    assert record.read_text() == "src/app.ts"
+    assert record.read_text() == str(Path("src", "app.ts"))
 
 
 def test_project_mode_runs_once_without_files(repository: Path) -> None:
