@@ -15,12 +15,14 @@ under D-1114). ``shown_change`` chooses which of the two the list shows.
 
 import base64
 import datetime as dt
+import hashlib
 import json
 import re
 import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import StrEnum
+from pathlib import Path
 from typing import TYPE_CHECKING, Final, Literal, Self
 
 from pydantic import Field
@@ -65,6 +67,12 @@ _SHA256_HEX: Final = r"^[0-9a-f]{64}$"
 LARGEST_RECORD: Final = 65_536
 """The largest version record PACHA reads, in bytes; the folder is shared, so a member may drop
 any file into it."""
+
+RECORD_FORMAT: Final = 1
+"""The number of the form that a version record's file follows, which its first key names."""
+
+_CHUNK: Final = 1_048_576
+"""How many bytes the digest reads at once: one mebibyte keeps a large installer out of memory."""
 
 SIGNED_PREFIX: Final = b"pacha-version-record\n"
 """The first bytes of the text that the release key signs for a version record (C50 of D-1075)."""
@@ -799,7 +807,7 @@ class Version:
         Args:
             text: One to three numbers of ASCII digits joined by dots, such as «1», «1.1» or
                 «1.1.2». A tag with a pre-release part, such as «1.1.0-rc1», is no version that
-                PACHA offers, since only a release reaches the folder of releases (D-1074).
+                PACHA offers, since only a release is offered (C24 of D-1066).
 
         Returns:
             The version.
@@ -823,6 +831,7 @@ class Version:
 class _RecordFile(FrozenModel):
     """The form of a version record's file, which Pydantic checks in strict mode (D-1047)."""
 
+    # A Literal takes no constant, so the literal below repeats RECORD_FORMAT (D-1097).
     format: Literal[1]
     version: str
     store_needs: str
@@ -831,6 +840,25 @@ class _RecordFile(FrozenModel):
     size: int = Field(ge=1)
     digest: str = Field(pattern=_SHA256_HEX)
     signature: str
+
+
+def digest_of(file: Path) -> str:
+    """Compute the SHA-256 of a file, which the signed record names for its package.
+
+    The release job signs this digest, and PACHA computes it again on the package that it
+    downloaded, so one function serves both sides (C50 of D-1075).
+
+    Args:
+        file: The package.
+
+    Returns:
+        The digest in lower-case hexadecimal.
+    """
+    digest = hashlib.sha256()
+    with file.open("rb") as content:
+        while chunk := content.read(_CHUNK):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 @dataclass(frozen=True, slots=True)
@@ -916,6 +944,28 @@ class VersionRecord:
         }
         text = json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
         return SIGNED_PREFIX + text.encode("utf-8")
+
+    def file(self) -> bytes:
+        """Write the record as the file that the folder of releases holds.
+
+        The release job writes each record with this method, and ``read`` reads it back, so the
+        form of the file lives in one place (D-1097).
+
+        Returns:
+            The file's bytes, a JSON object in UTF-8 with the keys that the class lists and the
+            signature in base64.
+        """
+        body = {
+            "format": RECORD_FORMAT,
+            "version": str(self.version),
+            "store_needs": str(self.store_needs),
+            "release_notes": self.release_notes,
+            "package": self.package,
+            "size": self.size,
+            "digest": self.digest,
+            "signature": base64.b64encode(self.signature).decode("ascii"),
+        }
+        return json.dumps(body, ensure_ascii=False).encode("utf-8")
 
 
 class MeasurementEvent:

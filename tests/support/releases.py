@@ -7,9 +7,7 @@ in a fake behind each protocol (C12 of D-1066). Nothing here is a real key: the 
 sequence.
 """
 
-import base64
 import hashlib
-import json
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -22,6 +20,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from pacha.desktop_shell.domain import BackgroundTask, Version, VersionRecord
 from pacha.desktop_shell.downloads import Downloads
 from pacha.desktop_shell.errors import ReleaseFolderUnreachableError
+from pacha.desktop_shell.ports import ReleaseKeyPort
 from pacha.desktop_shell.releases import ReleaseFolder, Releases
 from pacha.shared_kernel.enumerations import TaskKind, TaskState
 from pacha.shared_kernel.identifiers import PersonId, StorageAccountId, TaskId
@@ -113,17 +112,7 @@ def record_file(record: VersionRecord) -> bytes:
     Returns:
         The file's bytes, a JSON object that ``VersionRecord.read`` reads.
     """
-    body = {
-        "format": 1,
-        "version": str(record.version),
-        "store_needs": str(record.store_needs),
-        "release_notes": record.release_notes,
-        "package": record.package,
-        "size": record.size,
-        "digest": record.digest,
-        "signature": base64.b64encode(record.signature).decode("ascii"),
-    }
-    return json.dumps(body).encode("utf-8")
+    return record.file()
 
 
 def release(  # pylint: disable=too-many-arguments  # One per field a test sets.
@@ -343,7 +332,7 @@ class FakeReleases:
 
 def real_parts(
     files: FakeReleaseFiles,
-    key: InventedReleaseKey,
+    key: ReleaseKeyPort,
     work: BackgroundWork,
     updates: Path,
     outbox: OutboxView,
@@ -352,7 +341,7 @@ def real_parts(
 
     Args:
         files: The fake files of the folder of releases.
-        key: The invented release key.
+        key: The release key that checks each record; a test's invented key or the real check.
         work: The shell's side of the kernel's background work.
         updates: The folder that holds each downloaded package.
         outbox: The view of the outbox.

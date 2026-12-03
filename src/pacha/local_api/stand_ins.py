@@ -139,27 +139,6 @@ class ReleaseFilesNotBuilt:
         not_built("the folder of releases")
 
 
-class ReleaseKeyNotBuilt:
-    """Serves PACHA's release key, which the release tasks make.
-
-    Until they do, no signature can be checked, so each call raises NotImplementedError and the
-    local API answers that the operation is not built (501, C50 of D-1075).
-    """
-
-    def signature_holds(self, text: bytes, signature: bytes) -> bool:
-        """Refuse to check a signature, since no release key exists yet.
-
-        Args:
-            text: What the key signed.
-            signature: The signature to check.
-
-        Raises:
-            NotImplementedError: Always.
-        """
-        del text, signature  # No key checks them.
-        not_built("PACHA's release key")
-
-
 class ModelsPartsNotBuilt:
     """Serves the ports of Models and datasets that no adapter serves yet.
 

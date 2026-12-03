@@ -1240,6 +1240,10 @@ installer = [
 nightly = [
     { name = "mutmut" },
 ]
+release = [
+    { name = "cryptography" },
+    { name = "pydantic" },
+]
 training = [
     { name = "onnx" },
     { name = "onnxscript" },
@@ -1301,6 +1305,10 @@ installer = [
     { name = "pyinstaller-hooks-contrib", specifier = ">=2026.10" },
 ]
 nightly = [{ name = "mutmut", specifier = ">=3.8.1" }]
+release = [
+    { name = "cryptography", specifier = ">=50.0.2" },
+    { name = "pydantic", specifier = ">=2.14.3" },
+]
 training = [
     { name = "onnx", specifier = ">=1.23.2" },
     { name = "onnxscript", specifier = ">=0.7.2" },
