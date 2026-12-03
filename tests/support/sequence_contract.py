@@ -21,6 +21,7 @@ from pacha.shared_kernel.dtos import (
     AssignmentNotice,
     CommentPreview,
     FieldNeed,
+    FieldToAnswer,
     MediaFile,
     MediaWait,
     RuleViolation,
@@ -28,6 +29,7 @@ from pacha.shared_kernel.dtos import (
     SequenceToAnswer,
 )
 from pacha.shared_kernel.enumerations import (
+    FieldKind,
     FieldState,
     MediaKind,
     NoticeKind,
@@ -121,6 +123,7 @@ class SequenceBinding:
         arguments: dict[str, dict[str, object]] = {
             "count_sequences_left": {"holder": scene.holder, **by_assignment},
             "get_next_sequence": {"annotator": scene.holder, **by_assignment},
+            "list_fields_to_answer": {"annotator": scene.holder, **by_assignment},
             "get_answer_counts": {"annotator": scene.holder, **by_assignment},
             "get_assignment_notice": {"annotator": scene.holder, **by_assignment},
             "get_space_freed": {"annotator": scene.holder, **by_assignment},
@@ -178,6 +181,7 @@ class SequenceBinding:
         checks: dict[str, Callable[[object], bool]] = {
             "count_sequences_left": lambda r: r == 1,
             "get_next_sequence": self._next,
+            "list_fields_to_answer": self._fields,
             "get_answer_counts": lambda r: r == AnswerCounts(answered=1, flagged=0, blank=0),
             "get_assignment_notice": lambda r: (
                 r
@@ -228,6 +232,24 @@ class SequenceBinding:
             and [m.medium for m in result.media] == list(scene.media)
             and [t.track for t in result.tracks] == [scene.track]
             and {f.field for f in result.fields} == {scene.listed, scene.number}
+        )
+
+    def _fields(self, result: object) -> bool:
+        # The scene's batch asks the list field with its three values and the number field,
+        # which holds no value to choose (UC-02 main.1).
+        scene = self.scene
+        if not isinstance(result, list) or not all(isinstance(r, FieldToAnswer) for r in result):
+            return False
+        by_field = {each.field: each for each in result}
+        listed, number = by_field.get(scene.listed), by_field.get(scene.number)
+        return (
+            len(result) == len(by_field) == 2
+            and listed is not None
+            and number is not None
+            and {c.value for c in listed.choices}
+            == {str(value) for value in (*scene.values, scene.person)}
+            and number.kind is FieldKind.NUMBER
+            and number.choices == ()
         )
 
     def _current(self, result: object) -> bool:

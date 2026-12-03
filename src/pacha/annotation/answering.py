@@ -1,19 +1,26 @@
 """The rules that shape what the annotation screen shows of one assignment (UC-02).
 
 The service reads the rows of Annotation's own file and hands them to these functions, which
-decide the order of the sequences left, the counts at the end of a batch, the consistency rules
-that an answer breaks, who reads a comment and the notice of a closed assignment. Each function
-is pure, so a unit test checks it without a file.
+decide the order of the sequences left and of the fields she answers, the counts at the end of a
+batch, the consistency rules that an answer breaks, who reads a comment and the notice of a closed
+assignment. Each function is pure, so a unit test checks it without a file.
 """
 
 import datetime as dt
+import unicodedata
 from collections import Counter
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Final
 
 from pacha.annotation.domain import may_answer
-from pacha.shared_kernel.dtos import AnswerCounts, RaisedCount, RuleViolation, SequenceAnswer
+from pacha.shared_kernel.dtos import (
+    AnswerCounts,
+    LocalisedText,
+    RaisedCount,
+    RuleViolation,
+    SequenceAnswer,
+)
 from pacha.shared_kernel.enumerations import (
     AssignmentState,
     FieldReaders,
@@ -23,6 +30,7 @@ from pacha.shared_kernel.enumerations import (
     ViolationSeverity,
 )
 from pacha.shared_kernel.identifiers import ObservationFieldId, SequenceId, TrackId
+from pacha.shared_kernel.values import MultilingualText
 
 MISSING_FIELD: Final = "asked field without an answer"
 """The rule that each field the batch asks takes a value, not visible or a flag (UC-02 E8)."""
@@ -327,3 +335,76 @@ def recent_first[T](values: Iterable[T], recent: Mapping[T, dt.datetime]) -> tup
     given = tuple(values)
     chosen = sorted((v for v in given if v in recent), key=lambda v: recent[v], reverse=True)
     return (*chosen, *(v for v in given if v not in recent))
+
+
+@dataclass(frozen=True, slots=True)
+class FieldToPlace:
+    """One field that she is asked, as the order of the annotation screen reads it.
+
+    Attributes:
+        field: The field.
+        name: The field's name as its author wrote it.
+        depends_on: Every field that it depends on, including those that she is not asked (A66).
+    """
+
+    field: ObservationFieldId
+    name: str
+    depends_on: frozenset[ObservationFieldId]
+
+
+def _letters_of(name: str) -> str:
+    # A name compares by its letters alone first, so «Águila» sorts beside «Aguila» (D-1114).
+    bare = "".join(c for c in unicodedata.normalize("NFKD", name) if not unicodedata.combining(c))
+    return bare.casefold()
+
+
+def _by_name(each: FieldToPlace) -> tuple[str, str, str]:
+    # The name with its accents breaks a tie of letters, and the identifier breaks a tie of names,
+    # so two fields of one name keep one order on every computer (D-1114).
+    return (_letters_of(each.name), each.name, str(each.field))
+
+
+def fields_in_order(fields: Iterable[FieldToPlace]) -> tuple[ObservationFieldId, ...]:
+    """Order the fields she answers: each after the fields it depends on, the others by name.
+
+    A field waits only for the fields in the list, so a dependency that she is not asked holds
+    no field back (A66, D-805). Among the fields that wait for nothing, the one that comes first
+    by name goes next, so the order follows the names wherever the dependencies allow it. The
+    planner decided this order on 2 December 2026, and it stays reopenable (D-1114).
+
+    Args:
+        fields: The fields that she is asked, in any order.
+
+    Returns:
+        Every field once. When no waiting field is ready, as in a circle of dependencies that PACHA
+        refuses to save (D-805), the waiting field that comes first by name goes next, so that a
+        store that holds a circle still gives every field.
+    """
+    waiting = {each.field: each for each in fields}
+    placed: list[ObservationFieldId] = []
+    while waiting:
+        ready = [each for each in waiting.values() if waiting.keys().isdisjoint(each.depends_on)]
+        # Without a ready field every waiting field is in a circle or behind one, so the waiting
+        # field that comes first by name goes next: the loop ends and no field is lost (D-805).
+        chosen = min(ready or waiting.values(), key=_by_name)
+        placed.append(chosen.field)
+        del waiting[chosen.field]
+    return tuple(placed)
+
+
+def translations_of(wording: MultilingualText) -> tuple[LocalisedText, ...]:
+    """Give the translations of a wording beside its original, one per language.
+
+    The screen shows the original as its author wrote it and each translation in its language,
+    so a language without a translation shows the original (D-806, D-807, D-808).
+
+    Args:
+        wording: A name or a definition with its translations.
+
+    Returns:
+        The translations, in the order of their languages.
+    """
+    return tuple(
+        LocalisedText(language=language, text=text)
+        for language, text in sorted(wording.translations.items(), key=lambda item: item[0])
+    )

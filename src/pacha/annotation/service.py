@@ -15,7 +15,7 @@ import sqlite3
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass, replace
 from types import MappingProxyType
-from typing import Final, NamedTuple, Protocol
+from typing import Final, NamedTuple, Protocol, cast
 from uuid import UUID
 
 from pydantic import JsonValue
@@ -24,15 +24,18 @@ from pacha.annotation import domain
 from pacha.annotation.answering import (
     COUNT_COLUMN,
     SPECIES_COLUMN,
+    FieldToPlace,
     SequenceStanding,
     answer_counts,
     comment_readers,
     field_state,
+    fields_in_order,
     notice_kind,
     raised_counts,
     recent_first,
     rule_violations,
     sequences_to_answer,
+    translations_of,
 )
 from pacha.annotation.domain import (
     ANSWER_FLOOR_BYTES,
@@ -182,6 +185,7 @@ from pacha.shared_kernel.dtos import (
     CalibrationSchedule,
     CharacteristicView,
     CheckPrecision,
+    ChoiceView,
     ClosingView,
     CodeProposal,
     CommentPreview,
@@ -249,6 +253,7 @@ from pacha.shared_kernel.dtos import (
     NamedPerson,
     NameHolder,
     NothingMatches,
+    NumberRange,
     ObservationFieldChange,
     ObservationFieldDraft,
     ObservationFieldListItem,
@@ -320,6 +325,7 @@ from pacha.shared_kernel.dtos import (
 )
 from pacha.shared_kernel.enumerations import (
     AnswerDisposition,
+    AnswerGranularity,
     AnswerKind,
     AnswerOrigin,
     AnswerPlace,
@@ -360,7 +366,7 @@ from pacha.shared_kernel.enumerations import (
     TrackOrigin,
 )
 from pacha.shared_kernel.errors import InvalidInputError, UnknownIdentifierError
-from pacha.shared_kernel.files import OwnFile
+from pacha.shared_kernel.files import OwnFile, from_column
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
     BatchCode,
@@ -437,6 +443,18 @@ def _time_limit_of(named: NamedPerson, reading: PersonReading) -> dt.timedelta |
     # A time limit belongs to a specialist (D-270, D-504), so the assignment of anyone else
     # carries none, whatever the request gave (Q6 of assign_batch).
     return named.time_limit if Role.SPECIALIST in reading.roles_in_force else None
+
+
+class _OfferedValue(NamedTuple):
+    """One current value of a field, as the annotation screen offers it to one annotator."""
+
+    value: str
+    name: str
+    definition: str | None
+    shown_first: bool
+    scientific_name: str | None
+    rank: TaxonRank | None
+    last_answered_at: dt.datetime | None
 
 
 class _FieldRow(NamedTuple):
@@ -5917,7 +5935,17 @@ class Annotation:
                 D-808), the scientific name and rank of a species (C43) and the time of her latest
                 answer that names it.
         """
-        raise NotImplementedError
+        a_assignment = self._find_assignment(assignment)
+        roles = self._need(self._people, "the people view").get_person(annotator).roles_in_force
+        fields = [
+            self._field_to_answer(annotator, field)
+            for field in self._answerable_fields(a_assignment, frozenset(roles))
+        ]
+        placed = fields_in_order(
+            FieldToPlace(each.field, each.name, frozenset(each.depends_on)) for each in fields
+        )
+        by_field = {each.field: each for each in fields}
+        return [by_field[field] for field in placed]
 
     def list_finality_warnings(
         self, coordinator: PersonId, naming: BatchNaming
@@ -9371,6 +9399,69 @@ class Annotation:
             for row in rows
         )
 
+    def _answerable_fields(
+        self, a_assignment: BatchAssignment, roles: frozenset[Role]
+    ) -> list[ObservationFieldId]:
+        """Pick the fields that the batch asks of her roles, in the order of their identifiers.
+
+        A field that a coordinator restricted from her roles stays out (UC-02 E15, D-955).
+        get_next_sequence and list_fields_to_answer both pick through this method, so the two
+        queries never disagree on which fields she answers (A92).
+        """
+        return [
+            field
+            for field in sorted(a_assignment.asked_fields, key=str)
+            if may_answer(a_assignment.asked_fields[field], roles)
+        ]
+
+    def _offered_values(
+        self, annotator: PersonId, field: ObservationFieldId
+    ) -> tuple[_OfferedValue, ...]:
+        """Give the current values of a field in the order the screen offers them (A65).
+
+        A retired value stays out. The values that a coordinator shows first come first, then the
+        others in the order of their list, and the values that she chose lately move ahead of
+        them, the latest first. get_next_sequence and list_fields_to_answer both read the values
+        through this method, so the two queries never order a field's choices differently.
+        """
+        connection = self._own.connection
+        rows = {
+            str(row[0]): row
+            for row in connection.execute(
+                "SELECT v.id, v.name, v.definition, v.shown_first, s.scientific_name, s.rank"
+                " FROM field_value v LEFT JOIN species s ON s.id = v.id"
+                " WHERE v.field = ? AND v.retired = 0"
+                " ORDER BY v.shown_first DESC, v.position, v.id",
+                (str(field),),
+            )
+        }
+        recent = {
+            str(row[0]): dt.datetime.fromisoformat(str(row[1]))
+            for row in connection.execute(
+                "SELECT v.field_value, MAX(o.classification_timestamp) FROM answer a"
+                " JOIN observation o ON o.id = a.id"
+                " JOIN observation_values v ON v.observation = o.id"
+                " JOIN field_of_a_sequence s ON s.id = o.field_of_a_sequence"
+                " WHERE a.classified_by = ? AND s.field = ? GROUP BY v.field_value",
+                (str(annotator), str(field)),
+            )
+        }
+        offered: list[_OfferedValue] = []
+        for value in recent_first(rows, recent):
+            _, name, definition, shown_first, scientific_name, rank = rows[value]
+            offered.append(
+                _OfferedValue(
+                    value=value,
+                    name=str(name),
+                    definition=None if definition is None else str(definition),
+                    shown_first=bool(shown_first),
+                    scientific_name=None if scientific_name is None else str(scientific_name),
+                    rank=None if rank is None else TaxonRank(str(rank)),
+                    last_answered_at=recent.get(value),
+                )
+            )
+        return tuple(offered)
+
     def _field_statuses(  # pylint: disable=too-many-arguments  # The screen's parts.
         self,
         a_assignment: BatchAssignment,
@@ -9383,9 +9474,7 @@ class Annotation:
         connection = self._own.connection
         answered = {g.field for t in given.values() for g in t.field_answers}
         statuses: list[FieldStatus] = []
-        for field in sorted(a_assignment.asked_fields, key=str):
-            if not may_answer(a_assignment.asked_fields[field], roles):
-                continue
+        for field in self._answerable_fields(a_assignment, roles):
             # The rows of an ended track wait for no answer, so they leave the field's progress
             # as they leave her standings (UC-02 V7.4).
             states = [
@@ -9401,33 +9490,76 @@ class Annotation:
                 progress = FieldProgress.DONE
             else:
                 progress = FieldProgress.ANSWERED if field in answered else FieldProgress.MISSING
-            values = {
-                str(row[0]): row[1]
-                for row in connection.execute(
-                    "SELECT id, definition FROM field_value WHERE field = ? AND retired = 0"
-                    " ORDER BY shown_first DESC, position, id",
-                    (str(field),),
-                )
-            }
-            recent = {
-                str(row[0]): dt.datetime.fromisoformat(str(row[1]))
-                for row in connection.execute(
-                    "SELECT v.field_value, MAX(o.classification_timestamp) FROM answer a"
-                    " JOIN observation o ON o.id = a.id"
-                    " JOIN observation_values v ON v.observation = o.id"
-                    " JOIN field_of_a_sequence s ON s.id = o.field_of_a_sequence"
-                    " WHERE a.classified_by = ? AND s.field = ? GROUP BY v.field_value",
-                    (str(annotator), str(field)),
-                )
-            }
             choices = tuple(
-                FieldChoice(
-                    value=value, definition=None if values[value] is None else str(values[value])
-                )
-                for value in recent_first(values, recent)
+                FieldChoice(value=offered.value, definition=offered.definition)
+                for offered in self._offered_values(annotator, field)
             )
             statuses.append(FieldStatus(field=field, progress=progress, choices=choices))
         return tuple(statuses)
+
+    def _field_to_answer(self, annotator: PersonId, field: ObservationFieldId) -> FieldToAnswer:
+        """Build what the annotation screen names of one field she answers (UC-02 main.1, V10.1).
+
+        Raises:
+            UnknownIdentifierError: When the file holds no such field, though the batch asks it.
+        """
+        connection = self._own.connection
+        row = connection.execute(
+            "SELECT f.name, f.kind, f.several_values, f.answer_granularity, n.unit"
+            " FROM observation_field f LEFT JOIN number_field n ON n.id = f.id WHERE f.id = ?",
+            (str(field),),
+        ).fetchone()
+        if row is None:
+            message = f"no observation field {field} exists, though its batch asks it"
+            raise UnknownIdentifierError(message)
+        name = _wording_of(row[0])
+        kind = FieldKind(str(row[1]))
+        is_number = kind is FieldKind.NUMBER
+        depends_on = tuple(
+            ObservationFieldId(UUID(str(found[0])))
+            for found in connection.execute(
+                "SELECT depends_on FROM observation_field_dependents WHERE dependents = ?"
+                " ORDER BY depends_on",
+                (str(field),),
+            )
+        )
+        return FieldToAnswer(
+            field=field,
+            name=name.original,
+            name_translations=translations_of(name),
+            kind=kind,
+            several_values=bool(row[2]),
+            answer_granularity=AnswerGranularity(str(row[3])),
+            unit=str(row[4]) if is_number and row[4] is not None else None,
+            range=self._range_in_force(field) if is_number else None,
+            depends_on=depends_on,
+            choices=tuple(
+                _choice_view(offered) for offered in self._offered_values(annotator, field)
+            ),
+        )
+
+    def _range_in_force(self, field: ObservationFieldId) -> NumberRange | None:
+        """Give the range that the rule in force sets a number field, or None when it sets none.
+
+        The organisation's rule in force is the version that names it as ruled (A204, A238). The
+        first version of a new organisation sets no range for its count, so None is a real case.
+
+        Raises:
+            ValueError: When the stored range has no upper limit, which the screen cannot show.
+        """
+        row = self._own.connection.execute(
+            "SELECT s.range FROM number_field_setting s JOIN consensus_rule r"
+            " ON r.id = s.consensus_rule"
+            " WHERE s.number_field = ? AND r.organisation_ruled IS NOT NULL",
+            (str(field),),
+        ).fetchone()
+        if row is None:
+            return None
+        span = cast("Interval[float]", from_column(Interval[float], row[0]))
+        if span.end is None:
+            message = f"the range of the number field {field} has no upper limit"
+            raise ValueError(message)
+        return NumberRange(lowest=span.start, highest=span.end)
 
     def _field_answers_of(self, row: tuple[object, ...]) -> list[FieldAnswer]:
         """Give one saved answer as the screen's field answers: one per value it names (C112).
@@ -11709,6 +11841,29 @@ def _characteristic_of(
         version=1 if number is None else int(number[0]),
         record=RecordId(UUID(str(record))),
         supersedes=None,
+    )
+
+
+def _wording_of(column: object) -> MultilingualText:
+    # A name or a definition is a wording in Annotation's file, as the founding subscriber writes
+    # it and as UC-43 will write a change (D-806, D-807).
+    return domain.wording_from_json(json.loads(str(column)))
+
+
+def _choice_view(offered: _OfferedValue) -> ChoiceView:
+    # The original stands as its author wrote it, with each translation beside it (D-806 to D-808).
+    name = _wording_of(offered.name)
+    definition = None if offered.definition is None else _wording_of(offered.definition)
+    return ChoiceView(
+        value=offered.value,
+        name=name.original,
+        name_translations=translations_of(name),
+        definition=None if definition is None else definition.original,
+        definition_translations=() if definition is None else translations_of(definition),
+        scientific_name=offered.scientific_name,
+        rank=offered.rank,
+        shown_first=offered.shown_first,
+        last_answered_at=offered.last_answered_at,
     )
 
 
