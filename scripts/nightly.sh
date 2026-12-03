@@ -35,6 +35,8 @@ ROOT=$PWD
 . scripts/lib/steps.sh
 # shellcheck source=scripts/lib/advisories.sh
 . scripts/lib/advisories.sh
+# shellcheck source=scripts/lib/pins.sh
+. scripts/lib/pins.sh
 
 JOBS="${PACHA_CHECK_JOBS:-12}"
 OUT=build/nightly
@@ -82,16 +84,18 @@ tests_with_seed() {
     --alluredir="$OUT/allure-results"
 }
 
-# The benchmarks take the last four cores of the run, and the mutation step takes the others, so
-# the run's own work never shares the cores that a budget is timed on (D-1119). A computer with
-# fewer than 16 cores pins nothing.
+# The benchmarks time their budgets on one hardware thread of each of four physical cores, as the
+# strategy's four cores approach the reference laptop of TC-4 (D-1119). mutmut, which runs beside
+# them, takes only the other cores. Two threads of one core share its execution units, so work on
+# a timed core's other thread can slow its benchmark, and the old pin gave mutmut those threads.
+# tools/benchmark_cores.py holds the rule for both pins and pins nothing on a computer with fewer
+# than 16 CPUs or eight physical cores. When the rule fails, the run stops before its first step,
+# so neither the benchmarks nor mutmut run on every CPU of the run.
 BENCHMARK_PIN=()
 OTHER_PIN=()
-if command -v taskset >/dev/null && [ "$(nproc)" -ge 16 ]; then
-  BENCHMARK_PIN=(taskset -c "$(run python -c \
-    'import os; print(",".join(map(str, sorted(os.sched_getaffinity(0))[-4:])))')")
-  OTHER_PIN=(taskset -c "$(run python -c \
-    'import os; print(",".join(map(str, sorted(os.sched_getaffinity(0))[:-4])))')")
+if ! pin_for benchmarks BENCHMARK_PIN || ! pin_for others OTHER_PIN; then
+  echo "tools/benchmark_cores.py failed to choose the CPUs of the benchmarks and of mutmut"
+  exit 1
 fi
 
 benchmarks() {

@@ -39,6 +39,8 @@ cd "$(dirname "$0")/.." || exit 1
 . scripts/lib/licences.sh
 # shellcheck source=scripts/lib/advisories.sh
 . scripts/lib/advisories.sh
+# shellcheck source=scripts/lib/pins.sh
+. scripts/lib/pins.sh
 
 # A signal that stops the run makes it print why and stop its checks (D-1119). The trap comes
 # before the first check, because a signal that arrived between the two would end the run
@@ -457,16 +459,15 @@ wait
 
 # The benchmarks run alone and pinned to four cores, because pytest-benchmark switches
 # itself off under pytest-xdist and other work would distort its timings (D-1119). The pin
-# takes the last four cores that this process may use, and the script pins only where
-# taskset exists and the process may use at least 16 cores, as on the node.
+# takes one hardware thread on each of four physical cores: four threads on four cores
+# approach the four cores of TC-4's reference laptop, while two threads of one core share its
+# execution units. tools/benchmark_cores.py holds the rule, which the nightly run follows too,
+# and pins nothing where the process may use fewer than 16 CPUs or eight physical cores. When
+# the rule fails, the check fails before its first benchmark.
 check_benchmarks() {
   local pin=()
-  local cores
-  cores=$(run python -c 'import os; print(",".join(map(str, sorted(os.sched_getaffinity(0))[-4:])))')
-  if command -v taskset >/dev/null && [ "$(nproc)" -ge 16 ]; then
-    pin=(taskset -c "$cores")
-  fi
-  "${pin[@]}" uv run --no-sync pytest -p no:xdist -p no:cacheprovider \
+  pin_for benchmarks pin || return 1
+  ${pin[@]+"${pin[@]}"} uv run --no-sync pytest -p no:xdist -p no:cacheprovider \
     -m "not network and not private_data and not nightly" --benchmark-only -q
 }
 start benchmarks check_benchmarks
