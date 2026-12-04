@@ -134,11 +134,13 @@ function FieldStatus({ fields }: { readonly fields: FieldLine }): ReactNode {
         </span>
       )}
       {fields.answered.length > 0 && fields.missing.length > 0 ? (
-        <span aria-hidden="true"> · </span>
+        <span className="annotate-footer__dot" aria-hidden="true">
+          ·
+        </span>
       ) : null}
       {fields.missing.length === 0 ? null : (
         <span className="annotate-footer__missing">
-          <Glyph name="spinner" />
+          <Glyph name="circle-dashed" />
           {TEXTS.missing(fields.missing.join(', '))}
         </span>
       )}

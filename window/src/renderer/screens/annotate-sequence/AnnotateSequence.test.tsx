@@ -6,7 +6,8 @@ import { CallOutcome } from '../../api/local-api.ts';
 import { ApplicationFrame } from '../../shell/ApplicationFrame.tsx';
 import { screenId } from '../../shell/navigation.ts';
 import { RouteTable, ScreenGroup } from '../../shell/routes.tsx';
-import { AnnotateSequence, type AnnotateSequenceProps, failure } from './AnnotateSequence.tsx';
+import { AnnotateSequence, type AnnotateSequenceProps } from './AnnotateSequence.tsx';
+import { failure } from './failure.ts';
 import {
   type AnnotationCore,
   ANNOTATOR,
@@ -18,6 +19,8 @@ import {
   SEQUENCE,
   sequenceCore,
 } from './fixtures.ts';
+import { ANSWER_TEXTS } from './answer-texts.ts';
+import type { SequenceToAnswer } from './sequence-view.ts';
 import { FAILURE_TEXTS, TEXTS } from './texts.ts';
 
 // Each medium's file is a few invented bytes; jsdom decodes no image, so any bytes serve.
@@ -72,10 +75,19 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+// Most tests here concern the canvas (UC-02 step 2). The core they arrange lists no field to answer,
+// so the answer panel (UC-02 step 3, which AnswerPanel.test.tsx tests) draws no field card. The
+// cards more than double the time that a test spends drawing the screen, and a loaded node then
+// stretches a wait past the 1 s that it gets (rule 6 of docs/testing.md, D-1119). The tests of the
+// footer and of the panel's keys arrange `sequenceCore(CONTENTS)`, which lists the fields.
+function canvasCore(sequence: SequenceToAnswer | null = SEQUENCE): AnnotationCore {
+  return sequenceCore(CONTENTS, sequence, []);
+}
+
 // The canvas opens inside the application frame, whose top bar draws the batch's progress that
 // the screen hands up, and whose sidebar lies outside the screen's letter keys.
 function arrange(
-  api: AnnotationCore = sequenceCore(CONTENTS),
+  api: AnnotationCore = canvasCore(),
   props: Partial<AnnotateSequenceProps> = {},
 ): AnnotationCore {
   const routes = new RouteTable([
@@ -111,6 +123,12 @@ describe('the canvas shows the next sequence of her assignment (UC-02 step 2)', 
   it('asks the core for her next sequence and the first medium of it', async () => {
     const api = arrange();
 
+    // This test runs first in its file, so it also pays the cold start of React and jsdom, which a
+    // loaded node stretches past the 1 s that one wait gets. Each answer of the core shows in
+    // turn, so the test waits for them in turn, and no single wait spans the whole start (rule 6
+    // of docs/testing.md, D-1119).
+    await screen.findByText('106 por responder');
+    await screen.findByRole('checkbox', { name: /Animal 2/ });
     expect(await screen.findByRole('img', { name: LINE_1 })).toHaveAttribute('src', 'blob:test/1');
     expect(api.calls.map((call) => call.path)).toEqual(
       expect.arrayContaining([
@@ -152,7 +170,7 @@ describe('the canvas shows the next sequence of her assignment (UC-02 step 2)', 
     [1, 'Secuencia 120 de 120'],
   ])('with %i left, names the sequence on the canvas «%s»', async (left, text) => {
     arrange(
-      sequenceCore(CONTENTS).answer('/annotation/count_sequences_left', {
+      canvasCore().answer('/annotation/count_sequences_left', {
         outcome: CallOutcome.Done,
         answer: left,
       }),
@@ -228,7 +246,7 @@ describe('the canvas shows the next sequence of her assignment (UC-02 step 2)', 
 describe('a medium that cannot show says why in its place (UC-02 E1, E14)', () => {
   it('says that a photo does not open when no reader decodes it', async () => {
     arrange(
-      sequenceCore(CONTENTS).file(FIRST_PHOTO.medium, {
+      canvasCore().file(FIRST_PHOTO.medium, {
         outcome: CallOutcome.Done,
         answer: fileOf(FIRST_PHOTO, 'AAEC', false),
       }),
@@ -238,9 +256,7 @@ describe('a medium that cannot show says why in its place (UC-02 E1, E14)', () =
   });
 
   it('says that a photo does not open when the core refuses to read it', async () => {
-    arrange(
-      sequenceCore(CONTENTS).file(FIRST_PHOTO.medium, { outcome: CallOutcome.CoreUnavailable }),
-    );
+    arrange(canvasCore().file(FIRST_PHOTO.medium, { outcome: CallOutcome.CoreUnavailable }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Esta foto no se abre.');
   });
@@ -256,7 +272,7 @@ describe('a medium that cannot show says why in its place (UC-02 E1, E14)', () =
 
   it('marks a photo in the recycle bin and never asks for its file', async () => {
     const api = arrange(
-      sequenceCore(CONTENTS, {
+      canvasCore({
         ...SEQUENCE,
         media: SEQUENCE.media.map((view, index) =>
           index === 0 ? { ...view, state: 'in the recycle bin' } : view,
@@ -270,7 +286,7 @@ describe('a medium that cannot show says why in its place (UC-02 E1, E14)', () =
 
   it('shows the mark «borrado» in the place of an erased photo', async () => {
     arrange(
-      sequenceCore(CONTENTS, {
+      canvasCore({
         ...SEQUENCE,
         media: SEQUENCE.media.map((view, index) =>
           index === 0 ? { ...view, state: 'erased' } : view,
@@ -285,14 +301,14 @@ describe('a medium that cannot show says why in its place (UC-02 E1, E14)', () =
 
 describe('the canvas reads no sequence when none waits or the core fails', () => {
   it('says that nothing is left when the core gives no sequence', async () => {
-    arrange(sequenceCore(CONTENTS, null));
+    arrange(canvasCore(null));
 
     expect(await screen.findByRole('heading', { name: TEXTS.nothingLeft })).toBeVisible();
   });
 
   it('offers to read again when the core does not answer, and reads again', async () => {
     const api = arrange(
-      sequenceCore(CONTENTS).answer('/annotation/get_next_sequence', {
+      canvasCore().answer('/annotation/get_next_sequence', {
         outcome: CallOutcome.CoreUnavailable,
       }),
     );
@@ -454,25 +470,34 @@ describe('the view tools change only what she sees (UC-02 step 2)', () => {
 });
 
 describe('the fixed footer shows the acts that the opening screen gives', () => {
-  it('draws no footer when the screen gives no act and no fields', async () => {
-    arrange();
+  it('draws no footer when the screen gives no act and the batch has no field line', async () => {
+    arrange(sequenceCore(CONTENTS, { ...SEQUENCE, tracks: [] }));
 
     await screen.findByRole('img', { name: LINE_1 });
 
     expect(screen.queryByRole('contentinfo', { name: TEXTS.footerLabel })).toBeNull();
   });
 
+  it('shows no button of an act that the screen does not give', async () => {
+    arrange(sequenceCore(CONTENTS));
+    await screen.findByRole('img', { name: LINE_1 });
+
+    const footer = await screen.findByRole('contentinfo', { name: TEXTS.footerLabel });
+
+    expect(within(footer).queryAllByRole('button')).toEqual([]);
+    expect(footer).toHaveTextContent('Falta: Especie, Cuántos, Qué hace, Sexo');
+  });
+
   it('shows her fields and each act, and the keys A, D and B call them', async () => {
     const onDone = vi.fn();
     const onDoubt = vi.fn();
     const onBlank = vi.fn();
-    arrange(undefined, {
+    arrange(sequenceCore(CONTENTS), {
       onDone,
       onDoubt,
       onBlank,
       onLater: vi.fn(),
       onHandBack: vi.fn(),
-      fields: { answered: ['Especie', 'Cuántos'], missing: ['Qué hace'] },
     });
     await screen.findByRole('img', { name: LINE_1 });
 
@@ -480,21 +505,33 @@ describe('the fixed footer shows the acts that the opening screen gives', () => 
     await userEvent.keyboard('adb');
 
     expect([onDone, onDoubt, onBlank].map((act) => act.mock.calls.length)).toEqual([1, 1, 1]);
-    expect(screen.getByText('Falta: Qué hace')).toBeVisible();
+    expect(await screen.findByText('Falta: Especie, Cuántos, Qué hace, Sexo')).toBeVisible();
     expect(screen.getByRole('button', { name: /Luego/ })).toBeVisible();
     expect(screen.getByRole('button', { name: /Devolver el lote/ })).toBeVisible();
   });
 
+  it('calls an act with its key while a checkbox of the panel has the focus', async () => {
+    const onDone = vi.fn();
+    arrange(sequenceCore(CONTENTS), { onDone });
+    const box = await screen.findByRole('checkbox', { name: /Animal 2/ });
+    box.focus();
+
+    await userEvent.keyboard('a');
+
+    expect(onDone).toHaveBeenCalledTimes(1);
+  });
+
   it('leaves a letter typed in a field as text', async () => {
     const onDone = vi.fn();
-    arrange(undefined, { onDone, panel: <input aria-label="Comentario" /> });
+    arrange(sequenceCore(CONTENTS), { onDone });
     await screen.findByRole('img', { name: LINE_1 });
 
-    await userEvent.type(screen.getByRole('textbox', { name: 'Comentario' }), 'a');
+    const search = await screen.findByRole('searchbox', { name: ANSWER_TEXTS.searchLabel });
+    await userEvent.type(search, 'a');
 
     expect(onDone).not.toHaveBeenCalled();
     await waitFor(() => {
-      expect(screen.getByRole('textbox', { name: 'Comentario' })).toHaveValue('a');
+      expect(search).toHaveValue('a');
     });
   });
 });

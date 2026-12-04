@@ -12,6 +12,7 @@ import {
   type OperationPath,
   type OperationResult,
 } from '../../api/local-api.ts';
+import type { ChoiceView, FieldStatus, FieldToAnswer, TrackView } from './answer-draft.ts';
 import type { MediaFile, MediaView, SequenceToAnswer } from './sequence-view.ts';
 
 /** The annotator of the fixtures. */
@@ -43,6 +44,170 @@ export const MEDIA: readonly MediaView[] = [
   medium(4, 'clip', '2025-05-16T14:11:15'),
 ];
 
+/**
+ * Gives a fixture that a test reads by position, and fails with a clear message when it is
+ * missing, so a test never needs a non-null assertion.
+ *
+ * @param value - The element at the position, or undefined when the list is shorter.
+ * @returns The element.
+ * @throws Error when the position holds no element, a fault of the test.
+ */
+export function required<T>(value: T | undefined): T {
+  if (value === undefined) {
+    throw new Error('The fixture has no element at that position.');
+  }
+  return value;
+}
+
+function field(number: number): string {
+  return `0190f2a4-7c3e-7d1a-9b2c-3d4e5f6002${String(number).padStart(2, '0')}`;
+}
+
+function value(number: number): string {
+  return `0190f2a4-7c3e-7d1a-9b2c-3d4e5f6003${String(number).padStart(2, '0')}`;
+}
+
+/** The identifier of each field of the fixtures. */
+export const FIELD_IDS = {
+  species: field(1),
+  count: field(2),
+  behaviour: field(3),
+  sex: field(4),
+  lifeStage: field(5),
+} as const;
+
+function choice(number: number, name: string, extra: Partial<ChoiceView> = {}): ChoiceView {
+  return {
+    value: value(number),
+    name,
+    name_translations: [],
+    definition: null,
+    definition_translations: [],
+    scientific_name: null,
+    rank: null,
+    shown_first: false,
+    last_answered_at: null,
+    ...extra,
+  };
+}
+
+function species(
+  number: number,
+  name: string,
+  scientific: string,
+  rank: ChoiceView['rank'],
+  extra: Partial<ChoiceView> = {},
+): ChoiceView {
+  return choice(number, name, { scientific_name: scientific, rank, ...extra });
+}
+
+/** The species list of the invented organisation: its first values and a few others. */
+export const SPECIES_CHOICES: readonly ChoiceView[] = [
+  species(1, 'Tapir de montaña', 'Tapirus pinchaque', 'species', {
+    shown_first: true,
+    last_answered_at: '2026-11-20T10:30:00Z',
+  }),
+  species(2, 'Oso andino', 'Tremarctos ornatus', 'species', { shown_first: true }),
+  species(3, 'Tigrillo', 'Leopardus tigrinus', 'species', { shown_first: true }),
+  species(4, 'Puma', 'Puma concolor', 'species', { shown_first: true }),
+  species(5, 'Venado de cola blanca', 'Odocoileus virginianus', 'species', {
+    shown_first: true,
+    last_answered_at: '2026-11-20T09:15:00Z',
+  }),
+  species(6, 'Zorro andino', 'Lycalopex culpaeus', 'species', {
+    shown_first: true,
+    last_answered_at: '2026-11-19T16:40:00Z',
+  }),
+  species(7, 'Felinos pequeños', 'Leopardus', 'genus', { shown_first: true }),
+  species(8, 'Comadrejas y afines', 'Mustelidae', 'family', { shown_first: true }),
+  species(9, 'Aves', 'Aves', 'class', { shown_first: true }),
+  species(10, 'Águila mora', 'Geranoaetus melanoleucus', 'species'),
+  species(11, 'Conejo de monte', 'Sylvilagus andinus', 'species'),
+  species(12, 'Ratones y afines', 'Rodentia', 'order'),
+];
+
+function behaviour(number: number, name: string, definition: string): ChoiceView {
+  return choice(40 + number, name, { definition });
+}
+
+/** The behaviours of the invented organisation, each with its one-line definition (D-808). */
+export const BEHAVIOUR_CHOICES: readonly ChoiceView[] = [
+  behaviour(1, 'Camina', 'Avanza al paso.'),
+  behaviour(2, 'Corre', 'Avanza a la carrera.'),
+  behaviour(3, 'Come', 'Come, pasta, ramonea u hoza en busca de comida.'),
+  behaviour(4, 'Descansa', 'Está echado, sentado o quieto.'),
+];
+
+function listField(
+  id: string,
+  name: string,
+  choices: readonly ChoiceView[],
+  extra: Partial<FieldToAnswer> = {},
+): FieldToAnswer {
+  return {
+    field: id,
+    name,
+    name_translations: [],
+    kind: 'list of values',
+    several_values: false,
+    answer_granularity: 'one answer per animal',
+    unit: null,
+    range: null,
+    depends_on: [],
+    choices: [...choices],
+    ...extra,
+  };
+}
+
+/**
+ * The fields of the invented batch, as list_fields_to_answer gives them: each field after the
+ * fields it depends on, and the others by name (D-805).
+ */
+export const FIELDS: readonly FieldToAnswer[] = [
+  listField(FIELD_IDS.species, 'Especie', SPECIES_CHOICES, { kind: 'species' }),
+  listField(FIELD_IDS.count, 'Cuántos', [], {
+    kind: 'number',
+    unit: '',
+    depends_on: [FIELD_IDS.species],
+  }),
+  listField(FIELD_IDS.behaviour, 'Qué hace', BEHAVIOUR_CHOICES, {
+    several_values: true,
+    answer_granularity: 'time ranges along the track',
+  }),
+  listField(FIELD_IDS.sex, 'Sexo', [choice(50, 'Macho'), choice(51, 'Hembra')], {
+    depends_on: [FIELD_IDS.species],
+  }),
+];
+
+/** The progress of each field on the sequence: she answered none yet. */
+export const FIELD_STATUSES: readonly FieldStatus[] = FIELDS.map((one) => ({
+  field: one.field,
+  progress: 'Missing',
+  choices: one.choices.map((entry) => ({ value: entry.value, definition: entry.definition })),
+}));
+
+function track(number: number, kind: TrackView['observation_type'] = 'animal'): TrackView {
+  return {
+    track: `0190f2a4-7c3e-7d1a-9b2c-3d4e5f6004${String(number).padStart(2, '0')}`,
+    observation_type: kind,
+    best_view: FIRST_PHOTO.medium,
+    boxes: [],
+    field_answers: [],
+    behaviour_spans: [],
+    following_progress: null,
+    individual: null,
+  };
+}
+
+/** The three animals that the detector followed across the media. */
+export const TRACKS: readonly TrackView[] = [track(1), track(2), track(3)];
+
+/** A person that the detector followed, for a sequence that holds people (UC-02 V8). */
+export const PERSON_TRACK: TrackView = track(4, 'person');
+
+/** A vehicle that the detector followed, which takes no field either (frame 490:948). */
+export const VEHICLE_TRACK: TrackView = track(5, 'vehicle');
+
 /** The sequence that get_next_sequence returns, with 106 left, itself included. */
 export const SEQUENCE: SequenceToAnswer = {
   sequence: '0190f2a4-7c3e-7d1a-9b2c-3d4e5f600010',
@@ -54,9 +219,9 @@ export const SEQUENCE: SequenceToAnswer = {
     height_band: { from_metres: 3000, to_metres: 3500 },
   },
   media: [...MEDIA],
-  tracks: [],
+  tracks: [...TRACKS],
   proposals: [],
-  fields: [],
+  fields: [...FIELD_STATUSES],
   sequences_left: 106,
 };
 
@@ -170,14 +335,17 @@ export class AnnotationCore implements LocalApi {
  *
  * @param contents - The file of each medium, in URL-safe base64.
  * @param sequence - The sequence that get_next_sequence returns.
+ * @param fields - The fields that list_fields_to_answer returns.
  * @returns The fake core.
  */
 export function sequenceCore(
   contents: Readonly<Record<string, string>>,
   sequence: SequenceToAnswer | null = SEQUENCE,
+  fields: readonly FieldToAnswer[] = FIELDS,
 ): AnnotationCore {
   const core = new AnnotationCore()
     .answer('/annotation/get_next_sequence', { outcome: CallOutcome.Done, answer: sequence })
+    .answer('/annotation/list_fields_to_answer', { outcome: CallOutcome.Done, answer: [...fields] })
     .answer('/annotation/count_sequences_left', { outcome: CallOutcome.Done, answer: 106 });
   for (const view of sequence?.media ?? []) {
     const content = contents[view.medium];

@@ -1,7 +1,8 @@
 /**
- * The annotation canvas's journeys: Playwright opens the screen's stories in the built
- * Storybook and checks each state with axe, one path with the keyboard alone, and the visual
- * baselines at 1440, 1024 and 640 px wide (UC-02 step 2, D-402, D-403, D-1119).
+ * The annotation screen's journeys: Playwright opens the screen's stories in the built
+ * Storybook and checks each state with axe, two paths with the keyboard alone, one through the
+ * canvas and one through the answer panel, and the visual baselines at 1440, 1024 and 640 px wide
+ * (UC-02 steps 2 and 3, D-402, D-403, D-1119).
  *
  * The stories answer through a fake core with drawn photos and a drawn clip, so the journey runs
  * the canvas without a core.
@@ -24,11 +25,18 @@ const STATES = [
   'erased',
   'nothing-left',
   'core-unavailable',
+  'answering',
+  'searching',
+  'species-done',
+  'field-done',
+  'people-and-vehicles',
+  'no-tracks',
+  'fields-unreadable',
 ] as const;
 
-// The states that the Figma draws, with a baseline at each width: frame 46:841 (sequence) and
-// frame 47:2461 (brightness).
-const BASELINES = ['sequence', 'brightness'] as const;
+// The states that the Figma draws, with a baseline at each width: frame 46:841 (sequence and
+// answering) and frame 47:2461 (brightness).
+const BASELINES = ['sequence', 'brightness', 'answering'] as const;
 
 test.skip(
   process.env['PACHA_STORYBOOK_DIR'] === undefined,
@@ -69,6 +77,18 @@ async function settled(page: Page, state: string): Promise<void> {
     'nothing-left': 'No te quedan secuencias por responder en este lote.',
     'core-unavailable': 'Volver a intentarlo',
   };
+  // The answer panel reads its fields after the first paint, so each state of the panel waits
+  // for the text that only that state shows. A story whose play function makes several clicks
+  // waits for the text of its last click, since axe reads a chip while its state still changes.
+  const panel: Record<string, string> = {
+    answering: 'Sexo: No se ve',
+    'species-done': 'Especie resuelta',
+    'field-done': 'Este campo ya está resuelto: PACHA no te lo pregunta.',
+    'people-and-vehicles':
+      'Una persona o un vehículo no lleva especie, sexo, edad ni comportamiento.',
+    'no-tracks': 'Esta secuencia no tiene pistas.',
+    'fields-unreadable': 'PACHA no pudo leer los campos de tu lote.',
+  };
   const text = ready[state];
   if (text !== undefined) {
     await expect(page.getByText(text).first()).toBeVisible();
@@ -86,7 +106,38 @@ async function settled(page: Page, state: string): Promise<void> {
       await expect(page.locator('.annotate-stage__lens')).toBeVisible();
     }
   }
+  // The two states without a sequence draw no panel.
+  const panelText = panel[state];
+  if (state !== 'nothing-left' && state !== 'core-unavailable') {
+    await expect(
+      panelText === undefined
+        ? page.getByRole('region', { name: 'Especie' })
+        : page.getByText(panelText).first(),
+    ).toBeVisible();
+  }
+  // The results group shows after the first letter, while the play function still types «aguila».
+  if (state === 'searching') {
+    await expect(
+      page
+        .getByRole('radiogroup', { name: 'Resultados de la búsqueda' })
+        .getByRole('radio', { name: /Águila mora/u }),
+    ).toBeVisible();
+  }
   await page.waitForFunction(() => document.getAnimations().length === 0);
+}
+
+// The canvas keeps its photo and its bar «Foto 1 de 3 · 1×» in the window whatever the panel
+// holds, so a panel that stretches the screen fails here and never enters a baseline. `settled`
+// waits for texts only, and `toBeVisible` passes for an element below the fold (frame 46:841,
+// D-1117).
+async function stageIsInTheWindow(page: Page, state: string): Promise<void> {
+  const number = state === 'brightness' ? '3' : '1';
+  await expect(page.getByRole('img', { name: new RegExp(`^Foto ${number}`, 'u') })).toBeInViewport({
+    ratio: 1,
+  });
+  await expect(page.getByText(`Foto ${number} de 3 · 1×`, { exact: true })).toBeInViewport({
+    ratio: 1,
+  });
 }
 
 for (const state of STATES) {
@@ -101,15 +152,21 @@ for (const state of STATES) {
   });
 }
 
-test('the canvas has no violation in the dark mode', async ({ page, origin, storyIds }) => {
-  await page.setViewportSize({ width: 1440, height: 960 });
-  await openStory(page, origin, storyIds, `${STORY}sequence`, 'oscuro');
-  await settled(page, 'sequence');
+for (const state of ['sequence', 'answering', 'people-and-vehicles'] as const) {
+  test(`the state «${state}» has no violation in the dark mode`, async ({
+    page,
+    origin,
+    storyIds,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 960 });
+    await openStory(page, origin, storyIds, `${STORY}${state}`, 'oscuro');
+    await settled(page, state);
 
-  const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+    const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
 
-  expect(results.violations).toEqual([]);
-});
+    expect(results.violations).toEqual([]);
+  });
+}
 
 for (const state of BASELINES) {
   for (const width of WIDTHS) {
@@ -121,6 +178,7 @@ for (const state of BASELINES) {
       await page.setViewportSize({ width, height: 960 });
       await openStory(page, origin, storyIds, `${STORY}${state}`);
       await settled(page, state);
+      await stageIsInTheWindow(page, state);
 
       await expect(page).toHaveScreenshot(`${STORY}${state}-${String(width)}.png`, {
         animations: 'disabled',
@@ -163,4 +221,71 @@ test('an annotator looks through a sequence and brightens a photo with the keybo
   await expect(card).toHaveCount(0);
   // The focus returns to the control that opened the card (WCAG 2.2, criterion 2.4.3).
   await expect(page.getByRole('button', { name: 'Brillo y contraste' })).toBeFocused();
+});
+
+test('an annotator answers a sequence field by field with the keyboard alone (UC-02 step 3)', async ({
+  page,
+  origin,
+  storyIds,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await openStory(page, origin, storyIds, `${STORY}sequence`);
+  await settled(page, 'sequence');
+  await startAtTheTop(page);
+
+  // She marks the three animals, then «/» moves the focus to the search of the species.
+  await tabTo(page, page.getByRole('button', { name: 'Marcar todas' }));
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('button', { name: 'Quitar todas' })).toBeVisible();
+  await page.keyboard.press('/');
+  const search = page.getByRole('searchbox', { name: 'Buscar en toda la lista' });
+  await expect(search).toBeFocused();
+  await page.keyboard.type('puma');
+  const results = page.getByRole('radiogroup', { name: 'Resultados de la búsqueda' });
+  await tabTo(page, results.getByRole('radio', { name: /Puma/ }));
+  await page.keyboard.press('Space');
+  await expect(page.getByText('Cuántos 3, de las pistas')).toBeVisible();
+
+  // The behaviour takes several values: each Space toggles the one that has the focus.
+  const behaviour = page.getByRole('toolbar', { name: 'Qué hace' });
+  await tabTo(page, behaviour.getByRole('button', { name: 'Camina' }));
+  await page.keyboard.press('Space');
+  await expect(behaviour.getByRole('button', { name: 'Camina' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  // The focus follows each arrow key a moment later, so each step waits for its target.
+  await page.keyboard.press('ArrowRight');
+  await expect(behaviour.getByRole('button', { name: 'Corre' })).toBeFocused();
+  await page.keyboard.press('ArrowRight');
+  await expect(behaviour.getByRole('button', { name: 'Come' })).toBeFocused();
+  await page.keyboard.press('Space');
+  await expect(behaviour.getByRole('button', { name: 'Camina' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await expect(behaviour.getByRole('button', { name: 'Come' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+
+  // The sex takes one value. Radix's radio group chooses the option that an arrow key moves
+  // the focus to only while the key is still down, so the key stays down until the focus moved.
+  const sex = page.getByRole('radiogroup', { name: 'Sexo' });
+  await tabTo(page, sex.getByRole('radio', { name: 'Macho' }));
+  await page.keyboard.press('Space');
+  await expect(sex.getByRole('radio', { name: 'Macho' })).toBeChecked();
+  await page.keyboard.down('ArrowRight');
+  await expect(sex.getByRole('radio', { name: 'Hembra' })).toBeFocused();
+  await page.keyboard.up('ArrowRight');
+  await expect(sex.getByRole('radio', { name: 'Hembra' })).toBeChecked();
+
+  await expect(page.getByLabel('Acciones de la secuencia')).toContainText(
+    'Especie, Cuántos, Qué hace, Sexo',
+  );
+  await expect(page.getByLabel('Acciones de la secuencia')).not.toContainText('Falta');
+  expect(await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze()).toHaveProperty(
+    'violations',
+    [],
+  );
 });

@@ -21,11 +21,16 @@ import {
   ASSIGNMENT,
   BATCH,
   contentOfDataAddress,
+  FIELD_IDS,
   fileOf,
   FIRST_PHOTO,
   MEDIA,
+  PERSON_TRACK,
+  required,
   SEQUENCE,
   sequenceCore,
+  TRACKS,
+  VEHICLE_TRACK,
 } from './fixtures.ts';
 import clipAddress from './fixtures/clip.webm?inline';
 import dayAddress from './fixtures/day.png?inline';
@@ -82,7 +87,6 @@ const meta = {
   args: {
     api: sequenceCore(CONTENTS),
     batch: BATCH,
-    fields: { answered: ['Especie', 'Cuántos'], missing: ['Qué hace'] },
     onDone: fn(),
     onDoubt: fn(),
     onBlank: fn(),
@@ -203,6 +207,133 @@ export const NothingLeft: Story = {
 export const CoreUnavailable: Story = {
   args: {
     api: sequenceCore(CONTENTS).answer('/annotation/get_next_sequence', {
+      outcome: CallOutcome.CoreUnavailable,
+    }),
+  },
+};
+
+// The panel's states: the progress of each field, with the ones named here Done.
+function withDone(...fields: readonly string[]): AnnotationCore {
+  return sequenceCore(CONTENTS, {
+    ...SEQUENCE,
+    fields: SEQUENCE.fields.map((status) =>
+      fields.includes(status.field) ? { ...status, progress: 'Done' } : status,
+    ),
+  });
+}
+
+/**
+ * She selects the three animals, answers one species for all of them, marks two behaviours and
+ * answers «No se ve» for the sex, as frame 46:841 draws the panel with her answer. Her answer
+ * names «Cuántos 3, de las pistas», which PACHA counts from the tracks (UC-02 step 3).
+ */
+export const Answering: Story = {
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await userEvent.click(await canvas.findByRole('button', { name: 'Marcar todas' }));
+    const first = canvas.getByRole('radiogroup', { name: 'Los primeros de la lista' });
+    await userEvent.click(within(first).getByRole('radio', { name: /Tapir de montaña/ }));
+    const behaviour = canvas.getByRole('toolbar', { name: 'Qué hace' });
+    await userEvent.click(within(behaviour).getByRole('button', { name: 'Camina' }));
+    await userEvent.click(within(behaviour).getByRole('button', { name: 'Come' }));
+    const sex = canvas.getByRole('radiogroup', { name: 'Sexo' });
+    await userEvent.click(within(sex).getByRole('radio', { name: 'No se ve' }));
+    await expect(canvas.getByText('Cuántos 3, de las pistas')).toBeVisible();
+    await expect(canvas.getByText(/Especie, Cuántos, Qué hace, Sexo/)).toBeVisible();
+    // Each click scrolled to the card she touched: from 1024 px the panel scrolls in its own
+    // column, and below 1024 px the frame's main region scrolls the whole screen. The baseline
+    // shows each from its head, as frame 46:841 draws it.
+    const panel = canvas.getByRole('radiogroup', { name: 'Panel de anotación' });
+    for (const scroller of [panel.closest('.annotate__panel-body'), panel.closest('main')]) {
+      if (scroller !== null) {
+        scroller.scrollTop = 0;
+      }
+    }
+  },
+};
+
+/** She searches the whole list with a text without its accent: «aguila» finds «Águila mora». */
+export const Searching: Story = {
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const search = await canvas.findByRole('searchbox', {
+      name: 'Buscar en toda la lista',
+    });
+    await userEvent.type(search, 'aguila');
+    await expect(
+      within(canvas.getByRole('radiogroup', { name: 'Resultados de la búsqueda' })).getByRole(
+        'radio',
+        { name: /Águila mora/ },
+      ),
+    ).toBeVisible();
+  },
+};
+
+/**
+ * The species is Final, so the panel shows it as done and asks the other fields (D-805). She
+ * answers the sex, so «Tu respuesta» shows the box «Especie resuelta» in place of a species.
+ */
+export const SpeciesDone: Story = {
+  args: { api: withDone(FIELD_IDS.species) },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(
+      await canvas.findByText('Este campo ya está resuelto: PACHA no te lo pregunta.'),
+    ).toBeVisible();
+    const sex = canvas.getByRole('radiogroup', { name: 'Sexo' });
+    await userEvent.click(within(sex).getByRole('radio', { name: 'Macho' }));
+    await expect(canvas.getByText('Especie resuelta')).toBeVisible();
+  },
+};
+
+/** A field other than the species is Final, so its section shows as done (D-805). */
+export const FieldDone: Story = {
+  args: { api: withDone(FIELD_IDS.sex) },
+  play: async ({ canvasElement }) => {
+    await expect(
+      await within(canvasElement).findByText(
+        'Este campo ya está resuelto: PACHA no te lo pregunta.',
+      ),
+    ).toBeVisible();
+  },
+};
+
+/**
+ * The sequence holds one animal, one person and one vehicle, as the third card of frame 490:948
+ * draws it: the person and the vehicle have no box to answer, «Tu respuesta» counts each from its
+ * track, and the card says that they take no field and that photos with people stay not public
+ * (UC-02 V8).
+ */
+export const PeopleAndVehicles: Story = {
+  args: {
+    api: sequenceCore(CONTENTS, {
+      ...SEQUENCE,
+      tracks: [required(TRACKS[0]), PERSON_TRACK, VEHICLE_TRACK],
+    }),
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(
+      await canvas.findByText(
+        'Una persona o un vehículo no lleva especie, sexo, edad ni comportamiento.',
+      ),
+    ).toBeVisible();
+    const tracks = canvas.getByRole('list', { name: 'Pistas de la secuencia' });
+    await expect(within(tracks).getAllByRole('checkbox')).toHaveLength(1);
+    await expect(within(tracks).getByText('Persona 2')).toBeVisible();
+    await expect(within(tracks).getByText('Vehículo 3')).toBeVisible();
+  },
+};
+
+/** The sequence has no track, so there is no animal to answer for. */
+export const NoTracks: Story = {
+  args: { api: sequenceCore(CONTENTS, { ...SEQUENCE, tracks: [] }) },
+};
+
+/** The core cannot give the fields of her batch, and the panel offers to read them again. */
+export const FieldsUnreadable: Story = {
+  args: {
+    api: sequenceCore(CONTENTS).answer('/annotation/list_fields_to_answer', {
       outcome: CallOutcome.CoreUnavailable,
     }),
   },

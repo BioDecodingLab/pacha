@@ -28,14 +28,11 @@ import { EmptyState } from '../../components/EmptyState.tsx';
 import { Glyph } from '../../components/icons.tsx';
 import { type ScreenBar, useScreenBar } from '../../shell/screen-bar.tsx';
 import { countLabel } from '../import-card/format.ts';
-import { type FailedCall, type Loaded, useLoaded } from '../surveys/loading.ts';
+import { type Loaded, useLoaded } from '../surveys/loading.ts';
 import { MediaStage } from './MediaStage.tsx';
-import {
-  type FieldLine,
-  FOOTER_KEYS,
-  type SequenceActions,
-  SequenceFooter,
-} from './SequenceFooter.tsx';
+import { AnswerArea } from './AnswerArea.tsx';
+import { failure } from './failure.ts';
+import { FOOTER_KEYS, type SequenceActions } from './SequenceFooter.tsx';
 import {
   headerLine,
   leftLabel,
@@ -48,7 +45,8 @@ import {
   type ViewSettings,
   type Zoom,
 } from './sequence-view.ts';
-import { FAILURE_TEXTS, TEXTS } from './texts.ts';
+import { isTextEntry } from './text-entry.ts';
+import { TEXTS } from './texts.ts';
 import { BRIGHTNESS_KEY, MAGNIFIER_KEY, ViewTools } from './ViewTools.tsx';
 
 import '../../components/menu.css';
@@ -70,36 +68,10 @@ export interface AnnotateSequenceProps extends SequenceActions {
   readonly assignment: string;
   /** The batch, when the opening screen knows it; the paws need its size. */
   readonly batch?: BatchOfAssignment | undefined;
-  /** Her fields, once the answer panel reads their names. */
-  readonly fields?: FieldLine | undefined;
-  /** The answer panel above the footer, which the flows of step 3 fill. */
-  readonly panel?: ReactNode;
 }
 
 /** The speeds of a clip, as the select of frame 462:939 offers them. */
 export const SPEEDS = [0.25, 0.5, 1, 2, 4] as const;
-
-/**
- * Says why a call of the canvas failed, in the screen's words.
- *
- * @param result - The failed call.
- * @returns The text that the screen shows.
- */
-export function failure(result: FailedCall): string {
-  if (result.outcome === CallOutcome.CoreUnavailable) {
-    return FAILURE_TEXTS.noCore;
-  }
-  if (result.outcome === CallOutcome.NotSent) {
-    return FAILURE_TEXTS.notSent;
-  }
-  const byStatus: Readonly<Record<number, string>> = {
-    403: FAILURE_TEXTS.role,
-    404: FAILURE_TEXTS.unknown,
-    501: FAILURE_TEXTS.notBuilt,
-    503: FAILURE_TEXTS.unavailable,
-  };
-  return byStatus[result.refusal.status] ?? FAILURE_TEXTS.fault;
-}
 
 /**
  * Draws the canvas of the next sequence of her assignment.
@@ -147,8 +119,16 @@ export function AnnotateSequence(props: AnnotateSequenceProps): ReactNode {
         <SequenceArea sequence={sequence} annotator={annotator} scope={scope} onRetry={retry} />
       </div>
       <aside className="annotate__panel">
-        <div className="annotate__panel-body">{props.panel}</div>
-        <SequenceFooter {...props} />
+        <AnswerArea
+          annotator={annotator}
+          assignment={assignment}
+          sequence={sequence.kind === 'ready' ? sequence.value : null}
+          onDone={props.onDone}
+          onDoubt={props.onDoubt}
+          onBlank={props.onBlank}
+          onLater={props.onLater}
+          onHandBack={props.onHandBack}
+        />
       </aside>
     </section>
   );
@@ -271,7 +251,8 @@ function SequenceArea({
  *
  * WCAG 2.2 criterion 2.1.4 lets a shortcut of one letter work only while its component has the
  * focus, so the keys listen on the screen alone: a letter pressed in the sidebar or the top bar
- * does nothing (D-1106). A letter typed in a field stays text.
+ * does nothing (D-1106). A letter typed in a text field stays text, and a letter pressed on a
+ * checkbox or a button still works.
  *
  * @param scope - The screen's element, whose keys the handlers take.
  * @param handlers - The handler of each key, by its lower-case letter.
@@ -284,11 +265,7 @@ function useKeys(
     if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) {
       return;
     }
-    const target = event.target;
-    if (
-      target instanceof HTMLElement &&
-      (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))
-    ) {
+    if (isTextEntry(event.target)) {
       return;
     }
     const handler = handlers[event.key.toLowerCase()];
