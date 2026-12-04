@@ -1,0 +1,174 @@
+"""The cloud store's media listing and the whole check, over rclone and two local folders.
+
+rclone treats a local folder as a remote, so the adapter lists, hashes and deletes real files in
+the shared folder and the coordinators' folder of the test's own (D-354). Every file is invented.
+"""
+
+import dataclasses
+import hashlib
+import shutil
+import uuid
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+
+from pacha.media.backup_destination import MEDIA_FOLDER
+from pacha.media.cloud_store import RcloneCloudStore
+from pacha.media.store_check import StoreCheck
+from pacha.media.store_rules import StoreProblem
+from pacha.shared_kernel.enumerations import FileState, FolderKind
+from pacha.shared_kernel.identifiers import MediaId
+from pacha.synchronisation.adapters.rclone import RcloneControl, RcloneDaemon
+from tests.support.backup_places import silent_rclone_control
+from tests.support.media_samples import photo
+from tests.support.restores import RestoreScene, restore_scene_in
+from tests.support.store_check import StoreScene
+
+SHARED = FolderKind.SHARED_FOLDER
+COORDINATORS = FolderKind.COORDINATORS_FOLDER
+
+
+@pytest.fixture(scope="module")
+def control(tmp_path_factory: pytest.TempPathFactory) -> Iterator[RcloneControl]:
+    binary = shutil.which("rclone")
+    assert binary is not None, "the cloud store's tests need rclone on the PATH (D-263)"
+    with RcloneDaemon(Path(binary), tmp_path_factory.mktemp("rclone") / "rclone.conf") as daemon:
+        yield daemon
+
+
+@pytest.fixture
+def folders(tmp_path: Path) -> dict[FolderKind, Path]:
+    made = {SHARED: tmp_path / "shared", COORDINATORS: tmp_path / "coordinators"}
+    for folder in made.values():
+        folder.mkdir()
+    return made
+
+
+def _store(control: RcloneControl, folders: dict[FolderKind, Path]) -> RcloneCloudStore:
+    return RcloneCloudStore(control, {kind: str(root) for kind, root in folders.items()})
+
+
+def test_a_listing_gives_each_files_sha_256_and_the_medium_its_name_gives(
+    control: RcloneControl, folders: dict[FolderKind, Path]
+) -> None:
+    store = _store(control, folders)
+    medium, content = MediaId(uuid.uuid4()), photo("JPEG")
+    store.restore_file(medium, content, SHARED)
+    (folders[SHARED] / MEDIA_FOLDER / "puma.jpg").write_bytes(b"a puma")
+
+    listed = store.listing(SHARED)
+
+    assert [(found.name, found.medium, found.sha256) for found in listed] == sorted(
+        [
+            (str(medium), medium, hashlib.sha256(content).hexdigest()),
+            ("puma.jpg", None, hashlib.sha256(b"a puma").hexdigest()),
+        ]
+    )
+
+
+def test_a_listing_reaches_the_files_of_a_folder_below_the_media_folder(
+    control: RcloneControl, folders: dict[FolderKind, Path]
+) -> None:
+    deep = folders[COORDINATORS] / MEDIA_FOLDER / "CAM03_R1"
+    deep.mkdir(parents=True)
+    (deep / "IMG_0001.JPG").write_bytes(b"a photo")
+
+    listed = _store(control, folders).listing(COORDINATORS)
+
+    assert [(found.name, found.medium) for found in listed] == [("CAM03_R1/IMG_0001.JPG", None)]
+
+
+def test_a_folder_without_a_media_folder_lists_no_file(
+    control: RcloneControl, folders: dict[FolderKind, Path]
+) -> None:
+    assert _store(control, folders).listing(COORDINATORS) == []
+
+
+def test_a_store_that_does_not_answer_lists_nothing_and_says_so(
+    folders: dict[FolderKind, Path],
+) -> None:
+    store = _store(silent_rclone_control(), folders)
+
+    with pytest.raises(ConnectionError):
+        store.listing(SHARED)
+
+
+def test_a_folder_that_this_computer_does_not_reach_cannot_be_listed(
+    control: RcloneControl, folders: dict[FolderKind, Path]
+) -> None:
+    store = RcloneCloudStore(control, {SHARED: str(folders[SHARED])})
+
+    with pytest.raises(PermissionError):
+        store.listing(COORDINATORS)
+
+
+def test_a_deleted_file_leaves_the_folder_and_a_second_deletion_changes_nothing(
+    control: RcloneControl, folders: dict[FolderKind, Path]
+) -> None:
+    store = _store(control, folders)
+    medium = MediaId(uuid.uuid4())
+    store.restore_file(medium, photo("JPEG"), SHARED)
+
+    store.delete_file(SHARED, str(medium))
+    store.delete_file(SHARED, str(medium))
+
+    assert store.listing(SHARED) == []
+
+
+def test_a_store_that_does_not_answer_deletes_nothing_and_says_so(
+    folders: dict[FolderKind, Path],
+) -> None:
+    store = _store(silent_rclone_control(), folders)
+
+    with pytest.raises(ConnectionError):
+        store.delete_file(SHARED, str(uuid.uuid4()))
+
+
+@pytest.fixture
+def restore(tmp_path: Path) -> Iterator[RestoreScene]:
+    with restore_scene_in(tmp_path / "world") as made:
+        yield made
+
+
+def test_the_check_marks_an_altered_file_and_reports_a_planted_one_over_rclone(
+    control: RcloneControl, folders: dict[FolderKind, Path], restore: RestoreScene
+) -> None:
+    store = _store(control, folders)
+    scene = StoreScene.over(restore.world)
+    scene.upload(store)
+    scene.record_whole()
+    altered = scene.medium("IMG_0002.JPG")
+    (folders[SHARED] / MEDIA_FOLDER / str(altered)).write_bytes(b"a puma from elsewhere")
+    (folders[SHARED] / MEDIA_FOLDER / "puma.jpg").write_bytes(b"a puma")
+    ports = dataclasses.replace(scene.world.ports, cloud=store)
+    check = StoreCheck(scene.world.own, ports, store, scene.in_store)
+
+    report = check.run()
+
+    assert report is not None
+    assert scene.state("IMG_0002.JPG") is FileState.UNVERIFIED
+    assert {scene.state(name) for name in scene.files if name != "IMG_0002.JPG"} == {
+        FileState.AVAILABLE
+    }
+    assert scene.findings() == [("Altered", str(altered)), ("Planted", "puma.jpg")]
+    assert (folders[SHARED] / MEDIA_FOLDER / "puma.jpg").exists()
+
+
+def test_the_check_deletes_the_file_of_an_erased_medium_that_came_back_over_rclone(
+    control: RcloneControl, folders: dict[FolderKind, Path], restore: RestoreScene
+) -> None:
+    store = _store(control, folders)
+    scene = StoreScene.over(restore.world)
+    scene.upload(store)
+    scene.record_whole()
+    restore.set_state("IMG_0002.JPG", FileState.ERASED)
+    returned = folders[SHARED] / MEDIA_FOLDER / str(scene.medium("IMG_0002.JPG"))
+    assert returned.exists()
+    ports = dataclasses.replace(scene.world.ports, cloud=store)
+
+    report = StoreCheck(scene.world.own, ports, store, scene.in_store).run()
+
+    assert report is not None
+    assert [finding.problem for finding in report.removed] == [StoreProblem.ERASED_AGAIN]
+    assert not returned.exists()

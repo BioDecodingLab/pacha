@@ -1,0 +1,186 @@
+"""The scene of the check of the cloud store: an imported card and a coordinator.
+
+The scene takes a world whose card is imported, registers its coordinator's computer, and uploads
+each medium's files where a restore would put them: a file without GPS in the shared folder, and a
+photo with GPS as its original in the coordinators' folder and its members' copy in the shared
+folder (UC-15 V5.4). A test then spoils, removes or plants a file in the fake store, as someone
+with edit rights on the folder would (UC-10 E20, E24), and runs the check.
+"""
+
+import uuid
+from collections.abc import Collection
+from dataclasses import dataclass, field
+from pathlib import PurePosixPath
+from typing import TYPE_CHECKING
+
+from pacha.media import records, restore_rows
+from pacha.media.ports import CloudStore
+from pacha.media.restores import restore_parts
+from pacha.media.shared_copies import shared_copy_of
+from pacha.media.store_check import StoreCheck, StoreReport
+from pacha.media.store_rules import StoreProblem
+from pacha.media.tables import StoreFindingRow
+from pacha.shared_kernel.enumerations import FileState, FolderKind, Role
+from pacha.shared_kernel.files import Module, to_column
+from pacha.shared_kernel.identifiers import CardId, MediaId, SequenceId
+from pacha.shared_kernel.views import OwnerFile, SequenceView
+from tests.support.annotation import FakePeople
+from tests.support.media import FakeComputers
+from tests.support.media_world import KEY, MediaWorld
+
+if TYPE_CHECKING:
+    from pydantic import JsonValue
+
+SHARED = FolderKind.SHARED_FOLDER
+COORDINATORS = FolderKind.COORDINATORS_FOLDER
+
+
+@dataclass
+class FakeCardsInStore:
+    """Serves CardsInStore from the cards that a test says the importing computer recorded.
+
+    Attributes:
+        cards: The cards that have the record.
+    """
+
+    cards: set[CardId] = field(default_factory=set)
+
+    def recorded(self, cards: Collection[CardId]) -> frozenset[CardId]:
+        """Name the given cards that the test recorded as whole."""
+        return frozenset(set(cards) & self.cards)
+
+
+@dataclass
+class StoreScene:
+    """A coordinator's computer that checks the media of the cards it imported.
+
+    Attributes:
+        world: Media in a folder of its own, whose card is imported.
+        files: The bytes of each imported file, by its name on the card.
+        in_store: The cards recorded as whole in the store.
+    """
+
+    world: MediaWorld
+    files: dict[str, bytes]
+    in_store: FakeCardsInStore
+    computers: FakeComputers
+    people: FakePeople
+
+    @classmethod
+    def over(cls, world: MediaWorld) -> "StoreScene":
+        """Register the world's coordinator on its computer, and read the imported files."""
+        computers, people = world.ports.computers, world.ports.people
+        assert isinstance(computers, FakeComputers)  # nosec B101 # The world builds these fakes.
+        assert isinstance(people, FakePeople)  # nosec B101 # The world builds these fakes.
+        computers.people[KEY] = world.coordinator
+        people.give(world.coordinator, Role.COORDINATOR)
+        files = {PurePosixPath(path).name: content for path, content in world.store.copies.items()}
+        return cls(world, files, FakeCardsInStore(), computers, people)
+
+    def hold_roles(self, *roles: Role) -> None:
+        """Give the computer's person the roles that she holds now."""
+        self.people.give(self.world.coordinator, *roles)
+
+    def forget_computer(self) -> None:
+        """Make the computer's key name no person, as before its registration arrives."""
+        self.computers.people.clear()
+
+    @property
+    def check(self) -> StoreCheck:
+        """Make the check over the world's file, ports and fake store."""
+        return StoreCheck(self.world.own, self.world.ports, self.world.cloud, self.in_store)
+
+    def medium(self, name: str) -> MediaId:
+        """Give the identifier of the medium of a card file."""
+        rows = {row.file_name: row.id for row in self.world.card_media()}
+        return MediaId(uuid.UUID(rows[name]))
+
+    def upload(self, cloud: CloudStore | None = None) -> None:
+        """Put each medium's files into the folders where a restore would put them.
+
+        Args:
+            cloud: The store that takes them; the world's fake when None.
+        """
+        store = self.world.cloud if cloud is None else cloud
+        with self.world.own.bound():
+            media = restore_rows.find_restore_media(None)
+        for medium in media:
+            content = self.files[medium.file_name]
+            for part in restore_parts(medium, with_password=True):
+                original = part.fingerprint == medium.fingerprint
+                data = content if original else shared_copy_of(content)
+                assert data is not None  # nosec B101 # A photo with GPS has a members' copy.
+                store.restore_file(medium.id, data, part.folder)
+
+    def record_whole(self) -> None:
+        """Record every imported card as whole in the store, as its importing computer would."""
+        self.in_store.cards = {CardId(uuid.UUID(row.id)) for row in self.world.cards()}
+
+    def spoil(self, name: str, folder: FolderKind = SHARED) -> None:
+        """Replace a medium's file in a folder with other bytes, as someone with edit rights."""
+        self.world.cloud.restored[self.medium(name), folder] = b"a photo of a puma from elsewhere"
+
+    def remove(self, name: str, folder: FolderKind = SHARED) -> None:
+        """Delete a medium's file from a folder of the store."""
+        del self.world.cloud.restored[self.medium(name), folder]
+
+    def plant(self, name: str = "puma.jpg", folder: FolderKind = SHARED) -> None:
+        """Drop a file that no import names into a folder of the store."""
+        self.world.cloud.planted[folder, name] = b"a puma photo that no import names"
+
+    def erase(self, name: str) -> None:
+        """Erase a medium as «Borrar el archivo» does: its record says erased, its files leave."""
+        medium = self.medium(name)
+        with self.world.own.bound():
+            found = restore_rows.find_medium(medium)
+        assert found is not None  # nosec B101 # The scene imported the card.
+        changes: dict[str, JsonValue] = {
+            "file_state": FileState.ERASED.value,
+            "file_state_reason": "a request of the photographed person",
+            "file_state_since": str(to_column(self.world.shell.clock.now())),
+        }
+        writer = records.RecordWriter(self.world.outbox, self.world.shell.clock, KEY)
+        writer.append_bodies(
+            self.world.coordinator, ("CardMedium", records.medium_body(*found, changes))
+        )
+        self.world.shell.later()
+        for folder in (SHARED, COORDINATORS):
+            self.world.cloud.restored.pop((medium, folder), None)
+
+    def run(self) -> StoreReport | None:
+        """Run the check once."""
+        return self.check.run()
+
+    def state(self, name: str) -> FileState:
+        """Read the state that the row of a card file shows now."""
+        return FileState(self.world.media_by_name()[name].file_state)
+
+    def reason(self, name: str) -> str | None:
+        """Read the reason that the row of a card file shows now."""
+        return self.world.media_by_name()[name].file_state_reason
+
+    def findings(self) -> list[tuple[str, str]]:
+        """Read each finding as its problem and its name, in the order of the table."""
+        with self.world.own.bound():
+            rows = StoreFindingRow.select().order_by(StoreFindingRow.problem, StoreFindingRow.name)
+            # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+            return [(row.problem, row.name) for row in rows]
+
+    def offered(self, name: str) -> bool:
+        """Tell whether a batch would offer a medium, as Annotation's partition reads it.
+
+        The partition reads the state of each medium through Media's view of the sequence and
+        offers a sequence only when every medium of it is available (UC-06 E2, E5).
+        """
+        view = SequenceView(OwnerFile.of(self.world.folder / "media", Module.MEDIA))
+        medium = self.medium(name)
+        sequence = SequenceId(uuid.UUID(self._sequence_of(medium)))
+        reading = view.readings_of({sequence})[sequence]
+        return all(medium.state is FileState.AVAILABLE for medium in reading.media)
+
+    def _sequence_of(self, medium: MediaId) -> str:
+        return next(row.sequence for row in self.world.card_media() if row.id == str(medium))
+
+    def has_problem(self, problem: StoreProblem) -> bool:
+        """Tell whether the table keeps a finding of a kind."""
+        return any(found == problem.value for found, _ in self.findings())

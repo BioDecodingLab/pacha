@@ -27,7 +27,7 @@ from pacha.shared_kernel.files import (
 
 TABLES: Final = Tables(
     module=Module.MEDIA,
-    version=10,
+    version=11,
     statements=(
         (
             'CREATE TABLE "backup_password" (\n'
@@ -210,6 +210,22 @@ TABLES: Final = Tables(
             '    CHECK ("is_night" IN (0, 1)), -- bool\n'
             '  "disagrees_with_comparison_model" INTEGER NOT NULL\n'
             '    CHECK ("disagrees_with_comparison_model" IN (0, 1)) -- bool\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "store_finding" (\n'
+            "  -- the medium for a mark, or the folder and the name\n"
+            '  "id" TEXT NOT NULL PRIMARY KEY,\n'
+            '  "problem" TEXT NOT NULL, -- StoreProblem: what the check found\n'
+            '  "folder" TEXT NOT NULL, -- FolderKind: the folder that holds or lacks it\n'
+            '  "name" TEXT NOT NULL, -- str: the file\'s name in the cloud store\n'
+            '  "medium" TEXT, -- Optional[MediaId]: the medium it concerns\n'
+            '  "found_at" TEXT NOT NULL, -- DateTime (D-371): the check that found it\n'
+            '  "removed" INTEGER NOT NULL\n'
+            '    CHECK ("removed" IN (0, 1)), -- bool: the check removed the file\n'
+            '  "kept_state" TEXT, -- Optional[FileState]: the state before a mark\n'
+            '  "kept_reason" TEXT, -- Optional[str]: its reason before the mark\n'
+            '  "kept_since" TEXT -- Optional[DateTime]: its time before the mark\n'
             ") STRICT"
         ),
         (
@@ -506,6 +522,26 @@ class SequenceRow(peewee.Model):
         table_name = "sequence"
 
 
+class StoreFindingRow(peewee.Model):
+    """One row of the table store_finding, which keeps one finding in the store (UC-10 E20, E24)."""
+
+    id = peewee.TextField(primary_key=True)
+    problem = peewee.TextField()
+    folder = peewee.TextField()
+    name = peewee.TextField()
+    medium = peewee.TextField(null=True)
+    found_at = peewee.TextField()
+    removed = peewee.BooleanField()
+    kept_state = peewee.TextField(null=True)
+    kept_reason = peewee.TextField(null=True)
+    kept_since = peewee.TextField(null=True)
+
+    class Meta:
+        """The table that the model maps."""
+
+        table_name = "store_finding"
+
+
 class TakenBatchRow(peewee.Model):
     """One row of the table taken_batch, which keeps one take (UC-01 main.4)."""
 
@@ -551,6 +587,7 @@ ROWS: Final[tuple[type[peewee.Model], ...]] = (
     PhotoTransferRow,
     RowRecordRow,
     SequenceRow,
+    StoreFindingRow,
     TakenBatchRow,
     VerifiedCopyRow,
 )

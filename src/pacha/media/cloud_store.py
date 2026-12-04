@@ -12,16 +12,18 @@ through the protocol RemoteControl, which that adapter's RcloneControl serves.
 """
 
 import hashlib
+import uuid
 from collections.abc import Mapping
 from pathlib import Path
 from types import MappingProxyType
 from typing import Final
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from pacha.media.backup_destination import MEDIA_FOLDER, RemoteControl
 from pacha.media.card_files import CardFile
 from pacha.media.domain import CardMedium
+from pacha.media.store_ports import StoredFile
 from pacha.shared_kernel.enumerations import FolderKind
 from pacha.shared_kernel.identifiers import MediaId
 from pacha.shared_kernel.paths import joined
@@ -47,6 +49,19 @@ class _HashSum(BaseModel):
     model_config = ConfigDict(strict=True, frozen=True, extra="ignore")
 
     hashsum: list[str]
+
+
+class _Entry(BaseModel):
+    model_config = ConfigDict(strict=True, frozen=True, extra="ignore")
+
+    path: str = Field(alias="Path")
+    hashes: dict[str, str] = Field(alias="Hashes", default_factory=dict)
+
+
+class _Entries(BaseModel):
+    model_config = ConfigDict(strict=True, frozen=True, extra="ignore")
+
+    items: list[_Entry] = Field(alias="list")
 
 
 class RcloneCloudStore:
@@ -156,6 +171,98 @@ class RcloneCloudStore:
             return found
         return hashlib.sha256(self._control.download(root, f"{MEDIA_FOLDER}/{medium}")).hexdigest()
 
+    def listing(self, folder: FolderKind) -> list[StoredFile]:
+        """List every file under the media folder of one folder, with its SHA-256.
+
+        A provider that computes no SHA-256, such as OneDrive, gives an empty hash, so the file is
+        read back and hashed here. A name that is no medium's identifier names no medium.
+
+        Args:
+            folder: The folder to list.
+
+        Returns:
+            Each file in the order of its name.
+
+        Raises:
+            PermissionError: When this computer does not reach the folder.
+            ConnectionError: When rclone or the provider behind it does not answer.
+        """
+        root = self._root(folder)
+        options = {"recurse": True, "filesOnly": True, "showHash": True, "hashTypes": ["sha256"]}
+        params = {"fs": root, "remote": MEDIA_FOLDER, "opt": options}
+        try:
+            entries = _Entries.model_validate(self._control.call("operations/list", params))
+        # The remote control raises Synchronisation's errors, which Media may not import (C14 of
+        # D-1066). A folder without a media folder lists no file, and a store that does not
+        # answer fails its root's listing too, which the next lines tell apart.
+        # pylint: disable-next=broad-exception-caught  # Raised again as the port's error.
+        except Exception as error:
+            if self._lists_without_media(root):
+                return []
+            message = f"the cloud store did not list the files of its {folder}"
+            raise ConnectionError(message) from error
+        return sorted(
+            (self._stored(root, entry) for entry in entries.items), key=lambda found: found.name
+        )
+
+    def delete_file(self, folder: FolderKind, name: str) -> None:
+        """Delete one file under the media folder of a folder.
+
+        Args:
+            folder: The folder that holds the file.
+            name: The file's name, as ``listing`` gave it.
+
+        Raises:
+            PermissionError: When this computer does not reach the folder.
+            ConnectionError: When rclone or the provider behind it does not answer or refuses.
+        """
+        root = self._root(folder)
+        params = {"fs": root, "remote": f"{MEDIA_FOLDER}/{name}"}
+        try:
+            self._control.call("operations/deletefile", params)
+        # The remote control raises Synchronisation's errors, which Media may not import (C14 of
+        # D-1066); each one means that the file stays, so the port's own error carries it. A file
+        # that another coordinator's computer deleted first is gone, which is the aim.
+        # pylint: disable-next=broad-exception-caught  # Raised again as the port's error.
+        except Exception as error:
+            if self._is_gone(root, f"{MEDIA_FOLDER}/{name}"):
+                return
+            message = f"the cloud store did not delete the file {name}"
+            raise ConnectionError(message) from error
+
+    def _stored(self, root: str, entry: _Entry) -> StoredFile:
+        """Make a listed file's value, reading it back when the provider gave no SHA-256."""
+        # rclone gives each path from the root of the folder, so the media folder leads it.
+        name = entry.path.removeprefix(f"{MEDIA_FOLDER}/")
+        found = entry.hashes.get("sha256", "")
+        if not found:
+            content = self._control.download(root, f"{MEDIA_FOLDER}/{name}")
+            found = hashlib.sha256(content).hexdigest()
+        try:
+            medium: MediaId | None = MediaId(uuid.UUID(name))
+        except ValueError:
+            medium = None
+        return StoredFile(name, medium, found.lower())
+
+    def _is_gone(self, root: str, path: str) -> bool:
+        """Tell whether the store answers that no file lies at a path."""
+        try:
+            return not self._holds_path(root, path)
+        # A silent store raises here too, which means that the file may still lie there.
+        # pylint: disable-next=broad-exception-caught  # A store that fails again keeps the file.
+        except Exception:  # noqa: BLE001  # A store that fails again keeps the file.
+            return False
+
+    def _lists_without_media(self, root: str) -> bool:
+        """Tell whether the folder lists while it holds no media folder."""
+        try:
+            self._control.call("operations/list", {"fs": root, "remote": ""})
+        # A silent store raises here too, which means that the folder does not list.
+        # pylint: disable-next=broad-exception-caught  # A store that fails again does not list.
+        except Exception:  # noqa: BLE001  # A store that fails again does not list.
+            return False
+        return True
+
     def reachable(self) -> bool:
         """Tell whether the shared folder lists, which every member reaches.
 
@@ -220,7 +327,10 @@ class RcloneCloudStore:
         return found
 
     def _holds(self, root: str, medium: MediaId) -> bool:
-        params = {"fs": root, "remote": f"{MEDIA_FOLDER}/{medium}"}
+        return self._holds_path(root, f"{MEDIA_FOLDER}/{medium}")
+
+    def _holds_path(self, root: str, path: str) -> bool:
+        params = {"fs": root, "remote": path}
         return _Stat.model_validate(self._control.call("operations/stat", params)).item is not None
 
 

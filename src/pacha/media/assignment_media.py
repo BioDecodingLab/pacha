@@ -26,13 +26,15 @@ import uuid
 from collections.abc import Iterable, Iterator, Mapping
 from typing import Final, cast
 
+from pacha.media import store_marks
 from pacha.media.card_files import MediaDigests
 from pacha.media.ports import Computers, MediaPorts
 from pacha.media.records import media_recorded_by
 from pacha.media.rules import MINIMUM_FREE_BYTES
+from pacha.media.store_rules import Finding, StoreProblem
 from pacha.media.tables import CardMediumRow, MediaRow, TakenBatchRow
-from pacha.shared_kernel.enumerations import FileState, PersonStatus, TaskKind
-from pacha.shared_kernel.files import OwnRows
+from pacha.shared_kernel.enumerations import FileState, FolderKind, PersonStatus, TaskKind
+from pacha.shared_kernel.files import OwnRows, to_column
 from pacha.shared_kernel.identifiers import BatchId, ComputerKeyId, MediaId, PersonId, SequenceId
 from pacha.shared_kernel.values import Fingerprint
 from pacha.shared_kernel.work import TaskProgress
@@ -349,11 +351,14 @@ class AssignmentMedia:
                 content = self._ports.cloud.fetch(medium.id)
             except FileNotFoundError:
                 refused += 1
+                self._find(medium.id, StoreProblem.MISSING)
             except ConnectionError:
                 progress.fail("the cloud store does not answer, so the media wait for it")
                 return False
             else:
-                refused += 0 if self._keep(medium, content) else 1
+                kept = self._keep(medium, content)
+                refused += 0 if kept else 1
+                self._find(medium.id, None if kept else StoreProblem.ALTERED)
             if not progress.advance(done + 1):
                 progress.stopped()
                 return False
@@ -362,6 +367,26 @@ class AssignmentMedia:
         else:
             progress.finish()
         return True
+
+    def _find(self, medium: MediaId, problem: StoreProblem | None) -> None:
+        """Mark a medium unverified when its download is missing or altered, or lift the mark.
+
+        A computer that receives a medium finds, as a coordinator's check does, that the cloud
+        store lost it or holds another file, so no batch offers the medium until a coordinator
+        restores it. A download that matches again verifies the medium again by itself (UC-10
+        E20.1, E20.2).
+        """
+        with self._own.transaction():
+            if problem is None:
+                store_marks.lift(str(medium))
+                return
+            row = MediaRow.get_or_none(MediaRow.id == str(medium))
+            if row is None:
+                return
+            found = Finding(problem, FolderKind.SHARED_FOLDER, str(medium), medium)
+            earlier = store_marks.marking_of(str(medium))
+            found_at = str(to_column(self._ports.clock.now()))
+            store_marks.write_finding(str(medium), found, earlier, found_at, removed=False)
 
     def _keep(self, medium: WantedMedium, content: bytes) -> bool:
         """Keep a downloaded file in the local store once it matches its medium (D-584)."""

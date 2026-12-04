@@ -1,0 +1,189 @@
+"""The rules of the check of the cloud store: which files are altered, missing or never imported.
+
+A coordinator's computer reads the files that lie in the cloud store's media folders and compares
+them with the fingerprints that each import recorded (UC-10 E20, E24; D-584). Each rule is a pure
+function over values, so a test checks it without a file or a store. The runner in
+``pacha.media.store_check`` reads the rows, calls the store, and writes the outcome.
+"""
+
+from collections.abc import Mapping, Sequence
+from collections.abc import Set as AbstractSet
+from dataclasses import dataclass
+from enum import StrEnum
+from typing import Final
+
+from pacha.media.restores import RestoreMedium, restore_parts
+from pacha.media.store_ports import StoredFile
+from pacha.shared_kernel.enumerations import FileState, FolderKind
+from pacha.shared_kernel.identifiers import CardId, MediaId
+
+
+class StoreProblem(StrEnum):
+    """What the check of the cloud store found; the values are the ones that the file keeps."""
+
+    ALTERED = "Altered"
+    MISSING = "Missing"
+    PLANTED = "Planted"
+    ERASED_AGAIN = "ErasedAgain"
+
+
+MARKING: Final = frozenset({StoreProblem.ALTERED, StoreProblem.MISSING})
+"""The problems that mark a medium unverified, so that it enters no batch (UC-10 E20.2)."""
+
+IN_THE_STORE: Final = frozenset(
+    {FileState.AVAILABLE, FileState.IN_THE_RECYCLE_BIN, FileState.RETAINED}
+)
+"""The states of a medium whose file the import sent to the store and which has not left it.
+
+An unverified or unreadable medium never went up, since only a verified copy goes (D-584), a lost
+one has no copy left (D-302), and an erased one left the store on purpose (D-956), so the check
+expects none of them there.
+"""
+
+
+@dataclass(frozen=True, slots=True)
+class Checked:
+    """One medium that the check reads, as the records left it.
+
+    Attributes:
+        medium: The medium's columns that the rules need; its state is the one that the records
+            gave, never the check's own mark.
+        card: The card that the medium came from, whose record of a whole upload opens the check.
+        marked: Whether an earlier run of the check marked the medium unverified.
+    """
+
+    medium: RestoreMedium
+    card: CardId
+    marked: bool
+
+
+@dataclass(frozen=True, slots=True, order=True)
+class Finding:
+    """One thing that the check found in the cloud store.
+
+    Attributes:
+        problem: What it found.
+        folder: The folder that holds the file, or that should hold it.
+        name: The file's name in the store; the medium's identifier for a missing file.
+        medium: The medium it concerns; None for a file that no import names.
+    """
+
+    problem: StoreProblem
+    folder: FolderKind
+    name: str
+    medium: MediaId | None
+
+
+@dataclass(frozen=True, slots=True)
+class Judgement:
+    """What the check decides from one listing of the store.
+
+    Attributes:
+        findings: Every problem in the store now, in the order of their folders and names.
+        cleared: The media that an earlier run marked and whose files match again, so each is
+            verified again by itself (UC-10 E20.2).
+    """
+
+    findings: tuple[Finding, ...]
+    cleared: frozenset[MediaId]
+
+    @property
+    def marked(self) -> frozenset[MediaId]:
+        """The media that the findings mark unverified."""
+        return frozenset(
+            finding.medium
+            for finding in self.findings
+            if finding.problem in MARKING and finding.medium is not None
+        )
+
+
+def judge(
+    checked: Sequence[Checked],
+    listed: Mapping[FolderKind, Sequence[StoredFile]],
+    whole: AbstractSet[CardId],
+) -> Judgement:
+    """Compare the media of the import records with the files that the store lists.
+
+    The following rules apply, in this order:
+
+    1. A medium marked «borrado» whose file lies in a listed folder came back, so the file is a
+       finding of the check, which deletes it (UC-10 E20.1, D-956).
+    2. A medium that was never in the store, or that left it on purpose, is not missing: only a
+       medium that the import sent, in a card that the importing computer recorded as whole, is
+       read (UC-10 E20.1).
+    3. A medium whose expected file is absent from a listed folder is missing, and one whose file
+       has another SHA-256 than the import recorded is altered (D-584). A folder that this
+       computer did not list is not read.
+    4. A file that names no medium of the import records is planted, wherever it lies and
+       whatever its name (UC-10 E24).
+    5. A medium that an earlier run marked and that has no problem now is cleared.
+
+    Args:
+        checked: Every medium that Media holds, as its records left it.
+        listed: The files of each folder that this computer reached.
+        whole: The cards that the importing computer recorded as whole in the store.
+
+    Returns:
+        The findings and the media to verify again.
+    """
+    in_folder: dict[tuple[FolderKind, MediaId], StoredFile] = {
+        (folder, found.medium): found
+        for folder, files in listed.items()
+        for found in files
+        if found.medium is not None
+    }
+    findings: list[Finding] = []
+    for item in checked:
+        medium = item.medium
+        if medium.file_state is FileState.ERASED:
+            findings.extend(
+                Finding(
+                    StoreProblem.ERASED_AGAIN, folder, in_folder[folder, medium.id].name, medium.id
+                )
+                for folder in listed
+                if (folder, medium.id) in in_folder
+            )
+        elif item.card in whole and medium.file_state in IN_THE_STORE:
+            problem = _problem_of(medium, listed, in_folder)
+            if problem is not None:
+                findings.append(problem)
+    known = {item.medium.id for item in checked}
+    findings.extend(
+        Finding(StoreProblem.PLANTED, folder, found.name, None)
+        for folder, files in listed.items()
+        for found in files
+        if found.medium is None or found.medium not in known
+    )
+    marked = {finding.medium for finding in findings if finding.problem in MARKING}
+    cleared = frozenset(item.medium.id for item in checked if item.marked) - marked
+    return Judgement(tuple(sorted(findings)), cleared)
+
+
+def _problem_of(
+    medium: RestoreMedium,
+    listed: Mapping[FolderKind, Sequence[StoredFile]],
+    in_folder: Mapping[tuple[FolderKind, MediaId], StoredFile],
+) -> Finding | None:
+    """Give the first problem of a medium's files in the folders that were listed, if any.
+
+    The parts are those of a restore, so the check expects each file where a restore would put
+    it: a file without GPS in the shared folder, a photo with GPS as its original in the
+    coordinators' folder and its members' copy in the shared folder, and a file marked «retener»
+    in the coordinators' folder alone (UC-15 V5.4, D-956).
+    """
+    for part in restore_parts(medium, with_password=True):
+        if part.folder not in listed:
+            continue
+        found = in_folder.get((part.folder, medium.id))
+        if found is None:
+            if (
+                medium.file_state is FileState.RETAINED
+                and (FolderKind.SHARED_FOLDER, medium.id) in in_folder
+            ):
+                # A retained file in the shared folder awaits its move back to the coordinators'
+                # folder, which no code does yet; it is misplaced, not missing (UC-10 E20.1).
+                continue
+            return Finding(StoreProblem.MISSING, part.folder, str(medium.id), medium.id)
+        if found.sha256.lower() != str(part.fingerprint).lower():
+            return Finding(StoreProblem.ALTERED, part.folder, found.name, medium.id)
+    return None

@@ -13,11 +13,13 @@ fake destination protects a password with PBKDF2, never with a bare SHA-256.
 import dataclasses
 import hashlib
 import socket
+import uuid
 from collections.abc import Sequence
 from typing import Final
 
 from pacha.media.card_files import CardFile
 from pacha.media.domain import BackupPlace, CardMedium, ProtectedPassword
+from pacha.media.store_ports import StoredFile
 from pacha.shared_kernel.enumerations import BackupPlaceProblemReason, FolderKind
 from pacha.shared_kernel.identifiers import BackupPlaceId, MediaId
 from pacha.shared_kernel.values import Fingerprint
@@ -185,6 +187,7 @@ class FakeBackupDestination:
 
 
 @dataclasses.dataclass
+# pylint: disable-next=too-many-instance-attributes  # One field per thing that a test arranges.
 class FakeMediaCloud:
     """The cloud store in memory, which holds the media of every computer («sin copia local»).
 
@@ -196,6 +199,9 @@ class FakeMediaCloud:
         restored: Each file that a restore wrote, by its medium and its folder.
         written: Each medium and folder that a restore wrote, in order, once per write.
         refusing: The media whose restored file fails its check in the cloud store.
+        planted: Each file that no import names, by its folder and its name, as someone dropped it.
+        deleted: Each file that a run deleted, by its folder and its name, in order.
+        refuses_deletes: Whether the cloud store refuses to delete a file.
     """
 
     files: dict[MediaId, bytes] = dataclasses.field(default_factory=dict)
@@ -205,6 +211,9 @@ class FakeMediaCloud:
     restored: dict[tuple[MediaId, FolderKind], bytes] = dataclasses.field(default_factory=dict)
     written: list[tuple[MediaId, FolderKind]] = dataclasses.field(default_factory=list)
     refusing: set[MediaId] = dataclasses.field(default_factory=set)
+    planted: dict[tuple[FolderKind, str], bytes] = dataclasses.field(default_factory=dict)
+    deleted: list[tuple[FolderKind, str]] = dataclasses.field(default_factory=list)
+    refuses_deletes: bool = False
 
     def reachable(self) -> bool:
         """Tell whether the cloud store answers."""
@@ -265,6 +274,50 @@ class FakeMediaCloud:
         if (medium, folder) not in self.restored:
             raise FileNotFoundError(medium)
         return hashlib.sha256(self.restored[medium, folder]).hexdigest()
+
+    def listing(self, folder: FolderKind) -> list[StoredFile]:
+        """List the files of a folder: those that a write left there, and the planted ones.
+
+        Raises:
+            ConnectionError: The cloud store does not answer.
+        """
+        if not self.answers:
+            message = "the cloud store does not answer"
+            raise ConnectionError(message)
+        found = [
+            StoredFile(str(medium), medium, hashlib.sha256(content).hexdigest())
+            for (medium, where), content in self.restored.items()
+            if where is folder
+        ]
+        found.extend(
+            StoredFile(name, None, hashlib.sha256(content).hexdigest())
+            for (where, name), content in self.planted.items()
+            if where is folder
+        )
+        return sorted(found, key=lambda stored: stored.name)
+
+    def delete_file(self, folder: FolderKind, name: str) -> None:
+        """Delete a file of a folder, whether a write left it or someone planted it.
+
+        Raises:
+            ConnectionError: The cloud store does not answer or refuses to delete.
+        """
+        if not self.answers or self.refuses_deletes:
+            message = "the cloud store did not delete the file"
+            raise ConnectionError(message)
+        self.planted.pop((folder, name), None)
+        if _is_medium(name):
+            self.restored.pop((MediaId(uuid.UUID(name)), folder), None)
+        self.deleted.append((folder, name))
+
+
+def _is_medium(name: str) -> bool:
+    """Tell whether a file's name is a medium's identifier."""
+    try:
+        uuid.UUID(name)
+    except ValueError:
+        return False
+    return True
 
 
 def silent_rclone_control() -> RcloneControl:

@@ -32,7 +32,7 @@ from typing import Final, cast
 import peewee
 from pydantic import JsonValue
 
-from pacha.media import domain
+from pacha.media import domain, store_marks
 from pacha.media.backups import BackupMedium, is_chosen
 from pacha.media.ports import Outbox
 from pacha.media.rules import Firing
@@ -399,6 +399,9 @@ class RowHandler:
         # distance it holds.
         if before is not None:
             body["reference_distance_metres"] = before.reference_distance_metres
+        # The check of the cloud store marks a medium on this computer alone, and a record that
+        # still carries the state before the mark must not clear it (UC-10 E20.2).
+        store_marks.keep_over_record(body)
         _write_rows(body, models)
         self._lower_capture_time(body)
         _refresh_after_medium(before, _MediumColumns.of_body(body))
@@ -883,7 +886,10 @@ def _drop_rows_left_without_record(rows: Mapping[str, str]) -> None:
 
 
 def regrouped_body(
-    medium: CardMediumRow, row: MediaRow, sequence: SequenceId
+    medium: CardMediumRow,
+    row: MediaRow,
+    sequence: SequenceId,
+    kept: Mapping[str, JsonValue] | None = None,
 ) -> dict[str, JsonValue]:
     """Give the body of a medium's record again, from its rows, with the sequence it joins.
 
@@ -894,11 +900,14 @@ def regrouped_body(
         medium: The medium's row of the table «card_medium».
         row: The medium's row of the table «media».
         sequence: The sequence that the medium joins.
+        kept: The state that the records gave the medium before the check of the cloud store
+            marked it, or None when it carries no mark. The mark stays on this computer, so the
+            record carries the state before it (UC-10 E20.2).
 
     Returns:
         One key per column of the medium's two tables, as ``body_of`` gives them.
     """
-    return medium_body(medium, row, {"sequence": str(sequence)})
+    return medium_body(medium, row, {**(kept or {}), "sequence": str(sequence)})
 
 
 def medium_body(

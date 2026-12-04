@@ -129,6 +129,15 @@ def _exchange(identifier: str) -> tuple[str | int | None, ...]:
     )
 
 
+def _finding(identifier: str) -> tuple[str | int | None, ...]:
+    """Give a mark of the check of the cloud store in Media's file, with the state before it."""
+    found = "2030-01-07T09:30:00.000000+00:00"
+    return (
+        *(identifier, "Altered", "SharedFolder", identifier, identifier, found, 0),
+        *("Available", None, found),
+    )
+
+
 @dataclass(frozen=True)
 class _KeptRow:
     """A row that the module writes without a record, with the statements that store and read it."""
@@ -146,8 +155,9 @@ _DOWNLOAD_ROW: Final = _KeptRow(
 )
 
 # Synchronisation and membership logs each exchange it made, Models and datasets keeps the task
-# that lists each run it starts (IR13), and the Desktop shell lists a download of a new version
-# that it starts itself and keeps what each task works on; no record gives any of these rows.
+# that lists each run it starts (IR13), Media keeps what the check of the cloud store found, and
+# the Desktop shell lists a download of a new version that it starts itself and keeps what each
+# task works on; no record gives any of these rows (UC-10 E20.2).
 _KEPT_ROWS: tuple[tuple[Module, _KeptRow], ...] = (
     (
         Module.SYNCHRONISATION,
@@ -161,6 +171,14 @@ _KEPT_ROWS: tuple[tuple[Module, _KeptRow], ...] = (
         Module.MODELS,
         _KeptRow(
             "INSERT INTO run_task VALUES (?, ?)", "SELECT * FROM run_task", ("run-1", "task-1")
+        ),
+    ),
+    (
+        Module.MEDIA,
+        _KeptRow(
+            "INSERT INTO store_finding VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "SELECT * FROM store_finding",
+            _finding("medium-1"),
         ),
     ),
     (Module.DESKTOP_SHELL, _DOWNLOAD_ROW),

@@ -441,6 +441,8 @@ def test_a_file_whose_bytes_match_neither_fingerprint_is_not_kept(holder: Holder
     assert holder.stored() == {m: c for m, c in holder.media.items() if m != spoiled}
     assert holder.downloads() == [TaskState.FAILED]
     assert holder.failures() == ["1 file did not arrive whole from the cloud store"]
+    assert _shown(holder, spoiled) == (FileState.UNVERIFIED.value, "Altered")
+    assert {_shown(holder, m)[0] for m in holder.media if m != spoiled} == {"available"}
 
 
 def test_a_medium_that_no_folder_holds_fails_the_download_and_arrives_at_a_later_run(
@@ -455,12 +457,23 @@ def test_a_medium_that_no_folder_holds_fails_the_download_and_arrives_at_a_later
 
     assert missing not in holder.stored()
     assert holder.failures() == ["1 file did not arrive whole from the cloud store"]
+    assert _shown(holder, missing) == (FileState.UNVERIFIED.value, "Missing")
+    records_made = len(holder.world.outbox.appended)
 
     holder.shared_file(missing).write_bytes(holder.media[missing])
     holder.prepare()
 
     assert holder.stored() == holder.media
     assert holder.downloads() == [TaskState.FAILED, TaskState.FINISHED]
+    assert _shown(holder, missing) == (FileState.AVAILABLE.value, None)
+    assert len(holder.world.outbox.appended) == records_made
+
+
+def _shown(holder: Holder, medium: MediaId) -> tuple[str, str | None]:
+    """Read the state and the reason that the row of a medium shows on this computer."""
+    with holder.world.own.bound():
+        row = MediaRow.get(MediaRow.id == str(medium))
+    return row.file_state, row.file_state_reason
 
 
 def test_a_silent_cloud_store_fails_the_download_and_stops_the_run_until_the_next(
