@@ -21,12 +21,14 @@ Each subscriber keeps its checkpoint, the arrival key of the last record it went
 module's own file (D-1091, D-1057). At every start, and whenever records arrive, it reads from
 Synchronisation and membership the records after its checkpoint, in arrival order (C52 of
 D-1079). A record can still land before the checkpoint, when its file or its stamp comes late
-(D-597). The checkpoint therefore also keeps how many records had arrived up to it. When that
-count grows, the subscriber clears the rows that its handlers derived from records and replays
-every arrived record, so those rows always equal one replay in arrival order (D-694). Rows that
-no record gives, such as the exchange log of Synchronisation and membership or a download that
-the Desktop shell starts itself, stay, because no replay could rebuild them. A table can hold
-both kinds of row, so each module names the derived rows of each table as ``DerivedRows``.
+(D-597), and a file that counted before its predecessor can leave the history with its records
+(UC-10 E14.2). The checkpoint therefore also keeps how many records had arrived up to it. When
+that count changes, the subscriber clears the rows that its handlers derived from records and
+replays every arrived record, so those rows always equal one replay in arrival order (D-694).
+Rows that no record gives, such as the exchange log of Synchronisation and membership or a
+download that the Desktop shell starts itself, stay, because no replay could rebuild them. A
+table can hold both kinds of row, so each module names the derived rows of each table as
+``DerivedRows``.
 
 Beside the checkpoint, the module's file keeps the declaration of the subscriber's reactions:
 the handler of each record type and the derived rows of each table. A later version of PACHA
@@ -214,9 +216,13 @@ class ArrivedRecords(Protocol):
     """The records that arrived on this computer, as Synchronisation and membership keeps them.
 
     The history holds each record whose file passed the arrival check and carries its stamps,
-    with its verdict. The history only grows: a record that fails the check stays, marked not
-    counted (D-370), and a file that comes twice adds nothing. A record whose file waits for its
-    stamp joins once the stamp arrives (D-1091).
+    with its verdict. A record that fails the check stays, marked not counted (D-370), and a file
+    that comes twice adds nothing. A record whose file waits for its stamp joins once the stamp
+    arrives (D-1091). A file that counted before its predecessor arrived and then fails the rule
+    of its series leaves the history with its records (UC-10 E14.2, D-581). ``count_through``
+    then adds two for each such record to every count, so every subscriber replays. One per
+    record would only cancel a record that left before the checkpoint: when nothing lands there,
+    the count would stay, and the subscriber would keep the rows of the withdrawn record.
     """
 
     def after(self, checkpoint: ArrivalKey | None) -> Iterable[Arrival]:
@@ -236,7 +242,8 @@ class ArrivedRecords(Protocol):
             checkpoint: The arrival key to count up to.
 
         Returns:
-            The number of arrived records whose key is at most the checkpoint.
+            The number of arrived records whose key is at most the checkpoint, plus two for each
+            record that left the history.
         """
 
 
@@ -581,8 +588,9 @@ class Subscriber:
     def catch_up(self, arrived: ArrivedRecords, waiting: WaitingRecords) -> None:
         """Handle every record that arrived after the checkpoint, then the waiting records.
 
-        When a record has landed before the checkpoint since the subscriber saved it, the
-        subscriber clears the rows that its handlers derived and replays every arrived record.
+        When a record has landed before the checkpoint, or left the history, since the
+        subscriber saved it, the subscriber clears the rows that its handlers derived and
+        replays every arrived record.
         A start that found another declaration kept has cleared them already, so the first
         catch-up after it replays every arrived record too. The waiting records follow, since
         the clearing lost their rows, and handing them again changes nothing.
@@ -596,10 +604,14 @@ class Subscriber:
             with self._file.transaction() as connection:
                 self._clear(connection, {})
             saved = None
-        count = 0 if saved is None else saved.arrived
+        count = None if saved is None else saved.arrived
         unsaved: _Saved | None = None
         for arrival in arrived.after(None if saved is None else saved.key):
-            count += 1
+            # The history adds two for each record that left it to every count, since one would
+            # only cancel a record that left before the checkpoint, and no replay would follow.
+            # A replay therefore takes its first count from the history, and each later record
+            # adds one, as the next catch-up counts it (UC-10 E14.2, C52 of D-1079).
+            count = arrived.count_through(arrival.key) if count is None else count + 1
             unsaved = _Saved(arrival.key, count)
             deliver = self._handlers.get(arrival.record.type)
             if deliver is not None:
