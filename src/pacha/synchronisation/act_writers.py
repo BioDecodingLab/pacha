@@ -163,6 +163,7 @@ RECORD_WRITERS: Final[Mapping[str, tuple[str, ...]]] = MappingProxyType(
             "send_sequence_to_repair",
             "send_track_to_repair",
         ),
+        "CardUpload": ("synchronise",),
         "CategoryMapping change": ("update_category_mappings",),
         "Characteristic": (
             "create_characteristic",

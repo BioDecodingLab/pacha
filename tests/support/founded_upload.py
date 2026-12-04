@@ -1,0 +1,152 @@
+"""A founder's computer whose exchange uploads its finished cards, wired as the core wires it.
+
+``founded_uploader`` founds an organisation on a computer of the test's folder and gives its
+service of Synchronisation over ``FoundedExchange``, so an exchange that carries media starts the
+upload of each finished card and writes the card's ``CardUpload`` record once its files are up
+(D-574, UC-10 V3.2). Every card, photo and folder is invented.
+"""
+
+# pylint: disable=duplicate-code  # The founder is wired as in test_founding_join_code_exchange.py.
+
+import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Final
+
+from pacha.shared_kernel.bus import RecordBus
+from pacha.shared_kernel.files import OwnFile
+from pacha.shared_kernel.identifiers import PersonId
+from pacha.shared_kernel.records import Record
+from pacha.shared_kernel.services import OUTBOX_FILE, OneFolder, RecordOutbox
+from pacha.shared_kernel.work import WorkApart
+from pacha.synchronisation.adapters.notaries import NotaryList
+from pacha.synchronisation.domain import LocalSettings
+from pacha.synchronisation.exchange_sources import (
+    ExchangeParts,
+    ExchangeServices,
+    FolderList,
+    FoundedExchange,
+    NoExtraKeys,
+    ThisComputersWaiting,
+)
+from pacha.synchronisation.exchange_store import ArrivalHistory
+from pacha.synchronisation.media_upload import UploadParts
+from pacha.synchronisation.records import CARD_UPLOAD
+from pacha.synchronisation.service import Collaborators, Synchronisation
+from pacha.synchronisation.subscriber import SynchronisationSubscriber
+from pacha.synchronisation.tables import open_own_file
+from tests.support.exchange_world import SHARED, FakeStampChecker, RecordingWork, world_in
+from tests.support.founding import DETAILS, PLACE, FakeOpenAssignments, access
+from tests.support.media_upload import FakeMediaFiles, StoreHashes, note_cards
+from tests.support.secret_stores import FakeComputerKeyStore
+from tests.support.storage_console import ConsoleScript, ScriptedStorage
+from tests.support.synchronisation import (
+    FakeCloudStore,
+    FakeDiskLock,
+    FakeInterfaceLocale,
+    FakeOrganisationFolders,
+)
+
+ROOT: Final = "Shared drive/PACHA · Ridge Trust"
+"""The kept path of the invented organisation's folder, under which the media go (D-227)."""
+
+
+@dataclass(frozen=True)
+class FoundedUploader[S: FakeCloudStore]:
+    """The founder's computer: its file, its service, its store, its list of work and its outbox.
+
+    Attributes:
+        own: Its Synchronisation file.
+        service: Its service of Synchronisation, whose exchange uploads media.
+        store: The cloud store, which the test gave.
+        work: Its list of background work.
+        outbox: Its outbox.
+    """
+
+    own: OwnFile
+    service: Synchronisation
+    store: S
+    work: RecordingWork
+    outbox: RecordOutbox
+
+    def person(self) -> PersonId:
+        """Give the founder, the one person of the organisation."""
+        (row,) = self.own.connection.execute('SELECT "id" FROM "person"').fetchall()
+        return PersonId(uuid.UUID(row[0]))
+
+    def exchanges(self) -> int:
+        """Count the exchanges that the computer ran."""
+        (row,) = self.own.connection.execute("SELECT COUNT(*) FROM exchange_log").fetchall()
+        return int(row[0])
+
+    def card_uploads(self) -> list[Record]:
+        """List the ``CardUpload`` records that wait in the outbox, in the order written."""
+        return [record for record in self.outbox.records_for(SHARED) if record.type == CARD_UPLOAD]
+
+
+@contextmanager
+def founded_uploader[S: FakeCloudStore](
+    folder: Path, media: FakeMediaFiles, apart: WorkApart, store: S
+) -> Iterator[FoundedUploader[S]]:
+    """Found an organisation on a computer whose exchange uploads the fake's finished cards.
+
+    Args:
+        folder: The test's own folder.
+        media: Media's view of the finished cards; each of its cards is noted as changed.
+        apart: Where the files go up.
+        store: The cloud store, which also computes the storage's hashes.
+
+    Yields:
+        The founder's computer, once its founding is saved.
+    """
+    secrets = FakeComputerKeyStore()
+    folders = FolderList((SHARED,))
+    work = RecordingWork()
+    with (
+        world_in(folder / "world", store) as world,
+        open_own_file(folder) as own,
+        RecordOutbox(folder / OUTBOX_FILE, OneFolder(SHARED)) as outbox,
+    ):
+        bus = RecordBus(ArrivalHistory(own), ThisComputersWaiting(own, outbox, folders, secrets))
+        bus.subscribe(SynchronisationSubscriber(own).subscriber)
+        # Media's records of the card's files would note the card, as in the composed core.
+        note_cards(own, media)
+        services = ExchangeServices(
+            cloud=store,
+            folders=folders,
+            notary=NotaryList(world.notaries, world.stopwatch),
+            stamps=FakeStampChecker(),
+            extra_keys=NoExtraKeys(),
+            time=world.clock,
+            hashes=StoreHashes(store),
+            kept=FakeOrganisationFolders(ROOT),
+        )
+        parts = ExchangeParts(
+            own,
+            outbox,
+            bus,
+            work,
+            world.clock,
+            secrets,
+            services,
+            folder / "outgoing",
+            UploadParts(media=media, shared_copy_of=lambda _content: None, apart=apart),
+        )
+        service = Synchronisation(
+            own,
+            Collaborators(
+                storage=ScriptedStorage(FakeCloudStore(), ConsoleScript()),
+                secrets=secrets,
+                clock=world.clock,
+                settings=LocalSettings(FakeInterfaceLocale("en_US")),
+                outbox=outbox,
+                bus=bus,
+                assignments=FakeOpenAssignments(),
+                disk_lock=FakeDiskLock(),
+                exchange=FoundedExchange(parts),
+            ),
+        )
+        service.found_organisation(access(), PLACE, DETAILS)
+        yield FoundedUploader(own, service, store, work, outbox)

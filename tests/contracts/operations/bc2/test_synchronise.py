@@ -97,6 +97,20 @@ CONTRACT = Contract(
             ),
             guard=None,
         ),
+        Clause.postcondition(
+            "Q5",
+            (
+                "Once the last medium that this computer imported of a card has reached the cloud "
+                "store with its fingerprint, the computer writes a CardUpload record that names "
+                "the card, and its next record file carries it (UC-10 V3.2; D-584)."
+            ),
+            ocl=(
+                "importedCards()->select(c | c.media->forAll(m | store.matches(m, m.fingerprint)) "
+                "and c.media->exists(m | uploadedNow(m)))->forAll(c | "
+                "new_upload.new_instance_of(CardUpload) and new_upload^set_card(c))"
+            ),
+            guard="scope = #RecordsAndMedia",
+        ),
     ),
 )
 
