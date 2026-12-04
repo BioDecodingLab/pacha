@@ -121,6 +121,7 @@ def test_the_first_version_is_the_one_in_force_from_the_arrival_of_the_record(
     rule = row_of(world, "consensus_rule")
     assert rule["organisation_ruled"] == str(ORGANISATION)
     assert rule["arrived_at"] == stamp
+    assert rule["arrived_record"] == str(record.identifier)
     assert rule["in_force"] == f'{{"end":null,"start":"{stamp}"}}'
 
 
@@ -390,8 +391,8 @@ def test_a_second_handing_leaves_a_later_version_of_the_rule_as_it_was(
             " answers_before_experts, sensitive_species_experts, annotators_beside_one_expert,"
             " individual_needs_expert, count_tolerance_share, blank_audit_share,"
             " random_check_share, audit_line, box_match_overlap, organisation, organisation,"
-            " signed_by, id FROM consensus_rule WHERE number = 1",
-            ("a later version", later, later),
+            " signed_by, id, ? FROM consensus_rule WHERE number = 1",
+            ("a later version", later, later, "the later version's record"),
         )
     before = _digest(world)
 

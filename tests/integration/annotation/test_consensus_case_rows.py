@@ -70,31 +70,6 @@ def _between_arrivals(scene: VoteScene) -> dt.datetime:
     return START + dt.timedelta(minutes=scene.world.minutes, seconds=30)
 
 
-def _make_species(scene: VoteScene, *, sensitive: bool) -> None:
-    # The list becomes the species field and its first value a species, which the rule in force
-    # marks sensitive or not (D-696, D-948).
-    name = "Tapirus pinchaque" if sensitive else "Odocoileus virginianus"
-    with scene.world.own.transaction() as connection:
-        connection.execute(
-            "UPDATE observation_field SET kind = 'species' WHERE id = ?",
-            (str(scene.answers.listed),),
-        )
-        connection.execute(
-            "INSERT INTO species (id, scientific_name, rank, sensitive, identified_individually)"
-            " VALUES (?, ?, 'species', ?, 0)",
-            (str(scene.answers.values[0]), name, int(sensitive)),
-        )
-
-
-def _term_blank_and_animal(scene: VoteScene) -> None:
-    # The list's two values take the terms that «Vacía» and «Animal» carry (D-083).
-    with scene.world.own.transaction() as connection:
-        for value, term in zip(scene.answers.values, ("blank", "animal"), strict=True):
-            connection.execute(
-                "UPDATE field_value SET camtrap_term = ? WHERE id = ?", (term, str(value))
-            )
-
-
 def _detect(scene: VoteScene, arrived: dt.datetime = START) -> None:
     # The detector placed a box on the sequence's track, which disputes a blank from the arrival
     # of the proposal that the box belongs to (UC-02 V6, D-247).
@@ -143,7 +118,7 @@ def test_three_annotators_who_name_a_sensitive_species_wait_for_an_expert(
 ) -> None:
     experts.grant(Role.EXPERT, START)
     voters = _voters(scene, 3)
-    _make_species(scene, sensitive=True)
+    scene.make_species(sensitive=True)
 
     _answer(scene, voters)
 
@@ -155,7 +130,7 @@ def test_the_same_answers_on_a_species_that_is_not_sensitive_are_final(
 ) -> None:
     experts.grant(Role.EXPERT, START)
     voters = _voters(scene, 3)
-    _make_species(scene, sensitive=False)
+    scene.make_species(sensitive=False)
 
     _answer(scene, voters)
 
@@ -239,7 +214,7 @@ def test_a_grant_whose_record_arrives_after_the_answers_changes_none_of_their_wa
 def test_blanks_need_their_own_points_with_no_detector_run_recorded(
     scene: VoteScene, blanks: int, row: tuple[object, ...]
 ) -> None:
-    _term_blank_and_animal(scene)
+    scene.term_blank_and_animal()
 
     _answer(scene, _voters(scene, blanks))
 
@@ -249,7 +224,7 @@ def test_blanks_need_their_own_points_with_no_detector_run_recorded(
 def test_a_detection_holds_a_blank_for_an_expert_whom_the_organisation_lacks(
     scene: VoteScene,
 ) -> None:
-    _term_blank_and_animal(scene)
+    scene.term_blank_and_animal()
     _detect(scene)
 
     _answer(scene, _voters(scene, 5))
@@ -262,7 +237,7 @@ def test_a_box_that_no_detector_made_leaves_a_blank_undisputed(
     scene: VoteScene, kind: BoxKind
 ) -> None:
     # Only the detector's box disputes a blank (D-277, UC-37 step 1).
-    _term_blank_and_animal(scene)
+    scene.term_blank_and_animal()
     _box(scene, kind, START)
 
     _answer(scene, _voters(scene, 5))
@@ -271,7 +246,7 @@ def test_a_box_that_no_detector_made_leaves_a_blank_undisputed(
 
 
 def test_an_animal_answer_after_a_final_blank_disputes_it(scene: VoteScene) -> None:
-    _term_blank_and_animal(scene)
+    scene.term_blank_and_animal()
     voters, late = _voters(scene, 5), scene.annotator()
     _answer(scene, voters)
 
@@ -283,7 +258,7 @@ def test_an_animal_answer_after_a_final_blank_disputes_it(scene: VoteScene) -> N
 def test_a_detection_that_arrives_after_a_final_blank_leaves_it_final_and_disputed(
     scene: VoteScene,
 ) -> None:
-    _term_blank_and_animal(scene)
+    scene.term_blank_and_animal()
     voters, late = _voters(scene, 5), scene.annotator()
     _answer(scene, voters)
     _detect(scene, arrived=_between_arrivals(scene))
@@ -296,13 +271,16 @@ def test_a_detection_that_arrives_after_a_final_blank_leaves_it_final_and_disput
 # The reaction and the order of the records.
 
 
-def test_the_judge_names_its_rule_and_its_reader_of_the_experts(
+def test_the_judge_names_its_rule_its_queue_and_its_reader_of_the_experts(
     scene: VoteScene, experts: FakeExperts
 ) -> None:
     judged = FieldJudge.over(AnswerHandler, answered_field, scene.world.own, experts=experts)
 
+    # A file kept by a release with another queue replays every record once, by this name.
     assert judged.reaction.endswith(
-        "with pacha.annotation.consensus.judgement.judge over answered_field"
+        " judged by pacha.annotation.consensus.field_states.FieldJudge"
+        " queued by pacha.annotation.consensus.review_queue.ReviewQueue"
+        " with pacha.annotation.consensus.judgement.judge over answered_field"
         " with tests.support.consensus.FakeExperts"
     )
 

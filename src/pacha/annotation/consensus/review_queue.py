@@ -1,0 +1,490 @@
+"""The review queue that the consensus rule derives: which fields wait for an expert, and why.
+
+A field enters the queue for one of the following reasons, each a case of the rule (C56):
+
+- «flag»: a flag holds the field for an expert's answer (D-246), or the field became Final
+  because the flag's expert was waived (D-251, D-273);
+- «sensitive species»: as many annotators as the rule asks beside one expert agree on a
+  sensitive species' species, so the field goes to the experts (D-944, D-741), or the species
+  became Final because its experts were waived (D-273);
+- «random check»: the draw takes the field's sequence once every field of it is Final, and an
+  expert answers every Final field of it blind (D-721, D-734);
+- «blank drawn for the audit»: the same draw takes a field Final as blank for the blank sweep
+  (D-277).
+
+Queues stay derived, so no record carries an entry (D-265). Every computer derives the entries
+from the arrival order that every computer shares (D-1091), and a replay rebuilds the same rows
+(C52 of D-1079). An entry of a flag or a sensitive species stops waiting when its field becomes
+Final (D-731). A field made Final under the waiver is the exception: its entry waits, still
+Final, until an expert's or a specialist's answer arrives (D-251, D-273).
+
+The draw runs each time every field of a sequence is Final, at the record that made the last
+field Final (D-1085). The draw reads the fields as every read of the sequence does, so the rows
+of a track that a counted removal ended stay out, since nobody answers them (UC-02 V7.4). When
+that removal arrives after the other fields became Final, the drawn fields enter the queue at
+the removal's arrival, and the draw still hashes the stamp of the last Final arrival.
+
+A drawn field waits for its expert while it stays Final, even when another field of the
+sequence leaves Final, since the check asks the expert for each Final field (D-731, D-935). An
+expert's or a specialist's counted answer after the draw ends the wait, and the entry stays, no
+longer waiting, when that answer or any later one takes the field out of Final. A later draw of
+the sequence gives a new entry only to a field that has none or that left Final since its
+earlier draw, so a field that stayed Final keeps its earlier entry.
+"""
+
+import datetime as dt
+import json
+import sqlite3
+import uuid
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from types import MappingProxyType
+from typing import Final
+
+from pacha.annotation.consensus.draw import draw
+from pacha.annotation.consensus.judgement import FieldJudgement
+from pacha.annotation.consensus.rule import EXPERT_ROLES, arrival_order
+from pacha.shared_kernel.enumerations import FieldState, ReviewReason
+from pacha.shared_kernel.files import to_column
+from pacha.shared_kernel.identifiers import (
+    FieldOfASequenceId,
+    OrganisationId,
+    RecordId,
+    SequenceId,
+)
+from pacha.shared_kernel.values import ArrivalKey
+
+FIELD_REASONS: Final = (ReviewReason.FLAG, ReviewReason.SENSITIVE_SPECIES)
+"""The reasons that a field's own answers give."""
+
+DRAWN_REASONS: Final = (ReviewReason.RANDOM_CHECK, ReviewReason.BLANK_DRAWN_FOR_THE_AUDIT)
+"""The reasons that the draw of the field's sequence gives."""
+
+_NO_DRAW: Final[Mapping[ReviewReason, ArrivalKey]] = MappingProxyType({})
+
+
+@dataclass(frozen=True)
+class QueueEntry:
+    """One reason for which a field entered the review queue.
+
+    Attributes:
+        reason: Why the field entered the queue.
+        entered_queue_at: The arrival stamp of the record that sent it there (D-371).
+        entered_queue_record: That record, which orders it among the records of its file (D-1091).
+        waiting: Whether it still waits for the expert answers that its reason needs.
+    """
+
+    reason: ReviewReason
+    entered_queue_at: dt.datetime
+    entered_queue_record: RecordId
+    waiting: bool
+
+
+@dataclass(frozen=True)
+class DrawShares:
+    """The rule version in force when a sequence's last field became Final (D-1095).
+
+    Attributes:
+        version: The version's number, which the draw hashes.
+        random_check: The share of Final sequences drawn for the random check, 0.10 by default.
+        blank_audit: The share of Final blanks drawn for the blank sweep, 0.10 by default.
+    """
+
+    version: int
+    random_check: float
+    blank_audit: float
+
+
+@dataclass(frozen=True)
+class SequenceDraw:
+    """The draw of a sequence whose fields are all Final (D-1085).
+
+    Attributes:
+        last_final: The arrival of the record that made the sequence's last field Final, whose
+            stamp the draw hashes.
+        shares: The rule version in force at that arrival.
+        last_ended: The arrival of the latest removal that ended a track of the sequence, or
+            None when no track ended.
+    """
+
+    last_final: ArrivalKey
+    shares: DrawShares
+    last_ended: ArrivalKey | None = None
+
+    @property
+    def entered(self) -> ArrivalKey:
+        """The arrival at which the drawn fields enter the queue.
+
+        The sequence is Final once its last field is Final and its last ended track has left it,
+        so the later of the two arrivals counts. An expert's answer before that arrival saw no
+        draw, so it checks nothing (D-731).
+        """
+        ended = self.last_ended
+        if ended is None or arrival_order(ended) < arrival_order(self.last_final):
+            return self.last_final
+        return ended
+
+
+@dataclass(frozen=True)
+class DrawnField:
+    """One field of a sequence, as the draws of the sequence read it.
+
+    Attributes:
+        field: The field of the sequence.
+        final_since: The arrival at which it last became Final, or None while it is not Final.
+        blank: Whether it is Final as blank.
+        checked: The latest arrival of an expert's or a specialist's counted answer on it, or None.
+        earlier: For each drawn reason it holds an entry of, the arrival of the draw that gave it.
+    """
+
+    field: FieldOfASequenceId
+    final_since: ArrivalKey | None
+    blank: bool = False
+    checked: ArrivalKey | None = None
+    earlier: Mapping[ReviewReason, ArrivalKey] = _NO_DRAW
+
+    def final_through(self, arrival: ArrivalKey) -> bool:
+        """Tell whether the field has stayed Final from an arrival until now.
+
+        Args:
+            arrival: The arrival, such as a draw's.
+
+        Returns:
+            True when the field is Final and last became Final at or before the arrival.
+        """
+        return self.final_since is not None and (
+            arrival_order(self.final_since) <= arrival_order(arrival)
+        )
+
+    def checked_after(self, arrival: ArrivalKey) -> bool:
+        """Tell whether an expert's or a specialist's counted answer arrived after an arrival.
+
+        Args:
+            arrival: The arrival, such as a draw's.
+
+        Returns:
+            True when such an answer arrived later, in the order every computer shares (D-1091).
+        """
+        return self.checked is not None and arrival_order(self.checked) > arrival_order(arrival)
+
+
+def field_entries(judgement: FieldJudgement) -> tuple[QueueEntry, ...]:
+    """Give the entries that a field's own answers give it.
+
+    Args:
+        judgement: The field's judgement, with its history.
+
+    Returns:
+        One entry per reason for which the field ever waited, from the start of its latest
+        spell; the judge decides when a Final field still waits (D-731, D-273).
+    """
+    history = judgement.history
+    return tuple(
+        QueueEntry(reason, spell.since.stamp, spell.since.record, waiting=spell.holds)
+        for reason, spell in zip(FIELD_REASONS, (history.flag, history.sensitive), strict=True)
+        if spell is not None
+    )
+
+
+def drawn_entries(
+    sequence: SequenceId, fields: Iterable[DrawnField], now: SequenceDraw | None
+) -> dict[FieldOfASequenceId, tuple[QueueEntry, ...]]:
+    """Give each field's entries from the draws of its sequence.
+
+    Args:
+        sequence: The sequence.
+        fields: Every field of the sequence, with the entries that its earlier draws gave.
+        now: The draw of the sequence, or None while a field is not Final.
+
+    Returns:
+        The drawn entries of each field that holds any. A drawn field waits while it stays
+        Final and no expert or specialist has answered it since its draw (D-731, D-935).
+    """
+    value = None if now is None else draw(sequence, now.shares.version, now.last_final.stamp)
+    found: dict[FieldOfASequenceId, tuple[QueueEntry, ...]] = {}
+    for drawn in fields:
+        taken = _taken(drawn, now, value)
+        entries = tuple(
+            QueueEntry(
+                reason,
+                entered.stamp,
+                entered.record,
+                waiting=drawn.final_through(entered) and not drawn.checked_after(entered),
+            )
+            for reason in DRAWN_REASONS
+            if (entered := _entered(drawn, reason, now, taken)) is not None
+        )
+        if entries:
+            found[drawn.field] = entries
+    return found
+
+
+def _taken(
+    drawn: DrawnField, now: SequenceDraw | None, value: float | None
+) -> frozenset[ReviewReason]:
+    if now is None or value is None:
+        return frozenset()
+    reasons = (
+        (ReviewReason.RANDOM_CHECK, value < now.shares.random_check),
+        (ReviewReason.BLANK_DRAWN_FOR_THE_AUDIT, drawn.blank and value < now.shares.blank_audit),
+    )
+    return frozenset(reason for reason, chosen in reasons if chosen)
+
+
+def _entered(
+    drawn: DrawnField,
+    reason: ReviewReason,
+    now: SequenceDraw | None,
+    taken: frozenset[ReviewReason],
+) -> ArrivalKey | None:
+    earlier = drawn.earlier.get(reason)
+    if now is not None and earlier == now.entered:
+        # The draw at that arrival decides its own entry afresh, so drawing again changes nothing.
+        earlier = None
+    if earlier is not None and drawn.final_through(earlier):
+        # The check asks the expert for every field that was Final at the draw, so a field that
+        # stayed Final keeps its entry while another field of the sequence leaves Final and a
+        # later draw passes (D-731, D-935).
+        return earlier
+    if reason in taken and now is not None:
+        return now.entered
+    # A field that left Final since its draw keeps the entry, which waits no more (D-731).
+    return earlier
+
+
+# The version in force at an arrival is the latest that had arrived by then; a version is in
+# force from its arrival until the next version's arrival (C12, D-1095). Records of one file
+# share a stamp, so a version and an answer in one file are ordered by their records'
+# identifiers, as every computer orders arrivals (D-1091).
+_VERSION_AT: Final = (
+    "SELECT number, random_check_share, blank_audit_share FROM consensus_rule"
+    " WHERE organisation = ? AND (arrived_at, arrived_record) <= (?, ?)"
+    " ORDER BY arrived_at DESC, arrived_record DESC LIMIT 1"
+)
+# A row names the track whose counted removal ended it, so the draw leaves the row out from that
+# removal's arrival on (UC-02 V7.4, D-1085). A row of a field answered once per sequence names no
+# track, and a waiting removal has no arrival yet, so neither one leaves the draw.
+_FIELDS_OF: Final = (
+    "SELECT f.id, f.state, f.final_stamp, f.final_record, f.final_blank, o.organisation,"
+    " EXISTS (SELECT 1 FROM removal_record r WHERE r.removed = f.track"
+    "  AND r.arrived_at IS NOT NULL)"
+    " FROM field_of_a_sequence f JOIN observation_field o ON o.id = f.field"
+    " WHERE f.sequence = ? ORDER BY f.id"
+)
+_TRACKS_ENDED: Final = (
+    "SELECT r.arrived_at, r.id FROM removal_record r JOIN track t ON t.id = r.removed"
+    " WHERE t.sequence = ? AND r.arrived_at IS NOT NULL"
+)
+# Only an expert's or a specialist's counted answer checks a drawn field (D-731).
+_EXPERT_ANSWERS: Final = (
+    "SELECT b.field_of_a_sequence, b.arrived_at, b.id FROM observation b"
+    " JOIN answer a ON a.id = b.id JOIN field_of_a_sequence f ON f.id = b.field_of_a_sequence"
+    " WHERE f.sequence = ? AND a.counted = 1 AND b.arrived_at IS NOT NULL"
+    " AND a.author_role IN (SELECT value FROM json_each(?))"
+)
+_DRAWN_BEFORE: Final = (
+    "SELECT q.field_of_a_sequence, q.reason, q.entered_queue_at, q.entered_queue_record"
+    " FROM review_queue_entry q JOIN field_of_a_sequence f ON f.id = q.field_of_a_sequence"
+    " WHERE f.sequence = ? AND q.entered_queue_record IS NOT NULL"
+    " AND q.reason IN (SELECT value FROM json_each(?))"
+)
+
+
+class ReviewQueue:
+    """Writes the review queue's entries of the fields that the rule judged again."""
+
+    def __init__(self, connection: sqlite3.Connection) -> None:
+        """Keep the connection to the module's own file, inside the subscriber's transaction.
+
+        Args:
+            connection: The connection to Annotation's own file.
+        """
+        self._connection = connection
+
+    def keep(self, field: FieldOfASequenceId, judgement: FieldJudgement) -> None:
+        """Write the entries that a field's own answers give it, in place of the earlier ones.
+
+        Args:
+            field: The field of the sequence.
+            judgement: The judgement just written for it.
+        """
+        self._replace(field, FIELD_REASONS, field_entries(judgement))
+
+    def draw_sequences_of(self, fields: Iterable[FieldOfASequenceId]) -> None:
+        """Draw again the sequence of each field, since a field's change may start or end a draw.
+
+        Args:
+            fields: The fields judged again.
+        """
+        found = self._connection.execute(
+            "SELECT DISTINCT sequence FROM field_of_a_sequence"
+            " WHERE id IN (SELECT value FROM json_each(?)) ORDER BY sequence",
+            (json.dumps(sorted(str(field) for field in fields)),),
+        ).fetchall()
+        for (sequence,) in found:
+            self._draw(SequenceId(uuid.UUID(str(sequence))))
+
+    def _draw(self, sequence: SequenceId) -> None:
+        rows = [
+            _FieldRow.read(row) for row in self._connection.execute(_FIELDS_OF, (str(sequence),))
+        ]
+        kept = [row for row in rows if not row.ended]
+        checked = self._expert_answers(sequence)
+        earlier = self._drawn_before(sequence)
+        fields = [
+            DrawnField(
+                row.field,
+                row.final_since,
+                row.final_blank,
+                checked.get(row.field),
+                earlier=MappingProxyType(earlier.get(row.field, {})),
+            )
+            for row in kept
+        ]
+        last = _last_final(fields)
+        shares = None if last is None else self._shares_at(kept[0].organisation, last)
+        now = (
+            None
+            if last is None or shares is None
+            else SequenceDraw(last, shares, self._last_ended(sequence))
+        )
+        drawn = drawn_entries(sequence, fields, now)
+        for final in fields:
+            self._replace(final.field, DRAWN_REASONS, drawn.get(final.field, ()))
+        for row in rows:
+            if row.ended:
+                # Nobody answers an ended track's rows, so no expert could end a drawn wait
+                # there, and the rows leave the draw with their entries (UC-02 V7.4).
+                self._replace(row.field, DRAWN_REASONS, ())
+
+    def _last_ended(self, sequence: SequenceId) -> ArrivalKey | None:
+        ended = [
+            _key(stamp, record)
+            for stamp, record in self._connection.execute(_TRACKS_ENDED, (str(sequence),))
+        ]
+        return max(ended, key=arrival_order, default=None)
+
+    def _expert_answers(self, sequence: SequenceId) -> dict[FieldOfASequenceId, ArrivalKey]:
+        roles = json.dumps(sorted(role.value for role in EXPERT_ROLES))
+        latest: dict[FieldOfASequenceId, ArrivalKey] = {}
+        for field, stamp, record in self._connection.execute(
+            _EXPERT_ANSWERS, (str(sequence), roles)
+        ):
+            key = _key(stamp, record)
+            known = latest.get(_field_of(field))
+            if known is None or arrival_order(key) > arrival_order(known):
+                latest[_field_of(field)] = key
+        return latest
+
+    def _drawn_before(
+        self, sequence: SequenceId
+    ) -> dict[FieldOfASequenceId, dict[ReviewReason, ArrivalKey]]:
+        reasons = json.dumps([reason.value for reason in DRAWN_REASONS])
+        earlier: dict[FieldOfASequenceId, dict[ReviewReason, ArrivalKey]] = {}
+        for field, reason, stamp, record in self._connection.execute(
+            _DRAWN_BEFORE, (str(sequence), reasons)
+        ):
+            earlier.setdefault(_field_of(field), {})[ReviewReason(reason)] = _key(stamp, record)
+        return earlier
+
+    def _shares_at(self, organisation: OrganisationId, last: ArrivalKey) -> DrawShares | None:
+        found = self._connection.execute(
+            _VERSION_AT, (str(organisation), to_column(last.stamp), str(last.record))
+        ).fetchone()
+        if found is None:
+            # No version had arrived by then, so no rule decides the draw and the sequence
+            # stays out; the founding's version arrives with an organisation's first records.
+            return None
+        number, random_check, blank_audit = found
+        return DrawShares(int(number), float(random_check), float(blank_audit))
+
+    def _replace(
+        self,
+        field: FieldOfASequenceId,
+        reasons: Iterable[ReviewReason],
+        entries: Iterable[QueueEntry],
+    ) -> None:
+        # The rule owns only the entries of its own reasons. An expert's doubt from an analysis
+        # has the reason «doubted in an analysis», the only one that names who raised it, and
+        # comes from her own record (A105, D-1014, doubt_field P3), so it stays.
+        self._connection.execute(
+            "DELETE FROM review_queue_entry WHERE field_of_a_sequence = ?"
+            " AND reason IN (SELECT value FROM json_each(?))",
+            (str(field), json.dumps([reason.value for reason in reasons])),
+        )
+        self._connection.executemany(
+            "INSERT INTO review_queue_entry (id, reason, entered_queue_at, waiting, raised_by,"
+            " field_of_a_sequence, entered_queue_record) VALUES (?, ?, ?, ?, NULL, ?, ?)",
+            [
+                (
+                    str(entry_identifier(field, entry.reason)),
+                    entry.reason.value,
+                    to_column(entry.entered_queue_at),
+                    entry.waiting,
+                    str(field),
+                    str(entry.entered_queue_record),
+                )
+                for entry in entries
+            ],
+        )
+
+
+def entry_identifier(field: FieldOfASequenceId, reason: ReviewReason) -> uuid.UUID:
+    """Give the identifier of a field's entry for one reason, the same on every computer.
+
+    Args:
+        field: The field of the sequence.
+        reason: The reason of the entry.
+
+    Returns:
+        The identifier, derived from the field and the reason (C52 of D-1079).
+    """
+    return uuid.uuid5(field, f"annotation: review queue: {reason.value}")
+
+
+def _last_final(fields: Sequence[DrawnField]) -> ArrivalKey | None:
+    # A sequence is Final when every field of it is Final, and the record that made its last
+    # field Final is the latest of their arrivals (D-1085).
+    known = [final.final_since for final in fields if final.final_since is not None]
+    if not fields or len(known) < len(fields):
+        return None
+    return max(known, key=arrival_order)
+
+
+@dataclass(frozen=True)
+class _FieldRow:
+    """One field of a sequence, as the draw reads it from Annotation's own file."""
+
+    field: FieldOfASequenceId
+    final_since: ArrivalKey | None
+    final_blank: bool
+    organisation: OrganisationId
+    ended: bool
+
+    @classmethod
+    def read(cls, row: Sequence[object]) -> "_FieldRow":
+        """Name the columns of one row of the query of a sequence's fields.
+
+        Args:
+            row: The row, in the column order of that query.
+
+        Returns:
+            The row with each column named; a field that is not Final has no arrival.
+        """
+        field, state, stamp, record, blank, organisation, ended = row
+        final = state == FieldState.FINAL.value and stamp is not None and record is not None
+        return cls(
+            _field_of(field),
+            _key(stamp, record) if final else None,
+            bool(blank),
+            OrganisationId(uuid.UUID(str(organisation))),
+            bool(ended),
+        )
+
+
+def _key(stamp: object, record: object) -> ArrivalKey:
+    return ArrivalKey(dt.datetime.fromisoformat(str(stamp)), RecordId(uuid.UUID(str(record))))
+
+
+def _field_of(text: object) -> FieldOfASequenceId:
+    return FieldOfASequenceId(uuid.UUID(str(text)))

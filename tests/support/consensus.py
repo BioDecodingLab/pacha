@@ -175,6 +175,32 @@ class VoteScene:
         self.arrive_written()
         return voter
 
+    def make_species(self, *, sensitive: bool) -> None:
+        """Make the list the species field and its first value a species.
+
+        Args:
+            sensitive: Whether the rule in force marks the species sensitive (D-696, D-948).
+        """
+        name = "Tapirus pinchaque" if sensitive else "Odocoileus virginianus"
+        with self.world.own.transaction() as connection:
+            connection.execute(
+                "UPDATE observation_field SET kind = 'species' WHERE id = ?",
+                (str(self.answers.listed),),
+            )
+            connection.execute(
+                "INSERT INTO species (id, scientific_name, rank, sensitive,"
+                " identified_individually) VALUES (?, ?, 'species', ?, 0)",
+                (str(self.answers.values[0]), name, int(sensitive)),
+            )
+
+    def term_blank_and_animal(self) -> None:
+        """Give the list's two values the terms that «Vacía» and «Animal» carry (D-083)."""
+        with self.world.own.transaction() as connection:
+            for value, term in zip(self.answers.values, ("blank", "animal"), strict=True):
+                connection.execute(
+                    "UPDATE field_value SET camtrap_term = ? WHERE id = ?", (term, str(value))
+                )
+
     def answer(
         self, voter: Voter, value: FieldValueId | None = None, *, count: str | None = "2"
     ) -> None:

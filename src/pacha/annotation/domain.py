@@ -21,6 +21,7 @@ from typing import ClassVar, Final, NewType, Self
 
 from pydantic import JsonValue
 
+from pacha.annotation.consensus.draw import draw
 from pacha.annotation.frames import FrameOrder
 from pacha.shared_kernel.dtos import (
     AnimalToIdentify,
@@ -7097,9 +7098,23 @@ class ConsensusRule:
     def draw(self, sequence: SequenceId, last_final_arrival: dt.datetime) -> float:
         """Derived query: computes its answer from stored data and changes nothing.
 
+        The value hashes the sequence, this version's number and the arrival, so every computer
+        draws the same sequences (D-1085, D-1092, D-1095). The sequence enters the random check
+        below random_check_share, and a Final blank of it enters the blank sweep below
+        blank_audit_share.
+
         Steps that call it: get_sequence_view 11.
+
+        Args:
+            sequence: The sequence.
+            last_final_arrival: The arrival stamp of the record that made its last field Final.
+                The caller picks the version in force at that arrival and calls its ``draw``,
+                as the definition ``drawn`` of get_sequence_view does (D-1095).
+
+        Returns:
+            The sequence's value in the draw, from 0 up to 1.
         """
-        raise NotImplementedError
+        return draw(sequence, self.number, last_final_arrival)
 
 
 class Audit:

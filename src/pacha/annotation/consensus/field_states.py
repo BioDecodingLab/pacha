@@ -10,10 +10,11 @@ A field of a sequence is judged again whenever something that the consensus rule
 Every computer runs the same rule over the same rows, so a replay in arrival order rebuilds the
 same states (C52 of D-1079). The state columns of ``field_of_a_sequence`` and the values of each
 Final field in ``field_of_a_sequence_final_values`` are a read model, and no record ever carries
-a state. Beside the answers, the rule reads the sensitive species of the rule in force, the
-blank of «Tipo de observación», the detector's boxes on the sequence by their arrival and,
-through Synchronisation and membership's view, the experts on hand when each answer arrived
-(D-273, D-277, D-741).
+a state. The review queue follows each judgement, and the draw of the random check follows each
+sequence whose fields are all Final (pacha.annotation.consensus.review_queue). Beside the
+answers, the rule reads the sensitive species of the rule in force, the blank of «Tipo de
+observación», the detector's boxes on the sequence by their arrival and, through Synchronisation
+and membership's view, the experts on hand when each answer arrived (D-273, D-277, D-741).
 """
 
 import datetime as dt
@@ -26,6 +27,7 @@ from typing import Any, Final
 
 from pacha.annotation.consensus.experts import ExpertsInForce, ExpertsOnHand
 from pacha.annotation.consensus.judgement import Detector, FieldJudgement, judge
+from pacha.annotation.consensus.review_queue import ReviewQueue
 from pacha.annotation.consensus.rule import (
     CountedAnswer,
     FieldShape,
@@ -43,7 +45,7 @@ from pacha.shared_kernel.enumerations import (
     FieldKind,
     Role,
 )
-from pacha.shared_kernel.files import OwnFile
+from pacha.shared_kernel.files import OwnFile, to_column
 from pacha.shared_kernel.identifiers import (
     FieldOfASequenceId,
     FieldValueId,
@@ -256,10 +258,13 @@ class FieldStates:
         ]
 
     def _write(self, field: FieldOfASequenceId, judgement: FieldJudgement) -> None:
+        # The arrival that made the field Final is kept for the draw of its sequence (D-1085).
+        final = judgement.history.final_since
         self._connection.execute(
             "UPDATE field_of_a_sequence SET state = ?, final_kind = ?, final_number = ?,"
             " lead = ?, answers_still_needed = ?, needs_another_expert = ?,"
-            " final_under_waiver = ?, names_sensitive_species = ?, disputed_blank = ? WHERE id = ?",
+            " final_under_waiver = ?, names_sensitive_species = ?, disputed_blank = ?,"
+            " final_stamp = ?, final_record = ?, final_blank = ? WHERE id = ?",
             (
                 judgement.state.value,
                 None if judgement.final_kind is None else judgement.final_kind.value,
@@ -270,6 +275,9 @@ class FieldStates:
                 judgement.final_under_waiver,
                 judgement.names_sensitive_species,
                 judgement.disputed_blank,
+                None if final is None else to_column(final.stamp),
+                None if final is None else str(final.record),
+                judgement.final_blank,
                 str(field),
             ),
         )
@@ -312,8 +320,9 @@ class FieldJudge:
 
     The judge composes a handler with the rule, so the handlers of answers, doubts and rule
     versions stay as they are (C11 of D-1066). The judge names its parts in the subscriber's
-    declaration: the handler, the rule's function, the fields it touches and the reader of the
-    experts. A file kept by a release with another rule therefore replays every record once.
+    declaration: the handler, the rule's function, the fields it touches, the reader of the
+    experts and the review queue. A file kept by a release with another rule or another queue
+    therefore replays every record once.
     """
 
     def __init__(
@@ -368,11 +377,12 @@ class FieldJudge:
         reading = "" if self._experts is None else f" with {_qualified(type(self._experts))}"
         return (
             f"{reaction_name(self._inner)} judged by {kind.__module__}.{kind.__qualname__}"
+            f" queued by {_qualified(ReviewQueue)}"
             f" with {_qualified(judge)} over {self._touched.__name__}{reading}"
         )
 
     def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
-        """Derive the record's rows, then the state of each field it touched.
+        """Derive the record's rows, then the state and the queue entries of each field it touched.
 
         Args:
             record: The record.
@@ -380,8 +390,16 @@ class FieldJudge:
         """
         self._inner.handle(record, arrival)
         states = FieldStates(self._connection, self._experts)
+        queue = ReviewQueue(self._connection)
+        judged: list[FieldOfASequenceId] = []
         for field in dict.fromkeys(self._touched(self._connection, record, arrival)):
-            states.derive(field)
+            judgement = states.derive(field)
+            if judgement is not None:
+                queue.keep(field, judgement)
+                judged.append(field)
+        # A field's change may make its sequence Final or take it out of Final, so the draw of
+        # each sequence runs once its fields are judged (D-1085).
+        queue.draw_sequences_of(judged)
 
 
 class RoleAtArrival:
@@ -509,6 +527,33 @@ def recorded_field(
     """
     del connection, arrival  # The record's identifier names the row.
     return [FieldOfASequenceId(record.identifier)]
+
+
+def ended_fields(
+    connection: sqlite3.Connection, record: Record, arrival: ArrivalKey | None
+) -> list[FieldOfASequenceId]:
+    """Give the fields of the track that a removal names, once the removal arrives.
+
+    Nobody answers the rows of an ended track, so the draw leaves them out, and the removal's
+    arrival may leave every other field of the sequence Final. The judge therefore draws the
+    sequence again at that arrival, the same on every computer (D-1085, D-1091). A removal of
+    anything else names no track, and a waiting removal has no place yet in the arrival order.
+
+    Args:
+        connection: The connection to Annotation's own file.
+        record: The removal's record.
+        arrival: The record's arrival key, or None while the record waits.
+
+    Returns:
+        The fields of a sequence on the removed track, or nothing.
+    """
+    removed = record.body.get("removed")
+    if arrival is None or removed is None:
+        return []
+    rows = connection.execute(
+        "SELECT id FROM field_of_a_sequence WHERE track = ? ORDER BY id", (str(removed),)
+    ).fetchall()
+    return [_field_of(field) for (field,) in rows]
 
 
 def ruled_fields(

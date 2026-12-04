@@ -148,6 +148,8 @@ def test_the_rule_values_hold_one_attribute_for_each_parameter_column(tmp_path: 
         "number",
         "signed_at",
         "arrived_at",
+        # The record whose arrival put the version in force, which the draw orders by (D-1091).
+        "arrived_record",
         "in_force",
         "organisation",
         "organisation_ruled",
