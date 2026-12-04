@@ -22,9 +22,16 @@ import peewee
 from pacha.media import restore_rows, store_marks
 from pacha.media.assignment_media import access_lost_here
 from pacha.media.ports import MediaPorts
-from pacha.media.restores import RestoreMedium
 from pacha.media.store_ports import CardsInStore, StoredFile, StoreListing
-from pacha.media.store_rules import MARKING, Checked, Finding, Judgement, StoreProblem, judge
+from pacha.media.store_rules import (
+    MARKING,
+    Checked,
+    Finding,
+    Judgement,
+    StoreMedium,
+    StoreProblem,
+    judge,
+)
 from pacha.media.tables import CardMediumRow, MediaRow, StoreFindingRow
 from pacha.shared_kernel.enumerations import FileState, FolderKind, Role
 from pacha.shared_kernel.files import OwnRows, to_column
@@ -167,7 +174,7 @@ def _checked() -> list[Checked]:
         for row in CardMediumRow.select(CardMediumRow.id, CardMediumRow.card)
     }
     checked: list[Checked] = []
-    for medium in [*restore_rows.find_restore_media(None), *_brought_media()]:
+    for medium in [*_card_media(), *_brought_media()]:
         mark = marks.get(str(medium.id))
         # A marked medium shows the check's own state, so the rules read the one that the records
         # gave before it (UC-10 E20.2).
@@ -178,7 +185,21 @@ def _checked() -> list[Checked]:
     return checked
 
 
-def _brought_media() -> list[RestoreMedium]:
+def _card_media() -> list[StoreMedium]:
+    """Read the media that cards brought, with the columns that the rules need."""
+    return [
+        StoreMedium(
+            id=medium.id,
+            fingerprint=medium.fingerprint,
+            file_state=medium.file_state,
+            carries_gps=medium.carries_gps,
+            shared_copy_fingerprint=medium.shared_copy_fingerprint,
+        )
+        for medium in restore_rows.find_restore_media(None)
+    ]
+
+
+def _brought_media() -> list[StoreMedium]:
     """Read the reference photos that experts brought: the media that no card holds.
 
     A brought photo has a row in the table «media» and none in «card_medium». It carries no GPS,
@@ -186,22 +207,17 @@ def _brought_media() -> list[RestoreMedium]:
     The check reads each as a medium without a members' copy and without a backup place.
     """
     rows = (
-        MediaRow.select(MediaRow.id, MediaRow.fingerprint, MediaRow.size_bytes, MediaRow.file_state)
+        MediaRow.select(MediaRow.id, MediaRow.fingerprint, MediaRow.file_state)
         .where(MediaRow.id.not_in(CardMediumRow.select(CardMediumRow.id)))
         .order_by(MediaRow.id)
     )
     return [
-        RestoreMedium(
+        StoreMedium(
             id=MediaId(uuid.UUID(row.id)),
             fingerprint=Fingerprint(row.fingerprint),
-            size_bytes=int(row.size_bytes),
             file_state=FileState(row.file_state),
             carries_gps=False,
             shared_copy_fingerprint=None,
-            # A brought photo has no name on a card, so its identifier names it where a file
-            # name would.
-            file_name=row.id,
-            places=(),
         )
         # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
         for row in rows

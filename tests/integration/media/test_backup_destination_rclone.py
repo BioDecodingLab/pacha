@@ -23,7 +23,7 @@ from pacha.media.backup_destination import (
 from pacha.media.service import MediaService
 from pacha.media.shared_copies import shared_copy_of
 from pacha.media.tables import BackupPlaceRow, MediaRow
-from pacha.shared_kernel.dtos import NewBackupPlace
+from pacha.shared_kernel.dtos import NewBackupPlace, RestoreRequest
 from pacha.shared_kernel.enumerations import (
     BackupPlaceKind,
     DestinationProblemKind,
@@ -313,3 +313,56 @@ def test_a_password_that_did_not_lock_the_original_finds_no_file(
         destination.read_file(place, gps, other)
     with pytest.raises(FileNotFoundError):
         destination.read_file(place, MediaId(uuid.UUID(int=3)), None)
+
+
+@pytest.mark.parametrize("kind", list(BackupPlaceKind))
+def test_only_the_password_that_locked_the_originals_opens_the_coordinators_part(
+    scene: BackupScene, tmp_path: Path, kind: BackupPlaceKind
+) -> None:
+    place = _place(scene, tmp_path / "place", kind)
+    scene.world.service.back_up_media(scene.world.coordinator, scene.request(place))
+    destination = scene.world.ports.destination
+
+    assert destination.opens_coordinators_part(place, PASSWORD)
+    assert not destination.opens_coordinators_part(place, "another invented phrase")
+
+
+def test_a_place_that_holds_no_locked_original_is_opened_by_any_password(
+    scene: BackupScene, tmp_path: Path
+) -> None:
+    place = _place(scene, tmp_path / "place", BackupPlaceKind.DISK)
+    destination = scene.world.ports.destination
+
+    assert destination.opens_coordinators_part(place, "any invented phrase")
+
+
+@pytest.mark.parametrize("password", [PASSWORD, "another invented phrase"])
+def test_a_disk_whose_folder_is_gone_opens_no_part_under_any_password(
+    scene: BackupScene, tmp_path: Path, password: str
+) -> None:
+    folder = tmp_path / "place"
+    place = _place(scene, folder, BackupPlaceKind.DISK)
+    scene.world.service.back_up_media(scene.world.coordinator, scene.request(place))
+    shutil.rmtree(folder)
+    destination = scene.world.ports.destination
+    request = RestoreRequest(backup=place, deployment=None)
+
+    with pytest.raises(ConnectionError):
+        destination.opens_coordinators_part(place, password)
+    with pytest.raises(ConnectionError):
+        scene.world.service.get_restore_password_check(scene.world.coordinator, request, password)
+
+    assert not destination.connected(place)
+
+
+def test_checking_a_password_writes_nothing_on_the_place(
+    scene: BackupScene, tmp_path: Path
+) -> None:
+    folder = tmp_path / "place"
+    place = _place(scene, folder, BackupPlaceKind.DISK)
+    scene.world.service.back_up_media(scene.world.coordinator, scene.request(place))
+    before = sorted(str(path) for path in folder.rglob("*"))
+
+    scene.world.ports.destination.opens_coordinators_part(place, "another invented phrase")
+
+    assert sorted(str(path) for path in folder.rglob("*")) == before

@@ -7,7 +7,7 @@ grow (D-1047, D-1114).
 """
 
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 import pytest
@@ -17,6 +17,8 @@ from pacha.shared_kernel.enumerations import PersonStatus, Role
 from pacha.shared_kernel.identifiers import PersonId
 from pacha.synchronisation import errors
 from tests.acceptance.steps.scenario import PENDING, Step
+from tests.scenario_bindings.synchronisation.people_media import FLOWS as PEOPLE_MEDIA_FLOWS
+from tests.scenario_bindings.synchronisation.people_media import PeopleMedia
 from tests.support.founding import FoundingWorld
 from tests.support.people import NUNO, add_person, founded_world, grant_of, no_changes, set_inactive
 
@@ -33,21 +35,28 @@ def open_world(folder: Path) -> Iterator["_Uc36"]:
     Yields:
         The world, which the scenario arranges, acts on and reads.
     """
-    with founded_world(folder) as (world, coordinator):
-        yield _Uc36(world, coordinator)
+    with ExitStack() as stack, founded_world(folder) as (world, coordinator):
+        yield _Uc36(world, coordinator, folder, stack)
 
 
 class _Uc36:
     """The world of one scenario of UC-36, as the harness drives it."""
 
-    def __init__(self, world: FoundingWorld, coordinator: PersonId) -> None:
+    def __init__(
+        self, world: FoundingWorld, coordinator: PersonId, folder: Path, stack: ExitStack
+    ) -> None:
         self._world = world
         self._coordinator = coordinator
+        # V9 and V10 read Media's backups and media beside the people, on a second world.
+        self._media = PeopleMedia.open(world, coordinator, folder, stack)
         self._person: PersonId | None = None
         self._refused: Exception | None = None
 
     def given(self, step: Step) -> None:
         """Arrange the person that E13 anonymised; every other flow waits for its queries."""
+        if step.flow in PEOPLE_MEDIA_FLOWS:
+            self._media.given(step)
+            return
         if step.flow != "E13":
             pytest.skip(f"{PENDING} UC-36 flow {step.flow} waits for the queries of its steps")
         world = self._world
@@ -62,7 +71,9 @@ class _Uc36:
 
     def when(self, step: Step) -> None:
         """Let the coordinator try to grant the anonymised person a role, and keep the refusal."""
-        del step  # E13 has one act.
+        if step.flow in PEOPLE_MEDIA_FLOWS:
+            self._media.when(step)
+            return
         assert self._person is not None
         changes = PersonChanges.model_validate(
             {**no_changes(), "roles_to_grant": (grant_of(Role.ANNOTATOR),)}
@@ -74,6 +85,8 @@ class _Uc36:
 
     def then(self, step: Step) -> bool:
         """Read what E13 states: the refusal, then the status and what the person keeps."""
+        if step.flow in PEOPLE_MEDIA_FLOWS:
+            return self._media.then(step)
         if "refuses" in step.text:
             return isinstance(self._refused, errors.AnonymisedStaysInactive)
         assert self._person is not None
@@ -89,4 +102,4 @@ class _Uc36:
 
     def snapshot(self) -> bytes:
         """Digest the module's file, the waiting records, the cloud store and the secure store."""
-        return self._world.snapshot()
+        return self._world.snapshot() + b"|" + self._media.snapshot()

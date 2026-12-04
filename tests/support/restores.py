@@ -54,6 +54,12 @@ class RestoreScene:
         """Give Media's world."""
         return self.backups.world
 
+    def know_second_deployment(self) -> None:
+        """Show the second deployment in the view of deployments, with or without media."""
+        self.world.reads.deployments[SECOND_DEPLOYMENT] = deployment_view().model_copy(
+            update={"code": "CAM04"}
+        )
+
     def import_second_card(self) -> None:
         """Import the second card into the second deployment, before the backup."""
         first = local(2025, 10, 6, 9, 0)
@@ -62,10 +68,7 @@ class RestoreScene:
             for name, content in zip(SECOND_PHOTOS, burst(first, [2]).values(), strict=True)
         }
         self.world.source.add_card(SECOND_CARD, files)
-        reads = self.world.reads
-        reads.deployments[SECOND_DEPLOYMENT] = deployment_view().model_copy(
-            update={"code": "CAM04"}
-        )
+        self.know_second_deployment()
         placements = tuple(FilePlacement(file=file, deployment=SECOND_DEPLOYMENT) for file in files)
         self.world.import_card(SECOND_CARD, file_placements=placements)
         self.world.shell.later()
@@ -81,13 +84,16 @@ class RestoreScene:
         """Back every card up onto a place already recorded, under the password in force."""
         self.world.service.back_up_media(self.world.coordinator, self._every_card(place))
 
-    def damage_copy(self, file_name: str) -> None:
-        """Spoil a file's copy on the disk, then check every copy on the disk again.
+    def damage_copy(self, *file_names: str) -> None:
+        """Spoil the copy of each file on the disk, then check every copy on the disk again once.
 
-        The spoiled copy then counts no more, while the disk stays in use (UC-14 E13; MB14).
+        The spoiled copies then count no more, while the disk stays in use (UC-14 E13; MB14). One
+        check serves all the files, since a second run would copy a file whose copy stopped
+        counting again.
         """
         assert self.place is not None, "back the card up first"
-        self.world.destination.copies[self.place][self.medium(file_name)] = b"damaged on disk"
+        for file_name in file_names:
+            self.world.destination.copies[self.place][self.medium(file_name)] = b"damaged on disk"
         self.world.service.back_up_media(
             self.world.coordinator, self._every_card(self.place, verify_again=True)
         )

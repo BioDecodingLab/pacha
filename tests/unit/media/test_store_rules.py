@@ -12,9 +12,8 @@ from collections.abc import Sequence
 from hypothesis import given
 from hypothesis import strategies as st
 
-from pacha.media.restores import RestoreMedium
 from pacha.media.store_ports import StoredFile
-from pacha.media.store_rules import Checked, Finding, StoreProblem, judge
+from pacha.media.store_rules import Checked, Finding, StoreMedium, StoreProblem, judge
 from pacha.shared_kernel.enumerations import FileState, FolderKind
 from pacha.shared_kernel.identifiers import CardId, MediaId
 from pacha.shared_kernel.values import Fingerprint
@@ -35,15 +34,12 @@ def _medium(
     gps: bool = False,
     marked: bool = False,
 ) -> Checked:
-    medium = RestoreMedium(
+    medium = StoreMedium(
         id=MediaId(uuid.UUID(int=100 + number)),
         fingerprint=Fingerprint(_sha(f"original {number}")),
-        size_bytes=10,
         file_state=state,
         carries_gps=gps,
         shared_copy_fingerprint=Fingerprint(_sha(f"copy {number}")) if gps else None,
-        file_name=f"IMG_{number:04}.JPG",
-        places=(),
     )
     return Checked(medium, CARD, marked=marked)
 

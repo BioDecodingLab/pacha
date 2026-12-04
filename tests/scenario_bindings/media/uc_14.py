@@ -53,6 +53,8 @@ from tests.scenario_bindings.media.register_visits import (
     RegisterVisits,
 )
 from tests.scenario_bindings.media.regroup_and_correct import RegroupAndCorrect
+from tests.scenario_bindings.media.restore_flows import FLOWS as RESTORE_FLOWS
+from tests.scenario_bindings.media.restore_flows import RestoreFlows
 from tests.scenario_bindings.media.shared_import import SharedClaims
 from tests.support.card_queries import OTHER_DEPLOYMENT, plain_request
 from tests.support.clock_cards import (
@@ -191,6 +193,7 @@ class ImportScenarioWorld:
         self.visits = RegisterVisits(world, self._stack)
         self.again = CopyAgain(world)
         self.later = RegroupAndCorrect(world)
+        self.restores = RestoreFlows(world)
 
     @property
     def folder(self) -> str:
@@ -239,6 +242,9 @@ class ImportScenarioWorld:
 
     def given(self, step: Step) -> None:
         """Arrange the card, the deployment and the visits that the step describes."""
+        if step.flow in RESTORE_FLOWS:
+            self.restores.given(step)
+            return
         text = step.text
         for pattern, arrange in self._givens():
             found = re.search(pattern, text)
@@ -553,6 +559,9 @@ class ImportScenarioWorld:
 
     def when(self, step: Step) -> None:
         """Act as the step says: give the card, answer, import it, or cancel it."""
+        if step.flow in RESTORE_FLOWS:
+            self.restores.when(step)
+            return
         text = step.text
         for pattern, act in self._whens():
             if re.search(pattern, text) is not None:
@@ -768,6 +777,8 @@ class ImportScenarioWorld:
 
     def then(self, step: Step) -> bool:
         """Tell whether the step's claim holds, reading through the queries and the rows."""
+        if step.flow in RESTORE_FLOWS:
+            return self.restores.then(step)
         text = step.text
         for pattern, claim in self._thens():
             found = re.search(pattern, text)
