@@ -7,7 +7,6 @@ These tests stand in an invented command for cargo-deny and a temporary folder f
 The queue's lock is held either by the test itself or by a first queued run.
 """
 
-import fcntl
 import os
 import shutil
 import subprocess
@@ -18,6 +17,8 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 import pytest
+
+from tests.support import flock_queues
 
 REPOSITORY = Path(__file__).resolve().parents[3]
 LIBRARY = REPOSITORY / "scripts" / "lib" / "advisories.sh"
@@ -55,10 +56,7 @@ def _queue_lock(cargo_home: Path) -> Path:
 @contextmanager
 def _held_queue(cargo_home: Path) -> Iterator[None]:
     """Hold the queue's lock, as another check run of the node would, until the block ends."""
-    lock = _queue_lock(cargo_home)
-    lock.parent.mkdir(parents=True, exist_ok=True)
-    with lock.open("w", encoding="utf-8") as handle:
-        fcntl.flock(handle, fcntl.LOCK_EX)
+    with flock_queues.held_lock(_queue_lock(cargo_home)):
         yield
 
 
@@ -200,17 +198,9 @@ def test_a_run_that_finds_another_run_in_the_queue_does_not_start_beside_it(
 def test_flock_waits_as_long_as_the_setting_says_and_30_minutes_when_it_is_unset(
     tmp_path: Path, setting: str | None, wait: str
 ) -> None:
-    # A stand-in flock, first on the PATH, writes down its arguments and hands the call to the
-    # real flock, so the run still takes the queue's lock.
-    stand_ins = tmp_path / "bin"
-    stand_ins.mkdir()
-    arguments = tmp_path / "flock-arguments"
-    stand_in = stand_ins / "flock"
-    stand_in.write_text(
-        f'#!{BASH}\nprintf "%s\\n" "$@" >"{arguments}"\nexec "{FLOCK}" "$@"\n', encoding="utf-8"
-    )
-    stand_in.chmod(0o755)
-    path = f"{stand_ins}{os.pathsep}{os.environ['PATH']}"
+    # The run still takes the queue's lock, through the real flock behind the stand-in.
+    assert FLOCK is not None
+    path, arguments = flock_queues.recording_flock(tmp_path, FLOCK)
 
     result = _run(f'"{BASH}" -c "exit 0"', tmp_path, setting, path=path)
 
@@ -221,16 +211,11 @@ def test_flock_waits_as_long_as_the_setting_says_and_30_minutes_when_it_is_unset
 def test_without_flock_the_command_runs_at_once_and_the_run_returns_its_status(
     tmp_path: Path,
 ) -> None:
-    # The PATH holds only touch, as a computer without flock, such as a Mac, would offer.
-    tools = tmp_path / "bin"
-    tools.mkdir()
-    (tools / "touch").symlink_to(TOUCH)
     marker = tmp_path / "cargo-deny-ran"
+    path = flock_queues.path_without_flock(tmp_path)
 
     with _held_queue(tmp_path):
-        result = _run(
-            f'"{BASH}" -c \'touch "{marker}"; exit 3\'', tmp_path, SHORT_WAIT, path=str(tools)
-        )
+        result = _run(f'"{BASH}" -c \'touch "{marker}"; exit 3\'', tmp_path, SHORT_WAIT, path=path)
 
     assert result.returncode == 3
     assert marker.is_file()

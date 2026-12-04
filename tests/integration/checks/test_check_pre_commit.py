@@ -1,15 +1,17 @@
-"""Run the check «pre-commit» of scripts/check.sh with a stand-in pre-commit and the real queue.
+"""Run the check «pre-commit» of scripts/check.sh with a stand-in pre-commit and the real queues.
 
-The check runs pre-commit twice on one selection of files: every hook but cargo-deny first,
-then the hook cargo-deny alone in the queue of scripts/lib/advisories.sh, since every check
-run on the node shares cargo-deny's advisory database (D-1119). The selection is the list of
-files that a branch changes, or every tracked file through --all-files when the branch changes
-none. The check keeps its status by hand across the two runs, so these tests show that it
-still runs every hook once on that selection and fails when any hook fails. Each test arranges
-a throwaway repository with a main, an origin/main and a branch, as test_hook_files.py does.
-The stand-in pre-commit knows three hooks of the hooks file. It logs each hook that it runs,
-whether the queue was held at that moment, the Rust build folder that the run's slot gives it
-and the options that it received.
+The check runs pre-commit up to three times on one selection of files: every hook but vitest
+and cargo-deny first; then the hook vitest alone in the queue of scripts/lib/browsers.sh,
+since it starts Chromium as other runs on the node do; then the hook cargo-deny alone in the
+queue of scripts/lib/advisories.sh, since every check run on the node shares cargo-deny's
+advisory database (D-1119). The hook vitest takes its turn only when the selection holds a
+TypeScript file or is --all-files. The selection is the list of files that a branch changes, or
+every tracked file through --all-files when the branch changes none. The check keeps its status
+by hand across the runs, so these tests show that it still runs every hook once on that
+selection and fails when any hook fails. Each test arranges a throwaway repository with a main,
+an origin/main and a branch, as test_hook_files.py does. The stand-in pre-commit knows four
+hooks of the hooks file. It logs each hook that it runs, whether each queue was held at that
+moment, the Rust build folder that the run's slot gives it and the options that it received.
 """
 
 import os
@@ -27,24 +29,29 @@ from tests.support.throwaway_git import isolated_git_environment
 REPOSITORY = Path(__file__).resolve().parents[3]
 CHECK_SCRIPT = REPOSITORY / "scripts" / "check.sh"
 ADVISORIES_LIBRARY = REPOSITORY / "scripts" / "lib" / "advisories.sh"
+CACHES_LIBRARY = REPOSITORY / "scripts" / "lib" / "caches.sh"
+BROWSERS_LIBRARY = REPOSITORY / "scripts" / "lib" / "browsers.sh"
 BASE_LIBRARY = REPOSITORY / "scripts" / "lib" / "base.sh"
 BASH = shutil.which("bash") or "bash"
 GIT = shutil.which("git") or "git"
 FLOCK = shutil.which("flock")
-HOOKS = ("ruff-lint", "cargo-deny", "vale")
+HOOKS = ("ruff-lint", "vitest", "cargo-deny", "vale")
 # The slot of the lasting Rust build folder that check.sh takes before this check starts.
 RUST_TARGET = "/slots/rust-target/1"
 FIRST_FILES = {"core.py": "one", "kept.txt": "kept"}
-# Each selection gives the files that the branch writes and the options that both calls of
-# pre-commit must then receive. git lists the changed files in the order of their paths.
+# Each selection gives the files that the branch writes and the options that every call of
+# pre-commit must then receive. git lists the changed files in the order of their paths. The
+# hook vitest runs on each of these selections.
 SELECTIONS = [
     pytest.param(
-        {"core.py": "two", "rust/Cargo.toml": "[package]"},
-        "--files core.py rust/Cargo.toml",
+        {"core.py": "two", "rust/Cargo.toml": "[package]", "window/src/view.ts": "export {};"},
+        "--files core.py rust/Cargo.toml window/src/view.ts",
         id="branch-list",
     ),
     pytest.param({}, "--all-files", id="no-changed-file"),
 ]
+# A branch that changes no file of the hook vitest, which pre-commit would skip.
+WITHOUT_WINDOW_FILES = {"core.py": "two", "rust/Cargo.toml": "[package]"}
 # As pre-commit does, the stand-in reads «run», then a hook's id when the call names one, then
 # the options. It runs each hook that the call selects and SKIP does not name, and fails when
 # one of them fails.
@@ -53,13 +60,16 @@ FAKE_PRE_COMMIT = """#!/usr/bin/env bash
 shift
 selected=
 case ${1-} in --* | '') ;; *) selected=$1; shift ;; esac
+state() {
+  flock --nonblock --conflict-exit-code 75 "$1" true
+  case $? in 0) echo free ;; 75) echo held ;; *) echo unreadable ;; esac
+}
 status=0
 for hook in $FAKE_HOOKS; do
   if [ -n "$selected" ] && [ "$hook" != "$selected" ]; then continue; fi
   case ",${SKIP-}," in *",$hook,"*) continue ;; esac
-  flock --nonblock --conflict-exit-code 75 "$QUEUE_LOCK" true
-  case $? in 0) queue=free ;; 75) queue=held ;; *) queue=unreadable ;; esac
-  echo "$hook queue=$queue concurrency=${PRE_COMMIT_NO_CONCURRENCY-unset}" \\
+  echo "$hook advisories=$(state "$QUEUE_LOCK") browsers=$(state "$BROWSER_LOCK")" \\
+    "concurrency=${PRE_COMMIT_NO_CONCURRENCY-unset}" \\
     "target=${CARGO_TARGET_DIR-unset} $*" >>"$FAKE_LOG"
   case " $FAKE_FAILING " in *" $hook "*) status=1 ;; esac
 done
@@ -73,29 +83,38 @@ pytestmark = [
 ]
 
 
-def _every_hook_once(selection: str) -> list[str]:
+def _every_hook_once(selection: str, *, vitest: bool = True) -> list[str]:
     """Give each hook's line in the stand-in's log, in the order of a check that passes.
 
-    The queue is free while the other hooks run and held while cargo-deny runs, every hook
-    builds in the run's slot of the Rust build folder, and every hook receives the same
-    selection of files.
+    Both queues are free while the other hooks run. The browser queue is held while vitest
+    runs, and the advisory queue while cargo-deny runs. Every hook builds in the run's slot of
+    the Rust build folder and receives the same selection of files.
+
+    Args:
+        selection: The options of the selection, which every hook receives.
+        vitest: Whether the selection holds a file of the hook vitest.
     """
-    return [
-        f"ruff-lint queue=free concurrency=1 target={RUST_TARGET} --color never {selection}",
-        f"vale queue=free concurrency=1 target={RUST_TARGET} --color never {selection}",
-        f"cargo-deny queue=held concurrency=1 target={RUST_TARGET} --color never {selection}",
+    settings = f"concurrency=1 target={RUST_TARGET} --color never {selection}"
+    lines = [
+        f"ruff-lint advisories=free browsers=free {settings}",
+        f"vale advisories=free browsers=free {settings}",
+        f"vitest advisories=free browsers=held {settings}",
+        f"cargo-deny advisories=held browsers=free {settings}",
     ]
+    return lines if vitest else [line for line in lines if not line.startswith("vitest ")]
 
 
 def _check_pre_commit() -> str:
-    """Give the function check_pre_commit as scripts/check.sh defines it.
+    """Give the function check_pre_commit as scripts/check.sh defines it, with what it calls.
 
     Returns:
-        The text from the line `check_pre_commit() {` to its closing brace at the first column.
+        The text from the line `VITEST_HOOK_FILES=...`, the pattern of the hook vitest, through
+        the function selection_reaches to the closing brace of check_pre_commit.
     """
     script = CHECK_SCRIPT.read_text(encoding="utf-8")
-    start = script.index("\ncheck_pre_commit() {\n") + len("\n")
-    end = script.index("\n}\n", start) + len("\n}\n")
+    start = script.index("\nVITEST_HOOK_FILES=") + len("\n")
+    function = script.index("\ncheck_pre_commit() {\n", start)
+    end = script.index("\n}\n", function) + len("\n}\n")
     return script[start:end]
 
 
@@ -168,12 +187,16 @@ def _run_check(
     cargo_home = folder / "cargo"
     queue_lock = cargo_home / "advisory-dbs" / "pacha-queue.lock"
     queue_lock.parent.mkdir(parents=True)
+    caches = folder / "caches"
+    caches.mkdir()
     # check.sh's `run` starts a tool from the project's environment; here it starts the
     # stand-in from the PATH, and the real queue and base of the libraries stay in place.
     program = "\n".join(
         [
             f". {shlex.quote(str(ADVISORIES_LIBRARY))}",
             f". {shlex.quote(str(BASE_LIBRARY))}",
+            f". {shlex.quote(str(CACHES_LIBRARY))}",
+            f". {shlex.quote(str(BROWSERS_LIBRARY))}",
             f"OUT={shlex.quote(str(out))}",
             f"RUST_TARGET={RUST_TARGET}",
             'run() { "$@"; }',
@@ -186,6 +209,11 @@ def _run_check(
         "CARGO_HOME": str(cargo_home),
         "ADVISORY_QUEUE_SECONDS": "60",
         "QUEUE_LOCK": str(queue_lock),
+        "PACHA_CHECK_CACHE": str(caches),
+        "BROWSER_QUEUE_SECONDS": "60",
+        "BROWSER_LOCK": str(caches / "browser-queue.lock"),
+        # The queue writes one line per turn into this file, as check.sh's start sets it.
+        "BROWSER_WAITS": str(folder / "browser-waits"),
         "FAKE_HOOKS": " ".join(HOOKS),
         "FAKE_FAILING": " ".join(failing),
         "FAKE_LOG": str(log),
@@ -201,14 +229,31 @@ def _run_check(
     return result.returncode, log.read_text(encoding="utf-8").splitlines()
 
 
+def _browser_turns(folder: Path) -> list[str]:
+    """Give the waits that the browser queue wrote, one line per turn of the check."""
+    waits = folder / "browser-waits"
+    return waits.read_text(encoding="utf-8").splitlines() if waits.exists() else []
+
+
 @pytest.mark.parametrize(("changes", "selection"), SELECTIONS)
-def test_the_check_runs_every_hook_once_and_the_hook_cargo_deny_last_in_the_queue(
+def test_the_check_runs_every_hook_once_with_vitest_and_cargo_deny_last_in_their_queues(
     tmp_path: Path, changes: dict[str, str], selection: str
 ) -> None:
     status, hooks_run = _run_check(tmp_path, changes, failing=())
 
     assert status == 0
     assert hooks_run == _every_hook_once(selection)
+    assert len(_browser_turns(tmp_path)) == 1
+
+
+def test_a_branch_without_files_of_the_hook_vitest_takes_no_turn_for_the_browsers(
+    tmp_path: Path,
+) -> None:
+    status, hooks_run = _run_check(tmp_path, WITHOUT_WINDOW_FILES, failing=("vitest",))
+
+    assert status == 0
+    assert hooks_run == _every_hook_once("--files core.py rust/Cargo.toml", vitest=False)
+    assert _browser_turns(tmp_path) == []
 
 
 @pytest.mark.parametrize("failing_hook", HOOKS)

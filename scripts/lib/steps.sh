@@ -10,17 +10,25 @@
 STEPS=()
 BESIDE=()
 
-# Run one step, write its status and print its line. The step's command decides its status.
+# Run one step, write its status and print its line. The step's command decides its status. A
+# step that waits in the queue of scripts/lib/browsers.sh notes its wait into the file that
+# BROWSER_WAITS names, and its line and status give that wait after its time, so the run's log
+# tells the wait apart from the step's run. Only such a step calls browser_waits_note, so a
+# script without browser steps may leave scripts/lib/browsers.sh out.
 _run_step() {
   local name=$1
   shift
   local began=$SECONDS
-  local status=failed
+  local status=failed note=
+  local BROWSER_WAITS=$OUT/$name.browser-waits
   if "$@" >"$OUT/$name.log" 2>&1; then
     status=passed
   fi
-  echo "$status $((SECONDS - began))" >"$OUT/$name.status"
-  printf 'step %-22s %-7s %5ss\n' "$name" "$status" "$((SECONDS - began))"
+  if [ -s "$BROWSER_WAITS" ]; then
+    note=$(browser_waits_note "$BROWSER_WAITS")
+  fi
+  echo "$status $((SECONDS - began)) $note" >"$OUT/$name.status"
+  printf 'step %-22s %-7s %5ss%s\n' "$name" "$status" "$((SECONDS - began))" "${note:+  $note}"
 }
 
 # Run one step in the foreground, so the next step starts when it ends.
