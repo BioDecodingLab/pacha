@@ -7,13 +7,13 @@ it into the cloud store (restore_from_backup). Each rule is a pure function, so 
 without a file or a place.
 """
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, replace
 from typing import Final
 
 from pacha.shared_kernel.enumerations import FileState, FolderKind
-from pacha.shared_kernel.identifiers import BackupPlaceId, MediaId
+from pacha.shared_kernel.identifiers import BackupPlaceId, DeploymentId, MediaId
 from pacha.shared_kernel.values import Fingerprint
 
 REPAIRABLE: Final = frozenset({FileState.UNVERIFIED, FileState.UNREADABLE})
@@ -39,6 +39,10 @@ class RestoreMedium:  # pylint: disable=too-many-instance-attributes  # A restor
             None when the medium has no such copy (D-881).
         file_name: The file's name on its card, which a failed restore names.
         places: The places not lost whose copy of the medium counts as verified, by name.
+        deployment: The deployment of the medium's card, which the restore plan groups by.
+        card: The label of the medium's card, which a failed restore names beside the file.
+        file_state_reason: The reason that came with the state, which tells how an erased file
+            was erased (RQ5 in docs/design/media.md); None when none came.
     """
 
     id: MediaId
@@ -49,6 +53,35 @@ class RestoreMedium:  # pylint: disable=too-many-instance-attributes  # A restor
     shared_copy_fingerprint: Fingerprint | None
     file_name: str
     places: tuple[BackupPlaceId, ...]
+    deployment: DeploymentId
+    card: str
+    file_state_reason: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class RestoreRun:
+    """What the latest restore run of a request restored and failed (UC-14 V5.2, UC-15 V5.4).
+
+    A medium's rows cannot tell a file that a run wrote from one that never left, nor a healthy
+    file whose restore failed its check from one that was never restored, so the run keeps its
+    own account, which the result of the same request shows (RQ4 and RQ6 in
+    docs/design/media.md).
+
+    Attributes:
+        restored: The folder that each medium's file returned to, by medium. A photo with GPS
+            returns its original to the coordinators' folder when the password opened that part,
+            and its members' copy to the shared folder when it did not (UC-15 E6.4).
+        failed: The media whose files the run failed to restore, because a file failed its check
+            or no password or place gave it (UC-15 V5.4, B1; D-584). A medium is in at most one
+            of ``restored`` and ``failed``.
+        coordinators_part_opened: Whether the password opened the coordinators' part in this
+            run: an original of that part came back, or the run had none to read. False when she
+            gave no password (UC-15 E6.3).
+    """
+
+    restored: Mapping[MediaId, FolderKind]
+    failed: frozenset[MediaId]
+    coordinators_part_opened: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,6 +117,15 @@ class RestoreWork:
     medium: RestoreMedium
     place: BackupPlaceId
     parts: tuple[RestorePart, ...]
+
+    @property
+    def reads_locked_part(self) -> bool:
+        """Whether the run reads a file of this medium from the coordinators' part of the backup.
+
+        A file that the cloud store holds intact needs no read, so the password opens nothing
+        for it (B3 of restore_from_backup).
+        """
+        return any(part.locked and not part.held for part in self.parts)
 
     @property
     def becomes_available(self) -> bool:
@@ -208,6 +250,23 @@ def leave_out_held(
         if marked.becomes_available or not all(part.held for part in parts):
             left.append(marked)
     return left
+
+
+def part_open_at_start(work: Iterable[RestoreWork], *, with_password: bool) -> bool:
+    """Tell whether a run counts the coordinators' part as open before it reads any file.
+
+    The part counts as open from the start when she gave a password and no file of the run lies
+    in that part, since a place with no such part opens under any password (UC-15 E6.1). Any
+    other run opens it once a file of that part comes back (UC-15 E6.3).
+
+    Args:
+        work: The media that the run brings back, each part marked when the cloud store holds it.
+        with_password: Whether the coordinator gave a password.
+
+    Returns:
+        True when the run has a password and no file to read from the coordinators' part.
+    """
+    return with_password and not any(item.reads_locked_part for item in work)
 
 
 def bytes_needed(work: Iterable[RestoreWork]) -> int:

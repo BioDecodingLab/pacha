@@ -431,9 +431,15 @@ class BackupDestination(Protocol):
         """
 
     def opens_coordinators_part(self, place: BackupPlaceId, backup_password: str) -> bool:
-        """Asks this service for data and changes nothing.
+        """Tell whether a password opens the coordinators' part of a place, and change nothing.
 
         Steps that call it: get_restore_password_check 3.
+
+        A place with no coordinators' part opens under any password (UC-15 E6.1).
+
+        Raises:
+            ConnectionError: When this computer does not reach the place, so the part can be
+                neither opened nor found missing (UC-15 E1).
         """
 
     def read_file(
@@ -910,6 +916,26 @@ class Computers(Protocol):
         """
 
 
+class CloudHoldings(Protocol):
+    """Tells which media the cloud store holds, as Synchronisation and membership keeps it.
+
+    Synchronisation records when each computer's upload of a card finishes, so Media asks its
+    view and lists no file of the cloud store itself (D-1038; UC-36 V10.1).
+    """
+
+    def holds(self, medium: MediaId) -> bool:
+        """Tell whether the cloud store holds the file of a medium.
+
+        Steps that call it: list_unsent_media 3.
+
+        Args:
+            medium: The medium.
+
+        Returns:
+            True once the cloud store holds the medium's file.
+        """
+
+
 class MemberRoles(Protocol):
     """Reads a person's roles in force through Synchronisation's people view (D-1038).
 
@@ -945,6 +971,7 @@ class MediaPorts:
         changes: What other modules hold about media that changed after their import.
         computers: The person of each computer's key, from Synchronisation and membership.
         people: The roles in force of each person, from Synchronisation (D-1038).
+        cloud_holdings: Which media the cloud store holds, from Synchronisation (D-1038).
     """
 
     outbox: Outbox
@@ -962,3 +989,4 @@ class MediaPorts:
     changes: ChangeViews
     computers: Computers
     people: MemberRoles
+    cloud_holdings: CloudHoldings

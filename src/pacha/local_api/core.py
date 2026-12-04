@@ -117,6 +117,7 @@ from pacha.shared_kernel.views import (
     OrganisationView,
     OwnerFile,
     PeopleView,
+    SyncView,
 )
 from pacha.shared_kernel.work import BackgroundWork
 from pacha.synchronisation.adapters import ADAPTERS as SYNCHRONISATION_ADAPTERS
@@ -462,6 +463,7 @@ def _media(parts: ComposedModule) -> MediaService:
         # computer this is through its view, opened read-only (D-1057; UC-07 main.4).
         computers=ComputerView(OwnerFile.of(parts.folder, Module.SYNCHRONISATION)),
         people=parts.people,
+        cloud_holdings=SyncView(OwnerFile.of(parts.folder, Module.SYNCHRONISATION)),
     )
     return MediaService(parts.own, ports)
 

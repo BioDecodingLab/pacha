@@ -407,12 +407,51 @@ class RcloneBackupDestination:
         return None
 
     def opens_coordinators_part(self, place: BackupPlaceId, backup_password: str) -> bool:
-        """Tell whether a password opens a backup; the task of the restore check fills it.
+        """Tell whether a password opens the coordinators' part of a place, and change nothing.
+
+        rclone's crypt layer lists only the names that its password decrypts. The part therefore
+        opens when the crypt listing under the password shows an entry, and a part that lists
+        entries to rclone's plain view but none under the password stays shut. A place with no
+        coordinators' part has nothing to open, so any password opens it (UC-15 E6.1; RQ3 in
+        docs/design/media.md). A disk that is unplugged lists no folder either, so a place out of
+        reach is refused first: otherwise its missing folder would read as a part with nothing to
+        open, and any password would pass (UC-15 E1).
+
+        Args:
+            place: The place.
+            backup_password: The password in clear text.
+
+        Returns:
+            True when the part opens or does not exist.
 
         Raises:
-            NotImplementedError: Always, until that task.
+            LookupError: When this computer keeps no location of the place.
+            ConnectionError: When this computer does not reach the place, so the part can be
+                neither opened nor found missing.
         """
-        raise NotImplementedError
+        location = self._location(place).location
+        if not self.connected(place):
+            message = f"the place {place} is not connected, so its coordinators' part is unknown"
+            raise ConnectionError(message)
+        if not self._lists_entries(_joined(location, COORDINATORS_FOLDER)):
+            return True
+        locked = self.keep_password(backup_password)
+        return self._lists_entries(self._root(place, locked))
+
+    def _lists_entries(self, fs: str) -> bool:
+        """Tell whether rclone lists at least one entry at the root of a remote.
+
+        A remote that does not exist lists none, as a crypt layer under another password does.
+        """
+        try:
+            answer = self._control.call("operations/list", {"fs": fs, "remote": ""})
+        # The remote control raises Synchronisation's errors, which Media may not import (C14 of
+        # D-1066), so the destination asks the daemon whether it still answers instead.
+        # pylint: disable-next=broad-exception-caught  # A silent daemon raises again below.
+        except Exception:  # noqa: BLE001  # A silent daemon raises again below.
+            self._control.call("core/version", {})
+            return False
+        return bool(answer.get("list"))
 
     def read_file(
         self, place: BackupPlaceId, medium: MediaId, locked: ProtectedPassword | None

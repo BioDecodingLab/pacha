@@ -15,12 +15,13 @@ from pacha.media.restores import (
     RestoreWork,
     bytes_needed,
     leave_out_held,
+    part_open_at_start,
     place_for,
     plan_restore,
     restore_parts,
 )
 from pacha.shared_kernel.enumerations import FileState, FolderKind
-from pacha.shared_kernel.identifiers import BackupPlaceId, MediaId
+from pacha.shared_kernel.identifiers import BackupPlaceId, DeploymentId, MediaId
 from pacha.shared_kernel.values import Fingerprint
 
 DISK_A = BackupPlaceId(uuid.UUID(int=1))
@@ -40,6 +41,9 @@ _PLAIN = RestoreMedium(
     shared_copy_fingerprint=None,
     file_name="IMG_0001.JPG",
     places=(DISK_A,),
+    deployment=DeploymentId(uuid.UUID(int=31)),
+    card="CAM03_R4",
+    file_state_reason=None,
 )
 """A damaged photo without GPS, held on the first disk."""
 
@@ -168,6 +172,35 @@ def test_a_whole_file_held_leaves_the_work_unless_its_record_still_changes() -> 
     assert [item.medium for item in left] == [damaged]
     assert left[0].becomes_available
     assert bytes_needed(left) == 0
+
+
+def test_a_run_reads_the_locked_part_only_for_an_original_that_the_cloud_store_lacks() -> None:
+    gps = _gps(file_state=FileState.AVAILABLE)
+    work, _ = plan_restore([gps], DISK_A, with_password=True)
+
+    lacking = work[0]
+    held = leave_out_held(work, {(gps.id, COORDINATORS)})[0]
+
+    assert lacking.reads_locked_part
+    assert not held.reads_locked_part
+
+
+def test_a_password_opens_the_part_from_the_start_when_the_run_has_no_file_in_it() -> None:
+    work, _ = plan_restore([_medium(), _gps()], DISK_A, with_password=False)
+
+    assert part_open_at_start(work, with_password=True)
+
+
+def test_a_password_opens_the_part_only_once_a_file_of_it_returns() -> None:
+    work, _ = plan_restore([_medium(), _gps()], DISK_A, with_password=True)
+
+    assert not part_open_at_start(work, with_password=True)
+
+
+def test_the_part_is_never_open_without_a_password() -> None:
+    work, _ = plan_restore([_medium()], DISK_A, with_password=False)
+
+    assert not part_open_at_start(work, with_password=False)
 
 
 _MEDIA = st.builds(

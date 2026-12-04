@@ -10,10 +10,21 @@ from typing import TYPE_CHECKING, cast
 
 import peewee
 
-from pacha.media.restores import RestoreMedium
-from pacha.media.tables import BackupPlaceRow, CardMediumRow, CardRow, MediaRow, VerifiedCopyRow
-from pacha.shared_kernel.enumerations import FileState
-from pacha.shared_kernel.identifiers import BackupPlaceId, DeploymentId, MediaId
+from pacha.media.restores import RestoreMedium, RestoreRun
+from pacha.media.tables import (
+    BackupPlaceRow,
+    CardMediumRow,
+    CardRow,
+    MediaRow,
+    RestoredFileRow,
+    RestoreFailureRow,
+    RestoreRunRow,
+    SequenceRow,
+    VerifiedCopyRow,
+)
+from pacha.shared_kernel.dtos import RestoreRequest
+from pacha.shared_kernel.enumerations import FileState, FolderKind
+from pacha.shared_kernel.identifiers import BackupPlaceId, DeploymentId, MediaId, TaskId
 from pacha.shared_kernel.values import Fingerprint
 
 if TYPE_CHECKING:
@@ -121,9 +132,12 @@ def find_restore_media(deployment: DeploymentId | None) -> list[RestoreMedium]:
             CardMediumRow.carries_gps,
             CardMediumRow.shared_copy_fingerprint,
             CardMediumRow.file_name,
+            CardMediumRow.deployment,
+            CardRow.label,
             MediaRow.fingerprint,
             MediaRow.size_bytes,
             MediaRow.file_state,
+            MediaRow.file_state_reason,
         )
         .join(MediaRow, on=MediaRow.id == CardMediumRow.id)
         .switch(CardMediumRow)
@@ -145,6 +159,11 @@ def find_restore_media(deployment: DeploymentId | None) -> list[RestoreMedium]:
             shared_copy_fingerprint=_fingerprint_or_none(row["shared_copy_fingerprint"]),
             file_name=str(row["file_name"]),
             places=places.get(str(row["id"]), ()),
+            deployment=DeploymentId(uuid.UUID(str(row["deployment"]))),
+            card=str(row["label"]),
+            file_state_reason=None
+            if row["file_state_reason"] is None
+            else str(row["file_state_reason"]),
         )
         for row in found
     ]
@@ -152,3 +171,131 @@ def find_restore_media(deployment: DeploymentId | None) -> list[RestoreMedium]:
 
 def _fingerprint_or_none(value: object) -> Fingerprint | None:
     return None if value is None else Fingerprint(str(value))
+
+
+def _named(request: RestoreRequest) -> peewee.Expression:
+    """Select the runs of a request, which match it on the place and the deployment it names.
+
+    A request that names no place or no deployment matches only the runs that named none, so a
+    run for one deployment never answers the request for everything (UC-14 V5.1, UC-15 V5.1).
+    """
+    return _equal(RestoreRunRow.backup_place, request.backup) & _equal(
+        RestoreRunRow.deployment, request.deployment
+    )
+
+
+def _equal(
+    column: peewee.TextField, value: BackupPlaceId | DeploymentId | None
+) -> peewee.Expression:
+    """Select the rows whose column holds the identifier, or holds none when the value is None."""
+    return column.is_null() if value is None else column == str(value)
+
+
+def start_restore_run(task: TaskId, request: RestoreRequest, *, part_opened: bool) -> None:
+    """Note a restore run that starts, and drop what the earlier run of its request restored.
+
+    Write it inside ``own.transaction()``. The result of a request shows its latest run only,
+    so a second run replaces the first one's account. A retry lists only the files it restored
+    itself, since the cloud store already holds the others (UC-15 E3.2; RQ4 in
+    docs/design/media.md).
+
+    Args:
+        task: The task of the list of background work that runs the restore.
+        request: The request that the run serves.
+        part_opened: Whether the run starts with the coordinators' part open: she gave a password
+            and the run has no file to read from that part. Each file read from it opens it later.
+    """
+    earlier = RestoreRunRow.select(RestoreRunRow.task).where(_named(request))
+    # pylint: disable-next=no-value-for-parameter  # Peewee's delete reads as a function.
+    RestoredFileRow.delete().where(RestoredFileRow.task.in_(earlier)).execute()
+    # pylint: disable-next=no-value-for-parameter  # Peewee's delete reads as a function.
+    RestoreFailureRow.delete().where(RestoreFailureRow.task.in_(earlier)).execute()
+    # pylint: disable-next=no-value-for-parameter  # Peewee's delete reads as a function.
+    RestoreRunRow.delete().where(_named(request)).execute()
+    # pylint: disable-next=no-value-for-parameter  # Peewee's database_required fills it.
+    RestoreRunRow.insert(
+        task=str(task),
+        backup_place=None if request.backup is None else str(request.backup),
+        deployment=None if request.deployment is None else str(request.deployment),
+        coordinators_part_opened=part_opened,
+    ).execute()
+
+
+def note_restored(task: TaskId, medium: MediaId, folder: FolderKind, *, opened_part: bool) -> None:
+    """Note that a restore run restored a medium's file and verified it.
+
+    Write it inside ``own.transaction()``.
+
+    Args:
+        task: The task that runs the restore.
+        medium: The medium whose file returned.
+        folder: The folder of the cloud store that the file returned to.
+        opened_part: Whether the run read the file from the coordinators' part of the backup,
+            which shows that the password opened that part (UC-15 E6.3).
+    """
+    # pylint: disable-next=no-value-for-parameter  # Peewee's database_required fills it.
+    RestoredFileRow.insert(
+        task=str(task), media=str(medium), folder=folder.value
+    ).on_conflict_replace().execute()
+    if opened_part:
+        # pylint: disable-next=no-value-for-parameter  # Peewee's update reads as a function.
+        RestoreRunRow.update(coordinators_part_opened=True).where(
+            RestoreRunRow.task == str(task)
+        ).execute()
+
+
+def note_failed(task: TaskId, medium: MediaId) -> None:
+    """Note that a restore run failed to restore a medium's file.
+
+    Write it inside ``own.transaction()``. A healthy photo takes no new state when its restore
+    fails, so only this note shows that the run failed it (UC-15 V5.4, B1; RQ6 in
+    docs/design/media.md).
+
+    Args:
+        task: The task that runs the restore.
+        medium: The medium whose file failed its check or that no password or place gave.
+    """
+    # pylint: disable-next=no-value-for-parameter  # Peewee's database_required fills it.
+    RestoreFailureRow.insert(task=str(task), media=str(medium)).on_conflict_replace().execute()
+
+
+def find_restore_run(request: RestoreRequest) -> RestoreRun | None:
+    """Load what the latest run of a request restored.
+
+    Read it inside ``own.bound()``.
+
+    Args:
+        request: The request whose result is read.
+
+    Returns:
+        The run, or None when no run served the request, so its result lists nothing restored.
+    """
+    run = RestoreRunRow.get_or_none(_named(request))
+    if run is None:
+        return None
+    files = RestoredFileRow.select().where(RestoredFileRow.task == run.task)
+    # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+    restored = {MediaId(uuid.UUID(file.media)): FolderKind(file.folder) for file in files}
+    failures = RestoreFailureRow.select().where(RestoreFailureRow.task == run.task)
+    # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+    failed = frozenset(MediaId(uuid.UUID(failure.media)) for failure in failures)
+    return RestoreRun(
+        restored=restored,
+        failed=failed,
+        coordinators_part_opened=bool(run.coordinators_part_opened),
+    )
+
+
+def find_sequence_withdrawn(sequence: str) -> bool:
+    """Tell whether a sequence left annotation, so a lost medium leaves it withdrawn (D-302).
+
+    Read it inside ``own.bound()``.
+
+    Args:
+        sequence: The sequence's identifier.
+
+    Returns:
+        The sequence's withdrawn flag; False for a sequence that no row holds.
+    """
+    row = SequenceRow.get_or_none(SequenceRow.id == sequence)
+    return row is not None and bool(row.withdrawn)

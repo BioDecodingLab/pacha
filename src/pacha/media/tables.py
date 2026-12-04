@@ -28,7 +28,7 @@ from pacha.shared_kernel.files import (
 
 TABLES: Final = Tables(
     module=Module.MEDIA,
-    version=10,
+    version=11,
     statements=(
         (
             'CREATE TABLE "backup_password" (\n'
@@ -173,6 +173,32 @@ TABLES: Final = Tables(
             '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the PhotoTransfer\n'
             '  "task" TEXT NOT NULL, -- TaskId\n'
             '  "status" TEXT NOT NULL -- TaskStatus\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "restore_failure" (\n'
+            '  "task" TEXT NOT NULL, -- TaskId: the restore run that failed the file\n'
+            '  "media" TEXT NOT NULL, -- MediaId: the medium whose file failed its check\n'
+            '  PRIMARY KEY ("task", "media")\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "restore_run" (\n'
+            "  -- TaskId: the task of the list that ran the restore\n"
+            '  "task" TEXT NOT NULL PRIMARY KEY,\n'
+            '  "backup_place" TEXT, -- Optional[BackupPlaceId]: the place named\n'
+            '  "deployment" TEXT, -- Optional[DeploymentId]: the deployment named\n'
+            "  -- bool: the password opened that part\n"
+            '  "coordinators_part_opened" INTEGER NOT NULL\n'
+            '    CHECK ("coordinators_part_opened" IN (0, 1))\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "restored_file" (\n'
+            '  "task" TEXT NOT NULL, -- TaskId: the restore run that wrote the file\n'
+            '  "media" TEXT NOT NULL, -- MediaId: the medium whose file returned\n'
+            '  "folder" TEXT NOT NULL, -- FolderKind: the folder it returned to\n'
+            '  PRIMARY KEY ("task", "media")\n'
             ") STRICT"
         ),
         (
@@ -469,6 +495,47 @@ class PhotoTransferRow(peewee.Model):
         table_name = "photo_transfer"
 
 
+class RestoreFailureRow(peewee.Model):
+    """One row of the table restore_failure, which keeps one file that a run failed (UC-15 V5.4)."""
+
+    task = peewee.TextField()
+    media = peewee.TextField()
+
+    class Meta:
+        """The table that the model maps."""
+
+        table_name = "restore_failure"
+        primary_key = peewee.CompositeKey("task", "media")
+
+
+class RestoreRunRow(peewee.Model):
+    """One row of the table restore_run, which keeps one restore run (UC-14 V5.2, UC-15 V5.4)."""
+
+    task = peewee.TextField(primary_key=True)
+    backup_place = peewee.TextField(null=True)
+    deployment = peewee.TextField(null=True)
+    coordinators_part_opened = peewee.BooleanField()
+
+    class Meta:
+        """The table that the model maps."""
+
+        table_name = "restore_run"
+
+
+class RestoredFileRow(peewee.Model):
+    """One row of the table restored_file, which keeps one file that a run restored (UC-14 V5.2)."""
+
+    task = peewee.TextField()
+    media = peewee.TextField()
+    folder = peewee.TextField()
+
+    class Meta:
+        """The table that the model maps."""
+
+        table_name = "restored_file"
+        primary_key = peewee.CompositeKey("task", "media")
+
+
 class RowRecordRow(peewee.Model):
     """One row of the table row_record, which keeps one record behind a row (UC-14 E16.1)."""
 
@@ -550,6 +617,9 @@ ROWS: Final[tuple[type[peewee.Model], ...]] = (
     HeldSequenceRow,
     MediaRow,
     PhotoTransferRow,
+    RestoreFailureRow,
+    RestoreRunRow,
+    RestoredFileRow,
     RowRecordRow,
     SequenceRow,
     TakenBatchRow,
