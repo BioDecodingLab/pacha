@@ -5,8 +5,8 @@ that limit, and the run's log stayed empty, because only the summary at its end 
 steps (D-1119). The first tests each run a small run of their own that sources
 scripts/lib/steps.sh, as nightly.sh does, with steps whose commands are `true`, `false`, `cp` or
 a short wait. The next ones read nightly.sh and installer.sh, which let the installer run beside
-mutmut and keep the run's byte-code out of the folders that mutmut copies. The last one runs
-pytest with such a byte-code folder.
+mutmut, give the window's tests the night's first seed and keep the run's byte-code out of the
+folders that mutmut copies. The last one runs pytest with such a byte-code folder.
 """
 
 import os
@@ -21,6 +21,7 @@ REPOSITORY = Path(__file__).resolve().parents[3]
 STEPS_LIBRARY = REPOSITORY / "scripts" / "lib" / "steps.sh"
 NIGHTLY_SCRIPT = REPOSITORY / "scripts" / "nightly.sh"
 INSTALLER_SCRIPT = REPOSITORY / "scripts" / "installer.sh"
+FAST_CHECK_SEED = REPOSITORY / "window" / "scripts" / "fast-check-seed.ts"
 BASH = shutil.which("bash") or "bash"
 # A step that waits for a file polls every tenth of a second, up to 200 times, so a run whose
 # steps do not overlap fails within 20 seconds instead of hanging (D-1119).
@@ -112,6 +113,38 @@ def test_the_installer_runs_beside_the_mutation_step() -> None:
     assert len(installer) == 1
     assert len(waits) == 1
     assert beside[0] < installer[0] < waits[0]
+
+
+def test_a_variable_set_before_a_step_reaches_its_command_and_no_later_step(
+    tmp_path: Path,
+) -> None:
+    # nightly.sh hands the window's tests their seed by a variable set before the step, so the
+    # variable must pass through step and _run_step to the command, and end with that step.
+    _run(
+        "PACHA_FAST_CHECK_SEED=42 step seeded sh -c '[ \"$PACHA_FAST_CHECK_SEED\" = 42 ]'\n"
+        "step later sh -c '[ -z \"${PACHA_FAST_CHECK_SEED+set}\" ]'",
+        tmp_path,
+    )
+
+    assert (tmp_path / "seeded.status").read_text(encoding="utf-8").split()[0] == "passed"
+    assert (tmp_path / "later.status").read_text(encoding="utf-8").split()[0] == "passed"
+
+
+def test_the_window_tests_draw_from_the_nights_first_seed() -> None:
+    # The pull-request checks leave the variable unset, so the window's properties draw from
+    # one fixed seed there, and from a new seed each night (D-1119). The window reads the
+    # variable that nightly.sh sets.
+    lines = NIGHTLY_SCRIPT.read_text(encoding="utf-8").splitlines()
+    first_seed = [index for index, line in enumerate(lines) if line.startswith("FIRST_SEED=")]
+    window_tests = [index for index, line in enumerate(lines) if "step window-tests " in line]
+
+    assert len(first_seed) == 1
+    assert len(window_tests) == 1
+    assert first_seed[0] < window_tests[0]
+    assert lines[window_tests[0]] == (
+        'PACHA_FAST_CHECK_SEED="$FIRST_SEED" step window-tests window_tests "$OUT"'
+    )
+    assert "SEED_VARIABLE = 'PACHA_FAST_CHECK_SEED';" in FAST_CHECK_SEED.read_text(encoding="utf-8")
 
 
 def test_the_installer_keeps_mutmut_in_the_project_environment() -> None:
