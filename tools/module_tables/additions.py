@@ -459,6 +459,18 @@ ADDITIONS: Final[Mapping[Module, tuple[Addition, ...]]] = MappingProxyType(
                 indexes=(("batch",),),
             ),
             Addition(
+                "batch_act",
+                "D-370 and D-1091: a coordinator's act on batches writes several records into "
+                "one file, which sort at random, so the first record handled judges the act once "
+                "and each other record of it reads that verdict, and a later act reads which "
+                "acts counted on its batches",
+                (
+                    _required("id", "TEXT", "ActId: the act that each of its records names"),
+                    _flag("counts", "bool: 1 when the act was the earliest on each batch it names"),
+                    _required("batches", "TEXT", "JSON list of BatchId: the batches the act names"),
+                ),
+            ),
+            Addition(
                 "answer_marking",
                 "D-265, D-580 and D-1091: a later version of an answer may mark its time as "
                 "estimated, versions arrive in any order and the arrival check may refuse one, so "

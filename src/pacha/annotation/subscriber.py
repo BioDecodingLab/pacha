@@ -4,10 +4,13 @@ The records come from the other modules and from the other computers alike. The 
 shared kernel hands each record of a type in ``HANDLERS`` to its handler, first when the record
 joins the outbox and again when it arrives (pacha.shared_kernel.bus).
 
-The handlers of this file derive seven kinds of rows from records:
+The handlers of this file derive eight kinds of rows from records:
 
 - The rows of a partition: the lock, the batches, their memberships and held fields, and the
   removal that ends a lock (UC-06).
+- A coordinator's cancellation, deletion, freeing or change of batches, and the discard of their
+  answers, which count only when their records arrive as the earliest act on the batches,
+  through pacha.annotation.batch_records (UC-06 V2, V6, V8, V9, V10; D-370).
 - The assignment that a take or a coordinator issues, and its changes, a batch's release, and
   the answers, doubts, behaviour spans and not-public marks of an annotator's work, through
   pacha.annotation.answer_records (UC-01, UC-02, UC-07).
@@ -54,6 +57,20 @@ from pacha.annotation.answer_records import (
     BehaviourSpanHandler,
     MessageHandler,
     NotPublicMarkHandler,
+)
+from pacha.annotation.batch_records import (
+    CANCELLATION,
+    DISCARD,
+    FREEING,
+    BatchRecordHandler,
+    CancellationHandler,
+    Coverage,
+    DiscardHandler,
+    FreeingHandler,
+    discarded_fields,
+    ends_a_batch,
+    refresh_sequences,
+    withheld_by_act,
 )
 from pacha.annotation.batch_versions import BatchVersion, BatchVersionRows
 from pacha.annotation.box_records import (
@@ -401,6 +418,7 @@ class AnnotationBatchHandler:
         self._connection = own.connection
         self._rows = _BatchRows(own.connection)
         self._versions = BatchVersionRows(own.connection)
+        self._endings = BatchRecordHandler(own)
 
     def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
         """Insert the batch's rows, or forget the batch when its record does not count.
@@ -409,11 +427,17 @@ class AnnotationBatchHandler:
             record: The batch's record.
             arrival: The record's arrival key, or None while the record waits.
         """
-        del arrival  # The batch's rows do not depend on where its record arrived.
+        if ends_a_batch(record):
+            self._endings.handle(record, arrival)
+            return
         if record.superseded_record is not None:
             self._apply_version(record, record.superseded_record)
             return
-        if record.verdict is Verdict.NOT_COUNTED:
+        # A batch that a change made shows only once the act that ended the batches it came from
+        # arrived as the earliest, and it stands or falls with that act (UC-06 V9.4).
+        if record.verdict is Verdict.NOT_COUNTED or withheld_by_act(
+            self._connection, record, arrival
+        ):
             self._rows.forget(record.identifier)
             return
         fields = [uuid.UUID(str(text)) for text in _list(record.body["asked_fields"])]
@@ -457,22 +481,6 @@ class AnnotationBatchHandler:
         )
 
 
-def refresh_sequences(connection: sqlite3.Connection, batch: RecordId) -> None:
-    """Rewrite the set of sequences that an annotation batch holds from its memberships.
-
-    Args:
-        connection: The connection to Annotation's own file.
-        batch: The batch's identifier.
-    """
-    rows = connection.execute(
-        "SELECT sequence FROM batch_membership WHERE batch = ?", (str(batch),)
-    ).fetchall()
-    held = frozenset(SequenceId(uuid.UUID(str(row[0]))) for row in rows)
-    connection.execute(
-        "UPDATE annotation_batch SET sequences = ? WHERE id = ?", (to_column(held), str(batch))
-    )
-
-
 def refresh_coordinators_only(connection: sqlite3.Connection, batch: RecordId) -> None:
     """Offer a review batch to coordinators only when a field it holds is kept to them.
 
@@ -514,10 +522,11 @@ class BatchMembershipHandler:
             record: The membership's record.
             arrival: The record's arrival key, or None while the record waits.
         """
-        del arrival  # The membership's row does not depend on where its record arrived.
         body = record.body
         batch = RecordId(_uuid(body, "batch"))
-        if record.verdict is Verdict.NOT_COUNTED:
+        if record.verdict is Verdict.NOT_COUNTED or withheld_by_act(
+            self._connection, record, arrival
+        ):
             self._connection.execute(
                 "DELETE FROM batch_membership WHERE id = ?", (str(record.identifier),)
             )
@@ -552,6 +561,7 @@ class ReviewBatchHandler:
         """
         self._connection = own.connection
         self._rows = _BatchRows(own.connection)
+        self._endings = BatchRecordHandler(own)
 
     def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
         """Insert the batch's rows, or forget the batch when its record does not count.
@@ -560,8 +570,12 @@ class ReviewBatchHandler:
             record: The batch's record.
             arrival: The record's arrival key, or None while the record waits.
         """
-        del arrival  # The batch's rows do not depend on where its record arrived.
-        if record.verdict is Verdict.NOT_COUNTED:
+        if ends_a_batch(record):
+            self._endings.handle(record, arrival)
+            return
+        if record.verdict is Verdict.NOT_COUNTED or withheld_by_act(
+            self._connection, record, arrival
+        ):
             self._rows.forget(record.identifier)
             return
         # The batch starts open to the experts' offer. Its held fields decide whether a field
@@ -597,10 +611,11 @@ class HeldFieldHandler:
             record: The holding's record.
             arrival: The record's arrival key, or None while the record waits.
         """
-        del arrival  # The held field's row does not depend on where its record arrived.
         body = record.body
         batch = RecordId(_uuid(body, "review_batch"))
-        if record.verdict is Verdict.NOT_COUNTED:
+        if record.verdict is Verdict.NOT_COUNTED or withheld_by_act(
+            self._connection, record, arrival
+        ):
             self._connection.execute(
                 "DELETE FROM held_field WHERE id = ?", (str(record.identifier),)
             )
@@ -884,6 +899,11 @@ class BatchAssignmentHandler:
     The handler does not judge the holder's standing at arrival, because the people view reads the
     present, and a replay would then drop a take that was right when it arrived. A take that the
     arrival check marks not counted loses its rows all the same (UC-01 E4).
+
+    A take that counts covers the sequences of its record that no counted freeing took from the
+    batch before its arrival, and it becomes Complete at its own stamp when nothing is left for
+    its person to answer (UC-06 V8.2). The freeing narrows the takes that arrived before it, so a
+    replay in arrival order rebuilds the same rows (C52 of D-1079).
     """
 
     def __init__(self, own: OwnFile, limits: BatchLimits | None = None) -> None:
@@ -910,6 +930,11 @@ class BatchAssignmentHandler:
             return
         body = record.body
         batch = BatchId(_uuid(body, "batch"))
+        if arrival is not None and self._judged_at(identifier, arrival):
+            # A take keeps the verdict and the coverage that its own arrival gave it, whatever
+            # arrived after it: a later cancellation or freeing changed its rows itself, and
+            # judging the take again would undo them (C52 of D-1079).
+            return
         if arrival is not None and not self._counts(batch, identifier, arrival):
             self._forget(identifier)
             return
@@ -935,6 +960,16 @@ class BatchAssignmentHandler:
             arrival=arrival,
         )
         self._write(taken, _time_limit(body["time_limit"]))
+        if arrival is not None:
+            # A freeing that arrived earlier found no assignment of this take to narrow (UC-06
+            # V8.2, D-370).
+            Coverage(self._connection).at_take(identifier, batch, arrival)
+
+    def _judged_at(self, take: AssignmentId, arrival: ArrivalKey) -> bool:
+        row = self._connection.execute(
+            "SELECT covered_sequences FROM batch_assignment WHERE id = ?", (str(take),)
+        ).fetchone()
+        return row is not None and BatchAssignment.read_column(str(row[0]))[1] == arrival
 
     def _counts(self, batch: BatchId, take: AssignmentId, arrival: ArrivalKey) -> bool:
         row = self._connection.execute(
@@ -1089,6 +1124,7 @@ JUDGED: Final[Mapping[str, tuple[HandlerFactory[OwnFile], TouchedFields]]] = Map
         ANSWER: (partial(RoleAtArrival.over, AnswerHandler), answered_field),
         MESSAGE: (MessageHandler, flagged_field),
         FIELD_OF_A_SEQUENCE: (FieldOfASequenceHandler, recorded_field),
+        DISCARD: (DiscardHandler, discarded_fields),
     }
 )
 
@@ -1127,6 +1163,10 @@ HANDLERS: Final[Mapping[str, HandlerFactory[OwnFile]]] = MappingProxyType(
         # new field changes, after the record's own rows are written (D-235, D-694).
         **judged_handlers(None),
         BatchAssignment.record_type: assignment_handler,
+        # A coordinator's acts on batches count once they arrive as the earliest (UC-06 V2, V6,
+        # V8, V9; D-370). The discard is judged with the rule, among the other handlers above.
+        CANCELLATION: CancellationHandler,
+        FREEING: FreeingHandler,
         OrganisationSettings.record_type: OrganisationSettingsHandler,
         BEHAVIOUR_SPAN: BehaviourSpanHandler,
         NOT_PUBLIC_MARK: NotPublicMarkHandler,
@@ -1165,6 +1205,12 @@ REBUILT: Final[Mapping[str, DerivedRows]] = MappingProxyType(
                 "field_value",
                 "assignment",
                 "batch_assignment",
+                "batch_act",
+                "assignment_closing",
+                "cancellation",
+                "freeing",
+                "discard",
+                "discard_discarded_answers",
                 "organisation_settings",
                 # Only the judge writes these values, and it writes them again as each field's
                 # answers replay, so a replay may clear them (C52 of D-1079).

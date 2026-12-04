@@ -8253,6 +8253,21 @@
         "title": "ChangeBatchInput",
         "type": "object"
       },
+      "ChangeBatchRefusal": {
+        "additionalProperties": false,
+        "properties": {
+          "exception": {
+            "const": "PartitionLockLapsed",
+            "title": "Exception",
+            "type": "string"
+          }
+        },
+        "required": [
+          "exception"
+        ],
+        "title": "ChangeBatchRefusal",
+        "type": "object"
+      },
       "ChangeDisplayNameInput": {
         "additionalProperties": false,
         "properties": {
@@ -53410,6 +53425,16 @@
               }
             },
             "description": "The input names nothing."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangeBatchRefusal"
+                }
+              }
+            },
+            "description": "A condition of the contract forbids the act."
           },
           "422": {
             "content": {

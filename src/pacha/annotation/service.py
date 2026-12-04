@@ -37,6 +37,9 @@ from pacha.annotation.answering import (
     sequences_to_answer,
     translations_of,
 )
+from pacha.annotation.batch_acts import ActId, ActMark, BatchAct
+from pacha.annotation.batch_parts import parts_of
+from pacha.annotation.batch_reads import BatchActReads
 from pacha.annotation.domain import (
     ANSWER_FLOOR_BYTES,
     PEOPLE_TERMS,
@@ -340,6 +343,7 @@ from pacha.shared_kernel.enumerations import (
     BoxKind,
     BoxOrigin,
     CalibrationFrequency,
+    ChangeKind,
     DeletionReach,
     Direction,
     FieldKind,
@@ -633,6 +637,16 @@ class _Version(Protocol):
 
     def body(self) -> dict[str, JsonValue]:
         """Write the version as its record's body."""
+
+
+@dataclass(frozen=True, slots=True)
+class _ChangeAct:
+    """What the parts of one change of batches share: who made it, when, and its mark."""
+
+    coordinator: PersonId
+    lock: PartitionLockId
+    now: dt.datetime
+    mark: ActMark
 
 
 # The language of a new characteristic's wording. The window's texts are Spanish (C1 of D-1063),
@@ -1370,8 +1384,43 @@ class Annotation:
             batch: A batch with this identifier exists in Annotation's store (UC-06 V6.1).
             reason: The contract states no precondition on this argument.
             answers: The contract states no precondition on this argument.
+
+        Raises:
+            ValueError: The batch is not open, which breaks P3. Nothing is written.
         """
-        raise NotImplementedError
+        a_batch = self._find_batch(batch)
+        reads = BatchActReads(self._own.connection)
+        now = self._clock.now()
+        # Every assignment that is Issued or Being worked closes as cancelled, and a discard names
+        # each answer given in the batch, so the batch builds both before any record leaves.
+        shown = reads.open_assignments(batch)
+        open_assignments = [self._find_assignment(a) for a in shown]
+        cancelled = a_batch.cancel(
+            reason,
+            answers,
+            cancelled_at=now,
+            open_assignments=open_assignments,
+            answers_given=reads.answers_given(batch)
+            if answers is AnswerDisposition.DISCARD
+            else [],
+        )
+        # A discard names the answers that her file holds, so an answer that reached the cloud
+        # store first and that her file lacked is one she could not name, and her act loses to it
+        # (UC-06 V6.2, UC-02 E9).
+        discards = answers is AnswerDisposition.DISCARD
+        mark = ActMark(
+            ActId(new_record_id(now)),
+            BatchAct.CANCEL_AND_DISCARD if discards else BatchAct.CANCEL,
+            (batch,),
+            assignments=tuple(shown),
+            answers=tuple(reads.answers_shown(batch)) if discards else (),
+            seen=reads.counted_acts((batch,)),
+        )
+        records = [self._batch_record(a_batch, coordinator, now, mark)]
+        records.extend(self._act_record(c, coordinator, now, mark) for c in cancelled.closings)
+        if cancelled.discard is not None:
+            records.append(self._act_record(cancelled.discard, coordinator, now, mark))
+        self._outbox.append(*records)
 
     def change_batch(
         self, coordinator: PersonId, lock: PartitionLockId, change: BatchChange
@@ -1441,8 +1490,37 @@ class Annotation:
             lock: A partition lock with this identifier exists and the coordinator holds it (UC-06
                 V9.3).
             change: Every batch and sequence that the change names exists (UC-06 V9.1, UC-06 V9.3).
+
+        Raises:
+            PartitionLockLapsed: Her lock no longer holds when she confirms (UC-06 E6, D-904).
+            ValueError: A batch of the change is not open, is held or has answers, two batches
+                that merge ask other fields or differ in blindness, or the parts do not cover the
+                sequences of the batches exactly once, which breaks P4. Nothing is written.
         """
-        raise NotImplementedError
+        now = self._clock.now()
+        self._refuse_lapsed_lock(coordinator, lock, now)
+        reads = BatchActReads(self._own.connection)
+        old = [self._find_batch(batch) for batch in change.batches]
+        for a_batch in old:
+            if (
+                a_batch.state is not BatchState.OPEN
+                or a_batch.holders
+                or reads.has_answers(a_batch.id)
+            ):
+                message = f"batch {a_batch.id} is held, has answers or is not open (P4, D-518)"
+                raise ValueError(message)
+        mark = ActMark(
+            ActId(new_record_id(now)),
+            BatchAct.CHANGE,
+            tuple(change.batches),
+            seen=reads.counted_acts(change.batches),
+        )
+        act = _ChangeAct(coordinator, lock, now, mark)
+        if change.kind in {ChangeKind.SPLIT, ChangeKind.MERGE}:
+            records = self._reshaped_records(act, change, old)
+        else:
+            records = self._freed_records(act, change, old)
+        self._outbox.append(*records)
 
     def change_field_readers(
         self, coordinator: PersonId, field: ObservationFieldId, readers: FieldReaders
@@ -1801,8 +1879,21 @@ class Annotation:
         Args:
             coordinator: A person with this identifier exists in the organisation (UC-06 V2.1).
             batch: A batch with this identifier exists in Annotation's store (UC-06 V2.1).
+
+        Raises:
+            ValueError: The batch is not open, someone holds it or it has answers, which breaks P3.
+                Nothing is written.
         """
-        raise NotImplementedError
+        a_batch = self._find_batch(batch)
+        now = self._clock.now()
+        a_batch.delete(now, answered=BatchActReads(self._own.connection).has_answers(batch))
+        mark = ActMark(
+            ActId(new_record_id(now)),
+            BatchAct.DELETE,
+            (batch,),
+            seen=BatchActReads(self._own.connection).counted_acts((batch,)),
+        )
+        self._outbox.append(self._batch_record(a_batch, coordinator, now, mark))
 
     def delete_boxes(
         self, annotator: PersonId, sequence: SequenceId, deletion: BoxDeletion
@@ -2037,8 +2128,20 @@ class Annotation:
             coordinator: A person with this identifier exists in the organisation (UC-06 V10.1).
             batch: A batch with this identifier exists in Annotation's store (UC-06 V10.1).
             reason: The contract states no precondition on this argument.
+
+        Raises:
+            ValueError: The batch is not Complete, which breaks P3. Nothing is written.
         """
-        raise NotImplementedError
+        a_batch = self._find_batch(batch)
+        if a_batch.state is not BatchState.COMPLETE:
+            message = f"batch {batch} is {a_batch.state}, and only a Complete batch is discarded"
+            raise ValueError(message)
+        now = self._clock.now()
+        reads = BatchActReads(self._own.connection)
+        discard = a_batch.discard_answers(
+            reason, discarded_at=now, answers=reads.answers_given(batch)
+        )
+        self._outbox.append(self._act_record(discard, coordinator, now, None))
 
     def doubt_field(
         self, expert: PersonId, field_of_a_sequence: FieldOfASequenceId, doubt: Doubt
@@ -2324,8 +2427,44 @@ class Annotation:
             batch: A batch with this identifier exists in Annotation's store (UC-06 V8.1).
             reason: The contract states no precondition on this argument.
             warning_confirmed: The contract states no precondition on this argument.
+
+        Raises:
+            ValueError: The batch is not an open annotation batch, every sequence of it has an
+                answer, or someone answered within the days of the notice and she did not confirm
+                the warning, which breaks P3 or P4. Nothing is written.
         """
-        raise NotImplementedError
+        a_batch, _ = self._find_annotation_batch(batch)
+        if self._find_batch(batch).state is not BatchState.OPEN:
+            message = f"batch {batch} is not open, and only an open batch frees sequences"
+            raise ValueError(message)
+        now = self._clock.now()
+        reads = BatchActReads(self._own.connection)
+        self._refuse_unconfirmed_warning(coordinator, batch, now, confirmed=warning_confirmed)
+        # The freeing cancels the batch when it leaves no sequence, and then each assignment that
+        # is Issued or Being worked closes as cancelled, so the batch reads them before it frees.
+        shown = reads.open_assignments(batch)
+        freed = a_batch.free_unanswered(
+            reason,
+            freed_at=now,
+            memberships=reads.memberships(batch),
+            answered=reads.answered_sequences(batch),
+            open_assignments=[self._find_assignment(a) for a in shown],
+        )
+        mark = ActMark(
+            ActId(new_record_id(now)),
+            BatchAct.FREE_AND_CANCEL if freed.cancelled else BatchAct.FREE,
+            (batch,),
+            tuple(m.sequence for m in freed.freeing.memberships),
+            assignments=tuple(shown) if freed.cancelled else (),
+            seen=reads.counted_acts((batch,)),
+        )
+        records = [self._act_record(freed.freeing, coordinator, now, mark)]
+        # When nobody answered any sequence, the freeing cancels the batch as V6 does (Q5): it
+        # ends the batch and closes each open assignment under the same act (UC-06 V6.2, V8.2).
+        if freed.cancelled:
+            records.append(self._batch_record(a_batch, coordinator, now, mark))
+            records.extend(self._act_record(c, coordinator, now, mark) for c in freed.closings)
+        self._outbox.append(*records)
 
     def get_addressee_notice(
         self, author: PersonId, sequence: SequenceId, field: ObservationFieldId, person: PersonId
@@ -10736,6 +10875,201 @@ class Annotation:
         ):
             message = "no sequence of the scope can enter a batch"
             raise NothingCanEnterBatch(message)
+
+    def _batch_record(
+        self, a_batch: Batch, author: PersonId, made_at: dt.datetime, mark: ActMark
+    ) -> Record:
+        # The record that ends a batch comes under the type of the batch's kind and supersedes
+        # its last record, so that Synchronisation sends a cancellation at once (UC-10 V1,
+        # D-372). It keeps the reason or the date that ends the batch, and the act's mark, which
+        # every handler of the act reads to judge its arrival (D-370, D-1091). Its state is
+        # derived and never written (D-235).
+        ended = a_batch.deleted_at
+        body: dict[str, JsonValue] = {
+            "batch": str(a_batch.id),
+            "cancel_reason": a_batch.cancel_reason,
+            "deleted_at": None
+            if ended is None
+            else ended.astimezone(dt.UTC).isoformat(timespec="microseconds"),
+            "act": mark.body(),
+        }
+        if a_batch.kind is BatchKind.ANNOTATION:
+            record_type = AnnotationBatch.record_type
+            last = self._find_annotation_batch(a_batch.id)[1]
+        else:
+            record_type = ReviewBatch.record_type
+            last = RecordId(a_batch.id)
+        return Record(
+            identifier=RecordId(new_record_id(made_at)),
+            type=record_type,
+            version=1,
+            author=author,
+            key=self._key,
+            time=made_at,
+            superseded_record=last,
+            body=body,
+        )
+
+    def _act_record(
+        self, entity: _OwnRecord, author: PersonId, made_at: dt.datetime, mark: ActMark | None
+    ) -> Record:
+        record = self._own_record(entity, author, made_at)
+        if mark is None:
+            return record
+        return record.model_copy(update={"body": {**record.body, "act": mark.body()}})
+
+    def _refuse_lapsed_lock(
+        self, coordinator: PersonId, lock: PartitionLockId, now: dt.datetime
+    ) -> None:
+        # The lock holds while its holder's computer answers, and lapses 10 minutes after it
+        # stops (D-904). A change under a lapsed lock could meet another coordinator's act.
+        a_lock = self._lock_if_any(lock)
+        if (
+            a_lock is None
+            or not a_lock.is_held_by(coordinator)
+            or not a_lock.holds_at(now, self._heartbeats.last_marked(lock))
+        ):
+            message = f"the lock {lock} no longer holds, so no batch changes"
+            raise PartitionLockLapsed(message)
+
+    def _refuse_unconfirmed_warning(
+        self, coordinator: PersonId, batch: BatchId, now: dt.datetime, *, confirmed: bool
+    ) -> None:
+        # Someone who answered within the days of the notice of a silent assignment may be at
+        # work, so the screen warns her first and she confirms (UC-06 V8.1, UC-07 V6).
+        if confirmed:
+            return
+        people = self._need(self._people, "the people view")
+        days = self._find_settings(people.organisation_of(coordinator)).assignment_idle_days
+        since = now - dt.timedelta(days=days)
+        if BatchActReads(self._own.connection).answered_since(batch, since):
+            message = f"someone answered in batch {batch} within {days} days; confirm the warning"
+            raise ValueError(message)
+
+    def _new_identity(self, a_batch: Batch, made_at: dt.datetime) -> tuple[BatchId, BatchCode]:
+        # A new batch takes its code from the survey, the day and the end of its identifier, as
+        # every batch does (D-348).
+        if a_batch.survey is None:
+            message = f"batch {a_batch.id} has no survey, so its parts get no code"
+            raise ValueError(message)
+        identifier = BatchId(new_record_id(made_at))
+        return identifier, batch_code(self._reads.survey_code(a_batch.survey), made_at, identifier)
+
+    def _record_in_act(self, entity: _OwnRecord, act: _ChangeAct) -> Record:
+        return self._act_record(entity, act.coordinator, act.now, act.mark)
+
+    def _reshaped_records(
+        self, act: _ChangeAct, change: BatchChange, old: list[Batch]
+    ) -> list[Record]:
+        # A split or a merge ends the batches it came from, as deleted, and makes new batches
+        # with new codes, so that no record changes (UC-06 V9.4, IFR-5, D-517).
+        groups = parts_of(change, old)
+        if old[0].kind is BatchKind.ANNOTATION:
+            records = self._annotation_parts(act, old, groups)
+        else:
+            reads = BatchActReads(self._own.connection)
+            doubts = [doubt for a_batch in old for doubt in reads.held_doubts(a_batch.id)]
+            records = [r for group in groups for r in self._review_part(act, old[0], group, doubts)]
+        for a_batch in old:
+            a_batch.delete(act.now, answered=False)
+            records.append(self._batch_record(a_batch, act.coordinator, act.now, act.mark))
+        return records
+
+    def _annotation_parts(
+        self, act: _ChangeAct, old: list[Batch], groups: list[tuple[SequenceId, ...]]
+    ) -> list[Record]:
+        reference = self._refuse_unlike_batches(old)
+        ranks = self._ranks_of(old)
+        records: list[Record] = []
+        for group in groups:
+            identifier, code = self._new_identity(old[0], act.now)
+            new = AnnotationBatch(
+                identifier,
+                code,
+                old[0].survey,
+                old[0].computed_difficulty,
+                blind=reference.blind,
+                asked_fields=reference.asked_fields,
+                lock=act.lock,
+            )
+            records.append(self._record_in_act(new, act))
+            admitted = new.admit(group, made_at=act.now, label=f"the part {code}", ranks=ranks)
+            records.extend(self._record_in_act(m, act) for m in admitted)
+        return records
+
+    def _refuse_unlike_batches(self, old: list[Batch]) -> AnnotationBatch:
+        # Two batches merge only when they ask the same fields and are both blind or both not,
+        # and sequences move under the same condition (D-513).
+        reference, _ = self._find_annotation_batch(old[0].id)
+        for a_batch in old[1:]:
+            other, _ = self._find_annotation_batch(a_batch.id)
+            if (other.asked_fields, other.blind) != (reference.asked_fields, reference.blind):
+                message = "batches change together only if they ask the same fields (D-513)"
+                raise ValueError(message)
+        return reference
+
+    def _ranks_of(self, old: list[Batch]) -> dict[SequenceId, int]:
+        # A batch cut from a prioritised set keeps the rank of each sequence (UC-06 V3.2).
+        reads = BatchActReads(self._own.connection)
+        return {
+            m.sequence: m.rank
+            for a_batch in old
+            for m in reads.memberships(a_batch.id)
+            if m.held and m.rank is not None
+        }
+
+    def _review_part(
+        self,
+        act: _ChangeAct,
+        first: Batch,
+        group: tuple[SequenceId, ...],
+        doubts: list[tuple[SequenceId, ObservationFieldId]],
+    ) -> list[Record]:
+        # The species group of a review batch is not kept in the file, so the new batch keeps none.
+        identifier, code = self._new_identity(first, act.now)
+        new = ReviewBatch(
+            identifier,
+            code,
+            first.survey,
+            first.computed_difficulty,
+            species_group=None,
+            lock=act.lock,
+        )
+        held = new.hold(
+            tuple(doubt for doubt in doubts if doubt[0] in set(group)),
+            made_at=act.now,
+            label=f"the part {code}",
+        )
+        return [self._record_in_act(new, act), *(self._record_in_act(h, act) for h in held)]
+
+    def _freed_records(
+        self, act: _ChangeAct, change: BatchChange, old: list[Batch]
+    ) -> list[Record]:
+        # A move or a take-out keeps the codes of the batches it touches, and the history records
+        # which sequences moved or left, when and why, as for a freeing (UC-06 V9.4, V8).
+        move = change.kind is ChangeKind.MOVE
+        if change.reason is None or len(old) != (2 if move else 1):  # A move names two batches.
+            message = "a move names two batches and a take-out one, and both carry her reason"
+            raise ValueError(message)
+        sequences = tuple(dict.fromkeys(change.sequences))
+        source, _ = self._find_annotation_batch(old[0].id)
+        memberships = BatchActReads(self._own.connection).memberships(source.id)
+        # A move never leaves a batch empty, and a batch that would be emptied is deleted instead.
+        if len(sequences) >= len(old[0].held_sequences):
+            message = f"the change would leave batch {source.id} empty; delete the batch instead"
+            raise ValueError(message)
+        freeing = source.free(sequences, change.reason, freed_at=act.now, memberships=memberships)
+        records = [self._record_in_act(freeing, act)]
+        if move:
+            target, _ = self._find_annotation_batch(old[1].id)
+            if (target.asked_fields, target.blind) != (source.asked_fields, source.blind):
+                message = "sequences move only between batches that ask the same fields (D-513)"
+                raise ValueError(message)
+            ranks = {m.sequence: m.rank for m in memberships if m.rank is not None}
+            label = f"the move into {target.id}"
+            admitted = target.admit(sequences, made_at=act.now, label=label, ranks=ranks)
+            records.extend(self._record_in_act(m, act) for m in admitted)
+        return records
 
     def _find_batches(self, batch_ids: set[BatchId]) -> set[Batch]:
         """Basic query: returns stored data and changes nothing.

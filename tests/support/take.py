@@ -149,12 +149,15 @@ class Scene:
         self.world.service.lock_partition(PersonId(uuid.uuid4()), lock, scope)
         return lock
 
-    def foreign_take(self, person: PersonId, offer: Offer) -> Record:
+    def foreign_take(
+        self, person: PersonId, offer: Offer, *, covering: frozenset[SequenceId] | None = None
+    ) -> Record:
         """Make the record of a take that another computer wrote, without landing it.
 
         Args:
             person: The person who took the batch.
             offer: The batch.
+            covering: The sequences her take covers; None covers every sequence of the batch.
 
         Returns:
             The take's record, without a verdict.
@@ -172,7 +175,7 @@ class Scene:
             batch=offer.batch,
             identifier=AssignmentId(new_record_id(now)),
             kind=kind,
-            covered_sequences=frozenset(offer.sequences),
+            covered_sequences=frozenset(offer.sequences) if covering is None else covering,
         )
         return Record(
             identifier=RecordId(taken.id),
