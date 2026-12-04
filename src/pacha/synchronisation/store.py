@@ -13,6 +13,7 @@ import datetime as dt
 import json
 import sqlite3
 import uuid
+from dataclasses import dataclass
 from typing import Final
 
 from pacha.shared_kernel.enumerations import (
@@ -31,7 +32,7 @@ from pacha.shared_kernel.identifiers import (
     RecordId,
     TaxonomicGroupId,
 )
-from pacha.shared_kernel.records import Record
+from pacha.shared_kernel.records import Record, Verdict
 from pacha.shared_kernel.role_grants import role_grant_at
 from pacha.shared_kernel.values import Fingerprint, Interval
 from pacha.synchronisation import records
@@ -83,6 +84,37 @@ _PERSON_BY_DISPLAY_NAME: Final = _PERSON_COLUMNS + ' WHERE "display_name" = ? OR
 _PERSON_BY_DISPLAY_NAME_OF_ANOTHER: Final = (
     _PERSON_COLUMNS + ' WHERE "display_name" = ? AND "id" <> ? ORDER BY "id" LIMIT 1'
 )
+_PERSON_BY_FULL_NAME: Final = _PERSON_COLUMNS + ' WHERE "full_name" = ? ORDER BY "id" LIMIT 1'
+# The acts that change a person's access, among the records that arrived and count: a grant's
+# removal, a status set to Inactive and a revocation of one of her keys (UC-36 E12.2). The latest
+# by arrival comes first, as every computer orders arrivals (D-694, D-1091).
+_LATEST_ACCESS_ACT: Final = """\
+SELECT "type", "author", "arrived_at" FROM "record"
+WHERE "verdict" = :counts AND (
+  ("type" = :grant AND json_extract("body", '$.person') = :person
+    AND json_extract("body", '$.removed_at') IS NOT NULL)
+  OR ("type" = :status AND json_extract("body", '$.person') = :person
+    AND json_extract("body", '$.status') = :inactive)
+  OR ("type" = :revocation AND json_extract("body", '$.computer_key') IN (
+    SELECT "computer_key" FROM "computer_key" WHERE "person" = :person))
+)
+ORDER BY "arrived_at" DESC, "identifier" DESC LIMIT 1
+"""
+
+
+@dataclass(frozen=True, slots=True)
+class ArrivedAct:
+    """A record that arrived, as a query of people and their computers shows it.
+
+    Attributes:
+        type: The record's type, such as «ComputerKeyRevocation».
+        author: The author in the record's envelope (D-580).
+        arrived_at: The later notary stamp of the file that carried it (D-371).
+    """
+
+    type: str
+    author: PersonId
+    arrived_at: dt.datetime
 
 
 # pylint: disable-next=too-many-public-methods  # One method for each read or write of a table.
@@ -525,6 +557,123 @@ class MembershipRows:
             if person is not None and Role.COORDINATOR in self.roles_in_force(person.id, at)
         }
 
+    def person_by_full_name(self, full_name: str) -> Person | None:
+        """Read the first person, in the order of her identifier, whose full name is the given one.
+
+        Args:
+            full_name: The full name as it was written.
+        """
+        return self._read_one(_PERSON_BY_FULL_NAME, (full_name,))
+
+    def people(self) -> list[Person]:
+        """Read every person of the organisation with her grants, in the order of her identifier."""
+        rows = self._connection.execute('SELECT "id" FROM "person" ORDER BY "id"').fetchall()
+        found = (self.person(PersonId(_uuid(row[0]))) for row in rows)
+        return [person for person in found if person is not None]
+
+    def computer_keys_of(self, person: PersonId) -> list[ComputerKey]:
+        """List the keys of every computer a person registered, revoked ones included.
+
+        Args:
+            person: The person's identifier.
+
+        Returns:
+            Each key with its mark, in the order of the computer's identifier, which starts with
+            the instant its key was made.
+        """
+        rows = self._connection.execute(
+            'SELECT "computer", "computer_key", "revoked" FROM "computer_key" WHERE "person" = ?'
+            ' ORDER BY "computer"',
+            (to_column(person),),
+        ).fetchall()
+        return [
+            ComputerKey.stored(
+                person, ComputerId(_uuid(row[0])), ComputerKeyId(row[1]), revoked=bool(row[2])
+            )
+            for row in rows
+        ]
+
+    def last_arrival_of_key(self, computer_key: ComputerKeyId) -> dt.datetime | None:
+        """Give the arrival of the latest record file that a key signed, or None before its first.
+
+        Each arrived record keeps the later notary stamp of its file (D-371), so the latest
+        stamp among the key's records is the arrival of its latest file.
+
+        Args:
+            computer_key: The key's fingerprint.
+        """
+        row = self._connection.execute(
+            'SELECT MAX("arrived_at") FROM "record" WHERE "key" = ?', (computer_key,)
+        ).fetchone()
+        return None if row[0] is None else dt.datetime.fromisoformat(row[0])
+
+    def arrived_revocation(self, computer_key: ComputerKeyId) -> ArrivedAct | None:
+        """Give the first revocation of a key that arrived and counts, or None.
+
+        Args:
+            computer_key: The key's fingerprint.
+        """
+        row = self._connection.execute(
+            'SELECT "type", "author", "arrived_at" FROM "record" WHERE "type" = ?'
+            ' AND "verdict" = ? AND json_extract("body", \'$.computer_key\') = ?'
+            ' ORDER BY "arrived_at", "identifier" LIMIT 1',
+            (records.COMPUTER_KEY_REVOCATION, Verdict.COUNTS.value, computer_key),
+        ).fetchone()
+        return None if row is None else _arrived_act(row)
+
+    def latest_access_act(self, person: PersonId) -> ArrivedAct | None:
+        """Give the latest act that arrived, counts and changed the person's access, or None.
+
+        Three acts change her access (UC-36 E12.2): a record that removes one of her grants, a
+        Person record that sets her inactive and the revocation of one of her keys.
+
+        Args:
+            person: The person's identifier.
+        """
+        row = self._connection.execute(
+            _LATEST_ACCESS_ACT,
+            {
+                "person": to_column(person),
+                "counts": Verdict.COUNTS.value,
+                "grant": records.ROLE_GRANT,
+                "status": records.PERSON,
+                "inactive": to_column(PersonStatus.INACTIVE),
+                "revocation": records.COMPUTER_KEY_REVOCATION,
+            },
+        ).fetchone()
+        return None if row is None else _arrived_act(row)
+
+    def envelope_of(self, record: RecordId) -> tuple[PersonId, dt.datetime] | None:
+        """Give the author and the time of an arrived record, or None while it has not arrived.
+
+        Args:
+            record: The record's identifier.
+        """
+        row = self._connection.execute(
+            'SELECT "author", "time" FROM "record" WHERE "identifier" = ?', (to_column(record),)
+        ).fetchone()
+        return None if row is None else (PersonId(_uuid(row[0])), dt.datetime.fromisoformat(row[1]))
+
+    def arrived_removal_time(self, person: PersonId) -> dt.datetime | None:
+        """Give the time in the envelope of the first removal of a person that arrived and counts.
+
+        A deletion keeps her grants (``put_person_removal``), so ``roles_in_force`` at this time
+        gives the roles she held when she was deleted (D-955).
+
+        Args:
+            person: The person's identifier.
+
+        Returns:
+            The time, or None while no removal of her has arrived.
+        """
+        row = self._connection.execute(
+            'SELECT "time" FROM "record" WHERE "type" = ? AND "verdict" = ?'
+            " AND json_extract(\"body\", '$.person') = ?"
+            ' ORDER BY "arrived_at", "identifier" LIMIT 1',
+            (records.PERSON_REMOVAL, Verdict.COUNTS.value, to_column(person)),
+        ).fetchone()
+        return None if row is None else dt.datetime.fromisoformat(row[0])
+
     def people_with_keys(self) -> frozenset[tuple[PersonId, ComputerKeyId]]:
         """List every person's keys that are not revoked, each as the person and its fingerprint."""
         rows = self._connection.execute(
@@ -745,3 +894,8 @@ class MembershipRows:
 def _uuid(text: str) -> uuid.UUID:
     """Read an identifier's text as the UUID it names."""
     return uuid.UUID(text)
+
+
+def _arrived_act(row: tuple[str, str, str]) -> ArrivedAct:
+    """Read the type, the author and the arrival of a record's row."""
+    return ArrivedAct(row[0], PersonId(_uuid(row[1])), dt.datetime.fromisoformat(row[2]))

@@ -21,6 +21,7 @@ from uuid import UUID
 from pacha.shared_kernel.bus import RecordBus
 from pacha.shared_kernel.dtos import (
     AssignmentSummary,
+    BackupHeld,
     FoundingDetails,
     SharedFolder,
     StorageAccess,
@@ -38,6 +39,7 @@ from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.services import OUTBOX_FILE, OneFolder, RecordOutbox
 from pacha.synchronisation.assignments import OpenAssignments
 from pacha.synchronisation.domain import LocalSettings
+from pacha.synchronisation.exchange_sources import FolderList, ThisComputersWaiting
 from pacha.synchronisation.records import FOUNDING_RECORD
 from pacha.synchronisation.service import Collaborators, Synchronisation
 from pacha.synchronisation.subscriber import SynchronisationSubscriber
@@ -111,6 +113,39 @@ class FakeOpenAssignments(OpenAssignments):
         return [self.holders[person]] if person in self.holders else []
 
 
+@dataclass
+class FakeActivity:
+    """Stands in for the views of other modules that count a person's work (C12 of D-1066).
+
+    Attributes:
+        backups: The backups that hold each person's files, by person.
+        imported: What each person imported, by person.
+        started: The runs that each person started, by person.
+        accepted: The models that each person accepted, by person.
+    """
+
+    backups: dict[PersonId, list[BackupHeld]] = field(default_factory=dict)
+    imported: dict[PersonId, int] = field(default_factory=dict)
+    started: dict[PersonId, int] = field(default_factory=dict)
+    accepted: dict[PersonId, int] = field(default_factory=dict)
+
+    def backups_holding_person_files(self, person: PersonId) -> list[BackupHeld]:
+        """Give the backups that the test said hold the person's files."""
+        return list(self.backups.get(person, []))
+
+    def imported_by(self, person: PersonId) -> int:
+        """Give what the test said the person imported."""
+        return self.imported.get(person, 0)
+
+    def started_by(self, person: PersonId) -> int:
+        """Give the runs that the test said the person started."""
+        return self.started.get(person, 0)
+
+    def accepted_by(self, person: PersonId) -> int:
+        """Give the models that the test said the person accepted."""
+        return self.accepted.get(person, 0)
+
+
 def access(*, with_client: bool = True) -> StorageAccess:
     """Give the storage access of a founder who signed in through a client, or of a network drive.
 
@@ -148,6 +183,7 @@ class FoundingWorld:  # pylint: disable=too-many-instance-attributes  # One hand
         service: The service under test.
         arrivals: The records that arrived, which the bus reads; a test lands a record here and
             calls ``bus.catch_up``, as the exchange does once a file passes the check.
+        activity: What the views of other modules say of each person's work and backups.
     """
 
     folder: Path
@@ -161,6 +197,7 @@ class FoundingWorld:  # pylint: disable=too-many-instance-attributes  # One hand
     disk_lock: FakeDiskLock
     service: Synchronisation
     arrivals: History = field(default_factory=History)
+    activity: FakeActivity = field(default_factory=FakeActivity)
 
     def snapshot(self) -> bytes:
         """Digest the module's file, the waiting records, the cloud store and the secure store.
@@ -218,6 +255,7 @@ def founding_world(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # On
     clock = FakeClock() if clock is None else clock
     console = ConsoleScript() if console is None else console
     disk_lock = FakeDiskLock()
+    activity = FakeActivity()
     with open_own_file(folder) as own, RecordOutbox(folder / OUTBOX_FILE, OneFolder(SHARED)) as out:
         arrivals = History()
         bus = RecordBus(arrivals, Waiting(History()))
@@ -232,6 +270,10 @@ def founding_world(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # On
             assignments=FakeOpenAssignments() if assignments is None else assignments,
             disk_lock=disk_lock,
             exchange=NoExchange(),
+            activity=activity,
+            # The queries read this computer's records that have not arrived from the outbox
+            # and the module's file, as the composed core does (D-1091).
+            waiting=ThisComputersWaiting(own, out, FolderList((SHARED,)), secrets),
         )
         yield FoundingWorld(
             folder,
@@ -245,6 +287,7 @@ def founding_world(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # On
             disk_lock,
             Synchronisation(own, collaborators),
             arrivals,
+            activity,
         )
 
 

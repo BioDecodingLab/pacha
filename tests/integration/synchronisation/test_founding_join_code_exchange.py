@@ -59,7 +59,7 @@ from tests.support.exchange_world import (
     World,
     world_in,
 )
-from tests.support.founding import CLIENT, DETAILS, PLACE, FakeOpenAssignments, access
+from tests.support.founding import CLIENT, DETAILS, PLACE, FakeActivity, FakeOpenAssignments, access
 from tests.support.secret_stores import FakeComputerKeyStore
 from tests.support.storage_console import ConsoleScript, ScriptedStorage
 from tests.support.synchronisation import FakeCloudStore, FakeDiskLock, FakeInterfaceLocale
@@ -111,7 +111,8 @@ def _founder_computer(world: World, folder: Path) -> Iterator[_Founder]:
         open_own_file(folder) as own,
         RecordOutbox(folder / OUTBOX_FILE, OneFolder(SHARED)) as outbox,
     ):
-        bus = RecordBus(ArrivalHistory(own), ThisComputersWaiting(own, outbox, folders, secrets))
+        waiting = ThisComputersWaiting(own, outbox, folders, secrets)
+        bus = RecordBus(ArrivalHistory(own), waiting)
         bus.subscribe(SynchronisationSubscriber(own).subscriber)
         services = ExchangeServices(
             cloud=world.cloud,
@@ -134,6 +135,8 @@ def _founder_computer(world: World, folder: Path) -> Iterator[_Founder]:
             assignments=FakeOpenAssignments(),
             disk_lock=FakeDiskLock(),
             exchange=FoundedExchange(parts),
+            activity=FakeActivity(),
+            waiting=waiting,
         )
         yield _Founder(own, secrets, Synchronisation(own, collaborators))
 
@@ -153,6 +156,8 @@ def _join_code_of(computer: Computer, world: World, member: PersonId, secret: st
         assignments=FakeOpenAssignments(),
         disk_lock=FakeDiskLock(),
         exchange=computer.exchange,
+        activity=FakeActivity(),
+        waiting=computer.waiting_records,
     )
     return Synchronisation(computer.own, collaborators).get_join_code(member)
 

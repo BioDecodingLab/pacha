@@ -19,6 +19,7 @@ import secrets
 from collections.abc import Callable, Iterable, Mapping
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Annotated, Final, Self
 
 from cryptography.exceptions import InvalidSignature
@@ -37,6 +38,7 @@ from pydantic import Field
 
 from pacha.shared_kernel import dtos
 from pacha.shared_kernel.dtos import (
+    AssignmentSummary,
     ConnectedDevice,
     FoundingDetails,
     PersonChanges,
@@ -70,6 +72,7 @@ from pacha.shared_kernel.identifiers import (
 )
 from pacha.shared_kernel.record_files import FingerprintText, computer_key_of
 from pacha.shared_kernel.records import Record
+from pacha.shared_kernel.role_grants import role_grant_at
 from pacha.shared_kernel.services import TrustedClock
 from pacha.shared_kernel.values import Fingerprint, Interval, Schedule
 from pacha.synchronisation import records as record_bodies
@@ -245,6 +248,42 @@ def _public_part(private: Ed25519PrivateKey | None, public_key: bytes | None) ->
         return _public_bytes(private)
     message = "a key takes its private part or its public part, exactly one of them"
     raise ValueError(message)
+
+
+def folders_of(roles: AbstractSet[Role]) -> frozenset[FolderKind]:
+    """Name the folders that a set of roles holds (D-354, D-955).
+
+    Every role holds the shared folder. The coordinator, the expert and the specialist also hold
+    the third folder. Only the coordinator holds the coordinators' folder. A person without a
+    role holds no folder, since removing her last role withdraws the shared folder (D-278).
+
+    Args:
+        roles: The roles in force.
+
+    Returns:
+        The folders that those roles hold.
+    """
+    return frozenset(folder for role in roles for folder in ROLE_FOLDERS[role])
+
+
+ROLE_FOLDERS: Final[Mapping[Role, frozenset[FolderKind]]] = MappingProxyType(
+    {
+        Role.ANNOTATOR: frozenset({FolderKind.SHARED_FOLDER}),
+        Role.ML_PRACTITIONER: frozenset({FolderKind.SHARED_FOLDER}),
+        Role.EXPERT: frozenset({FolderKind.SHARED_FOLDER, FolderKind.THIRD_FOLDER}),
+        Role.SPECIALIST: frozenset({FolderKind.SHARED_FOLDER, FolderKind.THIRD_FOLDER}),
+        Role.COORDINATOR: frozenset(
+            {FolderKind.SHARED_FOLDER, FolderKind.THIRD_FOLDER, FolderKind.COORDINATORS_FOLDER}
+        ),
+    }
+)
+"""The folders that each role holds, the rule of D-354 and D-955 that folders_of applies."""
+
+
+def _instant_of(computer: ComputerId) -> dt.datetime:
+    """Read the instant that a computer's identifier holds: its first 48 bits, in milliseconds."""
+    milliseconds = computer.int >> 80
+    return dt.datetime.fromtimestamp(milliseconds / 1000, tz=dt.UTC)
 
 
 def recovery_code_of(private: Ed25519PrivateKey) -> str:
@@ -1174,36 +1213,113 @@ class Person:
 
         Steps that call it: get_language 3.
         """
-        raise NotImplementedError
+        return self.language
 
-    def summarise_item(self) -> PersonListItem:
+    def summarise_item(self, open_load: int, at: dt.datetime) -> PersonListItem:
         """Delegated step: carries out part of an operation on the data this object holds.
 
         Steps that call it: get_person_by_contact 3, get_person_by_full_name 3,
         list_active_coordinators 3 and get_people_listing 3.
-        """
-        raise NotImplementedError
 
-    def describe(self) -> PersonDetail:
+        Args:
+            open_load: Her Issued and Being worked assignments, which Annotation's view counts.
+            at: The instant at which her roles are read, from the trusted clock (D-371).
+
+        Returns:
+            Her line in a list of people. An anonymised person keeps no full name, so her line
+            shows an empty one (UC-36 main-update.2).
+        """
+        return PersonListItem(
+            person=self.id,
+            full_name=self.full_name or "",
+            roles=frozenset(self.roles_in_force(at)),
+            status=self.status,
+            open_load=open_load,
+        )
+
+    def describe(
+        self, at: dt.datetime, roles: Iterable[RoleHeld], facts: "PersonFacts"
+    ) -> PersonDetail:
         """Delegated step: carries out part of an operation on the data this object holds.
 
         Steps that call it: get_person 3.
-        """
-        raise NotImplementedError
 
-    def invite(self) -> PersonInvitation:
+        Args:
+            at: The instant at which her roles are read, from the trusted clock (D-371).
+            roles: Her grants in force at that instant, each with the author and time that its
+                record's envelope gives (D-580).
+            facts: Her assignments, computers and counts, which the service reads for her.
+
+        Returns:
+            Her record as a coordinator opens it. Her full name stays empty when she was
+            anonymised (UC-36 main-update.2) or when another computer typed it, since only her
+            person file and that computer's rows hold it (D-770). Her folders follow the roles
+            she holds at the instant (D-354, D-955). An inactive person keeps her roles and holds
+            no folder.
+        """
+        # Setting her inactive withdraws every folder and ends her access, while no record
+        # removes her grants (UC-36 main-update.2, D-769). The contract reads rolesInForce()
+        # without the status, so the use case decides which folders she holds.
+        roles_with_folders = (
+            self.roles_in_force(at) if self.status is PersonStatus.ACTIVE else set()
+        )
+        return PersonDetail(
+            person=self.id,
+            full_name=self.full_name or "",
+            contact=self.contact,
+            display_name=self.display_name,
+            roles=tuple(roles),
+            status=self.status,
+            specialty=self.specialties,
+            assignments=facts.assignments,
+            devices=facts.devices,
+            imported=facts.imported,
+            started=facts.started,
+            accepted=facts.accepted,
+            shared_folders=folders_of(roles_with_folders),
+        )
+
+    def invite(self, at: dt.datetime, join_code: str | None) -> PersonInvitation:
         """Delegated step: carries out part of an operation on the data this object holds.
 
         Steps that call it: get_person_invitation 3.
-        """
-        raise NotImplementedError
 
-    def roles_in_force(self) -> set[Role]:
+        Args:
+            at: The instant at which her roles are read, from the trusted clock (D-371).
+            join_code: The organisation's join code; None on a network drive (D-812).
+
+        Returns:
+            What the coordinator sends her: her roles, her status, the folders her roles hold and
+            the join code.
+        """
+        roles = frozenset(self.roles_in_force(at))
+        return PersonInvitation(
+            person=self.id,
+            full_name=self.full_name or "",
+            roles=roles,
+            status=self.status,
+            shared_folders=folders_of(roles),
+            join_code=join_code,
+        )
+
+    def roles_in_force(self, at: dt.datetime) -> set[Role]:
         """Derived query: computes its answer from stored data and changes nothing.
 
         Steps that call it: get_sign_up_result 3.
+
+        Args:
+            at: The instant, from the trusted clock (D-371).
+
+        Returns:
+            The roles of her grants that hold at the instant. The kernel's ``role_grant_at``
+            decides each grant, as the people view does, so a specialist's grant ends at its end
+            date whatever its stored state (D-278).
         """
-        raise NotImplementedError
+        return {
+            grant.role
+            for grant in self.role_grants
+            if role_grant_at(grant.validity, grant.removed_at, at).in_force
+        }
 
 
 # pylint: disable-next=too-many-instance-attributes  # The model's attributes and the record that gave it.
@@ -1372,12 +1488,27 @@ class RoleGrant:
         self.state = RoleGrantState.WITHDRAWN
         return self
 
-    def describe(self) -> RoleHeld:
+    def describe(self, granted_by: str, granted_at: dt.datetime) -> RoleHeld:
         """Delegated query: answers from the data this object holds, changing nothing.
 
         Steps that call it: get_person 3.1.
+
+        Args:
+            granted_by: The display name of the author in the grant record's envelope (D-580).
+            granted_at: The time in that envelope.
+
+        Returns:
+            The role as a person's record shows it, with the day a specialist's grant ends.
         """
-        raise NotImplementedError
+        end = self.validity.end
+        return RoleHeld(
+            role=self.role,
+            granted_by=granted_by,
+            granted_at=granted_at,
+            ends_on=None if end is None else end.date(),
+            escalation_days=self.escalation_days,
+            review_batch_days=self.review_batch_days,
+        )
 
 
 class RecordFile:
@@ -1527,6 +1658,42 @@ class BlankingAct:
         """
         body = record_bodies.BlankingActBody(person=self.person)
         return maker.make(record_bodies.BLANKING_ACT, body, author=author)
+
+
+@dataclass(frozen=True, slots=True)
+class PersonFacts:
+    """What a person's record shows beyond her own object, which the service reads for her.
+
+    A person rebuilt from the module's rows holds no port, so the service asks the views of
+    other modules (D-1038) and its own rows, and hands the answers to ``Person.describe``.
+
+    Attributes:
+        assignments: Her Issued and Being worked assignments, from Annotation's view.
+        devices: Her computers, each with its last synchronisation and its revocation.
+        imported: The media and the Epicollect entries she imported (A27, A193).
+        started: The training runs and inference runs she started (A26, A141).
+        accepted: The models she accepted (A250).
+    """
+
+    assignments: tuple[AssignmentSummary, ...]
+    devices: tuple[ConnectedDevice, ...]
+    imported: int
+    started: int
+    accepted: int
+
+
+@dataclass(frozen=True, slots=True)
+class KeyRevocation:
+    """A revocation of a computer's key, as a person's list of devices shows it (UC-36 V4.2).
+
+    Attributes:
+        revoked_by: The display name of the author in the revocation record's envelope (D-580).
+        revoked_at: The record's arrival at the cloud store, from which the revocation counts
+            (D-603); None while the record waits on the computer that made it.
+    """
+
+    revoked_by: str
+    revoked_at: dt.datetime | None
 
 
 class ComputerKey:
@@ -1725,12 +1892,45 @@ class ComputerKey:
         """
         return RegistrationRejection.create(self.computer_key, signer, reason)
 
-    def describe(self, this_computer: ComputerKeyId) -> ConnectedDevice:
+    def describe(
+        self,
+        this_computer: ComputerKeyId | None,
+        last_synchronised: dt.datetime | None,
+        revocation: KeyRevocation | None,
+    ) -> ConnectedDevice:
         """Delegated step: carries out part of an operation on the data this object holds.
 
         Steps that call it: get_connected_device 3 and list_connected_devices 3.
+
+        Args:
+            this_computer: The key of the computer that asks, which the screen marks in use;
+                None when the asking computer holds none of the person's keys.
+            last_synchronised: The arrival of the latest record file that the key signed; None
+                before its first file arrived.
+            revocation: The revocation of the key that this computer holds, arrived or still
+                waiting here; None while it holds none.
+
+        Returns:
+            The computer as the person's list of devices shows it. The key shows revoked as soon
+            as this computer holds its revocation, as UC-36 V4.2 asks.
         """
-        raise NotImplementedError
+        # A computer whose first file has not arrived yet shows the instant its key was made.
+        # Its identifier holds that instant, since each new key takes a new identifier made by
+        # the trusted clock (D-361, D-371), and the result names a time for every computer.
+        synchronised = (
+            last_synchronised if last_synchronised is not None else _instant_of(self.computer)
+        )
+        return ConnectedDevice(
+            computer=self.computer,
+            # No record and no class of the design keeps a name that the person gives her
+            # computer, so the window words each computer from its other fields.
+            name="",
+            in_use=this_computer is not None and self.computer_key == this_computer,
+            last_synchronised=synchronised,
+            revoked=self.revoked or revocation is not None,
+            revoked_by=None if revocation is None else revocation.revoked_by,
+            revoked_at=None if revocation is None else revocation.revoked_at,
+        )
 
     def state(self) -> KeyState:
         """Derived query: computes its answer from stored data and changes nothing.

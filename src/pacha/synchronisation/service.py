@@ -11,10 +11,13 @@ behind it. A body raises NotImplementedError until the task that builds the oper
 
 import datetime as dt
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass
+from types import MappingProxyType
+from typing import Final, Self
 
 from pacha.shared_kernel import dtos
-from pacha.shared_kernel.bus import RecordBus
+from pacha.shared_kernel.bus import RecordBus, WaitingRecords
 from pacha.shared_kernel.dtos import (
     AccessReach,
     AnonymisationWarning,
@@ -39,6 +42,7 @@ from pacha.shared_kernel.dtos import (
     PersonInvitation,
     PersonListItem,
     PlaceAdvice,
+    RoleHeld,
     RolePermissions,
     SecurityActRecord,
     SharedFolder,
@@ -55,6 +59,7 @@ from pacha.shared_kernel.dtos import (
 from pacha.shared_kernel.enumerations import (
     AccountKind,
     ClientAudience,
+    DestructiveEffect,
     DiskLockAdvice,
     FolderState,
     InterfaceLanguage,
@@ -62,6 +67,7 @@ from pacha.shared_kernel.enumerations import (
     PersonStatus,
     PlaceKind,
     Role,
+    SecurityAct,
     StorageKind,
     SynchronisationScope,
     SynchronisationTrigger,
@@ -73,13 +79,16 @@ from pacha.shared_kernel.identifiers import (
     ComputerKeyId,
     OrganisationId,
     PersonId,
+    RecordId,
     StorageAccountId,
     StoragePlaceId,
 )
 from pacha.shared_kernel.record_files import RecordSigner
 from pacha.shared_kernel.records import Record
+from pacha.shared_kernel.role_grants import role_grant_at
 from pacha.shared_kernel.services import RecordOutbox, TrustedClock
 from pacha.synchronisation import domain, errors, guide
+from pacha.synchronisation.activity import PersonActivity
 from pacha.synchronisation.assignments import OpenAssignments
 from pacha.synchronisation.domain import (
     BundleHash,
@@ -88,10 +97,12 @@ from pacha.synchronisation.domain import (
     FoundingRecord,
     JoinCode,
     JoinCodeContent,
+    KeyRevocation,
     LocalLogin,
     LocalSettings,
     Organisation,
     Person,
+    PersonFacts,
     PersonFile,
     RecordVersion,
     SpareKey,
@@ -115,8 +126,15 @@ from pacha.synchronisation.ports import (
     SigningKeyMissingError,
     StorageProviderPort,
 )
-from pacha.synchronisation.records import RecordMaker
-from pacha.synchronisation.store import MembershipRows
+from pacha.synchronisation.records import (
+    COMPUTER_KEY_REVOCATION,
+    PERSON,
+    PERSON_REMOVAL,
+    ROLE_GRANT,
+    RecordMaker,
+)
+from pacha.synchronisation.role_use_cases import role_permissions
+from pacha.synchronisation.store import ArrivedAct, MembershipRows
 
 
 @dataclass(frozen=True, slots=True)
@@ -138,6 +156,10 @@ class Collaborators:
         assignments: Annotation's view of the assignments a person holds open (D-1038).
         disk_lock: Tells whether this computer's disk is locked (D-959).
         exchange: The exchange with the cloud store, which ``synchronise`` runs (D-583).
+        activity: The views of other modules that count a person's work and find the backups
+            that hold her person files (D-1038).
+        waiting: This computer's records that have not arrived yet, in the outbox or in a sent
+            file that waits for its stamps (D-1091).
     """
 
     storage: StorageProviderPort
@@ -149,6 +171,75 @@ class Collaborators:
     assignments: OpenAssignments
     disk_lock: DiskLockPort
     exchange: ExchangeRun
+    activity: PersonActivity
+    waiting: WaitingRecords
+
+
+# The kind of act that each type of record makes when it changes a person's access (UC-36 E12.2):
+# a RoleGrant record that removes a grant, a Person record that sets her inactive and the
+# revocation of one of her keys.
+_SECURITY_ACTS: Final = MappingProxyType(
+    {
+        ROLE_GRANT: SecurityAct.ROLE_REMOVED,
+        PERSON: SecurityAct.PERSON_SET_INACTIVE,
+        COMPUTER_KEY_REVOCATION: SecurityAct.COMPUTER_KEY_REVOKED,
+    }
+)
+
+
+@dataclass(frozen=True, slots=True)
+class _WaitingHere:
+    """This computer's records that have not arrived yet, by identifier, for the people queries.
+
+    An act made here changes this computer's rows at once, while its record arrives only after
+    an exchange (D-1091). The queries read the record's envelope here in the meantime, so they
+    show the act and its author before its arrival.
+
+    Attributes:
+        records: The records, in the order this computer made them.
+    """
+
+    records: Mapping[RecordId, Record]
+
+    @classmethod
+    def of(cls, waiting: WaitingRecords) -> Self:
+        """Read this computer's waiting records once, for one query.
+
+        Args:
+            waiting: Where this computer keeps them.
+
+        Returns:
+            The records by identifier.
+        """
+        found = {item.record.identifier: item.record for item in waiting.waiting()}
+        return cls(MappingProxyType(found))
+
+    def revocation_of(self, computer_key: ComputerKeyId) -> Record | None:
+        """Give the first waiting revocation of a key, or None.
+
+        Args:
+            computer_key: The key's fingerprint.
+        """
+        return self._first(COMPUTER_KEY_REVOCATION, "computer_key", computer_key)
+
+    def removal_of(self, person: PersonId) -> Record | None:
+        """Give the first waiting removal of a person, or None.
+
+        Args:
+            person: The person's identifier.
+        """
+        return self._first(PERSON_REMOVAL, "person", str(person))
+
+    def _first(self, record_type: str, field: str, value: str) -> Record | None:
+        """Give the first record of a type whose body field holds a value, or None."""
+        return next(
+            (
+                record
+                for record in self.records.values()
+                if record.type == record_type and record.body.get(field) == value
+            ),
+            None,
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -724,7 +815,15 @@ class Synchronisation:
             backups_holding_files: the backups whose last run is older than the last version of her
                 person files (D-958; BC5 view).
         """
-        raise NotImplementedError
+        del coordinator  # The role matrix judged her (D-190).
+        self._find_person(person)
+        # The fixed list of UC-36 main-update.1a, in the order the warning reads it (D-770, D-958).
+        return AnonymisationWarning(
+            effects=tuple(DestructiveEffect),
+            backups_holding_files=tuple(
+                self._collaborators.activity.backups_holding_person_files(person)
+            ),
+        )
 
     def get_client_check(self, storage: StorageKind, client: StorageClient) -> ClientCheck:
         """Returns what PACHA's check of the organisation's client found wrong or missing.
@@ -797,7 +896,12 @@ class Synchronisation:
             revoked_by: the author in the envelope of the revocation record (D-580).
             revoked_at: the arrival time of the revocation record (D-370).
         """
-        raise NotImplementedError
+        # The one enforcement point of D-190 has no row for this query, so every member passes.
+        # The contract leaves P5 to the screens: a coordinator reaches the revoke screen (UC-36
+        # V4), and a person reaches her own devices (V6).
+        del member
+        key = self._find_key(person, computer)
+        return self._describe_device(key, this_computer, self._waiting_here())
 
     def get_connection_state(self, storage: StorageKind) -> ConnectionState:
         """Returns whether this computer reaches the storage service.
@@ -1066,7 +1170,7 @@ class Synchronisation:
             Each field of the result and the data it comes from:
             language: people[person].language (C9.language).
         """
-        raise NotImplementedError
+        return self._find_person(person).get_language()
 
     def get_last_synchronisation(self, member: PersonId) -> SynchronisationState:
         """Returns when the person's computer last synchronised.
@@ -1121,7 +1225,15 @@ class Synchronisation:
             made_by: the display name of the author in the record's envelope (D-580).
             counts_from: the arrival time of the record at the cloud store (TC-9; D-370).
         """
-        raise NotImplementedError
+        # The contract asks no role, since the coordinator or the person herself reads the act
+        # (UC-36 E12, reached from V4 and V6). The enforcement point of D-190 has no row for it.
+        del member
+        act = self._find_latest_access_act(person)
+        return SecurityActRecord(
+            act=_SECURITY_ACTS[act.type],
+            made_by=self._name_of(act.author),
+            counts_from=act.arrived_at,
+        )
 
     def get_organisation_in_folder(self, drive_folder: str) -> OrganisationFound | None:
         """Returns the organisation whose founding record sits in the folder, if any.
@@ -1190,7 +1302,15 @@ class Synchronisation:
             only_active_coordinator: whether that count is 1, so the screen can warn before E9 of
                 UC-36 (UC-36 main-list.2).
         """
-        raise NotImplementedError
+        del coordinator  # The role matrix judged her (D-190).
+        at = self._collaborators.clock.now()
+        people = self._find_people(role, status)
+        holders = self._count_coordinators_folder_holders()
+        return PeopleListing(
+            people=tuple(self._summarise(found, at) for found in people),
+            coordinators_folder_holders=holders,
+            only_active_coordinator=holders == 1,
+        )
 
     def get_person(self, coordinator: PersonId, person: PersonId) -> PersonDetail:
         """Returns one person with her roles, assignments, devices and activity.
@@ -1229,7 +1349,22 @@ class Synchronisation:
                 coordinator role and the third folder for the coordinator, expert and specialist
                 roles (D-354, D-955).
         """
-        raise NotImplementedError
+        target = self._find_person(person)
+        at = self._collaborators.clock.now()
+        activity = self._collaborators.activity
+        waiting = self._waiting_here()
+        facts = PersonFacts(
+            assignments=tuple(self._collaborators.assignments.open_of(person)),
+            devices=tuple(self._list_devices(person, self._key_here_of(person), waiting)),
+            imported=activity.imported_by(person),
+            started=activity.started_by(person),
+            accepted=activity.accepted_by(person),
+        )
+        detail = target.describe(at, self._describe_grants(target, at, waiting), facts)
+        # update_person compares the version that the coordinator read here with the one it
+        # finds when she saves, so a change made meanwhile is never overwritten (UC-36 E8).
+        self._note_read(coordinator, person)
+        return detail
 
     def get_person_by_contact(self, coordinator: PersonId, contact: str) -> PersonListItem | None:
         """Returns the person who carries the contact, if any.
@@ -1252,7 +1387,9 @@ class Synchronisation:
             open_load: AssignmentView.openLoad(p.id): her Issued and Being worked assignments (BC1
                 view).
         """
-        raise NotImplementedError
+        del coordinator  # The role matrix judged her (D-190).
+        found = self._find_person_by_contact(contact)
+        return None if found is None else self._summarise(found, self._collaborators.clock.now())
 
     def get_person_by_full_name(
         self, coordinator: PersonId, full_name: str
@@ -1277,7 +1414,9 @@ class Synchronisation:
             open_load: AssignmentView.openLoad(p.id): her Issued and Being worked assignments (BC1
                 view).
         """
-        raise NotImplementedError
+        del coordinator  # The role matrix judged her (D-190).
+        found = self._find_person_by_full_name(full_name)
+        return None if found is None else self._summarise(found, self._collaborators.clock.now())
 
     def get_person_invitation(self, coordinator: PersonId, contact: str) -> PersonInvitation:
         """Returns the invitation that the coordinator sends to the contact.
@@ -1304,7 +1443,12 @@ class Synchronisation:
             join_code: the join code of the organisation (strike S10); empty on a network drive,
                 which needs no client and no join code (D-812).
         """
-        raise NotImplementedError
+        del coordinator  # The role matrix judged her (D-190).
+        found = self._find_person_by_contact(contact)
+        if found is None:
+            message = "no person carries this contact"
+            raise UnknownIdentifierError(message)
+        return found.invite(self._collaborators.clock.now(), self._get_join_code_of_organisation())
 
     def get_person_removal(self, coordinator: PersonId, person: PersonId) -> dtos.PersonRemoval:
         """Returns the folders withdrawn from the deleted person.
@@ -1329,7 +1473,20 @@ class Synchronisation:
             backups_not_cleaned: the backups whose last run is older than the erasure of her person
                 files (D-958; BC5 view of backup places).
         """
-        raise NotImplementedError
+        del coordinator  # The role matrix judged her (D-190).
+        removal = self._find_removal(person)
+        # A deletion keeps her grants, so the grants in force when the removal was made give the
+        # roles she held then. A specialist's grant may have ended before (UC-36 V2).
+        removed_at = self._removal_time(removal.person)
+        with self._own.transaction() as connection:
+            roles = MembershipRows(connection).roles_in_force(removal.person, removed_at)
+        return dtos.PersonRemoval(
+            person=person,
+            withdrawn_folders=domain.folders_of(roles),
+            backups_not_cleaned=tuple(
+                self._collaborators.activity.backups_holding_person_files(person)
+            ),
+        )
 
     def get_place_advice(self, place_kind: PlaceKind) -> PlaceAdvice:
         """Returns the advice for the kind of place the founder picked.
@@ -1546,7 +1703,10 @@ class Synchronisation:
             open_load: AssignmentView.openLoad(p.id): her Issued and Being worked assignments (BC1
                 view).
         """
-        raise NotImplementedError
+        del coordinator  # The role matrix judged her (D-190).
+        at = self._collaborators.clock.now()
+        found = sorted(self._find_active_coordinators(), key=lambda person: str(person.id))
+        return [self._summarise(person, at) for person in found]
 
     def list_client_audiences(
         self, storage: StorageKind, account_kind: AccountKind
@@ -1621,7 +1781,7 @@ class Synchronisation:
             revoked_by: the author in the envelope of the revocation record (D-580).
             revoked_at: the arrival time of the revocation record (D-370).
         """
-        raise NotImplementedError
+        return self._list_devices(person, this_computer, self._waiting_here())
 
     def list_folders_failing_check(
         self, storage_account: StorageAccountId, join_codes: set[str]
@@ -1756,7 +1916,8 @@ class Synchronisation:
             folders: the folders the role holds: shared folder, coordinators' folder for the
                 coordinator, third folder for coordinator, expert and specialist (D-354, D-955).
         """
-        raise NotImplementedError
+        del coordinator  # The role matrix judged her (D-190).
+        return self._role_matrix()
 
     def list_storage_places(self, access: StorageAccess) -> list[StoragePlace]:
         """Lists the places in the storage where the organisation's folders may go.
@@ -2289,6 +2450,121 @@ class Synchronisation:
         self._versions_read[(coordinator, person)] = version
         return version
 
+    def _summarise(self, person: Person, at: dt.datetime) -> PersonListItem:
+        """Give a person's line in a list, with the open load that Annotation's view counts.
+
+        Her open load is the count of her Issued and Being worked assignments, which the view of
+        open assignments returns (UC-36 main-list; BC1 view). The sequence diagrams call
+        ``AssignmentView.open_load``, which gives the same count. The module's port keeps only
+        ``open_of``, which ``get_person`` and ``update_person`` read too.
+        """
+        open_load = len(self._collaborators.assignments.open_of(person.id))
+        return person.summarise_item(open_load, at)
+
+    def _waiting_here(self) -> _WaitingHere:
+        """Read this computer's records that have not arrived yet, once for one query (D-1091)."""
+        return _WaitingHere.of(self._collaborators.waiting)
+
+    def _describe_grants(
+        self, person: Person, at: dt.datetime, waiting: _WaitingHere
+    ) -> list[RoleHeld]:
+        """Describe the grants in force of a person, each with the author and time of its record.
+
+        Step 3.1 of get_person describes each grant, and ``Person.describe`` takes the result,
+        since only the service reads the envelopes. The module's file keeps a grant's record once
+        it arrived, and this computer's waiting records hold a grant made here until then (D-580,
+        D-1091). A record whose file went up and has not been read back yet sits in neither place
+        until the next exchange reads it. Until then its grant shows an empty author and the start
+        of its validity, which the coordinator's act set, so the query still answers for a person
+        who exists (P2).
+        """
+        held = []
+        for grant in person.role_grants:
+            if not role_grant_at(grant.validity, grant.removed_at, at).in_force:
+                continue
+            envelope = None if grant.record is None else self._envelope_of(grant.record, waiting)
+            if envelope is None:
+                held.append(grant.describe("", grant.validity.start))
+            else:
+                author, made_at = envelope
+                held.append(grant.describe(self._name_of(author), made_at))
+        return held
+
+    def _envelope_of(
+        self, record: RecordId, waiting: _WaitingHere
+    ) -> tuple[PersonId, dt.datetime] | None:
+        """Give the author and the time in a record's envelope, arrived or waiting here, or None."""
+        with self._own.transaction() as connection:
+            arrived = MembershipRows(connection).envelope_of(record)
+        if arrived is not None:
+            return arrived
+        made_here = waiting.records.get(record)
+        return None if made_here is None else (made_here.author, made_here.time)
+
+    def _removal_time(self, person: PersonId) -> dt.datetime:
+        """Give the time in the envelope of a person's removal, arrived or waiting here.
+
+        A removal whose file went up and has not been read back yet sits in neither place until
+        the next exchange. The trusted clock's instant stands in for it, which changes the answer
+        only when one of her grants ended in that span.
+        """
+        with self._own.transaction() as connection:
+            arrived = MembershipRows(connection).arrived_removal_time(person)
+        if arrived is not None:
+            return arrived
+        made_here = self._waiting_here().removal_of(person)
+        return self._collaborators.clock.now() if made_here is None else made_here.time
+
+    def _name_of(self, author: PersonId) -> str:
+        """Give the name that a screen shows for the author of a record.
+
+        The display name comes first, since every member sees it (D-810). A person who has not
+        signed up yet has none, and her full name stands in; an anonymised or deleted author shows
+        an empty name.
+        """
+        with self._own.transaction() as connection:
+            found = MembershipRows(connection).person(author)
+        if found is None:
+            return ""
+        return found.display_name or found.full_name or ""
+
+    def _describe_device(
+        self, key: ComputerKey, this_computer: ComputerKeyId | None, waiting: _WaitingHere
+    ) -> ConnectedDevice:
+        """Describe one of a person's computers, with its last arrival and its revocation.
+
+        A revocation made here shows the key revoked at once, with its author, as UC-36 V4.2
+        asks. Its arrival time stays empty until the record arrives, since the revocation counts
+        from then (D-603).
+        """
+        with self._own.transaction() as connection:
+            rows = MembershipRows(connection)
+            last = rows.last_arrival_of_key(key.computer_key)
+            arrived = rows.arrived_revocation(key.computer_key)
+        revocation = None
+        if arrived is not None:
+            revocation = KeyRevocation(self._name_of(arrived.author), arrived.arrived_at)
+        elif (made_here := waiting.revocation_of(key.computer_key)) is not None:
+            revocation = KeyRevocation(self._name_of(made_here.author), None)
+        return key.describe(this_computer, last, revocation)
+
+    def _key_here_of(self, person: PersonId) -> ComputerKeyId | None:
+        """Give the person's key that this computer's secure store holds, or None.
+
+        get_person names no key of its own, so the computer in use is the one whose key this
+        computer's secure store holds. A person who has no key here, such as a member whose record
+        a coordinator opens, has no computer in use.
+        """
+        with self._own.transaction() as connection:
+            keys = MembershipRows(connection).keys_of(person)
+        for key in keys:
+            try:
+                self._collaborators.secrets.signer_of(key)
+            except SigningKeyMissingError:
+                continue
+            return key
+        return None
+
     def _people_with_a_key_here(self) -> frozenset[PersonId]:
         """List the people whose signing key this computer's secure store holds (D-885).
 
@@ -2567,65 +2843,115 @@ class Synchronisation:
 
         Steps that call it: get_person_by_full_name 2.
         """
-        raise NotImplementedError
+        with self._own.transaction() as connection:
+            return MembershipRows(connection).person_by_full_name(full_name)
 
-    def _find_people(self, role: Role, status: PersonStatus) -> set[Person]:
+    def _find_people(self, role: Role | None, status: PersonStatus | None) -> list[Person]:
         """Basic query: returns stored data and changes nothing.
 
         Steps that call it: get_people_listing 2.
+
+        Args:
+            role: The role that each person holds in force; None for every person.
+            status: The status of each person; None for every person.
+
+        Returns:
+            The people that match, in the order of their identifiers.
         """
-        raise NotImplementedError
+        at = self._collaborators.clock.now()
+        with self._own.transaction() as connection:
+            people = MembershipRows(connection).people()
+        return [
+            person
+            for person in people
+            if (status is None or person.status is status)
+            and (role is None or role in person.roles_in_force(at))
+        ]
 
     def _count_coordinators_folder_holders(self) -> int:
         """Derived query: computes its answer from stored data and changes nothing.
 
         Steps that call it: get_people_listing 4.
         """
-        raise NotImplementedError
+        return len(self._find_active_coordinators())
 
     def _list_devices(
-        self, person: PersonId, this_computer: ComputerKeyId
+        self, person: PersonId, this_computer: ComputerKeyId | None, waiting: _WaitingHere
     ) -> list[ConnectedDevice]:
         """Basic query: returns stored data and changes nothing.
 
         Steps that call it: get_person 4.
+
+        Args:
+            person: The person whose computers the list shows.
+            this_computer: The key that marks the computer in use; None for none of hers.
+            waiting: This computer's records that have not arrived, read once for the query.
         """
-        raise NotImplementedError
+        return [
+            self._describe_device(key, this_computer, waiting) for key in self._find_keys(person)
+        ]
 
     def _get_join_code_of_organisation(self) -> str | None:
         """Basic query: returns stored data and changes nothing.
 
         Steps that call it: get_person_invitation 4.
         """
-        raise NotImplementedError
+        with self._own.transaction() as connection:
+            rows = MembershipRows(connection)
+            founding = rows.founding_record()
+            return None if founding is None else self._join_code_or_none(rows, founding)
 
     def _find_removal(self, person: PersonId) -> domain.PersonRemoval:
         """Basic query: returns stored data and changes nothing.
 
         Steps that call it: get_person_removal 2.
         """
-        raise NotImplementedError
+        with self._own.transaction() as connection:
+            removed = MembershipRows(connection).is_removed(person)
+        if not removed:
+            # P2 names a deleted person, so the local API answers a person still here with 404.
+            message = f"no removal of {person} exists"
+            raise UnknownIdentifierError(message)
+        return domain.PersonRemoval(person, self._find_organisation().id)
 
-    def _find_keys(self, person: PersonId) -> set[ComputerKey]:
+    def _find_keys(self, person: PersonId) -> list[ComputerKey]:
         """Basic query: returns stored data and changes nothing.
 
         Steps that call it: list_connected_devices 2.
-        """
-        raise NotImplementedError
 
-    def _find_latest_access_act(self, person: PersonId) -> Record:
+        Returns:
+            Every key that the person registered, revoked ones included, in the order of the
+            instant each was made, so the list stays the same between two reads.
+        """
+        self._find_person(person)
+        with self._own.transaction() as connection:
+            return MembershipRows(connection).computer_keys_of(person)
+
+    def _find_latest_access_act(self, person: PersonId) -> ArrivedAct:
         """Basic query: returns stored data and changes nothing.
 
         Steps that call it: get_latest_security_act 2.
+
+        Returns:
+            The latest act that arrived, counts and changed the person's access (UC-36 E12.2).
+
+        Raises:
+            UnknownIdentifierError: No such act has arrived for the person.
         """
-        raise NotImplementedError
+        with self._own.transaction() as connection:
+            act = MembershipRows(connection).latest_access_act(person)
+        if act is None:
+            # P3 makes the screen ask only after an act, so the local API answers 404.
+            message = f"no act that changes the access of {person} has arrived"
+            raise UnknownIdentifierError(message)
+        return act
 
     def _role_matrix(self) -> list[RolePermissions]:
         """Basic query: returns stored data and changes nothing.
 
         Steps that call it: list_role_permissions 2.
         """
-        raise NotImplementedError
+        return role_permissions()
 
     def _founding_record_matches(self, folder: SharedFolder, join_codes: set[str]) -> bool:
         """Derived query: computes its answer from stored data and changes nothing.
