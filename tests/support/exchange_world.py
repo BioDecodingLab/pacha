@@ -442,8 +442,11 @@ class Computer:  # pylint: disable=too-many-instance-attributes  # A test reache
         return [item.record for item in self.waiting_records.waiting()]
 
     def arrived(self) -> list[Arrival]:
-        """List the records that arrived on this computer, in arrival order."""
-        return list(self.history.after(None))
+        """List the records that arrived on this computer, in arrival order.
+
+        A vacated place moves only the subscribers' checkpoints, so the list leaves it out.
+        """
+        return [item for item in self.history.after(None) if not item.vacated]
 
 
 @dataclass

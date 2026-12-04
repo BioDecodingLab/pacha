@@ -17,9 +17,17 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from pacha.desktop_shell.subscriber import DesktopShellSubscriber
+from pacha.desktop_shell.tables import open_own_file as open_shell_file
 from pacha.shared_kernel.dtos import SharedFolder
-from pacha.shared_kernel.enumerations import RefusedActReason, Role, SynchronisationTrigger
-from pacha.shared_kernel.identifiers import OrganisationId, RecordId
+from pacha.shared_kernel.enumerations import (
+    NoticeKind,
+    RefusedActReason,
+    Role,
+    SynchronisationTrigger,
+)
+from pacha.shared_kernel.files import OwnFile
+from pacha.shared_kernel.identifiers import OrganisationId, PersonId, RecordId
 from pacha.shared_kernel.records import Verdict
 from pacha.shared_kernel.values import Fingerprint
 from pacha.synchronisation import records
@@ -31,6 +39,7 @@ from pacha.synchronisation.stamps import encode_stamp
 from pacha.synchronisation.written_types import WRITTEN_AS
 from tests.support.exchange_world import Computer, World, world_in
 from tests.support.membership import found, grant, person_of, put, revoke, sign_up
+from tests.support.notice_audience import FakeAudience
 
 if TYPE_CHECKING:
     from pydantic import JsonValue
@@ -70,9 +79,11 @@ def _organisation(folder: Path) -> Iterator[_Organisation]:
 
 
 def _verdicts(computer: Computer) -> dict[str, tuple[Verdict | None, str | None]]:
+    # A copy that reused an identifier shares it with the counted record, so it stays out.
     return {
         str(arrival.record.identifier): (arrival.record.verdict, arrival.record.reason)
         for arrival in computer.arrived()
+        if arrival.reused is None
     }
 
 
@@ -113,6 +124,87 @@ def test_an_annotator_who_grants_herself_a_role_sees_the_grant_refused_and_her_a
         assert _refused_acts(org.reader) == {
             str(own_grant.identifier): RefusedActReason.ACT_NOT_ALLOWED.value
         }
+
+
+def _shell_on(world: World, computer: Computer, coordinators: set[PersonId]) -> OwnFile:
+    """Subscribe the shell of a computer to its bus, with the coordinators that its views name."""
+    folder = computer.folder / "shell"
+    folder.mkdir()
+    own = world.stack.enter_context(open_shell_file(folder))
+    audience = FakeAudience(coordinator_set=frozenset(coordinators))
+    computer.bus.subscribe(DesktopShellSubscriber(own, audience).subscriber)
+    return own
+
+
+def _notices(own: OwnFile) -> list[tuple[str, str, str | None, str]]:
+    rows = own.connection.execute("SELECT person, kind, text, record FROM notice").fetchall()
+    return sorted(
+        (str(person), str(kind), text, str(record)) for person, kind, text, record in rows
+    )
+
+
+def test_an_annotators_grant_of_a_role_to_herself_reaches_her_notices_as_not_counted(
+    tmp_path: Path,
+) -> None:
+    with _organisation(tmp_path) as org:
+        shell = _shell_on(org.world, org.iker, {org.olga.author})
+        own_grant = grant(org.iker, org.iker.author, Role.COORDINATOR, org.world.clock.now())
+        org.iker.synchronise(REQUEST)
+        org.world.advance()
+        org.iker.synchronise(REQUEST)
+
+        notices = _notices(shell)
+
+    # The shell lists no type of Synchronisation's for its reactions, yet the author learns
+    # that her act did not count, with its reason (UC-10 E23.1, D-370).
+    assert notices == [
+        (
+            str(org.iker.author),
+            NoticeKind.RECORD_NOT_COUNTED.value,
+            "its author held no role that allows it when it arrived",
+            str(own_grant.identifier),
+        )
+    ]
+
+
+def test_a_reused_identifier_reaches_the_coordinators_notices_and_the_first_copy_counts(
+    tmp_path: Path,
+) -> None:
+    with _organisation(tmp_path) as org:
+        shell = _shell_on(org.world, org.olga, {org.olga.author})
+        (answer,) = org.iker.append(1)
+        org.iker.synchronise(REQUEST)
+        counted_in = _files_of(org.world, org.iker)[-1]
+        org.world.advance()
+        # Another computer sends a record under the same identifier with other content.
+        reuse = org.reader.record("Answer", n=99).model_copy(
+            update={"identifier": answer.identifier}
+        )
+        org.reader.outbox.append(reuse)
+        org.reader.synchronise(REQUEST)
+        kept_in = _files_of(org.world, org.reader)[-1]
+        org.world.advance()
+
+        org.olga.synchronise(REQUEST)
+
+        notices = _notices(shell)
+        verdicts = _verdicts(org.olga)
+        refused = _refused_acts(org.olga)
+
+    # The copy with the earliest stamp counts, and the other tells the coordinators without a
+    # row among the acts they may count (UC-10 E17.2, D-583).
+    assert verdicts[str(answer.identifier)] == (Verdict.COUNTS, None)
+    assert str(answer.identifier) not in refused
+    named = {"identifier": str(answer.identifier), "counted_in": counted_in, "kept_in": kept_in}
+    text = json.dumps(named)
+    assert notices == [
+        (
+            str(org.olga.author),
+            NoticeKind.REUSED_IDENTIFIER.value,
+            text,
+            str(answer.identifier),
+        )
+    ]
 
 
 def test_a_record_of_a_type_that_no_version_writes_is_kept_as_unreadable(tmp_path: Path) -> None:

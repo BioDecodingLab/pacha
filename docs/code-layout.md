@@ -48,7 +48,7 @@ The following table gives the six files of every module and the rule that shapes
 | File | What it holds | Rule |
 | --- | --- | --- |
 | `service.py` | The service class: the operations first, in the catalog's order, then the internal steps. | S1 of [D-1061](decisions.md#phase-4-architecture-and-tactical-design-10-november-2026): one address per operation. |
-| `subscriber.py` | The subscriber, with its checkpoint, its map `HANDLERS` from record type to handler, and `REBUILT`, the rows that those handlers derive, by table. | C52 of [D-1079](decisions.md#phase-4-architecture-and-tactical-design-10-november-2026), [D-1091](decisions.md#design-points-fixed-before-the-code). |
+| `subscriber.py` | The subscriber, with its checkpoint, its map `HANDLERS` from record type to handler, and `REBUILT`, the rows that those handlers derive, by table. The Desktop shell builds its handlers from `REACTIONS` and `RUN_REACTIONS` in place of `HANDLERS`. | C52 of [D-1079](decisions.md#phase-4-architecture-and-tactical-design-10-november-2026), [D-1091](decisions.md#design-points-fixed-before-the-code). |
 | `domain.py` | Entities as classes with typed attributes, values as frozen data classes, the other classes of the class diagram, and the types that the module alone names without fields. A kind inherits from its general class. | C8 and C11 of [D-1066](decisions.md#rules-of-the-code). |
 | `ports.py` | One protocol per outside service of the module. | C12 of [D-1066](decisions.md#rules-of-the-code). |
 | `errors.py` | One exception per name that the module's contracts give, each a `ContractError`, with the contract's meaning. | The window shows the Spanish text of each name, so Ruff's rule N818, which asks for the suffix «Error», skips these files. |

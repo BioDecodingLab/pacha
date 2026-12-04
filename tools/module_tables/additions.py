@@ -9,6 +9,8 @@ addition is one entry in ``ADDITIONS`` (C13 of D-1066), and the next run of the 
 the module's version, which replaces its file at the update (S2 of D-1061).
 """
 
+# pylint: disable=too-many-lines  # One table holds every addition, one entry each (C13 of D-1066).
+
 from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
@@ -603,6 +605,44 @@ ADDITIONS: Final[Mapping[Module, tuple[Addition, ...]]] = MappingProxyType(
                     _required("line", "TEXT", "Fingerprint (D-1092): the SHA-256 of its line"),
                 ),
                 indexes=(("superseded_record",),),
+            ),
+            # Of two records with one identifier and different content, the copy with the
+            # earliest stamp counts; each other copy stays here, out of the record table that the
+            # other modules read, and only the shell hears of it (UC-10 E17, D-583).
+            Addition(
+                "reused_record",
+                "the planner's ruling of 2 December 2026 under D-1114: a copy that reuses another "
+                "record's identifier stays in the history, marked as a reused identifier, with "
+                "no row in refused_act (UC-10 E17, D-583)",
+                (
+                    _required("line", "TEXT", "Fingerprint (D-1092): the SHA-256 of its line"),
+                    _required("identifier", "TEXT", "RecordId: the identifier it reuses"),
+                    _required("type", "TEXT", "str"),
+                    _required("version", "INTEGER", "int"),
+                    _required("author", "TEXT", "PersonId"),
+                    _required("key", "TEXT", "ComputerKeyId"),
+                    _required("time", "TEXT", "DateTime"),
+                    _optional("superseded_record", "TEXT", "Optional[RecordId]"),
+                    _required("body", "TEXT", "dict[str, object]"),
+                    _required("arrived_at", "TEXT", "DateTime (D-371): its file's later stamp"),
+                    _required("file", "TEXT", "Fingerprint: the file that carried it"),
+                ),
+                key=("line",),
+                indexes=(("identifier",),),
+            ),
+            # A copy that loses the count, or moves to an earlier stamp, leaves a row at its
+            # former place. The count of arrivals up to any later checkpoint then grows, so every
+            # subscriber past that place replays, as it does for a late record (C52 of D-1079).
+            Addition(
+                "vacated_place",
+                "C52 of D-1079 and D-601: an earlier copy that takes the count, or a copy that "
+                "moves to an earlier stamp, makes every subscriber past its former place replay",
+                (
+                    _required("number", "INTEGER", "int: tells apart two rows of one place"),
+                    _required("arrived_at", "TEXT", "DateTime (D-371): the stamp it left"),
+                    _required("identifier", "TEXT", "RecordId: the record whose copy left"),
+                ),
+                key=("number",),
             ),
             Addition(
                 "exchange_log",
