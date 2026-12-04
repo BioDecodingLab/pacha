@@ -523,6 +523,40 @@ The code decides the following points that the design leaves open. The planner m
 | Fields of an ended track | Its fields of the sequence stay in the file. The screen's animals, each field's progress and the standings that pick her next sequence leave out an ended track, while a batch's open fields and the consensus rule still read its rows. |
 | Scenarios | V9 waits for `list_rule_violations`, `count_sequences_left` and `get_current_answer`, and V17 for `get_next_sequence`. Their following steps need the filling model's boxes, which wait for Models and datasets. |
 
+## How an annotator accepts proposals, clears them and orders her answers
+
+The four commands `accept_proposals`, `clear_proposals`, `supersede_earlier_answer` and `mark_time_estimated` of [UC-02](../use-cases/UC-02.md) V5, V6 and E12 are built. Models and datasets writes the proposals' records in a later task, so a test seeds the proposal rows that Annotation reads. The following table gives the records of each command:
+
+| Command | Records of the act |
+|---|---|
+| `accept_proposals` | One `Answer` for each field of the sequence whose proposals the acceptance takes, naming the proposals and their models. It carries no time on screen. |
+| `clear_proposals` | For each track she drew, the removals of her answers on it and a `RemovalRecord` of the track. The detector's tracks and every proposal stay, and the local work store drops her unsaved answers on tracks. |
+| `mark_time_estimated` | A later version of her `Answer`, which supersedes its first record, holds the whole answer and sets `time_estimated`. |
+| `supersede_earlier_answer` | For each animal she answered twice, a later version of the earlier `Answer`, which supersedes its first record and names the later answer in `superseded_by`. |
+
+An acceptance takes proposals by scope. One value takes the proposals that name it on one animal and field, from the model it names or from every model. The other three scopes take a field's proposals only when they agree ([UC-02](../use-cases/UC-02.md) E6). Example: the species model and the comparison model both propose a guan for Animal 1, so accepting what agrees gives Animal 1 its answer naming both models. They differ on Animal 2, so she picks one proposal, which names its model, and a second pick replaces the first.
+
+An answer's state is never stored in a record ([D-235](../decisions.md#phase-2-requirements-september-to-november-2026)). The consensus rule derives Superseded from her newer answer by the time she wrote it, whatever order the records arrived in ([D-241](../decisions.md#phase-2-requirements-september-to-november-2026)). Example: she answers on the laptop at 23:00 and on the desktop at 09:00, and the laptop's record arrives last. The rule keeps the 09:00 answer Current at that arrival, and `supersede_earlier_answer` only adds the record that names it. That record copies the laptop answer's mark, and its refusal at arrival leaves the mark that the counted marking version set.
+
+The code decides the following points that the design leaves open. The planner may reopen each ([D-1114](../decisions.md#how-the-coding-runs)):
+
+| Point | Decision |
+|---|---|
+| Agreement | A field of one value agrees when its proposals name one value, whatever their models, so one model's two alternatives take no wide scope and she picks one. A field of several values takes every proposal, since each value votes on its own ([D-688](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| Her own value | On a field of one value, her own answer stays and the acceptance takes nothing there, unless that answer is the empty one that her first box opened or an answer that she accepted earlier, in `accept_proposals` or on her screen before a save ([UC-02](../use-cases/UC-02.md) V5.4). On a field of several values, the new answer keeps her values, the proposals she accepted before and their models, so the accepted behaviour joins the ones she marked. |
+| Nothing taken | A wide scope that takes nothing writes nothing and does not refuse. One value that no proposal names is refused as an unknown identifier, since the screen offers only existing proposals. |
+| First act | `accept_proposals` records no opening of the assignment, since its contract lists no such postcondition; the next `record_sequence_answers` does. |
+| Versions | A version supersedes the answer's first record and holds the whole answer, so a handler finds the answer without a chain. A version writes no row of the answer: the first record alone makes the rows and names the author, so a version that arrives first cannot decide who wrote the answer, and a version from another person changes none of the answer's rows in any arrival order ([D-1091](../decisions.md#design-points-fixed-before-the-code)). |
+| Models | `answer.accepted_from` keeps the models that the answer's first record names, since a save names the model of an accepted value and no proposal. A version, a new acceptance that keeps a saved value and the screen's read of her answer use them, so neither the history nor the screen reports an accepted value as her own choice ([UC-02](../use-cases/UC-02.md) V5.4). |
+| Marks | `answer_marking` keeps each version that marks an answer with its author and its verdict, and the answer's mark stands while a version of the answer's own author is counted or still waits. A refusal therefore takes back only a mark that no other version holds, in any arrival order ([C52 of D-1079](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). |
+| Marked answers | The call names a field and no track, so every Current answer of hers on the field whose record has not arrived gets its mark, and an answer already marked gets no second version. |
+| Two answers | P4 of `supersede_earlier_answer` reads two answers on one row of the field, since a save writes one answer for each animal; each animal that she answered twice gets its own version in one act, and the command refuses when no row holds two answers or one row holds more than two. Two answers with the same time are ordered by identifier, which starts with the trusted time of the record ([D-580](../decisions.md#records-and-trust)). |
+| Drawn tracks | The track's row keeps no author, so a drawn track counts as hers when she holds a box on it and no other person's box lies on it. |
+| Signatures | `Answer.supersede` takes the later answer, `BatchAssignment.accept` takes her current answer and the time and returns none where her own value stays, and `Answer.accepting` writes the answer of accepted proposals. `Proposal` is a data class, and `FieldOfASequence` holds its `proposals`. |
+| Lists | `_find_tracks_drawn_by` and `_find_answer_of` return lists, since a track holds mappings and a call may mark several answers. |
+| Reads | `get_current_answer` and the other reads of her answers do not yet leave out an answer or track that a waiting removal names, so after `clear_proposals` they still show her old answers until the removal arrives. An answer that mixes her values with accepted ones reads every value as accepted. |
+| Scenarios | E12 passes. V6 waits for the blank answer that `record_sequence_answers` refuses, and E6 waits for `get_animal_preview` and for the merged proposal that names both models. |
+
 ## How a sequence in repair or withdrawn leaves the work of its batch
 
 Annotation reacts to two of Media's record types, because nobody answers from damaged media ([D-301](../decisions.md#phase-2-requirements-september-to-november-2026)). A sequence is in repair while one of its media is unreadable: its batches still hold it, but it counts among no one's work. A withdrawn sequence leaves every batch that holds it ([D-302](../decisions.md#phase-2-requirements-september-to-november-2026), [D-537](../decisions.md#phase-2-requirements-september-to-november-2026)). The handlers live in `src/pacha/annotation/media_records.py`. The following table gives each reaction:

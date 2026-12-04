@@ -12,7 +12,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Final, Self
 
-from pacha.annotation.domain import SequenceFacts
+from pacha.annotation.domain import Answer, SequenceFacts
 from pacha.shared_kernel.dtos import BehaviourSpanView, FieldAnswer, SequenceAnswer, TrackAnswer
 from pacha.shared_kernel.enumerations import AnswerKind, AnswerOrigin, Role
 from pacha.shared_kernel.files import to_column
@@ -21,10 +21,12 @@ from pacha.shared_kernel.identifiers import (
     CameraId,
     CardId,
     DeploymentId,
+    FieldOfASequenceId,
     FieldValueId,
     MediaId,
     ModelId,
     ObservationFieldId,
+    ObservationId,
     PersonId,
     SequenceId,
     StationId,
@@ -220,13 +222,26 @@ class AnswerScene:  # pylint: disable=too-many-instance-attributes  # One scene 
                 ),
             )
 
-    def propose(self, value: FieldValueId, probability: float, model: ModelId) -> None:
-        """Seed a model's proposal of a value of the list field on the track (A80).
+    def propose(
+        self,
+        value: FieldValueId,
+        probability: float,
+        model: ModelId,
+        *,
+        track: TrackId | None = None,
+        on: ObservationFieldId | None = None,
+    ) -> str:
+        """Seed a model's proposal of a value of a field on a track (A80).
 
         Args:
             value: The value the model proposes.
             probability: How sure the model is, from 0 to 1.
             model: The model.
+            track: The track the model proposes it for; None gives the scene's own.
+            on: The observation field it proposes the value for; None gives the list field.
+
+        Returns:
+            The proposal's identifier.
         """
         proposal = str(uuid.uuid4())
         with self.world.own.transaction() as connection:
@@ -234,7 +249,12 @@ class AnswerScene:  # pylint: disable=too-many-instance-attributes  # One scene 
                 "INSERT INTO observation (id, classification_method, classification_timestamp,"
                 " arrived_at, number_value, sequence, field_of_a_sequence, named_individual)"
                 " VALUES (?, 'machine', ?, NULL, NULL, ?, ?, NULL)",
-                (proposal, START.isoformat(), str(self.sequence), self.row_of(self.listed)),
+                (
+                    proposal,
+                    START.isoformat(),
+                    str(self.sequence),
+                    self.row_of(on or self.listed, track=track),
+                ),
             )
             connection.execute(
                 "INSERT INTO proposal (id, classification_probability, model_category,"
@@ -245,12 +265,14 @@ class AnswerScene:  # pylint: disable=too-many-instance-attributes  # One scene 
                 "INSERT INTO observation_values (observation, field_value) VALUES (?, ?)",
                 (proposal, str(value)),
             )
+        return proposal
 
-    def row_of(self, observation_field: ObservationFieldId) -> str:
-        """Give the identifier of the field of the sequence for the track.
+    def row_of(self, observation_field: ObservationFieldId, *, track: TrackId | None = None) -> str:
+        """Give the identifier of the field of the sequence for a track.
 
         Args:
             observation_field: The observation field.
+            track: The track; None gives the scene's own.
 
         Returns:
             The row's identifier.
@@ -258,7 +280,7 @@ class AnswerScene:  # pylint: disable=too-many-instance-attributes  # One scene 
         found = self.world.rows(
             "SELECT id FROM field_of_a_sequence WHERE field = ? AND track = ?",
             str(observation_field),
-            str(self.track),
+            str(track or self.track),
         )
         return str(found[0][0])
 
@@ -408,4 +430,56 @@ def given_value(observation_field: ObservationFieldId, value: str) -> FieldAnswe
         doubt=None,
         origin=AnswerOrigin.CHOSEN_BY_ANNOTATOR,
         model=None,
+    )
+
+
+def accepted_value(
+    observation_field: ObservationFieldId, value: str, model: ModelId
+) -> FieldAnswer:
+    """Give a value that the annotator accepted from a model's proposal, as her screen saves it.
+
+    Args:
+        observation_field: The field.
+        value: The value's text: an identifier.
+        model: The model whose proposal she accepted.
+
+    Returns:
+        The field answer, which names the model and no proposal.
+    """
+    return FieldAnswer(
+        field=observation_field,
+        kind=AnswerKind.VALUE,
+        value=value,
+        doubt=None,
+        origin=AnswerOrigin.ACCEPTED_PROPOSAL,
+        model=model,
+    )
+
+
+def written_at(made_at: dt.datetime, *, number: int) -> Answer:
+    """Give one answer of hers on one field, written at a given time, for the tests of the domain.
+
+    Args:
+        made_at: The time the answer was written.
+        number: Tells two answers apart, since it is the last part of the answer's identifier.
+
+    Returns:
+        The answer, a plain value with no proposal and no mark.
+    """
+    return Answer(
+        id=ObservationId(uuid.UUID(int=number)),
+        sequence=SequenceId(uuid.UUID(int=1)),
+        field_of_a_sequence=FieldOfASequenceId(uuid.UUID(int=2)),
+        field=ObservationFieldId(uuid.UUID(int=3)),
+        track=None,
+        classified_by=PersonId(uuid.UUID(int=4)),
+        assignment=AssignmentId(uuid.UUID(int=5)),
+        classification_timestamp=made_at,
+        answer_kind=AnswerKind.NOT_VISIBLE,
+        values=frozenset(),
+        number_value=None,
+        comment="invented",
+        time_taken=dt.timedelta(seconds=3),
+        accepted_from=frozenset(),
+        holds_people=False,
     )

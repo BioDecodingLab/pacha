@@ -237,8 +237,8 @@ class Scene:
                 "INSERT INTO answer (id, answer_kind, flagged, comment, time_taken, time_estimated,"
                 " author_role, not_counted_reason, counted_later_at, counted, accepted_proposal,"
                 " reply_opened_at, locked, not_blind, blanked, state, classified_by, picked_views,"
-                " assignment) VALUES (?, 'value', 0, NULL, NULL, 0, NULL, NULL, NULL, 1, 0, NULL,"
-                " 0, 0, 0, ?, ?, '[]', NULL)",
+                " assignment, accepted_from) VALUES (?, 'value', 0, NULL, NULL, 0, NULL, NULL,"
+                " NULL, 1, 0, NULL, 0, 0, 0, ?, ?, '[]', NULL, '[]')",
                 (answer, state, str(person)),
             )
         return answer

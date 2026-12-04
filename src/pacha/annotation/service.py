@@ -324,6 +324,7 @@ from pacha.shared_kernel.dtos import (
     WhatToStart,
 )
 from pacha.shared_kernel.enumerations import (
+    AcceptanceScope,
     AnswerDisposition,
     AnswerGranularity,
     AnswerKind,
@@ -378,6 +379,7 @@ from pacha.shared_kernel.identifiers import (
     FieldOfASequenceId,
     FieldValueId,
     IndividualId,
+    InferenceRunId,
     MediaId,
     MergeId,
     MessageId,
@@ -414,6 +416,9 @@ REVIEW_REMINDER_AGE: Final = dt.timedelta(days=3)
 _REVIEW_WAITS: Final = "review batches wait for the tasks that build the review queue"
 # The input whose values break a rule of the answer, as the local API names it to the window.
 _ANSWER_INPUT: Final = "answer"
+_FIELD_INPUT: Final = "field"
+# The two answers of one question that UC-02 E12 orders, the older one arriving last.
+_ANSWERS_OF_E12: Final = 2
 _TRACK_INPUT: Final = "track"
 TYPE_FIELD_NAME: Final = "Tipo de observación"
 """The Spanish name of PACHA's fixed field that says whether a track is an animal (D-802)."""
@@ -579,6 +584,21 @@ def _refuse_answer_of_another_sequence(answer: SequenceAnswer, sequence: Sequenc
     if answer.sequence != sequence:
         message = f"the answer is of sequence {answer.sequence}, not of {sequence}"
         raise InvalidInputError(_ANSWER_INPUT, message)
+
+
+@dataclass(frozen=True)
+class _HerAnswer:
+    """One answer of hers with what the commands of its ordering read beside it.
+
+    Attributes:
+        answer: The answer.
+        state: Whether it is Current or Superseded now.
+        arrived: Whether its record reached the cloud store.
+    """
+
+    answer: domain.Answer
+    state: AnswerState
+    arrived: bool
 
 
 class _OwnRecord(Protocol):
@@ -1062,7 +1082,33 @@ class Annotation:
                 back from another computer, or its batch was cancelled, while she worked (UC-02 E4,
                 UC-02 E9, UC-02 E13).
         """
-        raise NotImplementedError
+        # The checks follow the lanes of fragment F1 in the sequence diagram, and a refusal writes
+        # nothing, since the records leave together once every field has its answer.
+        a_assignment = self._find_open_assignment_holding(annotator, sequence)
+        if a_assignment is None:
+            message = f"the assignment of {annotator} on sequence {sequence} is closed"
+            raise AssignmentNoLongerOpen(message)
+        fields = self._find_fields(sequence)
+        self._refuse_acceptance_naming_nothing(acceptance, fields)
+        made_at = self._clock.now()
+        taken = False
+        records: list[Record] = []
+        # The fields come in a fixed order, so the records of one acceptance leave in the same
+        # order on every run.
+        for a_field in sorted(fields, key=lambda each: (str(each.track), str(each.field))):
+            proposals = a_field.proposals_taken(acceptance)
+            if not proposals:
+                continue
+            taken = True
+            her_answer = self._find_her_answer(annotator, a_field.id)
+            new_answer = a_assignment.accept(
+                annotator, a_field, proposals, her_answer=her_answer, made_at=made_at
+            )
+            if new_answer is not None:
+                records.append(self._own_record(new_answer, annotator, made_at))
+        self._refuse_one_value_naming_nothing(acceptance, taken=taken)
+        if records:
+            self._outbox.append(*records)
 
     def add_field_values(
         self, member: PersonId, field: ObservationFieldId, table: ValueTable
@@ -1460,7 +1506,23 @@ class Annotation:
                 back from another computer, or its batch was cancelled, while she worked (UC-02 E4,
                 UC-02 E9, UC-02 E13).
         """
-        raise NotImplementedError
+        a_assignment = self._find_open_assignment_holding(annotator, sequence)
+        if a_assignment is None:
+            message = f"the assignment of {annotator} on sequence {sequence} is closed"
+            raise AssignmentNoLongerOpen(message)
+        made_at = self._clock.now()
+        removals: list[RemovalRecord] = []
+        # A track that she drew ends with her labels, as the whole-animal reach of delete_boxes
+        # ends it (D-440): her answers end first, and an answer's removal ends its boxes and
+        # spans with it. The detector's tracks and every proposal stay recorded (D-228).
+        for a_track in self._find_tracks_drawn_by(annotator, sequence):
+            removals.extend(a_track.remove_answers(annotator))
+            removals.append(a_track.remove(through=a_assignment.id))
+        if removals:
+            self._outbox.append(*self._removal_records(removals, annotator, made_at))
+        # Her window keeps the answer she began on the tracks that stay recorded, so it drops
+        # them from her unsaved work (UC-02 V6.1, V11.2).
+        self._work.drop_tracks(annotator, sequence)
 
     def close_guide(self, annotator: PersonId) -> None:
         """Records that the annotator skipped or finished the guide.
@@ -6995,7 +7057,18 @@ class Annotation:
             field: An observation field with this identifier exists in the organisation (UC-02
                 E12.2).
         """
-        raise NotImplementedError
+        written_offline = self._find_answer_of(annotator, sequence, field)
+        made_at = self._clock.now()
+        # A mark is a new version that supersedes the answer's first record and holds the whole
+        # answer; the first record keeps its false mark in the history (D-265, D-580). An answer
+        # already marked gets no second version.
+        records = [
+            self._answer_version(answer.mark_time_estimated(), annotator, made_at)
+            for answer in written_offline
+            if not answer.time_estimated
+        ]
+        if records:
+            self._outbox.append(*records)
 
     def mark_values_shown_first(
         self, member: PersonId, field: ObservationFieldId, values: set[FieldValueId]
@@ -8215,7 +8288,9 @@ class Annotation:
         Use-case steps: UC-02 E12.1.
 
         Preconditions:
-            P4: She has two answers on that field of the sequence (UC-02 E12.1).
+            P4: She has two answers on that field of the sequence (UC-02 E12.1). A save writes one
+                answer for each animal, so the field holds two answers on the row of each animal
+                that she answered twice, and each of those animals gets its own version.
 
         Postconditions:
             Q1: The answer written first is Superseded by the later one; the state follows from the
@@ -8231,7 +8306,16 @@ class Annotation:
             field: An observation field with this identifier exists in the organisation (UC-02
                 E12.1).
         """
-        raise NotImplementedError
+        pairs = self._find_answers_written_twice(annotator, sequence, field)
+        made_at = self._clock.now()
+        # The state follows from the later answer (D-241), which the rule derives again at every
+        # arrival, so each version only names the later answer in the history (D-235, D-265).
+        self._outbox.append(
+            *(
+                self._answer_version(earlier.supersede(later), annotator, made_at)
+                for earlier, later in pairs
+            )
+        )
 
     def take_batch(self, holder: PersonId, batch: BatchId) -> None:
         """Creates the assignment of the batch for the person who takes it.
@@ -9569,11 +9653,12 @@ class Annotation:
         connection = self._own.connection
         answer_id, _, field, kind, _, _, accepted, number = row
         kind_of = AnswerKind(str(kind))
-        model = connection.execute(
-            "SELECT p.proposed_by FROM answer_accepted_proposals x JOIN proposal p"
-            " ON p.id = x.proposal WHERE x.answer = ? ORDER BY p.proposed_by",
-            (str(answer_id),),
+        # The screen shows one model, the first by identifier, although her record may name several
+        # (UC-02 V5.4).
+        (named,) = connection.execute(
+            "SELECT accepted_from FROM answer WHERE id = ?", (str(answer_id),)
         ).fetchone()
+        model = min(_models_of(named), key=str, default=None)
         origin = AnswerOrigin.ACCEPTED_PROPOSAL if accepted else AnswerOrigin.CHOSEN_BY_ANNOTATOR
         doubt = connection.execute(
             "SELECT text FROM message WHERE flagged_answer = ?", (str(answer_id),)
@@ -9598,7 +9683,7 @@ class Annotation:
                 value=text,
                 doubt=None if doubt is None or doubt[0] is None else str(doubt[0]),
                 origin=origin,
-                model=None if model is None else ModelId(UUID(str(model[0]))),
+                model=model,
             )
             for text in texts
         ]
@@ -9894,51 +9979,350 @@ class Annotation:
     def _find_open_assignment_holding(
         self, annotator: PersonId, sequence: SequenceId
     ) -> BatchAssignment | None:
-        """Basic query: returns stored data and changes nothing.
+        """Read her assignment on a batch that holds the sequence, if it is still open.
 
         Steps that call it: accept_proposals 2 and clear_proposals 2.
+
+        Args:
+            annotator: The annotator.
+            sequence: The sequence.
+
+        Returns:
+            Her assignment while it is Issued or Being worked and its batch is not cancelled, or
+            None where it was replaced, cancelled or handed back (UC-02 E4, E9, E13).
+
+        Raises:
+            UnknownIdentifierError: When she holds no assignment on a batch that holds the
+                sequence, because the caller broke P4 of accept_proposals or P3 of clear_proposals.
         """
-        raise NotImplementedError
+        found = self._find_assignment_in(annotator, sequence)
+        return found if found.is_open() else None
 
     def _find_fields(self, sequence: SequenceId) -> set[FieldOfASequence]:
-        """Basic query: returns stored data and changes nothing.
+        """Read every field of the sequence, each with the proposals that models made on it.
+
+        A field of a track that a removal ended stays out, as every read of a track leaves it out.
 
         Steps that call it: accept_proposals 3, open_sequence_answers 2, list_field_needs 2,
         list_refused_fields 2, get_sequence_listing 5 and get_sequence_view 4.
-        """
-        raise NotImplementedError
 
-    def _find_tracks_drawn_by(self, annotator: PersonId, sequence: SequenceId) -> set[Track]:
-        """Basic query: returns stored data and changes nothing.
+        Args:
+            sequence: The sequence.
+
+        Returns:
+            Its fields of a sequence, one for each track and observation field.
+        """
+        rows = self._own.connection.execute(
+            "SELECT field, track FROM field_of_a_sequence WHERE sequence = ?"
+            " AND (track IS NULL OR track NOT IN (SELECT removed FROM removal_record))",
+            (str(sequence),),
+        ).fetchall()
+        found: set[FieldOfASequence] = set()
+        for field, track in rows:
+            a_field = self._find_field_of(
+                sequence,
+                ObservationFieldId(UUID(str(field))),
+                None if track is None else TrackId(UUID(str(track))),
+            )
+            found.add(replace(a_field, proposals=self._find_proposals_on(a_field.id)))
+        return found
+
+    def _find_proposals_on(self, field_of_a_sequence: FieldOfASequenceId) -> tuple[Proposal, ...]:
+        """Read the proposals that models made on one field of a sequence, the surest first.
+
+        Args:
+            field_of_a_sequence: The field of the sequence, for its track.
+
+        Returns:
+            The proposals, in the order of their probability and then of their identifiers.
+        """
+        connection = self._own.connection
+        rows = connection.execute(
+            "SELECT p.id, o.sequence, f.field, f.track, o.number_value,"
+            " p.classification_probability, p.model_category, p.proposed_by, p.inference_run"
+            " FROM proposal p JOIN observation o ON o.id = p.id"
+            " JOIN field_of_a_sequence f ON f.id = o.field_of_a_sequence"
+            " WHERE o.field_of_a_sequence = ?"
+            " ORDER BY p.classification_probability DESC, p.id",
+            (str(field_of_a_sequence),),
+        ).fetchall()
+        return tuple(
+            Proposal(
+                id=ObservationId(UUID(str(row[0]))),
+                sequence=SequenceId(UUID(str(row[1]))),
+                field_of_a_sequence=field_of_a_sequence,
+                field=ObservationFieldId(UUID(str(row[2]))),
+                track=None if row[3] is None else TrackId(UUID(str(row[3]))),
+                values=frozenset(
+                    FieldValueId(UUID(str(value[0])))
+                    for value in connection.execute(
+                        "SELECT field_value FROM observation_values WHERE observation = ?",
+                        (str(row[0]),),
+                    )
+                ),
+                number_value=None if row[4] is None else float(row[4]),
+                classification_probability=None if row[5] is None else float(row[5]),
+                model_category=None if row[6] is None else str(row[6]),
+                proposed_by=ModelId(UUID(str(row[7]))),
+                inference_run=InferenceRunId(UUID(str(row[8]))),
+            )
+            for row in rows
+        )
+
+    def _refuse_acceptance_naming_nothing(
+        self, acceptance: ProposalAcceptance, fields: set[FieldOfASequence]
+    ) -> None:
+        """Refuse an acceptance that names a track, a field or a model that the sequence lacks.
+
+        Args:
+            acceptance: What she accepts.
+            fields: The fields of the sequence, with their proposals.
+
+        Raises:
+            UnknownIdentifierError: When the acceptance names a track or a field that no field of
+                the sequence has, or a model that made no proposal on it, because the caller broke
+                P3 (UC-02 V5.3, I-64).
+        """
+        models = {p.proposed_by for each in fields for p in each.proposals}
+        unknown = (
+            (
+                acceptance.track is not None
+                and all(each.track != acceptance.track for each in fields)
+            )
+            or (
+                acceptance.field is not None
+                and all(each.field != acceptance.field for each in fields)
+            )
+            or (acceptance.model is not None and acceptance.model not in models)
+        )
+        if unknown:
+            message = "the acceptance names a track, a field or a model that the sequence lacks"
+            raise UnknownIdentifierError(message)
+
+    def _refuse_one_value_naming_nothing(
+        self, acceptance: ProposalAcceptance, *, taken: bool
+    ) -> None:
+        """Refuse an acceptance of one value that no proposal of the sequence names.
+
+        Args:
+            acceptance: What she accepts.
+            taken: Whether any field of the sequence had a proposal that the acceptance takes.
+
+        Raises:
+            UnknownIdentifierError: When one value took nothing, because the caller broke P3: the
+                screen offers only the proposals that exist (UC-02 V5.3, I-64). A wider scope that
+                takes nothing writes nothing and is no refusal.
+        """
+        if acceptance.scope is AcceptanceScope.ONE_VALUE and not taken:
+            message = "no proposal of the sequence names the value of the acceptance"
+            raise UnknownIdentifierError(message)
+
+    def _find_tracks_drawn_by(self, annotator: PersonId, sequence: SequenceId) -> list[Track]:
+        """Read the tracks of the sequence that she drew and that no removal ended.
+
+        The track's row keeps no author, so a drawn track counts as hers when she holds a box on
+        it and no other person's box lies on it, as an animal that she left empty ends too (UC-02
+        V7.4).
 
         Steps that call it: clear_proposals 3.
+
+        Args:
+            annotator: The annotator.
+            sequence: The sequence.
+
+        Returns:
+            Her drawn tracks with their boxes, answers and spans, in the order of their numbers.
+            A list, since a track holds mappings and no hash.
         """
-        raise NotImplementedError
+        rows = self._own.connection.execute(
+            "SELECT id FROM track WHERE sequence = ? AND origin = ?"
+            " AND id NOT IN (SELECT removed FROM removal_record) ORDER BY number",
+            (str(sequence), TrackOrigin.DRAWN.value),
+        ).fetchall()
+        found: list[Track] = []
+        for (identifier,) in rows:
+            a_track = self._find_track_of(sequence, TrackId(UUID(str(identifier))))
+            hers = () if a_track is None else a_track.boxes_of(annotator)
+            if a_track is not None and hers and len(hers) == len(a_track.boxes):
+                found.append(a_track)
+        return found
+
+    def _read_her_answers(
+        self, annotator: PersonId, sequence: SequenceId, field: ObservationFieldId
+    ) -> list[_HerAnswer]:
+        """Read every answer of hers on one field of a sequence, whatever its state.
+
+        Args:
+            annotator: The annotator.
+            sequence: The sequence.
+            field: The observation field.
+
+        Returns:
+            Her answers in the order they were written, each with its state and whether its
+            record has arrived. An answer that a removal ended stays out.
+        """
+        connection = self._own.connection
+        rows = connection.execute(
+            "SELECT a.id, f.id, f.track, a.assignment, o.classification_timestamp, a.answer_kind,"
+            " o.number_value, a.comment, a.time_taken, a.time_estimated, a.state, o.arrived_at,"
+            " a.accepted_from FROM answer a JOIN observation o ON o.id = a.id"
+            " JOIN field_of_a_sequence f ON f.id = o.field_of_a_sequence"
+            " WHERE a.classified_by = ? AND f.sequence = ? AND f.field = ?"
+            " AND a.id NOT IN (SELECT removed FROM removal_record)"
+            " ORDER BY o.classification_timestamp, a.id",
+            (str(annotator), str(sequence), str(field)),
+        ).fetchall()
+        read: list[_HerAnswer] = []
+        for row in rows:
+            identifier = str(row[0])
+            values = connection.execute(
+                "SELECT field_value FROM observation_values WHERE observation = ?", (identifier,)
+            ).fetchall()
+            linked = connection.execute(
+                "SELECT proposal FROM answer_accepted_proposals WHERE answer = ?", (identifier,)
+            ).fetchall()
+            answer = domain.Answer(
+                id=ObservationId(UUID(identifier)),
+                sequence=sequence,
+                field_of_a_sequence=FieldOfASequenceId(UUID(str(row[1]))),
+                field=field,
+                track=None if row[2] is None else TrackId(UUID(str(row[2]))),
+                classified_by=annotator,
+                assignment=AssignmentId(UUID(str(row[3]))),
+                classification_timestamp=dt.datetime.fromisoformat(str(row[4])),
+                answer_kind=AnswerKind(str(row[5])),
+                values=frozenset(FieldValueId(UUID(str(value[0]))) for value in values),
+                number_value=None if row[6] is None else float(row[6]),
+                comment=None if row[7] is None else str(row[7]),
+                time_taken=None if row[8] is None else dt.timedelta(microseconds=int(row[8])),
+                accepted_from=_models_of(row[12]),
+                holds_people=False,
+                accepted_proposals=frozenset(ObservationId(UUID(str(p[0]))) for p in linked),
+                time_estimated=bool(row[9]),
+            )
+            read.append(_HerAnswer(answer, AnswerState(str(row[10])), row[11] is not None))
+        return read
 
     def _find_answer_of(
         self, annotator: PersonId, sequence: SequenceId, field: ObservationFieldId
-    ) -> domain.Answer:
-        """Basic query: returns stored data and changes nothing.
+    ) -> list[domain.Answer]:
+        """Read her Current answers on the field that she wrote offline and that have not arrived.
+
+        The contract picks one such answer. A save writes one answer for each track, and the call
+        names no track, so every answer of hers that waits on the field gets its mark.
 
         Steps that call it: mark_time_estimated 2.
-        """
-        raise NotImplementedError
 
-    def _find_answers_on_field(
+        Args:
+            annotator: The annotator.
+            sequence: The sequence.
+            field: The observation field.
+
+        Returns:
+            Her Current answers on the field whose records wait to arrive.
+
+        Raises:
+            InvalidInputError: When she has none, because the caller broke P4: an answer written
+                offline waits in her outbox until its record arrives (UC-02 E12.2).
+        """
+        waiting = [
+            each.answer
+            for each in self._read_her_answers(annotator, sequence, field)
+            if each.state is AnswerState.CURRENT and not each.arrived
+        ]
+        if not waiting:
+            message = (
+                f"{annotator} has no Current answer on field {field} that still waits to arrive"
+            )
+            raise InvalidInputError(_FIELD_INPUT, message)
+        return waiting
+
+    def _find_answers_written_twice(
         self, annotator: PersonId, sequence: SequenceId, field: ObservationFieldId
-    ) -> set[domain.Answer]:
-        """Basic query: returns stored data and changes nothing.
+    ) -> list[tuple[domain.Answer, domain.Answer]]:
+        """Read the two answers that she wrote on each row of the field that she answered twice.
+
+        A field answered per animal has one row for each track, and a save writes one answer for
+        each, so the two answers of E12 are the ones on the same row. A row with one answer has
+        nothing to supersede, and answers on two rows are two animals, not one question answered
+        twice.
 
         Steps that call it: supersede_earlier_answer 2.
-        """
-        raise NotImplementedError
 
-    def _earlier_of(self, answers: set[domain.Answer]) -> domain.Answer:
-        """Derived query: computes its answer from stored data and changes nothing.
+        Args:
+            annotator: The annotator.
+            sequence: The sequence.
+            field: The observation field.
+
+        Returns:
+            The earlier and the later answer of each row that holds two, in the order of the rows'
+            identifiers.
+
+        Raises:
+            InvalidInputError: When no row holds two answers, or a row holds more than two, because
+                the caller broke P4: E12 starts when she answered one field twice (UC-02 E12.1).
+        """
+        by_row: dict[FieldOfASequenceId, set[domain.Answer]] = {}
+        for each in self._read_her_answers(annotator, sequence, field):
+            by_row.setdefault(each.answer.field_of_a_sequence, set()).add(each.answer)
+        answered_more_than_once = {
+            row: answers for row, answers in by_row.items() if len(answers) > 1
+        }
+        if not answered_more_than_once:
+            message = f"she has no row of field {field} with the two answers of E12"
+            raise InvalidInputError(_FIELD_INPUT, message)
+        return [
+            self._earlier_and_later(answers)
+            for _, answers in sorted(answered_more_than_once.items(), key=lambda row: str(row[0]))
+        ]
+
+    def _earlier_and_later(
+        self, answers: set[domain.Answer]
+    ) -> tuple[domain.Answer, domain.Answer]:
+        """Order the two answers of one row by the time each was written (definition earlier).
+
+        Two answers with one time order by their identifiers, which start with the trusted time
+        of their record (D-580).
 
         Steps that call it: supersede_earlier_answer 3.
+
+        Args:
+            answers: Her answers on one row of the field.
+
+        Returns:
+            The answer written first and the answer written second.
+
+        Raises:
+            InvalidInputError: When they are not two, because the caller broke P4: E12 starts
+                when she answered one field twice (UC-02 E12.1).
         """
-        raise NotImplementedError
+        if len(answers) != _ANSWERS_OF_E12:
+            message = (
+                f"she has {len(answers)} answers on one animal of the field, not the two of E12"
+            )
+            raise InvalidInputError(_FIELD_INPUT, message)
+        earlier, later = sorted(
+            answers, key=lambda each: (each.classification_timestamp, str(each.id))
+        )
+        return earlier, later
+
+    def _answer_version(
+        self, answer: domain.Answer, author: PersonId, made_at: dt.datetime
+    ) -> Record:
+        # A later version of an answer is a record of type Answer that supersedes the answer's
+        # first record, whose identifier is the answer's, and holds the whole answer, so the
+        # history keeps both (D-265, D-580). Each version supersedes the first record, since no
+        # attribute that a version changes depends on an earlier version.
+        return Record(
+            identifier=RecordId(new_record_id(made_at)),
+            type=answer.record_type,
+            version=1,
+            author=author,
+            key=self._key,
+            time=made_at,
+            superseded_record=RecordId(answer.id),
+            body=answer.version_body(),
+        )
 
     def _find_overdue_assignments(self, now: dt.datetime) -> set[BatchAssignment]:
         """Derived query: computes its answer from stored data and changes nothing.
@@ -11234,7 +11618,7 @@ class Annotation:
         connection = self._own.connection
         row = connection.execute(
             "SELECT a.id, o.sequence, f.field, f.track, a.assignment, o.classification_timestamp,"
-            " a.answer_kind, o.number_value, a.comment, a.time_taken FROM answer a"
+            " a.answer_kind, o.number_value, a.comment, a.time_taken, a.accepted_from FROM answer a"
             " JOIN observation o ON o.id = a.id JOIN field_of_a_sequence f"
             " ON f.id = o.field_of_a_sequence"
             " WHERE o.field_of_a_sequence = ? AND a.classified_by = ? AND a.state = ?"
@@ -11246,6 +11630,9 @@ class Annotation:
             return None
         values = connection.execute(
             "SELECT field_value FROM observation_values WHERE observation = ?", (str(row[0]),)
+        ).fetchall()
+        accepted = connection.execute(
+            "SELECT proposal FROM answer_accepted_proposals WHERE answer = ?", (str(row[0]),)
         ).fetchall()
         return domain.Answer(
             id=ObservationId(UUID(str(row[0]))),
@@ -11261,9 +11648,9 @@ class Annotation:
             number_value=None if row[7] is None else float(row[7]),
             comment=None if row[8] is None else str(row[8]),
             time_taken=None if row[9] is None else dt.timedelta(microseconds=int(row[9])),
-            # Her boxes need only the answer's links, and the row keeps no list of models.
-            accepted_from=frozenset(),
+            accepted_from=_models_of(row[10]),
             holds_people=False,
+            accepted_proposals=frozenset(ObservationId(UUID(str(each[0]))) for each in accepted),
         )
 
     def _frame_order(self, sequence: SequenceId) -> FrameOrder:
@@ -11433,9 +11820,9 @@ class Annotation:
         connection = self._own.connection
         rows = connection.execute(
             "SELECT a.id, o.sequence, o.field_of_a_sequence, f.field, a.assignment,"
-            " o.classification_timestamp, a.answer_kind, o.number_value, a.comment, a.time_taken"
-            " FROM answer a JOIN observation o ON o.id = a.id JOIN field_of_a_sequence f"
-            " ON f.id = o.field_of_a_sequence"
+            " o.classification_timestamp, a.answer_kind, o.number_value, a.comment, a.time_taken,"
+            " a.accepted_from FROM answer a JOIN observation o ON o.id = a.id"
+            " JOIN field_of_a_sequence f ON f.id = o.field_of_a_sequence"
             " WHERE f.track = ? AND a.classified_by = ? AND a.state = ?"
             " AND a.id NOT IN (SELECT removed FROM removal_record)"
             " ORDER BY o.classification_timestamp, a.id",
@@ -11470,9 +11857,7 @@ class Annotation:
                 number_value=None if row[7] is None else float(row[7]),
                 comment=None if row[8] is None else str(row[8]),
                 time_taken=None if row[9] is None else dt.timedelta(microseconds=int(row[9])),
-                # The row keeps only whether she accepted a proposal, not which models made it,
-                # so a passed answer names no model.
-                accepted_from=frozenset(),
+                accepted_from=_models_of(row[10]),
                 holds_people=people is not None,
             )
         return latest
@@ -11848,6 +12233,13 @@ def _wording_of(column: object) -> MultilingualText:
     # A name or a definition is a wording in Annotation's file, as the founding subscriber writes
     # it and as UC-43 will write a change (D-806, D-807).
     return domain.wording_from_json(json.loads(str(column)))
+
+
+def _models_of(column: object) -> frozenset[ModelId]:
+    # An answer's row keeps the models of its accepted values as a JSON list, which a version
+    # or a new acceptance copies, since the answer's record names them and no other row does
+    # (UC-02 V5.4, D-265).
+    return frozenset(ModelId(UUID(str(text))) for text in json.loads(str(column)))
 
 
 def _choice_view(offered: _OfferedValue) -> ChoiceView:
