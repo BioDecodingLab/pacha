@@ -21,6 +21,7 @@ from typing import ClassVar, Final, NewType, Self
 
 from pydantic import JsonValue
 
+from pacha.annotation.field_rules import definition_of, wording_of
 from pacha.annotation.frames import FrameOrder
 from pacha.shared_kernel.dtos import (
     AnimalToIdentify,
@@ -2667,47 +2668,169 @@ class NotPublicMark:
         raise NotImplementedError
 
 
-# pylint: disable-next=too-many-public-methods  # The design gives each method.
+@dataclass(frozen=True, kw_only=True)
+# pylint: disable-next=too-many-public-methods,too-many-instance-attributes  # The design gives each method; D-580's versions and the derived reads add attributes.
 class ObservationField:
     """Something an observation records about the animals it describes.
 
     Examples: the species, the sex or the behaviour. The field lists the values it may take.
 
     The one kind of ObservationField is NumberField.
+
+    The field is its own record: each change makes a new version, whose record supersedes the
+    version it replaces, so the history keeps every earlier name (D-265, D-580). An instance is
+    one version and never changes; a change returns the next version.
+
+    Attributes:
+        id: The field's identifier, which is the identifier of its first record. A field that
+            PACHA gives a new organisation has an identifier derived from the founding record.
+        name: Its name with its translations; no other field holds one of them (I-72).
+        description: What it records, or None.
+        kind: A list of values, a number, the species or the individual; it never changes.
+        several_values: Whether one answer may take several values.
+        answer_granularity: One answer per animal, or time ranges along the track.
+        level_of_measurement: Set from the kind (``field_rules.level_for``).
+        fixed: True for the two fields that PACHA keeps, «Cuántos» and «Tipo de observación».
+        retired: True once it is retired.
+        readers: Who may read and answer it.
+        model_on: Whether a model proposes its values; Models and datasets decides.
+        camtrap_column: The Camtrap DP column of a field of PACHA's own, or None.
+        models: The models that propose it.
+        organisation: The organisation it belongs to (A186).
+        depends_on: The fields it depends on (A66, D-805).
+        dependents: The fields that depend on it (A66); derived, and no record carries it.
+        values: Its values in order, retired ones included (A65); derived from the value records.
+        answers: How many answers use it; derived, and no record carries it.
+        version: The version's number in the record history: 1 for the creation.
+        record: The identifier of the version's record.
+        supersedes: The record of the version that this one replaces; None for the creation.
     """
 
+    record_type: ClassVar[str] = "ObservationField"
+
+    id: ObservationFieldId
     name: MultilingualText
-    description: MultilingualText | None
+    description: MultilingualText | None = None
     kind: FieldKind
-    several_values: bool
+    several_values: bool = False
     answer_granularity: AnswerGranularity
     level_of_measurement: LevelOfMeasurement
-    fixed: bool
-    retired: bool
-    readers: FieldReaders
-    model_on: bool
-    camtrap_column: str | None
-    has_standard_column: bool
-    models: set[ModelId]
+    fixed: bool = False
+    retired: bool = False
+    readers: FieldReaders = FieldReaders.EVERY_MEMBER
+    model_on: bool = False
+    camtrap_column: str | None = None
+    models: frozenset[ModelId] = frozenset()
     organisation: OrganisationId
+    depends_on: frozenset[ObservationFieldId] = frozenset()
+    dependents: frozenset[ObservationFieldId] = frozenset()
+    values: "tuple[FieldValue, ...]" = ()
+    answers: int = 0
+    version: int = 1
+    record: RecordId
+    supersedes: RecordId | None = None
+
+    @property
+    def has_standard_column(self) -> bool:
+        """Tell whether the field has a Camtrap DP column, which only PACHA's own fields have."""
+        return self.camtrap_column is not None
 
     @classmethod
     def create(
-        cls, organisation: OrganisationId, draft: ObservationFieldDraft, level: LevelOfMeasurement
-    ) -> Self:
-        """Creates an object of this class with its mandatory attributes and links.
+        cls,
+        organisation: OrganisationId,
+        draft: ObservationFieldDraft,
+        level: LevelOfMeasurement,
+        *,
+        made_at: dt.datetime,
+    ) -> "ObservationField":
+        """Create version 1 of a new field from the draft an expert or a coordinator wrote.
+
+        The kind decides the class: a number gives a NumberField (Q1, Q2, s13.4.1).
 
         Steps that call it: create_observation_field 5.
-        """
-        raise NotImplementedError
 
-    def add_values(self, rows: list[ValueDraft]) -> "list[FieldValue]":
-        """Delegated step: carries out part of an operation on the data this object holds.
+        Args:
+            organisation: The organisation the field belongs to.
+            draft: The draft; ``field_rules.refuse_unfit_draft`` checked it before.
+            level: The level of measurement that PACHA sets from the kind.
+            made_at: The trusted time of the act, which starts the new identifier (D-580).
+
+        Returns:
+            The field's first version, whose record is the field itself.
+        """
+        identifier = new_record_id(made_at)
+        description = draft.description.strip()
+        first = cls(
+            id=ObservationFieldId(identifier),
+            name=wording_of(draft.name, draft.original_language, draft.name_translations),
+            description=(
+                wording_of(description, draft.original_language, ()) if description else None
+            ),
+            kind=draft.kind,
+            several_values=bool(draft.values_per_answer),
+            answer_granularity=draft.answer_granularity,
+            level_of_measurement=level,
+            organisation=organisation,
+            depends_on=draft.depends_on,
+            record=RecordId(identifier),
+        )
+        if draft.kind is FieldKind.NUMBER and draft.unit is not None:
+            return NumberField.of(first, draft.unit.strip())
+        return first
+
+    def body(self) -> dict[str, JsonValue]:
+        """Write the version as the body of its record: the whole field, readers included.
+
+        A later version writes the whole field again, so a handler judges nothing else than the
+        version's own body and its arrival (D-265).
+
+        Returns:
+            The body of the record.
+        """
+        return {
+            "field": str(self.id),
+            "version": self.version,
+            "organisation": str(self.organisation),
+            "name": wording_to_json(self.name),
+            "description": None if self.description is None else wording_to_json(self.description),
+            "kind": self.kind.value,
+            "several_values": self.several_values,
+            "answer_granularity": self.answer_granularity.value,
+            "level_of_measurement": self.level_of_measurement.value,
+            "unit": None,
+            "retired": self.retired,
+            "readers": self.readers.value,
+            "depends_on": [str(each) for each in sorted(self.depends_on, key=str)],
+        }
+
+    def add_values(
+        self, rows: list[ValueDraft], *, added_at: dt.datetime, first_position: int = 0
+    ) -> "list[FieldValue]":
+        """Create one value of this field for each row of the draft, in the order of the rows.
 
         Steps that call it: create_observation_field 8, add_field_values 8, update_observation_field
         7, split_value 4 and merge_values 4.
+
+        Args:
+            rows: The rows the actor gave; a row that names no text is left out.
+            added_at: The trusted time at which the values enter the field (D-371).
+            first_position: The place of the first new value in the field's list, from 0.
+
+        Returns:
+            The new values, in the order of the rows.
         """
-        raise NotImplementedError
+        return [
+            FieldValue.create(
+                self,
+                wording_of(row.name, row.original_language, row.name_translations),
+                definition_of(row.original_language, row.definitions),
+                row.camtrap_term,
+                added_at,
+                position=first_position + place,
+            )
+            for place, row in enumerate(row for row in rows if row.name.strip())
+        ]
 
     def circle_through(self, depends_on: set[ObservationFieldId]) -> "list[ObservationField]":
         """Derived query: computes its answer from stored data and changes nothing.
@@ -2884,35 +3007,105 @@ class ObservationField:
         raise NotImplementedError
 
 
+@dataclass(frozen=True, kw_only=True)
+# pylint: disable-next=too-many-instance-attributes  # The class diagram gives six; the field, the place and the version history of D-580 add the rest.
 class FieldValue:
     """One value a list field may take, such as «Macho» for the sex or «Come» for «Qué hace».
 
     The one kind of FieldValue is Species.
+
+    The value is its own record: each change makes a new version, whose record supersedes the
+    version it replaces, so the history keeps every earlier name (D-265, D-580). An instance is
+    one version and never changes.
+
+    Attributes:
+        id: The value's identifier, which is the identifier of its first record.
+        field: The field that holds it (A65).
+        name: Its name with its translations; no other value of the field holds one (I-72).
+        definition: Its one-line definition, shown while annotating, or None (D-808).
+        shown_first: Whether annotators see it before the other values (UC-43 V4).
+        camtrap_term: The Camtrap DP term it exports as, or None.
+        added_at: When it was added, so that only later answers vote on it (D-688).
+        retired: True once it is retired.
+        position: Its place in its field's list, from 0.
+        version: The version's number in the record history: 1 for the creation.
+        record: The identifier of the version's record.
+        supersedes: The record of the version that this one replaces; None for the creation.
     """
 
+    record_type: ClassVar[str] = "FieldValue"
+
+    id: FieldValueId
+    field: ObservationFieldId
     name: MultilingualText
-    definition: MultilingualText | None
-    shown_first: bool
-    camtrap_term: str | None
+    definition: MultilingualText | None = None
+    shown_first: bool = False
+    camtrap_term: str | None = None
     added_at: dt.datetime
-    retired: bool
+    retired: bool = False
+    position: int
+    version: int = 1
+    record: RecordId
+    supersedes: RecordId | None = None
 
     @classmethod
-    def create(
+    def create(  # noqa: PLR0913  # pylint: disable=too-many-arguments,too-many-positional-arguments  # The class diagram fixes five parameters; the place in the list is the sixth.
         cls,
         field: ObservationField,
         name: MultilingualText,
         definition: MultilingualText | None,
         camtrap_term: str | None,
         added_at: dt.datetime,
+        *,
+        position: int,
     ) -> Self:
-        """Creates an object of this class with its mandatory attributes and links.
+        """Create version 1 of a new value of a field, which the actor added.
 
         Steps that call it: create_observation_field 8.2, add_field_values 8.2,
         update_observation_field 7.2, split_value 4.2, merge_values 4.2, add_field_values 8.3,
         update_observation_field 7.3, split_value 4.3 and 1 more.
+
+        Args:
+            field: The field that holds the value.
+            name: The value's name with its translations.
+            definition: Its one-line definition, or None.
+            camtrap_term: The Camtrap DP term it exports as, or None.
+            added_at: The trusted time of the act, which starts the new identifier (D-580).
+            position: Its place in the field's list, from 0.
+
+        Returns:
+            The value's first version, whose record is the value itself.
         """
-        raise NotImplementedError
+        identifier = new_record_id(added_at)
+        return cls(
+            id=FieldValueId(identifier),
+            field=field.id,
+            name=name,
+            definition=definition,
+            camtrap_term=camtrap_term or None,
+            added_at=added_at,
+            position=position,
+            record=RecordId(identifier),
+        )
+
+    def body(self) -> dict[str, JsonValue]:
+        """Write the version as the body of its record: the whole value.
+
+        Returns:
+            The body of the record.
+        """
+        return {
+            "value": str(self.id),
+            "field": str(self.field),
+            "version": self.version,
+            "name": wording_to_json(self.name),
+            "definition": None if self.definition is None else wording_to_json(self.definition),
+            "shown_first": self.shown_first,
+            "camtrap_term": self.camtrap_term,
+            "added_at": self.added_at.astimezone(dt.UTC).isoformat(timespec="microseconds"),
+            "retired": self.retired,
+            "position": self.position,
+        }
 
     def revise(
         self, name: MultilingualText | None, definition: MultilingualText | None, *, retired: bool
@@ -6034,6 +6227,7 @@ class Merge:
         raise NotImplementedError
 
 
+@dataclass(frozen=True, kw_only=True)
 # pylint: disable-next=abstract-method  # Its inherited bodies are skeletons.
 class NumberField(ObservationField):
     """An observation field answered with a number.
@@ -6041,9 +6235,36 @@ class NumberField(ObservationField):
     Example: «Cuántos» or «Largo de la cola» in centimetres.
 
     A kind of ObservationField, which it can replace everywhere (C11 of D-1066).
+
+    Attributes:
+        unit: The unit of its answers, which no later version changes (UC-43 main-update.1).
     """
 
     unit: str
+
+    @classmethod
+    def of(cls, field: ObservationField, unit: str) -> Self:
+        """Give a field of the kind number its unit, as the one class of its kind.
+
+        Args:
+            field: The field, as ``ObservationField.create`` built it.
+            unit: The unit of its answers.
+
+        Returns:
+            The same version as a NumberField.
+        """
+        return cls(
+            **{each.name: getattr(field, each.name) for each in dataclasses.fields(field)},
+            unit=unit,
+        )
+
+    def body(self) -> dict[str, JsonValue]:
+        """Write the version as the body of its record, with the unit of its answers.
+
+        Returns:
+            The body of the field and its unit.
+        """
+        return {**super().body(), "unit": self.unit}
 
 
 @dataclass(frozen=True)
@@ -6966,28 +7187,80 @@ class Calibration:
         raise NotImplementedError
 
 
+@dataclass(frozen=True, kw_only=True)
 class NumberFieldSetting:
     """The range and the tolerance one rule version gives one number field.
 
     Example: 0 to 120 cm and 2 cm for «Largo de la cola».
+
+    The setting is its own record, which a coordinator signs with the rule version (D-265, D-932).
+
+    Attributes:
+        id: The setting's identifier, which is the identifier of its record.
+        rule: The rule version that holds the setting.
+        field: The number field it settles (A238).
+        range: The lowest and the highest answer that PACHA accepts.
+        tolerance: How far an answer may lie from the weighted median and still agree.
+        record: The identifier of the setting's record.
     """
 
+    record_type: ClassVar[str] = "NumberFieldSetting"
+
+    id: RecordId
+    rule: RecordId
+    field: ObservationFieldId
     range: Interval[float]
     tolerance: float
+    record: RecordId
 
     @classmethod
     def create(
         cls,
-        rule: ConsensusRule,
-        field: ObservationField,
+        rule: RecordId,
+        field: ObservationFieldId,
         range: Interval[float],  # noqa: A002  # pylint: disable=redefined-builtin  # The class diagram fixes this method's parameters.
         tolerance: float,
+        *,
+        made_at: dt.datetime,
     ) -> Self:
-        """Creates an object of this class with its mandatory attributes and links.
+        """Create the first setting of a number field in the rule version in force.
 
         Steps that call it: create_observation_field 7.1 and update_consensus_rule 8.1.
+
+        Args:
+            rule: The identifier of the rule version in force; ConsensusRule is no data class
+                yet, so the setting names the version by its identifier.
+            field: The number field.
+            range: The range the actor gave.
+            tolerance: The tolerance the actor gave.
+            made_at: The trusted time of the act, which starts the new identifier (D-580).
+
+        Returns:
+            The setting, whose record is the setting itself.
         """
-        raise NotImplementedError
+        identifier = RecordId(new_record_id(made_at))
+        return cls(
+            id=identifier,
+            rule=rule,
+            field=field,
+            range=range,
+            tolerance=tolerance,
+            record=identifier,
+        )
+
+    def body(self) -> dict[str, JsonValue]:
+        """Write the setting as the body of its record.
+
+        Returns:
+            The rule version, the field, the range and the tolerance.
+        """
+        return {
+            "rule": str(self.rule),
+            "field": str(self.field),
+            "lowest": self.range.start,
+            "highest": self.range.end,
+            "tolerance": self.tolerance,
+        }
 
 
 class ValueChange:

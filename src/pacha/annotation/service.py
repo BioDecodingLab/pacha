@@ -58,6 +58,8 @@ from pacha.annotation.domain import (
     Merge,
     Message,
     NotPublicMark,
+    NumberField,
+    NumberFieldSetting,
     ObservationField,
     OpenField,
     OrganisationSettings,
@@ -99,9 +101,11 @@ from pacha.annotation.errors import (
     IdleDaysBelowOne,
     IndividualChangedMeanwhile,
     IndividualCodeTaken,
+    IndividualFieldAlreadyExists,
     IndividualMergedOrDeleted,
     IndividualStillCounted,
     LevelLockedByAnotherCoordinator,
+    NameAlreadyHeld,
     NoRoomForAnswers,
     NoRoomForBatchMedia,
     NothingCanEnterBatch,
@@ -111,6 +115,13 @@ from pacha.annotation.errors import (
     PersonMayNotHoldBatch,
     SequenceNoLongerInBatch,
     TooManyPeopleForBatch,
+)
+from pacha.annotation.field_reads import FieldReads
+from pacha.annotation.field_rules import (
+    level_for,
+    refuse_unfit_draft,
+    repeated_value_name,
+    wording_of,
 )
 from pacha.annotation.frames import FrameOrder
 from pacha.annotation.offers import (
@@ -1676,7 +1687,44 @@ class Annotation:
             IndividualFieldAlreadyExists: The draft is an individual field, and the organisation
                 already has one (I-50).
         """
-        raise NotImplementedError
+        refuse_unfit_draft(field)
+        the_organisation = self._need(self._people, "the people view").organisation_of(member)
+        name = wording_of(field.name, field.original_language, field.name_translations)
+        # The checks read the rows this computer shows, its own waiting acts included. Another
+        # computer may still hold the name or the individual place, so the arrival judges the
+        # same two rules again, and the record that reached the cloud first counts (UC-43 E1.1,
+        # I-50, D-370).
+        if self._find_holder(name, None) is not None:
+            message = f"another field holds the name «{field.name}» in one of its languages"
+            raise NameAlreadyHeld(message)
+        repeated = repeated_value_name(field.values)
+        if repeated is not None:
+            message = f"two values of the field hold the name «{repeated}» (I-72)"
+            raise NameAlreadyHeld(message)
+        if field.kind is FieldKind.INDIVIDUAL and self._find_individual_observation_field():
+            message = "the organisation has its individual field already"
+            raise IndividualFieldAlreadyExists(message)
+        now = self._clock.now()
+        new_field = ObservationField.create(
+            the_organisation, field, level_for(field.kind), made_at=now
+        )
+        records = [self._version_record(new_field, member, now)]
+        if isinstance(new_field, NumberField) and field.range is not None:
+            # The setting is the rule version's first for this field, signed by her with it.
+            # ConsensusRule is no data class yet, so the setting names the version by identifier.
+            setting = NumberFieldSetting.create(
+                self._rule_in_force_of(the_organisation),
+                new_field.id,
+                Interval(field.range.lowest, field.range.highest),
+                0.0 if field.tolerance is None else field.tolerance,
+                made_at=now,
+            )
+            records.append(self._own_record(setting, member, now))
+        records.extend(
+            self._version_record(value, member, now)
+            for value in new_field.add_values(list(field.values), added_at=now)
+        )
+        self._outbox.append(*records)
 
     def decline_calibration(self, coordinator: PersonId, preview: CalibrationPreview) -> None:
         """Declines the computed calibration and saves no calibration.
@@ -10771,14 +10819,29 @@ class Annotation:
         Steps that call it: create_observation_field 3, update_observation_field 3 and
         get_name_holder 2.
         """
-        raise NotImplementedError
+        # The name counts in any of its languages and whatever its capitals; a retired field
+        # keeps its row, so it holds its name too (UC-43 E1, I-72).
+        return FieldReads(self._own.connection).find_holder(name, field)
 
     def _find_individual_observation_field(self) -> ObservationField | None:
         """Derived query: computes its answer from stored data and changes nothing.
 
         Steps that call it: create_observation_field 4.
         """
-        raise NotImplementedError
+        return FieldReads(self._own.connection).find_individual()
+
+    def _rule_in_force_of(self, organisation: OrganisationId) -> RecordId:
+        # ConsensusRule stays a skeleton until the task of update_consensus_rule builds it, so
+        # the setting of a new number field names the version in force by its identifier. The
+        # founding gives every organisation its first version, so a missing one means that the
+        # organisation is unknown to this file.
+        row = self._own.connection.execute(
+            "SELECT id FROM consensus_rule WHERE organisation_ruled = ?", (str(organisation),)
+        ).fetchone()
+        if row is None:
+            message = f"the organisation {organisation} has no consensus rule in force"
+            raise UnknownIdentifierError(message)
+        return RecordId(UUID(str(row[0])))
 
     def _find_rule_in_force(self, *, at: dt.datetime | None = None) -> ConsensusRule:
         """Basic query: returns stored data and changes nothing.
@@ -11789,7 +11852,13 @@ class Annotation:
         2, delete_field_value 2, split_value 2, merge_values 2, mark_values_shown_first 2,
         restrict_observation_field 2 and 9 more.
         """
-        raise NotImplementedError
+        found = FieldReads(self._own.connection).find(field)
+        if found is None:
+            # The caller owns P2: she chose a field of the organisation, so the local API
+            # answers a missing one with 404.
+            message = f"the observation field {field} does not exist"
+            raise UnknownIdentifierError(message)
+        return found
 
 
 _SIGHTINGS: Final = "SELECT COUNT(*) FROM track WHERE individual = ?"
