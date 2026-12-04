@@ -430,6 +430,8 @@ def _models(parts: ComposedModule) -> Models:
         runs=unbuilt,
         values=unbuilt,
         hardware=unbuilt,
+        people=parts.people,
+        datasets=unbuilt,
     )
     return Models(parts.own, ports)
 

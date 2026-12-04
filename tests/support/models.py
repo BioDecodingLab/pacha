@@ -24,6 +24,7 @@ from pydantic import JsonValue
 from pacha.desktop_shell.domain import BackgroundTask
 from pacha.desktop_shell.store import all_tasks
 from pacha.models.classification import CardClassifications, ClassificationPorts
+from pacha.models.datasets import DatasetSettings, ScopeContent
 from pacha.models.ports import ModelsPorts, RunnableModel, ScopedSequences
 from pacha.models.rules import BYTES_PER_MEGABYTE
 from pacha.models.service import Models
@@ -33,6 +34,7 @@ from pacha.models.worker_messages import RunSettings
 from pacha.shared_kernel.bus import RecordBus
 from pacha.shared_kernel.dtos import (
     CategoryMapping,
+    DatasetRequest,
     DeclaredTraining,
     DownloadOutcome,
     HardwareNeed,
@@ -40,7 +42,13 @@ from pacha.shared_kernel.dtos import (
     ModelImportDeclaration,
     ModelToImport,
 )
-from pacha.shared_kernel.enumerations import Hardware, ModelKind, ModelState, TrainingAnswer
+from pacha.shared_kernel.enumerations import (
+    Hardware,
+    ModelKind,
+    ModelState,
+    Role,
+    TrainingAnswer,
+)
 from pacha.shared_kernel.files import Module, OwnFile, own_file_path, to_column
 from pacha.shared_kernel.identifiers import (
     BatchId,
@@ -67,6 +75,8 @@ from tests.support.worker import FakeWorker
 KEY: Final = ComputerKeyId("b" * 64)
 PRACTITIONER: Final = PersonId(uuid.UUID(int=31))
 EXPERT: Final = PersonId(uuid.UUID(int=32))
+COLLEAGUE: Final = PersonId(uuid.UUID(int=33))
+COORDINATOR: Final = PersonId(uuid.UUID(int=34))
 ORGANISATION: Final = OrganisationId(uuid.UUID(int=37))
 OBSERVATION_TYPE: Final = ObservationFieldId(uuid.UUID(int=41))
 SPECIES: Final = ObservationFieldId(uuid.UUID(int=42))
@@ -335,7 +345,55 @@ class FakeScopes:
         return [*parts, ScopedSequences(None, chosen)] if chosen else parts
 
 
+@dataclasses.dataclass
+class FakePeople:
+    """The roles in force of the people that a test names, as Synchronisation gives them.
+
+    Attributes:
+        roles: The roles of each person, in the words of ModelsWorld.holds_role.
+    """
+
+    roles: Mapping[PersonId, frozenset[str]]
+
+    def roles_in_force(self, person: PersonId) -> set[Role]:
+        """Give the roles that a person holds; none for a person the test did not name."""
+        names = {
+            "Coordinator": Role.COORDINATOR,
+            "Expert": Role.EXPERT,
+            "MLPractitioner": Role.ML_PRACTITIONER,
+        }
+        return {names[name] for name in self.roles.get(person, frozenset())}
+
+
+@dataclasses.dataclass
+class FakeSources:
+    """The settings and the scope content that a test arranges for the dataset versions.
+
+    Attributes:
+        dataset_settings: The organisation's settings.
+        content: What each request's scope holds; one value serves every request unless a test
+            names the request's surveys.
+        asked: Every request that the service read, in order.
+    """
+
+    dataset_settings: DatasetSettings = dataclasses.field(default_factory=DatasetSettings)
+    content: ScopeContent = dataclasses.field(
+        default_factory=lambda: ScopeContent((), SPECIES, frozenset(), (), {})
+    )
+    asked: list[DatasetRequest] = dataclasses.field(default_factory=list)
+
+    def settings(self) -> DatasetSettings:
+        """Give the organisation's settings."""
+        return self.dataset_settings
+
+    def content_of(self, request: DatasetRequest) -> ScopeContent:
+        """Give the content that the test arranged, and note the request."""
+        self.asked.append(request)
+        return self.content
+
+
 @dataclasses.dataclass(frozen=True)
+# pylint: disable-next=too-many-instance-attributes  # One field for each fake that a test reads.
 class _Fakes:
     """The fakes of one world that a test reads or arranges, each one new for the world."""
 
@@ -346,6 +404,7 @@ class _Fakes:
     worker: FakeWorker = dataclasses.field(default_factory=FakeWorker)
     fields: FakeFields = dataclasses.field(default_factory=FakeFields)
     hardware: FakeHardware = dataclasses.field(default_factory=FakeHardware)
+    sources: FakeSources = dataclasses.field(default_factory=FakeSources)
 
 
 def _recording(own: OwnFile, *, accepting: bool) -> tuple[History, FakeOutbox, FakeClock]:
@@ -399,6 +458,7 @@ class ModelsWorld:
         line_ports: The ports of the line of runs.
         fields: The fields of the organisation and the names of their values.
         hardware: What each model size needs of the hardware.
+        sources: The settings and the scope content of the dataset versions.
     """
 
     folder: Path
@@ -420,6 +480,7 @@ class ModelsWorld:
     line_ports: ClassificationPorts
     fields: FakeFields
     hardware: FakeHardware
+    sources: FakeSources
 
     @classmethod
     @contextlib.contextmanager
@@ -439,6 +500,12 @@ class ModelsWorld:
             fakes = _Fakes()
             line_ports = _line_ports(folder, shell, fakes, outbox, clock)
             runs = CardClassifications(own, line_ports)
+            people = {
+                PRACTITIONER: frozenset({"MLPractitioner"}),
+                COLLEAGUE: frozenset({"MLPractitioner"}),
+                EXPERT: frozenset({"Expert"}),
+                COORDINATOR: frozenset({"Coordinator"}),
+            }
             ports = ModelsPorts(
                 outbox=outbox,
                 clock=clock,
@@ -452,11 +519,9 @@ class ModelsWorld:
                 runs=runs,
                 values=fakes.fields,
                 hardware=fakes.hardware,
+                people=FakePeople(people),
+                datasets=fakes.sources,
             )
-            people = {
-                PRACTITIONER: frozenset({"MLPractitioner"}),
-                EXPERT: frozenset({"Expert"}),
-            }
             yield cls(
                 folder,
                 own,
@@ -477,6 +542,7 @@ class ModelsWorld:
                 line_ports,
                 fakes.fields,
                 fakes.hardware,
+                fakes.sources,
             )
 
     def restart(self) -> None:
