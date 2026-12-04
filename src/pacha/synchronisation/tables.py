@@ -7,6 +7,7 @@ diagrams, so a change goes into the design, and the command runs again.
 """
 
 # pylint: disable=duplicate-code  # One generator writes the tables of every module.
+# pylint: disable=too-many-lines  # The generator writes every table of the module here.
 
 import sqlite3
 from pathlib import Path

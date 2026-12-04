@@ -8,11 +8,12 @@ A field of a sequence is judged again whenever something that the consensus rule
 - a record creates a field of a sequence, such as the field of a new track.
 
 Every computer runs the same rule over the same rows, so a replay in arrival order rebuilds the
-same states (C52 of D-1079). The state columns of ``field_of_a_sequence`` are a read model, and
-no record ever carries a state. Beside the answers, the rule reads the sensitive species of the
-rule in force, the blank of «Tipo de observación», the detector's boxes on the sequence by their
-arrival and, through Synchronisation and membership's view, the experts on hand when each answer
-arrived (D-273, D-277, D-741).
+same states (C52 of D-1079). The state columns of ``field_of_a_sequence`` and the values of each
+Final field in ``field_of_a_sequence_final_values`` are a read model, and no record ever carries
+a state. Beside the answers, the rule reads the sensitive species of the rule in force, the
+blank of «Tipo de observación», the detector's boxes on the sequence by their arrival and,
+through Synchronisation and membership's view, the experts on hand when each answer arrived
+(D-273, D-277, D-741).
 """
 
 import datetime as dt
@@ -271,6 +272,18 @@ class FieldStates:
                 judgement.disputed_blank,
                 str(field),
             ),
+        )
+        # The values of a Final field lie beside its state, so a query or another module's view
+        # reads them and never repeats the vote (D-1046). A field that leaves Final, as after an
+        # expert's answer that disagrees, loses them in the same transaction (D-184).
+        self._connection.execute(
+            "DELETE FROM field_of_a_sequence_final_values WHERE field_of_a_sequence = ?",
+            (str(field),),
+        )
+        self._connection.executemany(
+            "INSERT INTO field_of_a_sequence_final_values (field_of_a_sequence, field_value)"
+            " VALUES (?, ?)",
+            [(str(field), str(value)) for value in judgement.final_values],
         )
         # Her newest counted answer makes each earlier answer of hers Superseded, counted or not.
         # Every other answer stays Current: a newer answer that does not count replaced nothing,

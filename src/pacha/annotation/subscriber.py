@@ -1166,6 +1166,9 @@ REBUILT: Final[Mapping[str, DerivedRows]] = MappingProxyType(
                 "assignment",
                 "batch_assignment",
                 "organisation_settings",
+                # Only the judge writes these values, and it writes them again as each field's
+                # answers replay, so a replay may clear them (C52 of D-1079).
+                "field_of_a_sequence_final_values",
                 *CATALOGUE_TABLES,
                 *ANSWER_TABLES,
                 *MEDIA_TABLES,

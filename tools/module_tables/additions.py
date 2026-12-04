@@ -380,6 +380,17 @@ ADDITIONS: Final[Mapping[Module, tuple[Addition, ...]]] = MappingProxyType(
                 (_required("position", "INTEGER", "int: its place in its field's list, from 0"),),
             ),
             Addition(
+                "field_of_a_sequence_final_values",
+                "the planner's ruling of 26 November 2026 under D-1114: the values that each "
+                "Final field took (A84) lie beside its state, so a query or another module's view "
+                "reads them without running the consensus rule again (D-1046)",
+                (
+                    _required("field_of_a_sequence", "TEXT", "A84: FieldOfASequence, Final"),
+                    _required("field_value", "TEXT", "A84: FieldValue, a value it reached"),
+                ),
+                key=("field_of_a_sequence", "field_value"),
+            ),
+            Addition(
                 "catalogue_version",
                 _CATALOGUE_VERSIONS,
                 (
