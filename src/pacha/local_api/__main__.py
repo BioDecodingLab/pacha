@@ -10,6 +10,10 @@ when it receives SIGINT or SIGTERM. Until then its clock starts an exchange ever
 and it runs one last exchange before it stops (D-565). rclone runs for as long as the core does
 (D-263, D-264). When rclone fails to start, the core logs one line and answers all the same,
 without a cloud store.
+
+With the argument ``--ready-update``, the core starts nothing. It reads the same two variables,
+removes the downloads that its version has caught up with, checks the others against the release
+key and writes one line of JSON, the version that may install or ``{}`` (D-592).
 """
 
 import json
@@ -19,7 +23,7 @@ import socket
 import sys
 import threading
 import time
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from contextlib import ExitStack
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
@@ -28,6 +32,8 @@ from typing import Final, TextIO
 import uvicorn
 
 from pacha.desktop_shell.domain import Version
+from pacha.desktop_shell.install_check import find_ready_version, remove_stale_downloads
+from pacha.desktop_shell.release_key import packed_release_key, release_public_half
 from pacha.local_api.app import create_app
 from pacha.local_api.changes import ChangeFeed
 from pacha.local_api.core_thread import EXCHANGE_TICK, CoreThread
@@ -35,7 +41,7 @@ from pacha.local_api.launch_key import LaunchKey, LaunchKeyTooShortError
 from pacha.local_api.loopback import bind_loopback_socket
 from pacha.local_api.outside import OutsideServices, ReplacedServicesError, outside_services
 from pacha.local_api.running import open_running_core
-from pacha.local_api.shell_releases import UNBUILT
+from pacha.local_api.shell_releases import UNBUILT, UPDATES_FOLDER
 from pacha.synchronisation.adapters.rclone import RcloneControl, RcloneDaemon
 from pacha.synchronisation.ports import CloudStoreUnreachableError
 
@@ -45,6 +51,8 @@ DATA_FOLDER_VARIABLE: Final = "PACHA_DATA_DIR"
 """The environment variable that names the data folder, so each test runs in its own (D-1119)."""
 VERSION_VARIABLE: Final = "PACHA_VERSION"
 """The environment variable that gives the core the version of the PACHA that the window runs."""
+READY_UPDATE_FLAG: Final = "--ready-update"
+"""The argument with which the window asks which downloaded version may install now (D-592)."""
 LOG_FILE: Final = "pacha.log"
 """The log in the data folder, which keeps each refused act with actor, action and time (QA-5)."""
 RCLONE_CONFIG: Final = "rclone.conf"
@@ -216,13 +224,63 @@ def _stop_at_end(window_in: TextIO, server: uvicorn.Server) -> None:
     server.should_exit = True
 
 
-def main() -> int:
+def ready_update(environment: Mapping[str, str], out: TextIO) -> int:
+    """Say which downloaded version may install now, and start nothing.
+
+    The window asks at each launch, before it starts the core. The answer comes from the core's
+    own check, so the release key's rule lives in one place (D-592; C50 of D-1075).
+
+    Args:
+        environment: The core's environment variables: the data folder, the running version and
+            the public half that the window hands the core.
+        out: Where the one line of JSON goes.
+
+    Returns:
+        0 after the answer, 2 when the window gave no data folder or no valid version.
+    """
+    try:
+        folder = data_folder(environment)
+        running = running_version(environment)
+    except StartError as missing:
+        sys.stderr.write(f"{missing}\n")
+        return _USAGE_ERROR
+    folder.mkdir(parents=True, exist_ok=True)
+    _keep_log(folder)
+    key = packed_release_key(release_public_half(environment))
+    updates = folder / UPDATES_FOLDER
+    remove_stale_downloads(updates, running)
+    ready = find_ready_version(updates, key, running)
+    answer: dict[str, str | int] = (
+        {}
+        if ready is None
+        else {
+            "version": str(ready.version),
+            "package": str(ready.package),
+            "size": ready.size,
+            "sha512": ready.sha512,
+        }
+    )
+    out.write(json.dumps(answer) + "\n")
+    out.flush()
+    return 0
+
+
+def main(arguments: Sequence[str] = ()) -> int:
     """Start the core from the window's environment and standard input.
+
+    Args:
+        arguments: The command line after the program's name: none, or ``--ready-update``.
 
     Returns:
         0 after a clean stop, 2 when the window gave no data folder, no valid version, no valid
-        key or a file of replaced services that PACHA cannot read.
+        key, a file of replaced services that PACHA cannot read or an argument that PACHA does
+        not know.
     """
+    if list(arguments) == [READY_UPDATE_FLAG]:
+        return ready_update(os.environ, sys.stdout)
+    if arguments:
+        sys.stderr.write(f"unknown arguments: {' '.join(arguments)}\n")
+        return _USAGE_ERROR
     try:
         folder = data_folder(os.environ)
         running = running_version(os.environ)
@@ -235,9 +293,10 @@ def main() -> int:
         return _USAGE_ERROR
     folder.mkdir(parents=True, exist_ok=True)
     _keep_log(folder)
+    STARTS.info("PACHA %s starts its core", running)
     serve(key, folder, sys.stdout, sys.stdin, outside, running)
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))

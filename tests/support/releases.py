@@ -7,6 +7,7 @@ in a fake behind each protocol (C12 of D-1066). Nothing here is a real key: the 
 sequence.
 """
 
+import base64
 import hashlib
 import threading
 from collections.abc import Callable
@@ -16,6 +17,7 @@ from typing import Final
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 from pacha.desktop_shell.domain import BackgroundTask, Version, VersionRecord
 from pacha.desktop_shell.downloads import Downloads
@@ -53,6 +55,18 @@ class InventedReleaseKey:
         """
         self._private = Ed25519PrivateKey.from_private_bytes(seed)
         self.checked: list[bool] = []
+
+    def public_half(self) -> str:
+        """Write the public half as the repository holds it: the base64 text of its DER form.
+
+        Returns:
+            The text that ``PUBLIC_HALF`` or the window's file holds for a key that checks this
+            key's signatures.
+        """
+        der = self._private.public_key().public_bytes(
+            Encoding.DER, PublicFormat.SubjectPublicKeyInfo
+        )
+        return base64.b64encode(der).decode("ascii")
 
     def sign(self, text: bytes) -> bytes:
         """Sign a text, as the release tasks' key signs a version record.
@@ -115,12 +129,13 @@ def record_file(record: VersionRecord) -> bytes:
     return record.file()
 
 
-def release(  # pylint: disable=too-many-arguments  # One per field a test sets.
+def release(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One per field a test sets.
     version: str = "1.1",
     *,
     store_needs: str | None = None,
     notes: str = "The batch screen shows the sequences that wait.",
     package: bytes | None = None,
+    package_name: str | None = None,
     signed_by: InventedReleaseKey | None = None,
 ) -> Release:
     """Make a signed version record with the installer that it names.
@@ -131,6 +146,8 @@ def release(  # pylint: disable=too-many-arguments  # One per field a test sets.
             default.
         notes: The release notes.
         package: The installer's bytes; a short text naming the version by default.
+        package_name: The installer's file name in the folder; «pacha-<version>.installer» by
+            default.
         signed_by: The key that signs the record; the invented release key by default.
 
     Returns:
@@ -141,7 +158,7 @@ def release(  # pylint: disable=too-many-arguments  # One per field a test sets.
         Version.parse(version),
         Version.parse(version if store_needs is None else store_needs),
         notes,
-        f"pacha-{version}.installer",
+        f"pacha-{version}.installer" if package_name is None else package_name,
         len(content),
         hashlib.sha256(content).hexdigest(),
         b"",

@@ -16,6 +16,10 @@ export const BridgeChannel = {
   CoreMessage: 'pacha:core-message',
   /** A page tells the main process whether heavy work runs, to keep the computer awake. */
   KeepAwake: 'pacha:keep-awake',
+  /** A page asks the main process to restart and install the version that waits (UC-10 V5). */
+  InstallUpdate: 'pacha:install-update',
+  /** A page tells the main process whether it holds work that is not saved (D-592). */
+  UnsavedWork: 'pacha:unsaved-work',
 } as const;
 
 /** One of the bridge's channels. */
@@ -89,6 +93,43 @@ export type LocalApiReply =
   | { readonly outcome: typeof ReplyOutcome.Refused; readonly reason: RefusalReason }
   | { readonly outcome: typeof ReplyOutcome.CoreUnavailable };
 
+/** Why a restart to install a version waits (D-592). */
+export const UpdateWait = {
+  /** An exchange or another task of the core runs. */
+  WorkRunning: 'work-running',
+  /** A page holds work that is not saved. */
+  UnsavedWork: 'unsaved-work',
+} as const;
+
+/** One of the reasons why a restart waits. */
+export type UpdateWait = (typeof UpdateWait)[keyof typeof UpdateWait];
+
+/** How a request to restart and install ended. */
+export const InstallUpdateOutcome = {
+  /** The install started, and PACHA is quitting to start the new version. */
+  Started: 'started',
+  /** The restart waits for work, which `reason` names, and nothing changed. */
+  Waiting: 'waiting',
+  /** No downloaded version passes the core's check. */
+  NothingReady: 'nothing-ready',
+  /** The install failed, and the old version runs on. */
+  Failed: 'failed',
+  /** The call came from a page that the window did not load, or held no person. */
+  Refused: 'refused',
+  /** No core answers, so the main process cannot tell whether work runs. */
+  CoreUnavailable: 'core-unavailable',
+} as const;
+
+/** The main process's answer to a request to restart and install. */
+export type InstallUpdateReply =
+  | { readonly outcome: typeof InstallUpdateOutcome.Waiting; readonly reason: UpdateWait }
+  | {
+      readonly outcome: Exclude<
+        (typeof InstallUpdateOutcome)[keyof typeof InstallUpdateOutcome],
+        typeof InstallUpdateOutcome.Waiting
+      >;
+    };
+
 /** What the preload script hands every page as `window.pacha`. */
 export interface PachaBridge {
   /**
@@ -112,4 +153,19 @@ export interface PachaBridge {
    * @param on - True while a training, an evaluation or an inference runs.
    */
   keepAwake(on: boolean): void;
+  /**
+   * Asks the main process to restart PACHA and install the version that waits. The main process
+   * installs only when no exchange or other task runs and no page holds work that is not saved.
+   *
+   * @param member - The person who asks.
+   * @returns What happened; a restart that waits changes nothing.
+   */
+  installUpdate(member: string): Promise<InstallUpdateReply>;
+  /**
+   * Tells the main process whether this page holds work that is not saved, so that a restart
+   * waits for it (D-592).
+   *
+   * @param on - True while the page holds such work.
+   */
+  reportUnsavedWork(on: boolean): void;
 }

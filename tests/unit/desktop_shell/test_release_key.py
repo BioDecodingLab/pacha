@@ -17,7 +17,13 @@ from hypothesis import strategies as st
 
 from pacha.desktop_shell import release_key
 from pacha.desktop_shell.errors import UnreadableReleaseKeyError
-from pacha.desktop_shell.release_key import NoReleaseKey, ReleaseKey, packed_release_key
+from pacha.desktop_shell.release_key import (
+    PUBLIC_HALF_VARIABLE,
+    NoReleaseKey,
+    ReleaseKey,
+    packed_release_key,
+    release_public_half,
+)
 
 _TEXT = b"pacha-version-record\n" + b'{"version":"1.1"}'
 
@@ -177,3 +183,49 @@ def test_the_public_half_that_the_repository_holds_is_empty_or_a_readable_key() 
     held = release_key.PUBLIC_HALF
 
     assert held == "" or isinstance(ReleaseKey.from_text(held), ReleaseKey)
+
+
+# The public half that the window hands the core -----------------------------------------------
+
+
+def test_the_core_takes_the_public_half_that_the_window_handed_it() -> None:
+    assert release_public_half({PUBLIC_HALF_VARIABLE: "the window's half"}) == "the window's half"
+
+
+def test_a_window_that_hands_no_half_leaves_the_one_that_the_repository_names(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(release_key, "PUBLIC_HALF", "the repository's half")
+
+    assert release_public_half({}) == "the repository's half"
+    # The window sets the variable empty when its installer carries no half.
+    assert release_public_half({PUBLIC_HALF_VARIABLE: ""}) == "the repository's half"
+
+
+def test_the_window_s_half_wins_over_the_repository_s_half(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(release_key, "PUBLIC_HALF", "the repository's half")
+
+    assert release_public_half({PUBLIC_HALF_VARIABLE: "the window's half"}) == "the window's half"
+
+
+def test_a_core_checks_against_the_half_of_its_own_environment(
+    private: Ed25519PrivateKey, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(PUBLIC_HALF_VARIABLE, _public_half_of(private))
+
+    packed = packed_release_key()
+
+    assert isinstance(packed, ReleaseKey)
+    assert packed.signature_holds(_TEXT, private.sign(_TEXT))
+
+
+def test_a_core_with_no_half_in_its_environment_refuses_every_signature(
+    private: Ed25519PrivateKey, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv(PUBLIC_HALF_VARIABLE, raising=False)
+
+    packed = packed_release_key()
+
+    assert not packed.signature_holds(_TEXT, private.sign(_TEXT))
