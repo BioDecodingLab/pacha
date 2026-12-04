@@ -19,10 +19,10 @@ from pacha.shared_kernel.dtos import BehaviourSpanView, FrameRef, TrackStretch
 from pacha.shared_kernel.enumerations import FieldProgress, Role
 from pacha.shared_kernel.errors import UnknownIdentifierError
 from pacha.shared_kernel.files import database_digest
-from pacha.shared_kernel.identifiers import AssignmentId, MediaId, PersonId, TrackId
+from pacha.shared_kernel.identifiers import AssignmentId, MediaId, ModelId, PersonId, TrackId
 from pacha.shared_kernel.records import Record
 from tests.support.annotation import PartitionWorld
-from tests.support.answers import given_value
+from tests.support.answers import accepted_value, given_value
 from tests.support.boxes import BoxScene
 from tests.support.take import Scene
 
@@ -418,6 +418,23 @@ def test_a_join_passes_her_flag_with_her_doubt(scene: BoxScene) -> None:
         str(answers.listed),
     )
     assert flagged == [("unknown", 1, "the tail hides the marks")]
+
+
+def test_a_join_passes_the_model_of_a_value_that_she_accepted(scene: BoxScene) -> None:
+    """UC-02 V5.4: the answer that passes to the joined animal still names its value's model."""
+    answers = scene.answers
+    model = ModelId(uuid.UUID(int=301))
+    answers.record(answers.answer(accepted_value(answers.listed, str(answers.values[1]), model)))
+    other = _new_animal(scene, _at(_clip(scene), 1))
+
+    _join(scene, other, answers.track)
+
+    (passed,) = [
+        record
+        for record in _last_act(scene)
+        if record.type == "Answer" and record.body["field"] == str(answers.listed)
+    ]
+    assert passed.body["accepted_from"] == [str(model)]
 
 
 def test_a_join_moves_the_boxes_to_her_passed_type_answer_on_an_animal_she_never_answered(

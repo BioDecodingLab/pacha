@@ -429,7 +429,7 @@ ADDITIONS: Final[Mapping[Module, tuple[Addition, ...]]] = MappingProxyType(
                     _optional(
                         "record",
                         "TEXT",
-                        "Optional[RecordId]: the batch's last version; empty for its first record",
+                        "Optional[RecordId]: the batch's last version",
                     ),
                 ),
             ),
@@ -446,6 +446,31 @@ ADDITIONS: Final[Mapping[Module, tuple[Addition, ...]]] = MappingProxyType(
                     _flag("counts", "bool: 0 once the arrival check refused it"),
                 ),
                 indexes=(("batch",),),
+            ),
+            Addition(
+                "answer_marking",
+                "D-265, D-580 and D-1091: a later version of an answer may mark its time as "
+                "estimated, versions arrive in any order and the arrival check may refuse one, so "
+                "the answer keeps each version of its author that marks it and every computer "
+                "derives the mark from them",
+                (
+                    _required("id", "TEXT", "RecordId: the record of the version"),
+                    _required("answer", "TEXT", "ObservationId: the answer it marks"),
+                    _required("author", "TEXT", "PersonId: who wrote the version"),
+                    _flag("counts", "bool: 0 once the arrival check refused it"),
+                ),
+                indexes=(("answer",),),
+            ),
+            Addition(
+                "answer",
+                "D-265 and D-580: a later version of an answer holds the whole answer, "
+                "its models too, and no class diagram keeps them, so the row keeps the list that "
+                "the answer's first record names",
+                (
+                    _required(
+                        "accepted_from", "TEXT", "frozenset[ModelId]: the models she accepted"
+                    ),
+                ),
             ),
             Addition(
                 "batch",

@@ -144,6 +144,7 @@ from pacha.shared_kernel.dtos import (
     ValueImportResult,
 )
 from pacha.shared_kernel.enumerations import (
+    AcceptanceScope,
     AdjustmentKind,
     AnswerDisposition,
     AnswerGranularity,
@@ -401,6 +402,9 @@ PEOPLE_TERMS: Final = frozenset({"human", "vehicle"})
 _ANSWER_INPUT: Final = "answer"
 # The input of get_adjusted_proposal whose adjustment breaks a rule of the proposal.
 _ADJUSTMENT_INPUT: Final = "adjustment"
+# The input of the acceptance and of the answer-ordering commands whose values break a rule.
+_ACCEPTANCE_INPUT: Final = "acceptance"
+_FIELD_INPUT: Final = "field"
 _FRAME_INPUT: Final = "frame"
 _MICROSECOND: Final = dt.timedelta(microseconds=1)
 _NO_ORDER: Final = FrameOrder(())
@@ -459,6 +463,20 @@ def room_check(media_size: int, free_bytes: int) -> RoomCheck:
         The media size and the room above the floor.
     """
     return RoomCheck(media_size=media_size, free_above_floor=max(0, free_bytes - ROOM_FLOOR_BYTES))
+
+
+def _names(proposal: "Proposal", text: str) -> bool:
+    """Tell whether a proposal names the value or the number that an acceptance's text gives.
+
+    A list value travels as the text of its identifier and a number as its decimal text, since one
+    text field carries both (FieldAnswer.value).
+    """
+    if text in {str(value) for value in proposal.values}:
+        return True
+    try:
+        return proposal.number_value is not None and proposal.number_value == float(text)
+    except ValueError:
+        return False
 
 
 def opened_by_a_box(answer: "Answer") -> bool:
@@ -1674,7 +1692,7 @@ class Observation:
 
 
 @dataclass(frozen=True, kw_only=True)
-# pylint: disable-next=too-many-instance-attributes  # The record of an answer holds each of them.
+# pylint: disable-next=too-many-instance-attributes,too-many-public-methods  # The record of an answer holds each attribute, and the design gives each method.
 class Answer(Observation):
     """A kind of observation that a person made.
 
@@ -1706,6 +1724,12 @@ class Answer(Observation):
             answer that a box opens, whose value she gives later.
         accepted_from: The models whose proposals she accepted as her values (UC-02 V5).
         holds_people: Whether a value shows a person or a vehicle (D-966).
+        accepted_proposals: The proposals she accepted as her values (A90), none for an answer she
+            chose herself.
+        time_estimated: Whether the time of the answer is an estimate, as an answer written
+            offline is (UC-02 E12.2).
+        superseded_by: The later answer of hers on the field that replaces this one, which the
+            record of its supersession names (UC-02 E12.1), or None.
     """
 
     record_type: ClassVar[str] = "Answer"
@@ -1727,6 +1751,9 @@ class Answer(Observation):
     time_taken: dt.timedelta | None
     accepted_from: frozenset[ModelId]
     holds_people: bool
+    accepted_proposals: frozenset[ObservationId] = frozenset()
+    time_estimated: bool = False
+    superseded_by: ObservationId | None = None
 
     @classmethod
     def create(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # An answer to one field keeps each of these parts.
@@ -1745,8 +1772,9 @@ class Answer(Observation):
         A field that takes several values, such as the behaviour, receives one field answer for
         each value, and the answer names them all (UC-02 main.3, D-688).
 
-        Steps that call it: record_sequence_answers 8.2; accept_proposals, record_answer,
-        record_individual_answer, place_box and give_stretch reach it through their own tasks.
+        Steps that call it: record_sequence_answers 8.2; record_answer, record_individual_answer,
+        place_box and give_stretch reach it through their own tasks. accept_proposals writes its
+        answers through ``accepting``.
 
         Args:
             field_of_a_sequence: The field of the sequence that she answers, for its track.
@@ -1806,6 +1834,80 @@ class Answer(Observation):
             holds_people=not values.isdisjoint(field_of_a_sequence.people_values),
         )
 
+    @classmethod
+    def accepting(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # An accepted answer keeps each of these parts.
+        cls,
+        field_of_a_sequence: "FieldOfASequence",
+        classified_by: PersonId,
+        assignment: AssignmentId,
+        classification_timestamp: dt.datetime,
+        *,
+        proposals: "frozenset[Proposal]",
+        own_values: frozenset[FieldValueId] = frozenset(),
+        own_models: frozenset[ModelId] = frozenset(),
+    ) -> Self:
+        """Create her answer to one field of a sequence from the proposals she accepts.
+
+        An accepted value is her own answer, and the answer names each proposal that she took and
+        its model (UC-02 V5.4, D-783, D-977). Where the field takes several values and she already
+        chose some herself, the answer keeps them beside the accepted ones, since the accepted
+        behaviour joins the behaviours she marked (D-688).
+
+        Steps that call it: accept_proposals 5.2.
+
+        Args:
+            field_of_a_sequence: The field of the sequence that the proposals were made on.
+            classified_by: The annotator.
+            assignment: The assignment the answer comes through (I-19).
+            classification_timestamp: The trusted time of the answer (D-371).
+            proposals: The proposals she accepts, at least one.
+            own_values: The values she chose herself on this field, which a field of several
+                values keeps.
+            own_models: The models that her earlier answer on this field names for the values it
+                keeps, which the new answer names too, since it holds those values still.
+
+        Returns:
+            The answer, with no time on screen, since she accepts it without studying the sequence.
+
+        Raises:
+            InvalidInputError: When no proposal is given, a proposal belongs to another field, or
+                the proposals of a field of one value name two values or two numbers. The rule
+                that takes proposals never offers such a set, so the caller broke P3.
+        """
+        if not proposals or any(p.field_of_a_sequence != field_of_a_sequence.id for p in proposals):
+            message = (
+                f"the proposals to accept are none, or belong to another field than"
+                f" {field_of_a_sequence.field}"
+            )
+            raise InvalidInputError(_ACCEPTANCE_INPUT, message)
+        named = frozenset(value for p in proposals for value in p.values)
+        numbers = {p.number_value for p in proposals if p.number_value is not None}
+        if len(numbers) > 1 or (len(named) > 1 and not field_of_a_sequence.several_values):
+            message = (
+                f"the proposals on field {field_of_a_sequence.field} name several values of one"
+            )
+            raise InvalidInputError(_ACCEPTANCE_INPUT, message)
+        values = named | (own_values if field_of_a_sequence.several_values else frozenset())
+        return cls(
+            id=ObservationId(new_record_id(classification_timestamp)),
+            sequence=field_of_a_sequence.sequence,
+            field_of_a_sequence=field_of_a_sequence.id,
+            field=field_of_a_sequence.field,
+            track=field_of_a_sequence.track,
+            classified_by=classified_by,
+            assignment=assignment,
+            classification_timestamp=classification_timestamp,
+            answer_kind=AnswerKind.VALUE,
+            values=values,
+            number_value=next(iter(numbers), None),
+            comment=None,
+            time_taken=None,
+            accepted_from=frozenset(p.proposed_by for p in proposals)
+            | (own_models if field_of_a_sequence.several_values else frozenset()),
+            holds_people=not values.isdisjoint(field_of_a_sequence.people_values),
+            accepted_proposals=frozenset(p.id for p in proposals),
+        )
+
     def body(self) -> dict[str, JsonValue]:
         """Write the answer as the body of its record.
 
@@ -1826,6 +1928,23 @@ class Answer(Observation):
             "comment": self.comment,
             "time_taken": None if self.time_taken is None else self.time_taken // _MICROSECOND,
             "accepted_from": _id_list(self.accepted_from),
+            "accepted_proposals": _id_list(self.accepted_proposals),
+            "time_estimated": self.time_estimated,
+        }
+
+    def version_body(self) -> dict[str, JsonValue]:
+        """Write a later version of the answer as the body of the record that supersedes its first.
+
+        The version holds the whole answer, as a change of an assignment holds the whole assignment,
+        so the history reads it without the record it replaces (D-265, D-580). It names the later
+        answer that replaces this one when the version records a supersession.
+
+        Returns:
+            The answer's stored attributes and links, and the later answer if one replaces it.
+        """
+        return {
+            **self.body(),
+            "superseded_by": None if self.superseded_by is None else str(self.superseded_by),
         }
 
     def mark_behaviour(self, value: FieldValueId, span: Interval[dt.datetime]) -> "BehaviourSpan":
@@ -1863,18 +1982,41 @@ class Answer(Observation):
         return NotPublicMark.create(medium, self)
 
     def mark_time_estimated(self) -> "Answer":
-        """Basic command: changes one attribute or one link of this object.
+        """Mark the time of the answer as estimated, since she wrote it offline (UC-02 E12.2).
+
+        The answer is its own record, so the mark is a new version of the answer that supersedes
+        the first record, and the first record keeps its false mark in the history (D-265).
 
         Steps that call it: mark_time_estimated 3.
-        """
-        raise NotImplementedError
 
-    def supersede(self) -> "Answer":
-        """Basic command: changes one attribute or one link of this object.
+        Returns:
+            The answer with its time marked as estimated.
+        """
+        return replace(self, time_estimated=True)
+
+    def supersede(self, later: "Answer") -> "Answer":
+        """Name the later answer of hers on the field that replaces this one (UC-02 E12.1).
+
+        Superseded is a state that the consensus rule derives from her newer answer on the
+        field (D-241), so the version carries no state: it names the later answer, which the
+        history keeps with this one (D-235, D-265).
 
         Steps that call it: supersede_earlier_answer 4.
+
+        Args:
+            later: Her answer on the same field that was written after this one.
+
+        Returns:
+            The answer, naming the later one.
+
+        Raises:
+            InvalidInputError: When the two are one answer, or when the other was written first,
+                which breaks P4 of supersede_earlier_answer.
         """
-        raise NotImplementedError
+        if later.id == self.id or later.classification_timestamp < self.classification_timestamp:
+            message = f"answer {later.id} was not written after answer {self.id}"
+            raise InvalidInputError(_FIELD_INPUT, message)
+        return replace(self, superseded_by=later.id)
 
     def draw_box(  # pylint: disable=too-many-arguments  # The class diagram fixes its parameters, and the record needs the time.
         self,
@@ -3068,6 +3210,8 @@ class FieldOfASequence:
         several_values: Whether the observation field takes several values at once (D-688).
         values: Every value of the observation field's list (A65), retired ones included.
         people_values: The values whose Camtrap DP term is a person or a vehicle (D-966).
+        proposals: The proposals that models made on this field (A80), which only accept_proposals
+            reads; a service fills them when it reads the field for that act.
     """
 
     state: FieldState
@@ -3088,6 +3232,7 @@ class FieldOfASequence:
     several_values: bool
     values: frozenset[FieldValueId]
     people_values: frozenset[FieldValueId]
+    proposals: "tuple[Proposal, ...]" = ()
 
     def read_values(
         self, field_answers: tuple[FieldAnswer, ...]
@@ -3150,11 +3295,55 @@ class FieldOfASequence:
         )
 
     def proposals_taken(self, acceptance: ProposalAcceptance) -> "set[Proposal]":
-        """Derived query: computes its answer from stored data and changes nothing.
+        """Give the proposals on this field that the acceptance takes (UC-02 V5.3, E6.2).
+
+        One value takes the proposals that name it on its animal and field, from the model the
+        acceptance names or from every model when it names none. The three wider scopes take every
+        proposal of a field that its proposals agree on and none of a field where two proposals
+        of a field of one value differ: where two models disagree, no acceptance of several values
+        takes either, and she picks one herself (UC-02 E6.1). A field of several values holds no
+        disagreement, since each value votes on its own (D-688).
 
         Steps that call it: accept_proposals 4.
+
+        Args:
+            acceptance: What she accepts.
+
+        Returns:
+            The proposals of this field that the acceptance takes, none when it names another
+            animal or field or when the proposals disagree.
+
+        Raises:
+            InvalidInputError: When the acceptance lacks the part that its scope reads, which
+                breaks P3: the screen offers each scope with what it needs.
         """
-        raise NotImplementedError
+        scope = acceptance.scope
+        needs = {
+            AcceptanceScope.ONE_VALUE: (acceptance.value, acceptance.field),
+            AcceptanceScope.ANIMAL_VALUES: (acceptance.track,),
+            AcceptanceScope.FIELD_FOR_ALL_ANIMALS: (acceptance.field,),
+            AcceptanceScope.AGREED_VALUES: (),
+        }[scope]
+        if any(part is None for part in needs):
+            message = f"an acceptance of scope {scope.value} lacks the part that the scope reads"
+            raise InvalidInputError(_ACCEPTANCE_INPUT, message)
+        if scope is AcceptanceScope.ONE_VALUE:
+            if acceptance.track != self.track or acceptance.field != self.field:
+                return set()
+            return {
+                p
+                for p in self.proposals
+                if _names(p, str(acceptance.value))
+                and (acceptance.model is None or p.proposed_by == acceptance.model)
+            }
+        if scope is AcceptanceScope.ANIMAL_VALUES and acceptance.track != self.track:
+            return set()
+        if scope is AcceptanceScope.FIELD_FOR_ALL_ANIMALS and acceptance.field != self.field:
+            return set()
+        agreed = (
+            self.several_values or len({(p.values, p.number_value) for p in self.proposals}) <= 1
+        )
+        return set(self.proposals) if agreed else set()
 
     def can_be_answered_by(self, reading: PersonReading) -> bool:
         """Derived query: computes its answer from stored data and changes nothing.
@@ -4650,14 +4839,62 @@ class BatchAssignment(Assignment):
             "completed_at": None if self.completed_at is None else _instant(self.completed_at),
         }
 
+    # pylint: disable-next=too-many-arguments  # The class diagram fixes three parameters, and the answer needs her own answer and the time.
     def accept(
-        self, annotator: PersonId, a_field: FieldOfASequence, proposals: "set[Proposal]"
-    ) -> Answer:
-        """Delegated step: carries out part of an operation on the data this object holds.
+        self,
+        annotator: PersonId,
+        a_field: FieldOfASequence,
+        proposals: "set[Proposal]",
+        *,
+        her_answer: Answer | None,
+        made_at: dt.datetime,
+    ) -> Answer | None:
+        """Create her answer to one field from the proposals she accepts, through this assignment.
+
+        A value she chose herself stays hers (UC-02 V5.4). On a field of one value, her own answer
+        therefore stays and nothing is accepted, unless that answer is the empty one that her first
+        box opened or an answer that she accepted earlier, which the new acceptance replaces. On a
+        field of several values, such as the behaviour, the accepted value joins the values she
+        marked and keeps the proposals she accepted before and the models that her answer names
+        (D-688).
 
         Steps that call it: accept_proposals 5.
+
+        Args:
+            annotator: The annotator.
+            a_field: The field of the sequence that the proposals were made on.
+            proposals: The proposals the acceptance takes on that field.
+            her_answer: Her current answer on the field, or None.
+            made_at: The trusted time of the act, since a domain class never reads the clock.
+
+        Returns:
+            Her new answer, or None where her own value on a field of one value stays hers.
         """
-        raise NotImplementedError
+        own: frozenset[FieldValueId] = frozenset()
+        models: frozenset[ModelId] = frozenset()
+        kept: set[Proposal] = set()
+        if her_answer is not None and not opened_by_a_box(her_answer):
+            if a_field.several_values:
+                if her_answer.answer_kind is AnswerKind.VALUE:
+                    # The values she saved keep the models that her answer names, whether she
+                    # accepted them through a proposal or in her own save (UC-02 V5.4).
+                    own = her_answer.values
+                    models = her_answer.accepted_from
+                    kept = {p for p in a_field.proposals if p.id in her_answer.accepted_proposals}
+            elif not (her_answer.accepted_proposals or her_answer.accepted_from):
+                # Each value tells an accepted proposal from her own choice (UC-02 V5.4), so only
+                # a value she chose herself stays; an accepted one gives way to the new acceptance,
+                # whether it names its proposal or only its model, as her own save does.
+                return None
+        return Answer.accepting(
+            a_field,
+            annotator,
+            self.id,
+            made_at,
+            proposals=frozenset(proposals | kept),
+            own_values=own,
+            own_models=models,
+        )
 
     def complete(self, completed_at: dt.datetime) -> "BatchAssignment":
         """End the assignment when its holder closes the batch.
@@ -5135,15 +5372,38 @@ class GiveBack:
         raise NotImplementedError
 
 
+@dataclass(frozen=True, kw_only=True)
+# pylint: disable-next=too-many-instance-attributes  # The record of a proposal holds each of them.
 class Proposal(Observation):
     """A kind of observation that a model made.
 
     The observation is the value that an inference run writes for one observation field of a
     sequence, with its probability.
 
-    A kind of Observation, which it can replace everywhere (C11 of D-1066).
+    A kind of Observation, which it can replace everywhere (C11 of D-1066). Models and datasets
+    writes the proposal's record, so the instance only reads what that record left (D-265).
+
+    Attributes:
+        id: The proposal's identifier, which is its record's identifier (D-580).
+        sequence: The sequence it was made on.
+        field_of_a_sequence: The field of the sequence it was made on (A80).
+        field: The observation field of that field of the sequence (A82).
+        track: The track it was made for, or None for a field of the whole sequence.
+        values: The values the model proposes of a list field (A86); empty for a number.
+        number_value: The number the model proposes, or None.
+        classification_probability: How sure the model is, from 0 to 1, or None.
+        model_category: The model's own name for the category, or None.
+        proposed_by: The model that made it (A15).
+        inference_run: The run that made it (A17).
     """
 
+    id: ObservationId
+    sequence: SequenceId
+    field_of_a_sequence: FieldOfASequenceId
+    field: ObservationFieldId
+    track: TrackId | None
+    values: frozenset[FieldValueId]
+    number_value: float | None
     classification_probability: float | None
     model_category: str | None
     proposed_by: ModelId

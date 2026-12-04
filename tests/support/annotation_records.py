@@ -70,6 +70,7 @@ def replayed_digest(
     with open_own_file(folder) as rebuilt:
         if live is not None:
             _copy_seeded_rows(live.own, rebuilt)
+            _copy_proposals(live.own, rebuilt)
         bus = RecordBus(history, Waiting(history))
         limits = None if live is None else live.limits
         experts = None if live is None else live.experts
@@ -94,6 +95,25 @@ def replayed_digest(
 def _copy_seeded_rows(source: OwnFile, target: OwnFile) -> None:
     for table in SEEDED_TABLES:
         select = f"SELECT * FROM {table}"  # noqa: S608  # SEEDED_TABLES names the table.
+        rows = source.connection.execute(select).fetchall()
+        if rows:
+            marks = ", ".join("?" * len(rows[0]))
+            insert = f"INSERT INTO {table} VALUES ({marks})"  # noqa: S608  # Fixed table name.
+            with target.transaction() as connection:
+                connection.executemany(insert, rows)
+
+
+def _copy_proposals(source: OwnFile, target: OwnFile) -> None:
+    # Models and datasets writes the proposals' records in a later task, so a world seeds each
+    # proposal as three rows that a replay of Annotation's records cannot rebuild.
+    selects = {
+        "observation": "SELECT * FROM observation WHERE id IN (SELECT id FROM proposal)",
+        "proposal": "SELECT * FROM proposal",
+        "observation_values": (
+            "SELECT * FROM observation_values WHERE observation IN (SELECT id FROM proposal)"
+        ),
+    }
+    for table, select in selects.items():
         rows = source.connection.execute(select).fetchall()
         if rows:
             marks = ", ".join("?" * len(rows[0]))
@@ -138,7 +158,13 @@ def write_and_check(world: PartitionWorld, signer: Ed25519Signer, path: Path) ->
     return CheckedWaiting(checked.verdict, [decode_record(line) for line in lines], waiting)
 
 
-def check_every_landing(folder: Path, records: Sequence[Record], live: PartitionWorld) -> None:
+def check_every_landing(
+    folder: Path,
+    records: Sequence[Record],
+    live: PartitionWorld,
+    *,
+    refused: Collection[Record] = (),
+) -> None:
     """Land the records in fresh files, in orders that Hypothesis draws, and compare each file.
 
     Each fresh file must equal the live world's, whatever order the records reach it in, since
@@ -148,6 +174,7 @@ def check_every_landing(folder: Path, records: Sequence[Record], live: Partition
         folder: A folder of the test's own, which holds one fresh file per drawn order.
         records: The records, in arrival order.
         live: The world where the records were made, whose file the fresh ones must equal.
+        refused: The records whose arrival check does not count them, as in the live world.
     """
     digest = database_digest(live.own.connection)
 
@@ -156,6 +183,8 @@ def check_every_landing(folder: Path, records: Sequence[Record], live: Partition
     def check(landing: list[int]) -> None:
         fresh = folder / str(uuid.uuid4())
 
-        assert replayed_digest(fresh, records, live=live, landing=landing) == digest
+        assert (
+            replayed_digest(fresh, records, refused=refused, live=live, landing=landing) == digest
+        )
 
     check()  # pylint: disable=no-value-for-parameter  # Hypothesis supplies the cases.

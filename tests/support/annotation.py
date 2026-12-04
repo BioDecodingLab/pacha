@@ -345,12 +345,14 @@ class FakeWork(LocalWorkStore):
         dropped: The coordinator and lock of each proposal dropped, in order.
         sizes: The batch size that each coordinator used last, by kind.
         kept: The annotator, sequence and partial answer of each sequence set aside, in order.
+        cleared: The annotator and sequence of each clearing of the tracks from her work, in order.
         guides_closed: The people who closed the guide on this computer.
     """
 
     dropped: list[tuple[PersonId, PartitionLockId]] = field(default_factory=list)
     sizes: dict[tuple[PersonId, BatchKind], int] = field(default_factory=dict)
     kept: list[tuple[PersonId, SequenceId, SequenceAnswer]] = field(default_factory=list)
+    cleared: list[tuple[PersonId, SequenceId]] = field(default_factory=list)
     guides_closed: set[PersonId] = field(default_factory=set)
 
     def mark_guide_closed(self, person: PersonId) -> None:
@@ -393,8 +395,13 @@ class FakeWork(LocalWorkStore):
         self.dropped.append((coordinator, lock))
 
     def drop_tracks(self, annotator: PersonId, sequence: SequenceId) -> None:
-        """Fail: no partition command calls it."""
-        raise NotImplementedError
+        """Remember that the annotator cleared the tracks of the sequence from her work.
+
+        Args:
+            annotator: The annotator.
+            sequence: The sequence whose tracks she cleared.
+        """
+        self.cleared.append((annotator, sequence))
 
     def keep_answers(
         self, annotator: PersonId, sequence: SequenceId, partial_answer: SequenceAnswer

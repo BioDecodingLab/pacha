@@ -241,7 +241,8 @@ class Catalogue:
             connection.execute(
                 "INSERT INTO answer (id, answer_kind, flagged, time_estimated, counted,"
                 " accepted_proposal, locked, not_blind, blanked, state, classified_by,"
-                " picked_views) VALUES (?, 'Animal', 0, 0, ?, 0, 0, 0, 0, 'Saved', ?, '[]')",
+                " picked_views, accepted_from)"
+                " VALUES (?, 'Animal', 0, 0, ?, 0, 0, 0, 0, 'Saved', ?, '[]', '[]')",
                 (identifier, int(counted), str(EXPERT)),
             )
 

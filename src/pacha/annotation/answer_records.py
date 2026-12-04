@@ -2,7 +2,9 @@
 
 The records are the following:
 
-- An answer to one field of a sequence, for one track, with the values she chose.
+- An answer to one field of a sequence, for one track, with the values she chose or the
+  proposals she accepted, and later versions of it that mark its time as estimated or name the
+  later answer that supersedes it (UC-02 E12).
 - The doubt that a flag writes, which opens the field's conversation.
 - A behaviour span along a track, and a not-public mark on a medium that shows a person.
 - A change of a batch assignment: the moment its holder first worked it, or ended it.
@@ -57,6 +59,8 @@ ANSWER_TABLES: Final = (
     "observation",
     "answer",
     "observation_values",
+    "answer_accepted_proposals",
+    "answer_marking",
     "message",
     "behaviour_span",
     "not_public_mark",
@@ -94,6 +98,9 @@ class _AnswerBody(_Body):
     number_value: float | None = None
     comment: str | None = None
     time_taken: int | None = None
+    # An answer written before these keys existed names no proposal and no estimated time.
+    accepted_proposals: tuple[ObservationId, ...] = ()
+    time_estimated: bool = False
 
 
 class _MessageBody(_Body):
@@ -164,7 +171,9 @@ class AnswerHandler:
     arrival, the answer counts when its assignment is neither handed back, reassigned nor
     cancelled and its batch is not cancelled (UC-02 E4.1, D-370). A record that the arrival check
     refuses stays in the history, not counted (D-370). The judgement happens once, at the first
-    handing with an arrival, so a later closing of the assignment changes no earlier verdict.
+    handing with an arrival, so a later closing of the assignment changes no earlier verdict. A
+    later version of an answer writes no row of the answer and only marks its time, and only the
+    answer's author may mark it (UC-02 E12.2).
     """
 
     def __init__(self, own: OwnFile) -> None:
@@ -185,8 +194,13 @@ class AnswerHandler:
         body = _read(_AnswerBody, record)
         if body is None:
             return
+        if record.superseded_record is not None:
+            self._apply_version(record, body)
+            return
         answer = str(record.identifier)
         self._write(answer, body)
+        # A version of her own may have arrived before this record, and its mark waits for it.
+        self._settle_mark(answer)
         if arrival is None:
             return
         judged = self._connection.execute(
@@ -207,6 +221,49 @@ class AnswerHandler:
         self._connection.execute(
             "UPDATE answer SET counted = ?, not_counted_reason = ? WHERE id = ?",
             (int(counted), reason, answer),
+        )
+
+    def _apply_version(self, record: Record, body: _AnswerBody) -> None:
+        # A later version of an answer supersedes its first record, whose identifier is the
+        # answer's (D-580), and holds the whole answer. It writes no row of the answer: the first
+        # record alone makes the rows and names the author, so a version that comes first cannot
+        # decide who wrote the answer, and a version from another person changes none of the
+        # rows in any arrival order (D-1091, C52 of D-1079). What a version adds is a mark on the
+        # answer's time, which waits beside its author and its verdict until the first record
+        # shows whose answer it is. A version that names another person than its own author
+        # contradicts itself and counts for nothing.
+        if body.classified_by != record.author or not body.time_estimated:
+            return
+        answer = str(record.superseded_record)
+        # A version stays in the set of marks until the arrival check refuses it, and a refusal
+        # is final: the handing of the version's waiting copy after it must not count it again.
+        self._connection.execute(
+            "INSERT INTO answer_marking (id, answer, author, counts) VALUES (?, ?, ?, ?)"
+            " ON CONFLICT (id) DO UPDATE SET counts = MIN(counts, excluded.counts)",
+            (
+                str(record.identifier),
+                answer,
+                to_column(record.author),
+                int(record.verdict is not Verdict.NOT_COUNTED),
+            ),
+        )
+        self._settle_mark(answer)
+
+    def _settle_mark(self, answer: str) -> None:
+        # The mark rests on the versions that the answer's author wrote, so every computer derives
+        # the same mark from the same records in any arrival order (D-1091, C52 of D-1079). It
+        # stands while one of them is counted or still waits, so a refused version takes back
+        # only a mark that no other version holds. An answer that none of its author's versions
+        # marks keeps the mark of its first record, and the update finds no row before that
+        # record arrives.
+        self._connection.execute(
+            "UPDATE answer SET time_estimated = EXISTS ("
+            " SELECT 1 FROM answer_marking m WHERE m.answer = answer.id"
+            " AND m.author = answer.classified_by AND m.counts = 1)"
+            " WHERE id = ? AND EXISTS ("
+            " SELECT 1 FROM answer_marking m WHERE m.answer = answer.id"
+            " AND m.author = answer.classified_by)",
+            (answer,),
         )
 
     def _write(self, answer: str, body: _AnswerBody) -> None:
@@ -233,23 +290,32 @@ class AnswerHandler:
             "INSERT OR IGNORE INTO answer (id, answer_kind, flagged, comment, time_taken,"
             " time_estimated, author_role, not_counted_reason, counted_later_at, counted,"
             " accepted_proposal, reply_opened_at, locked, not_blind, blanked, state,"
-            " classified_by, picked_views, assignment)"
-            " VALUES (?, ?, ?, ?, ?, 0, NULL, NULL, NULL, 0, ?, NULL, 0, 0, 0, ?, ?, '[]', ?)",
+            " classified_by, picked_views, assignment, accepted_from)"
+            " VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, NULL, 0, ?, NULL, 0, 0, 0, ?, ?, '[]', ?, ?)",
             (
                 answer,
                 body.answer_kind.value,
                 int(flagged is not None),
                 body.comment,
                 body.time_taken,
-                int(bool(body.accepted_from)),
+                int(body.time_estimated),
+                int(bool(body.accepted_from or body.accepted_proposals)),
                 AnswerState.CURRENT.value,
                 to_column(body.classified_by),
                 to_column(body.assignment),
+                # The row keeps the models that the first record names, since a later version
+                # holds the whole answer and no other row says which model each accepted value
+                # came from (UC-02 V5.4, D-265).
+                to_column(frozenset(body.accepted_from)),
             ),
         )
         self._connection.executemany(
             "INSERT OR IGNORE INTO observation_values (observation, field_value) VALUES (?, ?)",
             [(answer, to_column(value)) for value in body.values],
+        )
+        self._connection.executemany(
+            "INSERT OR IGNORE INTO answer_accepted_proposals (answer, proposal) VALUES (?, ?)",
+            [(answer, to_column(proposal)) for proposal in body.accepted_proposals],
         )
         # The assignment's last answer is derived from its answers (D-235).
         self._connection.execute(

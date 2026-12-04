@@ -16,7 +16,7 @@ from pacha.shared_kernel.files import Module, OwnFile, Tables, own_file_path
 
 TABLES: Final = Tables(
     module=Module.ANNOTATION,
-    version=9,
+    version=10,
     statements=(
         (
             'CREATE TABLE "annotation_batch" (\n'
@@ -27,8 +27,7 @@ TABLES: Final = Tables(
             '    CHECK ("held_off_offer" IN (0, 1)), -- bool\n'
             '  "priority" INTEGER, -- Optional[int]\n'
             '  "sequences" TEXT NOT NULL, -- set[SequenceId]\n'
-            "  -- Optional[RecordId]: the batch's last version; empty for its first record\n"
-            '  "record" TEXT\n'
+            '  "record" TEXT -- Optional[RecordId]: the batch\'s last version\n'
             ") STRICT"
         ),
         (
@@ -77,7 +76,8 @@ TABLES: Final = Tables(
             '  "state" TEXT NOT NULL, -- AnswerState\n'
             '  "classified_by" TEXT NOT NULL, -- PersonId\n'
             '  "picked_views" TEXT NOT NULL, -- frozenset[MediaId]\n'
-            '  "assignment" TEXT -- A85: Assignment\n'
+            '  "assignment" TEXT, -- A85: Assignment\n'
+            '  "accepted_from" TEXT NOT NULL -- frozenset[ModelId]: the models she accepted\n'
             ") STRICT"
         ),
         (
@@ -85,6 +85,15 @@ TABLES: Final = Tables(
             '  "answer" TEXT NOT NULL, -- A90: Answer\n'
             '  "proposal" TEXT NOT NULL, -- A90: Proposal\n'
             '  PRIMARY KEY ("answer", "proposal")\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "answer_marking" (\n'
+            '  "id" TEXT NOT NULL PRIMARY KEY, -- RecordId: the record of the version\n'
+            '  "answer" TEXT NOT NULL, -- ObservationId: the answer it marks\n'
+            '  "author" TEXT NOT NULL, -- PersonId: who wrote the version\n'
+            '  "counts" INTEGER NOT NULL\n'
+            '    CHECK ("counts" IN (0, 1)) -- bool: 0 once the arrival check refused it\n'
             ") STRICT"
         ),
         (
@@ -820,6 +829,7 @@ TABLES: Final = Tables(
             '  ON "answer_accepted_proposals" ("proposal")'
         ),
         ('CREATE INDEX "answer_by_assignment"\n  ON "answer" ("assignment")'),
+        ('CREATE INDEX "answer_marking_by_answer"\n  ON "answer_marking" ("answer")'),
         (
             'CREATE INDEX "assignment_closing_by_assignment"\n'
             '  ON "assignment_closing" ("assignment")'

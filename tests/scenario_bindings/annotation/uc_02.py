@@ -1,7 +1,7 @@
 """The scenario binding of UC-02, Annotate sequence, for the flows whose every operation has a body.
 
-The flows main, V2, V3, V11, V20, E5 and E8 run now. V3 stops at its fourth step, which counts a
-coarser rank at every rank above it (D-272, D-702). The consensus rule of issue #83 votes on the
+The flows main, V2, V3, V11, V20, E5, E8 and E12 run now. V3 stops at its fourth step, which counts
+a coarser rank at every rank above it (D-272, D-702). The consensus rule of issue #83 votes on the
 values as given and has no ranks yet, so the task that adds the ranks adds V3's later steps. Every
 other flow reports pending with its reason from ``_WAITING``, and the task that binds a flow's
 steps adds the flow to ``_MINE``.
@@ -19,6 +19,7 @@ Setting a sequence aside opens the next one without the list, as V11.1 calls no 
 world stores each name and definition as a wording, the form that query reads (D-807).
 """
 
+import datetime as dt
 import hashlib
 import uuid
 from collections.abc import Callable, Iterator
@@ -68,6 +69,7 @@ from pacha.shared_kernel.identifiers import (
     ObservationFieldId,
     TrackId,
 )
+from pacha.shared_kernel.records import Record
 from tests.acceptance.steps.scenario import PENDING, Step
 from tests.support.annotation import PartitionWorld, wording_of
 from tests.support.annotation_founding import founding_record
@@ -77,13 +79,17 @@ _BAND: Final = HeightBand(from_metres=3500, to_metres=4000)
 """The invented 500 m band of station KUY03's altitude, which the main flow shows (UC-02 main.2)."""
 # The dictionary gives the ready doubt in English; the screen and the record carry its Spanish.
 _READY_TEXTS: Final = {"I don't know": READY_DOUBT}
-_MINE: Final = frozenset({"main", "V2", "V3", "V11", "V20", "E5", "E8"})
+_MINE: Final = frozenset({"main", "V2", "V3", "V11", "V20", "E5", "E8", "E12"})
 """The flows whose steps this binding performs; every other flow reports pending."""
 # The reason each other flow waits; a flow absent here waits for the task of its own operations.
 _WAITING: Final = {
     "V10": (
         "no notice tells the other authors and the coordinators that a revised answer reopened a"
         " Final field, since the shell tells them only of excluded answers (D-943)"
+    ),
+    "V6": (
+        "a blank answer has no record yet, so record_sequence_answers refuses the answer that"
+        " follows clear_proposals"
     ),
     "V12": "a blank answer has no record yet, so record_sequence_answers refuses it",
     "E2": (
@@ -99,6 +105,11 @@ _RANKS_WAIT: Final = (
     f"{PENDING} UC-02 flow V3: a genus that counts at every rank above it, and the species sent"
     " to the experts by itself, wait for the ranks of the consensus rule (D-272, D-702)"
 )
+# E12's three instants, which the scenario gives on the days of the fake clock's start (a Monday).
+_LAPTOP_TIME: Final = dt.datetime(2030, 1, 7, 23, 0, tzinfo=dt.UTC)
+_DESKTOP_TIME: Final = dt.datetime(2030, 1, 8, 9, 0, tzinfo=dt.UTC)
+_CONNECT_TIME: Final = dt.datetime(2030, 1, 8, 12, 0, tzinfo=dt.UTC)
+_AN_HOUR: Final = dt.timedelta(hours=1)
 # The batch of the main flow holds the answered sequence and the 105 left after it (UC-02 main.4),
 # and V11's batch holds the clip and one sequence after it (UC-02 V11.1).
 _SEQUENCES: Final = {"main": 106, "V11": 2}
@@ -230,6 +241,10 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
             self._being_worked()
         elif text.startswith('the model proposes "fox" at 60 per cent'):
             self._propose(step)
+        elif text.startswith("Nora answers") and "on the laptop, offline" in text:
+            self._laptop_answer(step)
+        elif text.startswith("Nora answers") and "on the desktop of the organisation" in text:
+            self._desktop_answer(step)
         elif text in arrange:
             arrange[text](step)
         else:
@@ -357,6 +372,48 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
         self.world.media.kinds[scene.media[0]] = MediaKind.CLIP
         self._value("Andean guan")
 
+    def _travel_to(self, instant: dt.datetime) -> None:
+        # The fake clock only moves forward, as the notaries' time does (D-371).
+        self.world.clock.advance(instant - self.world.clock.now())
+
+    def _land_at(self, instant: dt.datetime, records: list[Record]) -> None:
+        # The harness stamps each arrival one minute after the fake clock's start for each count,
+        # so the count is set to the minute of the instant that the scenario gives.
+        minutes = int((instant - START) / dt.timedelta(minutes=1))
+        self.world.minutes = max(self.world.minutes, minutes - 1)
+        self.landed.update(record.identifier for record in records)
+        self.world.arrive(*records)
+
+    def _written_since(self) -> list[Record]:
+        written = [record for batch in self.world.outbox.appended for record in batch]
+        return [record for record in written if record.identifier not in self.landed]
+
+    def _laptop_answer(self, step: Step) -> None:
+        # The batch and the take arrived long before, and her laptop keeps the answer in its
+        # outbox, since it has no connection (UC-02 E12).
+        self._land_what_was_written()
+        self._travel_to(_LAPTOP_TIME)
+        scene = self._scene
+        scene.record(scene.answer(self._species_on(step.quoted[0])[scene.listed], number="1"))
+
+    def _desktop_answer(self, step: Step) -> None:
+        self._travel_to(_DESKTOP_TIME)
+        scene = self._scene
+        scene.record(scene.answer(self._species_on(step.quoted[0])[scene.listed], number="1"))
+        # The desktop has its connection, so only this act's records arrive now.
+        self._land_at(_DESKTOP_TIME, list(self.world.outbox.appended[-1]))
+
+    def _laptop_connects(self, step: Step) -> None:
+        del step
+        self._travel_to(_CONNECT_TIME)
+        scene = self._scene
+        # E12.2: the answer still waits in her outbox, so PACHA marks its time as estimated.
+        self._service.mark_time_estimated(scene.holder, scene.sequence, scene.listed)
+        self._land_at(_CONNECT_TIME, self._written_since())
+        # E12.1: her older answer arrived last, so the later answer stays Current.
+        self._service.supersede_earlier_answer(scene.holder, scene.sequence, scene.listed)
+        self._land_at(_CONNECT_TIME, self._written_since())
+
     def _half_done(self, step: Step) -> None:
         # Her repairs keep the tracks as they now stand; she labelled only the first one.
         del step
@@ -395,6 +452,7 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
             'Nora answers the behaviour "Camina", the sex "No se ve" and the life stage "adult"': (
                 self._answer_the_rest
             ),
+            "the laptop connects at 12:00 and its answer arrives last": self._laptop_connects,
             "Nora saves the answer": lambda _: self._save(),
             "Nora sets the sequence aside": self._set_aside,
             "Nora reaches the end of the batch": self._reach_the_end,
@@ -572,6 +630,12 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
             "PACHA shows nothing of how others answered": self._nothing_of_others,
             "PACHA keeps the two tracks and the label on the computer of Nora, without saving"
             " them as an answer": self._kept_aside,
+            'PACHA keeps "Andean fox" Current, because it was written later': self._later_stays,
+            'PACHA marks "puma" Superseded in the history, with its time marked as estimated': (
+                self._earlier_is_superseded
+            ),
+            'coordinator "Alma" sees the 13 hours between the time of the laptop answer and its'
+            " arrival": self._gap_is_shown,
             "PACHA shows the next sequence": self._next_one,
             "the assignment of Nora is not Complete while that sequence is left": self._not_done,
             "the clip returns with the work of Nora as Nora left it": self._returned,
@@ -602,6 +666,42 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
             self._unknown(step)
         assert check is not None  # _unknown raises, so a check exists past this line.
         return check(step)
+
+    def _species_history(self) -> list[tuple[object, ...]]:
+        # Her answers on the species in the order she wrote them: state, value, whether its time
+        # is estimated, the instant it was written and the instant its record arrived.
+        scene = self._scene
+        return self.world.rows(
+            "SELECT a.state, v.field_value, a.time_estimated, o.classification_timestamp,"
+            " o.arrived_at FROM answer a JOIN observation o ON o.id = a.id"
+            " JOIN observation_values v ON v.observation = a.id"
+            " WHERE o.field_of_a_sequence = ? ORDER BY o.classification_timestamp",
+            scene.row_of(scene.listed),
+        )
+
+    def _later_stays(self, step: Step) -> bool:
+        del step
+        history = self._species_history()
+        puma, fox = history
+        # The answer written first arrived last, and the later one counts.
+        return (
+            (fox[0], fox[1]) == ("Current", str(self.values["Andean fox"]))
+            and puma[1] == str(self.values["puma"])
+            and dt.datetime.fromisoformat(str(puma[4])) > dt.datetime.fromisoformat(str(fox[4]))
+        )
+
+    def _earlier_is_superseded(self, step: Step) -> bool:
+        del step
+        puma, _ = self._species_history()
+        return (puma[0], puma[1], puma[2]) == ("Superseded", str(self.values["puma"]), 1)
+
+    def _gap_is_shown(self, step: Step) -> bool:
+        # No operation lists the gap yet, so the step reads the two instants that a screen of the
+        # coordinators subtracts: when she wrote the answer and when its record arrived.
+        (hours,) = (int(number) for number in step.numbers)
+        puma, _ = self._species_history()
+        written, arrived = (dt.datetime.fromisoformat(str(puma[i])) for i in (3, 4))
+        return (arrived - written) // _AN_HOUR == hours
 
     def _ready_doubt(self, step: Step) -> bool:
         doubts = self.world.rows(
