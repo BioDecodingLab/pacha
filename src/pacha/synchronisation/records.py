@@ -61,6 +61,10 @@ FILE_STAMPS: Final = "FileStamps"
 # The type of the record that revokes a computer's key, which revoke_computer_key and
 # disconnect_computer write (D-361, D-600).
 COMPUTER_KEY_REVOCATION: Final = "ComputerKeyRevocation"
+# The type of the record that remove_misplaced_copy writes (UC-10 E22, D-970). The record names a
+# copy of a record file that a coordinator's computer removed from a folder where the copy must not
+# stay.
+MISPLACED_COPY_REMOVAL: Final = "MisplacedCopyRemoval"
 # Version 1 of every type. A change of a body raises its version, and the module keeps one
 # adapter for each old version of each type it owns (D-1093).
 VERSION: Final = 1
@@ -259,6 +263,26 @@ class ComputerKeyRevocationBody(FrozenModel):
     """
 
     computer_key: KeyFingerprint
+
+
+class MisplacedCopyRemovalBody(FrozenModel):
+    """The body of a MisplacedCopyRemoval record: the copy removed, and the folder it lay in.
+
+    The record tells every coordinator what PACHA removed and from where (UC-10 E22.1, D-970). A
+    copy keeps the signed first line of its file, so the body names the file as that line does.
+    The field found_in names the folder where the copy lay, which in E22 differs from the line's.
+
+    Attributes:
+        computer_key: The key of the series that the file belongs to, by its full fingerprint.
+        folder: The folder that the file's first line names, by the text that the storage gives it.
+        number: The file's place in that key's series in that folder, from 1.
+        found_in: The folder that the copy was removed from.
+    """
+
+    computer_key: KeyFingerprint
+    folder: Annotated[str, Field(min_length=1)]
+    number: Annotated[int, Field(ge=1)]
+    found_in: FolderKind
 
 
 class PersonRemovalBody(FrozenModel):

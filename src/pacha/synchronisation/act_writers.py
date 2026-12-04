@@ -307,6 +307,7 @@ RECORD_WRITERS: Final[Mapping[str, tuple[str, ...]]] = MappingProxyType(
             "write_message",
         ),
         "MessageErasure": ("erase_message_text",),
+        "MisplacedCopyRemoval": ("remove_misplaced_copy",),
         "Model": ("import_external_model",),
         "Model removal": ("delete_model",),
         "ModelTiming": ("time_models",),

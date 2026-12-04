@@ -604,6 +604,7 @@
   "reject_threat_category_proposal": {"roles": ["coordinator"], "any_person": false, "source": "contract"},
   "release_batch": {"roles": ["coordinator"], "any_person": false, "source": "use cases"},
   "release_prioritised_set": {"roles": ["expert"], "any_person": false, "source": "use cases"},
+  "remove_misplaced_copy": {"roles": ["coordinator"], "any_person": false, "source": "contract"},
   "remove_sequence_from_batch": {"roles": ["annotator"], "any_person": false, "source": "use cases"},
   "replace_epicollect_client_app": {"roles": ["coordinator"], "any_person": false, "source": "contract"},
   "replace_storage_client": {"roles": ["coordinator"], "any_person": false, "source": "contract"},

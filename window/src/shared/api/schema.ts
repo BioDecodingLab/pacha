@@ -13244,6 +13244,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/synchronisation/remove_misplaced_copy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Removes a misplaced copy of a record file from the folder where it was found.
+         * @description Describe the input for the OpenAPI document; the route's own handler answers.
+         */
+        post: operations["remove_misplaced_copy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/synchronisation/replace_storage_client": {
         parameters: {
             query?: never;
@@ -21556,8 +21576,8 @@ export interface components {
          * FolderKind
          * @description The values that PersonDetail.shared_folders takes.
          *
-         *     The same values serve PersonInvitation.shared_folders, PersonRemoval.withdrawn_folders and
-         *     RolePermissions.folders.
+         *     The same values serve PersonInvitation.shared_folders, PersonRemoval.withdrawn_folders,
+         *     RolePermissions.folders and the argument found_in of remove_misplaced_copy.
          * @enum {string}
          */
         FolderKind: "SharedFolder" | "CoordinatorsFolder" | "ThirdFolder";
@@ -32135,6 +32155,16 @@ export interface components {
             removed_value: string | null;
             /** Sequences Judged Again */
             sequences_judged_again: number;
+        };
+        /** RemoveMisplacedCopyInput */
+        RemoveMisplacedCopyInput: {
+            /**
+             * Coordinator
+             * Format: uuid
+             */
+            coordinator: string;
+            found_in: components["schemas"]["FolderKind"];
+            misplaced_copy: components["schemas"]["RecordFileRef"];
         };
         /** RemoveSequenceFromBatchInput */
         RemoveSequenceFromBatchInput: {
@@ -89369,6 +89399,82 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["RejectKeyRegistrationInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The act is outside a role. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoleRefusal"];
+                };
+            };
+            /** @description The input names nothing. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnknownIdentifierRefusal"];
+                };
+            };
+            /** @description The input is not valid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InputRefusal"];
+                };
+            };
+            /** @description The result broke its type. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoreFault"];
+                };
+            };
+            /** @description No task built it yet. */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotBuiltRefusal"];
+                };
+            };
+            /** @description The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+        };
+    };
+    remove_misplaced_copy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RemoveMisplacedCopyInput"];
             };
         };
         responses: {

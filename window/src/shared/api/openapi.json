@@ -19180,7 +19180,7 @@
         "type": "object"
       },
       "FolderKind": {
-        "description": "The values that PersonDetail.shared_folders takes.\n\nThe same values serve PersonInvitation.shared_folders, PersonRemoval.withdrawn_folders and\nRolePermissions.folders.",
+        "description": "The values that PersonDetail.shared_folders takes.\n\nThe same values serve PersonInvitation.shared_folders, PersonRemoval.withdrawn_folders,\nRolePermissions.folders and the argument found_in of remove_misplaced_copy.",
         "enum": [
           "SharedFolder",
           "CoordinatorsFolder",
@@ -41574,6 +41574,29 @@
           "sequences_judged_again"
         ],
         "title": "RemovalSummary",
+        "type": "object"
+      },
+      "RemoveMisplacedCopyInput": {
+        "additionalProperties": false,
+        "properties": {
+          "coordinator": {
+            "format": "uuid",
+            "title": "Coordinator",
+            "type": "string"
+          },
+          "found_in": {
+            "$ref": "#/components/schemas/FolderKind"
+          },
+          "misplaced_copy": {
+            "$ref": "#/components/schemas/RecordFileRef"
+          }
+        },
+        "required": [
+          "coordinator",
+          "misplaced_copy",
+          "found_in"
+        ],
+        "title": "RemoveMisplacedCopyInput",
         "type": "object"
       },
       "RemoveSequenceFromBatchInput": {
@@ -114491,6 +114514,91 @@
           }
         },
         "summary": "Rejects the registration of a computer key, with the reason.",
+        "tags": [
+          "synchronisation"
+        ]
+      }
+    },
+    "/synchronisation/remove_misplaced_copy": {
+      "post": {
+        "description": "Describe the input for the OpenAPI document; the route's own handler answers.",
+        "operationId": "remove_misplaced_copy",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoveMisplacedCopyInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoleRefusal"
+                }
+              }
+            },
+            "description": "The act is outside a role."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnknownIdentifierRefusal"
+                }
+              }
+            },
+            "description": "The input names nothing."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InputRefusal"
+                }
+              }
+            },
+            "description": "The input is not valid."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoreFault"
+                }
+              }
+            },
+            "description": "The result broke its type."
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotBuiltRefusal"
+                }
+              }
+            },
+            "description": "No task built it yet."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableRefusal"
+                }
+              }
+            },
+            "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          }
+        },
+        "summary": "Removes a misplaced copy of a record file from the folder where it was found.",
         "tags": [
           "synchronisation"
         ]

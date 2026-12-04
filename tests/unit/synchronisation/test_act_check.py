@@ -11,12 +11,13 @@ import uuid
 from collections.abc import Mapping
 from typing import Final
 
+import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 from pydantic import JsonValue
 
 from pacha.shared_kernel.bus import Arrival
-from pacha.shared_kernel.enumerations import PersonStatus, Role
+from pacha.shared_kernel.enumerations import FolderKind, PersonStatus, Role
 from pacha.shared_kernel.identifiers import ComputerKeyId, PersonId
 from pacha.shared_kernel.records import Record, Verdict, make_record
 from pacha.shared_kernel.values import ArrivalKey, Fingerprint
@@ -190,6 +191,45 @@ def test_a_grant_holds_through_its_last_instant_and_not_after() -> None:
         None,
         "its author held no role that allows it when it arrived",
     ]
+
+
+def _removal_by_iker(role: Role) -> list[ArrivedAct]:
+    # Iker holds one role when his computer removes a copy of Olga's file 12 from the shared
+    # folder, as the first coordinator's computer that found it would (UC-10 E22, D-970).
+    removal = records.MisplacedCopyRemovalBody(
+        computer_key=_OLGA_KEY.key,
+        folder="PACHA coordinators",
+        number=12,
+        found_in=FolderKind.SHARED_FOLDER,
+    )
+    made = [
+        *_founded(),
+        (_STEPS["iker signs up"](), 1),
+        (_grant(_OLGA, _OLGA_KEY.key, _IKER, role), 2),
+        (
+            _record(
+                records.MISPLACED_COPY_REMOVAL,
+                _IKER,
+                _IKER_KEY.key,
+                removal.model_dump(mode="json"),
+            ),
+            3,
+        ),
+    ]
+    return _arrivals(made)
+
+
+def test_a_coordinators_removal_of_a_misplaced_copy_counts() -> None:
+    reasons = _reasons(_removal_by_iker(Role.COORDINATOR))
+
+    assert reasons[-1] is None
+
+
+@pytest.mark.parametrize("role", sorted(set(Role) - {Role.COORDINATOR}))
+def test_a_removal_of_a_misplaced_copy_by_any_other_role_counts_for_nothing(role: Role) -> None:
+    reasons = _reasons(_removal_by_iker(role))
+
+    assert reasons[-1] == "its author held no role that allows it when it arrived"
 
 
 @given(

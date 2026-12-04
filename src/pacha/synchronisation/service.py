@@ -39,6 +39,7 @@ from pacha.shared_kernel.dtos import (
     PersonInvitation,
     PersonListItem,
     PlaceAdvice,
+    RecordFileRef,
     RolePermissions,
     SecurityActRecord,
     SharedFolder,
@@ -56,6 +57,7 @@ from pacha.shared_kernel.enumerations import (
     AccountKind,
     ClientAudience,
     DiskLockAdvice,
+    FolderKind,
     FolderState,
     InterfaceLanguage,
     KeyState,
@@ -191,7 +193,7 @@ class _Leftover:
 
 # pylint: disable-next=too-many-public-methods  # The design gives each method.
 class Synchronisation:
-    """Runs the 61 operations of the catalog that Synchronisation and membership owns.
+    """Runs the 62 operations of the catalog that Synchronisation and membership owns.
 
     Each public method is one operation of the operations catalog, with the catalog's signature and
     the design contract in its docstring; the local API gives each operation an address of its own
@@ -1946,6 +1948,42 @@ class Synchronisation:
         maker = RecordMaker(self._collaborators.clock, coordinator_computer)
         author = self._holder_here(coordinator_computer)
         self._send([rejection.record_of(maker, registered, author)])
+
+    def remove_misplaced_copy(
+        self, coordinator: PersonId, misplaced_copy: RecordFileRef, found_in: FolderKind
+    ) -> None:
+        """Removes a misplaced copy of a record file from the folder where it was found.
+
+        The first coordinator's computer that finds the copy removes it at once and tells every
+        coordinator what it removed and from where. Use-case steps: UC-10 E17.3, UC-10 E22.1.
+
+        Preconditions:
+            P4: The actor holds the coordinator role in force (UC-10 E22.1, UC-10 E17.3, D-970).
+
+        Postconditions:
+            Q1: The copy is gone from found_in (UC-10 E22.1, E17.3; D-970).
+            Q2: A record MisplacedCopyRemoval in the coordinators' folder names the copy and
+                found_in, so every coordinator learns what was removed and from where (D-970).
+
+        Effects outside PACHA's files:
+            Removes the copy from found_in in the cloud store, through rclone (UC-10 E22.1, UC-10
+            E17.3, D-970, D-987).
+
+        Arrival:
+            Every computer that took the copy deletes its own copy (UC-10 E22.1, E17.3; D-970).
+
+        Records:
+            MisplacedCopyRemoval (D-970, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-10 pre).
+            misplaced_copy: A copy of the record file with this reference lies in found_in (UC-10
+                E22.1, UC-10 E17.3).
+            found_in: This folder has wider readers than the folder that the copy's signed first
+                line names, or the copy holds the text of a record that a coordinator blanked (UC-10
+                E22.1, UC-10 E17.3, D-354, D-955, D-987).
+        """
+        raise NotImplementedError
 
     def replace_storage_client(self, coordinator: PersonId, client: StorageClient) -> None:
         """Creates a client record, signed by the coordinator.

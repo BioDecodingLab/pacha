@@ -122,6 +122,7 @@
  "The expert records her verdict on the evaluation, worth accepting or not, with her reasons, signed by her and dated.": "The expert signs and dates the verdict.",
  "The expert rejects the model with her reasons; the model's record stays and its weights may be deleted.": "The model's record stays, and its weights may be deleted.",
  "The expert withdraws the automation of one or more categories of an Accepted model, with her reasons; the categories become suggestions for annotators.": "The categories become suggestions for annotators.",
+ "The first coordinator's computer that finds a copy of a record file where it must not stay removes it at once and tells every coordinator what it removed and from where.": "The first coordinator's computer that finds the copy removes it at once and tells every coordinator what it removed and from where.",
  "The first coordinator's computer that receives a key registration refuses to countersign it and says why.": "The first coordinator's computer that receives the registration refuses to countersign it.",
  "The first coordinator's computer that receives a new key registration countersigns it, so every computer trusts the key.": "The countersignature comes from the first coordinator's computer that receives the registration.",
  "The invited person gives her names and accepts the commitment, and PACHA records her in the organisation with her key.": "",
