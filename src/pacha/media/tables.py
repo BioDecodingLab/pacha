@@ -9,6 +9,8 @@ Media maps its rows with Peewee (D-1050, D-1087), so each table has a row model.
 """
 
 # pylint: disable=duplicate-code  # One generator writes the tables of every module.
+# pylint: disable=too-many-lines  # One statement per table, column and index, so a
+# module with many tables is long.
 
 import sqlite3
 from pathlib import Path

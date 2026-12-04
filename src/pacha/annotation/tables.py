@@ -7,6 +7,8 @@ diagrams, so a change goes into the design, and the command runs again.
 """
 
 # pylint: disable=duplicate-code  # One generator writes the tables of every module.
+# pylint: disable=too-many-lines  # One statement per table, column and index, so a
+# module with many tables is long.
 
 import sqlite3
 from pathlib import Path
@@ -16,7 +18,7 @@ from pacha.shared_kernel.files import Module, OwnFile, Tables, own_file_path
 
 TABLES: Final = Tables(
     module=Module.ANNOTATION,
-    version=10,
+    version=11,
     statements=(
         (
             'CREATE TABLE "annotation_batch" (\n'
@@ -367,6 +369,18 @@ TABLES: Final = Tables(
             '  "replaced_values" TEXT NOT NULL, -- A198: FieldValue\n'
             '  "replacing_values" TEXT NOT NULL, -- A198: FieldValue\n'
             '  PRIMARY KEY ("replaced_values", "replacing_values")\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "field_version" (\n'
+            '  "id" TEXT NOT NULL PRIMARY KEY, -- RecordId: the record of the version\n'
+            '  "entity" TEXT NOT NULL, -- the field, value or setting it versions\n'
+            '  "record_type" TEXT NOT NULL, -- the record\'s type: its kind of entity\n'
+            '  "number" INTEGER NOT NULL, -- int: 1 for the record that creates it\n'
+            '  "supersedes" TEXT, -- Optional[RecordId]: the version replaced\n'
+            '  "body" TEXT NOT NULL, -- JSON: the entity as the version gives it\n'
+            '  "arrived_stamp" TEXT, -- Optional[DateTime] (D-1091): its arrival\n'
+            '  "counts" INTEGER NOT NULL -- bool: judged once, when the record arrives\n'
             ") STRICT"
         ),
         (
@@ -880,6 +894,7 @@ TABLES: Final = Tables(
             'CREATE INDEX "field_value_replacing_values_by_replacing_values"\n'
             '  ON "field_value_replacing_values" ("replacing_values")'
         ),
+        ('CREATE INDEX "field_version_by_entity"\n  ON "field_version" ("entity")'),
         ('CREATE INDEX "give_back_by_escalation"\n  ON "give_back" ("escalation")'),
         ('CREATE INDEX "give_back_by_field"\n  ON "give_back" ("field")'),
         (

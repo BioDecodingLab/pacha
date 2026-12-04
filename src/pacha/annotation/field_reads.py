@@ -1,0 +1,208 @@
+"""The reads of the observation fields: one field with its values, dependencies and answers.
+
+The service and the queries of UC-43 read a field through ``FieldReads``, which turns the rows
+that the handlers of ``pacha.annotation.field_records`` derived into the field's classes, each
+with the version in force. A field that PACHA gave the organisation has no version yet, so its
+first version names the field's own identifier as the record it replaces (D-265, D-580).
+"""
+
+import datetime as dt
+import json
+import sqlite3
+import uuid
+from typing import Final
+
+from pacha.annotation.domain import FieldValue, NumberField, ObservationField, wording_from_json
+from pacha.annotation.field_records import FIELD_VALUE, FieldRows
+from pacha.annotation.field_rules import holds_name, names_of
+from pacha.shared_kernel.enumerations import (
+    AnswerGranularity,
+    FieldKind,
+    FieldReaders,
+    LevelOfMeasurement,
+)
+from pacha.shared_kernel.identifiers import (
+    FieldValueId,
+    ModelId,
+    ObservationFieldId,
+    OrganisationId,
+    RecordId,
+)
+from pacha.shared_kernel.values import MultilingualText
+
+_COLUMNS: Final = (
+    "SELECT id, name, description, kind, several_values, answer_granularity,"
+    " level_of_measurement, fixed, retired, readers, model_on, camtrap_column, models,"
+    " organisation FROM observation_field"
+)
+_FIELD_COLUMNS: Final = (
+    "id",
+    "name",
+    "description",
+    "kind",
+    "several_values",
+    "answer_granularity",
+    "level_of_measurement",
+    "fixed",
+    "retired",
+    "readers",
+    "model_on",
+    "camtrap_column",
+    "models",
+    "organisation",
+)
+_BY_ID: Final = (
+    "SELECT id, name, description, kind, several_values, answer_granularity,"
+    " level_of_measurement, fixed, retired, readers, model_on, camtrap_column, models,"
+    " organisation FROM observation_field WHERE id = ?"
+)
+_ALL: Final = _COLUMNS + " ORDER BY id"
+_INDIVIDUAL: Final = _COLUMNS + " WHERE kind = ? ORDER BY id LIMIT 1"
+_DEPENDS_ON: Final = "SELECT depends_on FROM observation_field_dependents WHERE dependents = ?"
+_DEPENDENTS: Final = "SELECT dependents FROM observation_field_dependents WHERE depends_on = ?"
+_ANSWERS: Final = (
+    "SELECT COUNT(*) FROM observation o JOIN field_of_a_sequence f"
+    " ON f.id = o.field_of_a_sequence WHERE f.field = ?"
+)
+
+
+class FieldReads:
+    """Reads the fields that the handlers derived, each with its values and its version."""
+
+    def __init__(self, connection: sqlite3.Connection) -> None:
+        """Keep the connection to Annotation's own file.
+
+        Args:
+            connection: The connection to the module's own file.
+        """
+        self._connection = connection
+        self._rows = FieldRows(connection)
+
+    def find(self, field: ObservationFieldId) -> ObservationField | None:
+        """Read a field with its values, its dependencies, its dependents and its answers.
+
+        Args:
+            field: The field.
+
+        Returns:
+            The field in the version in force, or None when the module holds no such field.
+        """
+        row = self._connection.execute(_BY_ID, (str(field),)).fetchone()
+        return None if row is None else self._read(row)
+
+    def find_holder(
+        self, wording: MultilingualText, excluding: ObservationFieldId | None
+    ) -> ObservationField | None:
+        """Find the field that holds one of the names, in any language and whatever the capitals.
+
+        Retired fields count, since a retired field keeps its name (UC-43 E1, I-72).
+
+        Args:
+            wording: The name and its translations.
+            excluding: A field that holds its own name without clashing, such as the field that
+                an expert renames; None for a new field.
+
+        Returns:
+            The first holder in the order of the identifiers, or None when every name is free.
+        """
+        names = names_of(wording)
+        rows = self._connection.execute(_ALL).fetchall()
+        for row in rows:
+            if str(row[0]) == str(excluding):
+                continue
+            if holds_name(wording_from_json(json.loads(str(row[1]))), names):
+                return self._read(row)
+        return None
+
+    def find_individual(self) -> ObservationField | None:
+        """Find the organisation's individual field, which an organisation has at most once (I-50).
+
+        Returns:
+            The field, or None when the organisation has none.
+        """
+        row = self._connection.execute(_INDIVIDUAL, (FieldKind.INDIVIDUAL.value,)).fetchone()
+        return None if row is None else self._read(row)
+
+    def _read(self, row: tuple[object, ...]) -> ObservationField:
+        columns = dict(zip(_FIELD_COLUMNS, row, strict=True))
+        field = uuid.UUID(str(columns["id"]))
+        version, record = self._version_in_force(field)
+        description = columns["description"]
+        camtrap_column = columns["camtrap_column"]
+        read = ObservationField(
+            id=ObservationFieldId(field),
+            name=wording_from_json(json.loads(str(columns["name"]))),
+            description=(
+                None if description is None else wording_from_json(json.loads(str(description)))
+            ),
+            kind=FieldKind(str(columns["kind"])),
+            several_values=bool(columns["several_values"]),
+            answer_granularity=AnswerGranularity(str(columns["answer_granularity"])),
+            level_of_measurement=LevelOfMeasurement(str(columns["level_of_measurement"])),
+            fixed=bool(columns["fixed"]),
+            retired=bool(columns["retired"]),
+            readers=FieldReaders(str(columns["readers"])),
+            model_on=bool(columns["model_on"]),
+            camtrap_column=None if camtrap_column is None else str(camtrap_column),
+            models=frozenset(
+                ModelId(uuid.UUID(str(each))) for each in json.loads(str(columns["models"]))
+            ),
+            organisation=OrganisationId(uuid.UUID(str(columns["organisation"]))),
+            depends_on=self._linked(_DEPENDS_ON, field),
+            dependents=self._linked(_DEPENDENTS, field),
+            values=self._values_of(field),
+            answers=int(self._connection.execute(_ANSWERS, (str(field),)).fetchone()[0]),
+            version=version,
+            record=record,
+            supersedes=None,
+        )
+        unit = self._connection.execute(
+            "SELECT unit FROM number_field WHERE id = ?", (str(field),)
+        ).fetchone()
+        return read if unit is None else NumberField.of(read, str(unit[0]))
+
+    def _version_in_force(self, field: uuid.UUID) -> tuple[int, RecordId]:
+        chain = self._rows.chain(field)
+        if not chain:
+            # A field that PACHA gave has no record of its own; its first change replaces it.
+            return 1, RecordId(field)
+        version = chain[-1][0]
+        return version.number, version.record
+
+    def _linked(self, statement: str, field: uuid.UUID) -> frozenset[ObservationFieldId]:
+        return frozenset(
+            ObservationFieldId(uuid.UUID(str(each)))
+            for (each,) in self._connection.execute(statement, (str(field),))
+        )
+
+    def _values_of(self, field: uuid.UUID) -> tuple[FieldValue, ...]:
+        heads = self._rows.heads(FIELD_VALUE, field)
+        rows = self._connection.execute(
+            "SELECT id, name, definition, shown_first, camtrap_term, added_at, retired, position"
+            " FROM field_value WHERE field = ? ORDER BY position, id",
+            (str(field),),
+        ).fetchall()
+        values: list[FieldValue] = []
+        for identifier, name, definition, shown_first, term, added_at, retired, position in rows:
+            value = uuid.UUID(str(identifier))
+            head = heads.get(value)
+            values.append(
+                FieldValue(
+                    id=FieldValueId(value),
+                    field=ObservationFieldId(field),
+                    name=wording_from_json(json.loads(str(name))),
+                    definition=(
+                        None
+                        if definition is None
+                        else wording_from_json(json.loads(str(definition)))
+                    ),
+                    shown_first=bool(shown_first),
+                    camtrap_term=None if term is None else str(term),
+                    added_at=dt.datetime.fromisoformat(str(added_at)),
+                    retired=bool(retired),
+                    position=int(position),
+                    version=1 if head is None else head[0].number,
+                    record=RecordId(value) if head is None else head[0].record,
+                )
+            )
+        return tuple(values)
