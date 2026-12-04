@@ -4,12 +4,14 @@
  *
  * The acts belong to other flows of UC-02 and to UC-05: saving and moving on (step 3), a doubt
  * (V4), a blank (V6), setting the sequence aside (V11) and handing the batch back. The footer
- * therefore shows each act only when the screen gives its handler, so no button waits for a
- * task that has not come yet.
+ * therefore shows each act only when its handler is given, so no button waits for a task that has
+ * not come yet. While a save runs, its button shows a spinner and the other act waits; a save
+ * that fails says why above the line of fields, and her answer stays as she left it.
  */
 
 import type { ReactNode } from 'react';
 
+import { Banner, BannerTone } from '../../components/Banner.tsx';
 import { Button, ButtonSize, ButtonVariant } from '../../components/Button.tsx';
 import { Glyph } from '../../components/icons.tsx';
 import { TEXTS } from './texts.ts';
@@ -40,6 +42,10 @@ export interface FieldLine {
 export interface SequenceFooterProps extends SequenceActions {
   /** Her fields, once a screen reads their names. */
   readonly fields?: FieldLine | undefined;
+  /** Why the last save failed, in one or two sentences; none while no save has failed. */
+  readonly problem?: string | undefined;
+  /** The act that is saving now, whose button shows a spinner while the other act waits. */
+  readonly saving?: 'done' | 'blank' | undefined;
 }
 
 /** The keys of the footer's acts, as frame 379:78662 writes them. */
@@ -52,6 +58,8 @@ export const FOOTER_KEYS = { done: 'A', doubt: 'D', blank: 'B' } as const;
  */
 export function SequenceFooter({
   fields,
+  problem,
+  saving,
   onDone,
   onDoubt,
   onBlank,
@@ -60,11 +68,16 @@ export function SequenceFooter({
 }: SequenceFooterProps): ReactNode {
   const pairs = [onDoubt, onBlank].some((act) => act !== undefined);
   const links = [onLater, onHandBack].some((act) => act !== undefined);
-  if (fields === undefined && onDone === undefined && !pairs && !links) {
+  if (fields === undefined && onDone === undefined && !pairs && !links && problem === undefined) {
     return null;
   }
   return (
     <footer className="annotate-footer" aria-label={TEXTS.footerLabel}>
+      {problem === undefined ? null : (
+        <Banner tone={BannerTone.Error} icon={<Glyph name="warning-circle" />} role="alert">
+          {problem}
+        </Banner>
+      )}
       {fields === undefined ? null : <FieldStatus fields={fields} />}
       {onDone === undefined ? null : (
         <Button
@@ -72,6 +85,8 @@ export function SequenceFooter({
           size={ButtonSize.Large}
           icon={<Glyph name="check-circle" />}
           shortcut={FOOTER_KEYS.done}
+          busy={saving === 'done'}
+          disabled={saving === 'blank'}
           onClick={onDone}
         >
           {TEXTS.done}
@@ -94,6 +109,8 @@ export function SequenceFooter({
               variant={ButtonVariant.Soft}
               icon={<Glyph name="prohibit" />}
               shortcut={FOOTER_KEYS.blank}
+              busy={saving === 'blank'}
+              disabled={saving === 'done'}
               onClick={onBlank}
             >
               {TEXTS.blank}
