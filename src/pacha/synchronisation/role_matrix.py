@@ -595,6 +595,7 @@ ROLE_MATRIX: Final = RoleMatrix(
             "reject_threat_category_proposal": (_COORDINATOR,),
             "release_batch": (_COORDINATOR,),
             "release_prioritised_set": (_EXPERT,),
+            "remove_misplaced_copy": (_COORDINATOR,),
             "remove_sequence_from_batch": (_ANNOTATOR,),
             "replace_epicollect_client_app": (_COORDINATOR,),
             "replace_storage_client": (_COORDINATOR,),
