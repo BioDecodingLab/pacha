@@ -5,7 +5,8 @@ gives it, ``FakeMediaFiles`` stands in for that view and counts what it reads, `
 notes the cards as Media's records of their files would, ``StoreHashes`` reports the hashes of a
 fake store's files as a storage would, and ``UploadWork`` lists each task with its counts.
 ``InlineApart`` runs the upload's thread on the test's own thread and each step at once, so a
-unit test reads every write as soon as the upload returns.
+unit test reads every write as soon as the upload returns. ``restart_of`` makes Media's record of
+a restarted upload (UC-50 V5).
 """
 
 import datetime as dt
@@ -17,6 +18,7 @@ from dataclasses import dataclass, field
 from pacha.shared_kernel.enumerations import FolderKind, TaskKind
 from pacha.shared_kernel.files import OwnFile
 from pacha.shared_kernel.identifiers import CardId, MediaId, PersonId, RecordId, TaskId
+from pacha.shared_kernel.records import Record, new_record_id
 from pacha.shared_kernel.values import Fingerprint
 from pacha.shared_kernel.views import CardFiles, MediumFile
 from pacha.shared_kernel.work import (
@@ -30,7 +32,8 @@ from pacha.shared_kernel.work import (
 from pacha.synchronisation.card_changes import ChangedCards
 from pacha.synchronisation.media_upload import FileDigests, MediaUpload, UploadParts
 from pacha.synchronisation.ports import CloudStore, HashKind, ProviderHashes
-from tests.support.clock import FakeClock
+from pacha.synchronisation.transfer_restarts import PHOTO_TRANSFER
+from tests.support.clock import START, FakeClock
 from tests.support.synchronisation import FakeCloudStore
 
 FOLDERS = {
@@ -217,12 +220,18 @@ class _Report(TaskProgress):
 
 
 class UploadWork(BackgroundWork):
-    """Lists the upload's tasks; ``cancel_at`` cancels the first task at that many files up."""
+    """Lists the upload's tasks; ``cancel_at`` cancels the first task at that many files up.
+
+    Attributes:
+        tasks: The tasks, in the order the upload listed them.
+        cancel_at: The count of files up at which the person cancels the first task, or None;
+            a test sets None once she starts the task again.
+    """
 
     def __init__(self, cancel_at: int | None = None) -> None:
         """Start with an empty list."""
         self.tasks: list[UploadTask] = []
-        self._cancel_at = cancel_at
+        self.cancel_at = cancel_at
 
     def start(
         self,
@@ -257,7 +266,7 @@ class UploadWork(BackgroundWork):
     def _report(self, task: UploadTask) -> _Report:
         first = task is self.tasks[0]
         return _Report(
-            task, lambda done: not first or self._cancel_at is None or done < self._cancel_at
+            task, lambda done: not first or self.cancel_at is None or done < self.cancel_at
         )
 
 
@@ -382,3 +391,27 @@ def cloud_path(folder: FolderKind, medium: MediumFile) -> str:
 def paths_of(media: Iterable[MediumFile], folder: FolderKind) -> set[str]:
     """Give the paths of some media's copies in one folder of the store."""
     return {cloud_path(folder, medium) for medium in media}
+
+
+def restart_of(task: object, person: PersonId) -> Record:
+    """Make Media's record by which a person starts a cancelled upload again (UC-50 V5.1).
+
+    Args:
+        task: The task that the body names, as text; a test may pass a value that is no task.
+        person: The person who starts it again.
+
+    Returns:
+        The record, signed on an invented laptop, without a verdict.
+    """
+    return Record.model_validate(
+        {
+            "identifier": new_record_id(START),
+            "type": PHOTO_TRANSFER,
+            "version": 1,
+            "author": person,
+            "key": "cd" * 32,
+            "time": START,
+            "superseded_record": None,
+            "body": {"task": task, "status": "Running"},
+        }
+    )

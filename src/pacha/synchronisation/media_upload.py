@@ -7,7 +7,10 @@ of a season whose files are all up reads no medium (D-379, QA-6). Each card beco
 in the list of background work, counted in files (UC-50). The files keep the organisation's
 layout: one folder per card, and inside it each file at the path the camera gave it (D-227),
 under the folder «media» of the shared folder. A photo that carries GPS sends its original to
-the coordinators' folder and its copy without tags to the shared folder (D-881).
+the coordinators' folder and its copy without tags to the shared folder (D-881). A card whose
+upload the person cancelled or dismissed waits until Media's record of her restart arrives
+(``transfer_restarts``); the restarted run goes on with the same task and skips the files
+already up (UC-50 V4.2, V5).
 
 The files go up on a thread of their own, so the core's thread keeps answering the window and
 exchanging records meanwhile (D-575, D-379, D-1059). That thread reads files and calls the store
@@ -40,6 +43,7 @@ from pacha.shared_kernel.enumerations import FolderKind, TaskKind
 from pacha.shared_kernel.files import OwnFile
 from pacha.shared_kernel.identifiers import CardId, MediaId, PersonId, RecordId, TaskId
 from pacha.shared_kernel.services import TrustedClock
+from pacha.shared_kernel.values import ArrivalKey
 from pacha.shared_kernel.views import CardFiles, MediumFile
 from pacha.shared_kernel.work import BackgroundWork, TaskProgress, ThreadApart, WorkApart
 from pacha.synchronisation.card_changes import ChangedCards
@@ -199,6 +203,13 @@ class UploadTaskState(StrEnum):
     CANCELLED = "Cancelled"
     """The person cancelled it, so its files wait for her restart (UC-50 V1.2, V5; D-575)."""
 
+    RESTARTED = "Restarted"
+    """The person started it again, so the next run goes on with its task (UC-50 V5.2).
+
+    The list shows the task cancelled until that run resumes it, since only the module that
+    runs a task reports on it (D-1059).
+    """
+
 
 class UploadedMedia:
     """The media that this computer found in the cloud store with the right hash.
@@ -297,6 +308,60 @@ class UploadTasks:
         ).fetchall()
         return {CardId(UUID(str(card))) for (card,) in rows}
 
+    def restarted(self) -> set[CardId]:
+        """Give the cards whose person started their cancelled or dismissed upload again.
+
+        Returns:
+            The cards, which the next run takes whatever the list still shows.
+        """
+        rows = self._own.connection.execute(
+            "SELECT card FROM upload_task WHERE state = ?", (UploadTaskState.RESTARTED.value,)
+        ).fetchall()
+        return {CardId(UUID(str(card))) for (card,) in rows}
+
+    def restart(self, task: TaskId, restart: ArrivalKey) -> CardId | None:
+        """Start a cancelled or dismissed card's upload again, once per record of a restart.
+
+        The row keeps the arrival key of the last restart that it took. A restart that arrived
+        no later than that one changes nothing, so a replay of the records keeps a card
+        cancelled when the person cancelled it again after the restart (C52 of D-1079,
+        D-1091). The caller commits, as the bus does around a handler.
+
+        Args:
+            task: The task that the restart names.
+            restart: The arrival key of the restart's record.
+
+        Returns:
+            The card whose upload starts again, or None when no card has the task or the
+            restart arrived no later than the last one that the row took.
+        """
+        row = self._own.connection.execute(
+            "SELECT card, restart_stamp, restart_record FROM upload_task WHERE task = ?",
+            (str(task),),
+        ).fetchone()
+        if row is None:
+            return None
+        if row[1] is not None and row[2] is not None:
+            taken = ArrivalKey(dt.datetime.fromisoformat(str(row[1])), RecordId(UUID(str(row[2]))))
+            if restart <= taken:
+                return None
+        # P3 of restart_photo_transfer lets the person restart only a task that the list shows
+        # cancelled. A cancel leaves the row Cancelled, while a dismissal keeps the row that
+        # the failure or the interruption left, Failed or Running (UC-50 V4.2). The next run
+        # holds a card whose task the list shows cancelled, so the restart marks the row
+        # Restarted whatever its state.
+        self._own.connection.execute(
+            "UPDATE upload_task SET state = ?, restart_stamp = ?, restart_record = ?"
+            " WHERE task = ?",
+            (
+                UploadTaskState.RESTARTED.value,
+                restart.stamp.isoformat(),
+                str(restart.record),
+                str(task),
+            ),
+        )
+        return CardId(UUID(str(row[0])))
+
     def keep(self, card: CardId, task: TaskId, state: UploadTaskState) -> None:
         """Keep a card's task and why its upload did not finish.
 
@@ -359,6 +424,7 @@ class _Card:  # pylint: disable=too-many-instance-attributes  # One field per co
     card: CardId
     files: tuple[MediumFile, ...]
     read_with: RecordId
+    restarted: bool = False
     cancelled: threading.Event = field(default_factory=threading.Event)
     progress: TaskProgress | None = None
     done_before: int = 0
@@ -430,7 +496,10 @@ class MediaUpload:  # pylint: disable=too-many-instance-attributes  # One field 
     def _waiting_cards(self, person: PersonId) -> list[_Card]:
         noted = self._changes.noted()
         held = self._tasks.cancelled()
-        for card in noted.keys() - held:
+        restarted = self._tasks.restarted()
+        # The list still shows a restarted card's task cancelled, so no look at the list holds
+        # that card; the task's resume runs it again (UC-50 V5.2).
+        for card in noted.keys() - held - restarted:
             # A task that the person cancelled or dismissed while no run held its card stops
             # before any of its files goes up, and waits for her restart (UC-50 V4.2, V5).
             kept = self._tasks.task_of(card)
@@ -443,13 +512,29 @@ class MediaUpload:  # pylint: disable=too-many-instance-attributes  # One field 
         cards: list[_Card] = []
         for finished in self._parts.media.finished_cards(person, to_read):
             files = self._waiting_files(finished.files)
+            again = finished.card in restarted
             if files:
-                cards.append(_Card(finished.card, files, noted[finished.card]))
-            else:
-                # Nothing of the card waits here, so the next exchange reads the card again
-                # only after a record names it again.
-                self._changes.clear(finished.card, noted[finished.card])
+                cards.append(_Card(finished.card, files, noted[finished.card], restarted=again))
+                continue
+            if again:
+                self._end_if_up(finished)
+            # Nothing of the card waits here, so the next exchange reads the card again only
+            # after a record names it again.
+            self._changes.clear(finished.card, noted[finished.card])
         return cards
+
+    def _end_if_up(self, restarted: CardFiles) -> None:
+        # A restarted card whose files all lie in the store has nothing to send, so its task
+        # finishes now and its daily reminder stops (UC-50 V5.2; D-936). A card whose files this
+        # computer lacks keeps its task cancelled, since its photos are not in the store yet.
+        files = restarted.files
+        if len(self._uploaded.uploaded_among(medium.medium for medium in files)) < len(files):
+            return
+        task = self._tasks.task_of(restarted.card)
+        if task is not None:
+            with suppress(LookupError):
+                self._work.resume(task).finish()
+        self._tasks.drop(restarted.card)
 
     def _waiting_files(self, files: tuple[MediumFile, ...]) -> tuple[MediumFile, ...]:
         media = self._parts.media
@@ -557,7 +642,8 @@ class MediaUpload:  # pylint: disable=too-many-instance-attributes  # One field 
 
     def _begin(self, person: PersonId, card: _Card) -> None:
         kept = self._tasks.task_of(card.card)
-        if kept is not None and self._work.is_cancelled(kept):
+        cancelled = kept is not None and self._work.is_cancelled(kept)
+        if kept is not None and cancelled and not card.restarted:
             # The person cancelled or dismissed the card's task after this run read the card,
             # so the card stops before its next file and waits for her restart (UC-50 V4.2, V5).
             self._hold(card.card, kept)
@@ -567,6 +653,11 @@ class MediaUpload:  # pylint: disable=too-many-instance-attributes  # One field 
         if kept is not None:
             # A task that the list no longer holds gives the card a task of its own again.
             with suppress(LookupError):
+                if cancelled:
+                    # The list still shows the task cancelled, and a resume keeps a cancel that
+                    # its module has not ended. Her restart's run therefore ends the cancel at
+                    # this safe point first, then goes on (UC-50 V5.2; D-570).
+                    self._work.resume(kept).stopped()
                 progress = self._work.resume(kept)
         if progress is None:
             progress = self._work.start(TaskKind.UPLOAD, person, len(card.files))
