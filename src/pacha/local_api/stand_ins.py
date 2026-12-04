@@ -14,6 +14,7 @@ from typing import NoReturn
 from pacha.models.ports import ScopedSequences
 from pacha.models.runs import RunOrder
 from pacha.shared_kernel.dtos import (
+    BackupHeld,
     DownloadOutcome,
     HardwareNeed,
     InferenceScope,
@@ -360,3 +361,61 @@ class ModelsPartsNotBuilt:
         """
         del run, member  # PACHA's start wires the line of runs with the worker.
         not_built("the line of inference runs")
+
+
+class PersonActivityNotBuilt:
+    """Serves Synchronisation and membership's reads of a person's work until their views exist.
+
+    Media's BackupView and MediaView and Models and datasets' ModelView keep their skeleton
+    bodies, and the Field register has no view of the entries a person imported. Each call
+    therefore refuses, so get_person, get_person_removal and get_anonymisation_warning answer
+    501 until the tasks of those views replace this stand-in in ``core.py`` (D-1038).
+    """
+
+    def backups_holding_person_files(self, person: PersonId) -> list[BackupHeld]:
+        """Refuse, since Media's view of the backups has no body yet.
+
+        Args:
+            person: The person.
+
+        Raises:
+            NotImplementedError: Always.
+        """
+        del person  # No view answers.
+        not_built("Media's view of the backups that hold a person's files")
+
+    def imported_by(self, person: PersonId) -> int:
+        """Refuse, since Media's and the Field register's views of imports have no body yet.
+
+        Args:
+            person: The person.
+
+        Raises:
+            NotImplementedError: Always.
+        """
+        del person  # No view answers.
+        not_built("the views of the media and the entries that a person imported")
+
+    def started_by(self, person: PersonId) -> int:
+        """Refuse, since the view of Models and datasets has no body yet.
+
+        Args:
+            person: The person.
+
+        Raises:
+            NotImplementedError: Always.
+        """
+        del person  # No view answers.
+        not_built("the view of the runs that a person started")
+
+    def accepted_by(self, person: PersonId) -> int:
+        """Refuse, since the view of Models and datasets has no body yet.
+
+        Args:
+            person: The person.
+
+        Raises:
+            NotImplementedError: Always.
+        """
+        del person  # No view answers.
+        not_built("the view of the models that a person accepted")

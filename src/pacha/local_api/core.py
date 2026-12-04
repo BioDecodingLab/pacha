@@ -56,6 +56,7 @@ from pacha.local_api.shell_releases import UNBUILT, releases_while
 from pacha.local_api.stand_ins import (
     ModelsPartsNotBuilt,
     PendingWorkNotBuilt,
+    PersonActivityNotBuilt,
     SearchNotBuilt,
     not_built,
 )
@@ -385,6 +386,8 @@ def _synchronisation(parts: ComposedModule) -> Synchronisation:
         assignments=AssignmentView(OwnerFile.of(parts.folder, Module.ANNOTATION)),
         disk_lock=OsDiskLock(parts.folder),
         exchange=exchange,
+        activity=PersonActivityNotBuilt(),
+        waiting=ThisComputersWaiting(parts.own, parts.outbox, parts.exchange.folders, secrets),
     )
     return Synchronisation(parts.own, collaborators)
 

@@ -56,7 +56,7 @@ from pacha.synchronisation.service import Collaborators, Synchronisation
 from pacha.synchronisation.subscriber import SynchronisationSubscriber
 from pacha.synchronisation.tables import open_own_file
 from tests.support.clock import START, FakeClock
-from tests.support.founding import FakeOpenAssignments
+from tests.support.founding import FakeActivity, FakeOpenAssignments
 from tests.support.records import signer_for_test
 from tests.support.secret_stores import FakeComputerKeyStore
 from tests.support.synchronisation import (
@@ -646,6 +646,8 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
                     assignments=FakeOpenAssignments(),
                     disk_lock=FakeDiskLock(),
                     exchange=exchange,
+                    activity=FakeActivity(),
+                    waiting=waiting,
                 ),
             ),
             collector=collector,
