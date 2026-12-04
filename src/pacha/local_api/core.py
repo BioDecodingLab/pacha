@@ -51,6 +51,7 @@ from pacha.local_api.media_stores import RcloneNames, SignedInBackupPlaces, Sign
 from pacha.local_api.no_store_signed_in import NoStoreSignedIn
 from pacha.local_api.no_trusted_time import NoTrustedTime
 from pacha.local_api.operations import Operation, OperationInput
+from pacha.local_api.publication_parts import publication_wiring
 from pacha.local_api.shell_disk_lock import ShellDiskLock
 from pacha.local_api.shell_releases import UNBUILT, releases_while
 from pacha.local_api.stand_ins import (
@@ -78,7 +79,6 @@ from pacha.models.ports import ModelsPorts
 from pacha.models.service import Models
 from pacha.models.subscriber import ModelsSubscriber
 from pacha.models.tables import open_own_file as open_models_file
-from pacha.publication.service import Publication
 from pacha.publication.subscriber import PublicationSubscriber
 from pacha.publication.tables import open_own_file as open_publication_file
 from pacha.shared_kernel.bus import (
@@ -210,16 +210,6 @@ class ComposedModule:  # pylint: disable=too-many-instance-attributes  # One fie
     releases: Releases
     apart: ThreadsApart
     rclone: RcloneNames | None
-
-
-def _made_without_parts(service: Callable[[], object]) -> Callable[[ComposedModule], object]:
-    """Make a service whose class takes no part yet, since its first task adds the constructor."""
-
-    def make(parts: ComposedModule) -> object:
-        del parts  # The service's class takes no store, outbox or adapter yet.
-        return service()
-
-    return make
 
 
 def _media_view(folder: Path) -> MediaView:
@@ -516,7 +506,7 @@ WIRING: Final[Mapping[Module, ModuleWiring]] = MappingProxyType(
         ),
         Module.MEDIA: ModuleWiring(open_media_file, MediaSubscriber, _media, MEDIA_ADAPTERS),
         Module.PUBLICATION: ModuleWiring(
-            open_publication_file, PublicationSubscriber, _made_without_parts(Publication)
+            open_publication_file, PublicationSubscriber, publication_wiring
         ),
         Module.DESKTOP_SHELL: ModuleWiring(
             open_desktop_shell_file, DesktopShellSubscriber, _desktop_shell

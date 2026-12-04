@@ -2795,11 +2795,31 @@ class OrganisationView(ReadOnlyView):
         return cast("dt.timedelta", from_column(dt.timedelta, tolerance))
 
     def default_licences(self) -> DefaultLicences:
-        """Reads data that another module offers through this read-only view.
+        """Give the licences that every export of the organisation starts with (UC-11 V4).
 
         Steps that call it: set_default_licences 2 and get_default_licences 2.
+
+        Returns:
+            The data licence and the media licence that the latest counted licence record set,
+            each an empty text while the organisation has set none.
+
+        Raises:
+            UnknownIdentifierError: When this computer has founded or joined no organisation,
+                since the licences belong to one.
         """
-        raise NotImplementedError
+        rows = self._owner_file.rows(
+            'SELECT "default_data_licence", "default_media_licence" FROM "organisation"'
+        )
+        if not rows:
+            message = "this computer has founded or joined no organisation yet"
+            raise UnknownIdentifierError(message)
+        ((data_licence, media_licence),) = rows
+        # The columns stay empty until a licence record counts; the screen pre-fills an empty
+        # text as no licence, which DefaultLicences carries as a text (UC-11 main.1).
+        return DefaultLicences(
+            data_licence="" if data_licence is None else str(data_licence),
+            media_licence="" if media_licence is None else str(media_licence),
+        )
 
 
 class OutboxView(ReadOnlyView):

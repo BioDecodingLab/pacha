@@ -174,3 +174,11 @@ The module has 29 operations: 3 commands and 26 queries. The following table nam
 | UC-23 Compute detection rates | 4 | none | `get_detection_rate_report`, `get_detection_rate_report_files`, `list_detection_counts_by_level`, `list_detection_rate_reports` |
 
 Use case UC-21 holds most of the operations because each analysis the expert opens, such as the map, the activity pattern and the species inventory, is one query.
+
+## What each built command decides beyond the design
+
+`Publication` takes its ports, `PublicationPorts`, in its constructor, and `local_api/publication_parts.py` composes them in the running core. The following table gives each built command and the points that its code decides:
+
+| Command | What the code does | Why |
+|---|---|---|
+| `set_default_licences` (UC-11 V4) | Appends one `LicenceRecord` that carries both licences, signed by the coordinator. Synchronisation and membership sets the organisation's two licences once the record arrives and counts, and `OrganisationView.default_licences` reads them as empty texts while none is set. A licence that `LicenceRecord.create` receives as None keeps the one in force. | Only Synchronisation and membership writes the organisation ([D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). A record counts from its arrival, so a record that waits while the cloud store does not answer changes no licence (B1 of the contract, [D-370](../decisions.md#records-and-trust)). |
