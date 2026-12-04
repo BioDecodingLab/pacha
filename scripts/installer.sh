@@ -12,7 +12,10 @@
 #      PyAV built from its source against that FFmpeg, since PyAV's wheels link GPL encoders;
 #   3. pack the core with PyInstaller, then the window and both parts with electron-builder;
 #   4. check the licences of what the installer carries, install it into a folder of its own,
-#      test the packed core there, and run the smoke journey on the installed PACHA.
+#      test the packed core there, and run the smoke journey on the installed PACHA;
+#   5. build two more installers, versions 0.1.0 and 0.1.1, with a throwaway release key, and
+#      update the first to the second at its next start, as a person's PACHA does (D-592). The
+#      shipped installer carries the repository's public half and never this key.
 # The folder build/installer keeps the environment, the parts and PyInstaller's cache between
 # runs, so a second run rebuilds only what changed. The nightly run calls this script on the node,
 # and a version tag calls it on GitHub's machines through .github/workflows/installers.yml.
@@ -188,6 +191,18 @@ licence_file pi-heif licenses/LICENSES_bundled.txt >"$HEIF_LICENCES/LICENSES_bun
 Image.open(sys.argv[1]).resize((512, 512), Image.Resampling.LANCZOS).save(sys.argv[2])' \
   window/src/renderer/assets/pacha-mark.png "$BUILD/icon.png"
 
+# The installer carries the release key's public half beside the window, which hands it to the
+# core. A build chooses its half in PACHA_RELEASE_PUBLIC_HALF, or takes the one that the
+# repository names. While the repository's half is empty, a build without the variable makes
+# the core refuse every version (C50 of D-1075).
+RELEASE_KEY=$(folder "$BUILD/release")
+if [ -n "${PACHA_RELEASE_PUBLIC_HALF:-}" ]; then
+  printf '%s' "$PACHA_RELEASE_PUBLIC_HALF" >"$RELEASE_KEY/public-half.txt"
+else
+  run python -c 'from pacha.desktop_shell.release_key import PUBLIC_HALF; print(PUBLIC_HALF, end="")' \
+    >"$RELEASE_KEY/public-half.txt"
+fi
+
 BUILDER_OPTIONS=("--$SYSTEM" --publish never)
 if [ -n "${PACHA_VERSION:-}" ]; then
   BUILDER_OPTIONS+=("-c.extraMetadata.version=$PACHA_VERSION")
@@ -292,5 +307,36 @@ PACHA_PACKED_CORE=$(native "$CORE") run pytest -m installer -p no:cacheprovider 
   cd "$WINDOW" &&
     PACHA_INSTALLED_APP=$(native "$APP") PACHA_E2E_OUTPUT=$(native "$REPORTS/journeys") \
       ${SCREEN[@]+"${SCREEN[@]}"} npx --no-install playwright test e2e/installed-app.spec.ts
+)
+
+# The update test installs version 0.1.1 over version 0.1.0 with the real window, core and release
+# check. Both test installers carry a throwaway public half in place of the repository's, and the
+# window's build output serves them both, so electron-builder alone runs again (D-592).
+UPDATE=$(folder "$BUILD/update-test")
+rm -rf "$UPDATE"
+UPDATE=$(folder "$UPDATE")
+run python -m tools.update_test_key "$(native "$UPDATE")"
+cp "$UPDATE/public-half.txt" "$RELEASE_KEY/public-half.txt"
+case $SYSTEM in
+  linux) EXTENSION=AppImage ;;
+  win) EXTENSION=exe ;;
+  mac) EXTENSION=dmg ;;
+esac
+for UPDATE_VERSION in 0.1.0 0.1.1; do
+  (
+    cd "$WINDOW" &&
+      npx --no-install electron-builder "--$SYSTEM" --publish never \
+        "-c.extraMetadata.version=$UPDATE_VERSION" \
+        "-c.directories.output=$(native "$UPDATE/dist-$UPDATE_VERSION")"
+  )
+done
+(
+  PACHA_UPDATE_SYSTEM=$SYSTEM \
+    PACHA_UPDATE_FROM=$(native "$(only_one "$UPDATE"/dist-0.1.0/PACHA-0.1.0-*."$EXTENSION")") \
+    PACHA_UPDATE_TO=$(native "$(only_one "$UPDATE"/dist-0.1.1/PACHA-0.1.1-*."$EXTENSION")") \
+    PACHA_UPDATE_SEED=$(native "$UPDATE/seed.hex") \
+    ${SCREEN[@]+"${SCREEN[@]}"} \
+    uv run --no-sync pytest -m installer -p no:cacheprovider -p no:randomly \
+    tests/integration/installer/test_update.py
 )
 echo "The installer passed: $INSTALLER"

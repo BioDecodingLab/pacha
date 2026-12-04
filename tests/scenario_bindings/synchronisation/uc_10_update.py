@@ -10,8 +10,11 @@ A step whose effect another task builds reports pending where the scenario reach
 - E6, the restart that installs version 1.1, and the files that version 1.1 applies after it: the
   record files that the check refused for their format are never read again, and no task makes
   the check read a second format (UC-10 E6.2; contract B3 of synchronise).
-- V5 and E6, the install itself: the window's install step at the next start belongs to the
-  release tasks, so the scenarios check that the verified package waits for it.
+
+The install itself belongs to the window, which no scenario drives. The scenarios check what the
+install takes: the version that the core names after it checks the kept record and the package
+again (``find_ready_version``). The window's own tests cover the install and its waits, and an
+installed PACHA updates itself in tests/integration/installer/test_update.py (D-592).
 """
 
 import datetime as dt
@@ -22,6 +25,7 @@ from typing import TYPE_CHECKING, Final, NoReturn
 import pytest
 
 from pacha.desktop_shell.domain import Version
+from pacha.desktop_shell.install_check import ReadyVersion, find_ready_version
 from pacha.desktop_shell.releases import Releases, result_of
 from pacha.shared_kernel.dtos import UpdateOffer
 from pacha.shared_kernel.enumerations import SynchronisationTrigger, TaskKind, TaskState
@@ -113,6 +117,11 @@ class UpdateEpisode:
             if task.kind is TaskKind.DOWNLOAD
         ]
 
+    def named_for_install(self) -> ReadyVersion | None:
+        """Ask what the installed PACHA would install at its next start, as its window does."""
+        self.let_the_download_end()
+        return find_ready_version(self.laptop.folder / "updates", self.key, _RUNNING)
+
     def kept_ready(self) -> bool:
         """Tell whether the verified package of version 1.1 waits for the next start."""
         self.let_the_download_end()
@@ -201,19 +210,39 @@ def _iker_does_not_restart(_world: "Uc10World", _step: Step) -> bool:
     return True
 
 
+def _the_next_start_installs_one_one(episode: UpdateEpisode) -> bool:
+    """Tell whether the install at the next start takes the version that the key signed."""
+    ready = episode.named_for_install()
+    return (
+        ready is not None
+        and ready.version == Version(1, 1)
+        and ready.package.read_bytes() == episode.offered.package
+    )
+
+
 def _version_one_one_waits_after_the_send(world: "Uc10World", _step: Step) -> bool:
     episode = _update(world)
     offer = episode.offer()
     # The package that the release key signed waits in the folder of versions, the offer still
     # names it, and the answers left before anything could install it (D-592).
-    return episode.kept_ready() and offer.new_version == "1.1" and offer.records_not_sent == 0
+    return (
+        episode.kept_ready()
+        and _the_next_start_installs_one_one(episode)
+        and offer.new_version == "1.1"
+        and offer.records_not_sent == 0
+    )
 
 
 def _version_one_one_waits_for_the_next_start(world: "Uc10World", _step: Step) -> bool:
     episode = _update(world)
     offer = episode.offer()
     # Nothing installed during the session: the answers still wait, and the package is ready.
-    return episode.kept_ready() and offer.new_version == "1.1" and offer.records_not_sent == 3
+    return (
+        episode.kept_ready()
+        and _the_next_start_installs_one_one(episode)
+        and offer.new_version == "1.1"
+        and offer.records_not_sent == 3
+    )
 
 
 # E6: the cloud store holds files of a newer version -------------------------------------------

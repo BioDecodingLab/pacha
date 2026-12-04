@@ -12,13 +12,15 @@ from pathlib import Path
 
 import pytest
 
-from pacha.desktop_shell.domain import Version
+from pacha.desktop_shell.domain import Version, VersionRecord
 from pacha.desktop_shell.errors import ReleaseFolderUnreachableError
 from pacha.desktop_shell.releases import (
     PARTIAL_SUFFIX,
+    RECORD_FILE,
     VERSION_DOWNLOAD,
     DownloadFailure,
     ReleaseFolder,
+    package_suffix_of,
 )
 from pacha.shared_kernel.enumerations import TaskKind, TaskState
 from pacha.shared_kernel.identifiers import StorageAccountId, TaskId
@@ -40,12 +42,14 @@ _ACCOUNT = StorageAccountId("alba.ferrer@example.org")
 class _World:
     """A folder of releases over fakes, with the shell's real list of background work."""
 
-    def __init__(self, shell: ShellSetup, updates: Path) -> None:
+    def __init__(self, shell: ShellSetup, updates: Path, package_suffix: str | None = None) -> None:
         self.shell = shell
         self.updates = updates
         self.files = FakeReleaseFiles()
         self.key = InventedReleaseKey()
-        self.folder = ReleaseFolder(self.files, self.key, shell.work, updates, RUNNING)
+        self.folder = ReleaseFolder(
+            self.files, self.key, shell.work, updates, RUNNING, package_suffix=package_suffix
+        )
 
     def start_download(self, offer: Release) -> TaskId:
         """List a download task and start the folder's download of the offer in it."""
@@ -70,11 +74,11 @@ class _World:
 
 
 @contextmanager
-def _world(tmp_path: Path) -> Iterator[_World]:
+def _world(tmp_path: Path, package_suffix: str | None = None) -> Iterator[_World]:
     data = tmp_path / "data"
     data.mkdir()
     with shell_in(data) as shell:
-        yield _World(shell, tmp_path / "updates")
+        yield _World(shell, tmp_path / "updates", package_suffix)
 
 
 # Which version the folder offers ---------------------------------------------------------
@@ -135,6 +139,55 @@ def test_the_folder_offers_a_version_only_when_it_is_newer_than_the_one_that_run
         found = world.folder.newer_version()
 
         assert (found is not None) is is_offered
+
+
+def _three_installers(version: str) -> list[Release]:
+    """Make the three records of one version, one for each installer that the release job builds."""
+    return [
+        release(version, package_name=f"PACHA-{version}.0-{kind}")
+        for kind in ("x86_64.AppImage", "x64.exe", "arm64.dmg")
+    ]
+
+
+@pytest.mark.parametrize(
+    ("platform", "suffix"), [("linux", ".AppImage"), ("win32", ".exe"), ("darwin", ".dmg")]
+)
+def test_a_computer_is_offered_the_installer_of_its_own_system(
+    tmp_path: Path, platform: str, suffix: str
+) -> None:
+    with _world(tmp_path, package_suffix=package_suffix_of(platform)) as world:
+        for made in _three_installers("1.1"):
+            world.files.add(made)
+
+        offered = world.folder.newer_version()
+
+        assert offered is not None
+        assert offered.package.endswith(suffix)
+
+
+def test_a_computer_is_offered_nothing_when_the_folder_holds_no_installer_for_its_system(
+    tmp_path: Path,
+) -> None:
+    with _world(tmp_path, package_suffix=".AppImage") as world:
+        world.files.add(release("1.1", package_name="PACHA-1.1.0-x64.exe"))
+
+        assert world.folder.newer_version() is None
+
+
+def test_the_version_the_folder_requires_counts_the_records_of_every_system(
+    tmp_path: Path,
+) -> None:
+    # What the record files need does not depend on the installer, so the filter leaves it alone.
+    with _world(tmp_path, package_suffix=".AppImage") as world:
+        made = release("1.1", package_name="PACHA-1.1.0-x64.exe", store_needs="1.1")
+        world.files.accounts[_ACCOUNT] = [made.file]
+
+        assert world.folder.required_version(_ACCOUNT) == "1.1"
+
+
+@pytest.mark.parametrize("platform", ["freebsd", "aix", ""])
+def test_a_system_without_an_installer_has_no_suffix(platform: str) -> None:
+    assert package_suffix_of(platform) is None
 
 
 def test_a_file_that_is_no_record_does_not_stop_the_look(tmp_path: Path) -> None:
@@ -314,16 +367,54 @@ def test_a_download_reports_its_bytes_as_units_and_ends_with_all_of_them(tmp_pat
         assert (progress.units_done, progress.units_total) == (50, 50)
 
 
-def test_a_download_leaves_no_partial_file_beside_the_package(tmp_path: Path) -> None:
+def test_a_download_leaves_no_partial_file_beside_the_package_and_its_record(
+    tmp_path: Path,
+) -> None:
     with _world(tmp_path) as world:
         offer = release("1.1")
         world.files.add(offer)
 
         world.download(offer)
 
-        assert sorted(path.name for path in world.kept(offer).parent.iterdir()) == [
-            offer.record.package
-        ]
+        assert sorted(path.name for path in world.kept(offer).parent.iterdir()) == sorted(
+            [offer.record.package, RECORD_FILE]
+        )
+
+
+def test_a_download_keeps_the_signed_record_beside_its_package(tmp_path: Path) -> None:
+    with _world(tmp_path) as world:
+        offer = release("1.1")
+        world.files.add(offer)
+
+        world.download(offer)
+
+        # The install at the next start checks the signature again from this file (D-592).
+        kept = world.kept(offer).parent / RECORD_FILE
+        assert VersionRecord.read(kept.read_bytes()) == offer.record
+
+
+def test_a_package_that_an_earlier_download_kept_gets_its_record_too(tmp_path: Path) -> None:
+    with _world(tmp_path) as world:
+        offer = release("1.1")
+        world.files.add(offer)
+        world.download(offer)
+        (world.kept(offer).parent / RECORD_FILE).unlink()
+
+        world.download(offer)
+
+        assert world.files.copies == [offer.record.package]
+        assert (world.kept(offer).parent / RECORD_FILE).is_file()
+
+
+def test_a_failed_download_keeps_no_record(tmp_path: Path) -> None:
+    with _world(tmp_path) as world:
+        offer = release("1.1")
+        world.files.records.append(offer.file)
+        world.files.packages[offer.record.package] = b"a package that somebody replaced"
+
+        world.download(offer)
+
+        assert not (world.kept(offer).parent / RECORD_FILE).exists()
 
 
 def test_a_package_that_is_not_the_signed_one_fails_the_download_and_is_not_kept(

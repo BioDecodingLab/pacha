@@ -8,16 +8,20 @@
 WINDOW=window
 
 # Licences that the window may ship, as npm's packages name them: the permissive licences, the
-# MPL as in the core's list, and the SIL Open Font License of the Bricolage Grotesque typeface,
-# which allows a typeface inside any program (TC-2).
+# MPL as in the core's list, the SIL Open Font License of the Bricolage Grotesque typeface, which
+# allows a typeface inside any program, the Python Software Foundation's licence, which argparse
+# carries inside js-yaml, and the Blue Oak Model License, which graceful-fs and sax carry; both
+# packages come with electron-updater (TC-2, D-592). Each licence is permissive and asks only
+# that the notice travel with the code.
 WINDOW_SHIPPED_LICENCES=(
-  "MIT" "ISC" "0BSD" "BSD-2-Clause" "BSD-3-Clause" "Apache-2.0" "MPL-2.0" "OFL-1.1"
+  "MIT" "ISC" "0BSD" "BSD-2-Clause" "BSD-3-Clause" "Apache-2.0" "MPL-2.0" "OFL-1.1" "Python-2.0"
+  "BlueOak-1.0.0"
 )
-# The tools never ship, so they may also carry the Blue Oak licence, the Python licence and the
-# Creative Commons licences that data packages such as browser tables use. electron-builder
-# brings truncate-utf8-bytes under the WTFPL, a permissive licence that asks for nothing.
+# The tools never ship, so they may also carry the Creative Commons licences that data packages
+# such as browser tables use. electron-builder brings truncate-utf8-bytes under the WTFPL, a
+# permissive licence that asks for nothing.
 WINDOW_TOOL_LICENCES=(
-  "${WINDOW_SHIPPED_LICENCES[@]}" "BlueOak-1.0.0" "Python-2.0" "CC0-1.0" "CC-BY-3.0"
+  "${WINDOW_SHIPPED_LICENCES[@]}" "CC0-1.0" "CC-BY-3.0"
   "CC-BY-4.0" "(MIT AND CC-BY-3.0)" "(MIT OR CC0-1.0)" "WTFPL"
 )
 

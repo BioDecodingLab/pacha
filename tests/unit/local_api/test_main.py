@@ -1,6 +1,8 @@
 """Tests of the core's start: its data folder, its launch key and its socket (S9 of D-1061)."""
 
+import base64
 import datetime as dt
+import hashlib
 import io
 import json
 import os
@@ -15,6 +17,8 @@ import pytest
 import requests
 
 from pacha.desktop_shell.domain import OutsideFacts, Version
+from pacha.desktop_shell.release_key import PUBLIC_HALF_VARIABLE
+from pacha.desktop_shell.releases import RECORD_FILE
 from pacha.local_api import __main__ as start
 from pacha.local_api import core
 from pacha.local_api.core import (
@@ -53,6 +57,7 @@ from pacha.synchronisation.ports import CloudStoreError, TimeSourceError
 from tests.support.clock import FakeClock
 from tests.support.outside import NO_OUTSIDE
 from tests.support.records import sample_record
+from tests.support.releases import OTHER_KEY, InventedReleaseKey, Release, release
 
 if TYPE_CHECKING:
     from pacha.shared_kernel.dtos import ModelToImport
@@ -424,3 +429,135 @@ def test_the_finished_runs_of_an_evaluation_answer_as_not_built(data_folder: Pat
 
     with pytest.raises(NotImplementedError, match="finished runs of an evaluation"):
         readings.time_of_finished_runs(TaskId(uuid.uuid4()))
+
+
+# The window's question at each start: which downloaded version may install now ---------------
+
+
+def _keep_a_download(data: Path, made: Release) -> Path:
+    """Arrange what a finished download leaves in the data folder."""
+    where = data / "updates" / str(made.record.version)
+    where.mkdir(parents=True)
+    (where / made.record.package).write_bytes(made.package)
+    (where / RECORD_FILE).write_bytes(made.file)
+    return where
+
+
+def _ask_which_version_installs(
+    monkeypatch: pytest.MonkeyPatch, data: Path, *, running: str, public_half: str
+) -> tuple[int, str]:
+    monkeypatch.setenv("PACHA_DATA_DIR", str(data))
+    monkeypatch.setenv("PACHA_VERSION", running)
+    monkeypatch.setenv(PUBLIC_HALF_VARIABLE, public_half)
+    # The question never reads the launch key, so a closed input would stop a core that did.
+    monkeypatch.setattr("sys.stdin", io.StringIO(""))
+    monkeypatch.setattr(start, "_keep_log", lambda _folder: None)
+    out = io.StringIO()
+    monkeypatch.setattr("sys.stdout", out)
+
+    return start.main([start.READY_UPDATE_FLAG]), out.getvalue()
+
+
+def test_the_core_names_the_downloaded_version_that_the_release_key_signed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    key = InventedReleaseKey()
+    made = release("1.1", signed_by=key)
+    where = _keep_a_download(tmp_path, made)
+
+    status, written = _ask_which_version_installs(
+        monkeypatch, tmp_path, running="1.0", public_half=key.public_half()
+    )
+
+    assert status == 0
+    assert json.loads(written) == {
+        "version": "1.1",
+        "package": str(where / made.record.package),
+        "size": len(made.package),
+        "sha512": base64.b64encode(hashlib.sha512(made.package).digest()).decode("ascii"),
+    }
+
+
+def test_the_core_names_nothing_when_the_window_handed_it_no_half(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _keep_a_download(tmp_path, release("1.1"))
+
+    status, written = _ask_which_version_installs(
+        monkeypatch, tmp_path, running="1.0", public_half=""
+    )
+
+    assert (status, json.loads(written)) == (0, {})
+
+
+def test_the_core_names_nothing_when_the_download_is_signed_by_another_key(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _keep_a_download(tmp_path, release("1.1", signed_by=OTHER_KEY))
+
+    status, written = _ask_which_version_installs(
+        monkeypatch, tmp_path, running="1.0", public_half=InventedReleaseKey().public_half()
+    )
+
+    assert (status, json.loads(written)) == (0, {})
+
+
+def test_the_question_removes_the_download_that_the_running_version_caught_up_with(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    key = InventedReleaseKey()
+    caught_up = _keep_a_download(tmp_path, release("1.0", signed_by=key))
+    newer = _keep_a_download(tmp_path, release("1.1", signed_by=key))
+
+    _status, written = _ask_which_version_installs(
+        monkeypatch, tmp_path, running="1.0", public_half=key.public_half()
+    )
+
+    assert not caught_up.exists()
+    assert newer.is_dir()
+    assert json.loads(written)["version"] == "1.1"
+
+
+def test_the_core_names_nothing_when_no_version_was_downloaded(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    status, written = _ask_which_version_installs(
+        monkeypatch, tmp_path, running="1.0", public_half=InventedReleaseKey().public_half()
+    )
+
+    assert (status, json.loads(written)) == (0, {})
+
+
+def test_the_question_answers_2_without_its_data_folder(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.delenv("PACHA_DATA_DIR", raising=False)
+
+    status = start.main([start.READY_UPDATE_FLAG])
+
+    assert status == 2
+    assert "PACHA_DATA_DIR" in capsys.readouterr().err
+
+
+def test_main_answers_2_to_an_argument_that_it_does_not_know(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    status = start.main(["--install-everything"])
+
+    assert status == 2
+    assert "--install-everything" in capsys.readouterr().err
+
+
+def test_main_logs_the_version_that_starts(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setenv("PACHA_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("PACHA_VERSION", "1.1.2")
+    monkeypatch.setattr("sys.stdin", io.StringIO(f"{THE_KEY}\n"))
+    monkeypatch.setattr(start, "_keep_log", lambda _folder: None)
+    monkeypatch.setattr(start, "serve", lambda *_arguments: None)
+
+    with caplog.at_level("INFO", logger="pacha.local_api.start"):
+        start.main()
+
+    assert "PACHA 1.1.2 starts its core" in caplog.text
