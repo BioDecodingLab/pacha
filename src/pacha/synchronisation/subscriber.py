@@ -21,7 +21,7 @@ from pacha.shared_kernel.files import Module, OwnFile
 from pacha.shared_kernel.frozen import FrozenModel
 from pacha.shared_kernel.records import Record, Verdict
 from pacha.shared_kernel.values import ArrivalKey, Fingerprint
-from pacha.synchronisation import card_changes, records, transfer_restarts, weights
+from pacha.synchronisation import card_changes, licences, records, transfer_restarts, weights
 from pacha.synchronisation.store import MembershipRows
 
 
@@ -210,6 +210,9 @@ HANDLERS: Final[Mapping[str, AnyHandlerFactory[OwnFile]]] = MappingProxyType(
         # Media's record of a restarted photo transfer starts the card's cancelled upload again
         # (pacha.synchronisation.transfer_restarts).
         **transfer_restarts.HANDLERS,
+        # Publication's licence record sets the organisation's default licences, since only
+        # this module writes the organisation (pacha.synchronisation.licences, D-1057).
+        **licences.HANDLERS,
     }
 )
 

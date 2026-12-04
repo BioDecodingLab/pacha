@@ -3,10 +3,19 @@
 A test plugs a fake in behind each protocol, and an adapter serves it in PACHA (C12 of D-1066).
 """
 
+from dataclasses import dataclass
 from typing import Protocol
 
 from pacha.publication.domain import ExportDestination
-from pacha.shared_kernel.dtos import AnalysisInputFile, ExportedPackage, ExportRequest
+from pacha.shared_kernel.dtos import (
+    AnalysisInputFile,
+    DefaultLicences,
+    ExportedPackage,
+    ExportRequest,
+)
+from pacha.shared_kernel.identifiers import ComputerKeyId
+from pacha.shared_kernel.records import Record
+from pacha.shared_kernel.services import TrustedClock
 
 
 class ExportDestinationPort(Protocol):
@@ -38,3 +47,52 @@ class ExportDestinationPort(Protocol):
 
         Steps that call it: get_analysis_inputs 2.
         """
+
+
+class Outbox(Protocol):
+    """The outbox of Synchronisation and membership, where each act's records wait to be sent.
+
+    A command ends by appending its records here. PACHA's start wraps the kernel's RecordOutbox so
+    that each append also hands the records to the bus, so the rows that a record gives change
+    only when the subscriber of the module that owns them takes the record (D-1056, D-1057).
+    """
+
+    def append(self, *records: Record) -> None:
+        """Keep the records of one act, in the order they were made.
+
+        Args:
+            *records: The records.
+        """
+
+
+class Organisations(Protocol):
+    """Synchronisation and membership's view of the organisation, which only that module writes.
+
+    Design source: D-1038 (a module reads another's data through its views); D-1057.
+    """
+
+    def default_licences(self) -> DefaultLicences:
+        """Give the licences that every export starts with.
+
+        Steps that call it: set_default_licences 2.
+
+        Returns:
+            Both licences, each an empty text while the organisation has set none.
+        """
+
+
+@dataclass(frozen=True, kw_only=True)
+class PublicationPorts:
+    """What the service of Publication and analysis needs from outside its own file.
+
+    Attributes:
+        outbox: Where each command appends its records.
+        clock: The trusted clock, which dates each record (D-371).
+        key: This computer's key, by its full fingerprint, which signs each record (D-580).
+        organisations: Synchronisation and membership's view of the organisation.
+    """
+
+    outbox: Outbox
+    clock: TrustedClock
+    key: ComputerKeyId
+    organisations: Organisations
