@@ -1,6 +1,6 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { CallOutcome } from '../../api/local-api.ts';
 import { ApplicationFrame } from '../../shell/ApplicationFrame.tsx';
@@ -40,13 +40,13 @@ class StillObserver {
 }
 
 // Radix's select captures the pointer and scrolls its list to the chosen option, and jsdom has
-// neither, so the stand-ins exist only while each test runs.
+// neither, so the stand-ins exist only while a test, or the render before the tests, runs.
 const POINTER = ['hasPointerCapture', 'releasePointerCapture', 'scrollIntoView'] as const;
 
 let made: string[] = [];
 let revoked: string[] = [];
 
-beforeEach(() => {
+function standIn(): void {
   made = [];
   revoked = [];
   for (const name of POINTER) {
@@ -66,14 +66,17 @@ beforeEach(() => {
       revoked.push(address);
     },
   });
-});
+}
 
-afterEach(() => {
+function restore(): void {
   for (const name of POINTER) {
     Reflect.deleteProperty(Element.prototype, name);
   }
   vi.unstubAllGlobals();
-});
+}
+
+beforeEach(standIn);
+afterEach(restore);
 
 // Most tests here concern the canvas (UC-02 step 2). The core they arrange lists no field to answer,
 // so the answer panel (UC-02 step 3, which AnswerPanel.test.tsx tests) draws no field card. The
@@ -119,16 +122,32 @@ function crumbsText(): readonly (string | null)[] {
 
 const LINE_1 = 'Foto 1 de 3 · 16 may 2025, 14:11:12 · KUY03 · 3 000 a 3 500 m';
 
+// A file's first render of the canvas costs three to five times a later one: Node.js loads the
+// modules, the JavaScript engine compiles the code, and jsdom builds its style and selector
+// engines. On parallel checks under load, that cost pushed the first test's wait for the photo
+// past testing-library's 1 s. One render before the tests pays most of that cost, so the first
+// test's wait costs little more than a later one, and the first test waits for the photo as the
+// later tests do. The render runs inside act, which carries the fake core's answers up to the
+// photo without a timed wait (rule 11 of docs/testing.md, D-1119).
+beforeAll(async () => {
+  standIn();
+  // An async callback keeps React's test mode on until act has rendered every answer.
+  await act(async () => {
+    arrange();
+    await Promise.resolve();
+  });
+  // The role query pays the first use of the role and name lookup that the tests' queries use,
+  // and it fails here if act stops short of the photo.
+  screen.getByRole('img', { name: LINE_1 });
+  // vitest.setup.ts unmounts only after each test, so the first test would see two canvases.
+  cleanup();
+  restore();
+});
+
 describe('the canvas shows the next sequence of her assignment (UC-02 step 2)', () => {
   it('asks the core for her next sequence and the first medium of it', async () => {
     const api = arrange();
 
-    // This test runs first in its file, so it also pays the cold start of React and jsdom, which a
-    // loaded node stretches past the 1 s that one wait gets. Each answer of the core shows in
-    // turn, so the test waits for them in turn, and no single wait spans the whole start (rule 6
-    // of docs/testing.md, D-1119).
-    await screen.findByText('106 por responder');
-    await screen.findByRole('checkbox', { name: /Animal 2/ });
     expect(await screen.findByRole('img', { name: LINE_1 })).toHaveAttribute('src', 'blob:test/1');
     expect(api.calls.map((call) => call.path)).toEqual(
       expect.arrayContaining([
