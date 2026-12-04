@@ -32,7 +32,7 @@ from keyring.errors import PasswordDeleteError
 
 from pacha.local_api.loopback import bind_loopback_socket
 from pacha.shared_kernel.dtos import SharedFolder
-from pacha.shared_kernel.enumerations import DiskLockState
+from pacha.shared_kernel.enumerations import DiskLockAdvice, DiskLockState
 from pacha.shared_kernel.identifiers import ComputerKeyId
 from pacha.shared_kernel.services import TrustedClock
 from pacha.shared_kernel.values import Fingerprint
@@ -431,6 +431,15 @@ class FakeDiskLock(DiskLockPort):
     """
 
     lock: DiskLockState = DiskLockState.NOT_LOCKED
+    offered: DiskLockAdvice = DiskLockAdvice.BIT_LOCKER
+
+    def offered_lock(self) -> DiskLockAdvice:
+        """Give the lock that the test says this computer's system offers.
+
+        Returns:
+            The lock that the test set; BitLocker by default.
+        """
+        return self.offered
 
     def is_locked(self, this_computer: ComputerKeyId) -> bool:
         """Tell whether the disk is locked.

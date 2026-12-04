@@ -13,7 +13,7 @@ from collections.abc import Callable, Sequence
 from pathlib import PurePath, PureWindowsPath
 from typing import Final
 
-from pacha.shared_kernel.enumerations import DiskLockState
+from pacha.shared_kernel.enumerations import DiskLockAdvice, DiskLockState
 from pacha.shared_kernel.identifiers import ComputerKeyId
 from pacha.synchronisation.ports import DiskLockPort
 
@@ -25,6 +25,12 @@ _DRIVE: Final = re.compile(r"^[A-Za-z]:$")
 # Windows' shell gives this property 1 while BitLocker protects the volume; 2 means off, and
 # the other values mean that it is being encrypted, decrypted or suspended.
 _BITLOCKER_ON: Final = "1"
+# The editions of Windows Home, whose «EditionID» starts so, offer «Cifrado de dispositivo» and
+# not BitLocker; every other edition offers BitLocker (D-959).
+_HOME_EDITION: Final = "Core"
+_EDITION_COMMAND: Final = (
+    "(Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion').EditionID"
+)
 
 
 def run_command(arguments: Sequence[str]) -> str | None:
@@ -107,6 +113,26 @@ class OsDiskLock(DiskLockPort):
         if check is not None and check():
             return DiskLockState.LOCKED
         return DiskLockState.NOT_LOCKED
+
+    def offered_lock(self) -> DiskLockAdvice:
+        """Name the lock that this computer's operating system offers.
+
+        Steps that call it: get_disk_lock_advice 3.
+
+        Returns:
+            FileVault on a Mac, LUKS on Linux, «Cifrado de dispositivo» on Windows Home, and
+            BitLocker on every other Windows edition and wherever the edition cannot be read.
+        """
+        if self._system == "Darwin":
+            return DiskLockAdvice.FILE_VAULT
+        if self._system == "Linux":
+            return DiskLockAdvice.LUKS
+        edition = self._run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", _EDITION_COMMAND]
+        )
+        if edition is not None and edition.strip().startswith(_HOME_EDITION):
+            return DiskLockAdvice.DEVICE_ENCRYPTION
+        return DiskLockAdvice.BIT_LOCKER
 
     def _linux(self) -> bool:
         # For a btrfs subvolume or a bind mount, findmnt writes the mount's root after the

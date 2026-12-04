@@ -84,6 +84,7 @@ from pacha.synchronisation.assignments import OpenAssignments
 from pacha.synchronisation.domain import (
     BundleHash,
     ComputerKey,
+    DriveFolder,
     ExchangeLog,
     FoundingRecord,
     JoinCode,
@@ -97,11 +98,13 @@ from pacha.synchronisation.domain import (
     SpareKey,
     Week,
     folder_name_of,
+    read_join_code,
 )
 from pacha.synchronisation.errors import ComputerLoginInUse
 from pacha.synchronisation.exchange_sources import ExchangeRun
 from pacha.synchronisation.key_trust import (
     founder_key,
+    refused,
     spare_keys,
     vouched_key,
     waiting_registrations,
@@ -112,6 +115,7 @@ from pacha.synchronisation.ports import (
     PersonFiles,
     SecretStore,
     SecretStoreError,
+    SharedFolderReading,
     SigningKeyMissingError,
     StorageProviderPort,
 )
@@ -765,7 +769,14 @@ class Synchronisation:
             state: the ComputerKey (strike S10): rejected when it has a RegistrationRejection,
                 countersigned when it has a Countersignature, waiting otherwise.
         """
-        raise NotImplementedError
+        a_key = self._find_key_of_this_computer_by_id(this_computer)
+        # A refusal wins over every countersignature, and the founder's first key needs none,
+        # since the founding record that the organisation trusts carries it (D-954, UC-10 E15).
+        if refused(self._own, a_key):
+            return KeyState.REJECTED
+        if a_key == self._founders_first_key() or vouched_key(self._own, a_key) is not None:
+            return KeyState.COUNTERSIGNED
+        return KeyState.WAITING
 
     def get_connected_device(
         self, member: PersonId, person: PersonId, computer: ComputerId, this_computer: ComputerKeyId
@@ -836,7 +847,10 @@ class Synchronisation:
                 Windows, FileVault on macOS, LUKS on Linux), read from the system when the disk is
                 not locked (D-959).
         """
-        raise NotImplementedError
+        disk_lock = self._collaborators.disk_lock
+        if disk_lock.is_locked(this_computer):
+            return None
+        return disk_lock.offered_lock()
 
     def get_display_name_conflict(self, person: PersonId) -> str | None:
         """Returns the display name of another member that clashes with hers, if any.
@@ -851,7 +865,19 @@ class Synchronisation:
             name: the display name of the member whose record comes first in the record series
                 (C9.displayName, I-01).
         """
-        raise NotImplementedError
+        mine = self._find_person(person).display_name
+        if mine is None:
+            return None
+        # Two computers may each let one member take a name before either hears of the other, and
+        # the member whose record comes first counts (I-01). The rows order people by identifier,
+        # a UUID version 7 that starts with the time of her record, and give the first other
+        # member who holds the name, so only an earlier one clashes with hers (UC-44 E13). A person
+        # who adopts a name after her record keeps her earlier identifier, so task Q-S7-NAMES
+        # replaces this order with the order of the record series that D-933 gives.
+        other = self._find_person_with_display_name(mine, other_than=person)
+        if other is None or other.id.bytes > person.bytes:
+            return None
+        return other.display_name
 
     def get_exchange_report(self, member: PersonId) -> ExchangeReport:
         """Returns what the last synchronisation sent, received and refused.
@@ -1145,7 +1171,8 @@ class Synchronisation:
             name: the organisation's name in the founding record (C20.name).
             shared_by: the person who shared the folder, as the storage reports it.
         """
-        raise NotImplementedError
+        folder = self._collaborators.storage.folder_at(DriveFolder(drive_folder))
+        return None if folder is None else _organisation_found(folder)
 
     def get_outbox_summary(self, member: PersonId) -> OutboxSummary:
         """Returns the answers that wait to be sent and how long this computer has been offline.
@@ -1374,7 +1401,13 @@ class Synchronisation:
             commitment_text: the text of the confidentiality commitment that the organisation wrote
                 (D-959).
         """
-        raise NotImplementedError
+        self._find_joined_organisation(organisation)
+        a_person = self._find_person_by_account(storage_account)
+        return SignUpPrefill(
+            suggested_full_name=None if a_person is None else a_person.full_name,
+            recorded_by_coordinator=a_person is not None,
+            commitment_text=self._commitment_text(),
+        )
 
     def get_sign_up_result(
         self, storage_account: StorageAccountId | None, organisation: OrganisationId
@@ -1403,7 +1436,18 @@ class Synchronisation:
             account: the storage account of the call.
             computer_key: the ComputerKey of this computer registered under her (strike S10).
         """
-        raise NotImplementedError
+        joined = self._find_joined_organisation(organisation)
+        a_person = self._signed_up_person(storage_account)
+        with self._own.transaction() as connection:
+            roles = MembershipRows(connection).roles_in_force(
+                a_person, self._collaborators.clock.now()
+            )
+        return SignUpResult(
+            organisation=joined.name,
+            roles=roles,
+            account=storage_account,
+            computer_key=self._find_key_of_this_computer(a_person).computer_key,
+        )
 
     def get_signed_in_person(self) -> SignedInPerson | None:
         """Returns the person who uses PACHA on this computer, with her organisation and roles.
@@ -1643,7 +1687,12 @@ class Synchronisation:
             folder: the folder whose founding record fails its check.
             shared_by: the person who shared it, as the storage reports it.
         """
-        raise NotImplementedError
+        return [
+            folder.folder
+            for folder in self._collaborators.storage.folders_shared_with(storage_account)
+            if self._founding_record_matches(folder, join_codes)
+            and not self._founding_record_is_valid(folder)
+        ]
 
     def list_folders_with_founding_record(
         self, storage_account: StorageAccountId
@@ -1664,14 +1713,20 @@ class Synchronisation:
             folder: the folder that holds a founding record.
             shared_by: the person who shared it, as the storage reports it.
         """
-        raise NotImplementedError
+        return [
+            folder.folder
+            for folder in self._collaborators.storage.folders_shared_with(storage_account)
+            if folder.founding_record is not None
+        ]
 
     def list_organisations_found(
         self, storage_account: StorageAccountId, join_codes: set[str]
     ) -> list[OrganisationFound]:
         """Lists the organisations whose shared folders the storage account can reach.
 
-        Each listed organisation's join code also matches.
+        Each listed organisation's join code also matches. A folder opens only when both hold,
+        so a look-alike folder or a forged founding record never shows as the organisation
+        (UC-44 E5, E12; D-268, D-773).
 
         Use-case steps: UC-44 main.1, UC-44 V5.1.
 
@@ -1694,7 +1749,12 @@ class Synchronisation:
             name: the organisation's name in the founding record (C20.name).
             shared_by: the person who shared the folder, as the storage reports it.
         """
-        raise NotImplementedError
+        return [
+            found
+            for folder in self._collaborators.storage.folders_shared_with(storage_account)
+            if self._founding_record_matches(folder, join_codes)
+            and (found := _organisation_found(folder)) is not None
+        ]
 
     def list_organisations_offered(self, person: PersonId) -> list[OrganisationFound]:
         """Lists the organisations that the person may still join.
@@ -1713,7 +1773,21 @@ class Synchronisation:
             name: the organisation's name in the founding record (C20.name).
             shared_by: the person who shared the folder, as the storage reports it.
         """
-        raise NotImplementedError
+        self._find_person(person)
+        account = self._collaborators.secrets.login_account()
+        if account is None:
+            # A storage without accounts shares nothing with anyone, and a member who signed up
+            # before the login kept her account has none to ask with (UC-44 E3, D-885).
+            return []
+        # Each local store holds one organisation, so she is a member of this store's alone and
+        # may still join every other (D-776).
+        joined = self._find_organisation().id
+        offered: dict[OrganisationId, OrganisationFound] = {}
+        for folder in self._collaborators.storage.folders_shared_with(account):
+            found = _organisation_found(folder)
+            if found is not None and found.organisation != joined:
+                offered.setdefault(found.organisation, found)
+        return list(offered.values())
 
     def list_refused_acts(self, coordinator: PersonId) -> list[dtos.RefusedAct]:
         """Lists the acts of other members that this computer refused, each with its cause.
@@ -2627,27 +2701,144 @@ class Synchronisation:
         """
         raise NotImplementedError
 
-    def _founding_record_matches(self, folder: SharedFolder, join_codes: set[str]) -> bool:
+    @staticmethod
+    def _founding_record_matches(folder: SharedFolderReading, join_codes: set[str]) -> bool:
         """Derived query: computes its answer from stored data and changes nothing.
 
-        Steps that call it: list_organisations_found 3.
-        """
-        raise NotImplementedError
+        Steps that call it: list_organisations_found 3 and list_folders_failing_check 3.
 
-    def _founding_record_is_valid(self, folder: SharedFolder) -> bool:
+        A join code matches a folder when it carries the fingerprint of the folder's founding
+        record (D-772, D-1092). The sign-up form checks each pasted code first (UC-44 E11.1), so
+        a text that reads as no code matches no folder.
+        """
+        if folder.founding_record is None:
+            return False
+        return folder.founding_record.fingerprint in _founding_fingerprints(join_codes)
+
+    @staticmethod
+    def _founding_record_is_valid(folder: SharedFolderReading) -> bool:
         """Derived query: computes its answer from stored data and changes nothing.
 
-        Steps that call it: list_organisations_offered 4, get_organisation_in_folder 3 and
-        list_folders_failing_check 3.
+        Steps that call it: list_folders_failing_check 3. list_organisations_found,
+        list_organisations_offered and get_organisation_in_folder read the same rule through
+        ``_organisation_found``, which also gives the organisation that the record names.
+
+        ``_organisation_found`` holds the rule, since a record that counts names the organisation.
         """
-        raise NotImplementedError
+        return _organisation_found(folder) is not None
 
     def _find_key_of_this_computer(self, person: PersonId) -> ComputerKey:
         """Basic query: returns stored data and changes nothing.
 
         Steps that call it: get_sign_up_result 4 and get_first_synchronisation_plan 2.
+
+        This computer's key of hers is the one whose private part the secure store keeps (D-885).
+
+        Raises:
+            UnknownIdentifierError: When this computer holds no key of hers.
         """
-        raise NotImplementedError
+        with self._own.transaction() as connection:
+            keys = MembershipRows(connection).keys_of(person)
+        try:
+            signer = self._signer_of_this_computer(keys)
+        except SigningKeyMissingError as error:
+            # P3 makes the caller ask after this computer registered a key of hers (UC-44 main.4).
+            message = f"this computer holds no key of {person}"
+            raise UnknownIdentifierError(message) from error
+        return ComputerKey.registered(person, self._computer_of(signer.key), signer.public_key())
+
+    def _find_key_of_this_computer_by_id(self, this_computer: ComputerKeyId) -> ComputerKeyId:
+        """Give the key of a person that this computer holds, by its identifier.
+
+        Steps that call it: get_computer_key_state 2, the design's ``find_key_by_id``.
+
+        A key that waits, was countersigned or was refused keeps its row, so the row proves that
+        the key was registered here; ``_find_key_by_id`` finds only a key that still waits.
+
+        Raises:
+            UnknownIdentifierError: When no key of a person has the identifier.
+        """
+        row = self._own.connection.execute(
+            'SELECT 1 FROM "computer_key" WHERE "computer_key" = ?', (this_computer,)
+        ).fetchone()
+        if row is None:
+            # P1 makes the caller name a key registered on this computer (UC-44 E15.3).
+            message = f"no key {this_computer} is registered on this computer"
+            raise UnknownIdentifierError(message)
+        return this_computer
+
+    def _founders_first_key(self) -> ComputerKeyId | None:
+        """Give the founder's first key, which the organisation trusts without a countersignature.
+
+        Steps that call it: get_computer_key_state 3.
+
+        The chain of trust names it once the founding record has arrived (D-954). Before that,
+        this store's founding row comes from the founding that this computer made or from the
+        founding record whose fingerprint the join code carried, so its key is the founder's
+        (D-772).
+        """
+        chained = founder_key(self._own)
+        if chained is not None:
+            return chained
+        with self._own.transaction() as connection:
+            founding = MembershipRows(connection).founding_record()
+        return None if founding is None else founding.computer_key
+
+    def _find_joined_organisation(self, organisation: OrganisationId) -> Organisation:
+        """Give the organisation of this store when it is the one that the caller names.
+
+        Steps that call it: get_sign_up_prefill 3 and get_sign_up_result 2.
+
+        Raises:
+            UnknownIdentifierError: When this store holds no organisation of the identifier.
+        """
+        joined = self._find_organisation()
+        if joined.id != organisation:
+            # P2 makes the caller name the organisation that list_organisations_found gave, and
+            # each local store holds one organisation (UC-44 main.2; D-776).
+            message = f"this store holds no organisation {organisation}"
+            raise UnknownIdentifierError(message)
+        return joined
+
+    def _signed_up_person(self, storage_account: StorageAccountId | None) -> PersonId:
+        """Give the person whom the account names, or on a network drive the login's person.
+
+        Steps that call it: get_sign_up_result 2.
+
+        A network drive has no accounts, so no account names her; the person of this login is the
+        one whose key the login's secure store holds (UC-44 E3, D-885).
+
+        Raises:
+            UnknownIdentifierError: When nobody of the organisation matches.
+        """
+        a_person = self._find_person_by_account(storage_account)
+        if a_person is not None:
+            return a_person.id
+        named = (
+            None
+            if storage_account is not None
+            else LocalLogin(
+                self._people_with_a_key_here, self._person_named_here, account=None
+            ).signed_in_person()
+        )
+        if named is None:
+            # P3 makes the caller ask only after sign_up or register_computer_key (UC-44 main.4).
+            message = f"no person of the organisation matches the account {storage_account}"
+            raise UnknownIdentifierError(message)
+        return named
+
+    @staticmethod
+    def _commitment_text() -> str:
+        """Give the text of the confidentiality commitment that the organisation wrote (D-959).
+
+        Steps that call it: get_sign_up_prefill 3, the design's view of the commitment.
+
+        No operation of the catalog writes the commitment: the founding checklist names the step
+        «WriteConfidentialityCommitment» (UC-46 main.4) and no record carries its text. The text
+        stays empty until task S-COMMIT adds the operation that writes it, and the docs page
+        lists the gap.
+        """
+        return ""
 
     def _storage_facts(
         self, storage: StorageKind, account_kind: AccountKind | None
@@ -3050,6 +3241,47 @@ class Synchronisation:
                 continue
         message = "this computer holds no key of the coordinator, so it cannot sign her act"
         raise SigningKeyMissingError(message)
+
+
+def _organisation_found(folder: SharedFolderReading) -> OrganisationFound | None:
+    """Give what the sign-up screen shows of a folder whose founding record counts (UC-44 main.2).
+
+    The record counts when its founder's signature checks and its file names the organisation,
+    whose name the person confirms (D-268).
+
+    Args:
+        folder: A folder that the storage shares with her, with its founding record.
+
+    Returns:
+        The organisation, its name and who shared the folder; None when the record does not
+        count or the folder holds none.
+    """
+    founding = folder.founding_record
+    if founding is None or not founding.signature_valid or founding.organisation_name is None:
+        return None
+    return OrganisationFound(
+        organisation=founding.organisation,
+        name=founding.organisation_name,
+        shared_by=folder.folder.shared_by,
+    )
+
+
+def _founding_fingerprints(join_codes: set[str]) -> frozenset[str]:
+    """Read the founding record's fingerprint out of each join code that reads (D-772).
+
+    Args:
+        join_codes: The codes that the person pasted.
+
+    Returns:
+        The fingerprints; a text that reads as no join code adds none (UC-44 E11.1).
+    """
+    found: set[str] = set()
+    for code in join_codes:
+        try:
+            found.add(read_join_code(code).founding_fingerprint)
+        except ValueError:
+            continue
+    return frozenset(found)
 
 
 def _signed_up(a_person: Person | None, storage_account: StorageAccountId | None) -> Person:
