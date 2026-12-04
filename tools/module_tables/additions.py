@@ -62,6 +62,11 @@ _UNSAVED_WORK: Final = (
     "computer is no record, so no replay clears it (D-1050, UC-02 E2)"
 )
 
+_FIELD_VERSIONS: Final = (
+    "D-265 and D-580: a change of a field, a value or a number field's setting is a new record "
+    "that supersedes the last one, and D-370: the version that arrives first counts"
+)
+
 _CATALOGUE_VERSIONS: Final = (
     "D-265 and D-580: a change of the catalogue is a new record that supersedes the last one, "
     "and D-370: the version that arrives first counts"
@@ -561,6 +566,21 @@ ADDITIONS: Final[Mapping[Module, tuple[Addition, ...]]] = MappingProxyType(
                 _UNSAVED_WORK,
                 (_required("person", "TEXT", "PersonId: who skipped or finished the guide"),),
                 key=("person",),
+            ),
+            Addition(
+                "field_version",
+                _FIELD_VERSIONS,
+                (
+                    _required("id", "TEXT", "RecordId: the record of the version"),
+                    _required("entity", "TEXT", "the field, value or setting it versions"),
+                    _required("record_type", "TEXT", "the record's type: its kind of entity"),
+                    _required("number", "INTEGER", "int: 1 for the record that creates it"),
+                    _optional("supersedes", "TEXT", "Optional[RecordId]: the version replaced"),
+                    _required("body", "TEXT", "JSON: the entity as the version gives it"),
+                    _optional("arrived_stamp", "TEXT", "Optional[DateTime] (D-1091): its arrival"),
+                    _required("counts", "INTEGER", "bool: judged once, when the record arrives"),
+                ),
+                indexes=(("entity",),),
             ),
         ),
         Module.SYNCHRONISATION: (

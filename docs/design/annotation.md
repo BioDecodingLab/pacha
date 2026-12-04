@@ -729,6 +729,41 @@ The pure function `fields_in_order` in `annotation/answering.py` holds the order
 
 The local API serves the query at its own address and admits annotators alone ([D-190](../decisions.md#phase-2-requirements-september-to-november-2026), S1 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)).
 
+## How the observation fields keep their versions
+
+The command `create_observation_field` of [UC-43](../use-cases/UC-43.md) is built. A field, a value and a number field's setting are each their own record, and a later change makes a new record that supersedes the version it replaces, so the history keeps every earlier name ([D-265](../decisions.md#records-and-trust), [D-580](../decisions.md#records-and-trust)). The following table gives the records of one act and the rows that the handlers derive from them:
+
+| Record of the act | Written when | Rows derived |
+|---|---|---|
+| `ObservationField`, version 1, whose identifier is the field's | Always; the body holds the whole field, readers included | `observation_field`, `observation_field_dependents`, and `number_field` for a number |
+| `NumberFieldSetting` | The kind is number; it names the rule version in force, the range and the tolerance | `number_field_setting` |
+| `FieldValue`, version 1, one per row with a name | The draft holds values; each takes the next place in the list | `field_value` |
+
+The handlers of `pacha.annotation.field_records` keep each version in `field_version`, then rebuild the shown rows from what they keep. `pacha.annotation.field_reads` reads a field back with its values, its dependencies, its dependents, its answers and its version in force. The following table gives the rules that arrival applies ([D-370](../decisions.md#records-and-trust)):
+
+| Rule | What the code does |
+|---|---|
+| Name held first | A creation counts only when no other field that PACHA gave, or whose creation arrived and counts, holds one of its names in any language, whatever the capitals ([UC-43 E1](../use-cases/UC-43.md), [I-72](../domain-model/annotation.md#rules)). The author's waiting creation hides once such a rival arrives, and stays in `field_version` with `counts = 0`, which a notice reads. |
+| One individual field | The same rule gives the one place of the individual field to the creation that arrived first ([I-50](../domain-model/annotation.md#rules)). |
+| Any order | Each handler rebuilds the field's rows from every version the file keeps, so a value that arrives before its field shows once the field arrives. A field whose creation does not count shows no value and no setting. |
+| Refused act | A record that fails the arrival check, such as one signed by a person without the expert or coordinator role, leaves no row ([D-801](../decisions.md#phase-2-requirements-september-to-november-2026), CE-6). |
+| Judged once | Each arrival is judged once, from the records that arrived before it, so a replay in arrival order rebuilds the same rows (C52 of [D-1079](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026), [D-1091](../decisions.md#design-points-fixed-before-the-code)). |
+
+For example, a coordinator and an expert save «Altura de la vegetación» on two computers before either sees the other's act. The expert's file reaches the cloud first. Every computer then shows the expert's field with its values, and the coordinator's field stays in the history, not counted.
+
+`create_observation_field` refuses a name that another field holds in one of its languages (exception X1) and a second individual field (X2) before it writes. It also refuses a draft whose two values share a name ([I-72](../domain-model/annotation.md#rules)).
+
+The code decides the following points that the design leaves open. The planner may reopen each ([D-1114](../decisions.md#how-the-coding-runs)):
+
+| Point | Decision |
+|---|---|
+| Given fields | PACHA derives the identifier of each default field and value as a UUID version 5, and a record identifier is a UUID version 7. The first change of a given field therefore names no superseded record, and its body says version 2. |
+| Rule version | `ConsensusRule` is no data class yet, so `NumberFieldSetting.create` takes the identifier of the rule version in force, which the service reads from `consensus_rule`. |
+| Signatures of the fields: time and place | `ObservationField.create`, `FieldValue.create` and `NumberFieldSetting.create` take the trusted time `made_at`, and `add_values` takes `added_at`, since a domain class never reads the clock. `FieldValue.create` and `add_values` take the place in the list, which the class diagram lacks ([UC-43](../use-cases/UC-43.md) shows the values in order). |
+| The reading | `ObservationField` carries `values`, `dependents` and `answers`, derived from rows as `Individual` carries its photos. No record carries them. |
+| Draft checks | `refuse_unfit_draft` raises `InvalidInputError` for a draft that the screen never offers: a second species field, a number without its unit, range or tolerance, or with a list, and an individual field with a list ([I-15](../domain-model/annotation.md#rules), [I-50](../domain-model/annotation.md#rules), [D-803](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| Columns of other owners | The handlers never change `fixed`, `model_on`, `camtrap_column` or `models` of a field, since PACHA and Models and datasets own them. |
+
 ## How a query travels
 
 A query reads the module's read models and changes nothing. The following steps follow `get_open_assignment` (UC-01):
