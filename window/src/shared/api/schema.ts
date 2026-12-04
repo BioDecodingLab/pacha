@@ -16752,6 +16752,14 @@ export interface components {
              */
             lock: string;
         };
+        /** ChangeBatchRefusal */
+        ChangeBatchRefusal: {
+            /**
+             * Exception
+             * @constant
+             */
+            exception: "PartitionLockLapsed";
+        };
         /** ChangeDisplayNameInput */
         ChangeDisplayNameInput: {
             /** Display Name */
@@ -37694,6 +37702,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnknownIdentifierRefusal"];
+                };
+            };
+            /** @description A condition of the contract forbids the act. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChangeBatchRefusal"];
                 };
             };
             /** @description The input is not valid. */

@@ -1224,6 +1224,35 @@ def _split(
     return [_regroup(source, rest, facts), offcut]
 
 
+@dataclass(frozen=True, slots=True)
+class Freed:
+    """What freeing the unanswered sequences of a batch makes.
+
+    Attributes:
+        freeing: The freeing, which ends the memberships of the sequences nobody answered.
+        cancelled: Whether the freeing left the batch no sequence, which cancels the batch.
+        closings: The cancellation of each assignment that was Issued or Being worked, which only a
+            freeing that cancels the batch makes.
+    """
+
+    freeing: "Freeing"
+    cancelled: bool
+    closings: "tuple[Cancellation, ...]" = ()
+
+
+@dataclass(frozen=True, slots=True)
+class BatchCancellation:
+    """What a batch's cancellation makes: one closing for each open assignment, and a discard.
+
+    Attributes:
+        closings: The cancellation of each assignment that was Issued or Being worked.
+        discard: The discard of the batch's answers, or None when she keeps them.
+    """
+
+    closings: "tuple[Cancellation, ...]"
+    discard: "Discard | None"
+
+
 # pylint: disable-next=too-many-public-methods,too-many-instance-attributes  # The design gives each method and attribute.
 class Batch:
     """A set of sequences or doubtful fields, prepared for distribution.
@@ -1405,19 +1434,49 @@ class Batch:
         self.holders.add(new_assignment.holder)
         self.people.add(new_assignment.holder)
 
-    def delete(self) -> "Batch":
-        """Delegated step: carries out part of an operation on the data this object holds.
+    def delete(self, deleted_at: dt.datetime, *, answered: bool) -> "Batch":
+        """Delete the batch, which frees its sequences, when nobody holds it and it has no answer.
+
+        An assignment that is Issued or Being worked holds its batch, even before its person
+        opens it, and nobody holds a batch handed back without answers (D-518). Nothing is
+        destroyed in place: the batch keeps the date it was deleted (D-226, D-228). The batch
+        reads no clock, because a domain class never asks the computer for the time (D-371).
 
         Steps that call it: change_batch 11 and delete_batch 3.
+
+        Args:
+            deleted_at: The trusted time of the deletion.
+            answered: Whether an answer was given in the batch, which the service reads.
+
+        Returns:
+            The batch, deleted.
+
+        Raises:
+            ValueError: When the batch is not open, someone holds it, or it has answers.
         """
-        raise NotImplementedError
+        if self.state is not BatchState.OPEN:
+            message = f"batch {self.id} is {self.state}, and only an open batch is deleted"
+            raise ValueError(message)
+        if self.holders or answered:
+            message = f"batch {self.id} is held or has answers, so it cannot be deleted (D-518)"
+            raise ValueError(message)
+        return self.mark_deleted(deleted_at)
 
     def mark_deleted(self, deleted_at: dt.datetime) -> "Batch":
-        """Basic command: changes one attribute or one link of this object.
+        """Keep the date of the deletion; the state Deleted follows from it (D-235).
 
         Steps that call it: change_batch 11.2 and delete_batch 3.2.
+
+        Args:
+            deleted_at: The trusted time of the deletion.
+
+        Returns:
+            The batch.
         """
-        raise NotImplementedError
+        self.deleted_at = deleted_at
+        self.state = BatchState.DELETED
+        self.on_offer = False
+        return self
 
     def may_be_held_by(self, reading: PersonReading) -> bool:
         """Tell whether a coordinator may name this person on the batch.
@@ -1564,26 +1623,82 @@ class Batch:
         """
         raise NotImplementedError
 
-    def cancel(self, reason: str, answers: AnswerDisposition) -> list[Record]:
-        """Delegated step: carries out part of an operation on the data this object holds.
+    def cancel(  # pylint: disable=too-many-arguments  # The batch reads no clock and no rows, so the service passes what it needs.
+        self,
+        reason: str,
+        answers: AnswerDisposition,
+        *,
+        cancelled_at: dt.datetime,
+        open_assignments: Collection["BatchAssignment"],
+        answers_given: Collection[ObservationId],
+    ) -> "BatchCancellation":
+        """Cancel the batch, close its open assignments and discard its answers if asked.
+
+        The batch asks each assignment that is Issued or Being worked to close itself as
+        cancelled, since an assignment holds its closing (A7, A201). She keeps or discards the
+        answers given in the batch, and PACHA keeps using the answers she keeps (UC-06 V6.1).
 
         Steps that call it: cancel_batch 3.
+
+        Args:
+            reason: Her reason, which every closing and the discard carry.
+            answers: Whether the answers given in the batch stay or are discarded.
+            cancelled_at: The trusted time of the act.
+            open_assignments: The assignments of the batch that are Issued or Being worked.
+            answers_given: The answers given in the batch, which a discard names.
+
+        Returns:
+            The closings and, when she discards, the discard.
+
+        Raises:
+            ValueError: When the batch is not open, or an assignment is not open.
         """
-        raise NotImplementedError
+        if self.state is not BatchState.OPEN:
+            message = f"batch {self.id} is {self.state}, and only an open batch is cancelled"
+            raise ValueError(message)
+        self.mark_cancelled(reason)
+        closings = tuple(a.close_as_cancelled(reason, cancelled_at) for a in open_assignments)
+        discard = None
+        if answers is AnswerDisposition.DISCARD:
+            discard = self.discard_answers(reason, discarded_at=cancelled_at, answers=answers_given)
+        return BatchCancellation(closings, discard)
 
     def mark_cancelled(self, reason: str) -> "Batch":
-        """Basic command: changes one attribute or one link of this object.
+        """Keep the reason of the cancellation; the state Cancelled follows from it (D-235).
 
-        Steps that call it: cancel_batch 3.1.
+        Steps that call it: cancel_batch 3.1 and free_unanswered_sequences 3.3.
+
+        Args:
+            reason: The coordinator's reason.
+
+        Returns:
+            The batch.
         """
-        raise NotImplementedError
+        self.cancel_reason = reason
+        self.state = BatchState.CANCELLED
+        self.on_offer = False
+        return self
 
-    def discard_answers(self, reason: str) -> "Discard":
-        """Delegated step: carries out part of an operation on the data this object holds.
+    def discard_answers(
+        self, reason: str, *, discarded_at: dt.datetime, answers: Collection[ObservationId]
+    ) -> "Discard":
+        """Make the discard of the answers given in the batch, with the coordinator's reason.
 
-        Steps that call it: discard_batch_answers 3.
+        The batch holds the answers it collected, so it makes the discard (s13.4.1). An answer
+        stays in the history, marked not counted, and any coordinator may count it later
+        (UC-06 V10.2; CE-7, D-900).
+
+        Steps that call it: discard_batch_answers 3 and cancel_batch 3.4.
+
+        Args:
+            reason: The coordinator's reason.
+            discarded_at: The trusted time of the act.
+            answers: Every answer given in the batch.
+
+        Returns:
+            The discard.
         """
-        raise NotImplementedError
+        return Discard.create(answers, discarded_at, reason, batch=self.id)
 
     def get_code(self) -> BatchCode:
         """Basic query: returns stored data and changes nothing.
@@ -3955,17 +4070,48 @@ class AnnotationBatch(Batch):
             ValueError: When the proposal holds no sequence, or names one twice, since a batch
                 holds a sequence once and never stays empty (UC-06 V1).
         """
-        if not p.sequences:
-            message = f"proposed batch {p.key} holds no sequence, and a batch is never empty"
+        return self.admit(p.sequences, made_at=made_at, label=p.key)
+
+    def admit(
+        self,
+        sequences: tuple[SequenceId, ...],
+        *,
+        made_at: dt.datetime,
+        label: str,
+        ranks: Mapping[SequenceId, int] | None = None,
+    ) -> "list[BatchMembership]":
+        """Admit each given sequence, each from the moment the batch is made.
+
+        A change that splits, merges or moves batches admits the sequences of the batches it
+        reshapes and keeps the rank of each one cut from a prioritised set (UC-06 V3.2, V9.4).
+
+        Steps that call it: accept_partition 5, change_batch 4.
+
+        Args:
+            sequences: The sequences the batch holds, in order.
+            made_at: The trusted time at which the memberships start.
+            label: What names the cut in an error message.
+            ranks: The rank of each sequence cut from a prioritised set, when it has one.
+
+        Returns:
+            One membership for each sequence, in the given order.
+
+        Raises:
+            ValueError: When no sequence is given, or one is named twice, since a batch holds a
+                sequence once and never stays empty (UC-06 V1).
+        """
+        if not sequences:
+            message = f"{label} holds no sequence, and a batch is never empty"
             raise ValueError(message)
-        if len(set(p.sequences)) != len(p.sequences):
-            message = f"proposed batch {p.key} names a sequence twice"
+        if len(set(sequences)) != len(sequences):
+            message = f"{label} names a sequence twice"
             raise ValueError(message)
+        known = {} if ranks is None else ranks
         memberships = [
-            BatchMembership.create(self.id, sequence, Interval(made_at, None), None)
-            for sequence in p.sequences
+            BatchMembership.create(self.id, sequence, Interval(made_at, None), known.get(sequence))
+            for sequence in sequences
         ]
-        self.sequences.update(p.sequences)
+        self.sequences.update(sequences)
         return memberships
 
     def body(self) -> dict[str, JsonValue]:
@@ -3983,26 +4129,101 @@ class AnnotationBatch(Batch):
             "computed_difficulty": self.computed_difficulty.value,
         }
 
-    def free(self, sequences: list[SequenceId], reason: str) -> "Freeing":
-        """Delegated step: carries out part of an operation on the data this object holds.
+    def free(
+        self,
+        sequences: Collection[SequenceId],
+        reason: str,
+        *,
+        freed_at: dt.datetime,
+        memberships: Collection["BatchMembership"],
+    ) -> "Freeing":
+        """Free the given sequences, which the batch no longer holds from then on.
+
+        The batch holds its memberships (A231), so it makes the freeing and ends them. The
+        memberships come as an argument because the batch keeps only its set of sequences, and
+        the service reads the rows. A sequence that nothing holds in the batch is no sequence to
+        free.
 
         Steps that call it: change_batch 13.
-        """
-        raise NotImplementedError
 
-    def free_unanswered(self, reason: str) -> list[Record]:
-        """Delegated step: carries out part of an operation on the data this object holds.
+        Args:
+            sequences: The sequences that leave the batch, at least one.
+            reason: The coordinator's reason.
+            freed_at: The trusted time of the act.
+            memberships: The batch's memberships, those that ended included.
+
+        Returns:
+            The freeing, which names each membership it ends.
+
+        Raises:
+            ValueError: When a sequence is not one that the batch holds, or none is given.
+        """
+        leaving = set(sequences)
+        ending = {m for m in memberships if m.held and m.sequence in leaving}
+        if not leaving or {m.sequence for m in ending} != leaving:
+            message = f"batch {self.id} does not hold each of the {len(leaving)} sequences to free"
+            raise ValueError(message)
+        self.sequences -= leaving
+        return Freeing.create(ending, freed_at, reason)
+
+    def free_unanswered(  # pylint: disable=too-many-arguments  # The batch reads no clock and no rows, so the service passes them.
+        self,
+        reason: str,
+        *,
+        freed_at: dt.datetime,
+        memberships: Collection["BatchMembership"],
+        answered: Collection[SequenceId],
+        open_assignments: Collection["BatchAssignment"],
+    ) -> "Freed":
+        """Free every sequence that nobody has answered in the batch; cancel it if none is left.
+
+        An answer that reaches the cloud store later from an outbox does not count (UC-06 V8.2,
+        UC-02 E10). When nobody answered any sequence, the freeing frees them all and cancels the
+        batch, as a cancellation does, so each assignment that is Issued or Being worked closes
+        as cancelled (UC-06 V6.2, V8.2).
 
         Steps that call it: free_unanswered_sequences 3.
+
+        Args:
+            reason: The coordinator's reason.
+            freed_at: The trusted time of the act.
+            memberships: The batch's memberships, those that ended included.
+            answered: The sequences with an answer given in this batch.
+            open_assignments: The assignments of the batch that are Issued or Being worked.
+
+        Returns:
+            The freeing, and whether the batch is cancelled with it and the closings that
+            follow.
+
+        Raises:
+            ValueError: When every sequence of the batch has an answer, so none is left to free,
+                or, when the batch is cancelled, an assignment is not open.
         """
-        raise NotImplementedError
+        held = {m.sequence for m in memberships if m.held}
+        unanswered = held - set(answered)
+        if not unanswered:
+            message = f"every sequence of batch {self.id} has an answer, so none is left to free"
+            raise ValueError(message)
+        freeing = self.free(unanswered, reason, freed_at=freed_at, memberships=memberships)
+        cancelled = unanswered == held
+        if not cancelled:
+            return Freed(freeing, cancelled=False)
+        self.mark_cancelled(reason)
+        closings = tuple(a.close_as_cancelled(reason, freed_at) for a in open_assignments)
+        return Freed(freeing, cancelled=True, closings=closings)
 
     def mark_cancelled(self, reason: str) -> Batch:
-        """Basic command: changes one attribute or one link of this object.
+        """Keep the reason of the cancellation, as every batch does (C11 of D-1066).
 
         Steps that call it: free_unanswered_sequences 3.3.
+
+        Args:
+            reason: The coordinator's reason.
+
+        Returns:
+            The batch.
         """
-        raise NotImplementedError
+        return super().mark_cancelled(reason)
 
     def release(self) -> "AnnotationBatch":
         """Put the batch back on the offer after a hand-back for a media problem held it off.
@@ -4172,16 +4393,40 @@ class ReviewBatch(Batch):
         Raises:
             ValueError: When the proposal holds no doubtful field or names one twice.
         """
-        if not p.doubtful_fields:
-            message = f"proposed batch {p.key} holds no doubtful field, and a batch is never empty"
+        named = tuple((doubt.sequence, doubt.field) for doubt in p.doubtful_fields)
+        return self.hold(named, made_at=made_at, label=f"proposed batch {p.key}")
+
+    def hold(
+        self,
+        doubts: tuple[tuple[SequenceId, ObservationFieldId], ...],
+        *,
+        made_at: dt.datetime,
+        label: str,
+    ) -> "list[HeldField]":
+        """Hold each given doubtful field, each from the moment the batch is made.
+
+        Steps that call it: accept_partition 9 and change_batch 8.
+
+        Args:
+            doubts: The sequence and the field of each doubtful field, in order.
+            made_at: The trusted time at which the holdings start.
+            label: What names the cut in an error message.
+
+        Returns:
+            One held field for each doubtful field, in the given order.
+
+        Raises:
+            ValueError: When none is given or one is named twice.
+        """
+        if not doubts:
+            message = f"{label} holds no doubtful field, and a batch is never empty"
             raise ValueError(message)
-        named = [(doubt.sequence, doubt.field) for doubt in p.doubtful_fields]
-        if len(set(named)) != len(named):
-            message = f"proposed batch {p.key} names a doubtful field twice"
+        if len(set(doubts)) != len(doubts):
+            message = f"{label} names a doubtful field twice"
             raise ValueError(message)
         return [
-            HeldField.create(self, doubt.field, Interval(made_at, None), sequence=doubt.sequence)
-            for doubt in p.doubtful_fields
+            HeldField.create(self, field, Interval(made_at, None), sequence=sequence)
+            for sequence, field in doubts
         ]
 
     def body(self) -> dict[str, JsonValue]:
@@ -4983,11 +5228,28 @@ class BatchAssignment(Assignment):
         raise NotImplementedError
 
     def close_as_cancelled(self, reason: str, closed_at: dt.datetime) -> "Cancellation":
-        """Delegated step: carries out part of an operation on the data this object holds.
+        """Close the assignment as cancelled, which an assignment does once and only while open.
+
+        The assignment holds its closing (A201), so it makes the cancellation. A cancelled
+        batch's assignment keeps the answers its person gave, whether PACHA keeps them or not
+        (UC-06 V6.2).
 
         Steps that call it: cancel_batch 3.3.
+
+        Args:
+            reason: The coordinator's reason.
+            closed_at: The trusted time of the act.
+
+        Returns:
+            The cancellation.
+
+        Raises:
+            ValueError: When the assignment is neither Issued nor Being worked.
         """
-        raise NotImplementedError
+        if self.state not in {AssignmentState.ISSUED, AssignmentState.BEING_WORKED}:
+            message = f"assignment {self.id} is {self.state}, and only an open one is cancelled"
+            raise ValueError(message)
+        return Cancellation.create(self.id, closed_at, reason)
 
     def cancel(self, reason: str, discarded_fields: set[ObservationFieldId]) -> list[Record]:
         """Delegated step: carries out part of an operation on the data this object holds.
@@ -5208,14 +5470,58 @@ class Cancellation(AssignmentClosing):
     """
 
     reason: str
+    id: RecordId
+    assignment: AssignmentId
+
+    record_type: ClassVar[str] = "Cancellation"
+
+    def __init__(
+        self,
+        identifier: RecordId,
+        assignment: AssignmentId,
+        closed_at: dt.datetime,
+        reason: str,
+    ) -> None:
+        """Start the cancellation of one assignment.
+
+        Args:
+            identifier: The identifier of the cancellation's record.
+            assignment: The assignment it closes.
+            closed_at: When the coordinator closed it.
+            reason: Her reason.
+        """
+        self.id = identifier
+        self.assignment = assignment
+        self.closed_at = closed_at
+        self.reason = reason
 
     @classmethod
     def create(cls, assignment: AssignmentId, closed_at: dt.datetime, reason: str) -> Self:
-        """Creates an object of this class with its mandatory attributes and links.
+        """Create the cancellation of one assignment, with an identifier of its own.
 
         Steps that call it: cancel_batch 3.3.1 and cancel_assignment 3.2.
+
+        Args:
+            assignment: The assignment that the cancellation closes (A201).
+            closed_at: The trusted time of the act, which the identifier takes as its time.
+            reason: The coordinator's reason.
+
+        Returns:
+            The cancellation.
         """
-        raise NotImplementedError
+        return cls(RecordId(new_record_id(closed_at)), assignment, closed_at, reason)
+
+    def body(self) -> dict[str, JsonValue]:
+        """Write the cancellation as the body of its record, without the act's mark.
+
+        Returns:
+            The cancellation's fields as JSON values.
+        """
+        return {
+            "assignment": str(self.assignment),
+            "closed_at": _instant(self.closed_at),
+            "reason": self.reason,
+        }
 
 
 class MessageErasure:
@@ -5245,15 +5551,77 @@ class Discard:
 
     discarded_at: dt.datetime
     reason: str
+    id: RecordId
+    answers: frozenset[ObservationId]
+    batch: BatchId | None
+
+    record_type: ClassVar[str] = "Discard"
+
+    def __init__(  # pylint: disable=too-many-arguments  # A discard has these parts.
+        self,
+        identifier: RecordId,
+        answers: frozenset[ObservationId],
+        discarded_at: dt.datetime,
+        reason: str,
+        batch: BatchId | None,
+    ) -> None:
+        """Start the discard of a group of answers.
+
+        Args:
+            identifier: The identifier of the discard's record.
+            answers: The answers it stops from counting.
+            discarded_at: When the coordinator discarded them.
+            reason: Her reason.
+            batch: The batch the answers were given in, or None for answers of several batches.
+        """
+        self.id = identifier
+        self.answers = answers
+        self.discarded_at = discarded_at
+        self.reason = reason
+        self.batch = batch
 
     @classmethod
-    def create(cls, answers_on_fields: set[Answer], discarded_at: dt.datetime, reason: str) -> Self:
-        """Creates an object of this class with its mandatory attributes and links.
+    def create(
+        cls,
+        answers: Collection[ObservationId],
+        discarded_at: dt.datetime,
+        reason: str,
+        *,
+        batch: BatchId | None = None,
+    ) -> Self:
+        """Create the discard of a group of answers, with an identifier of its own.
+
+        The class diagram passes the answers as objects (A200). The discard names them by their
+        identifiers, since a record names nothing else and the batch reads no answer's data.
 
         Steps that call it: reassign_assignment 8.4, cancel_batch 3.4, discard_batch_answers 3.2,
         cancel_assignment 3.3, discard_assignment_answers 3.2 and exclude_person_answers 4.
+
+        Args:
+            answers: The answers that the discard names.
+            discarded_at: The trusted time of the act, which the identifier takes as its time.
+            reason: The coordinator's reason.
+            batch: The batch the answers were given in, when they all come from one.
+
+        Returns:
+            The discard.
         """
-        raise NotImplementedError
+        return cls(
+            RecordId(new_record_id(discarded_at)), frozenset(answers), discarded_at, reason, batch
+        )
+
+    def body(self) -> dict[str, JsonValue]:
+        """Write the discard as the body of its record, without the act's mark.
+
+        Returns:
+            The discard's fields as JSON values.
+        """
+        return {
+            "batch": None if self.batch is None else str(self.batch),
+            "answers": _id_list(sorted(self.answers, key=str)),
+            "discarded_at": _instant(self.discarded_at),
+            "reason": self.reason,
+        }
 
 
 class Freeing:
@@ -5264,14 +5632,76 @@ class Freeing:
 
     freed_at: dt.datetime
     reason: str
+    id: RecordId
+    batch: BatchId
+    memberships: tuple[BatchMembership, ...]
+
+    record_type: ClassVar[str] = "Freeing"
+
+    def __init__(
+        self,
+        identifier: RecordId,
+        batch: BatchId,
+        memberships: tuple[BatchMembership, ...],
+        freed_at: dt.datetime,
+        reason: str,
+    ) -> None:
+        """Start the freeing of the memberships that one batch holds.
+
+        Args:
+            identifier: The identifier of the freeing's record.
+            batch: The batch that the memberships belong to.
+            memberships: The memberships it ends, at least one.
+            freed_at: When the coordinator freed them.
+            reason: Her reason.
+        """
+        self.id = identifier
+        self.batch = batch
+        self.memberships = memberships
+        self.freed_at = freed_at
+        self.reason = reason
 
     @classmethod
     def create(cls, memberships: set[BatchMembership], freed_at: dt.datetime, reason: str) -> Self:
-        """Creates an object of this class with its mandatory attributes and links.
+        """Create the freeing of memberships of one batch, with an identifier of its own.
 
         Steps that call it: change_batch 13.2 and free_unanswered_sequences 3.2.
+
+        Args:
+            memberships: The memberships that the freeing ends (A233).
+            freed_at: The trusted time of the act, which the identifier takes as its time.
+            reason: The coordinator's reason.
+
+        Returns:
+            The freeing.
+
+        Raises:
+            ValueError: When no membership is given, or they belong to different batches, since a
+                freeing takes the sequences out of one batch.
         """
-        raise NotImplementedError
+        batches = {membership.batch for membership in memberships}
+        if len(batches) != 1:
+            message = f"a freeing ends memberships of one batch, not of {len(batches)}"
+            raise ValueError(message)
+        ordered = tuple(sorted(memberships, key=lambda membership: str(membership.id)))
+        return cls(RecordId(new_record_id(freed_at)), batches.pop(), ordered, freed_at, reason)
+
+    def body(self) -> dict[str, JsonValue]:
+        """Write the freeing as the body of its record, without the act's mark.
+
+        The body names the memberships and their sequences, since the arrival check of a freeing
+        asks whether an answer reached any of those sequences first (UC-06 V8.2).
+
+        Returns:
+            The freeing's fields as JSON values.
+        """
+        return {
+            "batch": str(self.batch),
+            "memberships": [str(membership.id) for membership in self.memberships],
+            "sequences": [str(membership.sequence) for membership in self.memberships],
+            "freed_at": _instant(self.freed_at),
+            "reason": self.reason,
+        }
 
 
 class HeldField:
