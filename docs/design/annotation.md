@@ -4,7 +4,7 @@
 
 ## Overview
 
-Annotation, module BC1, hands out batches of sequences, records the answers of annotators and experts, and derives the state of each field with the consensus rule. The module is an event-sourced domain model with CQRS: every answer is a record, and SQLite read models answer the queries ([D-1050](../decisions.md#technology-of-the-modules)). The consensus vote is a Rust loop, so each rule exists once ([D-1046](../decisions.md#technology-of-the-modules)), and it adds whole millionths of a point, so every computer reaches the same total ([D-1044](../decisions.md#technology-of-the-modules)). The design has two files, BC1a and BC1b, because of the module's size, and this page merges them. The page holds 80 design classes, the services and stores, the path of one command and one query, and 227 operations by use case. [D-1056](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) makes a saved record the event, and [D-1085](../decisions.md#design-points-fixed-before-the-code) and [D-1095](../decisions.md#design-points-fixed-before-the-code) make every computer draw the same random check. [D-1098](../decisions.md#design-points-fixed-before-the-code) gives Annotation's subscriber the default rule and fields of a new organisation. The three partition commands lock a level, create batches and end the lock, and a lock holds until 10 minutes after its holder's computer last answered ([D-904](../decisions.md#phase-2-requirements-september-to-november-2026)). A take writes one assignment record, which counts only if it is among the first that the batch's limit allows ([D-370](../decisions.md#records-and-trust)). The subscriber judges each field again with the consensus rule after every answer, flag and rule version that arrives, so every computer derives the same states ([D-694](../decisions.md#phase-2-requirements-september-to-november-2026)). The subscriber keeps the values of each Final field beside its state, so no reader runs the rule again ([D-1046](../decisions.md#technology-of-the-modules)). The rule's cases follow: a sensitive species needs experts ([D-741](../decisions.md#consensus-and-review)), a blank has its own weights and the detector's vote ([D-277](../decisions.md#consensus-and-review)), an expert's unknown is a vote ([D-748](../decisions.md#phase-2-requirements-september-to-november-2026)), and the experts of a flag or a sensitive species are waived while the organisation has none ([D-273](../decisions.md#phase-2-requirements-september-to-november-2026)).
+Annotation, module BC1, hands out batches of sequences, records the answers of annotators and experts, and derives the state of each field with the consensus rule. The module is an event-sourced domain model with CQRS: every answer is a record, and SQLite read models answer the queries ([D-1050](../decisions.md#technology-of-the-modules)). The consensus vote is a Rust loop, so each rule exists once ([D-1046](../decisions.md#technology-of-the-modules)), and it adds whole millionths of a point, so every computer reaches the same total ([D-1044](../decisions.md#technology-of-the-modules)). The design has two files, BC1a and BC1b, because of the module's size, and this page merges them. The page holds 80 design classes, the services and stores, the path of one command and one query, and 228 operations by use case. [D-1056](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) makes a saved record the event, and [D-1085](../decisions.md#design-points-fixed-before-the-code) and [D-1095](../decisions.md#design-points-fixed-before-the-code) make every computer draw the same random check. [D-1098](../decisions.md#design-points-fixed-before-the-code) gives Annotation's subscriber the default rule and fields of a new organisation. The three partition commands lock a level, create batches and end the lock, and a lock holds until 10 minutes after its holder's computer last answered ([D-904](../decisions.md#phase-2-requirements-september-to-november-2026)). A take writes one assignment record, which counts only if it is among the first that the batch's limit allows ([D-370](../decisions.md#records-and-trust)). The subscriber judges each field again with the consensus rule after every answer, flag and rule version that arrives, so every computer derives the same states ([D-694](../decisions.md#phase-2-requirements-september-to-november-2026)). The subscriber keeps the values of each Final field beside its state, so no reader runs the rule again ([D-1046](../decisions.md#technology-of-the-modules)). The rule's cases follow: a sensitive species needs experts ([D-741](../decisions.md#consensus-and-review)), a blank has its own weights and the detector's vote ([D-277](../decisions.md#consensus-and-review)), an expert's unknown is a vote ([D-748](../decisions.md#phase-2-requirements-september-to-november-2026)), and the experts of a flag or a sensitive species are waived while the organisation has none ([D-273](../decisions.md#phase-2-requirements-september-to-november-2026)).
 
 ## Background
 
@@ -744,6 +744,20 @@ The pure function `fields_in_order` in `annotation/answering.py` holds the order
 
 The local API serves the query at its own address and admits annotators alone ([D-190](../decisions.md#phase-2-requirements-september-to-november-2026), S1 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)).
 
+## What an ML practitioner reads of a job's field (UC-28)
+
+Two queries give the import of [UC-28](../use-cases/UC-28.md) its job, the observation field whose values the model proposes, and the values of that field. The import takes its job from `list_target_fields`, the fields that are not restricted, as the retraining of UC-34 does. That query's precondition «a model is Current» left its contract, because the first import happens while no model exists. The query `list_job_values` lists every value of the job's field, current and retired, so that a model's category mapped to a retired value still shows that value's name (UC-28 main step 1, E5.2 and V4.1). The following table gives the rules of its result:
+
+| Part | What the query gives |
+| --- | --- |
+| Name | The name as its author wrote it, with each translation beside it ([D-806](../decisions.md#phase-2-requirements-september-to-november-2026), [D-807](../decisions.md#phase-2-requirements-september-to-november-2026), [D-808](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| Species | The scientific name and rank of a species; another value carries neither. |
+| Status | Current or Retired, so the mapping dialog offers only the current values. |
+| Order | By name, compared without case and accents first, as `list_fields_to_answer` orders its fields. |
+| Restricted field | A field whose readers do not admit the ML practitioner gives no value ([D-955](../decisions.md#privacy-and-storage)). |
+
+The query exists because a mapping line holds a value's identifier alone, and `get_observation_field` admits only experts and coordinators. The planner decided both changes on 3 December 2026, and each stays reopenable ([D-1114](../decisions.md#how-the-coding-runs)). The role matrix admits ML practitioners alone to `list_job_values` ([D-190](../decisions.md#phase-2-requirements-september-to-november-2026)). The query has no body yet, so its address answers 501 and its contract test reports pending until a later task writes the body.
+
 ## How a query travels
 
 A query reads the module's read models and changes nothing. The following steps follow `get_open_assignment` (UC-01):
@@ -771,7 +785,7 @@ sequenceDiagram
 
 ## Operations by use case
 
-The module has 227 operations: 72 commands and 155 queries, 130 of them in BC1a and 97 in BC1b. The following table counts them by use case, and an operation that serves two use cases appears under both:
+The module has 228 operations: 72 commands and 156 queries, 130 of them in BC1a and 98 in BC1b. The following table counts them by use case, and an operation that serves two use cases appears under both:
 
 | Use case | Operations | Commands | Queries | Commands named |
 |---|---|---|---|---|
@@ -787,6 +801,7 @@ The module has 227 operations: 72 commands and 155 queries, 130 of them in BC1a 
 | UC-19 Escalate a sequence | 8 | 3 | 5 | `escalate_fields`, `give_back_field`, `hand_back_overdue_assignments` |
 | UC-20 Prioritise sequences for annotation | 5 | 1 | 4 | `release_prioritised_set` |
 | UC-21 Analyse observations | 2 | 1 | 1 | `doubt_field` |
+| UC-28 Import an external model | 2 | 0 | 2 | none |
 | UC-33 Run inference | 1 | 0 | 1 | none |
 | UC-34 Trigger retraining | 1 | 0 | 1 | none |
 | UC-36 Manage people | 3 | 1 | 2 | `exclude_person_answers` |

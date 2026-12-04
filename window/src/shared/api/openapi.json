@@ -28831,6 +28831,62 @@
         "title": "JobKitOffer",
         "type": "object"
       },
+      "JobValue": {
+        "additionalProperties": false,
+        "description": "Holds one value of a job's field, an item of what list_job_values returns.",
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "name_translations": {
+            "items": {
+              "$ref": "#/components/schemas/LocalisedText"
+            },
+            "title": "Name Translations",
+            "type": "array"
+          },
+          "rank": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TaxonRank"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scientific_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scientific Name"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ValueStatus"
+          },
+          "value": {
+            "format": "uuid",
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "name",
+          "name_translations",
+          "scientific_name",
+          "rank",
+          "status"
+        ],
+        "title": "JobValue",
+        "type": "object"
+      },
       "JoinDeploymentGroupInput": {
         "additionalProperties": false,
         "properties": {
@@ -31579,6 +31635,27 @@
         "title": "ListIssuedAssignmentsInput",
         "type": "object"
       },
+      "ListJobValuesInput": {
+        "additionalProperties": false,
+        "properties": {
+          "job": {
+            "format": "uuid",
+            "title": "Job",
+            "type": "string"
+          },
+          "ml_practitioner": {
+            "format": "uuid",
+            "title": "Ml Practitioner",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ml_practitioner",
+          "job"
+        ],
+        "title": "ListJobValuesInput",
+        "type": "object"
+      },
       "ListKnownIndividualsInput": {
         "additionalProperties": false,
         "properties": {
@@ -32098,6 +32175,21 @@
         "title": "ListProposedCategoryMappingsInput",
         "type": "object"
       },
+      "ListPublicModelsInput": {
+        "additionalProperties": false,
+        "properties": {
+          "ml_practitioner": {
+            "format": "uuid",
+            "title": "Ml Practitioner",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ml_practitioner"
+        ],
+        "title": "ListPublicModelsInput",
+        "type": "object"
+      },
       "ListRangeViolationsInput": {
         "additionalProperties": false,
         "properties": {
@@ -32258,6 +32350,21 @@
           "entries"
         ],
         "title": "ListRegisteredEntriesInput",
+        "type": "object"
+      },
+      "ListRegisteredModelsInput": {
+        "additionalProperties": false,
+        "properties": {
+          "member": {
+            "format": "uuid",
+            "title": "Member",
+            "type": "string"
+          }
+        },
+        "required": [
+          "member"
+        ],
+        "title": "ListRegisteredModelsInput",
         "type": "object"
       },
       "ListRegistrationOutcomesInput": {
@@ -35103,7 +35210,7 @@
         "type": "object"
       },
       "ModelKind": {
-        "description": "The values that ModelImportDeclaration.model_kind takes.",
+        "description": "The values that ModelImportDeclaration.model_kind takes.\n\nThe same values serve RegisteredModelRow.model_kind.",
         "enum": [
           "Detector",
           "Classifier"
@@ -35372,7 +35479,7 @@
         "type": "object"
       },
       "ModelState": {
-        "description": "The values that AcceptedModelSummary.state takes.\n\nThe same values serve ModelDecisionView.state, ModelRow.state, ModelStateNotice.state,\nModelSummary.state and 2 more.\n\nDeploy the model becomes Set the current model; the state Active becomes Current; the replaced\nmodel becomes Superseded (D-206). An imported public model may be put in use before any test,\nmarked 'sin probar'; it never labels anything by itself (D-851).",
+        "description": "The values that AcceptedModelSummary.state takes.\n\nThe same values serve ModelDecisionView.state, ModelRow.state, ModelStateNotice.state,\nModelSummary.state and 3 more.\n\nDeploy the model becomes Set the current model; the state Active becomes Current; the replaced\nmodel becomes Superseded (D-206). An imported public model may be put in use before any test,\nmarked 'sin probar'; it never labels anything by itself (D-851).",
         "enum": [
           "Registered",
           "Accepted",
@@ -35522,7 +35629,7 @@
       },
       "ModelToImport": {
         "additionalProperties": false,
-        "description": "Holds the model to import that list_proposed_category_mappings receives.",
+        "description": "Holds the model to import that list_proposed_category_mappings receives.\n\nEach public model that list_public_models returns takes this form too.",
         "properties": {
           "model_name": {
             "title": "Model Name",
@@ -41255,6 +41362,106 @@
           "registered_at"
         ],
         "title": "RegisteredEntry",
+        "type": "object"
+      },
+      "RegisteredModelRow": {
+        "additionalProperties": false,
+        "description": "Holds one registered model, an item of what list_registered_models returns.",
+        "properties": {
+          "dataset_version_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dataset Version Name"
+          },
+          "jobs": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Jobs",
+            "type": "array",
+            "uniqueItems": true
+          },
+          "local_use_only": {
+            "title": "Local Use Only",
+            "type": "boolean"
+          },
+          "model": {
+            "format": "uuid",
+            "title": "Model",
+            "type": "string"
+          },
+          "model_kind": {
+            "$ref": "#/components/schemas/ModelKind"
+          },
+          "model_name": {
+            "title": "Model Name",
+            "type": "string"
+          },
+          "model_size": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Size"
+          },
+          "model_version": {
+            "title": "Model Version",
+            "type": "string"
+          },
+          "public_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Public Source"
+          },
+          "state": {
+            "$ref": "#/components/schemas/ModelState"
+          },
+          "trained_here": {
+            "title": "Trained Here",
+            "type": "boolean"
+          },
+          "untested": {
+            "title": "Untested",
+            "type": "boolean"
+          },
+          "weights_retired": {
+            "title": "Weights Retired",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "model",
+          "model_name",
+          "model_version",
+          "model_size",
+          "model_kind",
+          "jobs",
+          "state",
+          "public_source",
+          "trained_here",
+          "dataset_version_name",
+          "weights_retired",
+          "untested",
+          "local_use_only"
+        ],
+        "title": "RegisteredModelRow",
         "type": "object"
       },
       "RegistrationOutcome": {
@@ -48827,7 +49034,7 @@
         "type": "string"
       },
       "TaxonRank": {
-        "description": "The values that AcceptedRank.rank takes.\n\nThe same values serve Answer.rank, AnswerView.rank, CategoryPreview.rank, ChoiceView.rank and 9\nmore.\n\nThe species field becomes Final at the finest rank the answers support; an answer counts at its\nrank and above (D-293). A coordinator sets each species group's accepted rank; a species field\nFinal there or finer lets the sequence complete (D-294).",
+        "description": "The values that AcceptedRank.rank takes.\n\nThe same values serve Answer.rank, AnswerView.rank, CategoryPreview.rank, ChoiceView.rank and 10\nmore.\n\nThe species field becomes Final at the finest rank the answers support; an answer counts at its\nrank and above (D-293). A coordinator sets each species group's accepted rank; a species field\nFinal there or finer lets the sequence complete (D-294).",
         "enum": [
           "species",
           "genus",
@@ -51669,7 +51876,7 @@
         "type": "object"
       },
       "ValueStatus": {
-        "description": "The values that FieldValueView.status takes.",
+        "description": "The values that FieldValueView.status takes.\n\nThe same values serve JobValue.status.",
         "enum": [
           "Current",
           "Retired"
@@ -67836,6 +68043,102 @@
           }
         },
         "summary": "Lists the assignments that now exist on the batches.",
+        "tags": [
+          "annotation"
+        ]
+      }
+    },
+    "/annotation/list_job_values": {
+      "post": {
+        "description": "Describe the input for the OpenAPI document; the route's own handler answers.",
+        "operationId": "list_job_values",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ListJobValuesInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/JobValue"
+                  },
+                  "title": "Response List Job Values",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoleRefusal"
+                }
+              }
+            },
+            "description": "The act is outside a role."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnknownIdentifierRefusal"
+                }
+              }
+            },
+            "description": "The input names nothing."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InputRefusal"
+                }
+              }
+            },
+            "description": "The input is not valid."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoreFault"
+                }
+              }
+            },
+            "description": "The result broke its type."
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotBuiltRefusal"
+                }
+              }
+            },
+            "description": "No task built it yet."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableRefusal"
+                }
+              }
+            },
+            "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          }
+        },
+        "summary": "Lists the values of the job's field, which a model's categories map to.",
         "tags": [
           "annotation"
         ]
@@ -102489,6 +102792,102 @@
         ]
       }
     },
+    "/models/list_public_models": {
+      "post": {
+        "description": "Describe the input for the OpenAPI document; the route's own handler answers.",
+        "operationId": "list_public_models",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ListPublicModelsInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ModelToImport"
+                  },
+                  "title": "Response List Public Models",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoleRefusal"
+                }
+              }
+            },
+            "description": "The act is outside a role."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnknownIdentifierRefusal"
+                }
+              }
+            },
+            "description": "The input names nothing."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InputRefusal"
+                }
+              }
+            },
+            "description": "The input is not valid."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoreFault"
+                }
+              }
+            },
+            "description": "The result broke its type."
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotBuiltRefusal"
+                }
+              }
+            },
+            "description": "No task built it yet."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableRefusal"
+                }
+              }
+            },
+            "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          }
+        },
+        "summary": "Lists the public models that this version of PACHA can download.",
+        "tags": [
+          "models"
+        ]
+      }
+    },
     "/models/list_recomputed_proposals": {
       "post": {
         "description": "Describe the input for the OpenAPI document; the route's own handler answers.",
@@ -102580,6 +102979,102 @@
           }
         },
         "summary": "Lists the proposals the model made again for the sequence.",
+        "tags": [
+          "models"
+        ]
+      }
+    },
+    "/models/list_registered_models": {
+      "post": {
+        "description": "Describe the input for the OpenAPI document; the route's own handler answers.",
+        "operationId": "list_registered_models",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ListRegisteredModelsInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/RegisteredModelRow"
+                  },
+                  "title": "Response List Registered Models",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoleRefusal"
+                }
+              }
+            },
+            "description": "The act is outside a role."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnknownIdentifierRefusal"
+                }
+              }
+            },
+            "description": "The input names nothing."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InputRefusal"
+                }
+              }
+            },
+            "description": "The input is not valid."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoreFault"
+                }
+              }
+            },
+            "description": "The result broke its type."
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotBuiltRefusal"
+                }
+              }
+            },
+            "description": "No task built it yet."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableRefusal"
+                }
+              }
+            },
+            "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          }
+        },
+        "summary": "Lists every model of the organisation, so that the actor selects one.",
         "tags": [
           "models"
         ]

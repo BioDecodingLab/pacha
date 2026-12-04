@@ -1538,7 +1538,10 @@ class MissingEvaluationReason(StrEnum):
 
 
 class ModelKind(StrEnum):
-    """The values that ModelImportDeclaration.model_kind takes."""
+    """The values that ModelImportDeclaration.model_kind takes.
+
+    The same values serve RegisteredModelRow.model_kind.
+    """
 
     DETECTOR = "Detector"
     CLASSIFIER = "Classifier"
@@ -1548,7 +1551,7 @@ class ModelState(StrEnum):
     """The values that AcceptedModelSummary.state takes.
 
     The same values serve ModelDecisionView.state, ModelRow.state, ModelStateNotice.state,
-    ModelSummary.state and 2 more.
+    ModelSummary.state and 3 more.
 
     Deploy the model becomes Set the current model; the state Active becomes Current; the replaced
     model becomes Superseded (D-206). An imported public model may be put in use before any test,
@@ -2388,7 +2391,7 @@ class TaskState(StrEnum):
 class TaxonRank(StrEnum):
     """The values that AcceptedRank.rank takes.
 
-    The same values serve Answer.rank, AnswerView.rank, CategoryPreview.rank, ChoiceView.rank and 9
+    The same values serve Answer.rank, AnswerView.rank, CategoryPreview.rank, ChoiceView.rank and 10
     more.
 
     The species field becomes Final at the finest rank the answers support; an answer counts at its
@@ -2587,7 +2590,10 @@ class ValidationMethod(StrEnum):
 
 
 class ValueStatus(StrEnum):
-    """The values that FieldValueView.status takes."""
+    """The values that FieldValueView.status takes.
+
+    The same values serve JobValue.status.
+    """
 
     CURRENT = "Current"
     RETIRED = "Retired"

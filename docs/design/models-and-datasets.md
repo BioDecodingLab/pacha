@@ -4,7 +4,7 @@
 
 ## Overview
 
-Models and datasets, module BC3, registers models, generates dataset versions, and starts, tracks and judges training runs, evaluations and inference runs. The module is a domain model behind ports and adapters ([D-1050](../decisions.md#technology-of-the-modules)). It keeps its data and rules in the Python core, and the models worker only runs models from job sheets ([D-1058](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The worker never opens a database, so a job has one way in and one way out, on a laptop and on an HPC ([D-1058](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). This page holds the module's 72 design classes, its services and stores, the path of one command and one query, and its 155 operations by use case. [D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) lets only this module write its file. [D-1079](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) has the module read the queue's order through a view of the Desktop shell and send the next job sheet itself. [D-1096](../decisions.md#design-points-fixed-before-the-code) queues a training run on a computer without the training pack. The worker exists as the package `pacha_worker`: it takes job sheets over a pipe, runs detectors with ONNX Runtime and returns their boxes, quick jobs first (S7 and S9 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The worker also trains classifiers with PyTorch from the training pack, writes a checkpoint after each epoch and exports each trained model to ONNX, and it scores evaluations with ONNX Runtime ([D-1045](../decisions.md#phase-3-domain-modelling-november-2026), S5 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). Right after a card's import, the core runs the current detector over the card's sequences on the computer that imported it, and turns the boxes into signed proposal records ([D-833](../decisions.md#phase-2-requirements-september-to-november-2026)).
+Models and datasets, module BC3, registers models, generates dataset versions, and starts, tracks and judges training runs, evaluations and inference runs. The module is a domain model behind ports and adapters ([D-1050](../decisions.md#technology-of-the-modules)). It keeps its data and rules in the Python core, and the models worker only runs models from job sheets ([D-1058](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The worker never opens a database, so a job has one way in and one way out, on a laptop and on an HPC ([D-1058](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). This page holds the module's 72 design classes, its services and stores, the path of one command and one query, and its 157 operations by use case. [D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) lets only this module write its file. [D-1079](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) has the module read the queue's order through a view of the Desktop shell and send the next job sheet itself. [D-1096](../decisions.md#design-points-fixed-before-the-code) queues a training run on a computer without the training pack. The worker exists as the package `pacha_worker`: it takes job sheets over a pipe, runs detectors with ONNX Runtime and returns their boxes, quick jobs first (S7 and S9 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The worker also trains classifiers with PyTorch from the training pack, writes a checkpoint after each epoch and exports each trained model to ONNX, and it scores evaluations with ONNX Runtime ([D-1045](../decisions.md#phase-3-domain-modelling-november-2026), S5 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). Right after a card's import, the core runs the current detector over the card's sequences on the computer that imported it, and turns the boxes into signed proposal records ([D-833](../decisions.md#phase-2-requirements-september-to-november-2026)).
 
 ## Background
 
@@ -345,7 +345,7 @@ Unit tests cover each rule with the classes and boundaries of the plan, and Hypo
 
 ## What a person reads of a model to import (UC-28, UC-29 V2)
 
-The eleven queries of UC-28 and UC-29 V2.2 read the module's own file, the model source and the views, and change nothing ([D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The local API leaves the person's role to its one enforcement point ([D-190](../decisions.md#phase-2-requirements-september-to-november-2026)), so each query checks only the identifiers that it reads. The following table lists what the code decides beyond the design:
+Eleven of the module's 13 queries of UC-28 read a model to import, and one of them, `get_model_removal`, also serves UC-29 V2.2. The other two list the models a person picks from, as the section [Which models a person picks from](#which-models-a-person-picks-from-uc-27-uc-28) says. The eleven read the module's own file, the model source and the views, and change nothing ([D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The local API leaves the person's role to its one enforcement point ([D-190](../decisions.md#phase-2-requirements-september-to-november-2026)), so each query checks only the identifiers that it reads. The following table lists what the code decides beyond the design:
 
 | ID | Point | What the code decides |
 |---|---|---|
@@ -362,6 +362,17 @@ The eleven queries of UC-28 and UC-29 V2.2 read the module's own file, the model
 | QMD11 | How slow the model runs here | `HardwareNeed.slowdown` is how many times as long 1,000 media take on this computer as with the compact MegaDetector v6, 1.0 when this computer has the hardware, as UC-28 E4 words it. The design's «compared with the hardware it needs» gives no figure to divide by. |
 | QMD12 | What stays a skeleton | `Model.summarise`, `Model.get_mapping` and `Model.get_uses` of the class diagram. The store reads the rows and the service builds each result, as for the other queries of this page. |
 | QMD13 | What waits for another task | Flow V4's last step, where a station counts as protected once a mapping names a sensitive species ([D-949](../decisions.md#privacy-and-storage), [D-355](../decisions.md#privacy-and-storage)), and flows V3, E3 and E10 of UC-28, which need `start_evaluation`, `get_inference_job_kit_offer` and `set_current_model`. A scenario runs once its last operation has a body, so the task that builds each waiting operation binds its flow: FR-MAPPED completes the last step of V4, MD5 binds V3 (`start_evaluation`), MD9 binds E10 (`set_current_model`), and Q-MD5, which waits for Q-MD2, binds E3 (`get_inference_job_kit_offer`, `get_job_kit_refusal`). |
+
+## Which models a person picks from (UC-27, UC-28)
+
+Two queries list the models that the screens of UC-27 and UC-28 offer. The planner added them to the catalog on 3 December 2026, and each stays reopenable ([D-1114](../decisions.md#how-the-coding-runs)). The following table gives each query:
+
+| Query | What it lists | Who reads it |
+| --- | --- | --- |
+| `list_registered_models` | Every model of the organisation in any state, as one `RegisteredModelRow` with its kind, its jobs (the observation fields whose values it proposes), its state, its public source, the dataset version that trained it and whether its weights were retired. Rows come Current first, then Accepted, Registered, Superseded and Rejected, and by name, version and size within a state; a model without a size comes before the sizes of its name and version ([D-818](../decisions.md#phase-2-requirements-september-to-november-2026)). | An expert or an ML practitioner who selects a model ([UC-27](../use-cases/UC-27.md) main step 1, [UC-28](../use-cases/UC-28.md) V1.1 and V4.1). |
+| `list_public_models` | Each public model of the module's table, as a `ModelToImport` without a weights file, by source, name, version and size. The table ships with the version, so the query reaches no network and the window keeps no copy. | An ML practitioner who names the source of an import (UC-28 main step 1). |
+
+Neither query has a body yet, so each address answers 501 and each contract test reports pending until a later task writes the body. Each query has an address of its own (S1 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The role matrix admits experts and ML practitioners to `list_registered_models`, and ML practitioners alone to `list_public_models` ([D-190](../decisions.md#phase-2-requirements-september-to-november-2026)).
 
 ## How a query travels
 
@@ -388,7 +399,7 @@ The queue belongs to the Desktop shell ([D-1059](../decisions.md#phase-4-archite
 
 ## Operations by use case
 
-The module has 155 operations: 49 commands and 106 queries. The following table counts them by use case, and an operation that serves two use cases appears under both:
+The module has 157 operations: 49 commands and 108 queries. The following table counts them by use case, and an operation that serves two use cases appears under both:
 
 | Use case | Operations | Commands | Queries | Commands named |
 |---|---|---|---|---|
@@ -400,8 +411,8 @@ The module has 155 operations: 49 commands and 106 queries. The following table 
 | UC-24 Review the evaluation | 8 | 3 | 5 | `end_review_notice`, `post_review_notice`, `record_verdict` |
 | UC-25 Accept the model | 19 | 7 | 12 | `accept_model`, `end_decision_notice`, `post_decision_notice` and 4 more |
 | UC-26 Set the current model | 16 | 5 | 11 | `post_choice_notice`, `set_comparison_model`, `set_current_model` and 2 more |
-| UC-27 Delete model weights | 8 | 2 | 6 | `delete_model_weights`, `delete_retired_weight_files` |
-| UC-28 Import an external model | 14 | 3 | 11 | `delete_model`, `import_external_model`, `update_category_mappings` |
+| UC-27 Delete model weights | 9 | 2 | 7 | `delete_model_weights`, `delete_retired_weight_files` |
+| UC-28 Import an external model | 16 | 3 | 13 | `delete_model`, `import_external_model`, `update_category_mappings` |
 | UC-29 Train the model | 28 | 10 | 18 | `cancel_training_run`, `configure_training_run_from_checkpoint`, `delete_model` and 7 more |
 | UC-30 Read the training results | 5 | 0 | 5 | none |
 | UC-31 Compare the training results | 7 | 0 | 7 | none |
@@ -412,4 +423,4 @@ The module has 155 operations: 49 commands and 106 queries. The following table 
 | UC-39 Report on evaluations | 4 | 1 | 3 | `retry_evaluation` |
 | UC-40 Report on inference runs | 2 | 0 | 2 | none |
 
-Use case UC-29 holds 28 operations, and UC-32, UC-25 and UC-26 hold 20, 19 and 16.
+Use case UC-29 holds 28 operations, and UC-32, UC-25, UC-26 and UC-28 hold 20, 19, 16 and 16.

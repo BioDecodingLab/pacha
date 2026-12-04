@@ -25,12 +25,6 @@ CONTRACT = Contract(
             ),
             param="ml_practitioner",
         ),
-        Clause.precondition(
-            "P2",
-            "A model is Current (UC-34 pre).",
-            ocl="ModelView.currentModels()->notEmpty()",
-            param=None,
-        ),
         Clause.result(
             "The result holds the fields that its definition gives: field, name.",
             ocl=(

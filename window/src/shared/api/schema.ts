@@ -3244,6 +3244,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/annotation/list_job_values": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Lists the values of the job's field, which a model's categories map to.
+         * @description Describe the input for the OpenAPI document; the route's own handler answers.
+         */
+        post: operations["list_job_values"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/annotation/list_known_individuals": {
         parameters: {
             query?: never;
@@ -10664,6 +10684,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/models/list_public_models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Lists the public models that this version of PACHA can download.
+         * @description Describe the input for the OpenAPI document; the route's own handler answers.
+         */
+        post: operations["list_public_models"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/models/list_recomputed_proposals": {
         parameters: {
             query?: never;
@@ -10678,6 +10718,26 @@ export interface paths {
          * @description Describe the input for the OpenAPI document; the route's own handler answers.
          */
         post: operations["list_recomputed_proposals"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/models/list_registered_models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Lists every model of the organisation, so that the actor selects one.
+         * @description Describe the input for the OpenAPI document; the route's own handler answers.
+         */
+        post: operations["list_registered_models"];
         delete?: never;
         options?: never;
         head?: never;
@@ -26333,6 +26393,25 @@ export interface components {
             job_kit: components["schemas"]["JobKit"];
             training_run: components["schemas"]["TrainingRunSummary"];
         };
+        /**
+         * JobValue
+         * @description Holds one value of a job's field, an item of what list_job_values returns.
+         */
+        JobValue: {
+            /** Name */
+            name: string;
+            /** Name Translations */
+            name_translations: components["schemas"]["LocalisedText"][];
+            rank: components["schemas"]["TaxonRank"] | null;
+            /** Scientific Name */
+            scientific_name: string | null;
+            status: components["schemas"]["ValueStatus"];
+            /**
+             * Value
+             * Format: uuid
+             */
+            value: string;
+        };
         /** JoinDeploymentGroupInput */
         JoinDeploymentGroupInput: {
             /**
@@ -27704,6 +27783,19 @@ export interface components {
              */
             coordinator: string;
         };
+        /** ListJobValuesInput */
+        ListJobValuesInput: {
+            /**
+             * Job
+             * Format: uuid
+             */
+            job: string;
+            /**
+             * Ml Practitioner
+             * Format: uuid
+             */
+            ml_practitioner: string;
+        };
         /** ListKnownIndividualsInput */
         ListKnownIndividualsInput: {
             /**
@@ -27973,6 +28065,14 @@ export interface components {
             ml_practitioner: string;
             model_to_import: components["schemas"]["ModelToImport"];
         };
+        /** ListPublicModelsInput */
+        ListPublicModelsInput: {
+            /**
+             * Ml Practitioner
+             * Format: uuid
+             */
+            ml_practitioner: string;
+        };
         /** ListRangeViolationsInput */
         ListRangeViolationsInput: {
             /**
@@ -28047,6 +28147,14 @@ export interface components {
             coordinator: string;
             /** Entries */
             entries: string[];
+        };
+        /** ListRegisteredModelsInput */
+        ListRegisteredModelsInput: {
+            /**
+             * Member
+             * Format: uuid
+             */
+            member: string;
         };
         /** ListRegistrationOutcomesInput */
         ListRegistrationOutcomesInput: {
@@ -29358,6 +29466,8 @@ export interface components {
         /**
          * ModelKind
          * @description The values that ModelImportDeclaration.model_kind takes.
+         *
+         *     The same values serve RegisteredModelRow.model_kind.
          * @enum {string}
          */
         ModelKind: "Detector" | "Classifier";
@@ -29470,7 +29580,7 @@ export interface components {
          * @description The values that AcceptedModelSummary.state takes.
          *
          *     The same values serve ModelDecisionView.state, ModelRow.state, ModelStateNotice.state,
-         *     ModelSummary.state and 2 more.
+         *     ModelSummary.state and 3 more.
          *
          *     Deploy the model becomes Set the current model; the state Active becomes Current; the replaced
          *     model becomes Superseded (D-206). An imported public model may be put in use before any test,
@@ -29549,6 +29659,8 @@ export interface components {
         /**
          * ModelToImport
          * @description Holds the model to import that list_proposed_category_mappings receives.
+         *
+         *     Each public model that list_public_models returns takes this form too.
          */
         ModelToImport: {
             /** Model Name */
@@ -31976,6 +32088,39 @@ export interface components {
              * Format: uuid
              */
             registered_by: string;
+        };
+        /**
+         * RegisteredModelRow
+         * @description Holds one registered model, an item of what list_registered_models returns.
+         */
+        RegisteredModelRow: {
+            /** Dataset Version Name */
+            dataset_version_name: string | null;
+            /** Jobs */
+            jobs: string[];
+            /** Local Use Only */
+            local_use_only: boolean;
+            /**
+             * Model
+             * Format: uuid
+             */
+            model: string;
+            model_kind: components["schemas"]["ModelKind"];
+            /** Model Name */
+            model_name: string;
+            /** Model Size */
+            model_size: string | null;
+            /** Model Version */
+            model_version: string;
+            /** Public Source */
+            public_source: string | null;
+            state: components["schemas"]["ModelState"];
+            /** Trained Here */
+            trained_here: boolean;
+            /** Untested */
+            untested: boolean;
+            /** Weights Retired */
+            weights_retired: boolean;
         };
         /**
          * RegistrationOutcome
@@ -35282,7 +35427,7 @@ export interface components {
          * TaxonRank
          * @description The values that AcceptedRank.rank takes.
          *
-         *     The same values serve Answer.rank, AnswerView.rank, CategoryPreview.rank, ChoiceView.rank and 9
+         *     The same values serve Answer.rank, AnswerView.rank, CategoryPreview.rank, ChoiceView.rank and 10
          *     more.
          *
          *     The species field becomes Final at the finest rank the answers support; an answer counts at its
@@ -36552,6 +36697,8 @@ export interface components {
         /**
          * ValueStatus
          * @description The values that FieldValueView.status takes.
+         *
+         *     The same values serve JobValue.status.
          * @enum {string}
          */
         ValueStatus: "Current" | "Retired";
@@ -49788,6 +49935,84 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AssignmentSummary"][];
+                };
+            };
+            /** @description The act is outside a role. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoleRefusal"];
+                };
+            };
+            /** @description The input names nothing. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnknownIdentifierRefusal"];
+                };
+            };
+            /** @description The input is not valid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InputRefusal"];
+                };
+            };
+            /** @description The result broke its type. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoreFault"];
+                };
+            };
+            /** @description No task built it yet. */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotBuiltRefusal"];
+                };
+            };
+            /** @description The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+        };
+    };
+    list_job_values: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ListJobValuesInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobValue"][];
                 };
             };
             /** @description The act is outside a role. */
@@ -79238,6 +79463,84 @@ export interface operations {
             };
         };
     };
+    list_public_models: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ListPublicModelsInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelToImport"][];
+                };
+            };
+            /** @description The act is outside a role. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoleRefusal"];
+                };
+            };
+            /** @description The input names nothing. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnknownIdentifierRefusal"];
+                };
+            };
+            /** @description The input is not valid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InputRefusal"];
+                };
+            };
+            /** @description The result broke its type. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoreFault"];
+                };
+            };
+            /** @description No task built it yet. */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotBuiltRefusal"];
+                };
+            };
+            /** @description The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+        };
+    };
     list_recomputed_proposals: {
         parameters: {
             query?: never;
@@ -79258,6 +79561,84 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RecomputedProposal"][];
+                };
+            };
+            /** @description The act is outside a role. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoleRefusal"];
+                };
+            };
+            /** @description The input names nothing. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnknownIdentifierRefusal"];
+                };
+            };
+            /** @description The input is not valid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InputRefusal"];
+                };
+            };
+            /** @description The result broke its type. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoreFault"];
+                };
+            };
+            /** @description No task built it yet. */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotBuiltRefusal"];
+                };
+            };
+            /** @description The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+        };
+    };
+    list_registered_models: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ListRegisteredModelsInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegisteredModelRow"][];
                 };
             };
             /** @description The act is outside a role. */
