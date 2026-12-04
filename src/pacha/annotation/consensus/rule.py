@@ -18,7 +18,7 @@ D-1008). pacha.annotation.consensus.judgement turns the standings into the field
 import datetime as dt
 import itertools
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import ROUND_HALF_EVEN, Context, Decimal, localcontext
 from types import MappingProxyType
 from typing import Final, NewType, Protocol
@@ -341,6 +341,8 @@ class Standing:
         experts: The experts and specialists among them, which the strict rule of a sensitive
             species counts (D-741, D-786).
         number: For a number field, the number that the leading option gives; else None.
+        values: The values of the list that the leading option names, which a Final field keeps
+            (A84). Not visible, unknown, absent and a number name none.
     """
 
     option: str
@@ -348,6 +350,7 @@ class Standing:
     people: int
     experts: int = 0
     number: float | None = None
+    values: frozenset[FieldValueId] = frozenset()
 
     @property
     def annotators(self) -> int:
@@ -356,6 +359,9 @@ class Standing:
 
 
 _NO_VOTE: Final = Standing("", Points(0), 0)
+# The two options of each value in a field that takes several values (D-688).
+_PRESENT: Final = "present"
+_ABSENT: Final = "absent"
 
 
 def tally(ballots: Sequence[_Ballot]) -> Standing:
@@ -461,7 +467,11 @@ class ByValues:
         if self._detector > 0 and any(ballot.option == self._blank for ballot in ballots):
             # The detector counts as no person and no expert (D-272).
             ballots.append(_Ballot(str(self._blank), self._detector, people=0))
-        return [tally(ballots)]
+        standing = tally(ballots)
+        # The leading option is the text of the values it names, which the readers of a Final
+        # field need as identifiers (A84). Not visible and unknown name no value.
+        named = {option_of(vote): vote.values for vote in votes if vote.kind is AnswerKind.VALUE}
+        return [replace(standing, values=named.get(standing.option, frozenset()))]
 
     def _ballot(self, vote: CountedAnswer, rule: Rule) -> _Ballot:
         option = option_of(vote)
@@ -506,16 +516,16 @@ class ValueByValue:
             # absent, so its contest holds every point and every person, and it can neither
             # lower the lead nor add a needed answer.
             if any(listed.value in vote.values for vote in after):
-                standings.append(
-                    tally(
-                        [
-                            _ballot(
-                                vote, rule, "present" if listed.value in vote.values else "absent"
-                            )
-                            for vote in after
-                        ]
-                    )
+                standing = tally(
+                    [
+                        _ballot(vote, rule, _PRESENT if listed.value in vote.values else _ABSENT)
+                        for vote in after
+                    ]
                 )
+                # A Final field keeps each value that its vote found present (A84, D-688).
+                if standing.option == _PRESENT:
+                    standing = replace(standing, values=frozenset({listed.value}))
+                standings.append(standing)
         return standings or [_NO_VOTE]
 
 

@@ -7,6 +7,7 @@ diagrams, so a change goes into the design, and the command runs again.
 """
 
 # pylint: disable=duplicate-code  # One generator writes the tables of every module.
+# pylint: disable=too-many-lines  # The generator writes every table of the module here.
 
 import sqlite3
 from pathlib import Path
@@ -16,7 +17,7 @@ from pacha.shared_kernel.files import Module, OwnFile, Tables, own_file_path
 
 TABLES: Final = Tables(
     module=Module.ANNOTATION,
-    version=10,
+    version=11,
     statements=(
         (
             'CREATE TABLE "annotation_batch" (\n'
@@ -339,6 +340,13 @@ TABLES: Final = Tables(
             '  "shown_by" TEXT NOT NULL, -- frozenset[PersonId]\n'
             '  "field" TEXT NOT NULL, -- A82: ObservationField\n'
             '  "track" TEXT -- A83: Track\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "field_of_a_sequence_final_values" (\n'
+            '  "field_of_a_sequence" TEXT NOT NULL, -- A84: FieldOfASequence, Final\n'
+            '  "field_value" TEXT NOT NULL, -- A84: FieldValue, a value it reached\n'
+            '  PRIMARY KEY ("field_of_a_sequence", "field_value")\n'
             ") STRICT"
         ),
         (

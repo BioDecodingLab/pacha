@@ -9,6 +9,7 @@ The Field register maps its rows with Peewee (D-1050, D-1087), so each table has
 """
 
 # pylint: disable=duplicate-code  # One generator writes the tables of every module.
+# pylint: disable=too-many-lines  # The generator writes every table of the module here.
 
 import sqlite3
 from pathlib import Path

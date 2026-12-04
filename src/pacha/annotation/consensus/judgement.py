@@ -44,7 +44,7 @@ from pacha.annotation.consensus.rule import (
     value_option,
 )
 from pacha.shared_kernel.enumerations import AnswerKind, FieldKind, FieldState, FinalKind, Role
-from pacha.shared_kernel.identifiers import ObservationId
+from pacha.shared_kernel.identifiers import FieldValueId, ObservationId
 from pacha.shared_kernel.values import ArrivalKey
 
 
@@ -90,6 +90,9 @@ class FieldJudgement:  # pylint: disable=too-many-instance-attributes  # The der
         names_sensitive_species: Whether any current answer names a sensitive species (D-948).
         disputed_blank: Whether it is Final as blank and an animal answer or a detector's box
             that arrived later disputes it (D-247, D-277).
+        final_values: The values that a Final field reached (A84): its one value, or each value
+            that its vote found present in a field that takes several (D-688). A number field
+            keeps its number instead, and a field Final as not visible or unknown has none.
     """
 
     state: FieldState
@@ -102,6 +105,7 @@ class FieldJudgement:  # pylint: disable=too-many-instance-attributes  # The der
     final_under_waiver: bool = False
     names_sensitive_species: bool = False
     disputed_blank: bool = False
+    final_values: frozenset[FieldValueId] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -240,7 +244,7 @@ _NO_WAIVER: Final = _Waiver(flag=False, sensitive=False)
 
 
 @dataclass(frozen=True)
-class _Weighing:
+class _Weighing:  # pylint: disable=too-many-instance-attributes  # Each part a reading derives.
     """One reading of a field's current answers under one waiver."""
 
     final_kind: FinalKind | None
@@ -250,6 +254,7 @@ class _Weighing:
     waits_for_expert: bool
     final_blank: bool
     disputed: bool
+    values: frozenset[FieldValueId] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -350,6 +355,9 @@ class _Scales:
                 waits_for_expert=False,
                 final_blank=case.blank_leads,
                 disputed=case.disputed,
+                # Each standing names the values of its leading option, so together they hold
+                # the one value, or each value found present (A84, D-688).
+                values=frozenset(value for standing in standings for value in standing.values),
             )
         still = max(demand.still_for(standing) for standing in standings)
         if case.hold:
@@ -461,6 +469,7 @@ def judge(
             superseded,
             final_under_waiver=scales.only_under_waiver(last, now),
             names_sensitive_species=sensitive,
+            final_values=now.values,
         )
     stood = scales.ground(course)
     if stood is not None:
@@ -583,8 +592,9 @@ def _standing_final(
     sensitive: bool,
     nobody: bool,
 ) -> FieldJudgement:
-    # The field keeps the kind and the number it became Final with, and shows the lead of its
-    # current answers. A disputed blank waits for the blank sweep's expert (D-277, D-941).
+    # The field keeps the kind, the number and the values it became Final with, and shows the
+    # lead of its current answers. A disputed blank waits for the blank sweep's expert (D-277,
+    # D-941).
     weighing = ground.weighing
     disputed = weighing.final_blank and now.disputed
     return FieldJudgement(
@@ -598,6 +608,7 @@ def _standing_final(
         final_under_waiver=ground.under_waiver,
         names_sensitive_species=sensitive,
         disputed_blank=disputed,
+        final_values=weighing.values,
     )
 
 
