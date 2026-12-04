@@ -83,6 +83,7 @@ from pacha.annotation.consensus.field_states import (
     RoleAtArrival,
     TouchedFields,
     answered_field,
+    ended_fields,
     flagged_field,
     recorded_field,
     ruled_fields,
@@ -100,6 +101,7 @@ from pacha.annotation.domain import (
     BatchAssignment,
     OrganisationSettings,
     PartitionLock,
+    RemovalRecord,
     scope_from_json,
 )
 from pacha.annotation.media_records import (
@@ -637,7 +639,8 @@ _INSERT_RULE: Final = (
     " blank_answer_weight, blank_minimum_annotators, detector_blank_weight,"
     " answers_before_experts, sensitive_species_experts, annotators_beside_one_expert,"
     " individual_needs_expert, count_tolerance_share, blank_audit_share, random_check_share,"
-    " audit_line, box_match_overlap, organisation, organisation_ruled, signed_by, replaces)"
+    " audit_line, box_match_overlap, organisation, organisation_ruled, signed_by, replaces,"
+    " arrived_record)"
     " VALUES (:id, :number, :signed_at, :arrived_at, :in_force,"
     " :ordinary_target, :sensitive_target, :annotator_starting_reliability,"
     " :expert_starting_reliability, :minimum_agreeing_people, :animal_answer_weight,"
@@ -645,7 +648,7 @@ _INSERT_RULE: Final = (
     " :answers_before_experts, :sensitive_species_experts, :annotators_beside_one_expert,"
     " :individual_needs_expert, :count_tolerance_share, :blank_audit_share,"
     " :random_check_share, :audit_line, :box_match_overlap,"
-    " :organisation, :organisation_ruled, :signed_by, NULL)"
+    " :organisation, :organisation_ruled, :signed_by, NULL, :arrived_record)"
 )
 # Only the start of the span moves, because a later version of the rule closes the span's end.
 _MOVE_ARRIVAL: Final = (
@@ -764,6 +767,9 @@ class FoundingRecordHandler:
                 "number": to_column(FIRST_RULE_NUMBER),
                 "signed_at": to_column(record.time),
                 "arrived_at": to_column(arrived_at),
+                # The founding record carries the first version, so its arrival puts the version
+                # in force; its identifier orders it among the records of its file (D-1091).
+                "arrived_record": to_column(record.identifier),
                 "in_force": to_column(Interval(arrived_at, None)),
                 "organisation": to_column(organisation),
                 # The first version is the one in force (A204).
@@ -1082,13 +1088,15 @@ def _time_limit(value: object) -> int | None:
 
 # The record types whose handling changes what the consensus rule reads, each with the handler of
 # its own rows and the fields of a sequence it touches. The subscriber composes each with the
-# judge of pacha.annotation.consensus.field_states, which derives those fields' states again.
+# judge of pacha.annotation.consensus.field_states, which derives those fields' states again and
+# draws their sequences. A track's removal takes the track's rows out of the draw (D-1085).
 JUDGED: Final[Mapping[str, tuple[HandlerFactory[OwnFile], TouchedFields]]] = MappingProxyType(
     {
         FOUNDING_RECORD: (FoundingRecordHandler, ruled_fields),
         ANSWER: (partial(RoleAtArrival.over, AnswerHandler), answered_field),
         MESSAGE: (MessageHandler, flagged_field),
         FIELD_OF_A_SEQUENCE: (FieldOfASequenceHandler, recorded_field),
+        RemovalRecord.record_type: (RemovalHandler, ended_fields),
     }
 )
 
@@ -1118,13 +1126,13 @@ def judged_handlers(experts: ExpertsInForce | None) -> dict[str, HandlerFactory[
 HANDLERS: Final[Mapping[str, HandlerFactory[OwnFile]]] = MappingProxyType(
     {
         PartitionLock.record_type: PartitionLockHandler,
-        "RemovalRecord": RemovalHandler,
         "AnnotationBatch": AnnotationBatchHandler,
         "BatchMembership": BatchMembershipHandler,
         "ReviewBatch": ReviewBatchHandler,
         "HeldField": HeldFieldHandler,
-        # The consensus rule judges again the fields that an answer, a flag, a rule version or a
-        # new field changes, after the record's own rows are written (D-235, D-694).
+        # The consensus rule judges again the fields that an answer, a flag, a rule version, a
+        # new field or a track's removal changes, after the record's own rows are written
+        # (D-235, D-694, D-1085).
         **judged_handlers(None),
         BatchAssignment.record_type: assignment_handler,
         OrganisationSettings.record_type: OrganisationSettingsHandler,
@@ -1169,6 +1177,8 @@ REBUILT: Final[Mapping[str, DerivedRows]] = MappingProxyType(
                 # Only the judge writes these values, and it writes them again as each field's
                 # answers replay, so a replay may clear them (C52 of D-1079).
                 "field_of_a_sequence_final_values",
+                # The consensus rule derives the review queue with each field's state (D-265).
+                "review_queue_entry",
                 *CATALOGUE_TABLES,
                 *ANSWER_TABLES,
                 *MEDIA_TABLES,

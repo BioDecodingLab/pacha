@@ -9,6 +9,8 @@ addition is one entry in ``ADDITIONS`` (C13 of D-1066), and the next run of the 
 the module's version, which replaces its file at the update (S2 of D-1061).
 """
 
+# pylint: disable=too-many-lines  # One table holds every addition, one entry each (C13 of D-1066).
+
 from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
@@ -572,6 +574,61 @@ ADDITIONS: Final[Mapping[Module, tuple[Addition, ...]]] = MappingProxyType(
                 _UNSAVED_WORK,
                 (_required("person", "TEXT", "PersonId: who skipped or finished the guide"),),
                 key=("person",),
+            ),
+            # The draw of the random check and the blank sweep reads when each field of a
+            # sequence last became Final and whether it is Final as blank (D-1085, D-1095).
+            Addition(
+                "field_of_a_sequence",
+                "D-1085 and D-1095: the draw reads the arrival that made a sequence's last field "
+                "Final",
+                (
+                    _optional(
+                        "final_stamp", "TEXT", "Optional[DateTime]: when it last became Final"
+                    ),
+                    _optional("final_record", "TEXT", "Optional[RecordId]: that arrival's record"),
+                    Column(
+                        "final_blank",
+                        "INTEGER",
+                        nullable=True,
+                        note="Optional[bool]: Final as blank",
+                        flag=True,
+                    ),
+                ),
+                indexes=(("sequence",),),
+            ),
+            # Records of one file share a stamp, so the draw needs a version's record too to
+            # tell whether the version had arrived before an answer of the same file (D-1091).
+            Addition(
+                "consensus_rule",
+                "D-1091 and D-1095: the draw reads the version in force at an arrival",
+                (_required("arrived_record", "TEXT", "RecordId: the record of its arrival"),),
+            ),
+            # A drawn field keeps its entry while it stays Final, so a later draw of its sequence
+            # compares the field's last Final arrival with the earlier draw's, record included,
+            # since records of one file share a stamp (D-731, D-1091).
+            Addition(
+                "review_queue_entry",
+                "D-731 and D-1091: a later draw reads the arrival of an earlier draw's entry",
+                (
+                    _optional(
+                        "entered_queue_record", "TEXT", "Optional[RecordId]: that arrival's record"
+                    ),
+                ),
+            ),
+            # The draw leaves out the rows of a track that a counted removal ended, and only from
+            # the removal's arrival, so every computer draws the sequence at that arrival
+            # (D-1085, D-1091).
+            Addition(
+                "removal_record",
+                "D-1085 and D-1091: the draw reads when a removal ended a drawn track",
+                (
+                    _optional(
+                        "arrived_at",
+                        "TEXT",
+                        "Optional[DateTime]: when a counted removal of a track arrived",
+                    ),
+                ),
+                indexes=(("removed",),),
             ),
         ),
         Module.SYNCHRONISATION: (

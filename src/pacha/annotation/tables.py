@@ -17,7 +17,7 @@ from pacha.shared_kernel.files import Module, OwnFile, Tables, own_file_path
 
 TABLES: Final = Tables(
     module=Module.ANNOTATION,
-    version=11,
+    version=12,
     statements=(
         (
             'CREATE TABLE "annotation_batch" (\n'
@@ -275,7 +275,8 @@ TABLES: Final = Tables(
             '  "organisation" TEXT NOT NULL, -- OrganisationId\n'
             '  "organisation_ruled" TEXT, -- Optional[OrganisationId]\n'
             '  "signed_by" TEXT NOT NULL, -- PersonId\n'
-            '  "replaces" TEXT -- A205: ConsensusRule\n'
+            '  "replaces" TEXT, -- A205: ConsensusRule\n'
+            '  "arrived_record" TEXT NOT NULL -- RecordId: the record of its arrival\n'
             ") STRICT"
         ),
         (
@@ -339,7 +340,11 @@ TABLES: Final = Tables(
             '  "sequence" TEXT NOT NULL, -- SequenceId\n'
             '  "shown_by" TEXT NOT NULL, -- frozenset[PersonId]\n'
             '  "field" TEXT NOT NULL, -- A82: ObservationField\n'
-            '  "track" TEXT -- A83: Track\n'
+            '  "track" TEXT, -- A83: Track\n'
+            '  "final_stamp" TEXT, -- Optional[DateTime]: when it last became Final\n'
+            '  "final_record" TEXT, -- Optional[RecordId]: that arrival\'s record\n'
+            '  "final_blank" INTEGER\n'
+            '    CHECK ("final_blank" IN (0, 1)) -- Optional[bool]: Final as blank\n'
             ") STRICT"
         ),
         (
@@ -670,7 +675,9 @@ TABLES: Final = Tables(
         (
             'CREATE TABLE "removal_record" (\n'
             '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the RemovalRecord\n'
-            '  "removed" TEXT NOT NULL -- RecordId\n'
+            '  "removed" TEXT NOT NULL, -- RecordId\n'
+            "  -- Optional[DateTime]: when a counted removal of a track arrived\n"
+            '  "arrived_at" TEXT\n'
             ") STRICT"
         ),
         (
@@ -689,7 +696,8 @@ TABLES: Final = Tables(
             '  "waiting" INTEGER NOT NULL\n'
             '    CHECK ("waiting" IN (0, 1)), -- bool\n'
             '  "raised_by" TEXT, -- Optional[PersonId]\n'
-            '  "field_of_a_sequence" TEXT NOT NULL -- A104: FieldOfASequence\n'
+            '  "field_of_a_sequence" TEXT NOT NULL, -- A104: FieldOfASequence\n'
+            '  "entered_queue_record" TEXT -- Optional[RecordId]: that arrival\'s record\n'
             ") STRICT"
         ),
         (
@@ -881,6 +889,7 @@ TABLES: Final = Tables(
             '  ON "field_consensus_setting" ("observation_field")'
         ),
         ('CREATE INDEX "field_of_a_sequence_by_field"\n  ON "field_of_a_sequence" ("field")'),
+        ('CREATE INDEX "field_of_a_sequence_by_sequence"\n  ON "field_of_a_sequence" ("sequence")'),
         ('CREATE INDEX "field_of_a_sequence_by_track"\n  ON "field_of_a_sequence" ("track")'),
         ('CREATE INDEX "field_reliability_by_field"\n  ON "field_reliability" ("field")'),
         ('CREATE INDEX "field_value_by_field"\n  ON "field_value" ("field")'),
@@ -948,6 +957,7 @@ TABLES: Final = Tables(
         ('CREATE INDEX "reassignment_by_replacement"\n  ON "reassignment" ("replacement")'),
         ('CREATE INDEX "reference_photo_by_individual"\n  ON "reference_photo" ("individual")'),
         ('CREATE INDEX "reliability_by_calibration"\n  ON "reliability" ("calibration")'),
+        ('CREATE INDEX "removal_record_by_removed"\n  ON "removal_record" ("removed")'),
         ('CREATE INDEX "review_batch_by_cut_by"\n  ON "review_batch" ("cut_by")'),
         (
             'CREATE INDEX "review_queue_entry_by_field_of_a_sequence"\n'
