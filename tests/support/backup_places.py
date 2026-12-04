@@ -79,10 +79,7 @@ class FakeBackupDestination:
     def keep_password(self, backup_password: str) -> ProtectedPassword:
         """Protect the password as a derived key, which no record shows in clear text."""
         self.passwords.append(backup_password)
-        key = hashlib.pbkdf2_hmac(
-            "sha256", backup_password.encode(), _PROTECTION_SALT, _PROTECTION_ROUNDS
-        )
-        return ProtectedPassword("protected:" + key.hex())
+        return _protected(backup_password)
 
     def free_space(self, place: BackupPlaceId | str) -> int:
         """Give the room free on the place."""
@@ -161,17 +158,33 @@ class FakeBackupDestination:
         return BackupPlaceProblemReason.NOT_RECORDED_AS_ORGANISATION_PLACE
 
     def opens_coordinators_part(self, place: BackupPlaceId, backup_password: str) -> bool:
-        """Unused by the backup's tests."""
-        raise NotImplementedError
+        """Tell whether the password locked an original on the place, as rclone's crypt would.
+
+        A place with no locked original has no coordinators' part, which any password opens. A
+        place that is unplugged is out of reach, so the part can be neither opened nor found
+        missing.
+
+        Raises:
+            ConnectionError: The place is unplugged.
+        """
+        if place in self.unplugged:
+            message = f"the place {place} is unplugged"
+            raise ConnectionError(message)
+        locks = {lock for _, lock in self.locked_copies.get(place, {}).values()}
+        return not locks or _protected(backup_password) in locks
 
     def read_file(
         self, place: BackupPlaceId, medium: MediaId, locked: ProtectedPassword | None
     ) -> bytes:
         """Give the copy in its part, which a locked copy gives only under its own password.
 
+        An unplugged place lists no folder, so it holds no such copy either.
+
         Raises:
             FileNotFoundError: The part holds no such copy, as rclone finds no file.
         """
+        if place in self.unplugged:
+            raise FileNotFoundError(medium)
         if locked is None:
             held = self.copies.get(place, {}).get(medium)
         else:
@@ -182,6 +195,14 @@ class FakeBackupDestination:
         self.read.append((medium, locked))
         self.read_from.append(place)
         return held
+
+
+def _protected(backup_password: str) -> ProtectedPassword:
+    """Derive the protected form of a password, as the destination keeps it (D-861)."""
+    key = hashlib.pbkdf2_hmac(
+        "sha256", backup_password.encode(), _PROTECTION_SALT, _PROTECTION_ROUNDS
+    )
+    return ProtectedPassword("protected:" + key.hex())
 
 
 @dataclasses.dataclass

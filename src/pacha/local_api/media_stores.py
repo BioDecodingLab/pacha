@@ -417,6 +417,7 @@ class SignedInBackupPlaces:
 
         Raises:
             StoreOutOfReachError: Before a sign-in.
+            ConnectionError: When this computer does not reach the place.
         """
         return self._destination().opens_coordinators_part(place, backup_password)
 

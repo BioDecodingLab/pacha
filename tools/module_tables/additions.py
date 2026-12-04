@@ -9,6 +9,8 @@ addition is one entry in ``ADDITIONS`` (C13 of D-1066), and the next run of the 
 the module's version, which replaces its file at the update (S2 of D-1061).
 """
 
+# pylint: disable=too-many-lines  # Every column that no diagram gives is listed here, with its reason.
+
 from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
@@ -844,6 +846,43 @@ ADDITIONS: Final[Mapping[Module, tuple[Addition, ...]]] = MappingProxyType(
                     _required("removed_files", "INTEGER", "int: the copies that it removed"),
                 ),
                 key=("card",),
+            ),
+            # The design reads what a restore returned from the backup place, and no port keeps
+            # it, while a medium's rows cannot tell a file that a run wrote from one that never
+            # left, nor a healthy file whose restore failed its check from one that never ran.
+            # This computer alone notes each run's request, the files it restored and verified,
+            # and the files that failed their check, so the result shows what the run did and a
+            # request that no run served shows nothing (UC-14 V5.2, UC-15 V5.4, E6.3; RQ4 and
+            # RQ6 in docs/design/media.md).
+            Addition(
+                "restore_run",
+                "restore run (UC-14 V5.2, UC-15 V5.4)",
+                (
+                    _required("task", "TEXT", "TaskId: the task of the list that ran the restore"),
+                    _optional("backup_place", "TEXT", "Optional[BackupPlaceId]: the place named"),
+                    _optional("deployment", "TEXT", "Optional[DeploymentId]: the deployment named"),
+                    _flag("coordinators_part_opened", "bool: the password opened that part"),
+                ),
+                key=("task",),
+            ),
+            Addition(
+                "restored_file",
+                "file that a run restored (UC-14 V5.2)",
+                (
+                    _required("task", "TEXT", "TaskId: the restore run that wrote the file"),
+                    _required("media", "TEXT", "MediaId: the medium whose file returned"),
+                    _required("folder", "TEXT", "FolderKind: the folder it returned to"),
+                ),
+                key=("task", "media"),
+            ),
+            Addition(
+                "restore_failure",
+                "file that a run failed (UC-15 V5.4)",
+                (
+                    _required("task", "TEXT", "TaskId: the restore run that failed the file"),
+                    _required("media", "TEXT", "MediaId: the medium whose file failed its check"),
+                ),
+                key=("task", "media"),
             ),
         ),
         Module.DESKTOP_SHELL: (

@@ -18,7 +18,7 @@ from contextlib import contextmanager, suppress
 from pathlib import PurePosixPath
 from typing import Final
 
-from pacha.media import backup_rows, records, restore_rows, wait_rows
+from pacha.media import backup_rows, person_rows, records, restore_rows, wait_rows
 from pacha.media.archive import card_confirmation, select_cards, station_of
 from pacha.media.backup_queries import (
     before_latest_run,
@@ -108,11 +108,20 @@ from pacha.media.later_changes import (
 )
 from pacha.media.later_changes import outside_period as outside_period_count
 from pacha.media.ports import MediaPorts
+from pacha.media.restore_queries import (
+    copy_plans,
+    holdings_text,
+    reading_place,
+    restore_result,
+    unsent_by_card,
+)
 from pacha.media.restores import (
     REPAIRABLE,
+    RestoreMedium,
     RestorePart,
     RestoreWork,
     leave_out_held,
+    part_open_at_start,
     plan_restore,
 )
 from pacha.media.restores import bytes_needed as restore_bytes
@@ -233,6 +242,7 @@ from pacha.shared_kernel.enumerations import (
     MediaKind,
     PasswordReason,
     Role,
+    SequenceMark,
     StorageProblem,
     TaskKind,
     TimestampIssueKind,
@@ -1122,8 +1132,28 @@ class MediaService:
             Each field of the result and the data it comes from:
             place: the name of the place that holds the verified copy (UC-14 E15.1; C39.name).
             reachable: the drive is connected or the account answers (UC-14 E15.1).
+
+        Raises:
+            shared_kernel.errors.UnknownIdentifierError: No place that is not lost holds a copy of
+                the deployment's media that counts, so no verified copy lives anywhere (UC-14
+                E13.1; RQ2).
         """
-        raise NotImplementedError
+        # The local API lets only a coordinator call it, so the query reads no role (QA-5).
+        del coordinator
+        with self._own.bound():
+            holding = sorted(
+                self._find_places_holding(deployment), key=lambda found: (found.name, str(found.id))
+            )
+        if not holding:
+            message = (
+                f"no place that is not lost holds a verified copy of the deployment {deployment}"
+            )
+            raise UnknownIdentifierError(message)
+        # The contract names one place at random. A restore can go on from a place that answers,
+        # so the first place that is connected comes before the first by name (RQ2).
+        reachable = [found for found in holding if self._ports.destination.connected(found.id)]
+        place = (reachable or holding)[0]
+        return BackupPlaceStatus(place=place.name, reachable=bool(reachable))
 
     def get_backup_plan(self, coordinator: PersonId, request: BackupRequest) -> BackupPlan:
         """Returns the files that the backup would copy to the place.
@@ -1824,8 +1854,29 @@ class MediaService:
             record_kept: a lost medium keeps its record and metadata (UC-14 E13.3).
             sequence_mark: the mark of its sequence: Withdrawn when it left annotation, else
                 Incomplete (UC-14 E13.2, E13.3; C6.withdrawn, C6.incomplete).
+
+        Raises:
+            shared_kernel.errors.UnknownIdentifierError: No record made the medium, against P2.
         """
-        raise NotImplementedError
+        # The local API lets only a coordinator call it, so the query reads no role (QA-5).
+        del coordinator
+        with self._own.bound():
+            found = restore_rows.find_medium(medium)
+            withdrawn = found is not None and restore_rows.find_sequence_withdrawn(
+                found[0].sequence
+            )
+        if found is None:
+            message = f"no record made the medium {medium}"
+            raise UnknownIdentifierError(message)
+        _, row = found
+        return LostMediumView(
+            medium=medium,
+            lost=row.file_state == FileState.LOST.value,
+            lost_reason=row.file_state_reason,
+            # A lost medium keeps its record and its metadata (UC-14 E13.3; D-302).
+            record_kept=True,
+            sequence_mark=SequenceMark.WITHDRAWN if withdrawn else SequenceMark.INCOMPLETE,
+        )
 
     def get_lost_place_effect(
         self, coordinator: PersonId, backup_place: BackupPlaceId
@@ -2122,8 +2173,27 @@ class MediaService:
                 E6.1; D-861).
             password_given_on: the day the password was given, which the backup records (UC-15 V5.2,
                 V8.4).
+
+        Raises:
+            shared_kernel.errors.UnknownIdentifierError: The named place is not recorded, against
+                P2.
+            shared_kernel.errors.UnknownIdentifierError: The organisation holds no backup password,
+                so no backup of it exists (UC-15 V8; RQ3).
+            ConnectionError: This computer does not reach the place that the restore reads, so
+                the part can be neither opened nor found missing; the screen asks
+                get_destination_problem first, which says that the backup is not connected
+                (UC-15 E1; RQ10).
         """
-        raise NotImplementedError
+        # The local API lets only a coordinator call it, so the query reads no role (QA-5).
+        del coordinator
+        given_on = self._password_day()
+        media = self._restore_media(request)
+        place = self._reading_place(media, request)
+        # A restore that finds no place to read has no part to open, so the password opens none.
+        opens = place is not None and self._ports.destination.opens_coordinators_part(
+            place, backup_password
+        )
+        return RestorePasswordCheck(opens_coordinators_part=opens, password_given_on=given_on)
 
     def get_restore_plan(self, coordinator: PersonId, request: RestoreRequest) -> RestorePlan:
         """Returns the files that the restore would copy back.
@@ -2146,8 +2216,30 @@ class MediaService:
                 computers first (UC-15 V5.2, V5.4; D-267).
             free_space: the room free in the cloud store (UC-15 V5.2).
             password_given_on: the day the password that locks this backup was given (UC-15 V5.2).
+
+        Raises:
+            shared_kernel.errors.UnknownIdentifierError: The named place is not recorded, against
+                P2.
+            shared_kernel.errors.UnknownIdentifierError: The organisation holds no backup password,
+                so no backup of it exists (UC-15 V8; RQ3).
+            ConnectionError: The cloud store does not answer, so its free room is unknown (UC-15
+                E7, B1).
         """
-        raise NotImplementedError
+        # The local API lets only a coordinator call it, so the query reads no role (QA-5).
+        del coordinator
+        plans = self._plan_restore(request)
+        given_on = self._password_day()
+        # B1: without the cloud store, PACHA cannot read its free room (UC-15 E7).
+        if not self._ports.cloud.reachable():
+            message = "the plan needs the room free in the cloud store, which does not answer"
+            raise ConnectionError(message)
+        return RestorePlan(
+            deployments=tuple(plans),
+            # No port gives Media the record files of the three folders yet (MB7).
+            record_files=FileTotals(file_count=0, total_size=0),
+            free_space=self._ports.cloud.free_space(),
+            password_given_on=given_on,
+        )
 
     def get_restore_result(self, coordinator: PersonId, request: RestoreRequest) -> RestoreResult:
         """Returns the files that the restore copied back, skipped and failed.
@@ -2155,7 +2247,8 @@ class MediaService:
         Use-case steps: UC-14 V5.2, UC-15 V5.4, UC-15 E6.3.
 
         Effects outside PACHA's files:
-            Reads the backup place (UC-15 V5.4).
+            None. The design reads the backup place, and the result reads the account that the
+            latest run of the request kept in Media's own file instead (RQ4).
 
         Args:
             coordinator: A person with this identifier exists and holds the coordinator role (UC-14
@@ -2165,16 +2258,28 @@ class MediaService:
 
         Returns:
             Each field of the result and the data it comes from:
-            restored: the files restored and verified, each in its folder (UC-14 V5.2; UC-15 V5.4).
+            restored: the files that the latest run of the request restored and verified, each in
+                its folder, and none when no run served it (UC-14 V5.2, E15; UC-15 V5.4).
             skipped_erased: the files erased with «Borrar el archivo» or by an emptied «Papelera»,
                 which a restore skips (UC-14 V5.2; D-956, D-968).
-            failed: the files that failed their check, to be imported again or marked lost (UC-15
-                V5.4; D-302).
+            failed: the files that the latest run failed to restore, and the unverified and
+                unreadable media, to be imported again or marked lost (UC-15 V5.4, B1; D-302).
             coordinators_part_restored: false when she gave no password or it did not open that part
-                (UC-15 E6.3).
+                in the latest run, and when no run served the request (UC-15 E6.3).
             estimated_time: the range from the bytes per second of the first minute (UC-15 V5.4).
+
+        Raises:
+            shared_kernel.errors.UnknownIdentifierError: The named place is not recorded, against
+                P2.
         """
-        raise NotImplementedError
+        # The local API lets only a coordinator call it, so the query reads no role (QA-5).
+        del coordinator
+        # The design reads the place for what a run restored (B2, B3), and no port keeps a
+        # run's files, so each run keeps its own account in Media's file (RQ4, RQ6).
+        media = self._restore_media(request)
+        with self._own.bound():
+            run = restore_rows.find_restore_run(request)
+        return restore_result(media, request.backup, run)
 
     def get_storage_problem(self, coordinator: PersonId, source: ArchiveSource) -> StorageProblem:
         """Returns why the storage of the archive source cannot be read.
@@ -2268,8 +2373,24 @@ class MediaService:
             medium: the medium.
             available: some copy of the medium counts as verified, so its place is not lost
                 (C40.countsAsVerified).
+
+        Raises:
+            shared_kernel.errors.UnknownIdentifierError: No record made the medium, against P2.
         """
-        raise NotImplementedError
+        # The local API lets only a coordinator call it, so the query reads no role (QA-5).
+        del coordinator
+        with self._own.bound():
+            found = restore_rows.find_medium(medium)
+            # An erased file has no copy that counts, whatever its rows say (MB23).
+            counts = (
+                found is not None
+                and found[1].file_state != FileState.ERASED.value
+                and restore_rows.held_anywhere(medium)
+            )
+        if found is None:
+            message = f"no record made the medium {medium}"
+            raise UnknownIdentifierError(message)
+        return VerifiedCopyStatus(medium=medium, available=counts)
 
     def import_archive(self, coordinator: PersonId, confirmation: ArchiveConfirmation) -> None:
         """Imports the media of an archive folder under the proposed deployments.
@@ -2624,8 +2745,36 @@ class MediaService:
             holds: what the place holds: the deployments whose media have a copy on it (UC-36 V9.1;
                 A64).
             backed_up_on: the date of the last backup run to the place (C39.lastRunAt).
+
+        Raises:
+            shared_kernel.errors.UnknownIdentifierError: The organisation holds no such person,
+                against P2.
         """
-        raise NotImplementedError
+        # The local API lets only a coordinator call it, so the query reads no role (QA-5).
+        del coordinator
+        # P2: the people view refuses a person whom the organisation does not hold.
+        self._ports.people.get_person(person)
+        with self._own.bound():
+            places = sorted(
+                self._find_places_kept_by(person), key=lambda found: (found.name, str(found.id))
+            )
+            held = person_rows.find_deployments_held(found.id for found in places)
+        codes = {
+            deployment: self._ports.visits.find_deployment(deployment).code
+            for deployments in held.values()
+            for deployment in deployments
+        }
+        # A place that no run reached holds no backup yet, so it has no date to show (RQ7).
+        return [
+            BackupHeld(
+                backup=place.id,
+                place=place.name,
+                holds=holdings_text(codes[d] for d in held.get(place.id, ())),
+                backed_up_on=place.last_run_at.date(),
+            )
+            for place in places
+            if place.last_run_at is not None
+        ]
 
     def list_backups_not_cleaned(self, coordinator: PersonId, message: MessageId) -> list[str]:
         """Lists the backup places that still hold the erased text.
@@ -3275,7 +3424,13 @@ class MediaService:
             card: the card the media came from (C36.label).
             media_count: the media of the card that the cloud store does not hold yet (UC-36 V10.1).
         """
-        raise NotImplementedError
+        # The local API lets only a coordinator call it, so the query reads no role (QA-5).
+        del coordinator
+        with self._own.bound():
+            imported = self._find_media_imported_by(person)
+        holdings = self._ports.cloud_holdings
+        held = {medium for medium, _ in imported if holdings.holds(medium)}
+        return unsent_by_card(imported, held)
 
     def list_unverified_sequences(
         self, coordinator: PersonId, request: PartitionRequest
@@ -3703,6 +3858,9 @@ class MediaService:
             backup only the record files that no computer holds. It checks each record file against
             its signature (UC-15 V5.4, D-267).
             Reads the backup place and checks each file as it comes back (UC-15 V5.4, D-584).
+            Notes in Media's own file each file it restored and verified, with its folder, each
+            file that failed its check, and whether the password opened the coordinators' part,
+            so that get_restore_result shows this run (RQ4, RQ6, RQ11).
 
         Arrival:
             The state of a medium counts once its record arrives (D-370).
@@ -3736,7 +3894,7 @@ class MediaService:
         locks = self._restore_locks(backup_password)
         work, unheld = plan_restore(media, request.backup, with_password=bool(locks))
         # Both refusals come before the list shows the restore, so a refused restore changes
-        # nothing (UC-15 E1, E7).
+        # nothing, not even the account of the request's earlier run (UC-15 E1, E7).
         if not self._ports.cloud.reachable():
             message = "the restore needs the cloud store, which does not answer"
             raise ConnectionError(message)
@@ -3752,6 +3910,14 @@ class MediaService:
         # time range (UC-15 V5.4; UC-50).
         progress = self._ports.work.start(TaskKind.BACKUP, coordinator, len(work))
         with _showing_failure(progress):
+            # The result of the request shows this run alone, since no port keeps what a run
+            # restored (RQ4 in docs/design/media.md).
+            with self._own.transaction():
+                restore_rows.start_restore_run(
+                    progress.task,
+                    request,
+                    part_opened=part_open_at_start(work, with_password=bool(locks)),
+                )
             outcome = self._restore_all(coordinator, work, locks, progress)
             if outcome.cancelled:
                 progress.stopped()
@@ -4165,10 +4331,12 @@ class MediaService:
         locks: tuple[ProtectedPassword, ...],
         progress: TaskProgress,
     ) -> RunOutcome:
-        """Restore each medium in turn, and record each one that turns available at once.
+        """Restore each medium in turn, note each one, and record each one that turns available.
 
-        Each record goes out as soon as its files pass their checks, so a restore that stops
-        keeps what it repaired (UC-15 E3.2; B3).
+        Each note and record go out as soon as the medium's files pass their checks, so a
+        restore that stops keeps what it repaired (UC-15 E3.2; B3). A medium whose files fail
+        their check is noted too, because a healthy photo takes no new state when its restore
+        fails, so no row would show it (UC-15 V5.4, B1; RQ6 in docs/design/media.md).
 
         Returns:
             Whether the person cancelled the restore in the list, and the files that failed.
@@ -4177,8 +4345,21 @@ class MediaService:
         for done, item in enumerate(work, start=1):
             if not self._restore_medium(item, locks):
                 failed.append(item.medium.file_name)
-            elif item.becomes_available:
-                self._record_available(coordinator, item.medium.id)
+                with self._own.transaction():
+                    restore_rows.note_failed(progress.task, item.medium.id)
+            else:
+                # Note the file before its record. A stop between the two leaves the medium
+                # damaged, so the retry restores and notes it again, whereas the reverse order
+                # would leave a medium that no run lists.
+                with self._own.transaction():
+                    restore_rows.note_restored(
+                        progress.task,
+                        item.medium.id,
+                        item.parts[0].folder,
+                        opened_part=item.reads_locked_part,
+                    )
+                if item.becomes_available:
+                    self._record_available(coordinator, item.medium.id)
             if not progress.advance(done):
                 return RunOutcome(cancelled=True, failed=tuple(failed))
         return RunOutcome(cancelled=False, failed=tuple(failed))
@@ -5231,11 +5412,51 @@ class MediaService:
             return bytes_needed(backup_steps(records.find_backup_media(place, request), request))
 
     def _plan_restore(self, request: RestoreRequest) -> list[DeploymentCopyPlan]:
-        """Derived query: computes its answer from stored data and changes nothing.
+        """Derived query: counts the files that a restore would copy back, for each deployment.
 
         Steps that call it: restore_from_backup 4 and get_restore_plan 3.
         """
-        raise NotImplementedError
+        media = self._restore_media(request)
+        deployments = (
+            {request.deployment}
+            if request.deployment is not None
+            else {medium.deployment for medium in media}
+        )
+        codes = {d: self._ports.visits.find_deployment(d).code for d in deployments}
+        return list(copy_plans(media, request.backup, codes))
+
+    def _restore_media(self, request: RestoreRequest) -> list[RestoreMedium]:
+        """Basic query: loads the media that a restore request names, with their places.
+
+        Raises:
+            UnknownIdentifierError: The request names a place that no record made, against P2.
+        """
+        if request.backup is not None:
+            self._existing_place(request.backup)
+        with self._own.bound():
+            return restore_rows.find_restore_media(request.deployment)
+
+    def _reading_place(
+        self, media: list[RestoreMedium], request: RestoreRequest
+    ) -> BackupPlaceId | None:
+        """Derived query: gives the place that the restore reads (RS1)."""
+        with self._own.bound():
+            names = {place.id: place.name for place in self._find_places()}
+        return reading_place(media, request.backup, names)
+
+    def _password_day(self) -> dt.date:
+        """Basic query: gives the day the organisation gave its backup password (UC-15 V5.2).
+
+        Raises:
+            UnknownIdentifierError: The organisation holds no backup password, so no backup of it
+                exists.
+        """
+        with self._own.bound():
+            password = self._find_backup_password()
+        if password is None:
+            message = "the organisation holds no backup password, so no backup of it exists"
+            raise UnknownIdentifierError(message)
+        return password.given_on.date()
 
     def _find_media_of(
         self, deployments: set[DeploymentId] | DeploymentId | None
@@ -5393,9 +5614,11 @@ class MediaService:
     def _find_places_kept_by(self, person: PersonId) -> set[BackupPlace]:
         """Basic query: returns stored data and changes nothing.
 
+        Read it inside ``own.bound()``.
+
         Steps that call it: list_backups_kept 2.
         """
-        raise NotImplementedError
+        return {place for place in self._find_places() if place.keeper == person}
 
     def _find_places_run_before(self, erased_at: dt.datetime) -> set[BackupPlace]:
         """Basic query: returns stored data and changes nothing.
@@ -5418,12 +5641,16 @@ class MediaService:
         """
         raise NotImplementedError
 
-    def _find_media_imported_by(self, person: PersonId) -> set[CardMedium]:
+    @staticmethod
+    def _find_media_imported_by(person: PersonId) -> list[tuple[MediaId, str]]:
         """Basic query: returns stored data and changes nothing.
+
+        Read it inside ``own.bound()``. The design returns the media; the service keeps each
+        with the label of its card, the one column the list shows (UC-36 V10.1).
 
         Steps that call it: list_unsent_media 2.
         """
-        raise NotImplementedError
+        return person_rows.find_media_imported_by(person)
 
     def _find_backup_password(self) -> BackupPassword | None:
         """Basic query: returns stored data and changes nothing.
