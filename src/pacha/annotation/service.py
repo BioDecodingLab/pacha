@@ -242,6 +242,7 @@ from pacha.shared_kernel.dtos import (
     IndividualUse,
     IndividualView,
     InferenceRequest,
+    JobValue,
     LastAnswer,
     LeftOutGroup,
     LockConflict,
@@ -643,7 +644,7 @@ _WORDING_LANGUAGE: Final = InterfaceLanguage.SPANISH
 
 # pylint: disable-next=too-many-public-methods,too-many-instance-attributes  # The design gives each method, and the module needs each outside part.
 class Annotation:
-    """Runs the 227 operations of the catalog that Annotation owns.
+    """Runs the 228 operations of the catalog that Annotation owns.
 
     Each public method is one operation of the operations catalog, with the catalog's signature and
     the design contract in its docstring; the local API gives each operation an address of its own
@@ -6144,6 +6145,32 @@ class Annotation:
         """
         raise NotImplementedError
 
+    def list_job_values(self, ml_practitioner: PersonId, job: ObservationFieldId) -> list[JobValue]:
+        """Lists the values of the job's field, which a model's categories map to.
+
+        Current and retired values both come, so that a model's category mapped to a retired value
+        still shows that value's name. A restricted field that does not admit the ML practitioner
+        gives no value (D-955). Use-case steps: UC-28 main.1, UC-28 E5.2, UC-28 V4.1.
+
+        Args:
+            ml_practitioner: A person with this identifier exists and holds the ML practitioner role
+                (UC-28 pre).
+            job: An observation field with this identifier exists (UC-28 main.1).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            value: v.id; values come by name, compared without case and accents, and the name with
+                its accents breaks a tie, as list_fields_to_answer orders fields.
+            name: v.name as its author wrote it (C42.name; D-806, D-807).
+            name_translations: the translations of v.name, at most one per language (C42.name;
+                D-807, D-808).
+            scientific_name: v.scientificName of a species (C43.scientificName); None for another
+                value.
+            rank: v.rank of a species (C43.rank); None for another value.
+            status: Retired when v.retired (C42.retired), otherwise Current.
+        """
+        raise NotImplementedError
+
     def list_known_individuals(
         self, annotator: PersonId, sequence: SequenceId, track: TrackId
     ) -> list[IndividualCard]:
@@ -6818,10 +6845,7 @@ class Annotation:
         The targets are the fields that are not restricted. PACHA offers only these fields (UC-34
         main.3, D-553).
 
-        Use-case steps: UC-34 main.2.
-
-        Preconditions:
-            P2: A model is Current (UC-34 pre).
+        Use-case steps: UC-28 main.1, UC-34 main.2.
 
         Args:
             ml_practitioner: A person with this identifier exists and holds the ML practitioner role

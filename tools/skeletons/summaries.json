@@ -439,6 +439,10 @@
   "Holds the control photo time that correct_clock receives.",
   "A str names a file of the card folder, as FileView.file holds it."
  ],
+ "Holds the model to import that list_proposed_category_mappings receives and list_public_models returns.": [
+  "Holds the model to import that list_proposed_category_mappings receives.",
+  "Each public model that list_public_models returns takes this form too."
+ ],
  "Holds the restore request that restore_from_backup receives; deployment = None restores everything into a new, empty folder of the cloud store.": [
   "Holds the restore request that restore_from_backup receives.",
   "A request with deployment = None restores everything into a new, empty folder of the cloud store."

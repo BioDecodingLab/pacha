@@ -207,7 +207,7 @@ class _NoCore:
 
 @functools.cache
 def _operation_routes() -> tuple["OperationRoute", ...]:
-    # FastAPI needs about two seconds to describe the 667 addresses, and the routes hold no part
+    # FastAPI needs about two seconds to describe the 670 addresses, and the routes hold no part
     # of a launch, so every application of the process shares them.
     return tuple(OperationRoute(operation) for operation in catalog_operations())
 

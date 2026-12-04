@@ -154,6 +154,7 @@ from pacha.shared_kernel.dtos import (
     QueuePosition,
     RecomputedProposal,
     RecomputeSettings,
+    RegisteredModelRow,
     RepeatedCrash,
     RescoredEvaluation,
     RetrainingRequestSummary,
@@ -248,7 +249,7 @@ def _threshold_shown(stored: StoredSummary) -> float | None:
 
 # pylint: disable-next=too-many-public-methods  # The design gives each method.
 class Models:
-    """Runs the 155 operations of the catalog that Models and datasets owns.
+    """Runs the 157 operations of the catalog that Models and datasets owns.
 
     Each public method is one operation of the operations catalog, with the catalog's signature and
     the design contract in its docstring; the local API gives each operation an address of its own
@@ -3736,6 +3737,27 @@ class Models:
             if value is not None
         ]
 
+    def list_public_models(self, ml_practitioner: PersonId) -> list[ModelToImport]:
+        """Lists the public models that this version of PACHA can download.
+
+        The module's table ships with the version, so the query reaches no network. Use-case steps:
+        UC-28 main.1.
+
+        Args:
+            ml_practitioner: A person with this identifier exists and holds the ML practitioner role
+                (UC-28 pre).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            public_source: the public source that the table names (D-920); rows come by source, then
+                by name, version and size.
+            weights_file: None, since PACHA downloads the weights from the public source.
+            model_name: the model's name in the table.
+            model_version: the model's version in the table.
+            model_size: the model's size in the table; each size is a model of its own (D-818).
+        """
+        raise NotImplementedError
+
     def list_recomputed_proposals(
         self, annotator: PersonId, sequence: SequenceId
     ) -> list[RecomputedProposal]:
@@ -3755,6 +3777,39 @@ class Models:
             detection_threshold: r.modelUse[detector].detectionThreshold (C71.detectionThreshold).
             input: r.usesBrighterCopy (C18.usesBrighterCopy): BrighterCopy when true, AsTaken
                 otherwise.
+        """
+        raise NotImplementedError
+
+    def list_registered_models(self, member: PersonId) -> list[RegisteredModelRow]:
+        """Lists every model of the organisation, so that the actor selects one.
+
+        Each model comes in any state, with its kind, jobs, origin and weights, and a model whose
+        weights were retired keeps its row. Use-case steps: UC-27 main.1, UC-28 V1.1, UC-28 V4.1.
+
+        Args:
+            member: A person with this identifier exists and holds the expert or ML practitioner
+                role (UC-27 pre, UC-28 pre).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            model: m.id; rows come Current first, then Accepted, Registered, Superseded and
+                Rejected, and by name, version and size within a state, compared without case and
+                accents; a model without a size comes before the sizes of its name and version
+                (D-818).
+            model_name: m.name (C13.name).
+            model_version: m.version (C13.version).
+            model_size: m.modelSize (C13.modelSize; D-818).
+            model_kind: the class of m, Detector or Classifier (G5).
+            jobs: the ids of m.jobs, the fields that its categories map to (A132, derived; D-852).
+            state: m.state (C13.state, derived), as get_model_summary gives it.
+            public_source: m.publicSource (C13.publicSource); None for a model from a file or
+                trained here.
+            trained_here: true when a training run of PACHA produced m (A20).
+            dataset_version_name: the name of that run's dataset version (A21, C16.name); None for
+                an imported model.
+            weights_retired: m.weightsRetired (C13.weightsRetired; D-853).
+            untested: m.untested (C13.untested, derived; D-851).
+            local_use_only: m.localUseOnly (C13.localUseOnly; D-849).
         """
         raise NotImplementedError
 

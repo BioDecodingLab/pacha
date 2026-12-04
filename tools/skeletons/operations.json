@@ -7647,6 +7647,21 @@
   ],
   "returns": "list[pacha.shared_kernel.dtos.AssignmentSummary]"
  },
+ "list_job_values": {
+  "module": "annotation",
+  "service": "Annotation",
+  "params": [
+   [
+    "ml_practitioner",
+    "pacha.shared_kernel.identifiers.PersonId"
+   ],
+   [
+    "job",
+    "pacha.shared_kernel.identifiers.ObservationFieldId"
+   ]
+  ],
+  "returns": "list[pacha.shared_kernel.dtos.JobValue]"
+ },
  "list_known_individuals": {
   "module": "annotation",
   "service": "Annotation",
@@ -7988,6 +8003,17 @@
   ],
   "returns": "list[pacha.shared_kernel.dtos.CategoryMapping]"
  },
+ "list_public_models": {
+  "module": "models",
+  "service": "Models",
+  "params": [
+   [
+    "ml_practitioner",
+    "pacha.shared_kernel.identifiers.PersonId"
+   ]
+  ],
+  "returns": "list[pacha.shared_kernel.dtos.ModelToImport]"
+ },
  "list_range_violations": {
   "module": "annotation",
   "service": "Annotation",
@@ -8092,6 +8118,17 @@
    ]
   ],
   "returns": "list[pacha.shared_kernel.dtos.RegisteredEntry]"
+ },
+ "list_registered_models": {
+  "module": "models",
+  "service": "Models",
+  "params": [
+   [
+    "member",
+    "pacha.shared_kernel.identifiers.PersonId"
+   ]
+  ],
+  "returns": "list[pacha.shared_kernel.dtos.RegisteredModelRow]"
  },
  "list_registration_outcomes": {
   "module": "field_register",

@@ -104,9 +104,9 @@ The generator `tools/contract_tests` writes the files of one contracts file and 
 | Contracts file | Folder | Operations | Tests |
 | --- | --- | --- | --- |
 | BC1a, Annotation | `tests/contracts/operations/bc1a/` | 130 | 840 |
-| BC1b, Annotation | `tests/contracts/operations/bc1b/` | 97 | 762 |
+| BC1b, Annotation | `tests/contracts/operations/bc1b/` | 98 | 765 |
 | BC2, Synchronisation and membership | `tests/contracts/operations/bc2/` | 61 | 322 |
-| BC3, Models and datasets | `tests/contracts/operations/bc3/` | 155 | 982 |
+| BC3, Models and datasets | `tests/contracts/operations/bc3/` | 157 | 988 |
 | BC4, Field register | `tests/contracts/operations/bc4/` | 98 | 813 |
 | BC5, Media | `tests/contracts/operations/bc5/` | 83 | 456 |
 | BC6, Publication and analysis | `tests/contracts/operations/bc6/` | 29 | 163 |
@@ -338,7 +338,7 @@ The tests under `tests/contracts/` check each boundary that two tasks build apar
 
 | Boundary | File | What fails the test | Pending until | Decisions |
 | --- | --- | --- | --- | --- |
-| Window and local API | `interface/test_local_api_contract.py` | A committed OpenAPI document that differs from a fresh one; a path that the window's types lack; an address named after no operation. An operation without exactly one address, with one method and the operation's name as its `operationId`. | The local API serves its first operation, so the 667 address tests run together. | S1 of [D-1061](decisions.md#phase-4-architecture-and-tactical-design-10-november-2026), [D-1050](decisions.md#technology-of-the-modules) |
+| Window and local API | `interface/test_local_api_contract.py` | A committed OpenAPI document that differs from a fresh one; a path that the window's types lack; an address named after no operation. An operation without exactly one address, with one method and the operation's name as its `operationId`. | The local API serves its first operation, so the 670 address tests run together. | S1 of [D-1061](decisions.md#phase-4-architecture-and-tactical-design-10-november-2026), [D-1050](decisions.md#technology-of-the-modules) |
 | Core and models worker | `worker/test_worker_messages.py` | A job sheet, or an argument or answer of `WorkerPort`, that reads back different from strict JSON. A database library that any module of the worker's package imports, `__main__.py` and imports inside functions included, or that loading those modules brings in. | The package `pacha_worker` exists, for the database test only. | [D-1058](decisions.md#phase-4-architecture-and-tactical-design-10-november-2026), [D-1050](decisions.md#technology-of-the-modules), S3 of [D-1061](decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) |
 | Core and Rust loops | `rust/test_rust_loops_contract.py` | A loop of `rust/pacha_loops.pyi` that takes anything but bytes, numbers and their sequences, or returns anything but a list or tuple of them. A database crate in a lock file or missing from cargo-deny's bans. | Never pending. | [D-1046](decisions.md#technology-of-the-modules) |
 | Modules and shared kernel | `architecture/test_import_contracts.py` | A layers contract other than the local API over the seven independent modules over the kernel, an ignored import, or an import that breaks the contract. | Never pending. | C14 of [D-1066](decisions.md#rules-of-the-code), [D-1038](decisions.md#technology-of-the-modules) |
