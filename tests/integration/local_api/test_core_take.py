@@ -23,8 +23,9 @@ from pacha.annotation.domain import ROOM_FLOOR_BYTES
 from pacha.local_api import core
 from pacha.local_api.app import create_app
 from pacha.local_api.changes import ChangeFeed
-from pacha.local_api.core import Core, CoreThread, KernelPorts, NoRecordFileRead
+from pacha.local_api.core import Core, CoreThread, KernelPorts
 from pacha.local_api.launch_key import LaunchKey
+from pacha.local_api.no_record_file_read import NoRecordFileRead
 from pacha.media.adapters import MEDIA_STORE_FOLDER
 from pacha.shared_kernel.enumerations import BatchState, PersonStatus, Role
 from pacha.shared_kernel.files import Module

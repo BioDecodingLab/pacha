@@ -95,6 +95,7 @@ from pacha.shared_kernel.enumerations import (
     Role,
     RoleGrantState,
     SamplingDesign,
+    StoreWrites,
     TaskKind,
     TaxonRank,
     VisitAction,
@@ -2872,6 +2873,24 @@ class PendingWorkView(ReadOnlyView):
         Steps that call it: get_pending_work 3.
         """
         raise NotImplementedError
+
+
+class StoreRoomView(ReadOnlyView):
+    """Synchronisation and membership's view of whether the cloud store takes the writes.
+
+    The local API's enforcement point reads it before every act. While the store refuses writes
+    or counts as full, the point refuses every command that the table of acts ``STORE_ACTS`` does
+    not let through, and saves nothing for it (D-594, D-891, D-1057).
+    """
+
+    def writes(self) -> StoreWrites:
+        """Read the state that this computer's last exchange found.
+
+        Returns:
+            The kept state; Accepted before the first exchange that read the store.
+        """
+        rows = self._owner_file.rows('SELECT "writes" FROM "store_room"')
+        return StoreWrites.ACCEPTED if not rows else StoreWrites(str(rows[0][0]))
 
 
 # The grants of one role in an organisation whose records arrived and count before a key, each

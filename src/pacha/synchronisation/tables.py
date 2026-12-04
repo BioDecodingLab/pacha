@@ -16,7 +16,7 @@ from pacha.shared_kernel.files import Module, OwnFile, Tables, own_file_path
 
 TABLES: Final = Tables(
     module=Module.SYNCHRONISATION,
-    version=12,
+    version=13,
     statements=(
         (
             'CREATE TABLE "blanking_act" (\n'
@@ -290,6 +290,18 @@ TABLES: Final = Tables(
             'CREATE TABLE "storage_client" (\n'
             '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the StorageClient\n'
             '  "client_id" TEXT NOT NULL -- ClientId\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "store_room" (\n'
+            "  -- int: always 1, since a computer has one store\n"
+            '  "id" INTEGER NOT NULL PRIMARY KEY,\n'
+            '  "writes" TEXT NOT NULL, -- StoreWrites\n'
+            '  "writes_since" TEXT NOT NULL, -- DateTime (D-371): when that state began\n'
+            '  "items" INTEGER, -- Optional[int]: the last count of items\n'
+            '  "counted_at" TEXT, -- Optional[DateTime] (D-371): its time\n'
+            '  "room_low_since" TEXT, -- Optional[DateTime] (D-371): warned\n'
+            '  "items_high_since" TEXT -- Optional[DateTime] (D-890): told\n'
             ") STRICT"
         ),
         (

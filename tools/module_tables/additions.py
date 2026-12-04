@@ -723,6 +723,21 @@ ADDITIONS: Final[Mapping[Module, tuple[Addition, ...]]] = MappingProxyType(
                 ),
                 key=("card",),
             ),
+            # Each computer finds the store's state at its own exchanges, so no record gives the
+            # row, and no replay clears it.
+            Addition(
+                "store_room",
+                "D-891: the enforcement point reads whether the store takes this computer's writes",
+                (
+                    _required("id", "INTEGER", "int: always 1, since a computer has one store"),
+                    _required("writes", "TEXT", "StoreWrites"),
+                    _required("writes_since", "TEXT", "DateTime (D-371): when that state began"),
+                    _optional("items", "INTEGER", "Optional[int]: the last count of items"),
+                    _optional("counted_at", "TEXT", "Optional[DateTime] (D-371): its time"),
+                    _optional("room_low_since", "TEXT", "Optional[DateTime] (D-371): warned"),
+                    _optional("items_high_since", "TEXT", "Optional[DateTime] (D-890): told"),
+                ),
+            ),
         ),
         Module.MODELS: _MODELS,
         Module.FIELD_REGISTER: _FIELD_REGISTER,

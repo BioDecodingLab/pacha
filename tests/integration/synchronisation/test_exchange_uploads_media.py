@@ -37,8 +37,9 @@ from pacha.synchronisation.exchange_sources import (
     NoExtraKeys,
     ThisComputersWaiting,
 )
-from pacha.synchronisation.exchange_store import ArrivalHistory
+from pacha.synchronisation.exchange_store import ArrivalHistory, ExchangeOutcome
 from pacha.synchronisation.media_upload import UPLOAD_WORK, UploadedMedia, UploadParts
+from pacha.synchronisation.room_ports import StoreRoom
 from pacha.synchronisation.service import Collaborators, Synchronisation
 from pacha.synchronisation.subscriber import SynchronisationSubscriber
 from pacha.synchronisation.tables import open_own_file
@@ -53,6 +54,7 @@ from tests.support.media_upload import (
 )
 from tests.support.secret_stores import FakeComputerKeyStore
 from tests.support.storage_console import ConsoleScript, ScriptedStorage
+from tests.support.store_room import RESERVE_LEFT, FakeRoom
 from tests.support.synchronisation import (
     FakeCloudStore,
     FakeDiskLock,
@@ -102,7 +104,9 @@ class _Founder:
 
 
 @contextmanager
-def _founder(folder: Path, media: FakeMediaFiles, apart: WorkApart) -> Iterator[_Founder]:
+def _founder(
+    folder: Path, media: FakeMediaFiles, apart: WorkApart, room: StoreRoom | None = None
+) -> Iterator[_Founder]:
     store = _NotingStore()
     secrets = FakeComputerKeyStore()
     folders = FolderList((SHARED,))
@@ -125,6 +129,7 @@ def _founder(folder: Path, media: FakeMediaFiles, apart: WorkApart) -> Iterator[
             time=world.clock,
             hashes=StoreHashes(store),
             kept=FakeOrganisationFolders(ROOT),
+            room=room,
         )
         parts = ExchangeParts(
             own,
@@ -196,6 +201,28 @@ def test_an_exchange_of_records_only_leaves_the_card_waiting(tmp_path: Path) -> 
         uploaded = UploadedMedia(founder.own).uploaded()
 
     assert written
+    assert not [path for path in written if path.startswith(CARD_FOLDER)]
+    assert uploaded == set()
+    assert apart.started == 0
+
+
+def test_an_exchange_with_only_the_reserve_left_uploads_no_card_file(tmp_path: Path) -> None:
+    # A store that counts as full takes only the acts of the reserve, so no medium goes into the
+    # reserve and the card waits for room (D-891).
+    media, apart = FakeMediaFiles(), InlineApart()
+    _finished_card(media, 2)
+    with _founder(tmp_path, media, apart, FakeRoom(RESERVE_LEFT)) as founder:
+        person = founder.person()
+
+        founder.service.synchronise(person, REQUEST, SynchronisationScope.RECORDS_AND_MEDIA)
+
+        written = list(founder.store.written)
+        uploaded = UploadedMedia(founder.own).uploaded()
+        (outcome,) = founder.own.connection.execute(
+            "SELECT outcome FROM exchange_log ORDER BY rowid DESC LIMIT 1"
+        ).fetchone()
+
+    assert outcome == ExchangeOutcome.FULL.value
     assert not [path for path in written if path.startswith(CARD_FOLDER)]
     assert uploaded == set()
     assert apart.started == 0

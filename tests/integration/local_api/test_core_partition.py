@@ -22,8 +22,9 @@ from fastapi.testclient import TestClient
 from pacha.annotation.domain import PartitionLock
 from pacha.local_api.app import create_app
 from pacha.local_api.changes import ChangeFeed
-from pacha.local_api.core import NO_STORE_SIGNED_IN, Core, CoreThread, KernelPorts, NoRecordFileRead
+from pacha.local_api.core import NO_STORE_SIGNED_IN, Core, CoreThread, KernelPorts
 from pacha.local_api.launch_key import LaunchKey
+from pacha.local_api.no_record_file_read import NoRecordFileRead
 from pacha.shared_kernel.dtos import SharedFolder
 from pacha.shared_kernel.enumerations import (
     AnswerGranularity,
