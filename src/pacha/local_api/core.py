@@ -9,7 +9,7 @@ SQLite connections refuse any other thread.
 """
 
 import datetime as dt
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager, ExitStack, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -24,6 +24,7 @@ from pacha.desktop_shell.changes import ListChanges
 from pacha.desktop_shell.domain import OutsideFacts, Version
 from pacha.desktop_shell.releases import Releases
 from pacha.desktop_shell.service import DesktopShell
+from pacha.desktop_shell.store_notices import ShellStoreNotices
 from pacha.desktop_shell.subscriber import DesktopShellSubscriber
 from pacha.desktop_shell.tables import open_own_file as open_desktop_shell_file
 from pacha.desktop_shell.work import ShellWork
@@ -48,6 +49,7 @@ from pacha.local_api.key_in_force import (
 from pacha.local_api.local_store_without_erasure import LocalStoreWithoutErasure
 from pacha.local_api.media_stand_ins import MediaPartsNotBuilt
 from pacha.local_api.media_stores import RcloneNames, SignedInBackupPlaces, SignedInMediaCloud
+from pacha.local_api.no_record_file_read import NoRecordFileRead
 from pacha.local_api.no_store_signed_in import NoStoreSignedIn
 from pacha.local_api.no_trusted_time import NoTrustedTime
 from pacha.local_api.operations import Operation, OperationInput
@@ -81,14 +83,7 @@ from pacha.models.tables import open_own_file as open_models_file
 from pacha.publication.service import Publication
 from pacha.publication.subscriber import PublicationSubscriber
 from pacha.publication.tables import open_own_file as open_publication_file
-from pacha.shared_kernel.bus import (
-    Arrival,
-    ArrivedRecords,
-    RecordBus,
-    Subscriber,
-    WaitingRecord,
-    WaitingRecords,
-)
+from pacha.shared_kernel.bus import ArrivedRecords, RecordBus, Subscriber, WaitingRecords
 from pacha.shared_kernel.dtos import SharedFolder
 from pacha.shared_kernel.enumerations import (
     FolderKind,
@@ -97,7 +92,6 @@ from pacha.shared_kernel.enumerations import (
 )
 from pacha.shared_kernel.files import Module, OwnFile
 from pacha.shared_kernel.identifiers import ComputerKeyId, PersonId, TaskId
-from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.services import (
     OUTBOX_FILE,
     FolderRule,
@@ -105,7 +99,6 @@ from pacha.shared_kernel.services import (
     TrustedClock,
     TypeFolderRule,
 )
-from pacha.shared_kernel.values import ArrivalKey
 from pacha.shared_kernel.views import (
     AnswerView,
     AssignmentView,
@@ -117,6 +110,7 @@ from pacha.shared_kernel.views import (
     OrganisationView,
     OwnerFile,
     PeopleView,
+    StoreRoomView,
 )
 from pacha.shared_kernel.work import BackgroundWork
 from pacha.synchronisation.adapters import ADAPTERS as SYNCHRONISATION_ADAPTERS
@@ -144,6 +138,7 @@ from pacha.synchronisation.ports import (
     TimeSourceError,
 )
 from pacha.synchronisation.role_matrix import ROLE_MATRIX
+from pacha.synchronisation.room_ports import StoreNotices
 from pacha.synchronisation.schedule import UrgentActs
 from pacha.synchronisation.service import Collaborators, Synchronisation
 from pacha.synchronisation.subscriber import SynchronisationSubscriber
@@ -191,6 +186,7 @@ class ComposedModule:  # pylint: disable=too-many-instance-attributes  # One fie
             whole core so that a download in flight outlives a new composition (D-592).
         apart: The threads of long work, whose writes return to the core's thread (D-1059).
         rclone: Names each path of the store as rclone reaches it; None when no rclone runs.
+        notices: The Desktop shell's notices about the cloud store (UC-10 E3.2, E27.1).
     """
 
     module: Module
@@ -210,6 +206,7 @@ class ComposedModule:  # pylint: disable=too-many-instance-attributes  # One fie
     releases: Releases
     apart: ThreadsApart
     rclone: RcloneNames | None
+    notices: StoreNotices | None = None
 
 
 def _made_without_parts(service: Callable[[], object]) -> Callable[[ComposedModule], object]:
@@ -367,6 +364,7 @@ def _synchronisation(parts: ComposedModule) -> Synchronisation:
             secrets=secrets,
             services=parts.exchange,
             outgoing=parts.folder / OUTGOING_FOLDER,
+            notices=parts.notices,
             # The upload reads the card files through Media's view and writes a GPS photo's
             # shared copy with Media's own function, so both modules make the same bytes
             # (D-881, C14 of D-1066). It sends on a thread of its own (D-1059).
@@ -605,63 +603,6 @@ class KernelPorts:
     key: ComputerKeyId
 
 
-class OrganisationFolderUnknownError(RuntimeError):
-    """A record needs a shared folder before this computer founded or joined an organisation."""
-
-
-class NoRecordFileRead:
-    """The history of a computer that has read no record file yet.
-
-    Synchronisation and membership reads the record files and the outbox into the bus's history
-    once its exchange runs; until then no record has arrived, none waits, and no record has a
-    folder, because no organisation is founded or joined on this computer.
-    """
-
-    def after(self, checkpoint: ArrivalKey | None) -> Iterable[Arrival]:
-        """Give no record, since none arrived.
-
-        Args:
-            checkpoint: The subscriber's checkpoint.
-
-        Returns:
-            No arrival.
-        """
-        del checkpoint  # Every checkpoint lies after the empty history.
-        return ()
-
-    def count_through(self, checkpoint: ArrivalKey) -> int:
-        """Count no record, since none arrived.
-
-        Args:
-            checkpoint: The subscriber's checkpoint.
-
-        Returns:
-            0.
-        """
-        del checkpoint  # The empty history counts nothing before any checkpoint.
-        return 0
-
-    def waiting(self) -> Iterable[WaitingRecord]:
-        """Give no record, since none waits.
-
-        Returns:
-            No record.
-        """
-        return ()
-
-    def folder_of(self, record: Record) -> SharedFolder:
-        """Refuse to file a record, since no organisation gives this computer a folder.
-
-        Args:
-            record: The record to file.
-
-        Raises:
-            OrganisationFolderUnknownError: Always.
-        """
-        message = f"record {record.identifier} has no shared folder before an organisation exists"
-        raise OrganisationFolderUnknownError(message)
-
-
 NO_COMPUTER_KEY: Final = ComputerKeyId("")
 """The key of a computer that has founded or joined no organisation, and so holds no key.
 
@@ -786,6 +727,7 @@ class _Shared:  # pylint: disable=too-many-instance-attributes  # One field per 
                     self.releases,
                     self.apart,
                     signed.rclone,
+                    ShellStoreNotices(self.files[Module.DESKTOP_SHELL], signed.ports.clock),
                 )
             )
         return Composed(key, MappingProxyType(made))
@@ -959,7 +901,14 @@ class Core:
                 shared,
                 # The key comes after the catch-up, which may replay the founding records it reads.
                 shared.services(key_in_force(signed.keys, None)),
-                EnforcementPoint(ROLE_MATRIX, people, LoggedRefusals()),
+                # The point reads the store's state from Synchronisation's file, opened
+                # read-only, so that a full store refuses an act before it saves (D-594, D-1057).
+                EnforcementPoint(
+                    ROLE_MATRIX,
+                    people,
+                    LoggedRefusals(),
+                    StoreRoomView(OwnerFile.of(folder, Module.SYNCHRONISATION)),
+                ),
                 # The bin needs no key, since its erasure writes no record (D-580, D-1056).
                 started_bin(folder, files[Module.FIELD_REGISTER], signed.ports.clock),
                 closing.pop_all(),
@@ -978,7 +927,7 @@ class Core:
         services = self._services_in_force()
         arguments = operation.arguments_of(checked)
         actor = cast("PersonId | None", arguments.get(operation.actor or ""))
-        self._enforcement.admit(operation.name, actor)
+        self._enforcement.admit(operation.name, actor, arguments)
         erase_due(self._recycle_bin)
         return operation.method(services[operation.module], **arguments)
 

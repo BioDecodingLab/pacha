@@ -33,8 +33,9 @@ import requests
 
 from pacha.field_register.tables import StationRow
 from pacha.local_api import __main__ as start
-from pacha.local_api.core import Core, KernelPorts, NoRecordFileRead
+from pacha.local_api.core import Core, KernelPorts
 from pacha.local_api.launch_key import LaunchKey
+from pacha.local_api.no_record_file_read import NoRecordFileRead
 from pacha.local_api.operations import Operation, catalog_operations
 from pacha.shared_kernel.dtos import NewDeployment, NewStation, Position
 from pacha.shared_kernel.enumerations import DeploymentWarning, Role, RoleGrantState

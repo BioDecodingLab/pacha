@@ -54,6 +54,8 @@ from pacha.synchronisation.ports import (
     TimeSourceError,
 )
 from pacha.synchronisation.records import FOUNDING_RECORD
+from pacha.synchronisation.room_ports import StoreNotices, StoreRoom
+from pacha.synchronisation.room_watch import RoomWatch
 
 _NO_KEY: Final = ComputerKeyId("")
 
@@ -341,7 +343,8 @@ def carries_media(scope: SynchronisationScope, outcome: ExchangeOutcome | None) 
 
     A person who asks for the records alone leaves the media for later (UC-10 V3). An exchange
     that did not reach the store uploads nothing, so an offline clock exchange lists no failed
-    upload every five minutes (D-583).
+    upload every five minutes (D-583). An exchange that ends while only the reserve is left logs
+    ``full``, so no card file goes into the reserve (D-891).
 
     Args:
         scope: Whether the exchange carries media too, or the records only.
@@ -386,6 +389,8 @@ class ExchangeServices:  # pylint: disable=too-many-instance-attributes  # One f
             (D-584); None for a core that uploads no media.
         kept: The kept path of the organisation's folder, where the media go; None for a core
             that uploads no media.
+        room: The reading of the store's room and items (D-890, D-891); None for a store that
+            gives none, whose writes alone tell that it is full.
     """
 
     cloud: CloudStore
@@ -396,6 +401,7 @@ class ExchangeServices:  # pylint: disable=too-many-instance-attributes  # One f
     time: TimeCheck
     hashes: ProviderHashes | None = None
     kept: OrganisationFolderStore | None = None
+    room: StoreRoom | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -414,6 +420,7 @@ class ExchangeParts:  # pylint: disable=too-many-instance-attributes  # One fiel
         uploads: The parts that the upload of a card's files uses beyond the module's own, or
             None for a core that uploads no media, such as one whose tests exchange records
             alone.
+        notices: The Desktop shell's notices about the store (D-591); None lists none.
     """
 
     own: OwnFile
@@ -425,6 +432,7 @@ class ExchangeParts:  # pylint: disable=too-many-instance-attributes  # One fiel
     services: ExchangeServices
     outgoing: Path
     uploads: UploadParts | None = None
+    notices: StoreNotices | None = None
 
 
 class FoundedExchange(ExchangeRun):
@@ -505,6 +513,13 @@ class FoundedExchange(ExchangeRun):
             bus=parts.bus,
             work=parts.work,
             clock=parts.clock,
+            room=RoomWatch(
+                parts.own,
+                room=services.room,
+                folders=services.folders,
+                clock=parts.clock,
+                notices=parts.notices,
+            ),
         ).run(member, trigger, scope)
         if carries_media(scope, store.last_outcome(computer.key)):
             self._upload_media(member)

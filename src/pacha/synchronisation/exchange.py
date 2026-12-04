@@ -11,8 +11,10 @@ lives apart in ``schedule`` (C15 of D-1066).
 A failure of the cloud store ends the exchange without an error for the caller, and the log
 keeps its outcome: the records still wait in the outbox, and the next exchange sends them whole
 (D-590, D-591). A store that refuses the computer or is full ends the exchange in the same way.
-Task S2-STORE adds the rest of D-594: while the store refuses, every act but answers, flags and
-messages says it needs the cloud and saves nothing.
+``RoomWatch`` reads the store's room before the exchange sends, holds back every record outside
+the reserve while the store counts as full, and keeps the state that the local API's enforcement
+point reads (D-594, D-891). An exchange that ends while only the reserve is left logs the outcome
+``full``, since the answers still wait (UC-10 E3.1).
 """
 
 import datetime as dt
@@ -21,6 +23,7 @@ from dataclasses import dataclass, field
 from pacha.shared_kernel.bus import RecordBus
 from pacha.shared_kernel.enumerations import SynchronisationScope, SynchronisationTrigger, TaskKind
 from pacha.shared_kernel.identifiers import PersonId
+from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.services import RecordOutbox, TrustedClock
 from pacha.shared_kernel.values import SentFile
 from pacha.shared_kernel.work import BackgroundWork, TaskProgress
@@ -41,6 +44,7 @@ from pacha.synchronisation.ports import (
     CloudStoreRefusedError,
     CloudStoreUnreachableError,
 )
+from pacha.synchronisation.room_watch import RoomWatch
 from pacha.synchronisation.schedule import ExchangePolicy
 
 _KEY_PREFIX = 16
@@ -72,6 +76,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         work: BackgroundWork,
         clock: TrustedClock,
         policy: ExchangePolicy | None = None,
+        room: RoomWatch | None = None,
     ) -> None:
         """Set the exchange over its two halves and the services it shares with them.
 
@@ -87,6 +92,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
             work: The list of background work, kept by the Desktop shell (D-1059).
             clock: The trusted clock (D-371).
             policy: The intervals of the exchange; the intervals of D-583 when None.
+            room: The watch over the store's room; None sends every record and keeps no state.
         """
         self._computer = computer
         self._store = store
@@ -99,6 +105,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         self._work = work
         self._clock = clock
         self._policy = ExchangePolicy() if policy is None else policy
+        self._room = room
 
     def run(
         self, member: PersonId, trigger: SynchronisationTrigger, scope: SynchronisationScope
@@ -128,6 +135,8 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
             self._refuse_unremembered_files()
             progress = self._work.start(TaskKind.SYNCHRONISATION, member, None)
             self._drop_stored_records(tally)
+            if self._room is not None:
+                self._room.measure()
             self._send(trigger, started, tally)
             tally.received = _sum(tally.received, self._incoming.receive())
             self._outgoing.carry_stamps(member)
@@ -135,6 +144,9 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
             outcome, reason = _outcome_of(error), str(error)
         if tally.received.records:
             outcome, reason = self._apply(outcome, reason)
+        if self._room is not None:
+            self._room.settle(outcome, member)
+            outcome, reason = self._room.ended(outcome, reason)
         self._tell(
             member=member,
             progress=progress,
@@ -159,7 +171,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
     def _send(self, trigger: SynchronisationTrigger, now: dt.datetime, tally: _Tally) -> None:
         last = self._store.last_send(self._computer.key)
         if self._policy.sends(trigger, None if last is None else now - last):
-            self._outgoing.pack()
+            self._outgoing.pack(_every if self._room is None else self._room.packs)
         # A file that an earlier exchange left half sent goes first, whatever the trigger, since
         # nothing incomplete counts until the file is whole in the store (D-590).
         for path in self._outgoing.waiting_files():
@@ -287,6 +299,12 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
 
 def _sum(first: Received, second: Received) -> Received:
     return Received(files=first.files + second.files, records=first.records + second.records)
+
+
+def _every(record: Record) -> bool:
+    # Without a watch over the room, the exchange sends every record that waits.
+    del record
+    return True
 
 
 def _outcome_of(error: CloudStoreError) -> ExchangeOutcome:

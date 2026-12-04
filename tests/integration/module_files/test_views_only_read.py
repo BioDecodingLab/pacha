@@ -73,7 +73,7 @@ def test_every_view_is_built_on_its_owner_file(module_files: ModuleFiles) -> Non
 
     built = SurveyView(module_files.owner_file(Module.FIELD_REGISTER))
 
-    assert len(view_classes) == 46
+    assert len(view_classes) == 47
     assert all(issubclass(view, ReadOnlyView) for view in view_classes)
     assert isinstance(built, ReadOnlyView)
 
