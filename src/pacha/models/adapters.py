@@ -1,7 +1,9 @@
 """The adapters of Models and datasets on this computer, and the table of the port that each serves.
 
 WorkerProcess serves WorkerPort with the models worker, a process of its own that runs models from
-job sheets and never opens a database (D-1058). The core starts the worker when a job arrives and
+job sheets and never opens a database (D-1058). ModelSource serves ModelSourcePort and
+LocalModelFiles serves ModelFilesPort over this computer's folder of models, which holds one folder
+per model (S6 of D-1061). The core starts the worker when a job arrives and
 stops it when none waits (S9 of D-1061). The worker's results reach the module through a receiver,
 because only the core turns them into signed records (S10 of D-1061). A test plugs a fake in behind
 the same protocol (C12 of D-1066).
@@ -14,12 +16,15 @@ import threading
 from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 from types import TracebackType
 from typing import Final, Self
 
 from pydantic import ValidationError
 
-from pacha.models.ports import WorkerPort
+from pacha.models.local_models import LocalModelFiles
+from pacha.models.model_source import ModelSource
+from pacha.models.ports import ModelFilesPort, ModelSourcePort, WorkerPort
 from pacha.models.worker_messages import (
     FROM_WORKER,
     TO_WORKER,
@@ -339,10 +344,14 @@ class PortsAndAdapters:
 
     Attributes:
         worker: The adapter of WorkerPort.
+        source: The adapter of ModelSourcePort, made over this computer's folder of models.
+        files: The adapter of ModelFilesPort, made over the same folder.
     """
 
     worker: Callable[[Receiver], WorkerPort]
+    source: Callable[[Path], ModelSourcePort]
+    files: Callable[[Path], ModelFilesPort]
 
 
-ADAPTERS: Final = PortsAndAdapters(worker=WorkerProcess)
+ADAPTERS: Final = PortsAndAdapters(worker=WorkerProcess, source=ModelSource, files=LocalModelFiles)
 """The adapters that serve the ports of Models and datasets on this computer."""

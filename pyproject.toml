@@ -213,9 +213,10 @@ warn_required_dynamic_aliases = true
 [tool.pylint.main]
 py-version = "3.12"
 load-plugins = ["pylint.extensions.docparams"]
-# Pylint reads no stub, so it may import the compiled Rust loops and PyAV, which reads the clips,
-# to learn their functions (D-1048).
-extension-pkg-allow-list = ["pacha_loops", "av"]
+# Pylint reads no stub, so it may import the compiled Rust loops, PyAV, which reads the clips, and
+# the part of ONNX Runtime that names its errors, to learn their functions and classes (D-1048,
+# S12 of D-1061).
+extension-pkg-allow-list = ["pacha_loops", "av", "onnxruntime.capi.onnxruntime_pybind11_state"]
 
 [tool.pylint."messages control"]
 disable = [

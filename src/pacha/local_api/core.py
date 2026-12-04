@@ -74,6 +74,8 @@ from pacha.media.service import MediaService
 from pacha.media.shared_copies import shared_copy_of
 from pacha.media.subscriber import MediaSubscriber
 from pacha.media.tables import open_own_file as open_media_file
+from pacha.models.adapters import ADAPTERS as MODELS_ADAPTERS
+from pacha.models.local_models import MODELS_FOLDER
 from pacha.models.ports import ModelsPorts
 from pacha.models.service import Models
 from pacha.models.subscriber import ModelsSubscriber
@@ -422,7 +424,7 @@ def _models(parts: ComposedModule) -> Models:
         clock=parts.clock,
         key=parts.key,
         organisations=OrganisationView(OwnerFile.of(parts.folder, Module.SYNCHRONISATION)),
-        source=unbuilt,
+        source=MODELS_ADAPTERS.source(parts.folder / MODELS_FOLDER),
         cloud=unbuilt,
         room=_media_view(parts.folder),
         cloud_files=unbuilt,

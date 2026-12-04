@@ -19,6 +19,7 @@ AnalysisFiles and copy_of are written by hand.
 import collections.abc
 import datetime as dt
 import json
+import shutil
 import sqlite3
 import unicodedata
 from collections.abc import Iterator, Mapping
@@ -172,6 +173,9 @@ from pacha.shared_kernel.values import (
     height_band_of_altitude,
     most_carried,
 )
+
+_BYTES_PER_MEGABYTE: Final = 1_000_000
+"""The bytes in a megabyte, the unit that Models and datasets gives the size of weights in."""
 
 # DuckDB loads its sqlite extension from the folder that PACHA ships, and never downloads one
 # while PACHA runs, since PACHA loads no outside code at run time (C17 of D-1066).
@@ -2351,12 +2355,22 @@ class MediaView(ReadOnlyView):
         raise NotImplementedError
 
     def free_room(self) -> float:
-        """Reads data that another module offers through this read-only view.
+        """Give the room that this computer's user may still write on the disk of the local store.
+
+        The weights of a model live in the data folder, and Media's local store of photos lies
+        in the same folder, so one reading serves both. The disk is the one of the nearest folder
+        that exists, because the store's folder appears with the first import (TC-11).
 
         Steps that call it: import_external_model 6, get_weights_room 2, get_training_room 3 and
         get_room_for_run 3.
+
+        Returns:
+            The free room in megabytes of 1,000,000 bytes, the unit of the weights' size.
         """
-        raise NotImplementedError
+        folder = self._local_store
+        while not folder.exists() and folder != folder.parent:
+            folder = folder.parent
+        return shutil.disk_usage(folder).free / _BYTES_PER_MEGABYTE
 
     def unverified_media(self, dataset_version: DatasetVersionId) -> set[MediaId]:
         """Reads data that another module offers through this read-only view.

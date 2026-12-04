@@ -4,9 +4,10 @@ Each model keeps its weights in a folder of its own, named by the model's identi
 the folder «models» of the shared folder and in this computer's folder of models. rclone moves
 the files, through the cloud store that the running core reaches (D-263, D-1050). No operation
 of the catalog runs the move, and no code runs ``WeightFiles.move`` yet: the exchange must run it
-after it applies the arrived records, on the thread that opened the module's file, once task
-MD-SOURCE places this computer's folder of models. Until then the listing stays empty, so
-CloudFileView finds no weights file and ``delete_retired_weight_files`` deletes nothing.
+after it applies the arrived records, on the thread that opened the module's file. Task MD-SOURCE
+places this computer's folder of models, which ``local`` names. Until the exchange runs the move,
+the listing stays empty, so CloudFileView finds no weights file and
+``delete_retired_weight_files`` deletes nothing.
 
 Each move compares what the records ask with what both places hold, so a move that a silent
 cloud store stopped continues at the next move, and a second move with nothing new changes

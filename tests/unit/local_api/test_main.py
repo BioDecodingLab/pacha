@@ -9,7 +9,7 @@ import threading
 import uuid
 from collections.abc import Callable
 from pathlib import Path
-from typing import TYPE_CHECKING, Final, cast
+from typing import Final
 
 import pytest
 import requests
@@ -53,9 +53,6 @@ from pacha.synchronisation.ports import CloudStoreError, TimeSourceError
 from tests.support.clock import FakeClock
 from tests.support.outside import NO_OUTSIDE
 from tests.support.records import sample_record
-
-if TYPE_CHECKING:
-    from pacha.shared_kernel.dtos import ModelToImport
 
 THE_KEY: Final = "a-key-made-by-the-window-at-launch-0123456789"
 WAIT_SECONDS: Final = 30
@@ -311,15 +308,8 @@ def test_now_marked_now_and_check_each_refuse_before_a_key_or_without_a_storage(
 
 # An invented person, whom the calls of the stand-ins below name.
 PERSON: Final = PersonId(uuid.UUID("0190f2a4-7c3e-7d1a-9b2c-3d4e5f6071b0"))
-# The stand-ins never read their arguments, so an unchecked model serves.
-TO_IMPORT: Final = cast("ModelToImport", object())
 MODEL: Final = ModelId(uuid.UUID("0190f2a4-7c3e-7d1a-9b2c-3d4e5f6071b3"))
 OUTSIDE_PARTS: Final[dict[str, Callable[[], object]]] = {
-    "check_runnable": lambda: ModelsPartsNotBuilt().check_runnable(TO_IMPORT),
-    "weights_size": lambda: ModelsPartsNotBuilt().weights_size(TO_IMPORT),
-    "store_weights": lambda: ModelsPartsNotBuilt().store_weights(TO_IMPORT),
-    "last_download": lambda: ModelsPartsNotBuilt().last_download(TO_IMPORT),
-    "categories_of": lambda: ModelsPartsNotBuilt().categories_of(TO_IMPORT),
     "remove_file of weights": lambda: ModelsPartsNotBuilt().remove_file(MODEL),
     "may_delete": lambda: ModelsPartsNotBuilt().may_delete(PERSON),
     "file_exists": lambda: ModelsPartsNotBuilt().file_exists(MODEL),
