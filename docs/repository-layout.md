@@ -319,7 +319,7 @@ The program runs `bash scripts/nightly.sh` on main once a night, with twelve tes
 3. The benchmarks, the `nightly` ones included, pinned as in the check benchmarks; mutmut runs only on the other physical cores, so neither thread of a timed core works for it.
 4. pip-audit, for flaws published since the last change.
 5. The Rust steps: cargo test with 4,096 proptest cases per property, cargo-fuzz on the three targets at once for 600 seconds each with two jobs, cargo-mutants over the whole crate with `tools/rust_mutation_score.py`, and cargo-deny's check for new flaws, in the queue of `scripts/lib/advisories.sh`.
-6. The window's tests, then its journeys with six workers and one retry, so Playwright marks a journey that passes only on its retry as flaky.
+6. The window's tests, whose fast-check properties draw from the first seed of step 2 ([rule 11 of the testing page](testing.md#rules-for-writing-a-test)), then its journeys with six workers and one retry, so Playwright marks a journey that passes only on its retry as flaky.
 7. npm audit, for flaws published since the last change, judged by the same filter and conditions as the check npm-audit.
 8. The AppImage's build and tests, through `scripts/installer.sh`. The script syncs the project's packages with `--inexact`, so mutmut stays installed beside it.
 9. The Allure page, in `build/nightly/`, once mutmut has ended.
