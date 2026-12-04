@@ -17,7 +17,7 @@ from pacha.shared_kernel.files import Module, OwnFile, Tables, own_file_path
 
 TABLES: Final = Tables(
     module=Module.SYNCHRONISATION,
-    version=12,
+    version=13,
     statements=(
         (
             'CREATE TABLE "blanking_act" (\n'
@@ -30,6 +30,12 @@ TABLES: Final = Tables(
             '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the Bundle\n'
             '  "folder" TEXT NOT NULL, -- SharedFolder\n'
             '  "hash" TEXT NOT NULL -- BundleHash\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "card_upload" (\n'
+            '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the CardUpload\n'
+            '  "card" TEXT NOT NULL -- CardId\n'
             ") STRICT"
         ),
         (

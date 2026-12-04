@@ -3,7 +3,8 @@
 Every card, file and folder is invented. ``medium_file`` makes a card's file as Media's view
 gives it, ``FakeMediaFiles`` stands in for that view and counts what it reads, ``note_cards``
 notes the cards as Media's records of their files would, ``StoreHashes`` reports the hashes of a
-fake store's files as a storage would, and ``UploadWork`` lists each task with its counts.
+fake store's files as a storage would, ``UploadWork`` lists each task with its counts, and
+``CardRecords`` keeps each card whose ``CardUpload`` record the upload wrote.
 ``InlineApart`` runs the upload's thread on the test's own thread and each step at once, so a
 unit test reads every write as soon as the upload returns. ``restart_of`` makes Media's record of
 a restarted upload (UC-50 V5).
@@ -30,7 +31,14 @@ from pacha.shared_kernel.work import (
     WorkApart,
 )
 from pacha.synchronisation.card_changes import ChangedCards
-from pacha.synchronisation.media_upload import FileDigests, MediaUpload, UploadParts
+from pacha.synchronisation.media_upload import (
+    CardUploads,
+    FileDigests,
+    MediaUpload,
+    UploadedMedia,
+    UploadParts,
+    UploadTasks,
+)
 from pacha.synchronisation.ports import CloudStore, HashKind, ProviderHashes
 from pacha.synchronisation.transfer_restarts import PHOTO_TRANSFER
 from tests.support.clock import START, FakeClock
@@ -331,6 +339,34 @@ class DeferredApart(InlineApart):
             step()
 
 
+@dataclass
+class CardRecords(CardUploads):
+    """Keeps each card whose ``CardUpload`` record the upload wrote, in the order written.
+
+    Attributes:
+        own: Synchronisation's file, read at each write; None to read nothing.
+        written: Each card with the author of its record.
+        noted: The media noted as uploaded at each write, when ``own`` is given.
+        kept: Whether the file still kept the card's task at each write, when ``own`` is given.
+        held: Whether the file held the card as cancelled at each write, when ``own`` is given.
+    """
+
+    own: OwnFile | None = None
+    written: list[tuple[CardId, PersonId]] = field(default_factory=list)
+    noted: list[set[MediaId]] = field(default_factory=list)
+    kept: list[bool] = field(default_factory=list)
+    held: list[bool] = field(default_factory=list)
+
+    def write(self, card: CardId, author: PersonId) -> None:
+        """Keep the card and its author, and what the module's file held at that moment."""
+        self.written.append((card, author))
+        if self.own is not None:
+            self.noted.append(UploadedMedia(self.own).uploaded())
+            tasks = UploadTasks(self.own)
+            self.kept.append(tasks.task_of(card) is not None)
+            self.held.append(card in tasks.cancelled())
+
+
 def note_cards(own: OwnFile, media: FakeMediaFiles) -> None:
     """Note each card of the fake's files, as Media's record of a card file would.
 
@@ -352,6 +388,7 @@ def upload_over(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # A tes
     *,
     shared_copy_of: Callable[[bytes], bytes | None] = lambda _content: None,
     apart: WorkApart | None = None,
+    records: CardUploads | None = None,
 ) -> MediaUpload:
     """Make the upload over fakes and the module's own file, with every card of the fake noted.
 
@@ -363,6 +400,7 @@ def upload_over(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # A tes
         work: The list of background work.
         shared_copy_of: The writer of a GPS photo's copy without tags.
         apart: Where the files go up; on the test's thread, step by step, by default.
+        records: Writes each card's ``CardUpload`` record; a fake that keeps them by default.
 
     Returns:
         The upload.
@@ -380,6 +418,7 @@ def upload_over(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # A tes
         own=own,
         work=work,
         clock=FakeClock(),
+        records=CardRecords() if records is None else records,
     )
 
 

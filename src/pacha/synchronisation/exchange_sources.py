@@ -39,7 +39,7 @@ from pacha.synchronisation.exchange_store import (
 )
 from pacha.synchronisation.incoming import Incoming
 from pacha.synchronisation.key_trust import ChainHolders, TrustedKeys
-from pacha.synchronisation.media_upload import MediaUpload, UploadParts
+from pacha.synchronisation.media_upload import MediaUpload, OutboxCardUploads, UploadParts
 from pacha.synchronisation.outgoing import Outgoing
 from pacha.synchronisation.ports import (
     CloudStore,
@@ -53,7 +53,7 @@ from pacha.synchronisation.ports import (
     TimeCheck,
     TimeSourceError,
 )
-from pacha.synchronisation.records import FOUNDING_RECORD
+from pacha.synchronisation.records import FOUNDING_RECORD, RecordMaker
 
 _NO_KEY: Final = ComputerKeyId("")
 
@@ -507,14 +507,15 @@ class FoundedExchange(ExchangeRun):
             clock=parts.clock,
         ).run(member, trigger, scope)
         if carries_media(scope, store.last_outcome(computer.key)):
-            self._upload_media(member)
+            self._upload_media(member, computer)
 
-    def _upload_media(self, member: PersonId) -> None:
+    def _upload_media(self, member: PersonId, computer: ThisComputer) -> None:
         """Start the upload of each card whose import finished, after the records went up.
 
         The records of an import travel first, so another computer learns the card before its
         files arrive (D-574). The files go up on a thread of their own, so this exchange ends
-        at once and the next one runs while they go up (D-575, D-1059).
+        at once and the next one runs while they go up (D-575, D-1059). The record that a
+        card's media are all up waits in the outbox for the next exchange (UC-10 V3.2).
         """
         parts = self._parts
         services = parts.services
@@ -529,6 +530,9 @@ class FoundedExchange(ExchangeRun):
             own=parts.own,
             work=parts.work,
             clock=parts.clock,
+            records=OutboxCardUploads(
+                RecordMaker(parts.clock, computer.key), parts.outbox, parts.bus
+            ),
         ).upload_waiting(member)
 
 

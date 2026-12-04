@@ -21,6 +21,7 @@ from pacha.synchronisation.tables import open_own_file
 from pacha.synchronisation.transfer_restarts import TransferRestartHandler
 from tests.support.bus import stamp_at
 from tests.support.media_upload import (
+    CardRecords,
     FakeMediaFiles,
     StoreHashes,
     UploadWork,
@@ -54,10 +55,14 @@ def _restart(own: OwnFile, task: TaskId) -> None:
 
 
 def _cancelled(
-    own: OwnFile, media: FakeMediaFiles, cloud: FakeCloudStore, work: UploadWork
+    own: OwnFile,
+    media: FakeMediaFiles,
+    cloud: FakeCloudStore,
+    work: UploadWork,
+    records: CardRecords | None = None,
 ) -> tuple[MediaUpload, TaskId]:
     """Run the first upload, which the person cancels, and give its task."""
-    upload = upload_over(own, media, cloud, StoreHashes(cloud), work)
+    upload = upload_over(own, media, cloud, StoreHashes(cloud), work, records=records)
     upload.upload_waiting(PERSON)
     assert [task.state for task in work.tasks] == ["stopped"]
     return upload, work.tasks[0].task
@@ -117,6 +122,69 @@ def test_a_restarted_upload_whose_photos_this_computer_lacks_stays_cancelled(
     assert not started
     assert [(listed.state, listed.resumed) for listed in work.tasks] == [("stopped", 0)]
     assert UploadTasks(own).restarted() == {card}
+
+
+def test_a_restarted_card_whose_photos_are_all_up_finishes_its_task_with_its_record(
+    own: OwnFile,
+) -> None:
+    media, cloud, work, records = (
+        FakeMediaFiles(),
+        FakeCloudStore(),
+        UploadWork(cancel_at=2),
+        CardRecords(),
+    )
+    card = _card(media, 2)
+    upload, task = _cancelled(own, media, cloud, work, records)
+    # The cancel came with the last photo, which UC-10 V3.2 records at once.
+    assert records.written == [(card, PERSON)]
+    _restart(own, task)
+
+    upload.upload_waiting(PERSON)
+
+    # A restarted row no longer tells whether PACHA's closing dropped that record, so the
+    # restart writes it again, and the task finishes (UC-50 V5.2).
+    assert records.written == [(card, PERSON), (card, PERSON)]
+    assert [listed.state for listed in work.tasks] == ["finished"]
+    assert UploadTasks(own).task_of(card) is None
+
+
+def test_a_restarted_run_writes_the_card_upload_record_after_its_last_photo(
+    own: OwnFile,
+) -> None:
+    media, cloud, work, records = (
+        FakeMediaFiles(),
+        FakeCloudStore(),
+        UploadWork(cancel_at=2),
+        CardRecords(),
+    )
+    card = _card(media, 4)
+    upload, task = _cancelled(own, media, cloud, work, records)
+    work.cancel_at = None
+    _restart(own, task)
+
+    upload.upload_waiting(PERSON)
+
+    assert records.written == [(card, PERSON)]
+
+
+def test_a_restarted_card_whose_photos_this_computer_lacks_writes_no_record(
+    own: OwnFile,
+) -> None:
+    media, cloud, work, records = (
+        FakeMediaFiles(),
+        FakeCloudStore(),
+        UploadWork(cancel_at=2),
+        CardRecords(),
+    )
+    _card(media, 3)
+    upload, task = _cancelled(own, media, cloud, work, records)
+    _restart(own, task)
+    media.contents.clear()
+
+    upload.upload_waiting(PERSON)
+
+    # The third photo is not in the store, so a coordinator's computer must not look for it.
+    assert not records.written
 
 
 def test_a_cancelled_upload_whose_restart_has_not_arrived_stays_held(own: OwnFile) -> None:

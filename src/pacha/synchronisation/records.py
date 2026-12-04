@@ -1,4 +1,4 @@
-"""The records of founding, of recording, removing and anonymising a person, and of signing up.
+"""The records of founding, of membership and keys, and of a card whose media reached the store.
 
 Every act is a signed record with the same envelope (D-265, D-580). The envelope's body differs by
 type, so this module gives each type of Synchronisation and membership that its commands write a
@@ -28,6 +28,7 @@ from pacha.shared_kernel.enumerations import (
 )
 from pacha.shared_kernel.frozen import FrozenModel
 from pacha.shared_kernel.identifiers import (
+    CardId,
     ClientId,
     ComputerId,
     ComputerKeyId,
@@ -61,6 +62,10 @@ FILE_STAMPS: Final = "FileStamps"
 # The type of the record that revokes a computer's key, which revoke_computer_key and
 # disconnect_computer write (D-361, D-600).
 COMPUTER_KEY_REVOCATION: Final = "ComputerKeyRevocation"
+# The type of the record by which the computer that imported a card states that every medium it
+# imported of the card lies in the cloud store with its fingerprint (UC-10 V3.2, D-584). The
+# exchange's upload writes it, so the contract of synchronise lists it.
+CARD_UPLOAD: Final = "CardUpload"
 # Version 1 of every type. A change of a body raises its version, and the module keeps one
 # adapter for each old version of each type it owns (D-1093).
 VERSION: Final = 1
@@ -300,6 +305,20 @@ class PersonFileErasureBody(FrozenModel):
 
     person: PersonId
     folder: FolderKind
+
+
+class CardUploadBody(FrozenModel):
+    """The body of a CardUpload record: the card whose imported media all lie in the cloud store.
+
+    The body names the card alone, because Media's import records already tie each medium to its
+    card and its fingerprint (D-584). A coordinator's computer looks for a missing or altered
+    medium of the card only once this record arrives (UC-10 E20.1).
+
+    Attributes:
+        card: The card.
+    """
+
+    card: CardId
 
 
 def read_body[B: FrozenModel](model: type[B], record: Record) -> B:
