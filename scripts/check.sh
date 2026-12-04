@@ -45,6 +45,8 @@ cd "$(dirname "$0")/.." || exit 1
 . scripts/lib/advisories.sh
 # shellcheck source=scripts/lib/pins.sh
 . scripts/lib/pins.sh
+# shellcheck source=scripts/lib/benchmarks.sh
+. scripts/lib/benchmarks.sh
 # shellcheck source=scripts/lib/base.sh
 . scripts/lib/base.sh
 # shellcheck source=scripts/lib/caches.sh
@@ -632,14 +634,16 @@ wait
 # approach the four cores of TC-4's reference laptop, while two threads of one core share its
 # execution units. tools/benchmark_cores.py holds the rule, which the nightly run follows too,
 # and pins nothing where the process may use fewer than 16 CPUs or eight physical cores. When
-# the rule fails, the check fails before its first benchmark.
+# the rule fails, the check fails before its first benchmark. Every run on the node pins the
+# same four CPUs, so the check also waits for its turn in the queue of scripts/lib/benchmarks.sh,
+# and the program's checks and the nightly run time one at a time.
 check_benchmarks() {
   local pin=()
   pin_for benchmarks pin || return 1
   ${pin[@]+"${pin[@]}"} uv run --no-sync pytest -p no:xdist -p no:cacheprovider \
     -m "not network and not private_data and not nightly" --benchmark-only -q
 }
-start benchmarks check_benchmarks
+start benchmarks in_benchmark_queue check_benchmarks
 wait
 
 # The page helps a reader and gates nothing, so a failure to make it changes no verdict.

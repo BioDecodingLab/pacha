@@ -35,6 +35,16 @@ ROOT=$PWD
 . scripts/lib/steps.sh
 # shellcheck source=scripts/lib/advisories.sh
 . scripts/lib/advisories.sh
+# The benchmark step waits at most 30 minutes for its turn, against 40 in scripts/check.sh, which
+# leaves room for about 14 check turns at their 90th percentile of 122 s. The steps in a row took
+# 74 minutes on 4 December 2026, or 88 with the longest benchmark step so far, so a wait that runs
+# out still ends the run within about 120 of the program's 240 minutes.
+BENCHMARK_QUEUE_SECONDS=${BENCHMARK_QUEUE_SECONDS:-1800}
+# The queue keeps its lock in the folder of the lasting caches, which cache_root names.
+# shellcheck source=scripts/lib/caches.sh
+. scripts/lib/caches.sh
+# shellcheck source=scripts/lib/benchmarks.sh
+. scripts/lib/benchmarks.sh
 # shellcheck source=scripts/lib/pins.sh
 . scripts/lib/pins.sh
 
@@ -90,7 +100,9 @@ tests_with_seed() {
 # a timed core's other thread can slow its benchmark, and the old pin gave mutmut those threads.
 # tools/benchmark_cores.py holds the rule for both pins and pins nothing on a computer with fewer
 # than 16 CPUs or eight physical cores. When the rule fails, the run stops before its first step,
-# so neither the benchmarks nor mutmut run on every CPU of the run.
+# so neither the benchmarks nor mutmut run on every CPU of the run. Every check run on the node
+# pins its benchmarks to the same four CPUs, so the step waits for its turn in the queue of
+# scripts/lib/benchmarks.sh.
 BENCHMARK_PIN=()
 OTHER_PIN=()
 if ! pin_for benchmarks BENCHMARK_PIN || ! pin_for others OTHER_PIN; then
@@ -191,7 +203,7 @@ export PYTHONPYCACHEPREFIX="$ROOT/build/pycache"
 step_beside mutation mutation
 step "tests-seed-$FIRST_SEED" tests_with_seed "$FIRST_SEED"
 step "tests-seed-$SECOND_SEED" tests_with_seed "$SECOND_SEED"
-step benchmarks benchmarks
+step benchmarks in_benchmark_queue benchmarks
 step pip-audit audit
 step rust-tests rust_tests
 step rust-fuzz rust_fuzz
