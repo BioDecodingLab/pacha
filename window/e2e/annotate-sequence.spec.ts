@@ -32,11 +32,15 @@ const STATES = [
   'people-and-vehicles',
   'no-tracks',
   'fields-unreadable',
+  'saved',
+  'blank-saved',
+  'save-failed',
 ] as const;
 
 // The states that the Figma draws, with a baseline at each width: frame 46:841 (sequence and
-// answering) and frame 47:2461 (brightness).
-const BASELINES = ['sequence', 'brightness', 'answering'] as const;
+// answering), frame 47:2461 (brightness) and frame 51:2451 (saved). The failed save has no frame,
+// so its baseline records the refinement that the docs page names.
+const BASELINES = ['sequence', 'brightness', 'answering', 'saved', 'save-failed'] as const;
 
 test.skip(
   process.env['PACHA_STORYBOOK_DIR'] === undefined,
@@ -76,6 +80,10 @@ async function settled(page: Page, state: string): Promise<void> {
     erased: 'borrado',
     'nothing-left': 'No te quedan secuencias por responder en este lote.',
     'core-unavailable': 'Volver a intentarlo',
+    // The dialog hides the screen behind it from the accessibility tree, so these two states wait
+    // for its text and for the photo's pixels through the page's own elements.
+    saved: 'Esto respondiste en esta secuencia. Te faltan 105.',
+    'blank-saved': 'Respondiste que no hay animal en esta secuencia. Te faltan 105.',
   };
   // The answer panel reads its fields after the first paint, so each state of the panel waits
   // for the text that only that state shows. A story whose play function makes several clicks
@@ -88,9 +96,21 @@ async function settled(page: Page, state: string): Promise<void> {
       'Una persona o un vehículo no lleva especie, sexo, edad ni comportamiento.',
     'no-tracks': 'Esta secuencia no tiene pistas.',
     'fields-unreadable': 'PACHA no pudo leer los campos de tu lote.',
+    'save-failed': 'No se guardó tu respuesta. Falta responder un campo en alguna pista.',
   };
   const text = ready[state];
-  if (text !== undefined) {
+  if (state === 'saved' || state === 'blank-saved') {
+    await expect(page.getByRole('dialog', { name: 'Guardada' })).toBeVisible();
+    await expect(page.getByText(text ?? '')).toBeVisible();
+    await expect
+      .poll(() =>
+        page
+          .locator('.annotate-stage__medium')
+          .first()
+          .evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth),
+      )
+      .toBeGreaterThan(0);
+  } else if (text !== undefined) {
     await expect(page.getByText(text).first()).toBeVisible();
   } else if (state === 'clip') {
     await expect(page.getByRole('button', { name: 'Reproducir el video' })).toBeEnabled();
@@ -106,9 +126,14 @@ async function settled(page: Page, state: string): Promise<void> {
       await expect(page.locator('.annotate-stage__lens')).toBeVisible();
     }
   }
-  // The two states without a sequence draw no panel.
+  // The two states without a sequence draw no panel, and the dialog hides it.
   const panelText = panel[state];
-  if (state !== 'nothing-left' && state !== 'core-unavailable') {
+  if (
+    state !== 'nothing-left' &&
+    state !== 'core-unavailable' &&
+    state !== 'saved' &&
+    state !== 'blank-saved'
+  ) {
     await expect(
       panelText === undefined
         ? page.getByRole('region', { name: 'Especie' })
@@ -152,7 +177,13 @@ for (const state of STATES) {
   });
 }
 
-for (const state of ['sequence', 'answering', 'people-and-vehicles'] as const) {
+for (const state of [
+  'sequence',
+  'answering',
+  'people-and-vehicles',
+  'saved',
+  'save-failed',
+] as const) {
   test(`the state «${state}» has no violation in the dark mode`, async ({
     page,
     origin,
@@ -178,7 +209,11 @@ for (const state of BASELINES) {
       await page.setViewportSize({ width, height: 960 });
       await openStory(page, origin, storyIds, `${STORY}${state}`);
       await settled(page, state);
-      await stageIsInTheWindow(page, state);
+      // The dialog hides the stage from the accessibility tree and covers it with a veil, so the
+      // frame's baseline of the dialog holds no check of the photo's place.
+      if (state !== 'saved') {
+        await stageIsInTheWindow(page, state);
+      }
 
       await expect(page).toHaveScreenshot(`${STORY}${state}-${String(width)}.png`, {
         animations: 'disabled',
@@ -288,4 +323,58 @@ test('an annotator answers a sequence field by field with the keyboard alone (UC
     'violations',
     [],
   );
+});
+
+test('an annotator saves her answer and meets the next sequence with the keyboard alone (UC-02 steps 3 and 4)', async ({
+  page,
+  origin,
+  storyIds,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await openStory(page, origin, storyIds, `${STORY}ready-to-save`);
+  await settled(page, 'sequence');
+  await startAtTheTop(page);
+
+  // She marks the three animals and answers three fields, as in the journey of the panel.
+  await tabTo(page, page.getByRole('button', { name: 'Marcar todas' }));
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('/');
+  await page.keyboard.type('puma');
+  const results = page.getByRole('radiogroup', { name: 'Resultados de la búsqueda' });
+  await tabTo(page, results.getByRole('radio', { name: /Puma/ }));
+  await page.keyboard.press('Space');
+  const behaviour = page.getByRole('toolbar', { name: 'Qué hace' });
+  await tabTo(page, behaviour.getByRole('button', { name: 'Camina' }));
+  await page.keyboard.press('Space');
+  const sex = page.getByRole('radiogroup', { name: 'Sexo' });
+  await tabTo(page, sex.getByRole('radio', { name: 'Macho' }));
+  await page.keyboard.press('Space');
+  await expect(sex.getByRole('radio', { name: 'Macho' })).toBeChecked();
+
+  // The key A saves while the focus is in the panel, and the confirmation takes the focus.
+  await page.keyboard.press('a');
+  const saved = page.getByRole('dialog', { name: 'Guardada' });
+  await expect(saved).toBeVisible();
+  await expect(saved).toContainText('Puma');
+  await expect(saved).toContainText('3, de las pistas');
+  await expect(saved.getByRole('button', { name: /^Siguiente secuencia/u })).toBeFocused();
+  expect(await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze()).toHaveProperty(
+    'violations',
+    [],
+  );
+
+  // Enter shows the next sequence, and the screen takes the focus, so the keys work at once.
+  await page.keyboard.press('Enter');
+  await expect(saved).toHaveCount(0);
+  await expect(page.getByRole('checkbox', { name: /Animal 1/ })).toBeVisible();
+  await expect(page.getByRole('checkbox', { name: /Animal 2/ })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Anotar una secuencia' })).toBeFocused();
+
+  // «No hay animal» answers the new sequence with the key B, and Escape leaves the dialog.
+  await page.keyboard.press('b');
+  await expect(
+    page.getByRole('dialog', { name: 'Guardada' }).getByText(/Respondiste que no hay animal/u),
+  ).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
 });

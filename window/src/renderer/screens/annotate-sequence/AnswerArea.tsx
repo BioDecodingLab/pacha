@@ -1,13 +1,14 @@
 /**
  * The area beside the canvas: the answer panel with the fields of her batch, and the fixed
- * footer under it (UC-02 step 3).
+ * footer under it, whose «Listo, siguiente» and «No hay animal» save her answer (UC-02 steps 3
+ * and 4).
  *
  * The area stays on screen while she moves from one sequence to the next, so the fields of the
- * batch are read once for the assignment. The part that holds her selection and her marks starts
- * again for each sequence, since the marks belong to one sequence.
+ * batch are read once for the assignment. The part that holds her selection, her marks and the
+ * save starts again for each sequence, since the marks and the save belong to one sequence.
  */
 
-import { type ReactNode, useMemo, useState } from 'react';
+import { type ReactNode, type RefObject, useMemo, useState } from 'react';
 
 import { Button, ButtonVariant } from '../../components/Button.tsx';
 import {
@@ -20,18 +21,30 @@ import {
 } from './answer-draft.ts';
 import { ANSWER_TEXTS } from './answer-texts.ts';
 import { AnswerPanel } from './AnswerPanel.tsx';
-import { type SequenceActions, SequenceFooter } from './SequenceFooter.tsx';
+import { SavedDialog } from './SavedDialog.tsx';
+import { answerOfDraft, blankAnswer } from './save-answer.ts';
+import { FOOTER_KEYS, type SequenceActions, SequenceFooter } from './SequenceFooter.tsx';
 import type { SequenceToAnswer } from './sequence-view.ts';
-import { type FieldsRead, useFieldsToAnswer } from './use-fields-to-answer.ts';
+import { useFieldsToAnswer, type FieldsRead } from './use-fields-to-answer.ts';
+import { useKeys } from './use-keys.ts';
+import { useSaveAnswer } from './use-save-answer.ts';
+import { useTimeOnScreen } from './use-time-on-screen.ts';
+
+/** The acts that the opening screen gives; the area saves, so it keeps «Listo, siguiente» and «No hay animal». */
+type OtherActions = Omit<SequenceActions, 'onDone' | 'onBlank'>;
 
 /** What the area needs. */
-export interface AnswerAreaProps extends SequenceActions {
+export interface AnswerAreaProps extends OtherActions {
   /** The person who annotates. */
   readonly annotator: string;
   /** Her assignment on the batch. */
   readonly assignment: string;
   /** The sequence on the canvas, or null while none shows. */
   readonly sequence: SequenceToAnswer | null;
+  /** The screen's element, whose letter keys A and B save her answer. */
+  readonly scope: RefObject<HTMLElement | null>;
+  /** Shows the next sequence once her answer is saved and she has seen the confirmation. */
+  readonly onNext: () => void;
 }
 
 /**
@@ -44,6 +57,8 @@ export function AnswerArea({
   annotator,
   assignment,
   sequence,
+  scope,
+  onNext,
   ...actions
 }: AnswerAreaProps): ReactNode {
   const { read, retry } = useFieldsToAnswer(
@@ -63,24 +78,36 @@ export function AnswerArea({
   return (
     <SequenceAnswer
       key={sequence.sequence}
+      annotator={annotator}
+      assignment={assignment}
       sequence={sequence}
       read={read}
       onRetry={retry}
       actions={actions}
+      scope={scope}
+      onNext={onNext}
     />
   );
 }
 
 function SequenceAnswer({
+  annotator,
+  assignment,
   sequence,
   read,
   onRetry,
   actions,
+  scope,
+  onNext,
 }: {
+  readonly annotator: string;
+  readonly assignment: string;
   readonly sequence: SequenceToAnswer;
   readonly read: FieldsRead;
   readonly onRetry: () => void;
-  readonly actions: SequenceActions;
+  readonly actions: OtherActions;
+  readonly scope: RefObject<HTMLElement | null>;
+  readonly onNext: () => void;
 }): ReactNode {
   const fields: readonly FieldToAnswer[] | undefined =
     read.kind === 'ready' ? read.value : undefined;
@@ -101,6 +128,35 @@ function SequenceAnswer({
   const draft = edited ?? saved;
   const line =
     fields === undefined ? undefined : fieldLine(fields, sequence.fields, draft, sequence.tracks);
+  const {
+    state,
+    saved: confirmation,
+    save,
+    dismiss,
+  } = useSaveAnswer(annotator, assignment, sequence.sequence);
+  const timeOnScreen = useTimeOnScreen();
+  // Both acts wait for the fields, since the answer names them. A sequence with no animal has
+  // nothing to label, so only «No hay animal» answers it (UC-02 step 3).
+  const hasAnimal = sequence.tracks.some(isAnimal);
+  const done =
+    fields === undefined || !hasAnimal
+      ? undefined
+      : (): void => {
+          const answer = answerOfDraft(sequence, fields, draft, timeOnScreen());
+          if (answer !== undefined) {
+            save('done', answer);
+          }
+        };
+  const blank =
+    fields === undefined
+      ? undefined
+      : (): void => {
+          save('blank', blankAnswer(sequence, timeOnScreen()));
+        };
+  useKeys(scope, {
+    [FOOTER_KEYS.done.toLowerCase()]: done,
+    [FOOTER_KEYS.blank.toLowerCase()]: blank,
+  });
   return (
     <>
       <div className="annotate__panel-body">
@@ -114,11 +170,29 @@ function SequenceAnswer({
             selected={selected}
             onSelectedChange={setSelected}
             draft={draft}
-            onDraftChange={setEdited}
+            onDraftChange={(next) => {
+              dismiss();
+              setEdited(next);
+            }}
           />
         )}
       </div>
-      <SequenceFooter {...actions} fields={line} />
+      <SequenceFooter
+        {...actions}
+        onDone={done}
+        onBlank={blank}
+        fields={line}
+        problem={state.kind === 'failed' ? state.message : undefined}
+        saving={state.kind === 'saving' ? state.act : undefined}
+      />
+      {confirmation === undefined ? null : (
+        <SavedDialog
+          saved={confirmation}
+          fields={fields ?? []}
+          tracks={sequence.tracks}
+          onNext={onNext}
+        />
+      )}
     </>
   );
 }

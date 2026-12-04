@@ -27,6 +27,7 @@ import {
   MEDIA,
   PERSON_TRACK,
   required,
+  savingCore,
   SEQUENCE,
   sequenceCore,
   TRACKS,
@@ -87,9 +88,7 @@ const meta = {
   args: {
     api: sequenceCore(CONTENTS),
     batch: BATCH,
-    onDone: fn(),
     onDoubt: fn(),
-    onBlank: fn(),
     onLater: fn(),
     onHandBack: fn(),
   },
@@ -222,6 +221,34 @@ function withDone(...fields: readonly string[]): AnnotationCore {
   });
 }
 
+// She selects the three animals, answers one species for all of them, marks two behaviours and
+// answers «No se ve» for the sex, as frame 46:841 draws the panel with her answer.
+async function answerEveryAnimal(canvasElement: HTMLElement, sex = true): Promise<void> {
+  const canvas = within(canvasElement);
+  await userEvent.click(await canvas.findByRole('button', { name: 'Marcar todas' }));
+  const first = canvas.getByRole('radiogroup', { name: 'Los primeros de la lista' });
+  await userEvent.click(within(first).getByRole('radio', { name: /Tapir de montaña/ }));
+  const behaviour = canvas.getByRole('toolbar', { name: 'Qué hace' });
+  await userEvent.click(within(behaviour).getByRole('button', { name: 'Camina' }));
+  await userEvent.click(within(behaviour).getByRole('button', { name: 'Come' }));
+  if (sex) {
+    const group = canvas.getByRole('radiogroup', { name: 'Sexo' });
+    await userEvent.click(within(group).getByRole('radio', { name: 'No se ve' }));
+  }
+}
+
+// Each click scrolled to the card she touched: from 1024 px the panel scrolls in its own column,
+// and below 1024 px the frame's main region scrolls the whole screen. A baseline shows each from
+// its head, as frame 46:841 draws it.
+function scrollToTheHead(canvasElement: HTMLElement): void {
+  const panel = within(canvasElement).getByRole('radiogroup', { name: 'Panel de anotación' });
+  for (const scroller of [panel.closest('.annotate__panel-body'), panel.closest('main')]) {
+    if (scroller !== null) {
+      scroller.scrollTop = 0;
+    }
+  }
+}
+
 /**
  * She selects the three animals, answers one species for all of them, marks two behaviours and
  * answers «No se ve» for the sex, as frame 46:841 draws the panel with her answer. Her answer
@@ -230,25 +257,10 @@ function withDone(...fields: readonly string[]): AnnotationCore {
 export const Answering: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await userEvent.click(await canvas.findByRole('button', { name: 'Marcar todas' }));
-    const first = canvas.getByRole('radiogroup', { name: 'Los primeros de la lista' });
-    await userEvent.click(within(first).getByRole('radio', { name: /Tapir de montaña/ }));
-    const behaviour = canvas.getByRole('toolbar', { name: 'Qué hace' });
-    await userEvent.click(within(behaviour).getByRole('button', { name: 'Camina' }));
-    await userEvent.click(within(behaviour).getByRole('button', { name: 'Come' }));
-    const sex = canvas.getByRole('radiogroup', { name: 'Sexo' });
-    await userEvent.click(within(sex).getByRole('radio', { name: 'No se ve' }));
+    await answerEveryAnimal(canvasElement);
     await expect(canvas.getByText('Cuántos 3, de las pistas')).toBeVisible();
     await expect(canvas.getByText(/Especie, Cuántos, Qué hace, Sexo/)).toBeVisible();
-    // Each click scrolled to the card she touched: from 1024 px the panel scrolls in its own
-    // column, and below 1024 px the frame's main region scrolls the whole screen. The baseline
-    // shows each from its head, as frame 46:841 draws it.
-    const panel = canvas.getByRole('radiogroup', { name: 'Panel de anotación' });
-    for (const scroller of [panel.closest('.annotate__panel-body'), panel.closest('main')]) {
-      if (scroller !== null) {
-        scroller.scrollTop = 0;
-      }
-    }
+    scrollToTheHead(canvasElement);
   },
 };
 
@@ -337,4 +349,67 @@ export const FieldsUnreadable: Story = {
       outcome: CallOutcome.CoreUnavailable,
     }),
   },
+};
+
+/**
+ * She saves her answer with «Listo, siguiente», and the dialog «Guardada» shows what she answered
+ * and the 105 sequences left, as frame 51:2451 draws it (UC-02 step 4).
+ */
+export const Saved: Story = {
+  args: { api: savingCore(CONTENTS) },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await answerEveryAnimal(canvasElement);
+    // The clicks scrolled the panel, so the page behind the veil starts from its head again.
+    scrollToTheHead(canvasElement);
+    await userEvent.click(canvas.getByRole('button', { name: /^Listo, siguiente/ }));
+    const dialog = await within(document.body).findByRole('dialog', { name: 'Guardada' });
+    await expect(within(dialog).getByText('Tapir de montaña')).toBeVisible();
+    await expect(within(dialog).getByText('3, de las pistas')).toBeVisible();
+    await expect(
+      within(dialog).getByRole('button', { name: /^Siguiente secuencia/ }),
+    ).toHaveFocus();
+  },
+};
+
+/** She answers «No hay animal», and the dialog says so without asking her to confirm (UC-02 V6). */
+export const BlankSaved: Story = {
+  args: { api: savingCore(CONTENTS) },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await userEvent.click(await canvas.findByRole('button', { name: /^No hay animal/ }));
+    await expect(
+      await within(document.body).findByRole('dialog', { name: 'Guardada' }),
+    ).toHaveAccessibleDescription(
+      'Respondiste que no hay animal en esta secuencia. Te faltan 105.',
+    );
+  },
+};
+
+/**
+ * The core refuses the save because a field has no answer, so her answer stays as she left it and
+ * a red band above the buttons says why (UC-02 E8). The Figma has no frame for the failed save.
+ */
+export const SaveFailed: Story = {
+  args: {
+    api: savingCore(CONTENTS).answer('/annotation/record_sequence_answers', {
+      outcome: CallOutcome.Refused,
+      refusal: { status: 409, body: { exception: 'FieldWithoutAnswer' } },
+    }),
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    // She leaves the sex unanswered, so the line above the buttons agrees with the refusal.
+    await answerEveryAnimal(canvasElement, false);
+    await userEvent.click(canvas.getByRole('button', { name: /^Listo, siguiente/ }));
+    await expect(await canvas.findByRole('alert')).toHaveTextContent(
+      'No se guardó tu respuesta. Falta responder un campo en alguna pista.',
+    );
+    scrollToTheHead(canvasElement);
+  },
+};
+
+/** The sequence waits for her answer, with a core that saves it and gives the next sequence. */
+export const ReadyToSave: Story = {
+  args: { api: savingCore(CONTENTS) },
 };

@@ -1,0 +1,60 @@
+/*
+ * The confirmation «Guardada» of Figma frame 51:2451: the dialog of the design system with a
+ * tile in «Estados/éxito», 10 px between its rows, a 140 px column of field names and the values
+ * in neutral badges (D-1117).
+ */
+
+.saved-dialog {
+  --dialog-icon-fill: var(--color-estados-exito);
+  --dialog-icon-ink: var(--color-estados-exito-tinta);
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.saved-dialog__answers {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.saved-dialog__group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.saved-dialog__names {
+  margin: 0;
+  font: var(--text-cuerpo-14-negrita);
+  color: var(--color-neutros-tinta);
+}
+
+.saved-dialog__rows {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+}
+
+.saved-dialog__row {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+
+/* The frame draws the field names in «Neutros/tinta 3», which reaches 3.0:1 on white, short of the
+   4.5:1 of text. The names take «Neutros/tinta 2», as the description above them does. */
+.saved-dialog__field {
+  flex: none;
+  width: 140px;
+  font: var(--text-etiqueta-13-media);
+  color: var(--color-neutros-tinta-2);
+}
+
+.saved-dialog__values {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+}

@@ -76,3 +76,44 @@ export const FAILURE_TEXTS = {
   notSent: 'La ventana no envió la petición.',
   fault: 'PACHA encontró un error al leer la secuencia.',
 } as const;
+
+/** The reasons that the core gives for refusing to save an answer, by the contract's exception. */
+type SaveRefusal =
+  | 'AssignmentNoLongerOpen'
+  | 'SequenceNoLongerInBatch'
+  | 'FieldNoLongerAsked'
+  | 'FieldWithoutAnswer'
+  | 'NoRoomForAnswers';
+
+/**
+ * The texts of the confirmation «Guardada» and of a save that fails, from the Figma frame 51:2451
+ * and from the exceptions of record_sequence_answers (UC-02 step 4, E4, E8, E10, E15).
+ */
+export const SAVE_TEXTS = {
+  saved: 'Guardada',
+  summary: 'Esto respondiste en esta secuencia.',
+  summaryUnread: 'Tu respuesta quedó guardada.',
+  summaryBlank: 'Respondiste que no hay animal en esta secuencia.',
+  left: (count: number, label: string) => {
+    if (count === 0) {
+      return 'No te falta ninguna.';
+    }
+    return count === 1 ? 'Te falta 1.' : `Te faltan ${label}.`;
+  },
+  rowsLabel: 'Lo que respondiste',
+  next: 'Siguiente secuencia',
+  close: 'Cerrar el diálogo',
+  countOfTracks: (count: string) => `${count}, de las pistas`,
+  doubt: 'Duda',
+  failed: 'No se guardó tu respuesta.',
+  fault: 'PACHA encontró un error al guardar.',
+  reasons: {
+    AssignmentNoLongerOpen: 'Tu asignación en este lote ya no está abierta.',
+    SequenceNoLongerInBatch: 'La coordinación sacó esta secuencia de tu lote.',
+    FieldNoLongerAsked: 'La coordinación dejó de pedir un campo de este lote.',
+    FieldWithoutAnswer:
+      'Falta responder un campo en alguna pista. Elige un valor o «No se ve» en cada campo.',
+    NoRoomForAnswers:
+      'Tu computadora tiene menos de 500 MB libres. Libera espacio y guarda otra vez.',
+  } satisfies Readonly<Record<SaveRefusal, string>>,
+} as const;

@@ -8,6 +8,7 @@ import { screenId } from '../../shell/navigation.ts';
 import { RouteTable, ScreenGroup } from '../../shell/routes.tsx';
 import { AnnotateSequence, type AnnotateSequenceProps } from './AnnotateSequence.tsx';
 import { failure } from './failure.ts';
+import { FOOTER_KEYS } from './SequenceFooter.tsx';
 import {
   type AnnotationCore,
   ANNOTATOR,
@@ -452,86 +453,79 @@ describe('the view tools change only what she sees (UC-02 step 2)', () => {
   });
 
   it('ignores her letter keys while the focus sits outside the screen', async () => {
-    const onDone = vi.fn();
-    arrange(undefined, { onDone });
+    const core = arrange();
     await screen.findByRole('img', { name: LINE_1 });
     const sidebar = screen.getByRole('navigation', { name: 'Navegación principal' });
     within(sidebar).getByRole('button', { name: 'Anotar' }).focus();
 
-    await userEvent.keyboard('cza');
+    await userEvent.keyboard('czab');
 
     expect(screen.queryByRole('dialog', { name: TEXTS.brightness })).toBeNull();
     expect(screen.getByRole('button', { name: TEXTS.magnifier })).toHaveAttribute(
       'aria-pressed',
       'false',
     );
-    expect(onDone).not.toHaveBeenCalled();
+    expect(core.calls.map((call) => call.path)).not.toContain(
+      '/annotation/record_sequence_answers',
+    );
   });
 });
 
-describe('the fixed footer shows the acts that the opening screen gives', () => {
-  it('draws no footer when the screen gives no act and the batch has no field line', async () => {
+describe('the fixed footer shows the acts that its handlers give', () => {
+  it('offers only «No hay animal» for a sequence with no animal to label', async () => {
     arrange(sequenceCore(CONTENTS, { ...SEQUENCE, tracks: [] }));
 
     await screen.findByRole('img', { name: LINE_1 });
 
-    expect(screen.queryByRole('contentinfo', { name: TEXTS.footerLabel })).toBeNull();
+    const footer = await screen.findByRole('contentinfo', { name: TEXTS.footerLabel });
+    expect(
+      within(footer)
+        .getAllByRole('button')
+        .map((button) => button.textContent),
+    ).toEqual([`${TEXTS.blank}${FOOTER_KEYS.blank}`]);
   });
 
-  it('shows no button of an act that the screen does not give', async () => {
+  it('shows «Listo, siguiente» and «No hay animal» and no act that the screen does not give', async () => {
     arrange(sequenceCore(CONTENTS));
     await screen.findByRole('img', { name: LINE_1 });
 
     const footer = await screen.findByRole('contentinfo', { name: TEXTS.footerLabel });
 
-    expect(within(footer).queryAllByRole('button')).toEqual([]);
+    expect(
+      within(footer)
+        .getAllByRole('button')
+        .map((button) => button.textContent),
+    ).toEqual([`${TEXTS.done}${FOOTER_KEYS.done}`, `${TEXTS.blank}${FOOTER_KEYS.blank}`]);
     expect(footer).toHaveTextContent('Falta: Especie, Cuántos, Qué hace, Sexo');
   });
 
-  it('shows her fields and each act, and the keys A, D and B call them', async () => {
-    const onDone = vi.fn();
+  it('shows her fields and each act, and the key D calls the doubt of the opening screen', async () => {
     const onDoubt = vi.fn();
-    const onBlank = vi.fn();
-    arrange(sequenceCore(CONTENTS), {
-      onDone,
-      onDoubt,
-      onBlank,
-      onLater: vi.fn(),
-      onHandBack: vi.fn(),
-    });
+    arrange(sequenceCore(CONTENTS), { onDoubt, onLater: vi.fn(), onHandBack: vi.fn() });
     await screen.findByRole('img', { name: LINE_1 });
 
     focusTheCanvas();
-    await userEvent.keyboard('adb');
+    await userEvent.keyboard('d');
 
-    expect([onDone, onDoubt, onBlank].map((act) => act.mock.calls.length)).toEqual([1, 1, 1]);
+    expect(onDoubt).toHaveBeenCalledTimes(1);
     expect(await screen.findByText('Falta: Especie, Cuántos, Qué hace, Sexo')).toBeVisible();
+    expect(screen.getByRole('button', { name: /Duda/ })).toBeVisible();
     expect(screen.getByRole('button', { name: /Luego/ })).toBeVisible();
     expect(screen.getByRole('button', { name: /Devolver el lote/ })).toBeVisible();
   });
 
-  it('calls an act with its key while a checkbox of the panel has the focus', async () => {
-    const onDone = vi.fn();
-    arrange(sequenceCore(CONTENTS), { onDone });
-    const box = await screen.findByRole('checkbox', { name: /Animal 2/ });
-    box.focus();
-
-    await userEvent.keyboard('a');
-
-    expect(onDone).toHaveBeenCalledTimes(1);
-  });
-
   it('leaves a letter typed in a field as text', async () => {
-    const onDone = vi.fn();
-    arrange(sequenceCore(CONTENTS), { onDone });
+    const core = arrange(sequenceCore(CONTENTS));
     await screen.findByRole('img', { name: LINE_1 });
 
     const search = await screen.findByRole('searchbox', { name: ANSWER_TEXTS.searchLabel });
-    await userEvent.type(search, 'a');
+    await userEvent.type(search, 'ab');
 
-    expect(onDone).not.toHaveBeenCalled();
+    expect(core.calls.map((call) => call.path)).not.toContain(
+      '/annotation/record_sequence_answers',
+    );
     await waitFor(() => {
-      expect(search).toHaveValue('a');
+      expect(search).toHaveValue('ab');
     });
   });
 });

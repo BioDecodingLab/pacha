@@ -1,10 +1,10 @@
-# Annotate a sequence: the canvas and the answer panel
+# Annotate a sequence: the canvas, the answer panel and the save
 
 <!-- markdownlint-disable MD013 -- table rows hold one fact per cell and cannot wrap at 80 characters -->
 
 ## Overview
 
-The annotation screen shows the next sequence of an annotator's batch and takes her answer, field by field. The canvas shows one photo or clip at a time, as step 2 of UC-02 describes: it draws the line above the media, two view tools, the controls and the fixed footer, and hands the batch's progress to the top bar. The answer panel at the right, tab «Etiquetar», follows step 3 without proposals: she selects one animal or several, answers each field that her batch asks, and sees what PACHA would save. The screen reads four operations and changes nothing in PACHA, because every tool changes only the view and the panel keeps her marks in the window until the task that saves them sends them to the core. The window shows each medium from the bytes that `get_medium` returns, so Electron serves no folder of the computer ([D-1049](../decisions.md#technology-of-the-modules)). The screen follows Figma frames 46:841, 47:2461, 368:43576, 395:689, 395:698, 462:939, 379:78662, 490:948 and 368:43721, with the refinements listed below ([D-1117](../decisions.md#how-the-coding-runs)).
+The annotation screen shows the next sequence of an annotator's batch and takes her answer, field by field. The canvas shows one photo or clip at a time, as step 2 of UC-02 describes: it draws the line above the media, two view tools, the controls and the fixed footer, and hands the batch's progress to the top bar. The answer panel at the right, tab «Etiquetar», follows step 3 without proposals: she selects one animal or several, answers each field that her batch asks, and sees what PACHA would save. «Listo, siguiente» and «No hay animal» save her answer with `record_sequence_answers`, the dialog «Guardada» shows what she answered and how many sequences she has left, and the next sequence follows (UC-02 step 4). The view tools change only what she sees, and the panel keeps her marks in the window until she saves them. The window shows each medium from the bytes that `get_medium` returns, so Electron serves no folder of the computer ([D-1049](../decisions.md#technology-of-the-modules)). The screen follows Figma frames 46:841, 47:2461, 51:2451, 368:43576, 395:689, 395:698, 462:939, 379:78662, 490:948 and 368:43721, with the refinements listed below ([D-1117](../decisions.md#how-the-coding-runs)).
 
 ## Background
 
@@ -17,7 +17,9 @@ The following table defines each term that this page relies on, with one example
 | blob: address | An address that the page makes for bytes it holds in memory, which no other page and no file can reach. | `blob:…/3f2a`, the first photo, freed when she moves to the second. |
 | base64url | The text form of bytes in RFC 4648, section 5, which JSON can carry. | The first three bytes of a JPEG, `FF D8 FF`, travel as `_9j_`. |
 | track | One animal, person or vehicle that the detector followed across the photos and the clip. | «Animal 2» is the tapir at the back of the sequence. |
-| answer draft | What she marked on each animal, which the window keeps until the task that saves the answer sends it to the core. | Three tapirs marked «Camina» wait in the draft, and PACHA saves nothing yet. |
+| answer draft | What she marked on each animal, which the window keeps until she saves it. | Three tapirs marked «Camina» wait in the draft until she presses «Listo, siguiente». |
+| time on screen | How long the sequence stayed in front of her before she saved it, counted while the window is visible. Her answer records it, and QA-1 measures her speed from it. | A sequence open for 7 s, with the window hidden for a minute in between, records `PT7S`. |
+| behaviour span | A stretch of a track that she marked with a behaviour. | «Camina» from the first photo of the sequence to its last. |
 | field dependency | A field that PACHA asks together with another while that field is not Final ([D-805](../decisions.md#phase-2-requirements-september-to-november-2026)). | The sex comes with the species until the species becomes Final. |
 | rank | The level of a value of the species list in the classification of living things: species, genus, family, order or class. | «Felinos pequeños» stands at the genus rank, as «Leopardus». |
 | level stretch | A view filter that maps a photo's 2nd percentile of luminance to black and its 98th to white. | A night photo whose points lie between 0.10 and 0.40 spreads from 0 to 1. |
@@ -28,13 +30,15 @@ The canvas has no address and no sidebar row of its own: `StartToAnnotate` shows
 
 ## Operations and states
 
-The screen calls the following operations of the local API:
+The screen calls the following operations of the local API, with the inputs that the contract names:
 
 | Operation | When | What the screen does with the answer |
 | --- | --- | --- |
-| `get_next_sequence` | At the start, and at «Volver a intentarlo» | Shows the sequence, or «No te quedan secuencias por responder en este lote.» when the answer is empty. Its `tracks` give the animals and her saved answers, and its `fields` give the progress of each field. |
+| `get_next_sequence` | At the start, at «Volver a intentarlo» and after a save, when she leaves the dialog «Guardada» | Shows «Buscando la próxima secuencia…» while it reads, then the sequence, or «No te quedan secuencias por responder en este lote.» when the answer is empty. Its `tracks` give the animals and her saved answers, and its `fields` give the progress of each field. |
 | `list_fields_to_answer` | Once when the canvas opens on an assignment, and once more for a sequence whose `fields` name a field or a value that the last answer lacked | Draws the panel from its names, kinds, choices and definitions. A failed read shows its cause and «Volver a intentarlo». |
-| `count_sequences_left` | Each time a sequence shows | Writes «106 por responder» and, with the batch's size, «Secuencia 15 de 120» and the 20 paws. The count includes the sequence on the canvas, so 106 left of 120 means 14 behind her. |
+| `count_sequences_left` | Each time a sequence shows, and once after each save | Writes «106 por responder» and, with the batch's size, «Secuencia 15 de 120» and the 20 paws. The count includes the sequence on the canvas, so 106 left of 120 means 14 behind her. |
+| `record_sequence_answers` | At «Listo, siguiente» and at «No hay animal» | Saves her answer for the sequence, or the blank answer. A refusal keeps her answer on the screen and names its cause. |
+| `get_current_answer` | Once after a save of «Listo, siguiente» | Gives the answer as the core holds it, which the dialog «Guardada» writes. A blank answer reads nothing back. |
 | `get_medium` | Each time a photo or the clip shows | Decodes the base64url content into a blob: address and frees it when the medium leaves the stage. |
 
 The following table lists the canvas's states, each with a story and a journey:
@@ -55,6 +59,10 @@ The following table lists the canvas's states, each with a story and a journey:
 | People and vehicles | One animal, one person and one vehicle: the person and the vehicle have no box, «Tu respuesta» counts each from its track, and its note says that they take no field and that photos with people stay not public. | UC-02 V8, frame 490:948 |
 | No tracks | «Esta secuencia no tiene pistas.» and no line of fields. | UC-02 V6 |
 | Fields unreadable | The cause of the failed read and «Volver a intentarlo». | |
+| Saved | The dialog «Guardada» over the canvas: her answer in neutral badges, «Te faltan 105.» and «Siguiente secuencia» (A). | UC-02 step 4, frame 51:2451 |
+| Blank saved | The same dialog, saying «Respondiste que no hay animal en esta secuencia.» with no badges. | UC-02 V6 |
+| Moving on | «Buscando la próxima secuencia…» while the next sequence is read, with no panel and no act. | UC-02 step 4 |
+| Save failed | A red band above the line of fields names the cause, her answer stays and both acts work again. | UC-02 E4, E8, E10, E15 |
 
 The canvas covers step 1 of E1 only, since `get_medium` fetches the file again. Step 2, which sends the sequence to repair with `send_sequence_to_repair` and shows the next one, comes with issue #266, «annotate offline, with doubts, comments and notices».
 
@@ -92,6 +100,38 @@ The documents leave the following points open, so this panel handles them as fol
 | A field of the kind individual | The section says that its screen is not built, and the line of fields leaves it out. | UC-02 V15 has its own task, and the panel never offers a choice that it could not save. |
 | A field with time ranges | The panel marks its values for the whole track. | The task that saves the answer writes the spans. |
 | First selection | The first animal is selected when the sequence opens. | The fields never stay inert. |
+| A field that is Done or of the kind individual | The save sends no answer for it. | Contract exception X5 reads every field that the batch asks on each track, so the core refuses such a save as «Falta responder un campo…» until a task of the core or W5-CHECKS settles it. |
+| «No hay animal» on the running core | The window sends `blank: true`; the core answers 501 until a task writes the blank's record, and the band says «Esta parte de PACHA todavía no está construida.». | `record_sequence_answers` refuses `blank`, `marked_camera_setup` and `raised_counts` today. |
+| A sequence with no animal track | Only «No hay animal» shows. | A sequence of people alone is answered by accepting the models' proposals (UC-02 V8), which come with a later milestone. |
+| Leaving the dialog «Guardada» | Every way out shows the next sequence. | Her answer is saved, and a second save of the sequence would add a second answer. |
+| The span of a behaviour | It runs from the first medium of the sequence to the last. | `get_next_sequence` gives no length of a clip. |
+
+## Saving her answer
+
+«Listo, siguiente» and «No hay animal» call `record_sequence_answers` with her annotator, her assignment and the sequence, as step 3 of [UC-02](../use-cases/UC-02.md) asks. The following rules shape the answer:
+
+- **One entry for each animal.** Every animal track carries the fields she marked: one value answer for each value of a field, `not visible` for «No se ve», and the count. A person or a vehicle takes no field, so no entry stands for it (UC-02 V8).
+- **The count.** PACHA counts the tracks that share a species answer and sends that number as the count of each, which is how the core tells a count that she raised from one that PACHA took. Animals that answer «No se ve» for the species count as one group, and a Done species puts every animal in one group.
+- **Behaviours.** A value of a field that holds along the track becomes a span from the first medium of the sequence to its last, since the panel marks it for the whole track.
+- **Time on screen.** The count starts when the sequence shows and stops while the window is hidden, so a sequence left open in the background adds nothing. It travels as an ISO 8601 duration, such as `PT7.5S`.
+- **Blank.** «No hay animal» sends `blank: true` and no track, and asks no confirmation (UC-02 V6).
+- **One save.** A save that is under way or done ignores every later call, so a double click or a held key records one answer. The key A or B pressed while a key is held down acts once.
+- **The keys.** A and B work only while the screen has the focus, and A also works inside the dialog «Guardada» (WCAG 2.2 criterion 2.1.4, [D-1106](../decisions.md#rules-of-the-code)).
+
+After a save the screen reads `get_current_answer` and `count_sequences_left` and opens the dialog. Its title, description and rows follow frame 51:2451. Animals that hold the same answers share one group of rows, and a sequence with several groups names the animals of each group above its rows. A read that fails changes nothing about the save: the dialog then says «Tu respuesta quedó guardada.». The dialog opens with the focus on «Siguiente secuencia». The button, the key A, the cross and Escape each show the next sequence, and a click on the veil does nothing. When the next sequence shows, the screen takes the focus, so the letter keys work at once.
+
+A save that fails shows its cause in a red band above the line of fields, and her answer stays as she left it. The following table lists the causes:
+
+| Refusal | What the band says after «No se guardó tu respuesta.» |
+| --- | --- |
+| `AssignmentNoLongerOpen` | Tu asignación en este lote ya no está abierta. |
+| `SequenceNoLongerInBatch` | La coordinación sacó esta secuencia de tu lote. |
+| `FieldNoLongerAsked` | La coordinación dejó de pedir un campo de este lote. |
+| `FieldWithoutAnswer` | Falta responder un campo en alguna pista. Elige un valor o «No se ve» en cada campo. |
+| `NoRoomForAnswers` | Tu computadora tiene menos de 500 MB libres. Libera espacio y guarda otra vez. |
+| Another status or no answer | The words of every call of the canvas, or «PACHA encontró un error al guardar.» for a status that the contract does not name. |
+
+The band leaves when she changes her answer or saves again. Task W5-CHECKS names the missing fields before the save and replaces the first of these causes.
 
 ## The top bar shows where she is in her batch
 
@@ -109,7 +149,7 @@ Each tool changes only what she sees; the stored media stay as the camera took t
 | Igualar las fotos de noche | The level stretch, measured on a sample of 64 by 64 points of the shown medium. | |
 | Velocidad | A clip plays at 0,25× to 4×, and every clip she opens keeps her speed. | |
 
-Each tool of the rail says what it is for in a tooltip, which opens on keyboard focus and on hover. The footer shows each act only when the opening screen gives its handler: «Listo, siguiente» (A), «Duda» (D), «No hay animal» (B), «Luego» and «Devolver el lote». The tasks that save the answer, flag a doubt and set a sequence aside give the first four, and the hand-back task gives the last. The panel has no act of its own.
+Each tool of the rail says what it is for in a tooltip, which opens on keyboard focus and on hover. The screen owns «Listo, siguiente» (A) and «No hay animal» (B), which save. The opening screen gives «Duda» (D), «Luego» and «Devolver el lote», and the footer shows each act only when its handler exists, since the tasks that flag a doubt, set a sequence aside and hand the batch back come later.
 
 The letter keys Z, C, A, D and B work only while the focus sits inside the screen, and a click anywhere on the screen puts it there. A letter pressed in the sidebar or the top bar therefore does nothing, as WCAG 2.2 criterion 2.1.4 asks of a shortcut of one letter ([D-1106](../decisions.md#rules-of-the-code)). A letter typed in a text field stays text.
 
@@ -148,6 +188,13 @@ The following refinements keep the design system, and Claude reconciles the Figm
 | «Cuántos» has no stepper in «Lo que pide el lote»; its count shows in «Tu respuesta». | UC-02 step 3 says she never types the count. |
 | No «dudo» flag beside a field's label. | Task W5-DOUBT adds the flag. |
 | The notes use the 12 px style where the frame draws 11 px, and the card subtitle takes «Neutros/tinta 2». | No text goes under 12 px, and «Neutros/tinta 3» never colours text ([D-1106](../decisions.md#rules-of-the-code)). |
+| The dialog «Guardada» takes a veil over the page; frame 51:2451 draws the card alone. | A modal dialog needs a veil to show that the page behind waits, as the dialogs of the design system have. |
+| The field names of the dialog read in «Neutros/tinta 2», where the frame draws «Neutros/tinta 3». | «Neutros/tinta 3» reaches 3.0:1 on white, short of the 4.5:1 that text needs ([D-1106](../decisions.md#rules-of-the-code)). |
+| The dialog writes each value as its list names it, with a capital. The frame writes «camina» and «adulto» in lower case. | The names come from `list_fields_to_answer`, and the organisation writes them. |
+| The dialog names the animals of each group above its rows when the answer holds more than one group. | The frame draws one animal. |
+| The cross of the dialog shows the next sequence, and its name stays «Cerrar el diálogo». | The frame gives the cross no action, and a dialog that stays after the answer is saved would invite a second save. |
+| The chip «Si era la última del lote →» stays out. | Task W5-END adds the question that ends the batch, which comes when `get_next_sequence` gives none. |
+| A red band above the line of fields names the cause of a failed save. | The Figma has no state for it, and the band is the design system's error band ([D-1117](../decisions.md#how-the-coding-runs)). |
 | The tile of «Tu respuesta» is violet, as the frame draws it, so `IconTile` gains the tone Violet. | The design system had four tones, none violet. |
 
 ## Why the medium travels as base64url

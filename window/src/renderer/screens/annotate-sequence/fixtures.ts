@@ -13,6 +13,7 @@ import {
   type OperationResult,
 } from '../../api/local-api.ts';
 import type { ChoiceView, FieldStatus, FieldToAnswer, TrackView } from './answer-draft.ts';
+import type { SequenceAnswer } from './save-answer.ts';
 import type { MediaFile, MediaView, SequenceToAnswer } from './sequence-view.ts';
 
 /** The annotator of the fixtures. */
@@ -225,6 +226,14 @@ export const SEQUENCE: SequenceToAnswer = {
   sequences_left: 106,
 };
 
+/** The sequence that follows SEQUENCE once she saves it: one animal, with 105 left. */
+export const NEXT_SEQUENCE: SequenceToAnswer = {
+  ...SEQUENCE,
+  sequence: '0190f2a4-7c3e-7d1a-9b2c-3d4e5f600011',
+  tracks: [track(11)],
+  sequences_left: 105,
+};
+
 /**
  * Writes bytes as the local API writes a medium's content: URL-safe base64.
  *
@@ -346,8 +355,96 @@ export function sequenceCore(
   const core = new AnnotationCore()
     .answer('/annotation/get_next_sequence', { outcome: CallOutcome.Done, answer: sequence })
     .answer('/annotation/list_fields_to_answer', { outcome: CallOutcome.Done, answer: [...fields] })
-    .answer('/annotation/count_sequences_left', { outcome: CallOutcome.Done, answer: 106 });
+    .answer('/annotation/count_sequences_left', { outcome: CallOutcome.Done, answer: 106 })
+    .answer('/annotation/record_sequence_answers', { outcome: CallOutcome.Done, answer: undefined })
+    .answer('/annotation/get_current_answer', { outcome: CallOutcome.Done, answer: null });
   for (const view of sequence?.media ?? []) {
+    const content = contents[view.medium];
+    if (content !== undefined) {
+      core.file(view.medium, { outcome: CallOutcome.Done, answer: fileOf(view, content) });
+    }
+  }
+  return core;
+}
+
+/**
+ * A fake core that keeps the answers it saves and gives them back through get_current_answer, so
+ * a test follows her answer from the panel to the confirmation. A save that the test set to fail
+ * keeps nothing.
+ */
+export class SavingCore extends AnnotationCore {
+  readonly #kept = new Map<string, SequenceAnswer>();
+  readonly #afterSave = new Map<OperationPath, unknown>();
+
+  /**
+   * Sets the result that every call to one operation receives once a save has succeeded, as the
+   * core answers a read after the answer is in: the next sequence, and one sequence fewer left.
+   *
+   * @param path - The operation's address.
+   * @param result - The result that each call receives after a successful save.
+   * @returns The fake.
+   */
+  afterSave<P extends OperationPath>(path: P, result: OperationResult<P>): this {
+    this.#afterSave.set(path, result);
+    return this;
+  }
+
+  /**
+   * Records the call; a save that succeeds keeps the answer, and get_current_answer gives it back.
+   *
+   * @param path - The operation's address.
+   * @param input - The operation's input.
+   * @returns The kept answer for get_current_answer, the set result for every other operation.
+   */
+  override async call<P extends OperationPath>(
+    path: P,
+    input: OperationInput<P>,
+  ): Promise<OperationResult<P>> {
+    const later = this.#kept.size === 0 ? undefined : this.#afterSave.get(path);
+    if (later !== undefined) {
+      this.answer(path, later as OperationResult<P>);
+    }
+    const result = await super.call(path, input);
+    if (path === '/annotation/record_sequence_answers' && result.outcome === CallOutcome.Done) {
+      const { sequence, answer } = input as OperationInput<'/annotation/record_sequence_answers'>;
+      this.#kept.set(sequence, answer);
+    }
+    if (path === '/annotation/get_current_answer' && result.outcome === CallOutcome.Done) {
+      const { sequence } = input as OperationInput<'/annotation/get_current_answer'>;
+      // The generic result type cannot name the answer of one operation, so the kept answer
+      // crosses through unknown, as every other answer of the fake does.
+      const kept: unknown = { outcome: CallOutcome.Done, answer: this.#kept.get(sequence) ?? null };
+      return kept as OperationResult<P>;
+    }
+    return result;
+  }
+}
+
+/**
+ * Makes the fake core of a batch in which she saves one sequence and meets the next: the next
+ * sequence is SEQUENCE until a save succeeds and NEXT_SEQUENCE after it, and the sequences left
+ * fall from 106 to 105.
+ *
+ * @param contents - The file of each medium, in URL-safe base64.
+ * @param core - The fake to fill, when a test needs a subclass of it.
+ * @returns The fake core, whose save succeeds until a test sets another result.
+ */
+export function savingCore(
+  contents: Readonly<Record<string, string>>,
+  core: SavingCore = new SavingCore(),
+): SavingCore {
+  core
+    .answer('/annotation/list_fields_to_answer', { outcome: CallOutcome.Done, answer: [...FIELDS] })
+    .answer('/annotation/record_sequence_answers', { outcome: CallOutcome.Done, answer: undefined })
+    .answer('/annotation/get_current_answer', { outcome: CallOutcome.Done, answer: null })
+    .answer('/annotation/get_next_sequence', { outcome: CallOutcome.Done, answer: SEQUENCE })
+    .afterSave('/annotation/get_next_sequence', {
+      outcome: CallOutcome.Done,
+      answer: NEXT_SEQUENCE,
+    })
+    .answer('/annotation/count_sequences_left', { outcome: CallOutcome.Done, answer: 106 })
+    .afterSave('/annotation/count_sequences_left', { outcome: CallOutcome.Done, answer: 105 });
+  for (const view of SEQUENCE.media) {
     const content = contents[view.medium];
     if (content !== undefined) {
       core.file(view.medium, { outcome: CallOutcome.Done, answer: fileOf(view, content) });
