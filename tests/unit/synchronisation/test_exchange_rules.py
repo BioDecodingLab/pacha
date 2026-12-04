@@ -222,6 +222,10 @@ def test_a_file_that_arrives_after_the_file_with_its_stamps_counts_from_those_st
         nadia = world.computer("nadia")
         held = world.store.files.pop(path)
         _stamp_by_next_file(world, iker)
+        # Iker's computer uploads the missing file again once it holds it (UC-10 E14.2), so the
+        # test takes that copy away too, and the stamps reach Nadia's computer first.
+        for repaired in [name for name, content in world.store.files.items() if content == held]:
+            del world.store.files[repaired]
         world.advance()
         nadia.synchronise(REQUEST)  # Receives the stamps before the file that they stamp.
         world.store.write_file(path, held)
@@ -240,25 +244,47 @@ def test_a_file_that_arrives_after_the_file_with_its_stamps_counts_from_those_st
         assert len(nadia.arrived()) == 3
 
 
+def _copy_of_a_lost_original(world: World, *, kept: bool) -> FileState:
+    """Copy a file that waited for its stamps, lose the original, and judge the copy on Nadia's."""
+    iker, path = _sent_while_no_notary_answers(world)
+    nadia = world.computer("nadia")
+    _stamp_by_next_file(world, iker)
+    world.advance()
+    nadia.synchronise(REQUEST)
+    if not kept:
+        # A computer that accepted the file before PACHA kept the bytes of accepted files.
+        connection = nadia.store.held.connection()
+        with nadia.own.transaction():
+            connection.execute("DELETE FROM held.held_file")
+    copy = "shared/records/2030-01-08/copy.jsonl"
+    world.store.write_file(copy, world.store.files[path])
+    world.store.remove_file(path)
+
+    world.advance()
+    nadia.synchronise(REQUEST)
+
+    row = nadia.store.file_at(copy)
+    assert row is not None
+    assert len(nadia.arrived()) == 3
+    return row.state
+
+
+def test_a_copy_without_stamps_of_a_lost_original_is_repeated_by_the_held_bytes(
+    tmp_path: Path,
+) -> None:
+    with world_in(tmp_path) as world:
+        state = _copy_of_a_lost_original(world, kept=True)
+
+    # Nadia's computer keeps the original's bytes, which equal the copy's (D-267, UC-10 E17).
+    assert state is FileState.REPEATED
+
+
 def test_a_copy_without_stamps_of_a_lost_original_stays_rejected(tmp_path: Path) -> None:
     with world_in(tmp_path) as world:
-        iker, path = _sent_while_no_notary_answers(world)
-        nadia = world.computer("nadia")
-        _stamp_by_next_file(world, iker)
-        world.advance()
-        nadia.synchronise(REQUEST)
-        copy = "shared/records/2030-01-08/copy.jsonl"
-        world.store.write_file(copy, world.store.files[path])
-        world.store.remove_file(path)
+        state = _copy_of_a_lost_original(world, kept=False)
 
-        world.advance()
-        nadia.synchronise(REQUEST)
-
-        # Without the original's bytes, nothing shows that the copy kept its stamps (UC-10 E16).
-        row = nadia.store.file_at(copy)
-        assert row is not None
-        assert row.state is FileState.REJECTED
-        assert len(nadia.arrived()) == 3
+    # Without the original's bytes, nothing shows that the copy kept its stamps (UC-10 E16).
+    assert state is FileState.REJECTED
 
 
 def test_an_exchange_judges_only_the_files_it_has_not_judged(tmp_path: Path) -> None:

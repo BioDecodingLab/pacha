@@ -21,11 +21,17 @@ each record against the membership at its arrival (pacha.synchronisation.act_che
 of all files reach the bus in the order of their arrival, never in the order this computer
 downloaded them (D-694). A countersignature that the judgement counts trusts its key, so the turn
 then retries the files that wait for a key and judges again (UC-10 V6.2).
+
+A file that counted while its predecessor was missing gets the rule of its series once the
+predecessor arrives (UC-10 E14.2, D-581). The turn gives back what it listed, so the exchange's
+repair compares the listing with the files this computer holds (``repairs``, D-267). The copy of
+a held file that the repair finds altered is judged again, as a computer that lacked the file
+judges it (UC-10 E13.1, E16.1).
 """
 
 import datetime as dt
-from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from typing import Final
 
 from pacha.shared_kernel.identifiers import ComputerKeyId, OrganisationId
@@ -50,7 +56,12 @@ from pacha.synchronisation.file_parts import (
     last_line_of,
     record_lines_of,
 )
-from pacha.synchronisation.ports import CloudStore, StampChecker, StoredFileMissingError
+from pacha.synchronisation.ports import (
+    CloudStore,
+    StampChecker,
+    StoredFile,
+    StoredFileMissingError,
+)
 from pacha.synchronisation.records import FILE_STAMPS
 from pacha.synchronisation.stamps import arrival_of, forged_stamps
 
@@ -75,10 +86,12 @@ class Received:
     Attributes:
         files: The files that this computer judged for the first time, rejected ones included.
         records: The records that arrived for the first time.
+        listed: Each record file of the readable folders, by path, as the turn listed them.
     """
 
     files: int = 0
     records: int = 0
+    listed: Mapping[str, StoredFile] = field(default_factory=dict)
 
 
 class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per service the half reads.
@@ -136,8 +149,9 @@ class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per
         files = 0
         records = 0
         try:
-            seen = self._store.known_paths()
-            for path in self._new_paths(seen):
+            listed = self._listing()
+            new = sorted(listed.keys() - self._store.known_paths())
+            for path in new:
                 judged = self._admit(path, self._cloud.read_file(path), None)
                 files += 1
                 records += judged
@@ -148,6 +162,41 @@ class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per
             # (QA-4, D-694). The judgement also takes the records that a turn cut short by a
             # power cut left waiting (D-577).
             self._judge_acts()
+        return Received(files=files, records=records, listed=listed)
+
+    def judge_again(self, paths: Sequence[str]) -> Received:
+        """Judge again each altered copy of a held file at the path where it was accepted.
+
+        The store kept the copy under the path of the file that this computer accepted, so no
+        listing shows it as new. The copy is read and judged as on a computer that lacked the
+        file, so a copy that fails its check is marked rejected with the reason (UC-10 E13.1,
+        E16.1).
+
+        Args:
+            paths: The paths of the altered copies, each of which a whole copy now replaces as
+                the accepted file (``ExchangeStore.accept_copy``).
+
+        Returns:
+            What the judgement applied; a copy that fails its check applies nothing.
+
+        Raises:
+            CloudStoreError: When the cloud store did not answer. A copy not judged keeps its
+                row, and the next exchange judges it.
+        """
+        files = 0
+        records = 0
+        try:
+            for path in paths:
+                try:
+                    content = self._cloud.read_file(path)
+                except StoredFileMissingError:
+                    # The copy went away after the listing, so nothing is left to judge.
+                    continue
+                records += self._admit(path, content, self._store.file_at(path))
+                files += 1
+        finally:
+            if files:
+                self._judge_acts()
         return Received(files=files, records=records)
 
     def _retry_waiting(self) -> int:
@@ -175,13 +224,12 @@ class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per
     def _judge_acts(self) -> None:
         self._store.judge_acts(self._acts, self._holders.holders())
 
-    def _new_paths(self, seen: set[str]) -> list[str]:
-        listed = {
-            stored.path
+    def _listing(self) -> dict[str, StoredFile]:
+        return {
+            stored.path: stored
             for folder in self._folders.readable()
             for stored in self._cloud.list_files(f"{folder.folder}/{RECORDS_FOLDER}")
         }
-        return sorted(listed - seen)
 
     def _admit(self, path: str, content: bytes, earlier: ReceivedFile | None) -> int:
         """Judge one file and apply it when it counts; return the records that arrived."""
@@ -301,7 +349,8 @@ class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per
             # them (D-597), so a copy without stamps may hold the very bytes of the applied file.
             # The bytes decide, as they do for a copy that waited beside that file, so every
             # computer marks the copy alike, whether it saw the copy before the stamps or after.
-            same = self._same_bytes(content, applied.path)
+            # A repair uploads such a file again, and the held bytes show it the same (D-267).
+            same = self._same_bytes(content, applied)
         self._store.note_file(
             replace(
                 copy,
@@ -318,12 +367,16 @@ class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per
                 return arrival
         return None
 
-    def _same_bytes(self, content: bytes, path: str) -> bool:
+    def _same_bytes(self, content: bytes, applied: ReceivedFile) -> bool:
+        fingerprint = applied.fingerprint
+        held = None if fingerprint is None else self._store.held.content_of(fingerprint)
+        if held is not None:
+            return held == content
         try:
-            return self._cloud.read_file(path) == content
+            return self._cloud.read_file(applied.path) == content
         except StoredFileMissingError:
-            # A lost original leaves no bytes to compare, so nothing shows that the copy is the
-            # same file, and the copy stays rejected as one whose stamps were removed (UC-10 E16).
+            # A file accepted before PACHA kept its bytes, and since lost, leaves no bytes to
+            # compare, so the copy stays rejected as one whose stamps were removed (UC-10 E16).
             return False
 
     def _settle(
@@ -334,6 +387,10 @@ class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per
         replaced: ReceivedFile | None = None,
     ) -> int:
         """Settle a file whose content it carries, and mark each other copy that waits."""
+        # The next file of the series is withdrawn before this file counts. A power cut between
+        # the two leaves this file uncounted, so the next exchange judges it again and finds the
+        # next file already rejected; the other order would leave that file counting (D-577).
+        self._check_successor(file)
         fresh = self._store.settle(file, records, arrival, replaced)
         # Each other copy that waits for stamps adds nothing now: one with the same bytes is the
         # same file sent twice, and one with other bytes had its stamps removed (UC-10 E16, E17).
@@ -350,6 +407,26 @@ class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per
                     )
                 )
         return fresh
+
+    def _check_successor(self, file: ReceivedFile) -> None:
+        """Check the next file of the series against this one, when it counted without it.
+
+        The next file names the fingerprint of this one in its signed first line, and the check
+        skipped that rule while this file was missing (UC-10 E14.2, D-581). The Rust check runs
+        again with this file's fingerprint, so the rule exists once (D-1046). A next file that
+        fails it is rejected and its records withdrawn, as on a computer that read the two files
+        in order.
+        """
+        successor = self._store.successor_of(file)
+        if successor is None or successor.fingerprint is None or successor.key is None:
+            return
+        content = self._store.held.content_of(successor.fingerprint)
+        public_key = self._keys.public_key_of(successor.key)
+        if content is None or public_key is None:
+            return
+        checked = self._check(content, public_key, file.fingerprint)
+        if checked.reason is not None:
+            self._store.withdraw(successor, checked.reason)
 
     def _previous(self, file: ReceivedFile) -> Fingerprint | None:
         if file.key is None or file.folder is None or file.number is None:

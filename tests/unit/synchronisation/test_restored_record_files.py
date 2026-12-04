@@ -189,6 +189,12 @@ def _forged_stamps(world: World, lost: bytes, author: Computer) -> dt.datetime:
     return max(answer.stamped_at for answer in answers)
 
 
+def _drop_copies_of(world: World, file: bytes) -> None:
+    """Take out of the store every copy of a file, such as a holder's repair uploads."""
+    for path in [name for name, content in world.store.files.items() if content == file]:
+        world.store.remove_file(path)
+
+
 def _exchange(world: World, computer: Computer) -> None:
     world.advance()
     computer.synchronise(REQUEST)
@@ -249,6 +255,9 @@ def test_a_file_restored_after_forged_and_true_stamps_takes_the_true_ones(tmp_pa
         # keep the forged stamps and ignore the true ones that come later.
         _exchange(world, nadia)
         _exchange(world, iker)  # Sends Iker's next file, which carries the true stamps.
+        # Iker's computer also uploads the lost file again (UC-10 E14.2), so the test takes that
+        # copy away, and the restore brings the first copy that Nadia's computer reads.
+        _drop_copies_of(world, lost)
         _exchange(world, nadia)
 
         world.store.write_file(path, lost)

@@ -11,6 +11,9 @@ The record files are the truth, and this file is a read model that PACHA rebuild
   shared kernel's bus reads these rows in arrival order (D-1091).
 - ``exchange_log`` holds one row for each exchange, which tells when this computer last sent.
 
+The bytes of each accepted file live in a file of their own, which no update rebuilds
+(``held_files``, D-267).
+
 A record that came in two files keeps the copy with the earlier stamp, whichever file this
 computer read first, since the copy with the earliest stamp counts (D-601, UC-10 E12).
 """
@@ -20,7 +23,7 @@ import json
 import sqlite3
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from typing import Final, Self
 
@@ -34,6 +37,7 @@ from pacha.shared_kernel.services import RecordOutbox
 from pacha.shared_kernel.values import ArrivalKey, Fingerprint
 from pacha.synchronisation.act_check import ActCheck, ArrivedAct
 from pacha.synchronisation.file_parts import record_lines_of, store_name_matches
+from pacha.synchronisation.held_files import HeldFile, HeldFiles
 from pacha.synchronisation.records import FILE_STAMPS
 
 
@@ -154,6 +158,14 @@ _CARRIED_STAMPS: Final = (
     " AND received_file.state = ? WHERE record.type = ? AND received_file.file_key = ?"
     " AND json_extract(record.body, '$.file') = ? ORDER BY record.arrived_at, record.identifier"
 )
+# A held file's paths are those of the rows that hold it whole: the accepted file and each copy
+# marked repeated. A rejected row shows a file withdrawn from its series (UC-10 E14.2, D-581).
+_HELD_FILES: Final = (
+    "SELECT held_file.fingerprint, held_file.folder, length(held_file.content),"
+    " held_file.missing, received_file.path, received_file.state FROM held.held_file AS held_file"
+    " LEFT JOIN received_file ON received_file.fingerprint = held_file.fingerprint"
+    " AND received_file.state IN (?, ?, ?) ORDER BY held_file.fingerprint, received_file.path"
+)
 _REPLACE_FILE: Final = (
     "INSERT OR REPLACE INTO received_file (path, file_key, folder, number, fingerprint, state,"
     " reason, arrived_at, seen_at, content) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
@@ -224,6 +236,7 @@ class ReadRecord:
         return cls(decode_record(line), fingerprint_of(line))
 
 
+# pylint: disable-next=too-many-public-methods  # One method per question the exchange asks.
 class ExchangeStore:
     """Reads and writes the exchange's rows in the module's own file.
 
@@ -415,6 +428,11 @@ class ExchangeStore:
             raise ValueError(message)
         fresh = 0
         stamp = str(to_column(arrived_at))
+        first = _named_by(file)
+        if file.content is not None and first is not None:
+            # The copy goes first, in its own transaction, so a power cut leaves no accepted file
+            # without its copy (D-577, D-267).
+            self.held.hold(fingerprint, first, file.content)
         with self._own.transaction() as connection:
             connection.execute(_REPLACE_FILE, _file_row(accepted))
             if replaced is not None:
@@ -422,6 +440,132 @@ class ExchangeStore:
             for read in records:
                 fresh += _keep_record(connection, read, stamp, fingerprint)
         return fresh
+
+    @property
+    def held(self) -> HeldFiles:
+        """The bytes of the files that this computer accepted, which no update rebuilds (D-267)."""
+        return HeldFiles(self._own)
+
+    def held_files(self) -> list[HeldFile]:
+        """List the files that this computer keeps and that still count, each with its whole copies.
+
+        Returns:
+            The files, ordered by fingerprint. A file accepted before PACHA kept the bytes of
+            accepted files is not among them, nor is a file withdrawn from its series.
+        """
+        rows = (
+            self.held.connection()
+            .execute(
+                _HELD_FILES,
+                (
+                    to_column(FileState.ACCEPTED),
+                    to_column(FileState.REPEATED),
+                    to_column(FileState.REJECTED),
+                ),
+            )
+            .fetchall()
+        )
+        grouped: dict[str, list[tuple[object, ...]]] = {}
+        for row in rows:
+            grouped.setdefault(str(row[0]), []).append(tuple(row))
+        held: list[HeldFile] = []
+        for fingerprint, group in grouped.items():
+            _, folder, size, missing, _, _ = group[0]
+            kept = [(str(path), FileState(str(state))) for *_, path, state in group if path]
+            accepted = tuple(path for path, state in kept if state is FileState.ACCEPTED)
+            # A file counts while a row accepts it. An update rebuilds the module's file from the
+            # store (S2 of D-1061), so a lost file has no row, and its copy is all that is left.
+            if kept and not accepted:
+                continue
+            held.append(
+                HeldFile(
+                    fingerprint=Fingerprint(fingerprint),
+                    folder=str(folder),
+                    size=int(str(size)),
+                    paths=tuple(path for path, state in kept if state is not FileState.REJECTED),
+                    accepted=accepted,
+                    missing=bool(missing),
+                )
+            )
+        return held
+
+    def accept_copy(self, fingerprint: Fingerprint, path: str, seen_at: dt.datetime) -> None:
+        """Count a held file's records from a whole copy, before its altered copy is judged again.
+
+        The altered copy loses its accepted row once it is judged, and a record counts only by
+        the key of a file that a row accepts (``key_trust``). The whole copy therefore takes an
+        accepted row first, with the file's arrival (UC-10 E13.1, E16.1).
+
+        Args:
+            fingerprint: The held file's own fingerprint.
+            path: The path of the whole copy: one marked repeated, or the repair's upload.
+            seen_at: When this computer saw the copy, for an upload that has no row yet.
+        """
+        with self._own.transaction() as connection:
+            row = connection.execute(
+                _ACCEPTED_WITH_FINGERPRINT, (fingerprint, to_column(FileState.ACCEPTED))
+            ).fetchone()
+            if row is None:
+                return
+            known = connection.execute(_FILE_AT_PATH, (path,)).fetchone()
+            seen = seen_at if known is None else _received(known).seen_at
+            connection.execute(
+                _REPLACE_FILE, _file_row(replace(_received(row), path=path, seen_at=seen))
+            )
+
+    def successor_of(self, file: ReceivedFile) -> ReceivedFile | None:
+        """Give the accepted file that follows a file in its key's series, if one arrived.
+
+        Args:
+            file: A file whose first line was read.
+
+        Returns:
+            The accepted file with the next number of the same key and folder, or None.
+        """
+        if file.key is None or file.folder is None or file.number is None:
+            return None
+        row = self._own.connection.execute(
+            "SELECT path, file_key, folder, number, fingerprint, state, reason, arrived_at,"
+            " seen_at, content FROM received_file WHERE file_key = ? AND folder = ?"
+            " AND number = ? AND state = ? ORDER BY path LIMIT 1",
+            (file.key, file.folder, file.number + 1, to_column(FileState.ACCEPTED)),
+        ).fetchone()
+        return None if row is None else _received(row)
+
+    def withdraw(self, file: ReceivedFile, reason: str) -> None:
+        """Reject an accepted file and take back its records, in one transaction.
+
+        A file that arrived before its predecessor counted without the rule of its series, and
+        fails it once the predecessor arrives (UC-10 E14, D-581). A computer that read the two
+        files in order rejected it at once, so this one withdraws what the file brought. The
+        first record after the file then waits for the arrival check of acts, which judges
+        every later record again, since a withdrawn act may have allowed them (D-370, D-694).
+        The history's count changes with it, so every module replays (``ArrivalHistory``).
+
+        Args:
+            file: The accepted file.
+            reason: Why it fails its series.
+
+        Raises:
+            ValueError: When the file has no fingerprint or arrival, as no accepted file lacks.
+        """
+        if file.fingerprint is None or file.arrived_at is None:
+            message = "only an accepted file, with its fingerprint and arrival, is withdrawn"
+            raise ValueError(message)
+        rejected = replace(file, state=FileState.REJECTED, reason=reason, content=None)
+        # SQLite commits two files apart, so the count of the records goes first and the copy
+        # last: a power cut never takes the records away without the count that replays the
+        # modules, and leaves at most a copy that a rejected row names (D-577, C52 of D-1079).
+        self.held.note_withdrawn(file.fingerprint)
+        with self._own.transaction() as connection:
+            connection.execute(_REPLACE_FILE, _file_row(rejected))
+            connection.execute(
+                "DELETE FROM refused_act WHERE id IN (SELECT id FROM record WHERE file = ?)",
+                (file.fingerprint,),
+            )
+            connection.execute("DELETE FROM record WHERE file = ?", (file.fingerprint,))
+            _judge_again_from(connection, str(to_column(file.arrived_at)))
+        self.held.forget(file.fingerprint)
 
     def arrived_among(self, identifiers: Sequence[RecordId]) -> set[RecordId]:
         """Tell which of some records already arrived on this computer, in any file.
@@ -480,12 +624,15 @@ class ExchangeStore:
         held: dict[tuple[ComputerKeyId, str], set[int]] = {}
         for key, folder, number in rows:
             held.setdefault((ComputerKeyId(str(key)), str(folder)), set()).add(int(str(number)))
-        return [
+        gaps = [
             (key, folder, number)
             for (key, folder), numbers in held.items()
             for number in range(1, max(numbers))
             if number not in numbers
         ]
+        # A file that this computer holds and no longer finds in the store is missing too, the
+        # last file of a series included, which no later file names (UC-10 E14.1).
+        return sorted(set(gaps) | set(self.held.missing()))
 
     def misnamed_files(self) -> list[ReceivedFile]:
         """List the accepted files whose name or folder no longer matches their first line.
@@ -601,17 +748,25 @@ class ArrivalHistory(ArrivedRecords):
     def count_through(self, checkpoint: ArrivalKey) -> int:
         """Count the records that arrived up to a checkpoint, the checkpoint's record included.
 
+        Each record that a withdrawn file took out of the history adds two to every count, so
+        every withdrawal raises the count at every checkpoint and every module replays (UC-10
+        E14.2, D-585). One per record would only cancel a record that left before the checkpoint.
+        For example, file 2 leaves with its one record and nothing lands before a checkpoint at
+        10:40: the records alone count 119 where they counted 120, one per record gives 120
+        again and no module replays, while two give 121.
+
         Args:
             checkpoint: The arrival key to count up to.
 
         Returns:
-            The number of arrived records whose key is at most the checkpoint.
+            The number of arrived records whose key is at most the checkpoint, plus two for each
+            withdrawn record.
         """
         row = self._own.connection.execute(
             "SELECT COUNT(*) FROM record WHERE (arrived_at, identifier) <= (?, ?)",
             (to_column(checkpoint.stamp), str(checkpoint.record)),
         ).fetchone()
-        return int(row[0])
+        return int(row[0]) + 2 * HeldFiles(self._own).withdrawn_records()
 
 
 class OwnWaitingRecords(WaitingRecords):
@@ -706,6 +861,29 @@ def _keep_record(
         return 1
     connection.execute("DELETE FROM refused_act WHERE id = ?", (identifier,))
     return 0
+
+
+def _named_by(file: ReceivedFile) -> tuple[ComputerKeyId, str, int] | None:
+    """Give the key, the folder and the number that a file's first line names, if it was read."""
+    if file.key is None or file.folder is None or file.number is None:
+        return None
+    return (file.key, file.folder, file.number)
+
+
+def _judge_again_from(connection: sqlite3.Connection, stamp: str) -> None:
+    # The pass of the arrival check of acts starts at the first record that waits for it and
+    # judges every later one, so one such record suffices (D-370). Its refused act goes with its
+    # verdict, as when a record arrives again (_keep_record).
+    row = connection.execute(
+        "SELECT id FROM record WHERE arrived_at >= ? ORDER BY arrived_at, identifier LIMIT 1",
+        (stamp,),
+    ).fetchone()
+    if row is None:
+        return
+    connection.execute("DELETE FROM refused_act WHERE id = ?", (row[0],))
+    connection.execute(
+        "UPDATE record SET verdict = ?, reason = ? WHERE id = ?", (_NOT_COUNTED, _UNJUDGED, row[0])
+    )
 
 
 def _judge_acts(

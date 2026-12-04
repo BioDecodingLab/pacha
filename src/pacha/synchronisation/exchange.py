@@ -4,7 +4,8 @@ The steps run in this order, each said in plain words on screen: pack, send, loo
 download and check, apply, tell. ``Outgoing`` does the first two and ``Incoming`` the next
 three, and this class runs them, refuses to send from a restored backup (UC-10 E12), lists the
 exchange as background work that nobody can cancel (D-1059) and keeps one row in the exchange
-log. A computer whose outbox holds records of another key receives before it sends and drops
+log. After receiving, it uploads again each held file that the store lost or altered (``repairs``,
+D-267). A computer whose outbox holds records of another key receives before it sends and drops
 those that the store already holds (UC-10 E12.3). The schedule that decides when an exchange runs
 lives apart in ``schedule`` (C15 of D-1066).
 
@@ -30,6 +31,7 @@ from pacha.synchronisation.exchange_store import (
     ExchangeEntry,
     ExchangeOutcome,
     ExchangeStore,
+    FileState,
 )
 from pacha.synchronisation.file_parts import RECORDS_FOLDER, HalfSentFileError, sent_file_of
 from pacha.synchronisation.incoming import Incoming, Received
@@ -41,6 +43,7 @@ from pacha.synchronisation.ports import (
     CloudStoreRefusedError,
     CloudStoreUnreachableError,
 )
+from pacha.synchronisation.repairs import StoreRepair
 from pacha.synchronisation.schedule import ExchangePolicy
 
 _KEY_PREFIX = 16
@@ -99,6 +102,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         self._work = work
         self._clock = clock
         self._policy = ExchangePolicy() if policy is None else policy
+        self._repair = StoreRepair(store=store, cloud=cloud, folders=folders, clock=clock)
 
     def run(
         self, member: PersonId, trigger: SynchronisationTrigger, scope: SynchronisationScope
@@ -129,8 +133,14 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
             progress = self._work.start(TaskKind.SYNCHRONISATION, member, None)
             self._drop_stored_records(tally)
             self._send(trigger, started, tally)
-            tally.received = _sum(tally.received, self._incoming.receive())
+            received = self._incoming.receive()
+            tally.received = _sum(tally.received, received)
             self._outgoing.carry_stamps(member)
+            # The repair comes last, so a store that fails it still lets the exchange apply what
+            # arrived and queue the stamps; the file stays named missing for the next exchange,
+            # as a file left half sent goes up at the next one (D-590).
+            repaired = self._repair.repair(received.listed)
+            tally.received = _sum(tally.received, self._incoming.judge_again(repaired.altered))
         except CloudStoreError as error:
             outcome, reason = _outcome_of(error), str(error)
         if tally.received.records:
@@ -203,7 +213,8 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
 
         The name of a file carries the first 16 characters of its key (D-582), so only such
         names are read. A file's key comes from its signed first line and never from its name
-        (UC-10 E21). A file that this computer already judged needs no second download.
+        (UC-10 E21). A file that this computer already judged needs no second download, and one
+        that failed its check counts as no file of this key.
         """
         prefix = self._computer.key[:_KEY_PREFIX]
         found: list[SentFile] = []
@@ -212,6 +223,12 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
                 if prefix not in stored.path.rsplit("/", 1)[-1]:
                     continue
                 row = self._store.file_at(stored.path)
+                if row is not None and row.state is FileState.REJECTED and row.fingerprint is None:
+                    # A copy that failed its check was never sent as it lies, such as this
+                    # computer's own file with its number or folder edited in place. The use case
+                    # rejects it and uploads the original (UC-10 E13, E21.1), so it never makes
+                    # this computer stop sending and ask for a new key (E12).
+                    continue
                 if row is not None and row.fingerprint is not None and row.number is not None:
                     if row.key == self._computer.key and row.folder is not None:
                         found.append(
