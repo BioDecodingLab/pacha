@@ -13,12 +13,12 @@ import datetime as dt
 import functools
 import itertools
 import uuid
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager, suppress
 from pathlib import PurePosixPath
 from typing import Final
 
-from pacha.media import backup_rows, records, restore_rows, wait_rows
+from pacha.media import backup_rows, records, restore_rows, store_marks, wait_rows
 from pacha.media.archive import card_confirmation, select_cards, station_of
 from pacha.media.backup_queries import (
     before_latest_run,
@@ -376,8 +376,18 @@ def _split_by_sequence(
     return grouped, waiting
 
 
+def _opened_body(card: Card, fingerprint: str, first: CardMediumRow) -> tuple[str, records.Body]:
+    """Give the record of the sequence that a card's first medium of a group opens."""
+    opened_at = dt.datetime.fromisoformat(str(first.timestamp))
+    opened = Sequence.opened_by(card.id, Fingerprint(fingerprint), opened_at)
+    return "Sequence", records.body_of(opened)
+
+
 def _grouping_bodies(
-    card: Card, media: list[tuple[CardMediumRow, MediaRow]], held: set[str]
+    card: Card,
+    media: list[tuple[CardMediumRow, MediaRow]],
+    held: set[str],
+    kept: Mapping[str, records.Body],
 ) -> list[tuple[str, records.Body]]:
     """Give the records of a card's grouping: each sequence it opens, then each medium that moves.
 
@@ -385,6 +395,8 @@ def _grouping_bodies(
         card: The card whose last file an import recorded.
         media: The media of the card, with their rows of the table «media».
         held: The sequences of the card that a row holds, which keep their media (UC-14 V1.3).
+        kept: The state that the records gave each medium that the check of the cloud store marked
+            on this computer, by medium (UC-10 E20.2).
 
     Returns:
         The type and the body of each record of the one act, the sequences first.
@@ -395,13 +407,13 @@ def _grouping_bodies(
     joined: list[tuple[str, records.Body]] = []
     for sequence, group in group_firings(card.id, waiting, card.grouping_interval, grouped).items():
         if str(sequence) not in held:
-            opened_at = dt.datetime.fromisoformat(str(by_print[group[0]][0].timestamp))
-            opened = Sequence.opened_by(card.id, Fingerprint(group[0]), opened_at)
-            bodies.append(("Sequence", records.body_of(opened)))
+            bodies.append(_opened_body(card, group[0], by_print[group[0]][0]))
         for fingerprint in group:
             medium, row = by_print[fingerprint]
             if medium.sequence != str(sequence):
-                joined.append(("CardMedium", records.regrouped_body(medium, row, sequence)))
+                joined.append(
+                    ("CardMedium", records.regrouped_body(medium, row, sequence, kept.get(row.id)))
+                )
     return bodies + joined
 
 
@@ -4221,6 +4233,9 @@ class MediaService:
     def _record_available(self, coordinator: PersonId, medium: MediaId) -> None:
         """Record that a medium's restored file matched its fingerprint (Q1 and Q2)."""
         with self._own.bound():
+            # The restored file ends the check's mark, so the record that follows decides the
+            # medium's state alone (UC-10 E20.2).
+            store_marks.lift(str(medium))
             found = restore_rows.find_medium(medium)
         if found is None:
             return
@@ -5012,7 +5027,8 @@ class MediaService:
         media = self._media_of_card(card.id)
         with self._own.bound():
             held = records.held_sequences(card.id)
-        self._writer.append_bodies(author, *_grouping_bodies(card, media, held))
+            kept = store_marks.kept_by_medium()
+        self._writer.append_bodies(author, *_grouping_bodies(card, media, held, kept))
 
     def _discard_import(self, card: Card, made: list[Record], coordinator: PersonId) -> None:
         """Discard the card whole: its copies, the records still waiting and their rows.
