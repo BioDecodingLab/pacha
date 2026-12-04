@@ -2854,6 +2854,17 @@
     ]
    },
    {
+    "name": "CardUpload",
+    "abstract": false,
+    "general": null,
+    "attributes": [
+     {
+      "name": "card",
+      "type": "CardId"
+     }
+    ]
+   },
+   {
     "name": "ClientRecord",
     "abstract": false,
     "general": null,
