@@ -9,6 +9,8 @@ addition is one entry in ``ADDITIONS`` (C13 of D-1066), and the next run of the 
 the module's version, which replaces its file at the update (S2 of D-1061).
 """
 
+# pylint: disable=too-many-lines  # One entry for each table that a module's code extends.
+
 from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
@@ -292,6 +294,97 @@ _MODELS: Final = (
         ),
         key=("record",),
         indexes=(("model",),),
+    ),
+    # A dataset version is one record that holds its whole draw, and its handler writes the rows of
+    # the version's parts from it (D-265, D-580). The class diagrams give each association class
+    # its own columns, so the link to its version and to its other end is the planner's ruling.
+    Addition(
+        "line_of_versions",
+        "D-906: the scope and the line's number among the lines drawn on that scope fix the order",
+        (
+            _required("scope", "TEXT", "str: the scope's key, which the seed reads (D-906)"),
+            _required("number_on_scope", "INTEGER", "int: the line's number on that scope, from 1"),
+        ),
+        indexes=(("name",), ("scope",)),
+    ),
+    Addition(
+        "dataset_version",
+        "D-265: the version's record, which a removal supersedes (D-228)",
+        (_required("record", "TEXT", "RecordId: the record that saved the version"),),
+    ),
+    Addition(
+        "begun_version",
+        "D-265: the record of a begun version, which an abandon supersedes (D-228)",
+        (_required("record", "TEXT", "RecordId: the record that began the version"),),
+        indexes=(("author", "parent_version"),),
+    ),
+    Addition(
+        "station_placement",
+        "A170: the association class's two ends, the version and the station",
+        (
+            _required("dataset_version", "TEXT", "A170: DatasetVersionId"),
+            _required("station", "TEXT", "A170: StationId"),
+        ),
+        indexes=(("dataset_version",),),
+    ),
+    Addition(
+        "carried_field",
+        "A171: the association class's two ends, the version and the field",
+        (
+            _required("dataset_version", "TEXT", "A171: DatasetVersionId"),
+            _required("field", "TEXT", "A171: ObservationFieldId"),
+        ),
+        indexes=(("dataset_version",),),
+    ),
+    Addition(
+        "held_medium",
+        "A172: the association class's two ends, the version and the medium",
+        (
+            _required("dataset_version", "TEXT", "A172: DatasetVersionId"),
+            _required("medium", "TEXT", "A172: MediaId"),
+        ),
+        indexes=(("dataset_version",),),
+    ),
+    Addition(
+        "excluded_medium",
+        "A246: the association class's two ends, the version and the medium",
+        (
+            _required("dataset_version", "TEXT", "A246: DatasetVersionId"),
+            _required("medium", "TEXT", "A246: MediaId"),
+        ),
+        indexes=(("dataset_version",),),
+    ),
+    Addition(
+        "category_decision",
+        "A251: the association class's two ends, the version and the category",
+        (
+            _required("dataset_version", "TEXT", "A251: DatasetVersionId"),
+            _required("category", "TEXT", "A251: FieldValueId"),
+        ),
+        indexes=(("dataset_version",),),
+    ),
+    Addition(
+        "begun_removal",
+        "D-228: an abandon is a record that supersedes the record of the begun version",
+        (
+            _required("record", "TEXT", "RecordId: the removal's record"),
+            _required("begun", "TEXT", "BegunVersionId"),
+        ),
+        key=("record",),
+        indexes=(("begun",),),
+    ),
+    Addition(
+        "version_removal",
+        "D-228 and D-370: a deletion of a version is a record of removal, judged on arrival",
+        (
+            _required("record", "TEXT", "RecordId: the removal's record"),
+            _required("version", "TEXT", "DatasetVersionId"),
+            _required("removed_by", "TEXT", "PersonId"),
+            _required("removed_at", "TEXT", "DateTime (D-371)"),
+            _flag("counted", _COUNTED),
+        ),
+        key=("record",),
+        indexes=(("version",),),
     ),
     Addition(
         "job_setting",

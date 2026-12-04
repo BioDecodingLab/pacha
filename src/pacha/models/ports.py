@@ -8,9 +8,17 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
+from pacha.models.datasets import DatasetSettings, ScopeContent
 from pacha.models.domain import Evaluation, InferenceRun, JobSheet, RunSettings, TrainingRun
 from pacha.models.runs import RunOrder
-from pacha.shared_kernel.dtos import DownloadOutcome, HardwareNeed, InferenceScope, ModelToImport
+from pacha.shared_kernel.dtos import (
+    DatasetRequest,
+    DownloadOutcome,
+    HardwareNeed,
+    InferenceScope,
+    ModelToImport,
+)
+from pacha.shared_kernel.enumerations import Role
 from pacha.shared_kernel.identifiers import (
     BatchId,
     ComputerKeyId,
@@ -369,6 +377,59 @@ class InferenceLine(Protocol):
         """
 
 
+class People(Protocol):
+    """The roles in force of each person, which PeopleView reads from its owner (D-1038).
+
+    Design source: the step people.roles_in_force of delete_dataset_version (D-190).
+    """
+
+    def roles_in_force(self, person: PersonId) -> set[Role]:
+        """Give the roles that a person holds now.
+
+        Args:
+            person: The person.
+
+        Returns:
+            Her roles in force; empty for a person whom the file does not know.
+        """
+
+
+class DatasetSources(Protocol):
+    """What a dataset version takes from the other modules and from the organisation's settings.
+
+    Annotation's answer and observation views, Media's views of sequences and media, the Field
+    register's views of stations and deployments, and the organisation's settings hold it, and
+    Models and datasets reads them there (D-1038). The draw runs on what this port gives, so the
+    split is the same on every computer that holds the same records (D-556).
+    """
+
+    def settings(self) -> DatasetSettings:
+        """Give the organisation's settings that a version takes and that its draw reads.
+
+        Returns:
+            The frames per second, the crops per track, the share of the test, the fewest
+            held-back stations and the cap of draws (D-554, D-556, D-642).
+        """
+
+    def content_of(self, request: DatasetRequest) -> ScopeContent:
+        """Read what the scope of a request holds.
+
+        The adapter only reads the views and gives the facts of every answer that a person gave in
+        the scope. The rule ``select_answers`` of the module tests those facts against the evidence
+        level, field by field, so that a field that depends on the species enters only with the
+        species (D-529).
+
+        Args:
+            request: The request, whose surveys, deployments, period and target fields select the
+                content.
+
+        Returns:
+            The stations of the scope with their tracks, units, habitats, localities, media and
+            facts of answers, the species field, the carried fields, the detectors that drew boxes
+            and the media that the scope leaves out.
+        """
+
+
 @dataclass(frozen=True, kw_only=True)
 # pylint: disable-next=too-many-instance-attributes  # One port per outside service of the design.
 class ModelsPorts:
@@ -385,6 +446,10 @@ class ModelsPorts:
         cloud_files: The weights files that the cloud store holds.
         scopes: The sequences of what a person chose to run the models on.
         runs: The inference runs of this computer.
+        values: The values of a job's field.
+        hardware: What a model needs of the hardware.
+        people: The roles in force of each person.
+        datasets: What a dataset version takes from the other modules and the settings.
     """
 
     outbox: Outbox
@@ -399,3 +464,5 @@ class ModelsPorts:
     runs: InferenceLine
     values: JobValues
     hardware: HardwareFit
+    people: People
+    datasets: DatasetSources

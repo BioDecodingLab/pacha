@@ -16,7 +16,7 @@ from pacha.shared_kernel.files import Module, OwnFile, Tables, own_file_path
 
 TABLES: Final = Tables(
     module=Module.MODELS,
-    version=8,
+    version=9,
     statements=(
         (
             'CREATE TABLE "acceptance" (\n'
@@ -69,13 +69,20 @@ TABLES: Final = Tables(
             ") STRICT"
         ),
         (
+            'CREATE TABLE "begun_removal" (\n'
+            '  "record" TEXT NOT NULL PRIMARY KEY, -- RecordId: the removal\'s record\n'
+            '  "begun" TEXT NOT NULL -- BegunVersionId\n'
+            ") STRICT"
+        ),
+        (
             'CREATE TABLE "begun_version" (\n'
             '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the BegunVersion\n'
             '  "author" TEXT NOT NULL, -- PersonId\n'
             '  "began_at" TEXT NOT NULL, -- DateTime\n'
             '  "parent_version" TEXT, -- Optional[DatasetVersionId]\n'
             '  "retraining_request" TEXT, -- Optional[RetrainingRequestId]\n'
-            '  "version_name" TEXT -- Optional[str]\n'
+            '  "version_name" TEXT, -- Optional[str]\n'
+            '  "record" TEXT NOT NULL -- RecordId: the record that began the version\n'
             ") STRICT"
         ),
         (
@@ -91,13 +98,17 @@ TABLES: Final = Tables(
             '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the CarriedField\n'
             '  "is_target" INTEGER NOT NULL\n'
             '    CHECK ("is_target" IN (0, 1)), -- bool\n'
-            '  "agreement" REAL -- Optional[float]\n'
+            '  "agreement" REAL, -- Optional[float]\n'
+            '  "dataset_version" TEXT NOT NULL, -- A171: DatasetVersionId\n'
+            '  "field" TEXT NOT NULL -- A171: ObservationFieldId\n'
             ") STRICT"
         ),
         (
             'CREATE TABLE "category_decision" (\n'
             '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the CategoryDecision\n'
-            '  "action" TEXT NOT NULL -- CategoryAction\n'
+            '  "action" TEXT NOT NULL, -- CategoryAction\n'
+            '  "dataset_version" TEXT NOT NULL, -- A251: DatasetVersionId\n'
+            '  "category" TEXT NOT NULL -- A251: FieldValueId\n'
             ") STRICT"
         ),
         (
@@ -174,7 +185,8 @@ TABLES: Final = Tables(
             '  "decided_categories" TEXT NOT NULL, -- frozenset[FieldValueId]\n'
             '  "line" TEXT NOT NULL, -- A167: LineOfVersions\n'
             '  "parent" TEXT, -- A168: DatasetVersion\n'
-            '  "retraining_request" TEXT -- A174: RetrainingRequest\n'
+            '  "retraining_request" TEXT, -- A174: RetrainingRequest\n'
+            '  "record" TEXT NOT NULL -- RecordId: the record that saved the version\n'
             ") STRICT"
         ),
         (
@@ -240,7 +252,9 @@ TABLES: Final = Tables(
         (
             'CREATE TABLE "excluded_medium" (\n'
             '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the ExcludedMedium\n'
-            '  "reason" TEXT NOT NULL -- MediaExclusionReason\n'
+            '  "reason" TEXT NOT NULL, -- MediaExclusionReason\n'
+            '  "dataset_version" TEXT NOT NULL, -- A246: DatasetVersionId\n'
+            '  "medium" TEXT NOT NULL -- A246: MediaId\n'
             ") STRICT"
         ),
         (
@@ -264,7 +278,9 @@ TABLES: Final = Tables(
             'CREATE TABLE "held_medium" (\n'
             '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the HeldMedium\n'
             '  "station_when_saved" TEXT NOT NULL, -- StationId\n'
-            '  "survey_when_saved" TEXT -- Optional[SurveyId]\n'
+            '  "survey_when_saved" TEXT, -- Optional[SurveyId]\n'
+            '  "dataset_version" TEXT NOT NULL, -- A172: DatasetVersionId\n'
+            '  "medium" TEXT NOT NULL -- A172: MediaId\n'
             ") STRICT"
         ),
         (
@@ -320,7 +336,10 @@ TABLES: Final = Tables(
             'CREATE TABLE "line_of_versions" (\n'
             '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the LineOfVersions\n'
             '  "name" TEXT NOT NULL, -- str\n'
-            '  "organisation" TEXT NOT NULL -- OrganisationId\n'
+            '  "organisation" TEXT NOT NULL, -- OrganisationId\n'
+            '  "scope" TEXT NOT NULL, -- str: the scope\'s key, which the seed reads (D-906)\n'
+            "  -- int: the line's number on that scope, from 1\n"
+            '  "number_on_scope" INTEGER NOT NULL\n'
             ") STRICT"
         ),
         (
@@ -472,7 +491,9 @@ TABLES: Final = Tables(
             '  "group" INTEGER NOT NULL, -- int\n'
             '  "draw_order" INTEGER NOT NULL, -- int\n'
             '  "draw" REAL, -- Optional[float]\n'
-            '  "follows" TEXT -- A227: StationPlacement\n'
+            '  "follows" TEXT, -- A227: StationPlacement\n'
+            '  "dataset_version" TEXT NOT NULL, -- A170: DatasetVersionId\n'
+            '  "station" TEXT NOT NULL -- A170: StationId\n'
             ") STRICT"
         ),
         (
@@ -518,6 +539,16 @@ TABLES: Final = Tables(
             ") STRICT"
         ),
         (
+            'CREATE TABLE "version_removal" (\n'
+            '  "record" TEXT NOT NULL PRIMARY KEY, -- RecordId: the removal\'s record\n'
+            '  "version" TEXT NOT NULL, -- DatasetVersionId\n'
+            '  "removed_by" TEXT NOT NULL, -- PersonId\n'
+            '  "removed_at" TEXT NOT NULL, -- DateTime (D-371)\n'
+            '  "counted" INTEGER NOT NULL\n'
+            '    CHECK ("counted" IN (0, 1)) -- bool: its record arrived and counts\n'
+            ") STRICT"
+        ),
+        (
             'CREATE TABLE "weights_deletion" (\n'
             '  "record" TEXT NOT NULL PRIMARY KEY, -- RecordId: the deletion\'s record\n'
             '  "model" TEXT NOT NULL, -- ModelId\n'
@@ -544,6 +575,19 @@ TABLES: Final = Tables(
             'CREATE INDEX "automation_withdrawal_by_accepted_category"\n'
             '  ON "automation_withdrawal" ("accepted_category")'
         ),
+        ('CREATE INDEX "begun_removal_by_begun"\n  ON "begun_removal" ("begun")'),
+        (
+            'CREATE INDEX "begun_version_by_author_parent_version"\n'
+            '  ON "begun_version" ("author", "parent_version")'
+        ),
+        (
+            'CREATE INDEX "carried_field_by_dataset_version"\n'
+            '  ON "carried_field" ("dataset_version")'
+        ),
+        (
+            'CREATE INDEX "category_decision_by_dataset_version"\n'
+            '  ON "category_decision" ("dataset_version")'
+        ),
         ('CREATE INDEX "classifier_by_reads_detector"\n  ON "classifier" ("reads_detector")'),
         (
             'CREATE INDEX "dataset_version_by_line_number"\n'
@@ -562,12 +606,19 @@ TABLES: Final = Tables(
         ('CREATE INDEX "evaluation_by_detector_in_use"\n  ON "evaluation" ("detector_in_use")'),
         ('CREATE INDEX "evaluation_by_model"\n  ON "evaluation" ("model")'),
         ('CREATE INDEX "evaluation_by_model_in_use"\n  ON "evaluation" ("model_in_use")'),
+        (
+            'CREATE INDEX "excluded_medium_by_dataset_version"\n'
+            '  ON "excluded_medium" ("dataset_version")'
+        ),
+        ('CREATE INDEX "held_medium_by_dataset_version"\n  ON "held_medium" ("dataset_version")'),
         ('CREATE INDEX "imported_medium_by_sequence"\n  ON "imported_medium" ("sequence")'),
         (
             'CREATE INDEX "judged_target_by_acceptance_target"\n'
             '  ON "judged_target" ("acceptance_target")'
         ),
         ('CREATE INDEX "judged_target_by_evaluation"\n  ON "judged_target" ("evaluation")'),
+        ('CREATE INDEX "line_of_versions_by_name"\n  ON "line_of_versions" ("name")'),
+        ('CREATE INDEX "line_of_versions_by_scope"\n  ON "line_of_versions" ("scope")'),
         ('CREATE INDEX "model_by_declared_version"\n  ON "model" ("declared_version")'),
         ('CREATE INDEX "model_decision_by_model"\n  ON "model_decision" ("model")'),
         ('CREATE INDEX "model_record_by_model"\n  ON "model_record" ("model")'),
@@ -584,6 +635,10 @@ TABLES: Final = Tables(
         ('CREATE INDEX "retraining_scope_by_request"\n  ON "retraining_scope" ("request")'),
         ('CREATE INDEX "review_notice_by_evaluation"\n  ON "review_notice" ("evaluation")'),
         ('CREATE INDEX "run_sequence_by_sequence"\n  ON "run_sequence" ("sequence")'),
+        (
+            'CREATE INDEX "station_placement_by_dataset_version"\n'
+            '  ON "station_placement" ("dataset_version")'
+        ),
         ('CREATE INDEX "station_placement_by_follows"\n  ON "station_placement" ("follows")'),
         ('CREATE INDEX "training_run_by_base_model"\n  ON "training_run" ("base_model")'),
         ('CREATE INDEX "training_run_by_continued_from"\n  ON "training_run" ("continued_from")'),
@@ -594,6 +649,7 @@ TABLES: Final = Tables(
             '  ON "training_run" ("serves_evaluation")'
         ),
         ('CREATE INDEX "verdict_by_evaluation"\n  ON "verdict" ("evaluation")'),
+        ('CREATE INDEX "version_removal_by_version"\n  ON "version_removal" ("version")'),
         ('CREATE INDEX "weights_deletion_by_model"\n  ON "weights_deletion" ("model")'),
         ('CREATE INDEX "withdrawn_sequence_by_sequence"\n  ON "withdrawn_sequence" ("sequence")'),
         (
