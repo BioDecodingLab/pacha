@@ -11,7 +11,7 @@ that needs it fills it (D-1114).
 
 import datetime as dt
 from dataclasses import dataclass
-from typing import Self
+from typing import TYPE_CHECKING, Self
 
 # The job sheet and its parts travel to the models worker, whose package must load no database
 # code, so they live in a module of their own (D-1058). mypy's strict mode exports a name that a
@@ -132,6 +132,9 @@ from pacha.shared_kernel.identifiers import (
 )
 from pacha.shared_kernel.values import Estimate, Fingerprint, Interval
 from pacha.shared_kernel.views import OrganisationSettings, RemovalRecord, StationView
+
+if TYPE_CHECKING:
+    from pacha.models.datasets import DatasetDraft
 
 
 @dataclass(frozen=True, slots=True)
@@ -1873,21 +1876,6 @@ class LineOfVersions:
         list_dataset_versions_no_longer_in_use 3.1.
         """
         raise NotImplementedError
-
-
-@dataclass(frozen=True, slots=True)
-class DatasetDraft:
-    """The draw that the preview of a new dataset version showed (UC-08 main.4).
-
-    The draft holds the seed and the answers, stations, media and carried fields that the draw
-    chose.
-    """
-
-    seed: int
-    answers: frozenset[ObservationId]
-    stations: frozenset[StationId]
-    media: frozenset[MediaId]
-    carried_fields: frozenset[ObservationFieldId]
 
 
 class CarriedField:

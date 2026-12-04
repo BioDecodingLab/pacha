@@ -17,12 +17,22 @@ from typing import Final
 from pydantic import JsonValue
 
 from pacha.models import domain
+from pacha.models.datasets import (
+    BegunVersionId,
+    DatasetDraft,
+    LineId,
+    draft_of,
+    draw_split,
+    extend_split,
+    next_number,
+    scope_key,
+    seed_of,
+)
 from pacha.models.domain import (
     Acceptance,
     AcceptanceTarget,
     AutomationWithdrawal,
     BoxResult,
-    DatasetDraft,
     DatasetVersion,
     DecisionNotice,
     Detector,
@@ -41,8 +51,12 @@ from pacha.models.domain import (
 )
 from pacha.models.errors import (
     CategoryUnmapped,
+    DatasetVersionInUse,
+    DatasetVersionNotYours,
     DetectorBoxesInUse,
+    EvidenceLevelModelsOnly,
     InferenceRunNotCancellable,
+    LineNameTaken,
     ModelAlreadyRegistered,
     ModelInUse,
     ModelNotRunnable,
@@ -78,12 +92,20 @@ from pacha.models.runs import (
     sequences_to_classify,
 )
 from pacha.models.store import ModelFacts, ModelStore, StoredSummary
+from pacha.models.version_records import (
+    BegunBody,
+    BegunNamed,
+    LineBody,
+    VersionNamed,
+    VersionPlan,
+    new_version_body,
+)
+from pacha.models.version_store import StoredVersion, VersionStore
 from pacha.shared_kernel import dtos
 from pacha.shared_kernel.dtos import (
     AcceptanceReview,
     AcceptanceTargets,
     AcceptedModelSummary,
-    AnswerView,
     AutomationWithdrawalView,
     BlockingRun,
     CardModelResult,
@@ -134,7 +156,6 @@ from pacha.shared_kernel.dtos import (
     JobKitOffer,
     KitRefusal,
     LearnedFields,
-    MediaView,
     MissingEvaluationNotice,
     ModelComparison,
     ModelDecisionView,
@@ -191,15 +212,17 @@ from pacha.shared_kernel.enumerations import (
     CorrectionGrouping,
     EvaluationLevel,
     EvaluationWarning,
+    EvidenceLevel,
     InferenceRunState,
     LicenceRestriction,
     ModelKind,
     ModelState,
     ModelUseRole,
+    Role,
     TrainingRunState,
     VerdictValue,
 )
-from pacha.shared_kernel.errors import UnknownIdentifierError
+from pacha.shared_kernel.errors import InvalidInputError, UnknownIdentifierError
 from pacha.shared_kernel.files import OwnFile
 from pacha.shared_kernel.identifiers import (
     CardId,
@@ -221,7 +244,10 @@ from pacha.shared_kernel.identifiers import (
 )
 from pacha.shared_kernel.records import Record, make_record
 from pacha.shared_kernel.values import CorrectionRow, Interval, QueuedTask
-from pacha.shared_kernel.views import RemovalRecord, StationView
+from pacha.shared_kernel.views import RemovalRecord
+
+# The input of generate_dataset_version that a version drawn afresh must give (P4, UC-08 main.5).
+_LINE_NAME_INPUT: Final = "line_name"
 
 # A run in one of these states has ended, so it can no longer be cancelled (UC-33 V3).
 _ENDED_RUN_STATES: Final = frozenset({InferenceRunState.FINISHED, InferenceRunState.FAILED})
@@ -266,6 +292,7 @@ class Models:
                 and the other modules' reads.
         """
         self._store = ModelStore(own)
+        self._versions = VersionStore(own)
         self._ports = ports
 
     def _record(
@@ -434,7 +461,12 @@ class Models:
             retraining_request: A retraining request with this identifier exists, when one is given
                 (UC-08 V3.1, UC-08 V4.1).
         """
-        raise NotImplementedError
+        begun = self._versions.latest_begun(member, parent, retraining_request)
+        if begun is None:
+            return
+        body = BegunNamed(begun=begun.id).model_dump(mode="json")
+        removal = self._record(member, RecordType.BEGUN_VERSION_REMOVAL, body, begun.record)
+        self._ports.outbox.append(removal)
 
     def accept_model(
         self,
@@ -557,7 +589,15 @@ class Models:
             retraining_request: A retraining request with this identifier exists, when one is given
                 (UC-08 V4.1).
         """
-        raise NotImplementedError
+        self._versions.version(parent)
+        body = BegunBody(
+            id=BegunVersionId(uuid.uuid4()),
+            author=member,
+            began_at=self._ports.clock.now(),
+            parent_version=parent,
+            retraining_request=retraining_request,
+        ).model_dump(mode="json")
+        self._ports.outbox.append(self._record(member, RecordType.BEGUN_VERSION, body))
 
     def cancel_evaluation(self, ml_practitioner: PersonId, evaluation: EvaluationId) -> None:
         """Cancels an evaluation that is queued, running, interrupted or out on an HPC.
@@ -770,7 +810,20 @@ class Models:
                 model's declared training names it, or another version extends it (UC-08 V1.1,
                 D-216, D-527, D-922).
         """
-        raise NotImplementedError
+        stored = self._versions.version(dataset_version)
+        if (
+            stored.generated_by != member
+            and Role.COORDINATOR not in self._ports.people.roles_in_force(member)
+        ):
+            message = "only the author of a version or a coordinator deletes it"
+            raise DatasetVersionNotYours(message)
+        uses = self._versions.uses_of(dataset_version)
+        if uses:
+            message = f"the version is in use: {', '.join(sorted(set(uses)))}"
+            raise DatasetVersionInUse(message)
+        body = VersionNamed(version=dataset_version).model_dump(mode="json")
+        removal = self._record(member, RecordType.DATASET_VERSION_REMOVAL, body, stored.record)
+        self._ports.outbox.append(removal)
 
     def delete_evaluation(self, ml_practitioner: PersonId, evaluation: EvaluationId) -> None:
         """Deletes an evaluation that carries no verdict.
@@ -1125,7 +1178,39 @@ class Models:
             EvidenceLevelModelsOnly: The request asks for the evidence level models only (I-60,
                 D-115, D-529).
         """
-        raise NotImplementedError
+        if request.evidence_level is EvidenceLevel.MODELS_ONLY:
+            message = "a dataset trains only on people's answers, so models only is no level"
+            raise EvidenceLevelModelsOnly(message)
+        line_id, name, new_line, held = self._line_for(request, line_name)
+        draft = self._draw_split(request)
+        settings = self._ports.datasets.settings()
+        if held is not None:
+            settings = dataclasses.replace(
+                settings,
+                frames_per_second=held.frames_per_second,
+                crops_per_track=held.crops_per_track,
+                test_share=held.test_share,
+            )
+        plan = VersionPlan(
+            id=DatasetVersionId(uuid.uuid4()),
+            line=line_id,
+            line_name=name,
+            number=next_number(self._versions.numbers_of(line_id)),
+            saved_at=self._ports.clock.now(),
+            settings=settings,
+            generated_by=member,
+        )
+        records = [
+            self._record(
+                member, RecordType.DATASET_VERSION, new_version_body(request, draft, plan).as_json()
+            )
+        ]
+        if new_line is not None:
+            records.insert(
+                0,
+                self._record(member, RecordType.LINE_OF_VERSIONS, new_line.model_dump(mode="json")),
+            )
+        self._ports.outbox.append(*records)
 
     def get_acceptance_review(
         self, expert: PersonId, model: ModelId, evaluation: EvaluationId
@@ -5350,19 +5435,34 @@ class Models:
         """
         raise NotImplementedError
 
-    def _draw_split(
-        self,
-        request: DatasetRequest,
-        answers: set[AnswerView],
-        stations: set[StationView],
-        media: set[MediaView],
-    ) -> DatasetDraft:
-        """Derived query: computes its answer from stored data and changes nothing.
+    def _draw_split(self, request: DatasetRequest) -> DatasetDraft:
+        """Draw the held-back stations and the five groups of the request's scope.
+
+        A version drawn afresh draws its stations in the random order that its scope, the
+        settings and its line's number fix. A version that extends an older one keeps the older
+        version's test stations and gives each new station its own draw (D-556, D-630). The
+        preview and generate_dataset_version both call it, so the preview shows what is saved
+        (UC-08 main.4).
 
         Steps that call it: generate_dataset_version 3, get_dataset_preview 5 and
         list_category_proposals 2.
+
+        Args:
+            request: The request.
+
+        Returns:
+            The draft: the split, the media and the answers that the version would hold.
         """
-        raise NotImplementedError
+        settings = self._ports.datasets.settings()
+        content = self._ports.datasets.content_of(request)
+        if request.parent_version is None:
+            scope = scope_key(request)
+            seed = seed_of(scope, settings, self._versions.lines_on(scope) + 1)
+            split = draw_split(content.stations, settings, seed)
+        else:
+            kept = self._versions.kept_split(request.parent_version)
+            split = extend_split(content.stations, settings, kept)
+        return draft_of(request, content, split)
 
     def _find_line_of(self, parent_version: DatasetVersionId | None) -> LineOfVersions:
         """Basic query: returns stored data and changes nothing.
@@ -5370,6 +5470,60 @@ class Models:
         Steps that call it: generate_dataset_version 7.
         """
         raise NotImplementedError
+
+    def _line_for(
+        self, request: DatasetRequest, line_name: str | None
+    ) -> tuple[LineId, str, LineBody | None, StoredVersion | None]:
+        """Find the line that a new version joins, or found the line that it starts (D-643).
+
+        Args:
+            request: The request.
+            line_name: The name of the new line, for a version drawn afresh.
+
+        Returns:
+            The line's identifier and name, the new line to record when the version starts one,
+            and the parent when it extends one, whose settings the version takes (Q11 to Q13).
+        """
+        parent = request.parent_version
+        if parent is None:
+            new_line = self._new_line(request, line_name)
+            return new_line.id, new_line.name, new_line, None
+        line = self._versions.line_of(parent)
+        return line.id, line.name, None, self._versions.version(parent)
+
+    def _new_line(self, request: DatasetRequest, line_name: str | None) -> LineBody:
+        """Found the line of a version drawn afresh, under a name that no line of the folder has.
+
+        The line's number among the lines drawn on the request's scope fixes the random order
+        together with the scope and the settings, so a new line draws afresh and asking again
+        inside one line gives the same draw (D-906, D-643).
+
+        Args:
+            request: The request, whose scope the line is drawn on.
+            line_name: The name that the person gave (P4 of generate_dataset_version).
+
+        Returns:
+            The line, to be recorded.
+
+        Raises:
+            InvalidInputError: When the person gave no name, which breaks P4 and which the local
+                API answers as an input that the screen should have refused (422).
+            LineNameTaken: When another line of the organisation has the name (X1, C75).
+        """
+        if line_name is None:
+            problem = "a version drawn afresh needs the name of its new line"
+            raise InvalidInputError(_LINE_NAME_INPUT, problem)
+        if self._versions.line_named(line_name) is not None:
+            message = f"a line named {line_name} exists"
+            raise LineNameTaken(message)
+        scope = scope_key(request)
+        return LineBody(
+            id=LineId(uuid.uuid4()),
+            name=line_name,
+            organisation=self._ports.organisations.current(),
+            scope=scope,
+            number_on_scope=self._versions.lines_on(scope) + 1,
+        )
 
     def _find_evaluation(self, evaluation: EvaluationId) -> Evaluation:
         """Basic query: returns stored data and changes nothing.

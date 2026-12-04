@@ -11,9 +11,11 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import NoReturn
 
+from pacha.models.datasets import DatasetSettings, ScopeContent
 from pacha.models.ports import ScopedSequences
 from pacha.models.runs import RunOrder
 from pacha.shared_kernel.dtos import (
+    DatasetRequest,
     DownloadOutcome,
     HardwareNeed,
     InferenceScope,
@@ -360,3 +362,30 @@ class ModelsPartsNotBuilt:
         """
         del run, member  # PACHA's start wires the line of runs with the worker.
         not_built("the line of inference runs")
+
+    def settings(self) -> DatasetSettings:
+        """Refuse to read the organisation's dataset settings, since no view serves them yet.
+
+        The organisation's settings that the shared kernel's view holds leave out the frames per
+        second, the crops per track, the share of the test and the fewest held-back stations
+        that a dataset version takes (D-554, D-556).
+
+        Raises:
+            NotImplementedError: Always.
+        """
+        not_built("the organisation's dataset settings")
+
+    def content_of(self, request: DatasetRequest) -> ScopeContent:
+        """Refuse to read what a dataset request's scope holds, since no adapter serves it yet.
+
+        Annotation's answer and observation views, Media's views of sequences and media, and the
+        Field register's views of stations and deployments hold it (D-1038).
+
+        Args:
+            request: The request.
+
+        Raises:
+            NotImplementedError: Always.
+        """
+        del request  # No adapter reads the scope through the views of three modules.
+        not_built("the stations, media and answers of a dataset request's scope")
