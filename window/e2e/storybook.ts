@@ -1,16 +1,15 @@
 /**
  * The Storybook fixture of the journeys that run against the built Storybook (D-1119).
  *
- * Each worker serves the build of `PACHA_STORYBOOK_DIR` on a port that the system chose, and a
- * test opens one story at a time in the mode it names, with every weight of the typeface loaded.
+ * The browser context of each test reads the build of `PACHA_STORYBOOK_DIR` through a route, so
+ * no request of a story crosses the network, and a test opens one story at a time in the mode it
+ * names, with every weight of the typeface loaded.
  */
 
 import { readFile } from 'node:fs/promises';
-import { createServer } from 'node:http';
-import type { AddressInfo } from 'node:net';
-import { extname, join, normalize, resolve } from 'node:path';
+import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
-import { expect, type Page, test as base } from '@playwright/test';
+import { type BrowserContext, expect, type Page, type Route, test as base } from '@playwright/test';
 
 /** WCAG 2.2 at level AA, and every level below it (D-1106). */
 export const WCAG_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22a', 'wcag22aa'];
@@ -24,6 +23,16 @@ export const MODES = ['claro', 'oscuro'] as const;
 /** One of the colour modes. */
 export type Mode = (typeof MODES)[number];
 
+/** The folder of the built Storybook. */
+const BUILD = resolve(process.env['PACHA_STORYBOOK_DIR'] ?? '.');
+
+/**
+ * The address at which a page opens the build. No server listens there, because the route of
+ * `routeToBuild` answers every request to it. Chromium treats a `.localhost` name as a secure
+ * context, as it treats 127.0.0.1, so a story keeps the browser features of a secure context.
+ */
+const STORYBOOK_ORIGIN = 'http://storybook.localhost';
+
 const CONTENT_TYPES: Readonly<Record<string, string>> = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -36,53 +45,84 @@ const CONTENT_TYPES: Readonly<Record<string, string>> = {
   '.png': 'image/png',
 };
 
+/**
+ * The files of the build that this worker has read. A story makes about 50 requests, and under a
+ * load near 150 the route added a median 0.6 s to each story while it read the disk for each
+ * request, against 0.25 s with each file kept in memory.
+ */
+const READ = new Map<string, Promise<Buffer | undefined>>();
+
+/**
+ * Answers one request with the file of the build that the request's path names.
+ *
+ * @param route - A request that a page made to the build's address.
+ */
+async function answerFromBuild(route: Route): Promise<void> {
+  const path = decodeURIComponent(new URL(route.request().url()).pathname);
+  const file = join(BUILD, path.endsWith('/') ? `${path}index.html` : path);
+  const inside = relative(BUILD, file);
+  // A path that climbs out of the build's folder gets no file.
+  if (inside === '..' || inside.startsWith(`..${sep}`) || isAbsolute(inside)) {
+    await route.fulfill({ status: 403 });
+    return;
+  }
+  let content = READ.get(file);
+  if (content === undefined) {
+    content = readFile(file).catch(() => undefined);
+    READ.set(file, content);
+  }
+  const body = await content;
+  await route.fulfill(
+    body === undefined
+      ? { status: 404 }
+      : {
+          status: 200,
+          contentType: CONTENT_TYPES[extname(file)] ?? 'application/octet-stream',
+          body,
+        },
+  );
+}
+
+/**
+ * Answers every request that a page of the context makes to the build's address, from the
+ * build's folder.
+ *
+ * Chromium fails every request in flight with ERR_NETWORK_CHANGED when a network interface of
+ * the computer appears or goes away, even a request to 127.0.0.1. Other jobs' containers add and
+ * remove such interfaces on the shared node. A story that loses a module or a style sheet shows
+ * Storybook's error page, and its journey then waits out its 30 s. A routed request never reaches
+ * Chromium's network stack, so no change of the computer's interfaces fails it (D-1119).
+ *
+ * @param context - The browser context whose pages open stories.
+ */
+export async function routeToBuild(context: BrowserContext): Promise<void> {
+  await context.route((url) => url.origin === STORYBOOK_ORIGIN, answerFromBuild);
+}
+
 interface Workers {
-  /** The address of a static server over the built Storybook, on a port that the system chose. */
+  /** The address at which a page opens the build. */
   readonly origin: string;
   /** The IDs of every story in the build, so a misspelt ID fails instead of showing a blank. */
   readonly storyIds: ReadonlySet<string>;
 }
 
 /**
- * Playwright's test with two fixtures that each worker sets up once: `origin`, the address of a
- * static server over the built Storybook, and `storyIds`, the IDs of every story in that build.
+ * Playwright's test, whose browser context reads the build through `routeToBuild`, with two
+ * fixtures that each worker sets up once: `origin`, the address of the build, and `storyIds`,
+ * the IDs of every story in that build.
  */
 export const test = base.extend<object, Workers>({
-  origin: [
-    async ({}, use) => {
-      const root = resolve(process.env['PACHA_STORYBOOK_DIR'] ?? '.');
-      const server = createServer((request, response) => {
-        const path = normalize(decodeURIComponent((request.url ?? '/').split('?')[0] ?? '/'));
-        const file = join(root, path.endsWith('/') ? `${path}index.html` : path);
-        // A path that climbs out of the build's folder gets no file.
-        if (!file.startsWith(root)) {
-          response.writeHead(403).end();
-          return;
-        }
-        readFile(file)
-          .then((content) => {
-            response.writeHead(200, {
-              'Content-Type': CONTENT_TYPES[extname(file)] ?? 'application/octet-stream',
-            });
-            response.end(content);
-          })
-          .catch(() => {
-            response.writeHead(404).end();
-          });
-      });
-      await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
-      await use(`http://127.0.0.1:${String((server.address() as AddressInfo).port)}`);
-      await new Promise<void>((done) =>
-        server.close(() => {
-          done();
-        }),
-      );
-    },
-    { scope: 'worker' },
-  ],
+  context: async ({ context }, use) => {
+    await routeToBuild(context);
+    await use(context);
+    // A page may still load a font when its test ends, and an answer to a closed page fails, so
+    // the route drops its unfinished answers before Playwright closes the context.
+    await context.unrouteAll({ behavior: 'ignoreErrors' });
+  },
+  origin: [STORYBOOK_ORIGIN, { scope: 'worker' }],
   storyIds: [
-    async ({ origin }, use) => {
-      const index = (await (await fetch(`${origin}/index.json`)).json()) as {
+    async ({}, use) => {
+      const index = JSON.parse(await readFile(join(BUILD, 'index.json'), 'utf8')) as {
         entries: Record<string, unknown>;
       };
       await use(new Set(Object.keys(index.entries)));
@@ -98,7 +138,7 @@ export const test = base.extend<object, Workers>({
  * axe and the screenshots never read the fallback font or a colour in between.
  *
  * @param page - The page that shows the story.
- * @param origin - The address of the server over the built Storybook.
+ * @param origin - The address at which the page opens the build.
  * @param storyIds - The IDs of every story in the build; an ID outside it fails the test.
  * @param id - The story's ID, such as `shell-applicationframe--coordinator`.
  * @param mode - The colour mode, light by default.
