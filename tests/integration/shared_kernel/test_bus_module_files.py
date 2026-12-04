@@ -18,7 +18,8 @@ import pytest
 from pacha.annotation.subscriber import AnnotationSubscriber
 from pacha.annotation.tables import open_own_file as open_annotation
 from pacha.desktop_shell import subscriber as shell
-from pacha.desktop_shell.subscriber import DesktopShellSubscriber
+from pacha.desktop_shell.audience import NoticeAudience
+from pacha.desktop_shell.subscriber import DesktopShellSubscriber, RefusalNotices
 from pacha.desktop_shell.tables import open_own_file as open_desktop_shell
 from pacha.field_register.subscriber import FieldRegisterSubscriber
 from pacha.field_register.tables import open_own_file as open_field_register
@@ -28,7 +29,7 @@ from pacha.models.subscriber import ModelsSubscriber
 from pacha.models.tables import open_own_file as open_models
 from pacha.publication.subscriber import PublicationSubscriber
 from pacha.publication.tables import open_own_file as open_publication
-from pacha.shared_kernel.bus import DerivedRows, RecordBus, Subscriber
+from pacha.shared_kernel.bus import Arrival, DerivedRows, RecordBus, Subscriber
 from pacha.shared_kernel.enumerations import TaskKind, TaskState
 from pacha.shared_kernel.files import Module, OwnFile, OwnRows, TablesOutcome, own_file_path
 from pacha.shared_kernel.records import Record, Verdict
@@ -290,6 +291,17 @@ def _noticed(opened: _Opened) -> set[str]:
         return {str(record) for (record,) in connection.execute("SELECT record FROM notice")}
 
 
+class _NoVisitNotices:
+    """The shell's notices of refusals as an earlier version had them: none for a refused visit."""
+
+    def __init__(self, own: OwnFile, audience: NoticeAudience) -> None:
+        self._notices = RefusalNotices(own, audience)
+
+    def refused(self, refused: Arrival) -> None:
+        if refused.record.type != "Visit":
+            self._notices.refused(refused)
+
+
 def test_a_reaction_that_a_later_version_adds_covers_the_records_that_arrived_before_it(
     data_folder: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -300,8 +312,7 @@ def test_a_reaction_that_a_later_version_adds_covers_the_records_that_arrived_be
     history.land(*refused)
     with monkeypatch.context() as earlier_version:
         # The earlier version listed no notice for a refused visit.
-        without_visits = {kind: make for kind, make in shell.HANDLERS.items() if kind != "Visit"}
-        earlier_version.setattr(shell, "HANDLERS", without_visits)
+        earlier_version.setattr(shell, "RefusalNotices", _NoVisitNotices)
         with OPENERS[Module.DESKTOP_SHELL](data_folder) as earlier:
             with earlier.own.transaction() as connection:
                 connection.execute(kept.insert, kept.row)

@@ -16,7 +16,7 @@ from pacha.shared_kernel.files import Module, OwnFile, Tables, own_file_path
 
 TABLES: Final = Tables(
     module=Module.SYNCHRONISATION,
-    version=12,
+    version=13,
     statements=(
         (
             'CREATE TABLE "blanking_act" (\n'
@@ -269,6 +269,22 @@ TABLES: Final = Tables(
             ") STRICT"
         ),
         (
+            'CREATE TABLE "reused_record" (\n'
+            "  -- Fingerprint (D-1092): the SHA-256 of its line\n"
+            '  "line" TEXT NOT NULL PRIMARY KEY,\n'
+            '  "identifier" TEXT NOT NULL, -- RecordId: the identifier it reuses\n'
+            '  "type" TEXT NOT NULL, -- str\n'
+            '  "version" INTEGER NOT NULL, -- int\n'
+            '  "author" TEXT NOT NULL, -- PersonId\n'
+            '  "key" TEXT NOT NULL, -- ComputerKeyId\n'
+            '  "time" TEXT NOT NULL, -- DateTime\n'
+            '  "superseded_record" TEXT, -- Optional[RecordId]\n'
+            '  "body" TEXT NOT NULL, -- dict[str, object]\n'
+            '  "arrived_at" TEXT NOT NULL, -- DateTime (D-371): its file\'s later stamp\n'
+            '  "file" TEXT NOT NULL -- Fingerprint: the file that carried it\n'
+            ") STRICT"
+        ),
+        (
             'CREATE TABLE "role_grant" (\n'
             '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the RoleGrant\n'
             '  "role" TEXT NOT NULL, -- Role\n'
@@ -310,6 +326,14 @@ TABLES: Final = Tables(
             ") STRICT"
         ),
         (
+            'CREATE TABLE "vacated_place" (\n'
+            "  -- int: tells apart two rows of one place\n"
+            '  "number" INTEGER NOT NULL PRIMARY KEY,\n'
+            '  "arrived_at" TEXT NOT NULL, -- DateTime (D-371): the stamp it left\n'
+            '  "identifier" TEXT NOT NULL -- RecordId: the record whose copy left\n'
+            ") STRICT"
+        ),
+        (
             'CREATE TABLE "weights_file" (\n'
             '  "path" TEXT NOT NULL PRIMARY KEY, -- str: the file\'s path in the cloud store\n'
             '  "model" TEXT NOT NULL, -- ModelId\n'
@@ -326,6 +350,7 @@ TABLES: Final = Tables(
         ('CREATE INDEX "person_by_full_name"\n  ON "person" ("full_name")'),
         ('CREATE INDEX "person_by_organisation"\n  ON "person" ("organisation")'),
         ('CREATE INDEX "record_by_superseded_record"\n  ON "record" ("superseded_record")'),
+        ('CREATE INDEX "reused_record_by_identifier"\n  ON "reused_record" ("identifier")'),
         ('CREATE INDEX "role_grant_by_person"\n  ON "role_grant" ("person")'),
         ('CREATE INDEX "weights_file_by_model"\n  ON "weights_file" ("model")'),
         (

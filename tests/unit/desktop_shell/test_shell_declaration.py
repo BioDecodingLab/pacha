@@ -39,7 +39,7 @@ def test_in_order_names_each_handler_it_composes_in_their_order() -> None:
     assert name == f"{_SHELL}.subscriber.InOrder({here}._First, {here}._Second)"
 
 
-def test_the_shell_declares_the_refusal_notice_and_the_reactions_of_each_type(
+def test_the_shell_declares_its_refusal_notices_and_the_reactions_of_each_type(
     tmp_path: Path,
 ) -> None:
     with shell_in(tmp_path) as setup:
@@ -49,9 +49,8 @@ def test_the_shell_declares_the_refusal_notice_and_the_reactions_of_each_type(
         f"{_SHELL}.subscriber.InOrder({_SHELL}.subscriber.RefusedActNotice,"
         f" {_SHELL}.reactions.GiveBackNotice)"
     )
-    assert (
-        declared.handlers.keys() == shell.HANDLERS.keys() | REACTIONS.keys() | RUN_REACTIONS.keys()
-    )
+    assert declared.handlers.keys() == REACTIONS.keys() | RUN_REACTIONS.keys()
+    assert declared.refusals == f"{_SHELL}.subscriber.RefusalNotices"
 
 
 def test_a_reaction_added_to_a_type_changes_the_shells_declaration(

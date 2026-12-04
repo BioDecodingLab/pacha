@@ -12,10 +12,17 @@ The record files are the truth, and this file is a read model that PACHA rebuild
 - ``exchange_log`` holds one row for each exchange, which tells when this computer last sent.
 
 A record that came in two files keeps the copy with the earlier stamp, whichever file this
-computer read first, since the copy with the earliest stamp counts (D-601, UC-10 E12).
+computer read first, since the copy with the earliest stamp counts (D-601, UC-10 E12). A copy
+with other content under the same identifier goes to ``reused_record``, marked as a reused
+identifier, and the bus hands it only to the shell's notices (D-583, UC-10 E17). A copy that
+loses the count, or moves to an earlier stamp, leaves a row in ``vacated_place`` at its former
+place. The count of arrivals up to every later checkpoint then grows, so each subscriber that
+went past the copy replays and counts what a computer that read the files in another order
+counts (C52 of D-1079).
 """
 
 import datetime as dt
+import heapq
 import json
 import sqlite3
 import uuid
@@ -24,7 +31,13 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Final, Self
 
-from pacha.shared_kernel.bus import Arrival, ArrivedRecords, WaitingRecord, WaitingRecords
+from pacha.shared_kernel.bus import (
+    Arrival,
+    ArrivedRecords,
+    ReusedCopy,
+    WaitingRecord,
+    WaitingRecords,
+)
 from pacha.shared_kernel.dtos import SharedFolder
 from pacha.shared_kernel.enumerations import SynchronisationScope, SynchronisationTrigger
 from pacha.shared_kernel.files import OwnFile, to_column
@@ -190,6 +203,48 @@ _REPLACE_RECORD: Final = (
     " superseded_record, body, verdict, reason, arrived_at, file, line)"
     " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 )
+_ADD_REUSED: Final = (
+    "INSERT INTO reused_record (line, identifier, type, version, author, key, time,"
+    " superseded_record, body, arrived_at, file) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+)
+_MOVE_TO_REUSED: Final = (
+    "INSERT OR REPLACE INTO reused_record (line, identifier, type, version, author, key, time,"
+    " superseded_record, body, arrived_at, file) SELECT line, identifier, type, version, author,"
+    " key, time, superseded_record, body, arrived_at, file FROM record WHERE id = ?"
+)
+# Each reused copy names the file of the copy that counts and its own file by their paths in the
+# cloud store, an accepted file first, so a coordinator finds both (UC-10 E17).
+_REUSED_AFTER: Final = (
+    "SELECT reused.identifier, reused.type, reused.version, reused.author, reused.key,"
+    " reused.time, reused.superseded_record, reused.body, ?4, ?5, reused.arrived_at, reused.line,"
+    " COALESCE((SELECT path FROM received_file WHERE fingerprint = record.file"
+    " ORDER BY state <> ?6, path LIMIT 1), record.file),"
+    " COALESCE((SELECT path FROM received_file WHERE fingerprint = reused.file"
+    " ORDER BY state <> ?6, path LIMIT 1), reused.file)"
+    " FROM reused_record AS reused JOIN record ON record.id = reused.identifier"
+    " WHERE (?1 IS NULL OR (reused.arrived_at, reused.identifier) > (?1, ?2))"
+    " AND (?3 IS NULL OR reused.arrived_at < ?3)"
+    " ORDER BY reused.arrived_at, reused.identifier, reused.line"
+)
+# A vacated place carries the record that counts now under its identifier, which no handler hears.
+_VACATED_AFTER: Final = (
+    "SELECT record.identifier, record.type, record.version, record.author, record.key,"
+    " record.time, record.superseded_record, record.body, record.verdict, record.reason,"
+    " place.arrived_at, record.line"
+    " FROM vacated_place AS place JOIN record ON record.id = place.identifier"
+    " WHERE (?1 IS NULL OR (place.arrived_at, place.identifier) > (?1, ?2))"
+    " AND (?3 IS NULL OR place.arrived_at < ?3)"
+    " ORDER BY place.arrived_at, place.identifier, place.number"
+)
+_VACATE: Final = "INSERT INTO vacated_place (arrived_at, identifier) VALUES (?, ?)"
+_COUNT_THROUGH: Final = (
+    "SELECT (SELECT COUNT(*) FROM record WHERE (arrived_at, identifier) <= (?1, ?2))"
+    " + (SELECT COUNT(*) FROM reused_record WHERE (arrived_at, identifier) <= (?1, ?2))"
+    " + (SELECT COUNT(*) FROM vacated_place WHERE (arrived_at, identifier) <= (?1, ?2))"
+)
+# The reason that a reused copy carries when the bus hands it on. It says no more than the
+# order, since the first copy may itself fail its arrival check (D-601).
+_REUSED: Final = "another copy of this record, with other content, comes first in arrival order"
 
 
 @dataclass(frozen=True, slots=True)
@@ -586,17 +641,32 @@ class ArrivalHistory(ArrivedRecords):
             checkpoint: The arrival key to start after, or None to start from the first record.
 
         Returns:
-            The arrived records, each key greater than the one before, up to the first record
-            that waits for the arrival check of acts.
+            The arrived records, up to the first record that waits for the arrival check of
+            acts, with the reused copies and the vacated places among them. Each key is no
+            smaller than the one before: a reused copy or a vacated place shares the key of the
+            counted copy when both came with one stamp, and follows it.
         """
         connection = self._own.connection
         (unjudged,) = connection.execute(_UNJUDGED_FROM, (_NOT_COUNTED, _UNJUDGED)).fetchone()
         if checkpoint is None:
+            stamp, identifier = None, None
             rows = connection.execute(_ALL_RECORDS, (unjudged,)).fetchall()
         else:
-            after = (to_column(checkpoint.stamp), str(checkpoint.record), unjudged)
-            rows = connection.execute(_RECORDS_AFTER, after).fetchall()
-        return [_arrival(row) for row in rows]
+            stamp, identifier = to_column(checkpoint.stamp), str(checkpoint.record)
+            rows = connection.execute(_RECORDS_AFTER, (stamp, identifier, unjudged)).fetchall()
+        reused = connection.execute(
+            _REUSED_AFTER,
+            (stamp, identifier, unjudged, _NOT_COUNTED, _REUSED, to_column(FileState.ACCEPTED)),
+        ).fetchall()
+        vacated = connection.execute(_VACATED_AFTER, (stamp, identifier, unjudged)).fetchall()
+        return list(
+            heapq.merge(
+                (_arrival(row) for row in rows),
+                (_reused_arrival(row) for row in reused),
+                (_vacated_arrival(row) for row in vacated),
+                key=_arrival_order,
+            )
+        )
 
     def count_through(self, checkpoint: ArrivalKey) -> int:
         """Count the records that arrived up to a checkpoint, the checkpoint's record included.
@@ -605,11 +675,13 @@ class ArrivalHistory(ArrivedRecords):
             checkpoint: The arrival key to count up to.
 
         Returns:
-            The number of arrived records whose key is at most the checkpoint.
+            The number of arrived records whose key is at most the checkpoint, the reused
+            copies and the vacated places included. A cut between two of them with one key
+            therefore leaves a count that the checkpoint does not hold, and the subscriber
+            replays.
         """
         row = self._own.connection.execute(
-            "SELECT COUNT(*) FROM record WHERE (arrived_at, identifier) <= (?, ?)",
-            (to_column(checkpoint.stamp), str(checkpoint.record)),
+            _COUNT_THROUGH, (to_column(checkpoint.stamp), str(checkpoint.record))
         ).fetchone()
         return int(row[0])
 
@@ -667,16 +739,74 @@ class OwnWaitingRecords(WaitingRecords):
 def _keep_record(
     connection: sqlite3.Connection, read: ReadRecord, stamp: str, file: Fingerprint
 ) -> int:
-    # The copy with the earliest stamp counts (D-601, UC-10 E12), so a later copy changes nothing
-    # and an earlier one replaces the row. The row counts for nothing until the arrival check of
-    # acts judges it, so a power cut before the judgement lets no act count unjudged (D-577).
+    # The copy with the earliest stamp counts (D-601, UC-10 E12, E17), so a later copy changes
+    # nothing and an earlier one replaces the row. Two copies with one stamp count by their
+    # lines' fingerprints, then by their files', so every computer counts the same copy from the
+    # same file whatever order its files came in. The copy that does not count stays in
+    # reused_record when its content differs (D-583); the mark adds no refused_act row (the
+    # planner's ruling of 2 December 2026). A copy that loses the count leaves a vacated place,
+    # so every subscriber that went past the copy replays (C52 of D-1079).
     record = read.record
     identifier = str(record.identifier)
     before = connection.execute(
-        "SELECT arrived_at FROM record WHERE id = ?", (identifier,)
+        "SELECT arrived_at, line, file FROM record WHERE id = ?", (identifier,)
     ).fetchone()
-    if before is not None and str(before[0]) <= stamp:
+    if before is None:
+        _put_record(connection, read, stamp, file)
+        return 1
+    held_stamp, held_line, held_file = (str(value) for value in before)
+    if (stamp, str(read.fingerprint), str(file)) >= (held_stamp, held_line, held_file):
+        if read.fingerprint != held_line:
+            _keep_reused(connection, read, stamp, file)
         return 0
+    connection.execute(_VACATE, (held_stamp, identifier))
+    if read.fingerprint != held_line:
+        connection.execute(_MOVE_TO_REUSED, (identifier,))
+        _vacate_reused(connection, read.fingerprint, identifier)
+        connection.execute("DELETE FROM reused_record WHERE line = ?", (read.fingerprint,))
+    _put_record(connection, read, stamp, file)
+    connection.execute("DELETE FROM refused_act WHERE id = ?", (identifier,))
+    return 0
+
+
+def _keep_reused(
+    connection: sqlite3.Connection, read: ReadRecord, stamp: str, file: Fingerprint
+) -> None:
+    # A copy that came in two files keeps the earlier of its two stamps, as a counted record does,
+    # and the file whose fingerprint sorts first when the stamps are equal. A copy that moves
+    # earlier names another file in its notice, so it leaves a vacated place (C52 of D-1079).
+    kept = connection.execute(
+        "SELECT arrived_at, file FROM reused_record WHERE line = ?", (read.fingerprint,)
+    ).fetchone()
+    if kept is None:
+        connection.execute(_ADD_REUSED, _reused_row(read, stamp, file))
+        return
+    if (stamp, str(file)) < (str(kept[0]), str(kept[1])):
+        _vacate_reused(connection, read.fingerprint, str(read.record.identifier))
+        connection.execute(
+            "UPDATE reused_record SET arrived_at = ?, file = ? WHERE line = ?",
+            (stamp, file, read.fingerprint),
+        )
+
+
+def _vacate_reused(connection: sqlite3.Connection, line: Fingerprint, identifier: str) -> None:
+    # A reused copy that moves to an earlier stamp, or that starts to count, leaves its former
+    # place in the arrival order. The vacated row makes every subscriber past that place replay,
+    # and the SELECT adds no row when the table holds no copy of this line (C52 of D-1079).
+    connection.execute(
+        "INSERT INTO vacated_place (arrived_at, identifier)"
+        " SELECT arrived_at, ? FROM reused_record WHERE line = ?",
+        (identifier, line),
+    )
+
+
+def _put_record(
+    connection: sqlite3.Connection, read: ReadRecord, stamp: str, file: Fingerprint
+) -> None:
+    # The row counts for nothing until the arrival check of acts judges it, so a power cut before
+    # the judgement lets no act count unjudged (D-577).
+    record = read.record
+    identifier = str(record.identifier)
     connection.execute(
         _REPLACE_RECORD,
         (
@@ -702,10 +832,24 @@ def _keep_record(
             read.fingerprint,
         ),
     )
-    if before is None:
-        return 1
-    connection.execute("DELETE FROM refused_act WHERE id = ?", (identifier,))
-    return 0
+
+
+def _reused_row(read: ReadRecord, stamp: str, file: Fingerprint) -> tuple[object, ...]:
+    record = read.record
+    return (
+        read.fingerprint,
+        str(record.identifier),
+        record.type,
+        record.version,
+        str(record.author),
+        record.key,
+        to_column(record.time),
+        None if record.superseded_record is None else str(record.superseded_record),
+        # The body keeps the JSON of the record's line, as the record table does (D-1092).
+        json.dumps(record.body, separators=(",", ":"), ensure_ascii=False),
+        stamp,
+        file,
+    )
 
 
 def _judge_acts(
@@ -798,6 +942,26 @@ def _arrival(row: Sequence[object], *, checked: bool = True) -> Arrival:
     record = _stored_record(row[:10], checked=checked)
     stamp = dt.datetime.fromisoformat(str(row[10]))
     return Arrival(ArrivalKey(stamp, record.identifier), record, Fingerprint(str(row[11])))
+
+
+def _reused_arrival(row: Sequence[object]) -> Arrival:
+    arrival = _arrival(row[:12])
+    files = ReusedCopy(counted_in=str(row[12]), kept_in=str(row[13]))
+    return Arrival(arrival.key, arrival.record, arrival.fingerprint, files)
+
+
+def _vacated_arrival(row: Sequence[object]) -> Arrival:
+    arrival = _arrival(row)
+    return Arrival(arrival.key, arrival.record, arrival.fingerprint, vacated=True)
+
+
+def _arrival_order(arrival: Arrival) -> tuple[str, str, int, str]:
+    # The order of the SQL queries: the stamp's and the identifier's texts, then the counted copy,
+    # the reused copies by their lines and the vacated places of the same key (D-1091). Vacated
+    # places of one key tie here, and the merge keeps the order of their query.
+    key = arrival.key
+    rank = 2 if arrival.vacated else int(arrival.reused is not None)
+    return (str(to_column(key.stamp)), str(key.record), rank, arrival.fingerprint)
 
 
 def _stored_record(row: Sequence[object], *, checked: bool) -> Record:

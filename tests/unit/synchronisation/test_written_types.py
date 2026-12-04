@@ -13,7 +13,6 @@ from pacha.annotation import domain as annotation_domain
 from pacha.annotation import subscriber as annotation_subscriber
 from pacha.desktop_shell import reactions as shell_reactions
 from pacha.desktop_shell import runs as shell_runs
-from pacha.desktop_shell import subscriber as shell_subscriber
 from pacha.field_register import records as register_records
 from pacha.field_register import subscriber as register_subscriber
 from pacha.media import records as media_records
@@ -31,7 +30,6 @@ def _handled() -> Iterator[str]:
     """Yield each type that a module's subscriber reacts to."""
     for table in (
         annotation_subscriber.HANDLERS,
-        shell_subscriber.HANDLERS,
         shell_reactions.REACTIONS,
         shell_runs.RUN_REACTIONS,
         register_subscriber.HANDLERS,
