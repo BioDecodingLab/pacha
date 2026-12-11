@@ -4,7 +4,8 @@ The program stops a nightly run after 150 minutes. On 25 November 2026 the steps
 that limit, and the run's log stayed empty, because only the summary at its end printed the
 steps (D-1119). The first tests each run a small run of their own that sources
 scripts/lib/steps.sh, as nightly.sh does, with steps whose commands are `true`, `false`, `cp` or
-a short wait. The next ones read nightly.sh and installer.sh, which let the installer run beside
+a short wait; one step takes its turn in the browser queue of scripts/lib/browsers.sh. The
+next ones read nightly.sh and installer.sh, which let the installer run beside
 mutmut and keep the run's byte-code out of the folders that mutmut copies. The last one runs
 pytest with such a byte-code folder.
 """
@@ -19,6 +20,8 @@ import pytest
 
 REPOSITORY = Path(__file__).resolve().parents[3]
 STEPS_LIBRARY = REPOSITORY / "scripts" / "lib" / "steps.sh"
+CACHES_LIBRARY = REPOSITORY / "scripts" / "lib" / "caches.sh"
+BROWSERS_LIBRARY = REPOSITORY / "scripts" / "lib" / "browsers.sh"
 NIGHTLY_SCRIPT = REPOSITORY / "scripts" / "nightly.sh"
 INSTALLER_SCRIPT = REPOSITORY / "scripts" / "installer.sh"
 BASH = shutil.which("bash") or "bash"
@@ -92,6 +95,25 @@ def test_a_step_beside_runs_while_the_next_steps_run(tmp_path: Path) -> None:
     ]
     assert after_wait[0] == "passed"
     assert lines[2:] == ["slow", "fast"]
+
+
+def test_a_browser_step_gives_its_wait_after_its_time_and_another_step_gives_none(
+    tmp_path: Path,
+) -> None:
+    # The queue's lock lies in the run's own folder, and no other run holds it.
+    lines = _run(
+        f'PACHA_CHECK_CACHE="$OUT/caches"\n. "{CACHES_LIBRARY}"\n. "{BROWSERS_LIBRARY}"\n'
+        "step window-tests in_browser_queue true\nstep storybook true",
+        tmp_path,
+    )
+    status = (tmp_path / "window-tests.status").read_text(encoding="utf-8").split()
+
+    assert lines[0].split()[1:3] == ["window-tests", "passed"]
+    assert lines[0].endswith("  waited 0 s for the browsers")
+    assert lines[1].split()[1:3] == ["storybook", "passed"]
+    assert "waited" not in lines[1]
+    assert status[0] == "passed"
+    assert status[2:] == ["waited", "0", "s", "for", "the", "browsers"]
 
 
 def test_wait_beside_returns_at_once_when_no_step_runs_beside(tmp_path: Path) -> None:

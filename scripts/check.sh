@@ -49,6 +49,8 @@ cd "$(dirname "$0")/.." || exit 1
 . scripts/lib/base.sh
 # shellcheck source=scripts/lib/caches.sh
 . scripts/lib/caches.sh
+# shellcheck source=scripts/lib/browsers.sh
+. scripts/lib/browsers.sh
 
 # A signal that stops the run makes it print why and stop its checks (D-1119). The trap comes
 # before the first check, because a signal that arrived between the two would end the run
@@ -68,7 +70,8 @@ mkdir -p "$OUT"
 # Run one check in the background; its log and its status land in build/checks/. A check that
 # skips on a branch writes its reason into a file beside its log; it ends «skipped» only when it
 # also succeeds, so a failure is never read as a skip. CHECK_NAME tells skip_when_unchanged
-# which check called it.
+# which check called it. A check that waited for the browsers carries its wait in its status,
+# so the summary, which the node keeps, gives the wait apart from the check's time.
 start() {
   local name=$1
   shift
@@ -76,12 +79,15 @@ start() {
   (
     local began=$SECONDS
     CHECK_NAME=$name
+    BROWSER_WAITS=$OUT/$name.browser-waits
     if ! "$@" >"$OUT/$name.log" 2>&1; then
-      echo "failed $((SECONDS - began))" >"$OUT/$name.status"
+      echo "failed $((SECONDS - began)) $(browser_waits_note "$BROWSER_WAITS")" \
+        >"$OUT/$name.status"
     elif [ -f "$OUT/$name.skipped" ]; then
       echo "skipped $((SECONDS - began)) $(cat "$OUT/$name.skipped")" >"$OUT/$name.status"
     else
-      echo "passed $((SECONDS - began))" >"$OUT/$name.status"
+      echo "passed $((SECONDS - began)) $(browser_waits_note "$BROWSER_WAITS")" \
+        >"$OUT/$name.status"
     fi
   ) &
 }
@@ -475,6 +481,26 @@ check_commitlint_packages() {
   )
 }
 
+# The pattern of the files that the hook vitest reads, as its «files» line in
+# .pre-commit-config.yaml gives it; a test keeps the two equal.
+VITEST_HOOK_FILES='\.(ts|tsx|mts|cts)$'
+
+# Succeed when a hook with the given pattern would read a file of the selection that follows:
+# --all-files, or --files and a list that holds a file matching the pattern.
+selection_reaches() {
+  local pattern=$1 file
+  shift
+  if [ "$1" = --all-files ]; then
+    return 0
+  fi
+  for file in "${@:2}"; do
+    if [[ $file =~ $pattern ]]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
 # The hooks read each tracked file that differs on disk from the base of scripts/lib/base.sh:
 # on a branch, what the branch changed since main; on main, the files of the last merge. A
 # commit likewise hands its hooks only the files it changes. The tool of each hook also runs
@@ -499,11 +525,15 @@ check_commitlint_packages() {
 # messages and of pushes run at their own stages, which the checks «names» and «commitlint»
 # cover here.
 #
-# The hook cargo-deny runs last and alone, in the queue of scripts/lib/advisories.sh, because
-# every check run on the node shares its advisory database; the hooks file stays as a person
-# approved it. The hook reads the same selection as the other hooks, so it runs only when the
-# list holds a Cargo file or a deny.toml, or under --all-files. The check keeps the status of
-# both calls, so a failing hook fails it after every hook ran.
+# The hook vitest starts Chromium for the stories of the files it reads, so it runs after the
+# other hooks, in the queue of scripts/lib/browsers.sh. It takes a turn only when the selection
+# holds a file that matches its pattern, VITEST_HOOK_FILES, or under --all-files; pre-commit
+# would otherwise skip it. The hook cargo-deny runs last and alone, in the queue of
+# scripts/lib/advisories.sh, because every check run on the node shares its advisory database.
+# The hooks file stays as a person approved it. Both hooks read the same selection as the other
+# hooks, so cargo-deny runs only when the list holds a Cargo file or a deny.toml, or under
+# --all-files. The check keeps the status of every call, so a failing hook fails it after every
+# hook ran.
 check_pre_commit() {
   local base files selection list="$OUT/hook-files" status=0
   base=$(run_base) || {
@@ -520,8 +550,12 @@ check_pre_commit() {
     selection=(--files "${files[@]}")
   fi
   export CARGO_TARGET_DIR=$RUST_TARGET
-  PRE_COMMIT_NO_CONCURRENCY=1 SKIP=cargo-deny run pre-commit run --color never \
+  PRE_COMMIT_NO_CONCURRENCY=1 SKIP=cargo-deny,vitest run pre-commit run --color never \
     "${selection[@]}" || status=1
+  if selection_reaches "$VITEST_HOOK_FILES" "${selection[@]}"; then
+    PRE_COMMIT_NO_CONCURRENCY=1 in_browser_queue run pre-commit run vitest --color never \
+      "${selection[@]}" || status=1
+  fi
   PRE_COMMIT_NO_CONCURRENCY=1 in_advisory_queue run pre-commit run cargo-deny --color never \
     "${selection[@]}" || status=1
   return "$status"
@@ -604,7 +638,7 @@ start window-types window_types
 start window-eslint window_lint
 start window-prettier window_format
 start window-generated window_generated
-start window-tests window_tests "$OUT"
+start window-tests in_browser_queue window_tests "$OUT"
 start storybook window_storybook "$OUT"
 start npm-audit check_npm_audit
 start npm-licences check_npm_licences
@@ -622,8 +656,9 @@ wait
 # Electron's start included. Beside the other checks, Electron waits for the cores and the
 # journeys measure the load instead of the window: two journeys on main ran out of their 30 s
 # that way, while the same five passed in 3.5 s alone (D-1119). The limit stays at 30 s,
-# except in smoke.spec.ts, which allows 120 s. No journey retries.
-start journeys window_journeys "$OUT" 0
+# except in smoke.spec.ts, which allows 120 s. No journey retries. Other runs on the node drive
+# browsers too, so the journeys also wait for their turn in the browser queue.
+start journeys in_browser_queue window_journeys "$OUT" 0
 wait
 
 # The benchmarks run alone and pinned to four cores, because pytest-benchmark switches
