@@ -13,6 +13,7 @@
     ".storybook/main.ts",
     "electron.vite.config.ts",
     "vitest.config.ts",
+    "vitest.seed.ts",
     "eslint.config.js"
   ]
 }

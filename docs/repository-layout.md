@@ -92,7 +92,7 @@ The following table lists the folders and files that hold code, checks or the pr
 | `window/src/main/`, `window/src/preload/` | The main process, which holds the launch key and sends each call, and the preload script, which hands the pages the bridge. | S9 of [D-1061](decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) |
 | `window/src/shared/` | The bridge's types, the OpenAPI document and the TypeScript types generated from it. | [D-1050](decisions.md#technology-of-the-modules) |
 | `window/src/renderer/` | The page: the shell of the three layouts, the basic components of the design system with their style sheets, stories and tests, and the reference stories of the tokens. The screens arrive with their own tasks ([design system](screens/design-system.md)). | [D-1106](decisions.md#rules-of-the-code) |
-| `window/design/tokens.json`, `window/scripts/` | The Figma's design tokens and the script that writes them as CSS variables. | [D-1117](decisions.md#how-the-coding-runs) |
+| `window/design/tokens.json`, `window/scripts/` | The Figma's design tokens and the script that writes them as CSS variables. `window/scripts/fast-check-seed.ts` chooses the seed of the window's property tests. | [D-1117](decisions.md#how-the-coding-runs), [D-1119](decisions.md#rules-of-the-code) |
 | `window/e2e/` | The end-to-end journeys through the window, the journeys of the design system over the built Storybook with their visual baselines, beside the packages that Playwright needs. | [D-1119](decisions.md#rules-of-the-code) |
 | `scripts/lib/window.sh` | The window's checks, which both scripts run. | [D-1119](decisions.md#rules-of-the-code) |
 | `scripts/lib/steps.sh` | The steps of `scripts/nightly.sh`: `step` runs one in the foreground, `step_beside` starts one beside the next ones, and `wait_beside` waits for those. Each step prints its line as it ends. | [D-1119](decisions.md#rules-of-the-code) |
@@ -325,7 +325,7 @@ The program runs `bash scripts/nightly.sh` on main once a night, with twelve tes
 3. The benchmarks, the `nightly` ones included, pinned as in the check benchmarks; mutmut runs only on the other physical cores, so neither thread of a timed core works for it.
 4. pip-audit, for flaws published since the last change.
 5. The Rust steps: cargo test with 4,096 proptest cases per property, cargo-fuzz on the three targets at once for 600 seconds each with two jobs, cargo-mutants over the whole crate with `tools/rust_mutation_score.py`, and cargo-deny's check for new flaws, in the queue of `scripts/lib/advisories.sh`.
-6. The window's tests, then its journeys with six workers and one retry, so Playwright marks a journey that passes only on its retry as flaky.
+6. The window's tests, whose fast-check properties draw from the first seed of step 2 ([rule 11 of the testing page](testing.md#rules-for-writing-a-test)), then its journeys with six workers and one retry, so Playwright marks a journey that passes only on its retry as flaky.
 7. npm audit, for flaws published since the last change, judged by the same filter and conditions as the check npm-audit.
 8. The AppImage's build and tests, through `scripts/installer.sh`. The script syncs the project's packages with `--inexact`, so mutmut stays installed beside it.
 9. The Allure page, in `build/nightly/`, once mutmut has ended.

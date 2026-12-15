@@ -198,7 +198,9 @@ step rust-fuzz rust_fuzz
 step rust-mutation rust_mutation
 step rust-audit rust_audit
 step window-install window_install
-step window-tests window_tests "$OUT"
+# The window's properties draw from the night's first seed, where the pull-request checks keep
+# one fixed seed, so each night draws other values and a failure prints its seed (D-1119).
+PACHA_FAST_CHECK_SEED="$FIRST_SEED" step window-tests window_tests "$OUT"
 # The design-system journeys open this build of the catalogue.
 step storybook window_storybook "$OUT"
 # The nightly run gives the journeys six of its twelve cores, as the strategy's table says.
