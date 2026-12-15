@@ -1,16 +1,19 @@
 """Tests of the steps of scripts/nightly.sh: each prints its line, and one runs beside the rest.
 
-The program stops a nightly run after 150 minutes. On 25 November 2026 the steps in a row passed
-that limit, and the run's log stayed empty, because only the summary at its end printed the
-steps (D-1119). The first tests each run a small run of their own that sources
-scripts/lib/steps.sh, as nightly.sh does, with steps whose commands are `true`, `false`, `cp`, a
-short wait or a check of a variable set before the step. The next ones read nightly.sh and
-installer.sh, which let the installer run beside mutmut, give the window's tests the night's
-first seed and keep the run's byte-code out of the folders that mutmut copies. The last one runs
-pytest with such a byte-code folder.
+On 25 November 2026 the steps in a row passed the program's limit for a nightly run, then 150
+minutes, and the run's log stayed empty, because only the summary at its end printed the steps
+(D-1119). The first tests each run a small run of their own that sources scripts/lib/steps.sh,
+as nightly.sh does, with steps whose commands are `true`, `false`, `cp`, a short wait or a check
+of a variable set before the step. One step takes its turn in the browser queue of
+scripts/lib/browsers.sh. Two tests run lines of nightly.sh itself: the wait for a turn, and the
+summary that gives a step's wait. The next ones read nightly.sh and installer.sh, which let the
+installer run beside mutmut, give the window's tests the night's first seed and keep the run's
+byte-code out of the folders that mutmut copies. The last one runs pytest with such a byte-code
+folder.
 """
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -20,6 +23,8 @@ import pytest
 
 REPOSITORY = Path(__file__).resolve().parents[3]
 STEPS_LIBRARY = REPOSITORY / "scripts" / "lib" / "steps.sh"
+CACHES_LIBRARY = REPOSITORY / "scripts" / "lib" / "caches.sh"
+BROWSERS_LIBRARY = REPOSITORY / "scripts" / "lib" / "browsers.sh"
 NIGHTLY_SCRIPT = REPOSITORY / "scripts" / "nightly.sh"
 INSTALLER_SCRIPT = REPOSITORY / "scripts" / "installer.sh"
 FAST_CHECK_SEED = REPOSITORY / "window" / "scripts" / "fast-check-seed.ts"
@@ -96,10 +101,79 @@ def test_a_step_beside_runs_while_the_next_steps_run(tmp_path: Path) -> None:
     assert lines[2:] == ["slow", "fast"]
 
 
+def test_a_browser_step_gives_its_wait_after_its_time_and_another_step_gives_none(
+    tmp_path: Path,
+) -> None:
+    # The queue's lock lies in the run's own folder, and no other run holds it.
+    lines = _run(
+        f'PACHA_CHECK_CACHE="$OUT/caches"\n. "{CACHES_LIBRARY}"\n. "{BROWSERS_LIBRARY}"\n'
+        "step window-tests in_browser_queue true\nstep storybook true",
+        tmp_path,
+    )
+    status = (tmp_path / "window-tests.status").read_text(encoding="utf-8").split()
+
+    assert lines[0].split()[1:3] == ["window-tests", "passed"]
+    assert lines[0].endswith("  waited 0 s for the browsers")
+    assert lines[1].split()[1:3] == ["storybook", "passed"]
+    assert "waited" not in lines[1]
+    assert status[0] == "passed"
+    assert status[2:] == ["waited", "0", "s", "for", "the", "browsers"]
+
+
 def test_wait_beside_returns_at_once_when_no_step_runs_beside(tmp_path: Path) -> None:
     lines = _run('step only true\nwait_beside\necho "waited"', tmp_path)
 
     assert lines[-1] == "waited"
+
+
+@pytest.mark.parametrize(
+    ("setting", "wait"), [(None, "1800"), ("45", "45")], ids=["unset", "set-to-45"]
+)
+def test_the_nightly_run_waits_30_minutes_for_a_turn_unless_the_setting_says_otherwise(
+    setting: str | None, wait: str
+) -> None:
+    # The nightly run must set its wait before it sources the queue, whose own default is an
+    # hour, so the test runs both lines of nightly.sh in their order.
+    lines = [
+        line
+        for line in NIGHTLY_SCRIPT.read_text(encoding="utf-8").splitlines()
+        if line.startswith("BROWSER_QUEUE_SECONDS=") or line == ". scripts/lib/browsers.sh"
+    ]
+    environment = {
+        name: value for name, value in os.environ.items() if name != "BROWSER_QUEUE_SECONDS"
+    }
+    if setting is not None:
+        environment["BROWSER_QUEUE_SECONDS"] = setting
+
+    shown = subprocess.run(  # noqa: S603 -- the test runs lines of the repository's own script.
+        [BASH, "-uc", "\n".join([*lines, 'echo "$BROWSER_QUEUE_SECONDS"'])],
+        cwd=REPOSITORY,
+        env=environment,
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=60,
+    )
+
+    assert shown.stdout == f"{wait}\n"
+
+
+def test_the_summary_gives_a_browser_step_wait_after_its_time(tmp_path: Path) -> None:
+    # The loop of nightly.sh's summary reads each step's status, which _run_step writes.
+    script = NIGHTLY_SCRIPT.read_text(encoding="utf-8")
+    loop = r'^for name in "\$\{STEPS\[@\]\}"; do\n.*?^done$'
+    summary = re.search(loop, script, re.MULTILINE | re.DOTALL)
+    assert summary is not None
+    (tmp_path / "window-tests.status").write_text(
+        "passed 45 waited 12 s for the browsers\n", encoding="utf-8"
+    )
+    (tmp_path / "storybook.status").write_text("passed 14 \n", encoding="utf-8")
+
+    lines = _run(f"STEPS=(window-tests storybook)\n{summary[0]}", tmp_path)
+
+    assert lines[0].split()[:3] == ["window-tests", "passed", "45s"]
+    assert lines[0].endswith("45s  waited 12 s for the browsers")
+    assert lines[1].split() == ["storybook", "passed", "14s"]
 
 
 def test_a_variable_set_before_a_step_reaches_its_command_and_no_later_step(
@@ -121,8 +195,8 @@ def test_a_variable_set_before_a_step_reaches_its_command_and_no_later_step(
 
 
 def test_the_installer_runs_beside_the_mutation_step() -> None:
-    # The program stops the run after 150 minutes, so the installer runs beside mutmut, before
-    # wait_beside, rather than after mutmut has ended.
+    # The program stops the run after 360 minutes, so the installer runs beside mutmut, before
+    # wait_beside, and its minutes overlap mutmut's rather than add to them.
     lines = NIGHTLY_SCRIPT.read_text(encoding="utf-8").splitlines()
     beside = [index for index, line in enumerate(lines) if line.startswith("step_beside ")]
     waits = [index for index, line in enumerate(lines) if line == "wait_beside"]
@@ -146,7 +220,7 @@ def test_the_window_tests_draw_from_the_nights_first_seed() -> None:
     assert len(window_tests) == 1
     assert first_seed[0] < window_tests[0]
     assert lines[window_tests[0]] == (
-        'PACHA_FAST_CHECK_SEED="$FIRST_SEED" step window-tests window_tests "$OUT"'
+        'PACHA_FAST_CHECK_SEED="$FIRST_SEED" step window-tests in_browser_queue window_tests "$OUT"'
     )
     assert "SEED_VARIABLE = 'PACHA_FAST_CHECK_SEED';" in FAST_CHECK_SEED.read_text(encoding="utf-8")
 
