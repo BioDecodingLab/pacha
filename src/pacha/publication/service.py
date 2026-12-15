@@ -12,7 +12,9 @@ behind it. A body raises NotImplementedError until the task that builds the oper
 import datetime as dt
 
 from pacha.publication import domain
-from pacha.publication.domain import Detection, Grouping, Metric
+from pacha.publication.domain import Detection, Grouping, LicenceRecord, Metric
+from pacha.publication.ports import PublicationPorts
+from pacha.publication.records import RECORD_VERSION, RecordType, licence_body
 from pacha.shared_kernel import dtos
 from pacha.shared_kernel.dtos import (
     ActivityPattern,
@@ -57,6 +59,7 @@ from pacha.shared_kernel.identifiers import (
     SpeciesId,
     SurveyId,
 )
+from pacha.shared_kernel.records import make_record
 from pacha.shared_kernel.views import Deployment, Sequence
 
 
@@ -69,6 +72,14 @@ class Publication:
     (S1 of D-1061). The private methods are the internal steps that the class diagram gives this
     class, and only this class calls them.
     """
+
+    def __init__(self, ports: PublicationPorts) -> None:
+        """Keep the ports through which the operations reach outside the module.
+
+        Args:
+            ports: The outbox, the clock, this computer's key and the views of other modules.
+        """
+        self._ports = ports
 
     def export_package(self, coordinator: PersonId, request: ExportRequest) -> None:
         """Writes the Camtrap DP package of the request to the destination.
@@ -887,7 +898,22 @@ class Publication:
             default_data_licence: The contract states no precondition on this argument.
             default_media_licence: The contract states no precondition on this argument.
         """
-        raise NotImplementedError
+        previous = self._ports.organisations.default_licences()
+        new_licence = LicenceRecord.create(default_data_licence, default_media_licence, previous)
+        # Only Synchronisation and membership writes the organisation, so the command appends a
+        # record that her key signs, and that module's subscriber sets the two licences once the
+        # record arrives and counts. While the cloud store does not answer, the record waits in
+        # the outbox and the licences in force stay (D-1057, D-370; B1 of the contract).
+        self._ports.outbox.append(
+            make_record(
+                self._ports.clock,
+                record_type=RecordType.LICENCE,
+                version=RECORD_VERSION,
+                author=coordinator,
+                key=self._ports.key,
+                body=licence_body(new_licence),
+            )
+        )
 
     def _validates_against_camtrap_dp(self, request: ExportRequest) -> bool:
         """Derived query: computes its answer from stored data and changes nothing.

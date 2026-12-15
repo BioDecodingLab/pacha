@@ -1,7 +1,7 @@
 """The outbox that writes an act's records, then hands them to the bus.
 
-Annotation, the Field register, Models and datasets and Media take it from the core's composition
-in ``core.py``, which joins the core's one outbox to its one bus (D-577, D-1056).
+Annotation, the Field register, Models and datasets, Media, and Publication and analysis take it
+from the core's composition, which joins the core's one outbox to its one bus (D-577, D-1056).
 """
 
 from pacha.shared_kernel.bus import RecordBus
@@ -12,11 +12,12 @@ from pacha.shared_kernel.services import RecordOutbox, Withdrawal
 class HandingOutbox:
     """Writes the records of an act to the outbox, then hands them to the bus.
 
-    The outbox ports of Annotation, the Field register, Models and datasets and Media ask for both
-    steps, so the author's computer shows the act at once (D-577, D-1056). The bus leaves the
-    handing to the outbox's owner, Synchronisation and membership, whose service hands its own
-    records after each append. The other four services never hand a record, so the start gives
-    each of them this outbox.
+    The outbox ports of Annotation, the Field register, Models and datasets, Media, and
+    Publication and analysis ask for both steps, so every subscriber of a record takes it on the
+    author's computer as soon as the outbox keeps it (D-577, D-1056). The bus leaves the handing
+    to the outbox's owner, Synchronisation and membership, whose service hands its own records
+    after each append. The other five services never hand a record, so the start gives each of
+    them this outbox.
     """
 
     def __init__(self, outbox: RecordOutbox, bus: RecordBus) -> None:
