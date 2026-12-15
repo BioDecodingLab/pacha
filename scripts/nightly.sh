@@ -37,6 +37,17 @@ ROOT=$PWD
 . scripts/lib/advisories.sh
 # shellcheck source=scripts/lib/pins.sh
 . scripts/lib/pins.sh
+# shellcheck source=scripts/lib/caches.sh
+. scripts/lib/caches.sh
+# The nightly run's three browser steps each wait at most 30 minutes for their turn, against an
+# hour in scripts/check.sh. The program stops a nightly run after 360 minutes and a check run
+# after 240. The steps in a row, which run beside the mutation step, took about 75 minutes on 4
+# December 2026. Three browser waits and rust-audit's wait in the advisory queue, 30 minutes
+# too, may all run out. These steps then still end within about 195 minutes and print their
+# lines, while mutmut beside them may run longer.
+BROWSER_QUEUE_SECONDS=${BROWSER_QUEUE_SECONDS:-1800}
+# shellcheck source=scripts/lib/browsers.sh
+. scripts/lib/browsers.sh
 
 JOBS="${PACHA_CHECK_JOBS:-12}"
 OUT=build/nightly
@@ -179,10 +190,10 @@ rust_audit() {
   in_advisory_queue cargo deny --manifest-path "$RUST" check advisories
 }
 
-# The program stops a run after 150 minutes, and the steps in a row passed that limit on 25
-# November 2026: mutmut alone timed every test one after another, in one process, for about an
-# hour before its first mutant (D-1119). The mutation step therefore starts first and runs beside
-# the others, on the cores that the benchmarks leave free.
+# The program stops a nightly run after 360 minutes. On 25 November 2026 its limit was 150, and
+# the steps in a row passed it: mutmut alone timed every test one after another, in one process,
+# for about an hour before its first mutant (D-1119). The mutation step therefore starts first
+# and runs beside the others, on the cores that the benchmarks leave free.
 # At its start, mutmut copies src/, tools/ and tests/ into mutants/, while the first test step
 # writes byte-code there: each worker writes a temporary .pyc file and then renames it. A file
 # that vanishes during the copy stops mutmut, and the night then tests no mutant (D-1119).
@@ -200,18 +211,21 @@ step rust-audit rust_audit
 step window-install window_install
 # The window's properties draw from the night's first seed, where the pull-request checks keep
 # one fixed seed, so each night draws other values and a failure prints its seed (D-1119).
-PACHA_FAST_CHECK_SEED="$FIRST_SEED" step window-tests window_tests "$OUT"
+# The steps that start Chromium or Electron wait for their turn in the queue of
+# scripts/lib/browsers.sh, since agents' check runs drive browsers through the night.
+PACHA_FAST_CHECK_SEED="$FIRST_SEED" step window-tests in_browser_queue window_tests "$OUT"
 # The design-system journeys open this build of the catalogue.
 step storybook window_storybook "$OUT"
 # The nightly run gives the journeys six of its twelve cores, as the strategy's table says.
-PACHA_E2E_WORKERS=6 step journeys window_journeys "$OUT" 1
+PACHA_E2E_WORKERS=6 step journeys in_browser_queue window_journeys "$OUT" 1
 step npm-audit window_audit "$OUT"
 # The AppImage's build and its smoke tests run each night, so a change that breaks the package
 # shows the next morning rather than at the release gate on GitHub's machines (D-1119, D-1104).
 # The step runs beside the mutation step, so the installer's minutes overlap mutmut's within the
-# program's 150 minutes.
-# installer.sh syncs the project's packages with --inexact, which keeps mutmut installed.
-step installer bash scripts/installer.sh "$OUT/installer"
+# program's 360 minutes.
+# installer.sh syncs the project's packages with --inexact, which keeps mutmut installed. Its
+# smoke journey starts the installed Electron, so the step takes a turn in the browser queue.
+step installer in_browser_queue bash scripts/installer.sh "$OUT/installer"
 wait_beside
 
 # The page helps a reader and gates nothing, so a failure to make it changes no verdict.
@@ -223,15 +237,17 @@ else
 fi
 
 # Each step's status starts as «missing», so a step that left no status file fails the run;
-# read would otherwise keep the verdict of the step before.
+# read would otherwise keep the verdict of the step before. A browser step's line gives its wait
+# for the browsers after its time.
 failed=0
 echo
 echo "PACHA nightly run, $JOBS test workers:"
 for name in "${STEPS[@]}"; do
   status=missing
   seconds=-
-  read -r status seconds <"$OUT/$name.status"
-  printf '  %-22s %-7s %5ss\n' "$name" "$status" "$seconds"
+  note=
+  read -r status seconds note <"$OUT/$name.status"
+  printf '  %-22s %-7s %5ss%s\n' "$name" "$status" "$seconds" "${note:+  $note}"
   if [ "$status" != passed ]; then
     failed=1
     echo "    see $OUT/$name.log"
