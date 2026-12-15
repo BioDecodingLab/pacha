@@ -10,9 +10,16 @@ only when all four of the following hold, the planner's rule of 17 November 2026
    and a lapse date at most 30 days later.
 2. No fixed release exists: ``npm audit fix`` offers none, and the package's latest release
    still lies inside the advisory's range. The coordinator's ruling of 2 December 2026, which
-   amends D-1114, adds a second way: every package of the lock file that requires a flagged
-   install declares, in its latest release, a range that admits no fixed release. A fixed
-   release that no requirer can take counts as none.
+   amends D-1114, adds a second way: no package of the lock file that requires a flagged
+   install can take a fixed release. A requirer takes none when its latest release still
+   requires the package and admits no fixed release. It also takes none when its own range
+   admits none and every package that requires it holds it at its version. A package holds
+   the one below it when its installed range admits no later release of that one. Its latest
+   release must still declare a range for that one that admits no later release, or every
+   package that requires the holder must hold the holder in turn. Nothing holds a package
+   that no package requires, and neither the window's own package.json nor a package
+   already on the chain holds anything. The second way never holds for a flagged package
+   that the lock file installs under an npm alias.
 3. The audit of the shipped packages alone finds no advisory of high or critical severity.
 4. Its lapse date has not passed.
 
@@ -284,6 +291,8 @@ def fails_the_audit(advisories: Sequence[Advisory]) -> bool:
 _Version = tuple[int, int, int]
 
 _VERSION: Final = re.compile(r"v?(\d+)\.(\d+)\.(\d+)")
+# An npm alias names the registry's package and its range, such as «npm:node-gyp@^12.2.0».
+_ALIAS_PREFIX: Final = "npm:"
 _COMPARATOR: Final = re.compile(r"(<=|>=|<|>|=)?(v?\d+\.\d+\.\d+)")
 _COMPARISONS: Final[Mapping[str, Callable[[_Version, _Version], bool]]] = {
     "<": operator.lt,
@@ -394,6 +403,15 @@ def _why_the_package_has_a_fix(advisory: Advisory, registry: Registry) -> str | 
 
 
 def _why_a_requirer_can_take_a_fix(advisory: Advisory, sources: FixSources) -> str | None:
+    # The lock file finds an install's requirers by the install's folder name, which an npm
+    # alias sets apart from the registry's name. The requirers of an aliased install would
+    # therefore go unchecked, so such an install fails the advisory.
+    aliased = sources.lock.aliases_of(advisory.package)
+    if aliased:
+        return (
+            f"the lock file installs {advisory.package} under an alias in {aliased[0]},"
+            " whose requirers the filter does not read"
+        )
     requirers = sources.lock.requirers(
         advisory.package, lambda version: _flagged(version, advisory.vulnerable_range)
     )
@@ -401,18 +419,19 @@ def _why_a_requirer_can_take_a_fix(advisory: Advisory, sources: FixSources) -> s
     if not requirers:
         return f"the lock file names no package that requires a flagged {advisory.package}"
     for requirer in requirers:
-        cause = _why_this_requirer_can_take_a_fix(advisory, requirer, sources.registry)
+        cause = _why_this_requirer_can_take_a_fix(advisory, requirer, sources)
         if cause is not None:
             return cause
     return None
 
 
 def _why_this_requirer_can_take_a_fix(
-    advisory: Advisory, requirer: Requirer, registry: Registry
+    advisory: Advisory, requirer: Requirer, sources: FixSources
 ) -> str | None:
     if requirer.owned_by_the_window:
         manifest = f"{requirer.folder}/package.json" if requirer.folder else "package.json"
         return f"the window's {manifest} requires {advisory.package}, so change its range"
+    registry = sources.registry
     try:
         latest = registry.latest_requirements(requirer.package)
         declared = latest.ranges.get(advisory.package, ())
@@ -425,18 +444,111 @@ def _why_this_requirer_can_take_a_fix(
         ]
     except (RegistryError, UnreadableRangeError) as error:
         return str(error)
+    if declared and not fixed:
+        return None
     if not declared:
-        return (
+        cause = (
             f"{requirer.package} {latest.version} no longer requires {advisory.package},"
             f" so update {requirer.package}"
         )
-    if fixed:
+    else:
         version_range, release = fixed[0]
-        return (
+        cause = (
             f"{requirer.package} {latest.version} accepts {advisory.package} {version_range},"
             f" which admits the fixed release {release}, so update {requirer.package}"
         )
-    return None
+    return _why_the_requirer_can_move(advisory, requirer, sources, cause)
+
+
+def _why_the_requirer_can_move(
+    advisory: Advisory, requirer: Requirer, sources: FixSources, cause: str
+) -> str | None:
+    # The requirer's latest release takes the fix, yet its install may be unable to reach that
+    # release. The coordinator's ruling of 2 December 2026 (D-1114) counts a fixed release that
+    # no requirer can take as none, because forcing a package outside a declared range breaks
+    # the package that declares it, and the same holds one step up. On 15 December 2026,
+    # node-gyp 13.2.0 accepted tar 8, but the latest @electron/rebuild accepted only node-gyp
+    # 12, so node-gyp 12 kept tar 7. The fix therefore counts where the requirer's own range
+    # admits it, or where any chain of packages above the requirer lets it move.
+    entry = sources.lock.packages[requirer.folder]
+    try:
+        for version_range in entry.ranges_for(advisory.package):
+            releases = sources.registry.releases_within(advisory.package, version_range)
+            fixed = _fixed_releases(advisory, requirer, releases)
+            if fixed:
+                return (
+                    f"{requirer.package} {entry.version} accepts {advisory.package}"
+                    f" {version_range}, which admits the fixed release {fixed[0]},"
+                    f" so update {advisory.package}"
+                )
+        if _held_back(requirer, sources, frozenset()):
+            return None
+    except (RegistryError, UnreadableRangeError) as error:
+        return f"{cause}; {error}"
+    return cause
+
+
+def _held_back(requirer: Requirer, sources: FixSources, climbed: frozenset[str]) -> bool:
+    # A requirer is held back when every package that requires it keeps it at its version.
+    # A requirer that nothing requires has no holder, and «every holder» would hold for
+    # nothing, so it counts as free to move, as an advisory without requirers fails.
+    holders = sources.lock.requirers_of(requirer.folder)
+    climbed_here = climbed | {requirer.folder}
+    return bool(holders) and all(
+        _holds(holder, requirer, sources, climbed_here) for holder in holders
+    )
+
+
+def _holds(holder: Requirer, held: Requirer, sources: FixSources, climbed: frozenset[str]) -> bool:
+    # The window can change its own range, so it holds nothing back.
+    if holder.owned_by_the_window:
+        return False
+    # A chain that comes back to a package already on it proves nothing, so it counts as free
+    # to move, and the advisory fails rather than passes.
+    if holder.folder in climbed:
+        return False
+    # The holder declares the held package under the name of the held package's folder, which
+    # an npm alias sets apart from the registry's name. The held package's version sits in
+    # holder.installed.
+    name = held.declared_as
+    installed_ranges = sources.lock.packages[holder.folder].ranges_for(name)
+    if _admits_a_later_release(held.package, holder.installed, installed_ranges, sources):
+        return False
+    latest = sources.registry.latest_requirements(holder.package)
+    declared = latest.ranges.get(name, ())
+    if declared and not _admits_a_later_release(held.package, holder.installed, declared, sources):
+        return True
+    # The holder's latest release drops the package or admits a later release of it, so the
+    # holder holds the package back only while its own holders keep the holder where it is.
+    return _held_back(holder, sources, climbed)
+
+
+def _admits_a_later_release(
+    package: str, installed: str, ranges: Sequence[str], sources: FixSources
+) -> bool:
+    # Above the requirer, the climb counts every later release as one that could take the fix,
+    # so a doubtful step fails the advisory rather than lets it pass.
+    return any(
+        _version(release) > _version(installed)
+        for version_range in ranges
+        for release in sources.registry.releases_within(
+            package, _unaliased_range(package, version_range)
+        )
+    )
+
+
+def _unaliased_range(package: str, declared_range: str) -> str:
+    # A package installed under another name carries an npm alias as its range, such as
+    # «"gyp": "npm:node-gyp@>=12.2.0"», and only the part after the registry's name admits
+    # releases. An alias without a range, or one that names another package, proves no hold,
+    # so it raises and the advisory fails.
+    if not declared_range.startswith(_ALIAS_PREFIX):
+        return declared_range
+    named = f"{_ALIAS_PREFIX}{package}@"
+    if not declared_range.startswith(named) or declared_range == named:
+        msg = f"cannot read the alias {declared_range!r} of {package}"
+        raise UnreadableRangeError(msg)
+    return declared_range.removeprefix(named)
 
 
 def _fixed_releases(advisory: Advisory, requirer: Requirer, releases: Sequence[str]) -> list[str]:

@@ -102,6 +102,42 @@ def test_a_scoped_requirer_keeps_its_scope_and_an_alias_its_registry_name() -> N
     assert [requirer.package for requirer in requirers] == ["@electron/rebuild", "@tools/packer"]
 
 
+def test_a_package_installed_under_an_alias_is_declared_under_its_folder_name() -> None:
+    lock = _lock(
+        {
+            "": _WINDOW,
+            "node_modules/@electron/rebuild": {
+                "version": "4.2.1",
+                "dependencies": {"gyp": "npm:node-gyp@^12.2.0"},
+            },
+            "node_modules/gyp": {
+                "name": "node-gyp",
+                "version": "12.4.0",
+                "dependencies": {"tar": "^7.5.4"},
+            },
+            "node_modules/tar": {"version": "7.5.24"},
+        }
+    )
+
+    (node_gyp,) = lock.requirers("tar", _below_8)
+
+    assert (node_gyp.package, node_gyp.declared_as) == ("node-gyp", "gyp")
+
+
+def test_only_a_folder_whose_name_differs_from_its_package_holds_an_alias() -> None:
+    # The lock file may write a name equal to the folder's, which makes no alias.
+    lock = _lock(
+        {
+            "": _WINDOW,
+            "node_modules/archiver": {"version": "9.0.0", "dependencies": {"t": "npm:tar@^7"}},
+            "node_modules/t": {"name": "tar", "version": "7.5.24"},
+            "node_modules/tar": {"name": "tar", "version": "7.5.24"},
+        }
+    )
+
+    assert lock.aliases_of("tar") == ("node_modules/t",)
+
+
 @pytest.mark.parametrize("kind", ["optionalDependencies", "peerDependencies"])
 def test_an_optional_or_peer_requirement_counts(kind: str) -> None:
     lock = _lock(
@@ -183,3 +219,43 @@ def test_a_requirer_resolves_to_the_deepest_install_at_or_above_its_folder(
     requirers = _lock(packages).requirers("tar", _below_8)
 
     assert [requirer.installed for requirer in requirers] == [f"7.0.{max(levels)}"]
+
+
+def test_the_requirers_of_an_install_are_the_packages_that_resolve_to_it() -> None:
+    # other keeps a node-gyp of its own, so only the hoisted install's requirers count.
+    lock = _lock(
+        {
+            "": _WINDOW,
+            "node_modules/pacote": {"version": "21.5.3"},
+            "node_modules/@npmcli/run-script": {
+                "version": "10.0.4",
+                "dependencies": {"node-gyp": "^12.1.0"},
+            },
+            "node_modules/@electron/rebuild": {
+                "version": "4.2.1",
+                "dependencies": {"node-gyp": "^12.2.0"},
+            },
+            "node_modules/node-gyp": {"version": "12.4.0"},
+            "node_modules/other": {"version": "1.0.0", "dependencies": {"node-gyp": "^13.0.0"}},
+            "node_modules/other/node_modules/node-gyp": {"version": "13.2.0"},
+        }
+    )
+
+    requirers = lock.requirers_of("node_modules/node-gyp")
+
+    assert requirers == (
+        Requirer(
+            folder="node_modules/@npmcli/run-script",
+            package="@npmcli/run-script",
+            installed="12.4.0",
+        ),
+        Requirer(
+            folder="node_modules/@electron/rebuild", package="@electron/rebuild", installed="12.4.0"
+        ),
+    )
+
+
+def test_the_window_folder_installs_no_package_and_has_no_requirer() -> None:
+    lock = _lock({"": _WINDOW, "node_modules/pacote": {"version": "21.5.3"}})
+
+    assert lock.requirers_of("") == ()

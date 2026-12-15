@@ -3,15 +3,23 @@
     {
       "advisory": "GHSA-25mm-r35j-6hgm",
       "package": "tar",
-      "reason": "Only development tools require tar, through app-builder-lib, node-gyp and pacote, whose latest releases accept only tar 7, while the fixes exist only in tar 8. No shipped package requires tar.",
+      "reason": "Only development tools require tar, through app-builder-lib, node-gyp 12 and pacote. The latest app-builder-lib and pacote accept only tar 7, while the fixes exist only in tar 8. node-gyp 13.2.0 accepts tar 8, but the latest @electron/rebuild and the arborist release that license-checker-rseidelsohn pins keep node-gyp at 12. No shipped package requires tar.",
       "issue": 633,
       "added": "2026-12-02",
       "lapses": "2027-01-01"
     },
     {
+      "advisory": "GHSA-343g-5v7x-x325",
+      "package": "tar",
+      "reason": "Only development tools require tar, through app-builder-lib, node-gyp 12 and pacote. The latest app-builder-lib and pacote accept only tar 7, while the fixes exist only in tar 8. node-gyp 13.2.0 accepts tar 8, but the latest @electron/rebuild and the arborist release that license-checker-rseidelsohn pins keep node-gyp at 12. No shipped package requires tar.",
+      "issue": 788,
+      "added": "2026-12-15",
+      "lapses": "2027-01-14"
+    },
+    {
       "advisory": "GHSA-3wwj-8j6r-q339",
       "package": "tar",
-      "reason": "Only development tools require tar, through app-builder-lib, node-gyp and pacote, whose latest releases accept only tar 7, while the fixes exist only in tar 8. No shipped package requires tar.",
+      "reason": "Only development tools require tar, through app-builder-lib, node-gyp 12 and pacote. The latest app-builder-lib and pacote accept only tar 7, while the fixes exist only in tar 8. node-gyp 13.2.0 accepts tar 8, but the latest @electron/rebuild and the arborist release that license-checker-rseidelsohn pins keep node-gyp at 12. No shipped package requires tar.",
       "issue": 633,
       "added": "2026-12-02",
       "lapses": "2027-01-01"
@@ -19,15 +27,23 @@
     {
       "advisory": "GHSA-4pf9-5fpx-xmr6",
       "package": "tar",
-      "reason": "Only development tools require tar, through app-builder-lib, node-gyp and pacote, whose latest releases accept only tar 7, while the fixes exist only in tar 8. No shipped package requires tar.",
+      "reason": "Only development tools require tar, through app-builder-lib, node-gyp 12 and pacote. The latest app-builder-lib and pacote accept only tar 7, while the fixes exist only in tar 8. node-gyp 13.2.0 accepts tar 8, but the latest @electron/rebuild and the arborist release that license-checker-rseidelsohn pins keep node-gyp at 12. No shipped package requires tar.",
       "issue": 633,
       "added": "2026-12-02",
       "lapses": "2027-01-01"
     },
     {
+      "advisory": "GHSA-5qxq-cgm8-6j7r",
+      "package": "tar",
+      "reason": "Only development tools require tar, through app-builder-lib, node-gyp 12 and pacote. The latest app-builder-lib and pacote accept only tar 7, while the fixes exist only in tar 8. node-gyp 13.2.0 accepts tar 8, but the latest @electron/rebuild and the arborist release that license-checker-rseidelsohn pins keep node-gyp at 12. No shipped package requires tar.",
+      "issue": 788,
+      "added": "2026-12-15",
+      "lapses": "2027-01-14"
+    },
+    {
       "advisory": "GHSA-6wwr-g865-f46r",
       "package": "tar",
-      "reason": "Only development tools require tar, through app-builder-lib, node-gyp and pacote, whose latest releases accept only tar 7, while the fixes exist only in tar 8. No shipped package requires tar.",
+      "reason": "Only development tools require tar, through app-builder-lib, node-gyp 12 and pacote. The latest app-builder-lib and pacote accept only tar 7, while the fixes exist only in tar 8. node-gyp 13.2.0 accepts tar 8, but the latest @electron/rebuild and the arborist release that license-checker-rseidelsohn pins keep node-gyp at 12. No shipped package requires tar.",
       "issue": 633,
       "added": "2026-12-02",
       "lapses": "2027-01-01"
@@ -35,7 +51,7 @@
     {
       "advisory": "GHSA-72fp-85cc-g945",
       "package": "tar",
-      "reason": "Only development tools require tar, through app-builder-lib, node-gyp and pacote, whose latest releases accept only tar 7, while the fixes exist only in tar 8. No shipped package requires tar.",
+      "reason": "Only development tools require tar, through app-builder-lib, node-gyp 12 and pacote. The latest app-builder-lib and pacote accept only tar 7, while the fixes exist only in tar 8. node-gyp 13.2.0 accepts tar 8, but the latest @electron/rebuild and the arborist release that license-checker-rseidelsohn pins keep node-gyp at 12. No shipped package requires tar.",
       "issue": 633,
       "added": "2026-12-02",
       "lapses": "2027-01-01"
@@ -43,15 +59,23 @@
     {
       "advisory": "GHSA-7c32-79xj-j3jp",
       "package": "tar",
-      "reason": "Only development tools require tar, through app-builder-lib, node-gyp and pacote, whose latest releases accept only tar 7, while the fixes exist only in tar 8. No shipped package requires tar.",
+      "reason": "Only development tools require tar, through app-builder-lib, node-gyp 12 and pacote. The latest app-builder-lib and pacote accept only tar 7, while the fixes exist only in tar 8. node-gyp 13.2.0 accepts tar 8, but the latest @electron/rebuild and the arborist release that license-checker-rseidelsohn pins keep node-gyp at 12. No shipped package requires tar.",
       "issue": 633,
       "added": "2026-12-02",
       "lapses": "2027-01-01"
     },
     {
+      "advisory": "GHSA-9239-v992-p74f",
+      "package": "tar",
+      "reason": "Only development tools require tar, through app-builder-lib, node-gyp 12 and pacote. The latest app-builder-lib and pacote accept only tar 7, while the fixes exist only in tar 8. node-gyp 13.2.0 accepts tar 8, but the latest @electron/rebuild and the arborist release that license-checker-rseidelsohn pins keep node-gyp at 12. No shipped package requires tar.",
+      "issue": 788,
+      "added": "2026-12-15",
+      "lapses": "2027-01-14"
+    },
+    {
       "advisory": "GHSA-98v3-7xjr-fg83",
       "package": "tar",
-      "reason": "Only development tools require tar, through app-builder-lib, node-gyp and pacote, whose latest releases accept only tar 7, while the fixes exist only in tar 8. No shipped package requires tar.",
+      "reason": "Only development tools require tar, through app-builder-lib, node-gyp 12 and pacote. The latest app-builder-lib and pacote accept only tar 7, while the fixes exist only in tar 8. node-gyp 13.2.0 accepts tar 8, but the latest @electron/rebuild and the arborist release that license-checker-rseidelsohn pins keep node-gyp at 12. No shipped package requires tar.",
       "issue": 633,
       "added": "2026-12-02",
       "lapses": "2027-01-01"
@@ -59,7 +83,7 @@
     {
       "advisory": "GHSA-9hmx-4f52-v64x",
       "package": "tar",
-      "reason": "Only development tools require tar, through app-builder-lib, node-gyp and pacote, whose latest releases accept only tar 7, while the fixes exist only in tar 8. No shipped package requires tar.",
+      "reason": "Only development tools require tar, through app-builder-lib, node-gyp 12 and pacote. The latest app-builder-lib and pacote accept only tar 7, while the fixes exist only in tar 8. node-gyp 13.2.0 accepts tar 8, but the latest @electron/rebuild and the arborist release that license-checker-rseidelsohn pins keep node-gyp at 12. No shipped package requires tar.",
       "issue": 633,
       "added": "2026-12-02",
       "lapses": "2027-01-01"
@@ -67,7 +91,7 @@
     {
       "advisory": "GHSA-ffhw-4r4q-5cwv",
       "package": "tar",
-      "reason": "Only development tools require tar, through app-builder-lib, node-gyp and pacote, whose latest releases accept only tar 7, while the fixes exist only in tar 8. No shipped package requires tar.",
+      "reason": "Only development tools require tar, through app-builder-lib, node-gyp 12 and pacote. The latest app-builder-lib and pacote accept only tar 7, while the fixes exist only in tar 8. node-gyp 13.2.0 accepts tar 8, but the latest @electron/rebuild and the arborist release that license-checker-rseidelsohn pins keep node-gyp at 12. No shipped package requires tar.",
       "issue": 633,
       "added": "2026-12-02",
       "lapses": "2027-01-01"
@@ -75,7 +99,7 @@
     {
       "advisory": "GHSA-gvrf-jx37-rjv5",
       "package": "tar",
-      "reason": "Only development tools require tar, through app-builder-lib, node-gyp and pacote, whose latest releases accept only tar 7, while the fixes exist only in tar 8. No shipped package requires tar.",
+      "reason": "Only development tools require tar, through app-builder-lib, node-gyp 12 and pacote. The latest app-builder-lib and pacote accept only tar 7, while the fixes exist only in tar 8. node-gyp 13.2.0 accepts tar 8, but the latest @electron/rebuild and the arborist release that license-checker-rseidelsohn pins keep node-gyp at 12. No shipped package requires tar.",
       "issue": 633,
       "added": "2026-12-02",
       "lapses": "2027-01-01"
@@ -83,7 +107,7 @@
     {
       "advisory": "GHSA-hqgx-p3r3-2cfg",
       "package": "tar",
-      "reason": "Only development tools require tar, through app-builder-lib, node-gyp and pacote, whose latest releases accept only tar 7, while the fixes exist only in tar 8. No shipped package requires tar.",
+      "reason": "Only development tools require tar, through app-builder-lib, node-gyp 12 and pacote. The latest app-builder-lib and pacote accept only tar 7, while the fixes exist only in tar 8. node-gyp 13.2.0 accepts tar 8, but the latest @electron/rebuild and the arborist release that license-checker-rseidelsohn pins keep node-gyp at 12. No shipped package requires tar.",
       "issue": 633,
       "added": "2026-12-02",
       "lapses": "2027-01-01"
@@ -91,7 +115,7 @@
     {
       "advisory": "GHSA-jmj2-9c5q-vw73",
       "package": "tar",
-      "reason": "Only development tools require tar, through app-builder-lib, node-gyp and pacote, whose latest releases accept only tar 7, while the fixes exist only in tar 8. No shipped package requires tar.",
+      "reason": "Only development tools require tar, through app-builder-lib, node-gyp 12 and pacote. The latest app-builder-lib and pacote accept only tar 7, while the fixes exist only in tar 8. node-gyp 13.2.0 accepts tar 8, but the latest @electron/rebuild and the arborist release that license-checker-rseidelsohn pins keep node-gyp at 12. No shipped package requires tar.",
       "issue": 633,
       "added": "2026-12-02",
       "lapses": "2027-01-01"
@@ -99,7 +123,7 @@
     {
       "advisory": "GHSA-mhqm-9wj8-w7r4",
       "package": "tar",
-      "reason": "Only development tools require tar, through app-builder-lib, node-gyp and pacote, whose latest releases accept only tar 7, while the fixes exist only in tar 8. No shipped package requires tar.",
+      "reason": "Only development tools require tar, through app-builder-lib, node-gyp 12 and pacote. The latest app-builder-lib and pacote accept only tar 7, while the fixes exist only in tar 8. node-gyp 13.2.0 accepts tar 8, but the latest @electron/rebuild and the arborist release that license-checker-rseidelsohn pins keep node-gyp at 12. No shipped package requires tar.",
       "issue": 633,
       "added": "2026-12-02",
       "lapses": "2027-01-01"
@@ -107,7 +131,7 @@
     {
       "advisory": "GHSA-mpg7-vg3p-wc3m",
       "package": "tar",
-      "reason": "Only development tools require tar, through app-builder-lib, node-gyp and pacote, whose latest releases accept only tar 7, while the fixes exist only in tar 8. No shipped package requires tar.",
+      "reason": "Only development tools require tar, through app-builder-lib, node-gyp 12 and pacote. The latest app-builder-lib and pacote accept only tar 7, while the fixes exist only in tar 8. node-gyp 13.2.0 accepts tar 8, but the latest @electron/rebuild and the arborist release that license-checker-rseidelsohn pins keep node-gyp at 12. No shipped package requires tar.",
       "issue": 633,
       "added": "2026-12-02",
       "lapses": "2027-01-01"
@@ -115,7 +139,7 @@
     {
       "advisory": "GHSA-qv2w-fc3h-pm27",
       "package": "tar",
-      "reason": "Only development tools require tar, through app-builder-lib, node-gyp and pacote, whose latest releases accept only tar 7, while the fixes exist only in tar 8. No shipped package requires tar.",
+      "reason": "Only development tools require tar, through app-builder-lib, node-gyp 12 and pacote. The latest app-builder-lib and pacote accept only tar 7, while the fixes exist only in tar 8. node-gyp 13.2.0 accepts tar 8, but the latest @electron/rebuild and the arborist release that license-checker-rseidelsohn pins keep node-gyp at 12. No shipped package requires tar.",
       "issue": 633,
       "added": "2026-12-02",
       "lapses": "2027-01-01"
@@ -123,7 +147,7 @@
     {
       "advisory": "GHSA-rgjp-p5j7-w36x",
       "package": "tar",
-      "reason": "Only development tools require tar, through app-builder-lib, node-gyp and pacote, whose latest releases accept only tar 7, while the fixes exist only in tar 8. No shipped package requires tar.",
+      "reason": "Only development tools require tar, through app-builder-lib, node-gyp 12 and pacote. The latest app-builder-lib and pacote accept only tar 7, while the fixes exist only in tar 8. node-gyp 13.2.0 accepts tar 8, but the latest @electron/rebuild and the arborist release that license-checker-rseidelsohn pins keep node-gyp at 12. No shipped package requires tar.",
       "issue": 633,
       "added": "2026-12-02",
       "lapses": "2027-01-01"
@@ -131,7 +155,7 @@
     {
       "advisory": "GHSA-wpwg-r92p-fjjh",
       "package": "tar",
-      "reason": "Only development tools require tar, through app-builder-lib, node-gyp and pacote, whose latest releases accept only tar 7, while the fixes exist only in tar 8. No shipped package requires tar.",
+      "reason": "Only development tools require tar, through app-builder-lib, node-gyp 12 and pacote. The latest app-builder-lib and pacote accept only tar 7, while the fixes exist only in tar 8. node-gyp 13.2.0 accepts tar 8, but the latest @electron/rebuild and the arborist release that license-checker-rseidelsohn pins keep node-gyp at 12. No shipped package requires tar.",
       "issue": 633,
       "added": "2026-12-02",
       "lapses": "2027-01-01"
@@ -139,7 +163,7 @@
     {
       "advisory": "GHSA-xm6h-2993-3ch9",
       "package": "tar",
-      "reason": "Only development tools require tar, through app-builder-lib, node-gyp and pacote, whose latest releases accept only tar 7, while the fixes exist only in tar 8. No shipped package requires tar.",
+      "reason": "Only development tools require tar, through app-builder-lib, node-gyp 12 and pacote. The latest app-builder-lib and pacote accept only tar 7, while the fixes exist only in tar 8. node-gyp 13.2.0 accepts tar 8, but the latest @electron/rebuild and the arborist release that license-checker-rseidelsohn pins keep node-gyp at 12. No shipped package requires tar.",
       "issue": 633,
       "added": "2026-12-02",
       "lapses": "2027-01-01"
