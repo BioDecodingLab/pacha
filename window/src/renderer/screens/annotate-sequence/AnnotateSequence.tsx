@@ -5,21 +5,13 @@
  * 462:939 and 379:78662).
  *
  * The screen calls get_next_sequence for the sequence, count_sequences_left for the progress and
- * get_medium for each medium it shows. It changes nothing in PACHA: every tool changes only her
- * view, and the acts of the footer come from the screen that opens it.
+ * get_medium for each medium it shows. Every tool changes only her view. «Listo, siguiente» and
+ * «No hay animal» save her answer with record_sequence_answers and then show the next sequence
+ * (UC-02 steps 3 and 4); the other acts of the footer come from the screen that opens it.
  */
 
 import { Select } from 'radix-ui';
-import {
-  type ReactNode,
-  type RefObject,
-  useEffect,
-  useEffectEvent,
-  useId,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import { type ReactNode, type RefObject, useEffect, useId, useMemo, useRef, useState } from 'react';
 
 import { CallOutcome } from '../../api/local-api.ts';
 import { useLocalApi } from '../../api/LocalApiContext.tsx';
@@ -45,8 +37,9 @@ import {
   type ViewSettings,
   type Zoom,
 } from './sequence-view.ts';
-import { isTextEntry } from './text-entry.ts';
 import { TEXTS } from './texts.ts';
+import { useKeys } from './use-keys.ts';
+import { useNextSequence } from './use-next-sequence.ts';
 import { BRIGHTNESS_KEY, MAGNIFIER_KEY, ViewTools } from './ViewTools.tsx';
 
 import '../../components/menu.css';
@@ -60,8 +53,8 @@ export interface BatchOfAssignment {
   readonly size: number;
 }
 
-/** What the screen needs. */
-export interface AnnotateSequenceProps extends SequenceActions {
+/** What the screen needs; it owns the acts «Listo, siguiente» and «No hay animal», which save. */
+export interface AnnotateSequenceProps extends Omit<SequenceActions, 'onDone' | 'onBlank'> {
   /** The person who annotates. */
   readonly annotator: string;
   /** Her assignment on the batch. */
@@ -81,16 +74,7 @@ export const SPEEDS = [0.25, 0.5, 1, 2, 4] as const;
 export function AnnotateSequence(props: AnnotateSequenceProps): ReactNode {
   const { annotator, assignment } = props;
   const api = useLocalApi();
-  const [attempt, setAttempt] = useState(0);
-  const sequence = useLoaded<SequenceToAnswer | null>(
-    async () => {
-      const result = await api.call('/annotation/get_next_sequence', { annotator, assignment });
-      return result.outcome === CallOutcome.Done
-        ? { kind: 'ready', value: result.answer }
-        : { kind: 'failed', message: failure(result) };
-    },
-    `${annotator}/${assignment}/${String(attempt)}`,
-  );
+  const { sequence, askAgain } = useNextSequence(annotator, assignment);
   const sequenceKey = sequence.kind === 'ready' ? (sequence.value?.sequence ?? 'none') : '';
   const left = useLoaded<number>(async () => {
     const result = await api.call('/annotation/count_sequences_left', {
@@ -102,30 +86,35 @@ export function AnnotateSequence(props: AnnotateSequenceProps): ReactNode {
       : { kind: 'failed', message: failure(result) };
   }, `${annotator}/${assignment}/${sequenceKey}`);
   useBatchBar(props.batch, left.kind === 'ready' ? left.value : undefined);
-  const retry = (): void => {
-    setAttempt((count) => count + 1);
-  };
   const scope = useRef<HTMLElement | null>(null);
-  useKeys(scope, {
-    [FOOTER_KEYS.done.toLowerCase()]: props.onDone,
-    [FOOTER_KEYS.doubt.toLowerCase()]: props.onDoubt,
-    [FOOTER_KEYS.blank.toLowerCase()]: props.onBlank,
-  });
+  useKeys(scope, { [FOOTER_KEYS.doubt.toLowerCase()]: props.onDoubt });
+  // After a save the dialog closes and its focus goes with it, so the screen takes the focus when
+  // the next sequence shows, and her letter keys work on it at once (WCAG 2.2 criterion 2.4.3).
+  const movedOn = useRef(false);
+  useEffect(() => {
+    if (movedOn.current && sequence.kind !== 'loading') {
+      movedOn.current = false;
+      scope.current?.focus();
+    }
+  }, [sequence]);
   return (
     // The screen takes the focus of a click anywhere on it, so its letter keys work after a
     // click on the photo or the panel, and only there (WCAG 2.2 criterion 2.1.4, D-1106).
     <section ref={scope} className="annotate" aria-label={TEXTS.screenLabel} tabIndex={-1}>
       <div className="annotate__main">
-        <SequenceArea sequence={sequence} annotator={annotator} scope={scope} onRetry={retry} />
+        <SequenceArea sequence={sequence} annotator={annotator} scope={scope} onRetry={askAgain} />
       </div>
       <aside className="annotate__panel">
         <AnswerArea
           annotator={annotator}
           assignment={assignment}
           sequence={sequence.kind === 'ready' ? sequence.value : null}
-          onDone={props.onDone}
+          scope={scope}
+          onNext={() => {
+            movedOn.current = true;
+            askAgain();
+          }}
           onDoubt={props.onDoubt}
-          onBlank={props.onBlank}
           onLater={props.onLater}
           onHandBack={props.onHandBack}
         />
@@ -244,49 +233,6 @@ function SequenceArea({
       scope={scope}
     />
   );
-}
-
-/**
- * Calls the handler of a letter key pressed inside the screen and outside a text field.
- *
- * WCAG 2.2 criterion 2.1.4 lets a shortcut of one letter work only while its component has the
- * focus, so the keys listen on the screen alone: a letter pressed in the sidebar or the top bar
- * does nothing (D-1106). A letter typed in a text field stays text, and a letter pressed on a
- * checkbox or a button still works.
- *
- * @param scope - The screen's element, whose keys the handlers take.
- * @param handlers - The handler of each key, by its lower-case letter.
- */
-function useKeys(
-  scope: RefObject<HTMLElement | null>,
-  handlers: Readonly<Record<string, (() => void) | undefined>>,
-): void {
-  const onKey = useEffectEvent((event: KeyboardEvent) => {
-    if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) {
-      return;
-    }
-    if (isTextEntry(event.target)) {
-      return;
-    }
-    const handler = handlers[event.key.toLowerCase()];
-    if (handler !== undefined) {
-      event.preventDefault();
-      handler();
-    }
-  });
-  useEffect(() => {
-    const element = scope.current;
-    if (element === null) {
-      return undefined;
-    }
-    const listener = (event: KeyboardEvent): void => {
-      onKey(event);
-    };
-    element.addEventListener('keydown', listener);
-    return () => {
-      element.removeEventListener('keydown', listener);
-    };
-  }, [scope]);
 }
 
 function Canvas({

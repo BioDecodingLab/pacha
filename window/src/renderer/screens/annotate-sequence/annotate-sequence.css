@@ -27,12 +27,15 @@
   flex: 1;
 }
 
+/* The ink of the dark canvas, «Lienzo de anotación/tinta», reaches 1.2:1 on this light ground.
+   The text of «Buscando la próxima secuencia…» therefore takes «Neutros/tinta 2», which reaches
+   more than 4.5:1 in both modes (WCAG 2.2 criterion 1.4.3, D-1106). */
 .annotate__state {
   display: grid;
   flex: 1;
   place-items: center;
   padding: 32px;
-  color: var(--color-lienzo-de-anotacion-tinta);
+  color: var(--color-neutros-tinta-2);
   background: var(--color-neutros-fondo);
   font: var(--text-cuerpo-14-seminegrita);
 }
