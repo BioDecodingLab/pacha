@@ -1,12 +1,13 @@
 """Read which packages of the window's lock file require each install of another package.
 
 The filter of ``tools/npm_audit_exceptions.py`` asks, for a flagged install such as tar
-7.5.24, which packages require it. ``window/package-lock.json`` lists every installed
-package under its folder, such as ``node_modules/pacote``, with the ranges it declares, and
-Node finds each required package by climbing those folders.
+7.5.24, which packages require it, and then which packages require each of those installs.
+``window/package-lock.json`` lists every installed package under its folder, such as
+``node_modules/pacote``, with the ranges it declares, and Node finds each required package by
+climbing those folders.
 """
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import Final
 
@@ -19,13 +20,13 @@ _FOLDER: Final = "node_modules/"
 
 @dataclass(frozen=True, slots=True)
 class Requirer:
-    """A package of the lock file that requires a flagged install of another package.
+    """A package of the lock file that requires an install of another package.
 
     Attributes:
         folder: Its folder in the lock file, such as ``node_modules/pacote``. A folder outside
             ``node_modules``, such as the empty one, holds the window's own package.json.
         package: Its name on the registry, such as ``pacote``.
-        installed: The flagged version that it requires, such as ``7.5.24`` of tar.
+        installed: The version of the install that it requires, such as ``7.5.24`` of tar.
     """
 
     folder: str
@@ -36,6 +37,17 @@ class Requirer:
     def owned_by_the_window(self) -> bool:
         """True when the window's own package.json declares the requirement."""
         return _name_in(self.folder) is None
+
+    @property
+    def declared_as(self) -> str:
+        """The name under which the packages that require this package declare it.
+
+        The name is the last part of its folder. An npm alias makes it differ from the
+        registry's name: ``"gyp": "npm:node-gyp@^12.2.0"`` installs node-gyp in
+        ``node_modules/gyp``. The window's own folders install no package, so their name is
+        empty.
+        """
+        return _name_in(self.folder) or ""
 
 
 class _LockedPackage(DeclaredRanges):
@@ -74,18 +86,57 @@ class LockFile(BaseModel):
             Each requirer whose requirement resolves to a flagged install, in the lock file's
             order.
         """
+        return tuple(
+            requirer
+            for _, requirer in self._requirements_of(package)
+            if flagged(requirer.installed)
+        )
+
+    def requirers_of(self, install: str) -> tuple[Requirer, ...]:
+        """Find each package whose requirement resolves to one install of another package.
+
+        Args:
+            install: The install's folder, such as ``node_modules/node-gyp``.
+
+        Returns:
+            Each requirer of that install, in the lock file's order, with the install's version;
+            none when the folder installs no package.
+        """
+        package = _name_in(install)
+        if package is None:
+            return ()
+        return tuple(
+            requirer for found, requirer in self._requirements_of(package) if found == install
+        )
+
+    def aliases_of(self, package: str) -> tuple[str, ...]:
+        """Find each folder that installs a package under another name, through an npm alias.
+
+        Args:
+            package: The package's name on the registry, such as ``tar``.
+
+        Returns:
+            Each folder whose package takes that name on the registry under another folder
+            name, such as ``node_modules/t``, in the lock file's order.
+        """
+        return tuple(
+            folder
+            for folder, entry in self.packages.items()
+            if entry.name == package and _name_in(folder) != package
+        )
+
+    def _requirements_of(self, package: str) -> Iterator[tuple[str, Requirer]]:
+        # Each requirement of the package, with the folder of the install that it resolves to.
         installs = {
             folder: entry.version
             for folder, entry in self.packages.items()
             if entry.version is not None and _name_in(folder) == package
         }
-        found: list[Requirer] = []
         for folder, entry in self.packages.items():
             install = _resolve(folder, package, installs) if entry.requires(package) else None
-            if install is not None and flagged(installs[install]):
+            if install is not None:
                 name = entry.name or _name_in(folder) or folder
-                found.append(Requirer(folder=folder, package=name, installed=installs[install]))
-        return tuple(found)
+                yield install, Requirer(folder=folder, package=name, installed=installs[install])
 
 
 def read_lock(text: str) -> LockFile:
