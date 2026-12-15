@@ -1149,8 +1149,8 @@ class Flank(StrEnum):
 class FolderKind(StrEnum):
     """The values that PersonDetail.shared_folders takes.
 
-    The same values serve PersonInvitation.shared_folders, PersonRemoval.withdrawn_folders and
-    RolePermissions.folders.
+    The same values serve PersonInvitation.shared_folders, PersonRemoval.withdrawn_folders,
+    RolePermissions.folders and the argument found_in of remove_misplaced_copy.
     """
 
     SHARED_FOLDER = "SharedFolder"
