@@ -46,6 +46,8 @@ export default defineConfig({
           name: 'node',
           environment: 'node',
           include: ['src/main/**/*.test.ts', 'src/shared/**/*.test.ts', 'scripts/**/*.test.ts'],
+          // Every property draws from the run's seed, fixed unless the run names one (D-1119).
+          setupFiles: ['vitest.seed.ts'],
         },
       },
       {
@@ -54,7 +56,7 @@ export default defineConfig({
           name: 'components',
           environment: 'jsdom',
           include: ['src/renderer/**/*.test.{ts,tsx}'],
-          setupFiles: ['vitest.setup.ts'],
+          setupFiles: ['vitest.seed.ts', 'vitest.setup.ts'],
         },
       },
       {
