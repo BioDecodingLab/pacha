@@ -11,12 +11,13 @@ import uuid
 from collections.abc import Mapping
 from typing import Final
 
+import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 from pydantic import JsonValue
 
 from pacha.shared_kernel.bus import Arrival
-from pacha.shared_kernel.enumerations import PersonStatus, Role
+from pacha.shared_kernel.enumerations import PersonStatus, RefusedActReason, Role
 from pacha.shared_kernel.identifiers import ComputerKeyId, PersonId
 from pacha.shared_kernel.records import Record, Verdict, make_record
 from pacha.shared_kernel.values import ArrivalKey, Fingerprint
@@ -32,6 +33,7 @@ _IKER_KEY: Final = signer_for_test()
 _NADIA: Final = PersonId(uuid.UUID("9c3d4e5f-6a7b-4c8d-8e9f-1a2b3c4d5e6f"))
 _NADIA_KEY: Final = signer_for_test()
 _LINE: Final = Fingerprint("0" * 64)
+_NO_ROLE: Final = "its author held no role that allows it when it arrived"
 
 
 def _record(kind: str, author: PersonId, key: ComputerKeyId, body: dict[str, JsonValue]) -> Record:
@@ -59,11 +61,17 @@ def _founding() -> Record:
     )
 
 
-def _grant(author: PersonId, key: ComputerKeyId, person: PersonId, role: Role) -> Record:
+def _grant(
+    author: PersonId,
+    key: ComputerKeyId,
+    person: PersonId,
+    role: Role,
+    valid_from: dt.datetime = START,
+) -> Record:
     body: dict[str, JsonValue] = {
         "person": str(person),
         "role": role.value,
-        "valid_from": START.isoformat(),
+        "valid_from": valid_from.isoformat(),
         "valid_to": (START + dt.timedelta(days=1)).isoformat(),
     }
     return _record(records.ROLE_GRANT, author, key, body)
@@ -93,6 +101,28 @@ _STEPS: Final = {
     "olga sets iker active": lambda: _iker_person(PersonStatus.ACTIVE),
     "olga revokes iker's key": lambda: _record(
         records.COMPUTER_KEY_REVOCATION, _OLGA, _OLGA_KEY.key, {"computer_key": _IKER_KEY.key}
+    ),
+    "iker revokes his own key": lambda: _record(
+        records.COMPUTER_KEY_REVOCATION, _IKER, _IKER_KEY.key, {"computer_key": _IKER_KEY.key}
+    ),
+    "iker revokes olga's key": lambda: _record(
+        records.COMPUTER_KEY_REVOCATION, _IKER, _IKER_KEY.key, {"computer_key": _OLGA_KEY.key}
+    ),
+    "iker sets himself active": lambda: _record(
+        records.PERSON,
+        _IKER,
+        _IKER_KEY.key,
+        {
+            "person": str(_IKER),
+            "organisation": str(uuid.UUID(int=1)),
+            "status": PersonStatus.ACTIVE.value,
+        },
+    ),
+    "olga deletes iker": lambda: _record(
+        records.PERSON_REMOVAL,
+        _OLGA,
+        _OLGA_KEY.key,
+        {"person": str(_IKER), "organisation": str(uuid.UUID(int=1))},
     ),
     "iker founds again": lambda: _record(
         records.FOUNDING_RECORD,
@@ -178,6 +208,64 @@ def test_an_inactive_member_acts_for_nothing_until_she_is_active_again() -> None
         None,
         None,
     ]
+
+
+def test_a_deleted_member_acts_for_nothing_once_the_deletion_arrived() -> None:
+    steps = ["iker signs up", "olga makes iker an annotator", "iker answers", "olga deletes iker"]
+    arrivals = _arrivals(
+        [
+            *_founded(),
+            *((_STEPS[step](), 5 + n) for n, step in enumerate(steps)),
+            (_STEPS["iker answers"](), 10),
+        ]
+    )
+
+    reasons = _reasons(arrivals)[2:]
+
+    # Iker's first answer arrives before Olga's deletion. UC-36 E2 cannot stop that history,
+    # since another computer may record Iker's answer while Olga chooses (exception X1 of
+    # delete_person). The arrival check judges only the key, access and roles of the deletion's
+    # author (D-370), and the role matrix lets a coordinator delete a person (UC-36, its Delete
+    # path; D-190). Iker's answer that follows the deletion therefore arrives with his access
+    # ended.
+    assert reasons == [None, None, None, None, "its author's access had ended when it arrived"]
+
+
+def test_an_act_of_a_person_who_never_signed_up_counts_for_nothing() -> None:
+    arrivals = _arrivals([*_founded(), (_STEPS["iker answers"](), 5)])
+
+    assert _reasons(arrivals)[-1] == "its author was no member of the organisation when it arrived"
+
+
+@pytest.mark.parametrize(
+    ("act", "reason"),
+    [
+        pytest.param("iker revokes his own key", None, id="his own key"),
+        pytest.param("iker revokes olga's key", _NO_ROLE, id="another person's key"),
+        pytest.param("iker sets himself active", _NO_ROLE, id="his status"),
+    ],
+)
+def test_without_a_coordinators_role_an_annotator_may_revoke_his_own_key_alone(
+    act: str, reason: str | None
+) -> None:
+    steps = ["iker signs up", "olga makes iker an annotator", act]
+    arrivals = _arrivals([*_founded(), *((_STEPS[step](), 5 + n) for n, step in enumerate(steps))])
+    holders = {_IKER_KEY.key: _IKER, _OLGA_KEY.key: _OLGA}
+
+    # Disconnecting his own computer concerns him alone, while a change of his status or of
+    # another person's key asks for a coordinator's role (UC-36 E2).
+    assert _judged([], arrivals, holders)[-1] == (
+        None if reason is None else ActRefusal(RefusedActReason.ACT_NOT_ALLOWED, reason)
+    )
+
+
+def test_a_grant_holds_from_its_first_instant() -> None:
+    starts = START + dt.timedelta(minutes=2)
+    grant = (_grant(_OLGA, _OLGA_KEY.key, _IKER, Role.ANNOTATOR, valid_from=starts), 1)
+    on_time = (_STEPS["iker answers"](), 2)
+    arrivals = _arrivals([*_founded(), (_STEPS["iker signs up"](), 1), grant, on_time])
+
+    assert _reasons(arrivals)[-1] is None
 
 
 def test_a_grant_holds_through_its_last_instant_and_not_after() -> None:

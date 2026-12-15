@@ -14,7 +14,7 @@ from pacha.shared_kernel.errors import UnknownIdentifierError
 from pacha.shared_kernel.files import to_column
 from pacha.shared_kernel.identifiers import ComputerId, ComputerKeyId, PersonId
 from pacha.shared_kernel.record_files import computer_key_of
-from pacha.shared_kernel.records import Record, Verdict, encode_record, fingerprint_of
+from pacha.shared_kernel.records import Record, Verdict, encode_record, fingerprint_of, make_record
 from pacha.synchronisation.domain import (
     ComputerKey,
     FoundingRecord,
@@ -29,6 +29,7 @@ from pacha.synchronisation.exchange_sources import (
 )
 from pacha.synchronisation.key_trust import (
     TrustedKeys,
+    founder_key,
     refused,
     spare_keys,
     vouched_key,
@@ -46,7 +47,7 @@ from pacha.synchronisation.records import (
 from pacha.synchronisation.subscriber import FoundingHandler
 from tests.support.clock import START
 from tests.support.countersigning import NewKeyWaits, new_key_waits
-from tests.support.founding import SHARED, FoundingWorld, waiting_records
+from tests.support.founding import SHARED, FoundingWorld, founding_world, waiting_records
 from tests.support.key_registrations import (
     keep_arrived_in_file,
     keep_waiting,
@@ -241,7 +242,32 @@ def test_a_registration_of_a_new_key_in_a_file_that_another_key_signed_does_not_
 
         keep_waiting(world.own, hers, her_file, world.clock)
 
-        assert waiting_registrations(world.own)[hers.computer_key].body.person == founder
+        registration = waiting_registrations(world.own)[hers.computer_key]
+        assert registration.body.person == founder
+        # A coordinator answers the key of the computer that the registration names (UC-10 V6.1).
+        assert (registration.key().person, registration.key().computer) == (founder, hers.computer)
+
+
+def test_a_registration_whose_body_does_not_read_waits_for_no_answer(tmp_path: Path) -> None:
+    with founded_world(tmp_path) as (world, founder):
+        hers = ComputerKey.create(founder, clock=world.clock)
+        unreadable = make_record(
+            world.clock,
+            record_type=COMPUTER_KEY_REGISTRATION,
+            version=1,
+            author=founder,
+            key=hers.computer_key,
+            body={"person": str(founder)},
+        )
+        keep_waiting_records(world.own, hers, [unreadable], world.clock)
+
+        # A body that does not read registers no key, as the arrival check refuses it (D-370).
+        assert hers.computer_key not in waiting_registrations(world.own)
+
+
+def test_no_key_is_the_founders_before_the_founding_record_arrives(tmp_path: Path) -> None:
+    with founding_world(tmp_path) as world:
+        assert founder_key(world.own) is None
 
 
 @pytest.mark.parametrize(

@@ -289,12 +289,24 @@ exclude_also = [
 ]
 
 [tool.mutmut]
-# mutmut mutates the consensus rule of Annotation and all of Synchronisation and membership.
-# D-1119 scores only the consensus rule in Annotation, since orchestration code holds mutants
-# that change no behaviour, so Annotation's path is the rule's package: the vote and the
-# derivation of each field's state. Synchronisation keeps its whole path, as the strategy scores
-# the module with its record checks.
-source_paths = ["src/pacha/annotation/consensus/", "src/pacha/synchronisation/"]
+# mutmut mutates only the code that D-1119 scores: the consensus rule and the record checks,
+# whose silent errors would spread to every computer. In Annotation that is the rule's package.
+# In Synchronisation and membership it is the seven modules that check a record file at arrival
+# and decide whether its records count, the check of each act and the trust of each key
+# included. written_types.py, which the check of acts reads, stays out: its one function runs
+# while the module loads, before mutmut picks a mutant, so no mutant of it takes effect. On 3
+# December 2026, with all of Synchronisation and membership, mutmut held 7,609 mutants and had
+# tested 5,694 when the nightly run hit its limit of 240 minutes.
+source_paths = [
+  "src/pacha/annotation/consensus/",
+  "src/pacha/synchronisation/arrival_check.py",
+  "src/pacha/synchronisation/incoming.py",
+  "src/pacha/synchronisation/stamps.py",
+  "src/pacha/synchronisation/file_parts.py",
+  "src/pacha/synchronisation/records.py",
+  "src/pacha/synchronisation/act_check.py",
+  "src/pacha/synchronisation/key_trust.py",
+]
 # mutmut runs the tests from its copy in mutants/. The copy holds the source paths and this
 # list, beside tests/, pyproject.toml and uv.lock, which mutmut copies by default. The tests
 # import the core, the models worker and the tools, so each package of the build backend's
@@ -304,8 +316,9 @@ also_copy = ["src/pacha/", "src/pacha_worker/", "tools/", "rust/tests/fixtures/"
 # mutmut adds these options to every pytest run it makes, the runs of each mutant included.
 # mutmut runs the benchmarks without the four pinned cores of their nightly step, beside the
 # node's other work, so a budget there measures the node's load and one slow round stops the
-# whole run. A benchmark of Annotation or Synchronisation would also time mutmut's wrapper of
-# each function. The nightly step of the benchmarks still checks each budget alone (D-1119).
+# whole run. A benchmark of the consensus rule or of a record check would also time mutmut's
+# wrapper of each function. The nightly step of the benchmarks still checks each budget alone
+# (D-1119).
 pytest_add_cli_args = ["--benchmark-skip"]
 # mutmut stops at the first failing test, so a test that cannot pass in its copy leaves every
 # mutant unchecked. The following tests stay out, since none checks how a module behaves: they

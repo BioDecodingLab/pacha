@@ -320,7 +320,7 @@ A pkill by that pattern also kills the shell that runs each check, so the check'
 
 The program runs `bash scripts/nightly.sh` on main once a night, with twelve test workers. The script runs the following steps and exits 1 when any step fails or leaves no status:
 
-1. mutmut over all of Annotation and of Synchronisation and membership, then `tools/mutation_score.py`. This step starts first and runs beside steps 2 to 8. The run writes its byte-code into `build/pycache/`, so no test step changes a file of `src/` or `tests/` while mutmut copies them at its start.
+1. mutmut over the consensus rule and the record checks, then `tools/mutation_score.py`. This step starts first and runs beside steps 2 to 8. The run writes its byte-code into `build/pycache/`, so no test step changes a file of `src/` or `tests/` while mutmut copies them at its start.
 2. The Python tests twice, with two seeds, the network and `private_data` tests included and the Hypothesis profile `nightly`, so a flaky test shows.
 3. The benchmarks, the `nightly` ones included, pinned as in the check benchmarks; mutmut runs only on the other physical cores, so neither thread of a timed core works for it.
 4. pip-audit, for flaws published since the last change.
@@ -330,7 +330,7 @@ The program runs `bash scripts/nightly.sh` on main once a night, with twelve tes
 8. The AppImage's build and tests, through `scripts/installer.sh`. The script syncs the project's packages with `--inexact`, so mutmut stays installed beside it.
 9. The Allure page, in `build/nightly/`, once mutmut has ended.
 
-The program stops a run after 150 minutes, and the steps in a row passed that limit on 25 November 2026: mutmut alone timed the tests one after another for about an hour before its first mutant. With mutmut beside the other steps and the fuzz targets at once, the run lasts as long as the longer of mutmut and steps 2 to 8 together. Each step prints its line in the run's log as it ends, through `scripts/lib/steps.sh`, so a stopped run still shows which steps passed ([D-1119](decisions.md#rules-of-the-code)).
+The program stops a nightly run after 360 minutes, as it has since the run of 3 December 2026 hit the earlier limit of 240 minutes. On 25 November 2026, under a limit of 150 minutes, the steps in a row passed it: mutmut alone timed the tests one after another for about an hour before its first mutant. With mutmut beside the other steps and the fuzz targets at once, the run lasts as long as the longer of mutmut and steps 2 to 8 together. Each step prints its line in the run's log as it ends, through `scripts/lib/steps.sh`, so a stopped run still shows which steps passed ([D-1119](decisions.md#rules-of-the-code)).
 
 Right after `set -uo pipefail`, the script raises its soft limit of processes to the hard limit, as `scripts/check.sh` does and for the same reason: rclone ends at its start when the node's account may start no more threads.
 
@@ -345,6 +345,13 @@ The floors come from [D-1119](decisions.md#rules-of-the-code). A module's share 
 | `shared_kernel`, `annotation`, `synchronisation` | 90% of statements and branches |
 | `models`, `field_register`, `media`, `publication`, `local_api` | 85% of statements and branches |
 | `desktop_shell` | 80% of statements and branches |
+
+The core rules are the consensus rule and the record checks, whose silent errors would spread to every computer, and only they carry a mutation score ([D-1119](decisions.md#rules-of-the-code)). In Python, `source_paths` of `[tool.mutmut]` names the following code:
+
+- the consensus rule's package, `src/pacha/annotation/consensus/`;
+- the record checks, the modules of `src/pacha/synchronisation/` that check a record file at arrival and decide whether its records count: `arrival_check.py`, `incoming.py`, `stamps.py`, `file_parts.py`, `records.py`, `act_check.py` for each act's key, access and roles, and `key_trust.py` for the trust of each file's key.
+
+`written_types.py`, the table of the operations that write each record type, also serves the check of acts, yet stays out: its one function runs while the module loads, before mutmut picks a mutant, so no mutant of it takes effect. mutmut leaves out the rest of Annotation and of Synchronisation and membership, so that the run ends within the program's limit.
 
 The nightly run fails when the tests catch less than 80% of the mutants of the core rules, or less than 90% of the Rust mutants that compile. A mutant that makes a test hang counts as caught, and a Rust mutant that does not compile tests nothing, so it stays out of the share. In the pull-request checks, every Rust mutant on a changed line must be caught. mutmut writes one `.meta` file for each source file it reads, so a run without any fails, since mutmut never read the code; `.meta` files that list no function pass with «no mutants yet». When cargo test fails on cargo-mutants' copy of `rust/` before any mutant, no mutant runs, and the nightly run fails too.
 
@@ -401,4 +408,4 @@ A test that reads a file outside mutmut's copy, such as a page of `docs/` or a f
 
 A crate that a loop's task adds must carry a licence on the list of `rust/deny.toml`, and the pull request states the crate's last release date ([D-1051](decisions.md#technology-of-the-modules)).
 
-The task that creates the consensus rule's package also narrows Annotation's entry in `source_paths` of `[tool.mutmut]` to that package. The mutation score of [D-1119](decisions.md#rules-of-the-code) covers only the consensus rule in Annotation, because the module's orchestration code holds mutants that change no behaviour.
+A new module inside `src/pacha/annotation/consensus/` joins the mutation run by itself. A task that puts a rule of the record check into a new module of Synchronisation and membership adds the module to `source_paths` of `[tool.mutmut]` and to `_SCORED_CODE` in `tests/unit/tools/test_mutation_selection.py`. The tests of that file fail when the two lists differ or when a path names nothing ([D-1119](decisions.md#rules-of-the-code)).
