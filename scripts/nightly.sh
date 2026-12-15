@@ -4,10 +4,10 @@
 # The program on the node runs this script once a night. The script runs the Python tests
 # twice with two seeds, so a test that depends on order or chance shows as flaky. Those runs
 # include the tests marked network and private_data, and Hypothesis draws more examples.
-# The script then runs the benchmarks, mutmut over Annotation and over Synchronisation and
-# membership, and pip-audit for newly published flaws. For the Rust loops it runs proptest
-# with more cases, cargo-fuzz on each target, cargo-mutants over the whole crate and
-# cargo-deny for newly published flaws. The window's tests and journeys follow, the journeys
+# The script then runs the benchmarks, mutmut over the consensus rule and the record checks,
+# and pip-audit for newly published flaws. For the Rust loops it runs proptest with more
+# cases, cargo-fuzz on each target, cargo-mutants over the whole crate and cargo-deny for
+# newly published flaws. The window's tests and journeys follow, the journeys
 # with one retry so a flaky one shows, then npm audit and the AppImage. mutmut runs beside the
 # other steps, since it times every test in one process before its first mutant.
 # PACHA_CHECK_JOBS sets the number of test workers, twelve by default, as the strategy gives the

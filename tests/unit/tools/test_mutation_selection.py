@@ -1,4 +1,9 @@
-"""Tests of the tests, options and files that mutmut runs from its copy in mutants/ (D-1119).
+"""Tests of the code that mutmut mutates, and of what it runs from its copy in mutants/ (D-1119).
+
+D-1119 scores the mutants of the consensus rule and of the record checks only. A source path
+beyond them spends the nightly run on code that D-1119 does not score: with all of
+Synchronisation and membership, mutmut had tested 5,694 of its 7,609 mutants when the nightly
+run of 3 December 2026 hit its limit of 240 minutes.
 
 mutmut stops at the first failing test of its clean run and then checks no mutant, which the
 nightly run shows only the next day. pytest passes over an ignored path or a deselected test
@@ -15,6 +20,21 @@ from typing import Final
 _ROOT: Final = Path(__file__).resolve().parents[3]
 _IGNORE: Final = "--ignore="
 _DESELECT: Final = "--deselect="
+# The consensus rule's package, and the modules of Synchronisation and membership that check a
+# record file at arrival and decide whether its records count (D-1119). written_types.py stays
+# out: its one function runs while the module loads, before mutmut picks a mutant.
+_SCORED_CODE: Final = frozenset(
+    {
+        Path("src/pacha/annotation/consensus"),
+        Path("src/pacha/synchronisation/arrival_check.py"),
+        Path("src/pacha/synchronisation/incoming.py"),
+        Path("src/pacha/synchronisation/stamps.py"),
+        Path("src/pacha/synchronisation/file_parts.py"),
+        Path("src/pacha/synchronisation/records.py"),
+        Path("src/pacha/synchronisation/act_check.py"),
+        Path("src/pacha/synchronisation/key_trust.py"),
+    }
+)
 
 
 def _mutmut_setting(name: str) -> list[str]:
@@ -32,6 +52,21 @@ def _selection(prefix: str) -> list[str]:
 def _test_functions(test_file: Path) -> set[str]:
     tree = ast.parse(test_file.read_text(encoding="utf-8"))
     return {node.name for node in tree.body if isinstance(node, ast.FunctionDef)}
+
+
+def test_mutmut_mutates_exactly_the_consensus_rule_and_the_record_checks() -> None:
+    # mutmut mutates all of src/ when the list is empty, and a missing path drops a scored rule.
+    mutated = {Path(path) for path in _mutmut_setting("source_paths")}
+
+    assert mutated == _SCORED_CODE
+
+
+def test_each_path_that_mutmut_mutates_exists() -> None:
+    # mutmut passes over a path that names nothing, so a renamed record check would leave the
+    # score without a word.
+    mutated = _mutmut_setting("source_paths")
+
+    assert [path for path in mutated if not (_ROOT / path).exists()] == []
 
 
 def test_the_mutation_run_starts_from_every_test_so_a_new_test_joins_it() -> None:

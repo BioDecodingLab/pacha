@@ -14,12 +14,14 @@ import pytest
 
 from pacha.shared_kernel.enumerations import SynchronisationScope, SynchronisationTrigger, TaskKind
 from pacha.shared_kernel.identifiers import RecordId
-from pacha.shared_kernel.records import Verdict
+from pacha.shared_kernel.record_files import write_record_file
+from pacha.shared_kernel.records import Verdict, encode_record
 from pacha.synchronisation.errors import KeyFilesNotRemembered
 from pacha.synchronisation.exchange_store import ExchangeOutcome, FileState
 from pacha.synchronisation.file_parts import last_line_of, record_lines_of
 from pacha.synchronisation.ports import CloudStoreFullError, CloudStoreRefusedError
 from tests.support.exchange_world import SHARED, Computer, World, world_in
+from tests.support.record_check import first_line_for
 
 REQUEST = SynchronisationTrigger.REQUEST
 CLOCK = SynchronisationTrigger.CLOCK
@@ -146,6 +148,54 @@ def test_the_next_file_carries_the_stamps_and_every_computer_counts_the_file(
         assert nadia.arrived()[2].record.type == "FileStamps"
         assert nadia.store.files_in(FileState.WAITING_FOR_STAMPS) == []
         assert _ids(iker) == identifiers
+
+
+def test_carried_stamps_release_no_file_that_names_another_predecessor_than_the_one_held(
+    tmp_path: Path,
+) -> None:
+    with world_in(tmp_path) as world:
+        iker = world.computer("iker")
+        nadia = world.computer("nadia")
+        iker.append(1)
+        iker.synchronise(REQUEST)
+        world.advance()
+        held_back = iker.append(1)
+        world.silence_notaries()
+        iker.synchronise(REQUEST)
+        world.silence_notaries(silent=False)
+        world.advance()
+        iker.synchronise(REQUEST)  # Obtains the stamps and queues them.
+        world.advance()
+        iker.synchronise(REQUEST)  # Sends the third file, which carries them.
+        first, second, third = _stored(world)
+        first_bytes, third_bytes = world.store.files.pop(first), world.store.files.pop(third)
+        # Another file 1 of Iker's key, signed by the key, with another record; the second file
+        # names the original file 1 as its predecessor.
+        other_first = write_record_file(
+            first_line_for(iker.signer, 1, None, folder=SHARED.folder),
+            [encode_record(iker.record(n=9))],
+            iker.signer,
+        )
+        assert other_first.content != first_bytes
+
+        world.advance()
+        nadia.synchronise(REQUEST)  # The second file waits, with no predecessor to check.
+        world.store.write_file(first.replace(".jsonl", "-other.jsonl"), other_first.content)
+        world.advance()
+        nadia.synchronise(REQUEST)  # The other file 1 waits for its stamps.
+        world.store.write_file(third, third_bytes)
+        received = nadia.incoming.receive()
+
+        # The third file releases the second, whose recheck now meets the other file 1 and
+        # refuses the series (UC-10 E14), so only the third file's record arrives. The second
+        # file's state after the refusal depends on the order in which this computer read the
+        # files. Task S3-REPAIR (#648) decides that state, so the test pins only that the second
+        # file is not accepted.
+        refused = nadia.store.file_at(second)
+        assert refused is not None
+        assert refused.state is not FileState.ACCEPTED
+        assert received.records == len(record_lines_of(third_bytes))
+        assert held_back[0].identifier not in _ids(nadia)
 
 
 def test_a_file_half_sent_is_sent_again_whole_and_applied_once(tmp_path: Path) -> None:
@@ -316,7 +366,30 @@ def test_a_byte_for_byte_copy_of_an_applied_file_stays_marked_repeated_and_adds_
         assert copy is not None
         assert len(iker.arrived()) == 2
         assert (original.state, copy.state) == (FileState.ACCEPTED, FileState.REPEATED)
+        assert copy.reason == "the file is a copy of a file that this computer applied already"
         assert copy.arrived_at == original.arrived_at
+
+
+def test_a_file_that_does_not_read_as_a_record_file_is_rejected_with_a_one_line_reason(
+    tmp_path: Path,
+) -> None:
+    with world_in(tmp_path) as world:
+        iker = world.computer("iker")
+        path = "shared/records/2030-01-08/notes.jsonl"
+        # Three empty objects read as lines of JSON, yet the first names no field of a first
+        # line, so the reader's error spans one line per missing field.
+        world.store.write_file(path, b"{}\n{}\n{}\n")
+
+        iker.synchronise(REQUEST)
+
+        # A rejected file keeps its reason (UC-10 E13), which takes the reader's error by its
+        # first line only, so a long error still shows as one line.
+        rejected = iker.store.file_at(path)
+        assert rejected is not None
+        assert rejected.state is FileState.REJECTED
+        assert rejected.reason is not None
+        assert rejected.reason.startswith("the file does not read as a record file: ")
+        assert "\n" not in rejected.reason
 
 
 def test_the_bus_receives_the_records_in_the_order_the_notaries_stamped_them(
