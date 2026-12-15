@@ -25,8 +25,14 @@ python = ["dep:pyo3"]
 # - sha1 0.11.0 and md-5 0.11.0, released on 27 March 2026;
 # - rayon 1.12.0, released on 14 April 2026;
 # - ed25519-dalek 3.0.0, released on 6 July 2026;
-# - serde 1.0.229, released on 18 July 2026;
-# - serde_json 1.0.154, released on 11 October 2026.
+# - serde 1.0.230, released on 8 December 2026;
+# - serde_json 1.0.157, released on 7 December 2026.
+#
+# The wheel ships both serde crates, so cargo-deny fails on a release that has a known flaw or
+# that its authors withdrew (ADR-0011, D-1047). serde therefore requires 1.0.230, since 1.0.229
+# was withdrawn. serde_json requires 1.0.157, the first release free of the advisories
+# RUSTSEC-2026-0649, -0650 and -0659. These requirements keep every lock file off those
+# releases.
 #
 # ed25519-dalek keeps off its default features: the check only verifies, so it needs neither
 # zeroize for secret keys nor the precomputed tables that speed up signing.
@@ -34,8 +40,8 @@ ed25519-dalek = { version = "3.0.0", default-features = false }
 md-5 = "0.11.0"
 pyo3 = { version = "0.30.1", optional = true }
 rayon = "1.12.0"
-serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
 sha1 = "0.11.0"
 sha2 = "0.11.1"
 
