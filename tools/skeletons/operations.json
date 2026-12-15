@@ -9613,6 +9613,25 @@
   ],
   "returns": "None"
  },
+ "remove_misplaced_copy": {
+  "module": "synchronisation",
+  "service": "Synchronisation",
+  "params": [
+   [
+    "coordinator",
+    "pacha.shared_kernel.identifiers.PersonId"
+   ],
+   [
+    "misplaced_copy",
+    "pacha.shared_kernel.dtos.RecordFileRef"
+   ],
+   [
+    "found_in",
+    "pacha.shared_kernel.enumerations.FolderKind"
+   ]
+  ],
+  "returns": "None"
+ },
  "remove_sequence_from_batch": {
   "module": "media",
   "service": "MediaService",

@@ -59,8 +59,8 @@ def _written(annotation: object) -> str:
     raise TypeError(message)
 
 
-def test_the_catalog_lists_667_operations_in_seven_modules() -> None:
-    assert len(CATALOG) == 667
+def test_the_catalog_lists_668_operations_in_seven_modules() -> None:
+    assert len(CATALOG) == 668
     assert len(PACKAGES) == 7
 
 
