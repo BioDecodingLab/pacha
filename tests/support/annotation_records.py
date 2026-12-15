@@ -41,13 +41,14 @@ SEEDED_TABLES: Final = (
 _ORGANISATION: Final = OrganisationId(uuid.UUID(int=3))
 
 
-def replayed_digest(
+def replayed_digest(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # A replay takes the records and each way they may arrive.
     folder: Path,
     records: Sequence[Record],
     *,
     refused: Collection[Record] = (),
     live: PartitionWorld | None = None,
     landing: Sequence[int] | None = None,
+    one_file: Collection[Record] = (),
 ) -> str:
     """Land the records in a fresh file and return that file's digest.
 
@@ -60,6 +61,8 @@ def replayed_digest(
         landing: The positions of the records in the order this computer receives them, with
             a catch-up after each, as files that come late give it; None lands every record
             at once. A record that lands before the checkpoint replays the records after it.
+        one_file: The records of one act, which share a file and so one stamp; the bus then
+            orders them by identifier, whatever order the list gives (D-1091).
 
     Returns:
         The digest of the fresh file.
@@ -75,13 +78,14 @@ def replayed_digest(
         limits = None if live is None else live.limits
         experts = None if live is None else live.experts
         bus.subscribe(AnnotationSubscriber(rebuilt, limits=limits, experts=experts).subscriber)
+        minutes = _minutes(records, {record.identifier for record in one_file})
         arrivals = [
             arrival(
                 record,
                 minute,
                 Verdict.NOT_COUNTED if record.identifier in refused_ids else Verdict.COUNTS,
             )
-            for minute, record in enumerate(records, start=1)
+            for minute, record in zip(minutes, records, strict=True)
         ]
         if landing is None:
             history.land(*arrivals)
@@ -90,6 +94,21 @@ def replayed_digest(
             bus.catch_up()
         bus.catch_up()
         return database_digest(rebuilt.connection)
+
+
+def _minutes(records: Sequence[Record], together: Collection[object]) -> list[int]:
+    # Each record arrives one minute after the one before, and the records of one file share the
+    # minute of the first of them.
+    minutes: list[int] = []
+    file_minute = 0
+    for record in records:
+        if record.identifier in together and file_minute:
+            minutes.append(file_minute)
+            continue
+        minutes.append(minutes[-1] + 1 if minutes else 1)
+        if record.identifier in together:
+            file_minute = minutes[-1]
+    return minutes
 
 
 def _copy_seeded_rows(source: OwnFile, target: OwnFile) -> None:
