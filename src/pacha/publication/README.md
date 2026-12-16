@@ -18,3 +18,5 @@ The [code layout page](../../../docs/code-layout.md) names the six files of
 this package: the service with the module's operations, the subscriber, the
 domain classes, the ports, the exceptions and the tables of the module's own
 SQLite file.
+`records.py` adds the type and the body of each record that the module
+writes, such as the licence record of `set_default_licences`.

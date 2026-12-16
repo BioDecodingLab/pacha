@@ -20,6 +20,7 @@ from pacha.media import records as media_records
 from pacha.media import subscriber as media_subscriber
 from pacha.models import records as models_records
 from pacha.models import subscriber as models_subscriber
+from pacha.publication import records as publication_records
 from pacha.publication import subscriber as publication_subscriber
 from pacha.synchronisation import records as membership_records
 from pacha.synchronisation import subscriber as membership_subscriber
@@ -58,6 +59,7 @@ def _written() -> Iterator[str]:
     yield register_records.REFERENCE_DISTANCE
     yield register_records.NOTES_ANSWER
     yield from (kind.value for kind in models_records.RecordType)
+    yield from (kind.value for kind in publication_records.RecordType)
     yield from (
         membership_records.ORGANISATION,
         membership_records.PERSON,
@@ -91,3 +93,9 @@ def test_each_type_written_under_a_modules_own_name_stands_for_types_that_the_co
 def test_a_coordinators_row_of_a_station_has_the_writers_of_the_station() -> None:
     assert WRITERS["StationForCoordinators"] == RECORD_WRITERS["Station"]
     assert WRITERS["ModelRemoval"] == ("delete_model",)
+
+
+def test_a_licence_record_has_the_writers_of_the_organisation() -> None:
+    # The founder writes the organisation in the founding file, and a coordinator changes its
+    # default licences later (UC-11 V4), so the arrival check admits no other author.
+    assert WRITERS["LicenceRecord"] == ("found_organisation", "set_default_licences")

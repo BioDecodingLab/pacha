@@ -114,6 +114,21 @@ class MembershipRows:
         values = {name: to_column(value) for name, value in vars(organisation).items()}
         self._connection.execute(_INSERT_ORGANISATION, values)
 
+    def put_default_licences(self, data_licence: str | None, media_licence: str | None) -> None:
+        """Set the organisation's two default licences, which every later export starts with.
+
+        A local store holds one organisation (D-776), so the statement names none; before the
+        organisation's row exists, it changes nothing.
+
+        Args:
+            data_licence: The licence of the data, or None for none.
+            media_licence: The licence of the media files, or None for none.
+        """
+        self._connection.execute(
+            'UPDATE "organisation" SET "default_data_licence" = ?, "default_media_licence" = ?',
+            (data_licence, media_licence),
+        )
+
     def put_person(self, body: records.PersonBody) -> None:
         """Write the person, or change what the record changes and leave the rest as it is.
 

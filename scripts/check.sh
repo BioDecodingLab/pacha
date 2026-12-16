@@ -51,6 +51,8 @@ cd "$(dirname "$0")/.." || exit 1
 . scripts/lib/caches.sh
 # shellcheck source=scripts/lib/browsers.sh
 . scripts/lib/browsers.sh
+# shellcheck source=scripts/lib/pull_request.sh
+. scripts/lib/pull_request.sh
 
 # A signal that stops the run makes it print why and stop its checks (D-1119). The trap comes
 # before the first check, because a signal that arrived between the two would end the run
@@ -452,6 +454,29 @@ check_silenced() {
   run python -m tools.silenced_checks "${files[@]}"
 }
 
+# The check holds the lines of docs/ that the branch writes, and the pull request's body, to the
+# writing rules that a script decides (D-1105, D-1112, D-1117). Each decision links to its
+# heading, and the body carries no emoji and no attribution footer. The check reads only the
+# lines that the branch wrote since its base. The pages held 238 table cells of more than two
+# sentences and 567 lists and tables without a colon before them when the check began. This pull
+# request did not write them. The check needs a base like the check «pre-commit» and fails
+# without one. The body comes from scripts/lib/pull_request.sh. A branch that no pull request
+# carries yet has no body, so the check reads docs/ alone. A failure of gh fails the check.
+check_docs_rules() {
+  local base status=0 body="$OUT/pull-request-body.md" options=()
+  base=$(run_base) || {
+    echo "$base"
+    return 1
+  }
+  pull_request_body >"$body" || status=$?
+  case $status in
+    0) options=(--body "$body") ;;
+    1) echo "no pull request carries this commit, so only docs/ is read" ;;
+    *) return 1 ;;
+  esac
+  run python -m tools.docs_rules --since "$base" ${options[@]+"${options[@]}"} docs
+}
+
 # Each commit of the branch since it left main is a Conventional Commit (C6 of D-1063, C21 of
 # D-1066). commitlint refuses an empty range, so a branch without commits of its own passes.
 check_commitlint() {
@@ -680,6 +705,7 @@ start gitleaks check_gitleaks
 start forbidden-paths check_forbidden_paths
 start names check_names
 start silenced-checks check_silenced
+start docs-rules check_docs_rules
 start scenario-flows run python -m tools.scenario_flows --all
 start flow-coverage check_flow_coverage
 start commitlint check_commitlint

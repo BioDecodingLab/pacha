@@ -29,6 +29,8 @@ WRITTEN_AS: Final[Mapping[str, tuple[str, ...]]] = MappingProxyType(
         "EpicollectEntryForCoordinators": ("EpicollectEntry",),
         "HabitatForCoordinators": ("Habitat",),
         "KeptAnswerForCoordinators": ("KeptAnswer",),
+        # Publication's record of the default licences changes the organisation (UC-11 V4).
+        "LicenceRecord": ("Organisation",),
         "MappedQuestionRemoval": ("MappedQuestion",),
         "ModelRemoval": ("Model removal",),
         "PeriodWithoutWorkRemoval": ("PeriodWithoutWork",),

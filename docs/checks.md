@@ -4,7 +4,9 @@
 
 ## Overview
 
-This page lists the checks that `scripts/check.sh` runs on the repository itself for every pull request, and what fails each one; the checks of the code and its tests sit in [repository-layout.md](repository-layout.md). Vale checks the prose of `docs/` against the banned list of the writing directive ([D-1105](decisions.md#rules-of-the-code), C31 of [D-1070](decisions.md#repository-release-and-documents)). gitleaks and the forbidden paths keep secrets, databases, model weights and real media out of the files and the history (C22 and C23 of [D-1066](decisions.md#rules-of-the-code)). The names check compares digests, so no forbidden name ever appears in the repository ([D-1082](decisions.md#repository-release-and-documents)). Two more checks of `tools/` require a reason on each silenced check and a Gherkin scenario for each flow of a use case ([D-1047](decisions.md#rules-of-the-code), [D-412](decisions.md#phase-2-requirements-september-to-november-2026)). A third check, `flow-coverage`, lists which scenarios of the branch's use cases pass and which wait, and fails none of them ([D-1119](decisions.md#rules-of-the-code)). commitlint, pinned in its own npm package, requires each commit of the branch to be a Conventional Commit (C6 of [D-1063](decisions.md#rules-of-the-code), [D-1051](decisions.md#technology-of-the-modules)). The check `commitlint-packages` holds that package's 71 locked packages to the window's rules for known flaws and licences ([D-1119](decisions.md#rules-of-the-code)). The hooks of `.pre-commit-config.yaml` run the same checks before each commit, and the check `pre-commit` gives those hooks only the files that the branch changes, or on main those that the last merge changed ([D-1103](decisions.md#repository-release-and-documents), [D-1119](decisions.md#rules-of-the-code)).
+This page lists the checks that `scripts/check.sh` runs on the repository itself for every pull request, and what fails each one; the checks of the code and its tests sit in [repository-layout.md](repository-layout.md). Vale checks the prose of `docs/` against the banned list of the writing directive ([D-1105](decisions.md#rules-of-the-code), C31 of [D-1070](decisions.md#repository-release-and-documents)). gitleaks and the forbidden paths keep secrets, databases, model weights and real media out of the files and the history (C22 and C23 of [D-1066](decisions.md#rules-of-the-code)). The names check compares digests, so no forbidden name ever appears in the repository ([D-1082](decisions.md#repository-release-and-documents)).
+
+Three more checks of `tools/` require a reason on each silenced check, a Gherkin scenario for each flow of a use case, and the writing rules that a script decides in `docs/` and in the pull request's body ([D-1047](decisions.md#rules-of-the-code), [D-412](decisions.md#phase-2-requirements-september-to-november-2026), [D-1117](decisions.md#how-the-coding-runs)). A fourth check, `flow-coverage`, lists which scenarios of the branch's use cases pass and which wait, and fails none of them ([D-1119](decisions.md#rules-of-the-code)). commitlint, pinned in its own npm package, requires each commit of the branch to be a Conventional Commit (C6 of [D-1063](decisions.md#rules-of-the-code), [D-1051](decisions.md#technology-of-the-modules)). The check `commitlint-packages` holds that package's 71 locked packages to the window's rules for known flaws and licences ([D-1119](decisions.md#rules-of-the-code)). The hooks of `.pre-commit-config.yaml` run the same checks before each commit, and the check `pre-commit` gives those hooks only the files that the branch changes, or on main those that the last merge changed ([D-1103](decisions.md#repository-release-and-documents), [D-1119](decisions.md#rules-of-the-code)).
 
 ## Background
 
@@ -24,6 +26,8 @@ The following table defines each term that this page relies on, with one example
 | silenced check | A comment that turns a rule off for one line or one file. | A Ruff `noqa` comment on a line that prints a summary. |
 | CRUDL use case and basic path | A CRUDL use case creates, retrieves, updates, deletes and lists one kind of thing. Its main flow splits into four basic paths, one each to create, retrieve, update and delete. | UC-12 Manage cameras keeps the basic paths Create, Retrieve, Update and Delete, and its feature file tags each path on its own. |
 | flow tag | The tag of a Gherkin scenario that names its flow: `@flow-main` for the main flow, `@flow-main-create` for one basic path of it, or `@flow-V1` and `@flow-E2` for a variant and an exception. | A scenario of UC-14 V1 carries `@UC-14` and `@flow-V1`. |
+| sentence | The words up to a full stop, a question mark or an exclamation mark that a space and a letter follow. A stop after an abbreviation such as `e.g.` or `vs.`, a stop that closes a quote or a bracket before a lower-case word, and `etc.` before a lower-case word end nothing. | `Read the page. gitleaks scans it.` holds two sentences, and `See e.g. Ch. 3 here.` holds one. |
+| written line | A line of a page that the branch adds or changes since the base of the run, committed or not. | A branch that edits one cell of a page writes that cell's line, and the check reads no other line of the page. |
 
 ## Each check fails on one kind of fault
 
@@ -36,6 +40,7 @@ The following table gives each check of `scripts/check.sh` that this page covers
 | forbidden-paths | The repository's files, including one that `git add -f` stages past `.gitignore` | A file of a forbidden kind, such as `*.pem` or `*.sqlite`, or a file over 5 MiB. |
 | names | The repository's files except the README, and the message of each commit since the merge base | A run of one to five words whose digest is on the list. |
 | silenced-checks | The repository's files | A silenced check without three words of reason on its line. |
+| docs-rules | The lines of `docs/` that the branch wrote, and the pull request's body when one carries the commit | A writing rule of the section below breaks on one of those lines, or the run has no base. |
 | scenario-flows | The feature files and the use-case pages, with `--all` | A scenario without its use-case or flow tag, or a flow of a use case without its scenario. |
 | flow-coverage | `tools/flow_coverage.py` over the use cases that the branch's commit messages or its pull request's body name; GitHub finds the body from the branch's last commit that is no merge. The scenario list prints above the summary ([testing.md](testing.md#acceptance-tests-come-from-the-scenarios-and-the-coding-agent-cannot-change-them)) | Only pytest stopping before it reports. A failing or pending scenario fails nothing. |
 | commitlint | Each commit since the merge base | A message that is not a Conventional Commit. |
@@ -109,6 +114,39 @@ import subprocess  # nosec B404 # the helper runs the repository's own tools.
 ```
 
 Bandit reads every word after `nosec` as a rule code, so its reason follows a second `#`.
+
+## The writing rules of docs/ fail only on the lines that a branch writes
+
+`tools/docs_rules.py` checks the pages of `docs/` and the body of the pull request against the rules of the writing directive that a script decides without judgement ([D-1105](decisions.md#rules-of-the-code), [D-1117](decisions.md#how-the-coding-runs)). The following table gives each rule, what fails it and the rule's source:
+
+| Rule | Fails when | Source |
+| --- | --- | --- |
+| `decision-link` | A decision such as `D-1063` appears outside code without a link to `decisions.md`, or its link names no heading of that page, or a section that does not hold the decision. In `decisions.md`, the first cell of each row of a table headed «Decision» is that decision's own entry and links to nothing. | [D-1117](decisions.md#how-the-coding-runs) |
+| `cell-sentences` | A table cell holds more than two sentences. | Channel 2, rule 20, in the [writing directive](contributing.md#every-text-a-person-reads-follows-channel-2-of-the-writing-directive) |
+| `paragraph-sentences` | A paragraph holds more than seven sentences. | Channel 2, rule 5 |
+| `heading-depth` | A heading goes below level 3. | Part G, rule 10 |
+| `colon-introduction` | A list or a table does not follow a paragraph that ends in a colon, unless the list continues the list before it after a blank line. | Channel 2, rule 2 |
+| `emoji`, `attribution-footer` | A pull request's body holds an emoji, or a line that starts a co-author or session trailer or reads «Generated with Claude». | [D-1112](decisions.md#repository-release-and-documents) |
+
+A code span, a fenced block and an HTML comment are code, so no rule reads them. A block quote, a line that opens an HTML block, a reference definition and a thematic break are no paragraph, so the rule on paragraphs skips them. A decision in them still needs its link. A list or a table right after one of them fails `colon-introduction`, because the sentence that ends in a colon must stand right before it.
+
+A table cell ends at every bar that no backslash escapes, a code span included, as GitHub splits it. A pull request's body meets the rules on decisions, emoji and footers only, because its template fills a form and the body is no page. A decision in a body links to the page by its path, such as `../blob/main/docs/decisions.md#rules-of-the-code`.
+
+The check reads only the lines that the branch writes, because the pages held 238 table cells of more than two sentences, 567 lists and tables without a sentence that ends in a colon, and 24 paragraphs of more than seven sentences when the check began. A page keeps such a fault until a pull request edits its line. A paragraph fails when the branch writes any of its lines, and a list or a table without its sentence fails when the branch writes its first line or the last line of the block before it. A page that git does not track yet counts whole. `python -m tools.docs_rules docs` lists every fault of the pages, the older ones included.
+
+The body comes from the first source that gives one:
+
+1. The file that `PACHA_PR_BODY_FILE` names. A name without a file fails the check, so a mistake in the setting never reads as a missing pull request.
+2. The open pull request of the current branch, which `gh` finds.
+3. The open pull request whose head commit is HEAD, which serves the detached commit that the program checks. GitHub's search lists every pull request that holds the commit, so the lookup keeps the one whose head is HEAD.
+
+`scripts/lib/pull_request.sh` holds the lookup. A branch that no pull request carries has no body, so the check reads the pages alone. A failure of `gh` fails the check, so a network error never reads as a body without faults. An agent checks its body before `gh pr create` with the following command, which reads the body alone:
+
+```sh
+uv run python -m tools.docs_rules --body build/pr-body.md
+```
+
+The check fails with status 2 when `docs/decisions.md` is missing or git cannot compare with the base. The check has no hook, because only a person may edit `.pre-commit-config.yaml`, and the nightly run leaves it out, because that run reads no branch.
 
 ## Each flow of a use case needs its scenario
 
