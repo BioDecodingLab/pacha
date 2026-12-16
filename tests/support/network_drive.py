@@ -83,6 +83,7 @@ def founding_file(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # A t
     *,
     signer: Ed25519Signer | None = None,
     organisation_name: str = ORGANISATION_NAME,
+    organisation: OrganisationId = _ORGANISATION,
     display_name: str | None = FOUNDER_NAME,
     trusted: Ed25519Signer | None = None,
     trusted_name: ComputerKeyId | None = None,
@@ -94,6 +95,8 @@ def founding_file(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # A t
         shared_folder: The organisation's shared folder, as the first line names it.
         signer: The founder's key, which signs the file; a new key by default.
         organisation_name: The name in the Organisation record.
+        organisation: The organisation that the file's records name; one invented organisation
+            by default, so a test that writes two organisations gives the second its own.
         display_name: The founder's display name in her Person record; None leaves it out.
         trusted: The first trusted key that the founding record carries; the signer's by
             default, as a founding writes it.
@@ -106,17 +109,19 @@ def founding_file(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # A t
     """
     signer = signer_for_test() if signer is None else signer
     carried = signer if trusted is None else trusted
-    founding = _founding_body(carried, carried.key if trusted_name is None else trusted_name)
+    founding = _founding_body(
+        carried, carried.key if trusted_name is None else trusted_name, organisation
+    )
     bodies = (
         (record_bodies.FOUNDING_RECORD, founding),
         (
             record_bodies.ORGANISATION,
-            record_bodies.OrganisationBody(organisation=_ORGANISATION, name=organisation_name),
+            record_bodies.OrganisationBody(organisation=organisation, name=organisation_name),
         ),
         (
             record_bodies.PERSON,
             record_bodies.PersonBody(
-                person=_FOUNDER, organisation=_ORGANISATION, display_name=display_name
+                person=_FOUNDER, organisation=organisation, display_name=display_name
             ),
         ),
     )
@@ -124,7 +129,7 @@ def founding_file(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # A t
     made = tuple(before) + tuple(record_of(signer, *part, clock=clock) for part in bodies)
     first = FirstLine(
         format=FORMAT_VERSION,
-        organisation=_ORGANISATION,
+        organisation=organisation,
         folder=shared_folder,
         key=signer.key,
         number=1,
@@ -134,10 +139,12 @@ def founding_file(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # A t
     return FoundingFile(content=written.content, records=made)
 
 
-def _founding_body(carried: Ed25519Signer, named: ComputerKeyId) -> record_bodies.FoundingBody:
+def _founding_body(
+    carried: Ed25519Signer, named: ComputerKeyId, organisation: OrganisationId
+) -> record_bodies.FoundingBody:
     spare = signer_for_test()
     return record_bodies.FoundingBody(
-        organisation=_ORGANISATION,
+        organisation=organisation,
         coordinator=_FOUNDER,
         computer=_COMPUTER,
         computer_key=named,

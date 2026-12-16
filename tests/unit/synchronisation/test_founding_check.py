@@ -2,7 +2,9 @@
 
 The founding record carries the first trusted key, and the Rust check of the file decides
 whether that key signed it (D-268, D-954, D-1046). A record whose line changed after the
-signature no longer counts (D-953), so a founding whose names were edited names nobody.
+signature no longer counts (D-953), so a founding whose names were edited names nobody. The
+reading for sign-up finds the same founding record whether or not its signature checks, so a
+closed folder tells why it stays closed (UC-44 E5, E12).
 """
 
 import uuid
@@ -12,10 +14,10 @@ import pytest
 from pacha.shared_kernel.dtos import ExistingOrganisation
 from pacha.shared_kernel.identifiers import OrganisationId, PersonId
 from pacha.shared_kernel.record_files import write_record_file
-from pacha.shared_kernel.records import encode_record
+from pacha.shared_kernel.records import encode_record, fingerprint_of
 from pacha.synchronisation import records as record_bodies
 from pacha.synchronisation.arrival_check import rust_file_check
-from pacha.synchronisation.founding_check import founding_in
+from pacha.synchronisation.founding_check import founding_in, founding_record_in
 from tests.support.network_drive import (
     FOUNDER_NAME,
     ORGANISATION_NAME,
@@ -29,6 +31,11 @@ from tests.support.records import sample_record, signer_for_test
 _SHARED = "Fauna/folder of the test/shared"
 _OTHER_ORGANISATION = OrganisationId(uuid.UUID("0190f2a4-7c3e-7d1a-9b2c-3d4e5f607201"))
 _OTHER_PERSON = PersonId(uuid.UUID("0190f2a4-7c3e-7d1a-9b2c-3d4e5f607202"))
+_NOT_RECORD_FILES = pytest.mark.parametrize(
+    "content",
+    [b"", b"not a record file\n", b'{"format":1}\n{}\n', founding_file(_SHARED).content[:-1]],
+    ids=["empty", "plain text", "no records", "half sent"],
+)
 
 
 def test_a_founding_file_names_its_organisation_and_the_founder_by_display_name() -> None:
@@ -124,15 +131,31 @@ def test_a_file_without_a_founding_record_names_nobody() -> None:
     assert found is None
 
 
-@pytest.mark.parametrize(
-    "content",
-    [b"", b"not a record file\n", b'{"format":1}\n{}\n', founding_file(_SHARED).content[:-1]],
-    ids=["empty", "plain text", "no records", "half sent"],
-)
+@_NOT_RECORD_FILES
 def test_a_file_that_does_not_read_as_a_record_file_names_nobody(content: bytes) -> None:
     found = founding_in(content)
 
     assert found is None
+
+
+@_NOT_RECORD_FILES
+def test_a_file_that_does_not_read_as_a_record_file_gives_no_founding_reading(
+    content: bytes,
+) -> None:
+    reading = founding_record_in(content)
+
+    assert reading is None
+
+
+def test_the_founding_reading_passes_over_the_records_before_the_founding_record() -> None:
+    signer = signer_for_test()
+    written = founding_file(_SHARED, signer=signer, before=(sample_record(signer.key),))
+
+    reading = founding_record_in(written.content)
+
+    assert reading is not None
+    assert reading.fingerprint == fingerprint_of(encode_record(written.records[1]))
+    assert reading.signature_valid
 
 
 def test_records_of_another_organisation_or_person_and_unread_bodies_are_passed_over() -> None:

@@ -8,7 +8,7 @@ product, without calling the operation under test (D-1047).
 import uuid
 from dataclasses import dataclass
 
-from pacha.shared_kernel.identifiers import ComputerId, ComputerKeyId, PersonId
+from pacha.shared_kernel.identifiers import ComputerId, ComputerKeyId, PersonId, StorageAccountId
 from pacha.shared_kernel.records import Record
 from pacha.synchronisation.records import COMPUTER_KEY_REVOCATION
 from pacha.synchronisation.store import MembershipRows
@@ -41,12 +41,19 @@ class KeyRow:
     revoked: bool
 
 
-def sign_up_lena(world: FoundingWorld, laptop: FoundingWorld) -> PersonId:
+def sign_up_lena(
+    world: FoundingWorld,
+    laptop: FoundingWorld,
+    *,
+    account: StorageAccountId | None = LENA_ACCOUNT,
+) -> PersonId:
     """Sign Lena up on her laptop and hand her records to the founder's computer.
 
     Args:
         world: The founder's computer.
         laptop: A computer that joined the founder's organisation.
+        account: The storage account that she signs up with; None on a network drive, which
+            has no accounts (UC-44 E3).
 
     Returns:
         Lena, a member awaiting a role, whose display name is «Lena A.».
@@ -54,7 +61,7 @@ def sign_up_lena(world: FoundingWorld, laptop: FoundingWorld) -> PersonId:
     request = sign_up_request(
         organisation_of(laptop), full_name="Lena Arce", display_name="Lena A."
     )
-    laptop.service.sign_up(LENA_ACCOUNT, request)
+    laptop.service.sign_up(account, request)
     deliver(laptop, world)
     row = world.own.connection.execute(
         'SELECT "id" FROM "person" WHERE "display_name" = ?', ("Lena A.",)

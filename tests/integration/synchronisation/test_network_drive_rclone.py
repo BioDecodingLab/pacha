@@ -1,13 +1,15 @@
-"""The storage adapter founds on a network drive that rclone's local backend serves.
+"""The storage adapter founds on a network drive that rclone's local backend serves, and opens it.
 
 The drive is a folder of the test, which the variable PACHA_NETWORK_DRIVES names as the drives'
 adapter reads it in a journey (D-1119). rclone serves the drive from the root of the file system,
 as it serves a web storage from the root of a remote (D-263), so a place is a folder's path and
-the founding writes real folders on the disk.
+the founding writes real folders on the disk. A person who signs up on the drive opens the
+organisation's folder herself, and the adapter reads its founding record (UC-44 E3.2).
 """
 
 import string
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 from typing import Final
 
@@ -18,6 +20,7 @@ from hypothesis import strategies as st
 from pacha.shared_kernel.dtos import ExistingOrganisation, SharedFolder, StorageAccess
 from pacha.shared_kernel.enumerations import PlaceKind, StorageKind
 from pacha.shared_kernel.identifiers import StoragePlaceId
+from pacha.shared_kernel.records import encode_record, fingerprint_of
 from pacha.synchronisation.adapters.network_drives import (
     NETWORK_DRIVES_VARIABLE,
     SystemNetworkDrives,
@@ -27,11 +30,18 @@ from pacha.synchronisation.adapters.rclone import (
     RcloneStorageProvider,
     RcloneStore,
 )
-from pacha.synchronisation.domain import COORDINATORS_FOLDER, SHARED_FOLDER, folder_name_of
-from pacha.synchronisation.ports import FolderFound
+from pacha.synchronisation.domain import (
+    COORDINATORS_FOLDER,
+    SHARED_FOLDER,
+    DriveFolder,
+    folder_name_of,
+)
+from pacha.synchronisation.ports import FolderFound, FoundingRecordReading
+from pacha.synchronisation.records import FoundingBody, read_body
 from tests.support.network_drive import (
     FOUNDER_NAME,
     ORGANISATION_NAME,
+    FoundingFile,
     founding_file,
     record_path,
     with_broken_signature,
@@ -151,6 +161,69 @@ def test_a_record_file_whose_signature_fails_names_no_organisation(
     assert found is not None
     assert found.founding is None
     assert path.read_bytes() == with_broken_signature(content)
+
+
+def _write_founded(folder: Path) -> FoundingFile:
+    """Write a founder's first record file into an organisation's folder on the disk."""
+    root = folder.as_posix().strip("/")
+    written = founding_file(f"{root}/{SHARED_FOLDER}")
+    path = Path("/") / record_path(root)
+    path.parent.mkdir(parents=True)
+    path.write_bytes(written.content)
+    return written
+
+
+def test_a_drive_folder_gives_its_founding_record_with_no_sharer(
+    rclone_control: RcloneControl, office: Path
+) -> None:
+    folder = office / "Proyectos" / folder_name_of(ORGANISATION_NAME)
+    written = _write_founded(folder)
+
+    reading = _provider(rclone_control, office).folder_at(DriveFolder(str(folder)))
+
+    assert reading is not None
+    shared = f"{folder.as_posix().strip('/')}/{SHARED_FOLDER}"
+    assert reading.folder == SharedFolder(folder=shared, shared_by="")
+    assert reading.founding_record == FoundingRecordReading(
+        fingerprint=fingerprint_of(encode_record(written.records[0])),
+        organisation=read_body(FoundingBody, written.records[0]).organisation,
+        organisation_name=ORGANISATION_NAME,
+        signature_valid=True,
+    )
+
+
+def _off_the_drives(office: Path) -> Path:
+    folder = office.parent / "elsewhere" / folder_name_of(ORGANISATION_NAME)
+    _write_founded(folder)
+    return folder
+
+
+def _missing(office: Path) -> Path:
+    return office / "Proyectos" / folder_name_of("Nobody")
+
+
+def _without_shared_folder(office: Path) -> Path:
+    folder = office / "Proyectos" / folder_name_of(ORGANISATION_NAME)
+    (folder / COORDINATORS_FOLDER).mkdir(parents=True)
+    return folder
+
+
+@pytest.mark.parametrize(
+    "folder_of",
+    [
+        pytest.param(_off_the_drives, id="a founded folder off the drives"),
+        pytest.param(_missing, id="a missing folder"),
+        pytest.param(_without_shared_folder, id="a folder without its shared folder"),
+    ],
+)
+def test_a_drive_folder_gives_nothing_unless_a_drive_holds_its_shared_folder(
+    rclone_control: RcloneControl, office: Path, folder_of: Callable[[Path], Path]
+) -> None:
+    folder = folder_of(office)
+
+    reading = _provider(rclone_control, office).folder_at(DriveFolder(str(folder)))
+
+    assert reading is None
 
 
 @settings(max_examples=20, deadline=None)
