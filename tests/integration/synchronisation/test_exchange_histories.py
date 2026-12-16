@@ -2,25 +2,31 @@
 
 Three computers of one founded organisation write records and exchange them through a simulated
 cloud store that loses its connection halfway through a file, refuses writes, goes silent,
-hands out a file twice, holds a file back and gives it late, and receives altered copies. The
-coordinator may revoke another computer's key. When the faults end and each computer has
-exchanged a few more times, every computer holds the same records with the same verdicts in the
-same arrival order, nothing is lost and nothing counts twice (D-585, level 1; UC-10 E13 to E18).
+hands out a file twice, holds a file back and gives it late, and receives altered copies. Files
+are also deleted, edited or stripped of their stamps in place, and a computer that holds the
+original uploads it again (D-267). The coordinator may revoke another computer's key. When the
+faults end and each computer has exchanged a few more times, every computer holds the same
+records with the same verdicts in the same arrival order, nothing is lost and nothing counts twice
+(D-585, level 1; UC-10 E13 to E18).
 """
 
+import hashlib
 import tempfile
 from contextlib import ExitStack
 from pathlib import Path
 
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from hypothesis import settings
 from hypothesis import strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, invariant, precondition, rule
 
 from pacha.shared_kernel.enumerations import Role, SynchronisationTrigger
+from pacha.shared_kernel.record_files import Ed25519Signer
 from pacha.synchronisation.act_check import MembershipCheck
 from pacha.synchronisation.exchange_store import FileState
+from pacha.synchronisation.file_parts import with_stamps
 from pacha.synchronisation.ports import CloudStoreFullError
-from tests.support.exchange_world import SHARED, Computer, World, world_in
+from tests.support.exchange_world import SHARED, Computer, HalfWritingStore, World, world_in
 from tests.support.membership import found, grant, person_of, revoke, sign_up
 
 NAMES = ("iker", "nadia", "olga")
@@ -36,7 +42,20 @@ HEALING_ROUNDS = 60
 # The founder's computer, which holds the coordinator role and may revoke the others' keys.
 FOUNDER = NAMES[0]
 # An altered copy goes under a name of its own, so the invariant knows which rejections to expect.
+# The place of a changed byte is drawn with a fixed bound and then fitted to the file, because the
+# files' sizes vary with the random keys, and Hypothesis replays a draw only under equal bounds.
+PLACES = st.integers(min_value=0, max_value=1_000_000)
 ALTERED = "shared/records/altered-"
+
+
+def _signer_of(name: str) -> Ed25519Signer:
+    """Give a computer the same key in every example.
+
+    A file's name carries its key (D-582), and the rules pick files in the order of their names,
+    so Hypothesis replays an example only when each computer keeps its key.
+    """
+    seed = hashlib.sha256(name.encode()).digest()
+    return Ed25519Signer(Ed25519PrivateKey.from_private_bytes(seed))
 
 
 class ExchangeHistory(RuleBasedStateMachine):
@@ -52,13 +71,19 @@ class ExchangeHistory(RuleBasedStateMachine):
         self._world: World = self._stack.enter_context(world_in(Path(folder)))
         self._world.acts = MembershipCheck()
         self._computers: dict[str, Computer] = {
-            name: self._world.computer(name, author=person_of(name)) for name in NAMES
+            name: self._world.computer(name, author=person_of(name), signer=_signer_of(name))
+            for name in NAMES
         }
         self._written: set[object] = set()
-        self._store = self._world.store
         self._held: dict[str, bytes] = {}
         self._copied: dict[str, str] = {}
+        self._edited: set[str] = set()
         self._found()
+
+    @property
+    def _store(self) -> HalfWritingStore:
+        """The world's store, which the rules cut, fill, copy and alter."""
+        return self._world.store
 
     def _found(self) -> None:
         """Found the organisation and make every person an annotator, all exchanged."""
@@ -130,7 +155,7 @@ class ExchangeHistory(RuleBasedStateMachine):
         stamps = content.rfind(b',"stamps":')
         if stamps <= 0:
             return
-        position = data.draw(st.integers(min_value=0, max_value=stamps - 1))
+        position = data.draw(PLACES) % stamps
         content[position] = (content[position] + 1) % 256
         self._store.files[f"{ALTERED}{len(self._store.files)}.jsonl"] = bytes(content)
 
@@ -140,6 +165,43 @@ class ExchangeHistory(RuleBasedStateMachine):
         """A file goes missing from the store; it comes back late, at the end (UC-10 E14)."""
         path = data.draw(st.sampled_from(sorted(self._store.files)))
         self._held[path] = self._store.files.pop(path)
+
+    @precondition(lambda self: bool(self._store.files))
+    @rule(data=st.data())
+    def delete_a_file(self, data: st.DataObject) -> None:
+        """A file goes from the store for good; a computer that holds it uploads it (UC-10 E14)."""
+        del self._store.files[data.draw(st.sampled_from(sorted(self._store.files)))]
+
+    @precondition(lambda self: bool(self._store.files))
+    @rule(data=st.data())
+    def edit_a_file_in_place(self, data: st.DataObject) -> None:
+        """One byte enters the store's own copy before the stamps (UC-10 E13).
+
+        The edit changes the size, which the listing shows; an edit that keeps it waits for the
+        listing of changes (task S2-LIST).
+        """
+        path = data.draw(st.sampled_from(sorted(self._store.files)))
+        content = self._store.files[path]
+        stamps = content.rfind(b',"stamps":')
+        if stamps <= 0:
+            return
+        position = data.draw(PLACES) % stamps
+        self._store.files[path] = content[:position] + b"x" + content[position:]
+        self._edited.add(path)
+
+    @precondition(lambda self: bool(self._store.files))
+    @rule(data=st.data())
+    def remove_the_stamps_in_place(self, data: st.DataObject) -> None:
+        """The stamps go from the store's own copy, so it would count later (UC-10 E16)."""
+        path = data.draw(st.sampled_from(sorted(self._store.files)))
+        try:
+            stripped = with_stamps(self._store.files[path], ())
+        except ValueError:
+            # A file cut halfway holds no last line, so it has no stamps to remove.
+            return
+        if stripped != self._store.files[path]:
+            self._store.files[path] = stripped
+            self._edited.add(path)
 
     @rule(name=st.sampled_from(NAMES[1:]))
     def revoke_a_key(self, name: str) -> None:
@@ -153,12 +215,14 @@ class ExchangeHistory(RuleBasedStateMachine):
 
         A copy without stamps of a file that its author's next file stamped can show its bytes
         only beside its original, so a computer that judges the copy while the original is held
-        back rejects it.
+        back rejects it. A file edited or stripped of its stamps in place is rejected too.
         """
         for computer in self._computers.values():
             rejected = computer.store.files_in(FileState.REJECTED)
             assert all(
-                file.path.startswith(ALTERED) or self._copied.get(file.path) in self._held
+                file.path.startswith(ALTERED)
+                or file.path in self._edited
+                or self._copied.get(file.path) in self._held.keys() | self._edited
                 for file in rejected
             )
 

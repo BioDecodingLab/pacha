@@ -150,52 +150,84 @@ def test_the_next_file_carries_the_stamps_and_every_computer_counts_the_file(
         assert _ids(iker) == identifiers
 
 
-def test_carried_stamps_release_no_file_that_names_another_predecessor_than_the_one_held(
-    tmp_path: Path,
+# The orders in which the store's listings bring the other file 1, file 2 and file 3 to a reader.
+_LISTINGS: dict[str, tuple[tuple[str, ...], ...]] = {
+    "one listing": (("other file 1", "file 2", "file 3"),),
+    "file 2, the other file 1, file 3": (("file 2",), ("other file 1",), ("file 3",)),
+    "file 2 and file 3 before the other file 1": (("file 2", "file 3"), ("other file 1",)),
+}
+
+
+def _files_beside_another_first(world: World, iker: Computer) -> dict[str, tuple[str, bytes]]:
+    """Send Iker's files 1 to 3, file 2 without stamps, then write another file 1 of his key.
+
+    File 3 carries file 2's stamps (D-597), and file 2 names the original file 1 as its
+    predecessor. The other file 1 is signed by Iker's key, holds another record and carries no
+    stamps. The store keeps none of these files, and the test places them.
+
+    Args:
+        world: The world of the test.
+        iker: The author of the files.
+
+    Returns:
+        The path and bytes of the other file 1, file 2 and file 3, under those names.
+    """
+    iker.append(1)
+    iker.synchronise(REQUEST)
+    world.advance()
+    iker.append(1)
+    world.silence_notaries()
+    iker.synchronise(REQUEST)
+    world.silence_notaries(silent=False)
+    world.advance()
+    iker.synchronise(REQUEST)  # Obtains the stamps and queues them.
+    world.advance()
+    iker.synchronise(REQUEST)  # Sends the third file, which carries them.
+    first, second, third = _stored(world)
+    stored = {path: world.store.files.pop(path) for path in (first, second, third)}
+    other_first = write_record_file(
+        first_line_for(iker.signer, 1, None, folder=SHARED.folder),
+        [encode_record(iker.record(n=9))],
+        iker.signer,
+    )
+    assert other_first.content != stored[first]
+    return {
+        "other file 1": (first.replace(".jsonl", "-other.jsonl"), other_first.content),
+        "file 2": (second, stored[second]),
+        "file 3": (third, stored[third]),
+    }
+
+
+@pytest.mark.parametrize("listings", list(_LISTINGS.values()), ids=list(_LISTINGS))
+def test_a_file_that_names_another_predecessor_than_one_waiting_for_stamps_is_rejected(
+    tmp_path: Path, listings: tuple[tuple[str, ...], ...]
 ) -> None:
     with world_in(tmp_path) as world:
         iker = world.computer("iker")
         nadia = world.computer("nadia")
-        iker.append(1)
-        iker.synchronise(REQUEST)
-        world.advance()
-        held_back = iker.append(1)
-        world.silence_notaries()
-        iker.synchronise(REQUEST)
-        world.silence_notaries(silent=False)
-        world.advance()
-        iker.synchronise(REQUEST)  # Obtains the stamps and queues them.
-        world.advance()
-        iker.synchronise(REQUEST)  # Sends the third file, which carries them.
-        first, second, third = _stored(world)
-        first_bytes, third_bytes = world.store.files.pop(first), world.store.files.pop(third)
-        # Another file 1 of Iker's key, signed by the key, with another record; the second file
-        # names the original file 1 as its predecessor.
-        other_first = write_record_file(
-            first_line_for(iker.signer, 1, None, folder=SHARED.folder),
-            [encode_record(iker.record(n=9))],
-            iker.signer,
-        )
-        assert other_first.content != first_bytes
+        files = _files_beside_another_first(world, iker)
 
-        world.advance()
-        nadia.synchronise(REQUEST)  # The second file waits, with no predecessor to check.
-        world.store.write_file(first.replace(".jsonl", "-other.jsonl"), other_first.content)
-        world.advance()
-        nadia.synchronise(REQUEST)  # The other file 1 waits for its stamps.
-        world.store.write_file(third, third_bytes)
-        received = nadia.incoming.receive()
+        for listing in listings:
+            for name in listing:
+                world.store.write_file(*files[name])
+            world.advance()
+            nadia.synchronise(REQUEST)
 
-        # The third file releases the second, whose recheck now meets the other file 1 and
-        # refuses the series (UC-10 E14), so only the third file's record arrives. The second
-        # file's state after the refusal depends on the order in which this computer read the
-        # files. Task S3-REPAIR (#648) decides that state, so the test pins only that the second
-        # file is not accepted.
-        refused = nadia.store.file_at(second)
+        # A file waiting for its stamps holds its place in its series (UC-10 E11.1), so file 2
+        # fails the rule of its series against the other file 1 in every order. Every computer
+        # keeps one state for file 2 (UC-10 E14.2, D-585). Iker counts the records of files 1,
+        # 2 and 3 in that order, and only file 3's records arrive on Nadia's computer.
+        refused = nadia.store.file_at(files["file 2"][0])
         assert refused is not None
-        assert refused.state is not FileState.ACCEPTED
-        assert received.records == len(record_lines_of(third_bytes))
-        assert held_back[0].identifier not in _ids(nadia)
+        assert refused.state is FileState.REJECTED
+        assert refused.reason == (
+            "the file's first line names another previous file than the one that this computer"
+            " holds"
+        )
+        assert refused.content is None
+        counted = _ids(iker)
+        assert len(counted) > 2
+        assert _ids(nadia) == counted[2:]
 
 
 def test_a_file_half_sent_is_sent_again_whole_and_applied_once(tmp_path: Path) -> None:
