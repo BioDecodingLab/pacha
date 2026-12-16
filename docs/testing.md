@@ -339,7 +339,7 @@ A test passes on Windows when it avoids the following:
 
 | A test avoids | Why it fails on Windows | What to write instead |
 | --- | --- | --- |
-| A Linux path in a comparison | `Path` writes «\\» between names, so a path of another system differs. | Give the pure path class of that system: `PurePosixPath("/data/pacha")` in `test_os_disk_lock.py`. Write a path in a message with `as_posix()`. |
+| A Linux path in a comparison | `Path` writes «\\» between names, so a path of another system differs. | Give the pure path class of that system: `PurePosixPath("/data/pacha")` in `test_os_disk_lock.py`. Write a path in a message with `as_posix()`, as the scan of the worker's imports in `test_worker_messages.py` and the check for a missing decision history in `tools/docs_rules.py` do. |
 | A backslash that a program reads as an escape | OpenSSL reads a backslash in its configuration as an escape, so the local notary in `tests/support/synchronisation.py` answered status 500. `shlex.split` drops a backslash from an unquoted command. | Write the path with `as_posix()` in the notary's configuration and join a command with `shlex.join`. |
 | A name that Windows refuses | A folder cannot hold «?» or «:». | Keep the case that Windows holds, such as `data #%`, and skip only the other. |
 | A mode bit | Windows keeps no executable bit, and `chmod(0)` blocks nothing. | Test the executable bit off Windows, and deny a listing there with `icacls`, as `test_adapters.py` does. |
