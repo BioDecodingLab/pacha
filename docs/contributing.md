@@ -150,7 +150,7 @@ The following table says where each half of the key lives:
 | Half | Where it lives | Who reads it |
 | --- | --- | --- |
 | Private | GitHub's encrypted secret `RELEASE_SIGNING_KEY`, in PEM form (C26 of [D-1066](decisions.md#rules-of-the-code)). | The step «Write and sign one version record for each installer», through its environment and nowhere else. |
-| Public | `PUBLIC_HALF` in `src/pacha/desktop_shell/release_key.py`, as the base64 text of the key's DER form. | The core, which refuses every version record while the text is empty, and `tools/release_sign.py`, which refuses a private half that does not match it. |
+| Public | `PUBLIC_HALF` in `src/pacha/desktop_shell/release_key.py`, as the base64 text of the key's DER form. | `scripts/installer.sh` writes it into the installer, and the window hands it to the core. A core given an empty half, or started by no window, reads the constant itself and refuses every version record while the constant is empty; `tools/release_sign.py` refuses a private half that does not match the constant. |
 
 A person with admin rights makes the key once, on a computer that nobody else uses. The following steps make it, and no agent runs them:
 

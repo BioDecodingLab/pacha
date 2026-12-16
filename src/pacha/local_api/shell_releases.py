@@ -13,7 +13,7 @@ from typing import Final
 
 from pacha.desktop_shell.domain import Version
 from pacha.desktop_shell.release_key import packed_release_key
-from pacha.desktop_shell.releases import ReleaseFolder, Releases
+from pacha.desktop_shell.releases import ReleaseFolder, Releases, package_suffix_of
 from pacha.local_api.stand_ins import ReleaseFilesNotBuilt
 from pacha.shared_kernel.services import OUTBOX_FILE
 from pacha.shared_kernel.views import OutboxView, OwnerFile
@@ -42,7 +42,14 @@ def releases_of(folder: Path, work: BackgroundWork, running: Version) -> Release
         task builds its adapter.
     """
     key = packed_release_key()
-    cloud = ReleaseFolder(ReleaseFilesNotBuilt(), key, work, folder / UPDATES_FOLDER, running)
+    cloud = ReleaseFolder(
+        ReleaseFilesNotBuilt(),
+        key,
+        work,
+        folder / UPDATES_FOLDER,
+        running,
+        package_suffix=package_suffix_of(),
+    )
     # Synchronisation and membership owns the outbox, which keeps a file of its own (S2 of D-1061).
     outbox = OutboxView(OwnerFile(folder / OUTBOX_FILE))
     return Releases(cloud, key, outbox, running, cloud.downloads)

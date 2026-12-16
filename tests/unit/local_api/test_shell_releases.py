@@ -7,13 +7,14 @@ import pytest
 
 from pacha.desktop_shell.domain import Version
 from pacha.desktop_shell.release_key import packed_release_key
-from pacha.desktop_shell.releases import ReleaseFolder
+from pacha.desktop_shell.releases import ReleaseFolder, package_suffix_of
 from pacha.local_api.shell_releases import UPDATES_FOLDER, releases_of
 from pacha.local_api.stand_ins import ReleaseFilesNotBuilt
 from pacha.shared_kernel.services import OUTBOX_FILE, OneFolder, RecordOutbox
 from tests.support.desktop_shell import ShellSetup, shell_in
 from tests.support.exchange_world import SHARED
 from tests.support.records import sample_record
+from tests.support.releases import FakeReleaseFiles, InventedReleaseKey, release
 
 
 @pytest.fixture
@@ -89,3 +90,29 @@ def test_the_parts_share_one_set_of_downloads_between_the_folder_and_the_shell(
     assert isinstance(parts.cloud, ReleaseFolder)
     # pylint: disable-next=no-member  # The assertion above shows that the field holds the folder.
     assert parts.downloads is parts.cloud.downloads
+
+
+def test_the_parts_offer_a_computer_only_the_installer_of_its_own_system(
+    tmp_path: Path, shell: ShellSetup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The folder's adapter is not built, so the test hands the wiring a fake files port and a key
+    # that signed the records. The three records are the three installers of one version (C46 to
+    # C48 of D-1075), and the wiring must pass the system's suffix on to the folder.
+    suffix = package_suffix_of()
+    assert suffix is not None, "the tests run on a system that PACHA builds an installer for"
+    files = FakeReleaseFiles()
+    for kind in ("x86_64.AppImage", "x64.exe", "arm64.dmg"):
+        # Of records of one version, the folder offers the one whose signed text sorts last, and
+        # the package name decides it here. This system's name sorts first, so a folder that
+        # offered every record would offer another system's installer (D-592).
+        order = "a" if kind.endswith(suffix) else "z"
+        files.add(release("1.2", package_name=f"{order}-PACHA-1.2.0-{kind}"))
+    monkeypatch.setattr("pacha.local_api.shell_releases.ReleaseFilesNotBuilt", lambda: files)
+    monkeypatch.setattr("pacha.local_api.shell_releases.packed_release_key", InventedReleaseKey)
+
+    parts = releases_of(tmp_path, shell.work, Version(1, 1))
+    # pylint: disable-next=assignment-from-no-return  # The field's type is the port, whose body is empty; the folder answers.
+    offered = parts.cloud.newer_version()
+
+    assert offered is not None
+    assert offered.package.endswith(suffix)
