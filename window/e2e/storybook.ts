@@ -156,8 +156,8 @@ export const test = base.extend<object, Workers>({
 /**
  * Opens one story alone in the page, in a colour mode, and waits until the story can be measured.
  *
- * The wait covers every weight of the typeface and the end of the mode's colour transitions, so
- * axe and the screenshots never read the fallback font or a colour in between.
+ * The wait covers every weight of the typeface, the colour mode and the end of every animation and
+ * transition, so axe and the screenshots never read the fallback font or a colour in between.
  *
  * @param page - The page that shows the story.
  * @param origin - The address at which the page opens the build.
@@ -192,9 +192,9 @@ export async function openStory(
     );
     await document.fonts.ready;
   });
-  // The story sets the mode after its first paint, and under reduced motion the base style sheet
-  // turns every colour change into a 0.01 ms transition. axe and the screenshots wait until the
-  // mode is set and its transitions have ended, so they never read a colour in between.
+  // The story sets the mode after its first paint. axe and the screenshots wait until the mode is
+  // set and every animation and transition has ended: under reduced motion a brief notice still
+  // rises for 0.01 ms, and with motion on a switch's track changes colour over 150 ms (D-1106).
   await page.waitForFunction(
     (expected) => document.documentElement.dataset['mode'] === expected,
     mode,

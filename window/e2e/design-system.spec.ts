@@ -87,8 +87,6 @@ test('the keyboard alone reaches the ten buttons in order, each with a ring 3 px
   for (const expected of names) {
     await page.keyboard.press('Tab');
     const visited = await page.evaluate(() => document.activeElement?.textContent ?? null);
-    // The base style sheet shortens every transition to 0.01 ms under reduced motion, so the
-    // ring takes one frame to show, and toHaveCSS waits for it.
     const focused = page.locator(':focus');
     await expect(focused).toHaveCSS('outline-style', 'solid');
     await expect(focused).toHaveCSS('outline-width', '2px');
@@ -96,6 +94,75 @@ test('the keyboard alone reaches the ten buttons in order, each with a ring 3 px
 
     expect(visited).toBe(expected);
   }
+});
+
+test('under reduced motion an option shows its chosen colours as soon as it is chosen', async ({
+  page,
+  origin,
+  storyIds,
+}) => {
+  await openStory(page, origin, storyIds, 'components-segmented-control--sets');
+  const group = page.getByRole('radiogroup', { name: 'Vista de la secuencia' });
+  const chosenLook = await group.getByRole('radio', { name: 'Etiquetar' }).evaluate((option) => {
+    const style = getComputedStyle(option);
+    return [style.color, style.backgroundColor];
+  });
+
+  // The click and the reading share one task of the page, and the browser draws no frame inside
+  // a task. A transition that the click started would therefore still show the colours of an
+  // option that is not chosen, and axe could read the text of a chosen chip in grey (D-1106).
+  const after = await group
+    .getByRole('radio', { name: 'Pistas y cajas' })
+    .evaluate(async (option: HTMLElement) => {
+      option.click();
+      // React applies the choice in a microtask, which runs before the task ends.
+      await Promise.resolve();
+      const style = getComputedStyle(option);
+      return {
+        state: option.dataset['state'],
+        running: document.getAnimations().length,
+        look: [style.color, style.backgroundColor],
+      };
+    });
+
+  expect(after).toEqual({ state: 'checked', running: 0, look: chosenLook });
+});
+
+// What one click on the switch «Mostrar las cajas» leaves in the light mode, by the state it finds:
+// the other state, no transition running, and the track's fill of that state, «Marca/hoja» when on
+// and «Neutros/interruptor apagado» when off.
+const SWITCH_TOGGLES = [
+  { from: 'unchecked', to: 'checked', running: 0, fill: 'rgb(47, 138, 87)' },
+  { from: 'checked', to: 'unchecked', running: 0, fill: 'rgb(207, 216, 207)' },
+] as const;
+
+test('under reduced motion a switch shows its new state as soon as it is toggled', async ({
+  page,
+  origin,
+  storyIds,
+}) => {
+  await openStory(page, origin, storyIds, 'components-forms--switch-toggles');
+
+  // The segmented option above has no transition of its own, while the switch's style sheet
+  // declares 150 ms on its track and its thumb, which reduced motion must stop as well (D-1106).
+  // The click and the reading share one task, as above. The story's play function toggles the
+  // switch twice and can still be running, so the reading keeps the state that the click found.
+  const toggle = await page
+    .getByRole('switch', { name: 'Mostrar las cajas' })
+    .evaluate(async (track: HTMLElement) => {
+      const from = track.dataset['state'];
+      track.click();
+      // React applies the toggle in a microtask, which runs before the task ends.
+      await Promise.resolve();
+      return {
+        from,
+        to: track.dataset['state'],
+        running: document.getAnimations().length,
+        fill: getComputedStyle(track).backgroundColor,
+      };
+    });
+
+  expect(SWITCH_TOGGLES).toContainEqual(toggle);
 });
 
 test('the arrow keys move the choice of a segmented control that one Tab entered', async ({
