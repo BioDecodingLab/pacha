@@ -72,6 +72,18 @@ TABLES: Final = Tables(
             ") STRICT"
         ),
         (
+            'CREATE TABLE "confidentiality_commitment" (\n'
+            "  -- RecordId: the record that carries the text\n"
+            '  "record" TEXT NOT NULL PRIMARY KEY,\n'
+            '  "organisation" TEXT NOT NULL, -- OrganisationId: whose members accept it\n'
+            '  "text" TEXT NOT NULL, -- str: the text as the coordinator wrote it\n'
+            '  "arrived_at" TEXT, -- Optional[DateTime] (D-371): empty while it waits\n'
+            "  -- bool: the arrival check refused the record (D-370)\n"
+            '  "refused" INTEGER NOT NULL\n'
+            '    CHECK ("refused" IN (0, 1))\n'
+            ") STRICT"
+        ),
+        (
             'CREATE TABLE "countersignature" (\n'
             '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the Countersignature\n'
             '  "key" TEXT NOT NULL, -- ComputerKeyId\n'

@@ -17,7 +17,7 @@ import uuid
 from dataclasses import dataclass
 from typing import Annotated, Final, Literal
 
-from pydantic import Field
+from pydantic import AfterValidator, Field
 
 from pacha.shared_kernel.enumerations import (
     ClientAudience,
@@ -70,6 +70,10 @@ CARD_UPLOAD: Final = "CardUpload"
 # copy of a record file that a coordinator's computer removed from a folder where the copy must not
 # stay.
 MISPLACED_COPY_REMOVAL: Final = "MisplacedCopyRemoval"
+# The type of the record that write_confidentiality_commitment writes: the text that each member
+# accepts at sign-up (UC-46 main.4, D-959). The record goes to the shared folder, because a person
+# who signs up reads that folder before she has a role.
+CONFIDENTIALITY_COMMITMENT: Final = "ConfidentialityCommitment"
 # Version 1 of every type. A change of a body raises its version, and the module keeps one
 # adapter for each old version of each type it owns (D-1093).
 VERSION: Final = 1
@@ -288,6 +292,45 @@ class MisplacedCopyRemovalBody(FrozenModel):
     folder: Annotated[str, Field(min_length=1)]
     number: Annotated[int, Field(ge=1)]
     found_in: FolderKind
+
+
+def is_blank(text: str) -> bool:
+    """Say whether a text holds nothing but white space, such as spaces, tabs and line ends.
+
+    A member must accept something at sign-up, so the command refuses a blank commitment and
+    every reader of a ConfidentialityCommitment record refuses one too (UC-46 main.4, D-959).
+
+    Args:
+        text: The text.
+
+    Returns:
+        True when the text holds no character other than white space.
+    """
+    return not text.strip()
+
+
+def _commitment_text(text: str) -> str:
+    if is_blank(text):
+        message = "a commitment's text needs a character that is not white space"
+        raise ValueError(message)
+    return text
+
+
+class ConfidentialityCommitmentBody(FrozenModel):
+    """The body of a ConfidentialityCommitment record: the text that each member accepts.
+
+    The organisation writes the text, and a person who signs up accepts it before her record is
+    saved (D-959). The coordinator who saves the text accepts it by saving it, so the record is
+    also her acceptance (D-992).
+
+    Attributes:
+        organisation: The organisation whose members accept the text.
+        text: The text as the coordinator wrote it, with at least one character that is not
+            white space.
+    """
+
+    organisation: OrganisationId
+    text: Annotated[str, AfterValidator(_commitment_text)]
 
 
 class PersonRemovalBody(FrozenModel):

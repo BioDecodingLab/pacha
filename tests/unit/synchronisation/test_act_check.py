@@ -18,7 +18,7 @@ from pydantic import JsonValue
 
 from pacha.shared_kernel.bus import Arrival
 from pacha.shared_kernel.enumerations import FolderKind, PersonStatus, RefusedActReason, Role
-from pacha.shared_kernel.identifiers import ComputerKeyId, PersonId
+from pacha.shared_kernel.identifiers import ComputerKeyId, OrganisationId, PersonId
 from pacha.shared_kernel.records import Record, Verdict, make_record
 from pacha.shared_kernel.values import ArrivalKey, Fingerprint
 from pacha.synchronisation import records
@@ -317,6 +317,37 @@ def test_a_removal_of_a_misplaced_copy_by_any_other_role_counts_for_nothing(role
     reasons = _reasons(_removal_by_iker(role))
 
     assert reasons[-1] == "its author held no role that allows it when it arrived"
+
+
+def _commitment_by_iker(role: Role) -> list[ArrivedAct]:
+    # Iker holds one role when his computer writes the text that members accept at sign-up, as
+    # the founding checklist offers a coordinator (UC-46 main.4, D-959).
+    commitment = records.ConfidentialityCommitmentBody(
+        organisation=OrganisationId(uuid.UUID(int=1)),
+        text="I keep private every person whom a photo shows.",
+    )
+    made = [
+        *_founded(),
+        (_STEPS["iker signs up"](), 1),
+        (_grant(_OLGA, _OLGA_KEY.key, _IKER, role), 2),
+        (
+            _record(
+                records.CONFIDENTIALITY_COMMITMENT,
+                _IKER,
+                _IKER_KEY.key,
+                commitment.model_dump(mode="json"),
+            ),
+            3,
+        ),
+    ]
+    return _arrivals(made)
+
+
+@pytest.mark.parametrize("role", sorted(Role))
+def test_a_commitment_counts_only_when_a_coordinator_wrote_it(role: Role) -> None:
+    reasons = _reasons(_commitment_by_iker(role))
+
+    assert reasons[-1] == (None if role is Role.COORDINATOR else _NO_ROLE)
 
 
 @given(

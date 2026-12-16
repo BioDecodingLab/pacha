@@ -669,5 +669,6 @@
   "withdraw_category_automation": {"roles": ["expert"], "any_person": false, "source": "contract"},
   "withdraw_retraining_request": {"roles": ["ML practitioner"], "any_person": false, "source": "contract"},
   "withdraw_training_run": {"roles": ["ML practitioner"], "any_person": false, "source": "contract"},
+  "write_confidentiality_commitment": {"roles": ["coordinator"], "any_person": false, "source": "contract"},
   "write_message": {"roles": ["expert", "specialist", "coordinator"], "any_person": false, "source": "use cases"}
 }

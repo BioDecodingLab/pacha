@@ -10772,6 +10772,21 @@
   ],
   "returns": "None"
  },
+ "write_confidentiality_commitment": {
+  "module": "synchronisation",
+  "service": "Synchronisation",
+  "params": [
+   [
+    "coordinator",
+    "pacha.shared_kernel.identifiers.PersonId"
+   ],
+   [
+    "text",
+    "str"
+   ]
+  ],
+  "returns": "None"
+ },
  "write_message": {
   "module": "annotation",
   "service": "Annotation",

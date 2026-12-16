@@ -2748,6 +2748,21 @@ class ObservationView(ReadOnlyView):
         raise NotImplementedError
 
 
+COMMITMENT_TEXT: Final = (
+    'SELECT "text" FROM "confidentiality_commitment"'
+    ' WHERE "organisation" = ? AND "arrived_at" IS NOT NULL AND "refused" = 0'
+    ' ORDER BY "arrived_at" DESC, "record" DESC LIMIT 1'
+)
+"""The statement that gives an organisation's commitment text, over Synchronisation's file.
+
+The latest record in the order that every computer shares gives the text: the later notary
+stamp of its file, then the record's identifier (D-694, D-1091). A record that waits has no
+place in that order yet, and the row of a record that the arrival check refused gives no text
+(D-370). The statement takes the organisation's identifier. Synchronisation's service and
+``OrganisationView.commitment_text`` both run it, so the two never disagree on the text.
+"""
+
+
 class OrganisationView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
@@ -2757,11 +2772,19 @@ class OrganisationView(ReadOnlyView):
     """
 
     def commitment_text(self, organisation: OrganisationId) -> str:
-        """Reads data that another module offers through this read-only view.
+        """Give the text of the confidentiality commitment that each member accepts at sign-up.
 
-        Steps that call it: get_sign_up_prefill 3.
+        Steps that call it: get_sign_up_prefill 3, through the statement ``COMMITMENT_TEXT``.
+
+        Args:
+            organisation: The organisation whose commitment it is.
+
+        Returns:
+            The text of the latest ConfidentialityCommitment record of the organisation that
+            arrived and counts; empty while none did (D-694, D-959).
         """
-        raise NotImplementedError
+        rows = self._owner_file.rows(COMMITMENT_TEXT, (str(organisation),))
+        return "" if not rows else str(rows[0][0])
 
     def get_settings(self) -> OrganisationSettings:
         """Reads data that another module offers through this read-only view.

@@ -225,7 +225,7 @@ def test_no_step_of_a_new_guide_is_marked_done_and_each_names_a_page_to_open() -
 
 
 def test_the_checklist_has_the_seven_steps_in_the_order_of_the_decision() -> None:
-    checklist = guide.founding_checklist(invited=False)
+    checklist = guide.founding_checklist(committed=False, invited=False)
 
     assert [item.step for item in checklist] == [
         "WriteConfidentialityCommitment",
@@ -239,7 +239,17 @@ def test_the_checklist_has_the_seven_steps_in_the_order_of_the_decision() -> Non
     assert not any(item.marked for item in checklist)
 
 
-def test_inviting_a_person_marks_that_step_and_no_other() -> None:
-    marked = [item.step for item in guide.founding_checklist(invited=True) if item.marked]
+@pytest.mark.parametrize(
+    ("committed", "invited", "expected"),
+    [
+        (False, True, ["InvitePeople"]),
+        (True, False, ["WriteConfidentialityCommitment"]),
+        (True, True, ["WriteConfidentialityCommitment", "InvitePeople"]),
+    ],
+)
+def test_a_written_commitment_and_an_invited_person_each_mark_their_own_step(
+    *, committed: bool, invited: bool, expected: list[str]
+) -> None:
+    checklist = guide.founding_checklist(committed=committed, invited=invited)
 
-    assert marked == ["InvitePeople"]
+    assert [item.step for item in checklist if item.marked] == expected

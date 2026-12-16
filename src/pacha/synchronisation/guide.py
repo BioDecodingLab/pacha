@@ -295,20 +295,26 @@ def client_guide_steps(
     ]
 
 
-def founding_checklist(*, invited: bool) -> tuple[ChecklistItem, ...]:
+def founding_checklist(*, committed: bool, invited: bool) -> tuple[ChecklistItem, ...]:
     """List what is left after founding, each step marked as the founder goes (UC-46 main.4).
 
-    This module knows only whether anyone but the founder belongs to the organisation. The marks
-    of the steps that other modules own wait for their views, so those steps stay unmarked.
+    This module knows whether a coordinator wrote the confidentiality commitment and whether
+    anyone but the founder belongs to the organisation. The marks of the steps that other modules
+    own wait for their views, so those steps stay unmarked.
 
     Args:
+        committed: Whether a coordinator wrote a commitment that the arrival check has not
+            refused (D-959, D-992).
         invited: Whether a person other than the founder belongs to the organisation.
 
     Returns:
         The seven steps in the order of UC-46 main.4: the confidentiality commitment (D-959),
         then the six steps of D-813.
     """
+    marked = {
+        ChecklistStep.WRITE_CONFIDENTIALITY_COMMITMENT: committed,
+        ChecklistStep.INVITE_PEOPLE: invited,
+    }
     return tuple(
-        ChecklistItem(step=str(step), marked=invited and step is ChecklistStep.INVITE_PEOPLE)
-        for step in _CHECKLIST
+        ChecklistItem(step=str(step), marked=marked.get(step, False)) for step in _CHECKLIST
     )

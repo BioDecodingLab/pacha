@@ -656,6 +656,7 @@ ROLE_MATRIX: Final = RoleMatrix(
             "withdraw_category_automation": (_EXPERT,),
             "withdraw_retraining_request": (_ML_PRACTITIONER,),
             "withdraw_training_run": (_ML_PRACTITIONER,),
+            "write_confidentiality_commitment": (_COORDINATOR,),
             "write_message": (_EXPERT_OR_SPECIALIST_OR_COORDINATOR,),
         },
     ),
