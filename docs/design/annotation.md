@@ -868,13 +868,16 @@ The query exists because a mapping line holds a value's identifier alone, and `g
 
 ## How the observation fields keep their versions
 
-The command `create_observation_field` of [UC-43](../use-cases/UC-43.md) is built. A field, a value and a number field's setting are each their own record, and a later change makes a new record that supersedes the version it replaces, so the history keeps every earlier name ([D-265](../decisions.md#records-and-trust), [D-580](../decisions.md#records-and-trust)). The following table gives the records of one act and the rows that the handlers derive from them:
+The commands `create_observation_field` and `update_observation_field` of [UC-43](../use-cases/UC-43.md) are built. A field, a value and a number field's setting are each their own record, and a later change makes a new record that supersedes the version it replaces, so the history keeps every earlier name ([D-265](../decisions.md#records-and-trust), [D-580](../decisions.md#records-and-trust)). The following table gives the records of one act and the rows that the handlers derive from them:
 
 | Record of the act | Written when | Rows derived |
 |---|---|---|
 | `ObservationField`, version 1, whose identifier is the field's | Always; the body holds the whole field, readers included | `observation_field`, `observation_field_dependents`, and `number_field` for a number |
 | `NumberFieldSetting` | The kind is number; it names the rule version in force, the range and the tolerance | `number_field_setting` |
 | `FieldValue`, version 1, one per row with a name | The draft holds values; each takes the next place in the list | `field_value` |
+| `FieldValue`, a later version | An update adds a value to a list field, or renames, defines or retires one | `field_value`, from the version in force |
+| `Species`, version 1, one per row with a name | An update adds a value to the species field; the body holds the scientific name and the rank | `field_value` and `species` |
+| `ObservationField`, a later version | An update renames or describes the field, changes its dependencies or retires it | The field's rows, and for a retirement the open batches (see below) |
 
 The handlers of `pacha.annotation.field_records` keep each version in `field_version`, then rebuild the shown rows from what they keep. `pacha.annotation.field_reads` reads a field back with its values, its dependencies, its dependents, its answers and its version in force. The following table gives the rules that arrival applies ([D-370](../decisions.md#records-and-trust)):
 
@@ -886,11 +889,28 @@ The handlers of `pacha.annotation.field_records` keep each version in `field_ver
 | One individual field | The same rule gives the one place of the individual field to the creation that arrived first ([I-50](../domain-model/annotation.md#rules)). |
 | Any order | Each handler rebuilds the field's rows from every version the file keeps, so a value that arrives before its field shows once the field arrives. A field whose creation does not count shows no value and no setting. |
 | Refused act | A record that fails the arrival check, such as one signed by a person without the expert or coordinator role, leaves no row ([D-801](../decisions.md#phase-2-requirements-september-to-november-2026), CE-6). |
-| Judged once | Each arrival is judged once, from the records that arrived before it, so a replay in arrival order rebuilds the same rows (C52 of [D-1079](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026), [D-1091](../decisions.md#design-points-fixed-before-the-code)). |
+| Change overtaken | Of two changes that replace the same version of a field or of a value, the one whose record arrived first counts, and the other stays in `field_version` with `counts = 0` ([UC-43 E10](../use-cases/UC-43.md)). A version that replaces a version that does not count is not counted either, since she makes both changes again. |
+| Notice to the loser | The notice to the author of the change that lost is not built yet. The query `get_observation_field` of task Q-A9 will tell her, from the row with `counts = 0` ([UC-43 E10.1](../use-cases/UC-43.md)). |
+| Retirement leaves the batches | When a retirement of a field arrives and counts, its rows leave `annotation_batch_asked_fields` for every open batch. A batch that is complete, cancelled or deleted keeps the field its answers were given to. |
+| Batch after the retirement | A batch that arrives or waits after a retirement arrived asks no retired field. A retirement that still waits changes no batch. |
+| Judged once | Each arrival is judged once, from the records that arrived before it, and a record that still waits is judged only when it arrives, so a replay in arrival order rebuilds the same rows (C52 of [D-1079](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026), [D-1091](../decisions.md#design-points-fixed-before-the-code)). |
 
 For example, a coordinator and an expert save «Altura de la vegetación» on two computers before either sees the other's act. The expert's file reaches the cloud first. Every computer then shows the expert's field with its values, and the coordinator's field stays in the history, not counted.
 
 `create_observation_field` refuses a name that another field holds in one of its languages (exception X1), names the field that holds it, and refuses a second individual field (X2) before it writes. It also refuses a draft whose two values share a name ([I-72](../domain-model/annotation.md#rules)).
+
+`update_observation_field` reads the field in the version in force, applies the change in memory through `pacha.annotation.field_changes`, and refuses before it writes. The following table gives the refusals in the order of the sequence diagram, each with its boundary:
+
+| Exception | Refused when | Boundary the tests check |
+|---|---|---|
+| `NameAlreadyHeld` (X1) | A new field name, a new or renamed value name, or a new scientific name clashes with a held one in any language and whatever the capitals, retired ones included. The message names the field, value or species that holds it. | A field may take its own name in other capitals. A value may take the name that another value leaves in the same change. |
+| `DependencyCircle` (X2) | The chosen dependencies lead back to the field; the message names the circle from the field back to itself ([I-14](../domain-model/annotation.md#rules)). | A diamond closes no circle. |
+| `FieldHasCurrentDependents` (X3) | The change retires the field and a field that is not retired depends on it. | The retirement passes once the dependents are retired. |
+| `FieldChangedMeanwhile` (X4) | The field's version in force is not the one that the person read last. | A value that someone else saved moves no field version. |
+
+A change writes its records in the order that the diagram appends them: the added values, the changed values and the field. A value's version never moves the field's, so the field gets a record only when its name, description, dependencies or retirement change. A change that leaves every part as it is writes no act.
+
+For example, an expert renames the value «Camina» of «Qué hace» while a coordinator retires it on another computer. Both changes replace the same version. The record that reaches the cloud first counts on every computer, and the other stays in the history, not counted.
 
 The code decides the following points that the design leaves open. The planner may reopen each ([D-1114](../decisions.md#how-the-coding-runs)):
 
@@ -904,6 +924,19 @@ The code decides the following points that the design leaves open. The planner m
 | Number field | `ObservationField` refuses a field of the kind number that is no `NumberField`, and a `NumberField` of another kind ([I-15](../domain-model/annotation.md#rules), C9 of [D-1066](../decisions.md#rules-of-the-code)). |
 | Draft checks | `refuse_unfit_draft` raises `InvalidInputError` for a draft that the screen never offers: a second species field, a number without its unit, range or tolerance, or with a list, and an individual field with a list ([I-15](../domain-model/annotation.md#rules), [I-50](../domain-model/annotation.md#rules), [D-803](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | Columns of other owners | The handlers never change `fixed`, `model_on`, `camtrap_column` or `models` of a field, since PACHA and Models and datasets own them. |
+| The version she read | The contract names no argument for the version that she read, so the service keeps it in memory for each person and field, as Synchronisation does for a person's record. `_note_field_read` writes it, the task of `get_observation_field` will call it, and her own save writes it again. |
+| No read on record | A person with no read on record meets no `FieldChangedMeanwhile`, since nothing shows what she saw. |
+| Dependencies | `depends_on` of None keeps the dependencies, and an empty set removes them all. |
+| Texts | A text in the original language replaces the original and is never empty. A text in another language replaces or adds the translation, and an empty one removes it ([D-806](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| A wording that is missing | A field without a description starts one with the text she wrote, in the language she wrote it. |
+| Values of a species | `Species` is the value's first record, and a later version is a `FieldValue` record, since no change alters the taxon. The `species` row follows the record that carries the scientific name. |
+| Rank of a species | The rank is the species for a name of two words or more and the genus for one word, because the design gives no table of ranks ([D-293](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| Groups of a species | The class, the order and the family of a row join no group yet. The import of a species table adds them. |
+| Signatures of the changes | `revise`, `revise_values` and `FieldValue.revise` take the trusted time `made_at`, as `create` does, since a domain class never reads the clock. |
+| The circle's walk | The walk lives in `field_rules.dependency_circle`, because a field holds only the identifiers of its neighbours. `ObservationField.circle_through` and `get_dependents` keep their skeletons for the queries that need them. |
+| Left to later tasks | Task A15-BATCHES judges the batches' sequences again after a retirement or a change of dependencies. Task A15-VALUES (#736) adds the arrival rule for value names ([UC-43 E1.1](../use-cases/UC-43.md)). |
+| Names at arrival | The arrival judges no name of an update, so two computers may each add «Venado» and «venado» to one field ([I-72](../domain-model/annotation.md#rules)). No task yet judges a renamed field or a renamed value at its arrival, and the planner may assign it. |
+| A value that someone else saved | The contract's `seen_record` is the record that a change supersedes, so a value that someone else saved moves no version of the field. The scene of [UC-43 E4](../use-cases/UC-43.md) is such a value, yet a rename saved over a value that another computer retired meanwhile meets no E4 and ends renamed and retired. |
 
 ## How a query travels
 

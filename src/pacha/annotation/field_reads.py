@@ -14,8 +14,8 @@ import uuid
 from typing import Any, Final
 
 from pacha.annotation.domain import FieldValue, NumberField, ObservationField, wording_from_json
-from pacha.annotation.field_records import FIELD_VALUE, FieldRows
-from pacha.annotation.field_rules import holds_name, names_of
+from pacha.annotation.field_records import VALUE_TYPES, FieldRows
+from pacha.annotation.field_rules import SpeciesName, holds_name, names_of
 from pacha.shared_kernel.enumerations import (
     AnswerGranularity,
     FieldKind,
@@ -61,6 +61,12 @@ _ALL: Final = _COLUMNS + " ORDER BY id"
 _INDIVIDUAL: Final = _COLUMNS + " WHERE kind = ? ORDER BY id LIMIT 1"
 _DEPENDS_ON: Final = "SELECT depends_on FROM observation_field_dependents WHERE dependents = ?"
 _DEPENDENTS: Final = "SELECT dependents FROM observation_field_dependents WHERE depends_on = ?"
+_ALL_DEPENDENCIES: Final = "SELECT dependents, depends_on FROM observation_field_dependents"
+_CURRENT_DEPENDENTS: Final = (
+    "SELECT d.dependents FROM observation_field_dependents d"
+    " JOIN observation_field o ON o.id = d.dependents WHERE d.depends_on = ? AND o.retired = 0"
+    " ORDER BY d.dependents"
+)
 _ANSWERS: Final = (
     "SELECT COUNT(*) FROM observation o JOIN field_of_a_sequence f"
     " ON f.id = o.field_of_a_sequence WHERE f.field = ?"
@@ -114,6 +120,51 @@ class FieldReads:
             if holds_name(wording_from_json(json.loads(str(row[1]))), names):
                 return self._read(row)
         return None
+
+    def dependencies(self) -> dict[ObservationFieldId, frozenset[ObservationFieldId]]:
+        """Give what every field depends on now, for the walk that looks for a circle (I-14).
+
+        Returns:
+            The fields that each field depends on, by field; a field with none is absent.
+        """
+        grouped: dict[ObservationFieldId, set[ObservationFieldId]] = {}
+        for dependent, depends_on in self._connection.execute(_ALL_DEPENDENCIES):
+            grouped.setdefault(ObservationFieldId(uuid.UUID(str(dependent))), set()).add(
+                ObservationFieldId(uuid.UUID(str(depends_on)))
+            )
+        return {field: frozenset(each) for field, each in grouped.items()}
+
+    def current_dependents(self, field: ObservationFieldId) -> tuple[ObservationField, ...]:
+        """Read the fields that depend on a field and are not retired (UC-43 E11).
+
+        Args:
+            field: The field that others depend on.
+
+        Returns:
+            The current dependents, in the order of their identifiers.
+        """
+        found = (
+            self.find(ObservationFieldId(uuid.UUID(str(row[0]))))
+            for row in self._connection.execute(_CURRENT_DEPENDENTS, (str(field),)).fetchall()
+        )
+        return tuple(each for each in found if each is not None)
+
+    def species_names(self) -> tuple[SpeciesName, ...]:
+        """Give each species that the organisation holds with its common name, retired ones too.
+
+        Returns:
+            The species, in the order of their identifiers (UC-43 E1).
+        """
+        return tuple(
+            SpeciesName(
+                common=wording_from_json(json.loads(str(name))).original,
+                scientific=str(scientific),
+            )
+            for scientific, name in self._connection.execute(
+                "SELECT s.scientific_name, v.name FROM species s JOIN field_value v ON v.id = s.id"
+                " ORDER BY s.id"
+            )
+        )
 
     def find_individual(self) -> ObservationField | None:
         """Find the organisation's individual field, which an organisation has at most once (I-50).
@@ -181,7 +232,7 @@ class FieldReads:
         )
 
     def _values_of(self, field: uuid.UUID) -> tuple[FieldValue, ...]:
-        heads = self._rows.heads(FIELD_VALUE, field)
+        heads = self._rows.heads(VALUE_TYPES, field)
         rows = self._connection.execute(
             "SELECT id, name, definition, shown_first, camtrap_term, added_at, retired, position"
             " FROM field_value WHERE field = ? ORDER BY position, id",

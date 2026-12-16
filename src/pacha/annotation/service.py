@@ -97,6 +97,7 @@ from pacha.annotation.errors import (
     BatchNoLongerOnOffer,
     BatchNothingLeftForHolder,
     CharacteristicAlreadyListed,
+    FieldChangedMeanwhile,
     FieldNoLongerAsked,
     FieldWithoutAnswer,
     FrameAlreadyBoxed,
@@ -119,6 +120,7 @@ from pacha.annotation.errors import (
     SequenceNoLongerInBatch,
     TooManyPeopleForBatch,
 )
+from pacha.annotation.field_changes import FieldChange
 from pacha.annotation.field_reads import FieldReads
 from pacha.annotation.field_rules import (
     level_for,
@@ -751,6 +753,30 @@ class Annotation:
         self._media = media
         self._store = store
         self._limits = limits
+        # The record of the field's version that each person read last, so that
+        # update_observation_field can tell that someone else saved the field since (UC-43 E4).
+        # The contract gives the operation no argument that carries the version, so the service
+        # keeps it per person and field, as Synchronisation does for a person's record. The core
+        # keeps it in memory, since a read that no change follows leaves nothing to record.
+        self._fields_read: dict[tuple[PersonId, ObservationFieldId], RecordId] = {}
+
+    def _note_field_read(self, member: PersonId, field: ObservationFieldId) -> RecordId:
+        """Remember the version of a field that a person sees, and give it.
+
+        The task of ``get_observation_field`` calls it when a person opens a field, and
+        ``update_observation_field`` calls it after her own change, so that her next change
+        compares with what she saw (UC-43 E4).
+
+        Args:
+            member: The person who reads.
+            field: The field she reads.
+
+        Returns:
+            The record of the version in force.
+        """
+        version = self._find_observation_field(field).record
+        self._fields_read[(member, field)] = version
+        return version
 
     def _record_of(
         self,
@@ -8927,7 +8953,8 @@ class Annotation:
 
         Raises:
             NameAlreadyHeld: Another field, or another value of the field, holds a new name in one
-                of its languages, whatever its capitals; retired ones count (UC-43 E1, I-72).
+                of its languages, whatever its capitals; retired ones count. Another species holds
+                a new scientific name. The message names the holder (UC-43 E1, I-72).
             DependencyCircle: The new dependencies make the field depend on itself through the
                 fields it depends on (UC-43 E9, I-14, D-805).
             FieldHasCurrentDependents: The changes retire the field while other current fields
@@ -8935,7 +8962,29 @@ class Annotation:
             FieldChangedMeanwhile: Someone else changed the field after the version she read (UC-43
                 E4, D-698).
         """
-        raise NotImplementedError
+        a_field = self._find_observation_field(field)
+        reads = FieldReads(self._own.connection)
+        change = FieldChange.of(a_field, changes)
+        # The checks read the rows this computer shows. Another computer may hold a name, a
+        # dependency or a version that this one has not received. At arrival only the last is
+        # judged: of two changes that replace one version, the first to arrive counts (UC-43 E10,
+        # D-370). Task A15-VALUES (#736) adds the arrival rule for value names (UC-43 E1.1).
+        change.refuse_held_names(reads)
+        change.refuse_circle(reads)
+        change.refuse_current_dependents(reads)
+        read = self._fields_read.get((member, field))
+        if read is not None and a_field.has_changed_since(read):
+            message = f"the field «{a_field.name.original}» changed after the version she read"
+            raise FieldChangedMeanwhile(message)
+        now = self._clock.now()
+        versions = change.versions(now)
+        records = [self._version_record(each, member, now) for each in versions.in_record_order()]
+        if records:
+            # A change that leaves every part as it is writes no act, since an empty act would
+            # carry no record for the cloud to count (UC-43 main-update.3).
+            self._outbox.append(*records)
+        # She wrote what she sees now, so her next change is no «meanwhile» (UC-43 E4).
+        self._fields_read[(member, field)] = versions.field_record(a_field.record)
 
     def write_message(self, author: PersonId, draft: MessageDraft) -> None:
         """Creates a message on a field of a sequence, as a doubt, a reply or a comment.
