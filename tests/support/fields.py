@@ -24,9 +24,8 @@ from pacha.annotation.field_records import (
     FieldValueHandler,
     NumberFieldSettingHandler,
     ObservationFieldHandler,
-    is_given,
 )
-from pacha.annotation.field_rules import level_for
+from pacha.annotation.field_rules import is_given, level_for
 from pacha.shared_kernel.dtos import LocalisedText, NumberRange, ObservationFieldDraft, ValueDraft
 from pacha.shared_kernel.enumerations import AnswerGranularity, FieldKind, InterfaceLanguage, Role
 from pacha.shared_kernel.identifiers import ComputerKeyId, ObservationFieldId, PersonId, RecordId

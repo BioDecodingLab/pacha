@@ -6,7 +6,8 @@ new record that supersedes the version it replaces, so the history keeps every e
 module shows from what they keep:
 
 - Of two versions that replace the same version, the one whose record arrived first counts, and
-  the other stays in the history marked not counted (D-370, UC-43 E10). A field that PACHA gave
+  the other stays in the history marked not counted (D-370, UC-43 E10). A version that replaces
+  a version that does not count is not counted either (UC-43 E10.2). A field that PACHA gave
   the organisation has no record of its own and an identifier that no record can name, so its
   first change names no version that it replaces, and its body says version 2.
 - A creation counts only when no other field that arrived and counts holds its name first,
@@ -17,6 +18,13 @@ module shows from what they keep:
 - A record of one act reaches a handler in any order, since the records of one file share a
   stamp. No handler therefore waits for another record of its act: each rebuilds the field's
   rows from every version the file keeps.
+
+- A species is the first record of its value and holds the taxon, which no later version
+  changes. A later version of the value is a FieldValue record, and the value's row follows the
+  version in force whichever type it has.
+- A retired field leaves the open annotation batches that ask it once its retirement arrives and
+  counts, since the batch rows of other computers cannot follow a version that only waits here
+  (UC-43 Update step 4, D-370).
 
 Each handler then rebuilds the rows of the field from the versions that count. The rebuilt rows
 depend only on what the file keeps, so a second handing leaves the same rows (C52 of D-1079).
@@ -37,22 +45,25 @@ from pacha.annotation.domain import (
     FieldValue,
     NumberFieldSetting,
     ObservationField,
+    Species,
     wording_from_json,
 )
-from pacha.annotation.field_rules import holds_name, names_of
+from pacha.annotation.field_rules import holds_name, is_given, names_of
 from pacha.annotation.versions import CatalogueVersion, chain_of
-from pacha.shared_kernel.enumerations import FieldKind
+from pacha.shared_kernel.enumerations import BatchState, FieldKind, TaxonRank
 from pacha.shared_kernel.files import OwnFile, to_column
 from pacha.shared_kernel.identifiers import RecordId
 from pacha.shared_kernel.records import Record, Verdict
 from pacha.shared_kernel.values import ArrivalKey, Interval, MultilingualText
 
-_GIVEN_VERSION: Final = 5
 # The fields that PACHA gives, by the Camtrap DP column that only they carry. A version never
 # changes that column, so it names the field whatever name the field's row shows (D-1098).
 _GIVEN_BY_COLUMN: Final = {default.camtrap_column: default for default in DEFAULT_FIELDS}
 OBSERVATION_FIELD: Final = ObservationField.record_type
 FIELD_VALUE: Final = FieldValue.record_type
+SPECIES: Final = Species.record_type
+VALUE_TYPES: Final = (FIELD_VALUE, SPECIES)
+"""The record types whose versions make a value: its first record may be a species."""
 NUMBER_FIELD_SETTING: Final = NumberFieldSetting.record_type
 
 _KEEP_VERSION: Final = (
@@ -78,6 +89,22 @@ _UPSERT_VALUE: Final = (
     " shown_first = excluded.shown_first, camtrap_term = excluded.camtrap_term,"
     " retired = excluded.retired, position = excluded.position"
 )
+# The taxon belongs to the value's first record, which no later version changes, so a row that
+# exists holds the same taxon and a second handing leaves it as it is (C52 of D-1079). The founding
+# and the rule of the sensitive list decide sensitive and identified_individually, so no version's
+# body holds either (D-946).
+_INSERT_SPECIES: Final = (
+    "INSERT INTO species (id, scientific_name, rank, feeding_guild, sensitive,"
+    ' identified_individually, taxonomic_group, "group") VALUES (?, ?, ?, ?, 0, 0, ?, NULL)'
+    " ON CONFLICT (id) DO NOTHING"
+)
+# An open annotation batch asks a field through a row that the batch's own record gave. The
+# retirement of the field takes the row away, and the batch then judges its sequences again
+# (UC-43 Update step 4, D-904).
+_LEAVE_OPEN_BATCHES: Final = (
+    "DELETE FROM annotation_batch_asked_fields WHERE observation_field = ?"
+    " AND annotation_batch IN (SELECT id FROM batch WHERE state = ?)"
+)
 _VERSIONS_OF: Final = (
     "SELECT id, number, supersedes, arrived_stamp, counts, body FROM field_version WHERE entity = ?"
 )
@@ -89,25 +116,8 @@ _CREATED_FIELDS: Final = (
 )
 _VERSIONS_OF_FIELD: Final = (
     "SELECT entity, id, number, supersedes, arrived_stamp, counts, body FROM field_version"
-    " WHERE record_type = ? AND json_extract(body, '$.field') = ?"
+    " WHERE record_type IN ({types}) AND json_extract(body, '$.field') = ?"
 )
-
-
-def is_given(entity: uuid.UUID) -> bool:
-    """Tell whether PACHA gave the field or value to its organisation, which no record created.
-
-    PACHA derives the identifier of each default field and value from the founding record, as a
-    UUID of version 5, and every record's identifier is a UUID of version 7 (D-580). The first
-    change of a given entity therefore names no record that it replaces, and its body's version
-    is 2.
-
-    Args:
-        entity: The field, value or setting.
-
-    Returns:
-        True for a default field or value.
-    """
-    return entity.version == _GIVEN_VERSION
 
 
 def _is_creation(record: Record) -> bool:
@@ -224,6 +234,39 @@ class FieldRows:
             ),
         )
 
+    def is_overtaken(self, record: Record, entity: uuid.UUID) -> bool:
+        """Tell whether a version that arrives lost, to a rival or through the version it replaces.
+
+        Two experts may change one version on two computers. The change whose record arrived
+        first counts, and the other stays in the history marked not counted (UC-43 E10, D-370).
+        A version that replaces a version which does not count is not counted either: the chain
+        leaves it out, and the history says so, since she makes both changes again (UC-43 E10.2).
+
+        Args:
+            record: The version's record.
+            entity: The field or value that it versions.
+
+        Returns:
+            True when another version of the entity replaced the same version and arrived before
+            this one, or when the version that this one replaces does not count. A rival that
+            lost counts here too, since it lost to a version that arrived before it, and that
+            version also arrived before this one.
+        """
+        superseded = record.superseded_record
+        rival = self._connection.execute(
+            "SELECT 1 FROM field_version WHERE entity = ? AND supersedes IS ? AND id != ?"
+            " AND arrived_stamp IS NOT NULL",
+            (str(entity), None if superseded is None else str(superseded), str(record.identifier)),
+        ).fetchone()
+        if rival is not None:
+            return True
+        if superseded is None:
+            return False
+        lost = self._connection.execute(
+            "SELECT 1 FROM field_version WHERE id = ? AND counts = 0", (str(superseded),)
+        ).fetchone()
+        return lost is not None
+
     def forget_version(self, record: RecordId) -> None:
         """Delete the row of a version whose record does not count.
 
@@ -253,12 +296,13 @@ class FieldRows:
         return _chain_of_rows(rows, arrived_only=arrived_only)
 
     def heads(
-        self, record_type: str, field: uuid.UUID
+        self, record_types: tuple[str, ...], field: uuid.UUID
     ) -> dict[uuid.UUID, tuple[CatalogueVersion, dict[str, object]] | None]:
         """Give the version in force of every value or setting of a field, in one read.
 
         Args:
-            record_type: The type of the entities: values or settings.
+            record_types: The types of the entities' records: a value's versions are FieldValue
+                records, and its first record may be a Species; a setting's are its own type.
             field: The field that holds them.
 
         Returns:
@@ -266,9 +310,9 @@ class FieldRows:
             not count.
         """
         grouped: dict[uuid.UUID, list[sqlite3.Row | tuple[object, ...]]] = {}
-        for entity, *columns in self._connection.execute(
-            _VERSIONS_OF_FIELD, (record_type, str(field))
-        ):
+        # The statement's placeholders come from the number of types, never from their text.
+        statement = _VERSIONS_OF_FIELD.format(types=", ".join("?" * len(record_types)))
+        for entity, *columns in self._connection.execute(statement, (*record_types, str(field))):
             grouped.setdefault(uuid.UUID(str(entity)), []).append(tuple(columns))
         heads: dict[uuid.UUID, tuple[CatalogueVersion, dict[str, object]] | None] = {}
         for entity, rows in sorted(grouped.items(), key=lambda item: str(item[0])):
@@ -409,6 +453,33 @@ class FieldRows:
         self._show_settings(field)
         self._show_values(field)
 
+    def is_retired(self, field: uuid.UUID) -> bool:
+        """Tell whether a retirement of the field arrived and counts.
+
+        Only the versions that arrived decide, since a retirement that waits is on its author's
+        computer alone and every other computer would judge a batch without it (D-370).
+
+        Args:
+            field: The field.
+
+        Returns:
+            True when the version in force among the arrived ones is retired.
+        """
+        chain = self.chain(field, arrived_only=True)
+        return bool(chain) and bool(chain[-1][1]["retired"])
+
+    def leave_open_batches(self, field: uuid.UUID) -> None:
+        """Take a retired field out of the open annotation batches that ask it.
+
+        A field whose retirement did not arrive stays where it is, and a batch that is not open
+        keeps the field that its answers were given to (UC-43 Update step 4).
+
+        Args:
+            field: The field.
+        """
+        if self.is_retired(field):
+            self._connection.execute(_LEAVE_OPEN_BATCHES, (str(field), BatchState.OPEN.value))
+
     def _shown(self, field: uuid.UUID) -> bool:
         row = self._connection.execute(
             "SELECT 1 FROM observation_field WHERE id = ?", (str(field),)
@@ -436,12 +507,13 @@ class FieldRows:
         ).fetchall():
             value = uuid.UUID(str(found))
             if value not in kept and not is_given(value):
+                self._connection.execute("DELETE FROM species WHERE id = ?", (str(value),))
                 self._connection.execute("DELETE FROM field_value WHERE id = ?", (str(value),))
 
     def _show_settings(self, field: uuid.UUID) -> None:
         key = str(field)
         self._connection.execute("DELETE FROM number_field_setting WHERE number_field = ?", (key,))
-        for entity, head in self.heads(NUMBER_FIELD_SETTING, field).items():
+        for entity, head in self.heads((NUMBER_FIELD_SETTING,), field).items():
             if head is None:
                 continue
             body = head[1]
@@ -461,9 +533,27 @@ class FieldRows:
                 ),
             )
 
+    def _show_species(self, value: uuid.UUID) -> None:
+        # The taxon belongs to the record that carries it, the value's first, which no later
+        # version changes. A value of another field has no such record.
+        first = next((body for _, body in self.chain(value) if "scientific_name" in body), None)
+        if first is None:
+            return
+        group = first["taxonomic_group"]
+        self._connection.execute(
+            _INSERT_SPECIES,
+            (
+                str(value),
+                _text(first, "scientific_name"),
+                TaxonRank(_text(first, "rank")).value,
+                None if first["feeding_guild"] is None else _text(first, "feeding_guild"),
+                None if group is None else str(group),
+            ),
+        )
+
     def _show_values(self, field: uuid.UUID) -> None:
         key = str(field)
-        heads = self.heads(FIELD_VALUE, field)
+        heads = self.heads(VALUE_TYPES, field)
         self._forget_values(field, kept={entity for entity, head in heads.items() if head})
         for entity, head in heads.items():
             if head is None:
@@ -483,6 +573,7 @@ class FieldRows:
                     int(str(body["position"])),
                 ),
             )
+            self._show_species(entity)
 
 
 def _text(body: Mapping[str, object], name: str) -> str:
@@ -517,9 +608,13 @@ class ObservationFieldHandler:
             self._rows.forget_version(record.identifier)
         else:
             counts = True
-            if arrival is not None and _is_creation(record):
-                counts = not self._rows.is_taken(
-                    field, wording_from_json(body["name"]), FieldKind(str(body["kind"]))
+            if arrival is not None:
+                counts = not (
+                    self._rows.is_taken(
+                        field, wording_from_json(body["name"]), FieldKind(str(body["kind"]))
+                    )
+                    if _is_creation(record)
+                    else self._rows.is_overtaken(record, field)
                 )
             self._rows.keep_version(record, arrival, field, counts=counts)
         touched = {field}
@@ -531,6 +626,10 @@ class ObservationFieldHandler:
             touched.update(self._rows.judge_waiting_creations())
         for each in sorted(touched, key=str):
             self._rows.show_field(each)
+        # A retirement takes effect for the batches when it arrives, and only the versions that
+        # arrived tell whether the field is retired, so a waiting record changes nothing here. A
+        # second handing finds the rows gone (C52 of D-1079).
+        self._rows.leave_open_batches(field)
 
 
 class FieldValueHandler:
@@ -551,10 +650,12 @@ class FieldValueHandler:
             record: The version's record; its verdict is None while it waits.
             arrival: The record's arrival key, or None while it waits.
         """
+        value = _uuid(record.body, "value")
         if record.verdict is Verdict.NOT_COUNTED:
             self._rows.forget_version(record.identifier)
         else:
-            self._rows.keep_version(record, arrival, _uuid(record.body, "value"), counts=True)
+            overtaken = arrival is not None and self._rows.is_overtaken(record, value)
+            self._rows.keep_version(record, arrival, value, counts=not overtaken)
         self._rows.show_field(_uuid(record.body, "field"))
 
 
@@ -585,6 +686,6 @@ class NumberFieldSettingHandler:
         self._rows.show_field(_uuid(record.body, "field"))
 
 
-FIELD_TABLES: Final = ("field_version", "number_field_setting")
+FIELD_TABLES: Final = ("field_version", "number_field_setting", "species")
 """The tables that only these handlers write, every row of each; the field and value tables that
 the founding also writes keep their place in the subscriber's own list."""

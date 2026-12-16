@@ -17,12 +17,20 @@ import uuid
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, replace
 from types import MappingProxyType
-from typing import Any, ClassVar, Final, NewType, Self
+from typing import Any, ClassVar, Final, NewType, Self, TypedDict
 
 from pydantic import JsonValue
 
 from pacha.annotation.consensus.draw import draw
-from pacha.annotation.field_rules import definition_of, wording_of
+from pacha.annotation.field_rules import (
+    TextPurpose,
+    definition_of,
+    is_given,
+    rank_of,
+    reworded,
+    texts_for,
+    wording_of,
+)
 from pacha.annotation.frames import FrameOrder
 from pacha.shared_kernel.dtos import (
     AnimalToIdentify,
@@ -2930,6 +2938,27 @@ class NotPublicMark:
         raise NotImplementedError
 
 
+class _Following(TypedDict):
+    """The three attributes that a next version of a field or a value sets for its history."""
+
+    version: int
+    record: RecordId
+    supersedes: RecordId | None
+
+
+def _following(
+    identifier: uuid.UUID, version: int, record: RecordId, made_at: dt.datetime
+) -> _Following:
+    # The next version of a field or value names the record it replaces. A field or value that
+    # PACHA gave has no record of its own, so its first change replaces nothing and says version
+    # 2 (D-580). The new record's identifier starts with the trusted time of the act.
+    return _Following(
+        version=version + 1,
+        record=RecordId(new_record_id(made_at)),
+        supersedes=None if is_given(identifier) and version == 1 else record,
+    )
+
+
 @dataclass(frozen=True, kw_only=True)
 # pylint: disable-next=too-many-public-methods,too-many-instance-attributes  # The design gives each method; D-580's versions and the derived reads add attributes.
 class ObservationField:
@@ -3094,6 +3123,11 @@ class ObservationField:
     ) -> "list[FieldValue]":
         """Create one value of this field for each row of the draft, in the order of the rows.
 
+        The species field takes a Species for each row, with the scientific name that the row
+        gives and the rank that the name shows (UC-43 V2, Q2, Q6, Q7). The class, the order and
+        the family of a row join no group yet, since the groups enter with the table's import
+        (D-768).
+
         Steps that call it: create_observation_field 8, add_field_values 8, update_observation_field
         7, split_value 4 and merge_values 4.
 
@@ -3106,47 +3140,99 @@ class ObservationField:
             The new values, in the order of the rows.
         """
         return [
-            FieldValue.create(
-                self,
-                wording_of(row.name, row.original_language, row.name_translations),
-                definition_of(row.original_language, row.definitions),
-                row.camtrap_term,
-                added_at,
-                position=first_position + place,
-            )
+            self._new_value(row, first_position + place, added_at)
             for place, row in enumerate(row for row in rows if row.name.strip())
         ]
+
+    def _new_value(self, row: ValueDraft, position: int, added_at: dt.datetime) -> "FieldValue":
+        # A row of the species field becomes a Species, and a row of any other list a FieldValue.
+        name = wording_of(row.name, row.original_language, row.name_translations)
+        definition = definition_of(row.original_language, row.definitions)
+        if self.kind is not FieldKind.SPECIES:
+            return FieldValue.create(
+                self, name, definition, row.camtrap_term, added_at, position=position
+            )
+        scientific_name = " ".join((row.scientific_name or "").split())
+        return Species.create(
+            self,
+            name,
+            definition,
+            row.camtrap_term,
+            scientific_name,
+            rank_of(scientific_name),
+            row.feeding_guild,
+            None,
+            added_at,
+            position=position,
+        )
 
     def circle_through(self, depends_on: set[ObservationFieldId]) -> "list[ObservationField]":
         """Derived query: computes its answer from stored data and changes nothing.
 
-        Steps that call it: update_observation_field 4 and list_dependency_circle 3.
+        Steps that call it: list_dependency_circle 3. The walk that update_observation_field
+        needs lives in ``field_rules.dependency_circle``, since a field holds only the
+        identifiers of its neighbours.
         """
         raise NotImplementedError
 
     def get_dependents(self) -> "set[ObservationField]":
         """Basic query: returns stored data and changes nothing.
 
-        Steps that call it: update_observation_field 5, delete_observation_field 4,
-        restrict_observation_field 4 and list_dependent_fields 3.
+        Steps that call it: delete_observation_field 4, restrict_observation_field 4 and
+        list_dependent_fields 3. The check that update_observation_field makes reads the current
+        dependents through ``FieldReads.current_dependents``.
         """
         raise NotImplementedError
 
     def has_changed_since(self, version: RecordId) -> bool:
-        """Derived query: computes its answer from stored data and changes nothing.
+        """Tell whether someone saved the field after the version that a person read.
+
+        The version in force is the field's last record that counts. A value's change makes a new
+        version of the value and none of the field, so only a change of the field itself moves it
+        (UC-43 E4).
 
         Steps that call it: update_observation_field 6.
+
+        Args:
+            version: The record of the version she read.
+
+        Returns:
+            True when the version in force is another record.
         """
-        raise NotImplementedError
+        return self.record != version
 
     def revise_values(
-        self, text_changes: list[TextChange], retired_values: set[FieldValueId]
+        self,
+        text_changes: list[TextChange],
+        retired_values: set[FieldValueId],
+        *,
+        made_at: dt.datetime,
     ) -> "list[FieldValue]":
-        """Delegated step: carries out part of an operation on the data this object holds.
+        """Make the next version of each value that she renamed, defined or retired.
+
+        A value whose version would hold what it holds now gets no version, so a retirement of a
+        retired value and a name written again leave no record (UC-43 main-update.1).
 
         Steps that call it: update_observation_field 8.
+
+        Args:
+            text_changes: The texts she wrote; a change of a value names it.
+            retired_values: The values she retired.
+            made_at: The trusted time of the act, which starts each new identifier (D-580).
+
+        Returns:
+            The new versions, in the order of the field's list.
         """
-        raise NotImplementedError
+        revised: list[FieldValue] = []
+        for value in self.values:
+            name = reworded(value.name, texts_for(text_changes, TextPurpose.NAME, value.id))
+            definition = reworded(
+                value.definition, texts_for(text_changes, TextPurpose.DEFINITION, value.id)
+            )
+            retired = value.retired or value.id in retired_values
+            if (name, definition, retired) != (value.name, value.definition, value.retired):
+                revised.append(value.revise(name, definition, retired=retired, made_at=made_at))
+        return revised
 
     def revise(
         self,
@@ -3155,12 +3241,31 @@ class ObservationField:
         *,
         retired: bool,
         depends_on: set[ObservationFieldId] | None,
+        made_at: dt.datetime,
     ) -> "ObservationField":
-        """Basic command: changes one attribute or one link of this object.
+        """Make the next version of the field, which replaces the version it changes.
 
         Steps that call it: update_observation_field 9.
+
+        Args:
+            name: The new name with its translations, or None to keep the name.
+            description: The new description, or None to keep it.
+            retired: Whether the new version is retired; a retired field stays retired.
+            depends_on: The fields it depends on now, or None to keep them; an empty set removes
+                every dependency.
+            made_at: The trusted time of the act, which starts the new identifier (D-580).
+
+        Returns:
+            The next version, which keeps the unit of a number field.
         """
-        raise NotImplementedError
+        return replace(
+            self,
+            name=self.name if name is None else name,
+            description=self.description if description is None else description,
+            retired=self.retired or retired,
+            depends_on=self.depends_on if depends_on is None else frozenset(depends_on),
+            **_following(self.id, self.version, self.record, made_at),
+        )
 
     def is_in_use(self) -> bool:
         """Derived query: computes its answer from stored data and changes nothing.
@@ -3394,13 +3499,41 @@ class FieldValue:
         }
 
     def revise(
-        self, name: MultilingualText | None, definition: MultilingualText | None, *, retired: bool
+        self,
+        name: MultilingualText | None,
+        definition: MultilingualText | None,
+        *,
+        retired: bool,
+        made_at: dt.datetime,
     ) -> "FieldValue":
-        """Basic command: changes one attribute or one link of this object.
+        """Make the next version of the value, which replaces the version it changes.
+
+        The version is a record of the type FieldValue, also for a species, whose scientific name
+        and rank the first record keeps and no change alters (UC-43 main-update.1).
 
         Steps that call it: update_observation_field 8.1.
+
+        Args:
+            name: The new name with its translations, or None to keep it.
+            definition: The new one-line definition, or None to keep it.
+            retired: Whether the new version is retired; a retired value stays retired.
+            made_at: The trusted time of the act, which starts the new identifier (D-580).
+
+        Returns:
+            The next version.
         """
-        raise NotImplementedError
+        return FieldValue(
+            id=self.id,
+            field=self.field,
+            name=self.name if name is None else name,
+            definition=self.definition if definition is None else definition,
+            shown_first=self.shown_first,
+            camtrap_term=self.camtrap_term,
+            added_at=self.added_at,
+            retired=self.retired or retired,
+            position=self.position,
+            **_following(self.id, self.version, self.record, made_at),
+        )
 
     def destroy(self) -> "RemovalRecord":
         """Destroys this object.
@@ -6897,24 +7030,40 @@ class ValueImport:
         raise NotImplementedError
 
 
-# pylint: disable-next=abstract-method  # Its inherited bodies are skeletons.
+@dataclass(frozen=True, kw_only=True)
+# pylint: disable-next=abstract-method,too-many-instance-attributes  # Its inherited bodies are skeletons; its record adds the group.
 class Species(FieldValue):
     """A value of the species field: one taxon of the organisation's species list.
 
     Example: Tapirus pinchaque. The value carries its rank and its class, order and family.
 
     A kind of FieldValue whose method create takes another signature; point O9 of
-    docs/code-layout.md gives the decision (C11 of D-1066).
+    docs/code-layout.md gives the decision (C11 of D-1066). The species is its own record,
+    whose body holds the whole value and its taxon; a later version of the value is a FieldValue
+    record, since no change alters the taxon (UC-43 main-update.1).
+
+    Attributes:
+        scientific_name: The taxon's scientific name, which no other species holds (UC-43 E1).
+        rank: The rank that the name shows: species or genus (UC-43 V2).
+        feeding_guild: The species' feeding guild, or None.
+        taxonomic_group: The group of its family, order or class, or None while it joins none
+            (A196).
+        sensitive: Whether the species is on the organisation's sensitive list; a coordinator
+            decides it in UC-37, so a new species is not.
+        identified_individually: Whether the organisation tells its animals apart.
     """
+
+    record_type: ClassVar[str] = "Species"
 
     scientific_name: str
     rank: TaxonRank
-    feeding_guild: str | None
-    sensitive: bool
-    identified_individually: bool
+    feeding_guild: str | None = None
+    taxonomic_group: TaxonomicGroupId | None = None
+    sensitive: bool = False
+    identified_individually: bool = False
 
     @classmethod
-    def create(  # type: ignore[override]  # noqa: PLR0913, PLR0917  # pylint: disable=arguments-differ,too-many-arguments,too-many-positional-arguments  # The class diagram fixes this method's parameters.
+    def create(  # type: ignore[override]  # noqa: PLR0913, PLR0917  # pylint: disable=arguments-differ,too-many-arguments,too-many-positional-arguments  # The class diagram fixes the parameters.
         cls,
         field: ObservationField,
         name: MultilingualText,
@@ -6925,13 +7074,58 @@ class Species(FieldValue):
         feeding_guild: str | None,
         taxonomic_group: TaxonomicGroupId | None,
         added_at: dt.datetime,
+        *,
+        position: int,
     ) -> Self:
-        """Creates an object of this class with its mandatory attributes and links.
+        """Create version 1 of a new species of the species field, which the actor added.
 
         Steps that call it: add_field_values 8.3, update_observation_field 7.3, split_value 4.3 and
         merge_values 4.3.
+
+        Args:
+            field: The species field.
+            name: The species' common name with its translations.
+            definition: Its one-line definition, or None.
+            camtrap_term: The Camtrap DP term it exports as, or None.
+            scientific_name: Its scientific name.
+            rank: The rank that the name shows.
+            feeding_guild: Its feeding guild, or None.
+            taxonomic_group: The group of its family, order or class, or None.
+            added_at: The trusted time of the act, which starts the new identifier (D-580).
+            position: Its place in the field's list, from 0.
+
+        Returns:
+            The species' first version, whose record is the species itself.
         """
-        raise NotImplementedError
+        identifier = new_record_id(added_at)
+        return cls(
+            id=FieldValueId(identifier),
+            field=field.id,
+            name=name,
+            definition=definition,
+            camtrap_term=camtrap_term or None,
+            added_at=added_at,
+            position=position,
+            record=RecordId(identifier),
+            scientific_name=scientific_name,
+            rank=rank,
+            feeding_guild=feeding_guild or None,
+            taxonomic_group=taxonomic_group,
+        )
+
+    def body(self) -> dict[str, JsonValue]:
+        """Write the version as the body of its record: the whole value and its taxon.
+
+        Returns:
+            The body of the value, with its scientific name, rank, feeding guild and group.
+        """
+        return {
+            **super().body(),
+            "scientific_name": self.scientific_name,
+            "rank": self.rank.value,
+            "feeding_guild": self.feeding_guild,
+            "taxonomic_group": None if self.taxonomic_group is None else str(self.taxonomic_group),
+        }
 
     def propose(
         self,

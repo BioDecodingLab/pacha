@@ -127,6 +127,8 @@ from pacha.annotation.field_records import (
     FIELD_VALUE,
     NUMBER_FIELD_SETTING,
     OBSERVATION_FIELD,
+    SPECIES,
+    FieldRows,
     FieldValueHandler,
     NumberFieldSettingHandler,
     ObservationFieldHandler,
@@ -431,6 +433,7 @@ class AnnotationBatchHandler:
         self._rows = _BatchRows(own.connection)
         self._versions = BatchVersionRows(own.connection)
         self._endings = BatchRecordHandler(own)
+        self._fields = FieldRows(own.connection)
 
     def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
         """Insert the batch's rows, or forget the batch when its record does not count.
@@ -461,6 +464,11 @@ class AnnotationBatchHandler:
             (batch, int(bool(record.body["blind"]))),
         )
         for field in fields:
+            if self._fields.is_retired(field):
+                # The retirement arrived first and took the field out of every open batch, so a
+                # batch that arrives or waits later asks no retired field either, and a second
+                # handing leaves the rows as they are (UC-43 Update step 4, C52 of D-1079).
+                continue
             self._connection.execute(
                 "INSERT OR IGNORE INTO annotation_batch_asked_fields"
                 " (annotation_batch, observation_field) VALUES (?, ?)",
@@ -1196,6 +1204,7 @@ HANDLERS: Final[Mapping[str, HandlerFactory[OwnFile]]] = MappingProxyType(
         CHARACTERISTIC: CharacteristicHandler,
         OBSERVATION_FIELD: ObservationFieldHandler,
         FIELD_VALUE: FieldValueHandler,
+        SPECIES: FieldValueHandler,
         NUMBER_FIELD_SETTING: NumberFieldSettingHandler,
         TRACK: TrackHandler,
         BOUNDING_BOX: BoundingBoxHandler,
