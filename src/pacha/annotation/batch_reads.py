@@ -96,6 +96,56 @@ class BatchActReads:
         ).fetchall()
         return [ObservationId(uuid.UUID(str(row[0]))) for row in rows]
 
+    def asked_fields(self, batch: BatchId) -> frozenset[ObservationFieldId]:
+        """List the observation fields that a batch asks.
+
+        An annotation batch asks the fields that its cut named. A review batch asks the field of
+        each doubtful field that it holds or held, since the design gives ``askedFields`` (A92)
+        to annotation batches only and a doubtful field may leave its batch after its person
+        answered it, which keeps the answer with the assignment (UC-06 V6.2, UC-07 V2.1, V5.1;
+        D-1114). A batch is of one kind, so one of the two selects finds nothing.
+
+        Args:
+            batch: The batch.
+
+        Returns:
+            The fields' identifiers.
+        """
+        rows = self._connection.execute(
+            "SELECT observation_field FROM annotation_batch_asked_fields"
+            " WHERE annotation_batch = ?"
+            " UNION SELECT s.field FROM held_field h"
+            " JOIN field_of_a_sequence s ON s.id = h.field_of_a_sequence"
+            " WHERE h.review_batch = ?",
+            (str(batch), str(batch)),
+        ).fetchall()
+        return frozenset(ObservationFieldId(uuid.UUID(str(row[0]))) for row in rows)
+
+    def answers_on_fields(
+        self, assignment: AssignmentId, fields: Iterable[ObservationFieldId]
+    ) -> list[ObservationId]:
+        """List the answers of one assignment on some fields that count now.
+
+        A coordinator who discards an assignment's answers on named fields discards these, for
+        every sequence of the assignment (UC-07 V2.1, V5.1; D-967). An answer that does not count
+        already, because its assignment closed or another discard took it, is left out.
+
+        Args:
+            assignment: The assignment.
+            fields: The observation fields whose answers she discards.
+
+        Returns:
+            The answers' identifiers, in the order of their identifiers.
+        """
+        rows = self._connection.execute(
+            "SELECT a.id FROM answer a JOIN observation o ON o.id = a.id"
+            " JOIN field_of_a_sequence f ON f.id = o.field_of_a_sequence"
+            " WHERE a.assignment = ? AND a.counted = 1"
+            " AND f.field IN (SELECT value FROM json_each(?)) ORDER BY a.id",
+            (str(assignment), identifier_list(fields)),
+        ).fetchall()
+        return [ObservationId(uuid.UUID(str(row[0]))) for row in rows]
+
     def answers_shown(self, batch: BatchId) -> list[ObservationId]:
         """List the answers given in the batch that the coordinator's file holds, counted or not.
 

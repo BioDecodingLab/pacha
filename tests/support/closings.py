@@ -17,7 +17,6 @@ from pacha.shared_kernel.enumerations import HandBackReason, Role
 from pacha.shared_kernel.identifiers import AssignmentId, PersonId
 from pacha.shared_kernel.records import Record
 from tests.support.annotation import PartitionWorld
-from tests.support.bus import arrival
 from tests.support.clock import START
 from tests.support.take import Offer, Scene
 
@@ -113,12 +112,8 @@ class ClosingScene:
             records: The records, in the order of their stamps.
             order: Their positions in the order this computer receives them.
         """
-        first = max(self.world.minutes, self._elapsed()) + 1
-        stamped = [arrival(record, first + offset) for offset, record in enumerate(records)]
-        self.world.minutes = first + len(records) - 1
-        for position in order:
-            self.world.history.land(stamped[position])
-            self.world.bus.catch_up()
+        self.world.minutes = max(self.world.minutes, self._elapsed())
+        self.world.receive(records, order)
 
     def _elapsed(self) -> int:
         return (self.world.clock.now() - START) // dt.timedelta(minutes=1)
