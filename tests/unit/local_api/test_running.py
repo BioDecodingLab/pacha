@@ -2,10 +2,13 @@
 
 Before a founding or a sign-up no record has a folder and the exchange reaches none. Once the
 folder is kept, a record of a type that only coordinators read goes to the coordinators' folder,
-any other to the shared folder, and the exchange sends the shared folder.
+any other to the shared folder, and the exchange sends the shared folder. The exchange reads the
+room of the drive that holds the folder from that drive's root, as the store reads its files.
 """
 
-from pathlib import Path
+import dataclasses
+from collections.abc import Mapping
+from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 from typing import Final
 
 import pytest
@@ -16,8 +19,10 @@ from pacha.local_api.running import KeptFolderRule, running_parts
 from pacha.shared_kernel.dtos import SharedFolder
 from pacha.synchronisation.adapters.key_store import KeyringSecretStore
 from pacha.synchronisation.adapters.organisation_folder import KeptOrganisationFolder
+from pacha.synchronisation.adapters.rclone import RcloneControl
 from pacha.synchronisation.exchange_sources import KeptFolders, ThisComputersKey
 from pacha.synchronisation.tables import open_own_file
+from tests.support.network_drive import FakeNetworkDrives
 from tests.support.outside import NO_OUTSIDE
 from tests.support.records import sample_record
 from tests.support.synchronisation import FakeOrganisationFolders, InMemoryKeyring
@@ -81,3 +86,51 @@ def test_the_exchange_checks_uploaded_media_with_the_store_s_hashes_in_the_kept_
     # organisation's folder that the founding or the joining kept (D-584, D-227).
     assert id(exchange.hashes) == id(exchange.cloud)
     assert isinstance(exchange.kept, KeptOrganisationFolder)
+
+
+class _RoomControl(RcloneControl):
+    """A control that answers each reading of a store's room and notes rclone's name of its folder.
+
+    Attributes:
+        asked: Each command with rclone's name of the folder that it read, in order.
+    """
+
+    def __init__(self) -> None:
+        super().__init__("http://127.0.0.1:9/", "an-invented-password")
+        self.asked: list[tuple[str, str]] = []
+
+    def call(self, command: str, params: Mapping[str, object]) -> dict[str, object]:
+        self.asked.append((command, str(params["fs"])))
+        replies: dict[str, dict[str, object]] = {
+            "operations/about": {"free": 2_000, "total": 9_000},
+            "operations/size": {"count": 12},
+        }
+        return replies[command]
+
+
+@pytest.mark.parametrize(
+    ("drive", "folder", "named"),
+    [
+        (
+            PureWindowsPath("Z:\\"),
+            "Z:/Proyectos/PACHA · Invented Cloud Forest Group",
+            "Z:/Proyectos/PACHA · Invented Cloud Forest Group",
+        ),
+        (PurePosixPath("/mnt/office"), _ROOT, f"/{_ROOT}"),
+    ],
+    ids=["drive Z: of Windows", "a mount of Linux"],
+)
+def test_the_exchange_reads_the_room_of_the_folder_from_the_root_of_its_drive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, drive: PurePath, folder: str, named: str
+) -> None:
+    monkeypatch.setattr("keyring.get_keyring", InMemoryKeyring)
+    control = _RoomControl()
+    outside = dataclasses.replace(NO_OUTSIDE, drives=FakeNetworkDrives([drive]))
+    with open_own_file(tmp_path) as own:
+        room = running_parts(outside, control)(own).exchange.room
+
+    # Windows reads «/» as the root of the current drive only, so rclone must read the room of
+    # drive Z: from «Z:/», or the reserve never holds an answer back there (D-891).
+    assert room is not None
+    assert (room.room(folder).free, room.items(folder)) == (2_000, 12)
+    assert control.asked == [("operations/about", named), ("operations/size", named)]

@@ -51,8 +51,9 @@ _WINDOWS_DRIVE: Final = re.compile(r"^[A-Za-z]:[\\/]")
 _ROOTED_WINDOWS_DRIVE: Final = re.compile(r"^/[A-Za-z]:/")
 """A drive's folder named from the root of the file system, such as «/Z:/Proyectos».
 
-The core names a cloud store on a Windows network drive this way, since rclone's local backend
-serves every drive from the root «/».
+rclone reads a name that starts at the root as a folder of this computer, never as a remote,
+even when a colon follows. Media therefore reads a location in this form as a folder too, the
+folder «Z:/Proyectos» of drive Z:, and never takes «/Z» for a remote's name (MB24).
 """
 
 

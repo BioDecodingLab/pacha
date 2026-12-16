@@ -1,7 +1,8 @@
 """The composed core founds an organisation on a network drive and answers each of its queries.
 
 The drive is a folder of the test, which PACHA_NETWORK_DRIVES names, and rclone's local backend
-serves it from the root of the file system (D-263, D-812). The founder lists the places, checks
+serves it from the root of the file system that holds it, through the running core's store
+(D-263, D-812). The founder lists the places, checks
 the folder, founds, reads the summary and synchronises, and no answer is 501. A second computer
 then reads the founding record that the exchange sent. PACHA's own login for the drive reaches no
 log and no file (TC-9).
@@ -38,8 +39,8 @@ from pacha.synchronisation.adapters.rclone import (
     RcloneControl,
     RcloneDaemon,
     RcloneStorageProvider,
-    RcloneStore,
 )
+from pacha.synchronisation.adapters.signed_in_store import SignedInStore
 from pacha.synchronisation.domain import SHARED_FOLDER, folder_name_of
 from pacha.synchronisation.ports import SharingLock
 from tests.support.annotation import KEY
@@ -118,7 +119,7 @@ def _found_on_drive(control: RcloneControl, tmp_path: Path) -> _Founded:
         folder=f"{place.strip('/')}/{folder_name_of(_NAME)}/{SHARED_FOLDER}",
         shared_by="the founder",
     )
-    cloud = RcloneStore(control, "/")
+    cloud = SignedInStore(control, SystemNetworkDrives())
     data = tmp_path / "pacha"
     feed = ChangeFeed()
     with world_in(tmp_path / "other", cloud) as world:
@@ -147,7 +148,7 @@ def test_a_founder_founds_on_a_network_drive_and_another_computer_reads_the_foun
 
     founded = _found_on_drive(control, tmp_path)
     drives = SystemNetworkDrives({NETWORK_DRIVES_VARIABLE: str(founded.drive)})
-    other = RcloneStorageProvider(RcloneStore(control, "/"), (), drives=drives)
+    other = RcloneStorageProvider(SignedInStore(control, drives), (), drives=drives)
     read_elsewhere = other.folder_named(StoragePlaceId(founded.place), _NAME)
 
     answers = founded.answers
