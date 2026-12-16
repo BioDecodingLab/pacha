@@ -7,6 +7,8 @@ computer imported the card, so its records carry that computer's key. Every card
 batch is invented.
 """
 
+# pylint: disable=too-many-lines  # The tests of one holder's computer share its rclone remote.
+
 import contextlib
 import dataclasses
 import hashlib
@@ -16,9 +18,11 @@ import uuid
 from collections.abc import Iterator
 from pathlib import Path, PurePosixPath
 
+import peewee
 import pytest
 
 from pacha.desktop_shell.domain import BackgroundTask
+from pacha.media import records, restore_rows
 from pacha.media.adapters import LocalMediaStore
 from pacha.media.assignment_media import AssignmentMedia
 from pacha.media.backup_destination import MEDIA_FOLDER
@@ -35,12 +39,14 @@ from pacha.media.records import (
 from pacha.media.rules import MINIMUM_FREE_BYTES
 from pacha.media.service import MediaService
 from pacha.media.shared_copies import shared_copy_of
+from pacha.media.store_check import StoreCheck
 from pacha.media.subscriber import MediaSubscriber
 from pacha.media.tables import (
     TABLES,
     CardMediumRow,
     MediaRow,
     RowRecordRow,
+    StoreFindingRow,
     TakenBatchRow,
     open_own_file,
 )
@@ -49,18 +55,28 @@ from pacha.shared_kernel.enumerations import (
     FileState,
     FolderKind,
     PersonStatus,
+    Role,
     TaskKind,
     TaskState,
 )
-from pacha.shared_kernel.files import Module, OwnRows, TablesOutcome, own_file_path
-from pacha.shared_kernel.identifiers import BatchId, ComputerKeyId, MediaId, PersonId, SequenceId
+from pacha.shared_kernel.files import Module, OwnRows, TablesOutcome, own_file_path, to_column
+from pacha.shared_kernel.identifiers import (
+    BatchId,
+    CardId,
+    ComputerKeyId,
+    MediaId,
+    PersonId,
+    SequenceId,
+)
 from pacha.shared_kernel.records import Record, Verdict, make_record
 from pacha.synchronisation.adapters.rclone import RcloneControl, RcloneDaemon
+from tests.support.annotation import FakePeople
 from tests.support.backup_places import silent_rclone_control
 from tests.support.bus import History, Waiting
 from tests.support.media import FakeAssignments, FakeComputers
 from tests.support.media_samples import photo
 from tests.support.media_world import KEY, MediaWorld, burst, jpeg, local
+from tests.support.store_check import FakeCardsInStore
 
 IVO = PersonId(uuid.UUID(int=7001))
 RITA = PersonId(uuid.UUID(int=7003))
@@ -84,6 +100,8 @@ class Holder:
         shared: The cloud store's shared folder, which rclone reads as a remote.
         media: The card's media, each with the bytes that the shared folder holds.
         takes: The records of the takes that the test handed Media.
+        in_store: The cards that the importing computer recorded as whole in the cloud store,
+            which none is until a test says so.
     """
 
     world: MediaWorld
@@ -92,6 +110,7 @@ class Holder:
     shared: Path
     media: dict[MediaId, bytes]
     takes: list[Record] = dataclasses.field(default_factory=list)
+    in_store: FakeCardsInStore = dataclasses.field(default_factory=FakeCardsInStore)
 
     def take(
         self,
@@ -133,9 +152,13 @@ class Holder:
             if (self.store / path).is_file()
         }
 
+    def record_whole(self) -> None:
+        """Record the card as whole in the cloud store, as its importing computer does."""
+        self.in_store.cards = {CardId(uuid.UUID(row.id)) for row in self.world.cards()}
+
     def prepare(self) -> None:
         """Run the preparation of the media, as the core does after records arrive."""
-        AssignmentMedia(self.world.own, self.world.ports).prepare()
+        AssignmentMedia(self.world.own, self.world.ports, self.in_store).prepare()
 
     def downloads(self) -> list[TaskState]:
         """Read the states of the downloads that his background work lists, sorted by name.
@@ -403,7 +426,8 @@ def test_an_update_that_replaces_media_s_tables_still_removes_the_files_at_the_e
         _replay(updated, [*holder.world.outbox.appended, *holder.takes])
         holder.end_assignment()
         laptop = LocalMediaStore(holder.store, lambda medium: _path(updated, medium))
-        AssignmentMedia(updated, dataclasses.replace(holder.world.ports, store=laptop)).prepare()
+        ports = dataclasses.replace(holder.world.ports, store=laptop)
+        AssignmentMedia(updated, ports, holder.in_store).prepare()
 
     assert holder.stored() == {}
 
@@ -431,6 +455,7 @@ def _replay(own: OwnRows, records: list[Record]) -> None:
 
 
 def test_a_file_whose_bytes_match_neither_fingerprint_is_not_kept(holder: Holder) -> None:
+    holder.record_whole()
     spoiled = next(iter(holder.media))
     holder.shared_file(spoiled).write_bytes(photo("PNG"))
     holder.take()
@@ -441,11 +466,14 @@ def test_a_file_whose_bytes_match_neither_fingerprint_is_not_kept(holder: Holder
     assert holder.stored() == {m: c for m, c in holder.media.items() if m != spoiled}
     assert holder.downloads() == [TaskState.FAILED]
     assert holder.failures() == ["1 file did not arrive whole from the cloud store"]
+    assert _shown(holder, spoiled) == (FileState.UNVERIFIED.value, "Altered")
+    assert {_shown(holder, m)[0] for m in holder.media if m != spoiled} == {"available"}
 
 
 def test_a_medium_that_no_folder_holds_fails_the_download_and_arrives_at_a_later_run(
     holder: Holder,
 ) -> None:
+    holder.record_whole()
     missing = next(iter(holder.media))
     holder.shared_file(missing).unlink()
     holder.take()
@@ -455,12 +483,311 @@ def test_a_medium_that_no_folder_holds_fails_the_download_and_arrives_at_a_later
 
     assert missing not in holder.stored()
     assert holder.failures() == ["1 file did not arrive whole from the cloud store"]
+    assert _shown(holder, missing) == (FileState.UNVERIFIED.value, "Missing")
+    records_made = len(holder.world.outbox.appended)
 
     holder.shared_file(missing).write_bytes(holder.media[missing])
     holder.prepare()
 
     assert holder.stored() == holder.media
     assert holder.downloads() == [TaskState.FAILED, TaskState.FINISHED]
+    assert _shown(holder, missing) == (FileState.AVAILABLE.value, None)
+    assert len(holder.world.outbox.appended) == records_made
+
+
+def test_a_download_that_finds_another_problem_under_its_own_mark_marks_that_problem(
+    holder: Holder,
+) -> None:
+    holder.record_whole()
+    medium = next(iter(holder.media))
+    holder.shared_file(medium).unlink()
+    holder.take()
+    holder.count_take()
+    holder.prepare()
+    assert _shown(holder, medium) == (FileState.UNVERIFIED.value, "Missing")
+
+    holder.shared_file(medium).write_bytes(photo("PNG"))
+    holder.prepare()
+
+    assert _shown(holder, medium) == (FileState.UNVERIFIED.value, "Altered")
+    assert _owner_of_the_mark(holder, medium) == "a download"
+
+
+def test_the_media_of_a_card_that_still_uploads_are_marked_by_no_download(holder: Holder) -> None:
+    media = iter(holder.media)
+    missing, altered = next(media), next(media)
+    holder.shared_file(missing).unlink()
+    holder.shared_file(altered).write_bytes(photo("PNG"))
+    holder.take()
+    holder.count_take()
+
+    holder.prepare()
+
+    assert holder.failures() == ["2 files did not arrive whole from the cloud store"]
+    assert {_shown(holder, m)[0] for m in holder.media} == {FileState.AVAILABLE.value}
+    with holder.world.own.bound():
+        assert StoreFindingRow.get_or_none() is None
+
+    holder.record_whole()
+    holder.prepare()
+
+    assert _shown(holder, missing) == (FileState.UNVERIFIED.value, "Missing")
+    assert _shown(holder, altered) == (FileState.UNVERIFIED.value, "Altered")
+
+
+class _StoreThatLosesTheRows(RcloneCloudStore):
+    """The cloud store, where the rows of a medium go as its file turns out to be missing.
+
+    Another computer may cancel the import that recorded the medium while this one downloads, and
+    the withdrawal of its records drops the rows (UC-14 V15.2).
+    """
+
+    def __init__(
+        self, control: RcloneControl, folders: dict[FolderKind, str], own: OwnRows
+    ) -> None:
+        super().__init__(control, folders)
+        self._own = own
+
+    def fetch(self, medium: MediaId) -> bytes:
+        try:
+            return super().fetch(medium)
+        except FileNotFoundError:
+            with self._own.transaction():
+                peewee.ModelDelete(CardMediumRow).where(CardMediumRow.id == str(medium)).execute()
+                peewee.ModelDelete(MediaRow).where(MediaRow.id == str(medium)).execute()
+            raise
+
+
+def test_a_download_whose_medium_a_replay_dropped_marks_nothing_and_goes_on(
+    holder: Holder, control: RcloneControl
+) -> None:
+    holder.record_whole()
+    lost = next(iter(holder.media))
+    holder.shared_file(lost).unlink()
+    folders = {FolderKind.SHARED_FOLDER: str(holder.shared)}
+    holder.use(cloud=_StoreThatLosesTheRows(control, folders, holder.world.own))
+    holder.take()
+    holder.count_take()
+
+    holder.prepare()
+
+    assert holder.stored() == {m: c for m, c in holder.media.items() if m != lost}
+    assert holder.failures() == ["1 file did not arrive whole from the cloud store"]
+    with holder.world.own.bound():
+        assert StoreFindingRow.get_or_none() is None
+
+
+@dataclasses.dataclass
+class CoordinatorsComputer:
+    """Ivo's computer as a coordinator's: it reaches both folders and runs the check.
+
+    Attributes:
+        holder: The holder, whose card is recorded whole in the cloud store.
+        store: The cloud store over the shared folder and the coordinators' folder.
+        folder: The coordinators' folder.
+    """
+
+    holder: Holder
+    store: RcloneCloudStore
+    folder: Path
+
+    def check(self) -> None:
+        """Run the check of the cloud store, as the core does after an exchange."""
+        holder = self.holder
+        StoreCheck(holder.world.own, holder.world.ports, self.store, holder.in_store).run()
+
+    def take(self) -> None:
+        """Count the coordinator's own take of the batch and prepare its media."""
+        self.holder.take(holder=COORDINATOR)
+        self.holder.count_take(holder=COORDINATOR)
+        self.holder.prepare()
+
+
+@pytest.fixture
+def coordinators(holder: Holder, control: RcloneControl, tmp_path: Path) -> CoordinatorsComputer:
+    folder = tmp_path / "cloud" / "coordinators"
+    folder.mkdir()
+    store = RcloneCloudStore(
+        control,
+        {FolderKind.SHARED_FOLDER: str(holder.shared), FolderKind.COORDINATORS_FOLDER: str(folder)},
+    )
+    for row in holder.world.card_media():
+        if row.carries_gps:
+            original = holder.world.store.copies[PurePosixPath(row.store_path)]
+            assert store.restore_file(
+                MediaId(uuid.UUID(row.id)), original, FolderKind.COORDINATORS_FOLDER
+            )
+    holder.use(cloud=store)
+    computers, people = holder.world.ports.computers, holder.world.ports.people
+    assert isinstance(computers, FakeComputers)  # nosec B101 # The world builds these fakes.
+    assert isinstance(people, FakePeople)  # nosec B101 # The world builds these fakes.
+    computers.people[HIS_COMPUTER] = COORDINATOR
+    people.give(COORDINATOR, Role.COORDINATOR)
+    holder.record_whole()
+    return CoordinatorsComputer(holder, store, folder)
+
+
+def _owner_of_the_mark(holder: Holder, medium: MediaId) -> str:
+    """Tell who set the mark that a medium carries: the check or a download."""
+    with holder.world.own.bound():
+        finding = StoreFindingRow.get(StoreFindingRow.id == str(medium))
+    return "a download" if finding.by_download else "the check"
+
+
+def _finding_of(holder: Holder, medium: MediaId) -> StoreFindingRow:
+    """Read the finding that marks a medium."""
+    with holder.world.own.bound():
+        return StoreFindingRow.get(StoreFindingRow.id == str(medium))
+
+
+def _photo_with_gps(holder: Holder) -> MediaId:
+    return next(MediaId(uuid.UUID(r.id)) for r in holder.world.card_media() if r.carries_gps)
+
+
+def test_a_coordinators_download_of_an_intact_original_leaves_the_mark_of_an_altered_copy(
+    coordinators: CoordinatorsComputer,
+) -> None:
+    holder = coordinators.holder
+    gps = _photo_with_gps(holder)
+    holder.shared_file(gps).write_bytes(b"a photo with GPS from elsewhere")
+    coordinators.check()
+    assert _shown(holder, gps) == (FileState.UNVERIFIED.value, "Altered")
+
+    coordinators.take()
+
+    assert gps in holder.stored()
+    assert _shown(holder, gps) == (FileState.UNVERIFIED.value, "Altered")
+    holder.shared_file(gps).write_bytes(holder.media[gps])
+    coordinators.check()
+    assert _shown(holder, gps) == (FileState.AVAILABLE.value, None)
+
+
+def test_a_download_that_fits_leaves_a_mark_that_the_check_took_over_from_a_download(
+    coordinators: CoordinatorsComputer,
+) -> None:
+    holder = coordinators.holder
+    gps = _photo_with_gps(holder)
+    original = coordinators.folder / MEDIA_FOLDER / str(gps)
+    original.write_bytes(b"an original with GPS from elsewhere")
+    holder.shared_file(gps).write_bytes(b"a copy with GPS from elsewhere")
+    coordinators.take()
+    assert _owner_of_the_mark(holder, gps) == "a download"
+
+    coordinators.check()
+
+    assert _owner_of_the_mark(holder, gps) == "the check"
+    original.write_bytes(holder.media[gps])
+    holder.prepare()
+    assert _shown(holder, gps) == (FileState.UNVERIFIED.value, "Altered")
+
+
+def test_a_download_that_finds_another_problem_leaves_the_mark_that_the_check_set(
+    coordinators: CoordinatorsComputer,
+) -> None:
+    holder = coordinators.holder
+    plain = next(medium for medium in holder.media if medium != _photo_with_gps(holder))
+    holder.shared_file(plain).write_bytes(photo("PNG"))
+    coordinators.check()
+    holder.shared_file(plain).unlink()
+
+    coordinators.take()
+
+    with holder.world.own.bound():
+        finding = StoreFindingRow.get(StoreFindingRow.id == str(plain))
+    assert (finding.problem, finding.by_download) == ("Altered", False)
+    assert _shown(holder, plain) == (FileState.UNVERIFIED.value, "Altered")
+
+
+def test_a_download_that_finds_the_file_altered_dates_only_the_mark_that_it_confirms(
+    coordinators: CoordinatorsComputer,
+) -> None:
+    holder = coordinators.holder
+    gps = _photo_with_gps(holder)
+    altered, whole = [medium for medium in holder.media if medium != gps][:2]
+    holder.shared_file(altered).write_bytes(photo("PNG"))
+    holder.shared_file(whole).write_bytes(photo("PNG"))
+    coordinators.check()
+    checked = {medium: _finding_of(holder, medium) for medium in (altered, whole)}
+    holder.shared_file(whole).write_bytes(holder.media[whole])
+    holder.world.shell.later()
+
+    coordinators.take()
+
+    confirmed = _finding_of(holder, altered)
+    assert confirmed.found_at == checked[altered].found_at
+    assert confirmed.last_found_at == str(to_column(holder.world.shell.clock.now()))
+    assert confirmed.last_found_at != checked[altered].last_found_at
+    assert _finding_of(holder, whole).last_found_at == checked[whole].last_found_at
+
+
+def test_a_restore_timed_before_a_download_that_finds_the_file_altered_leaves_the_checks_mark(
+    coordinators: CoordinatorsComputer,
+) -> None:
+    holder = coordinators.holder
+    plain = next(medium for medium in holder.media if medium != _photo_with_gps(holder))
+    holder.shared_file(plain).write_bytes(photo("PNG"))
+    coordinators.check()
+    holder.world.shell.later()
+    restored_at = str(to_column(holder.world.shell.clock.now()))
+    holder.world.shell.later()
+
+    coordinators.take()
+    _restore_record_at(holder, plain, restored_at)
+
+    assert _shown(holder, plain) == (FileState.UNVERIFIED.value, "Altered")
+    assert _owner_of_the_mark(holder, plain) == "the check"
+
+
+def test_a_restore_record_ends_the_mark_that_a_download_set_once_the_assignment_ended(
+    holder: Holder,
+) -> None:
+    holder.record_whole()
+    missing = next(iter(holder.media))
+    holder.shared_file(missing).unlink()
+    holder.take()
+    holder.count_take()
+    holder.prepare()
+    assert _shown(holder, missing) == (FileState.UNVERIFIED.value, "Missing")
+    holder.end_assignment()
+    holder.shared_file(missing).write_bytes(holder.media[missing])
+
+    _restore_record(holder, missing)
+    holder.prepare()
+
+    assert _shown(holder, missing) == (FileState.AVAILABLE.value, None)
+    with holder.world.own.bound():
+        assert StoreFindingRow.get_or_none() is None
+
+
+def _restore_record(holder: Holder, medium: MediaId) -> None:
+    """Hand Media the record that a coordinator's restore writes: the medium available, anew."""
+    holder.world.shell.later()
+    _restore_record_at(holder, medium, str(to_column(holder.world.shell.clock.now())))
+    holder.world.shell.later()
+
+
+def _restore_record_at(holder: Holder, medium: MediaId, restored_at: str) -> None:
+    """Hand Media a restore's record that gives the medium available at the time of the restore."""
+    with holder.world.own.bound():
+        found = restore_rows.find_medium(medium)
+    assert found is not None  # nosec B101 # The holder imported the card.
+    changes: records.Body = {
+        "file_state": FileState.AVAILABLE.value,
+        "file_state_reason": None,
+        "file_state_since": restored_at,
+    }
+    writer = records.RecordWriter(
+        holder.world.outbox, holder.world.shell.clock, COORDINATORS_COMPUTER
+    )
+    writer.append_bodies(COORDINATOR, ("CardMedium", records.medium_body(*found, changes)))
+    holder.world.shell.later()
+
+
+def _shown(holder: Holder, medium: MediaId) -> tuple[str, str | None]:
+    """Read the state and the reason that the row of a medium shows on this computer."""
+    with holder.world.own.bound():
+        row = MediaRow.get(MediaRow.id == str(medium))
+    return row.file_state, row.file_state_reason
 
 
 def test_a_silent_cloud_store_fails_the_download_and_stops_the_run_until_the_next(

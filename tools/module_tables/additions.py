@@ -894,6 +894,38 @@ ADDITIONS: Final[Mapping[Module, tuple[Addition, ...]]] = MappingProxyType(
                 ),
                 key=("card",),
             ),
+            # The check of the cloud store marks a medium unverified on the computer that finds it
+            # altered or missing, and no record carries the mark (UC-10 E20.2). This computer
+            # alone keeps the finding, so a rebuild from the record files leaves it, and the next
+            # check ends it once the file matches again. The kept state is the one that the
+            # records gave the medium before the mark, and each record of the medium that leaves
+            # the mark updates it. Every run that finds the problem, a check or a download, sets
+            # last_found_at to its own time, while found_at stays as the first run set it. A
+            # record that gives the state a time later than last_found_at ends the mark, and a
+            # replay of older records leaves it (SC4 in docs/design/media.md). A download that
+            # fits lifts only a mark that a download set, and a download that finds a problem
+            # under the check's mark sets only last_found_at (SC9).
+            Addition(
+                "store_finding",
+                "finding in the store (UC-10 E20, E24)",
+                (
+                    _required("id", "TEXT", "the medium for a mark, or the folder and the name"),
+                    _required("problem", "TEXT", "StoreProblem: what the check found"),
+                    _required("folder", "TEXT", "FolderKind: the folder that holds or lacks it"),
+                    _required("name", "TEXT", "str: the file's name in the cloud store"),
+                    _optional("medium", "TEXT", "Optional[MediaId]: the medium it concerns"),
+                    _required("found_at", "TEXT", "DateTime (D-371): the first run that found it"),
+                    _required(
+                        "last_found_at", "TEXT", "DateTime (D-371): the latest run that found it"
+                    ),
+                    _flag("removed", "bool: the check removed the file"),
+                    _flag("by_download", "bool: a download of this computer set the mark"),
+                    _optional("kept_state", "TEXT", "Optional[FileState]: the state before a mark"),
+                    _optional("kept_reason", "TEXT", "Optional[str]: its reason before the mark"),
+                    _optional("kept_since", "TEXT", "Optional[DateTime]: its time before the mark"),
+                ),
+                key=("id",),
+            ),
         ),
         Module.DESKTOP_SHELL: (
             Addition(
