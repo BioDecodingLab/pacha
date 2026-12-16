@@ -2972,6 +2972,52 @@ def _following(
     )
 
 
+@dataclass(frozen=True, slots=True)
+class Deletion:
+    """The last version of a field or a value, which ends the version before it (UC-43 Delete).
+
+    A deletion is a record of the type it removes, ``ObservationField`` or ``FieldValue``, and it
+    supersedes the version it ends, so the history keeps every earlier version (D-265, D-228).
+    Its body names the removed field or value under the key ``removed``, the key that
+    ``RemovalRecord`` uses, and holds no name or wording, so a handler tells a deletion from a
+    version that holds the whole field by that key. The class diagrams give ``destroy`` the
+    return type ``RemovalRecord``, whose type name cannot be the record's type here, since the
+    contract's ``records`` names the type that the deletion removes.
+
+    Attributes:
+        record_type: The type of the record: that of the field or of the value it removes.
+        removed: The identifier of the field or of the value that the deletion ends.
+        field: The field that the deletion belongs to; the removed field itself for a field.
+        version: The version's number in the record history.
+        record: The identifier of the version's record.
+        supersedes: The record of the version it ends; None for the first change of an entity
+            that PACHA gave, which no record created (D-580).
+    """
+
+    record_type: str
+    removed: ObservationFieldId | FieldValueId
+    field: ObservationFieldId
+    version: int
+    record: RecordId
+    supersedes: RecordId | None
+
+    def body(self) -> dict[str, JsonValue]:
+        """Write the deletion as the body of its record.
+
+        Returns:
+            The removed identifier, the field and the version number; a value's body also names
+            the value, as every record of a value does.
+        """
+        body: dict[str, JsonValue] = {
+            "removed": str(self.removed),
+            "field": str(self.field),
+            "version": self.version,
+        }
+        if self.record_type == FieldValue.record_type:
+            body["value"] = str(self.removed)
+        return body
+
+
 @dataclass(frozen=True, kw_only=True)
 # pylint: disable-next=too-many-public-methods,too-many-instance-attributes  # The design gives each method; D-580's versions and the derived reads add attributes.
 class ObservationField:
@@ -3191,9 +3237,10 @@ class ObservationField:
     def get_dependents(self) -> "set[ObservationField]":
         """Basic query: returns stored data and changes nothing.
 
-        Steps that call it: delete_observation_field 4, restrict_observation_field 4 and
-        list_dependent_fields 3. The check that update_observation_field makes reads the current
-        dependents through ``FieldReads.current_dependents``.
+        Steps that call it: restrict_observation_field 4 and list_dependent_fields 3. The checks
+        that update_observation_field and delete_observation_field make read the current
+        dependents through ``FieldReads.current_dependents``, since a field holds only the
+        identifiers of its dependents.
         """
         raise NotImplementedError
 
@@ -3281,32 +3328,77 @@ class ObservationField:
         )
 
     def is_in_use(self) -> bool:
-        """Derived query: computes its answer from stored data and changes nothing.
+        """Tell whether an answer uses the field, whichever of its values the answer names.
 
         Steps that call it: delete_observation_field 3.
-        """
-        raise NotImplementedError
 
-    def destroy(self) -> "RemovalRecord":
-        """Destroys this object.
-
-        Steps that call it: delete_observation_field 5.
+        Returns:
+            True when at least one answer to the field exists on this computer, one that still
+            waits for its arrival included (UC-43 E3).
         """
-        raise NotImplementedError
+        return self.answers > 0
+
+    def destroy(self, *, made_at: dt.datetime) -> Deletion:
+        """Make the deletion of the field, which takes its values with it.
+
+        The deletion is one record. Each value of the field ends with it, since a value cannot
+        exist without its field, and no record of a value is written (UC-43 Delete, Q2).
+
+        Steps that call it: delete_observation_field 5 and 5.1.
+
+        Args:
+            made_at: The trusted time of the act, which starts the new identifier (D-580).
+
+        Returns:
+            The deletion, which supersedes the version in force.
+        """
+        return Deletion(
+            record_type=self.record_type,
+            removed=self.id,
+            field=self.id,
+            **_following(self.id, self.version, self.record, made_at),
+        )
 
     def is_value_in_use(self, value: FieldValueId) -> bool:
-        """Derived query: computes its answer from stored data and changes nothing.
+        """Tell whether an answer names the value.
 
         Steps that call it: delete_field_value 3.
-        """
-        raise NotImplementedError
 
-    def remove_value(self, value: FieldValueId) -> "RemovalRecord":
-        """Delegated step: carries out part of an operation on the data this object holds.
+        Args:
+            value: A value of this field.
+
+        Returns:
+            True when at least one answer names the value on this computer, one that still waits
+            for its arrival included (UC-43 E3).
+
+        Raises:
+            ValueError: The value does not belong to the field.
+        """
+        return self._value(value).answers > 0
+
+    def remove_value(self, value: FieldValueId, *, made_at: dt.datetime) -> Deletion:
+        """Make the deletion of one value of the field.
 
         Steps that call it: delete_field_value 4.
+
+        Args:
+            value: A value of this field.
+            made_at: The trusted time of the act, which starts the new identifier (D-580).
+
+        Returns:
+            The deletion, which supersedes the version of the value in force.
+
+        Raises:
+            ValueError: The value does not belong to the field.
         """
-        raise NotImplementedError
+        return self._value(value).destroy(made_at=made_at)
+
+    def _value(self, value: FieldValueId) -> "FieldValue":
+        for each in self.values:
+            if each.id == value:
+                return each
+        message = f"the value {value} does not belong to the field {self.id}"
+        raise ValueError(message)
 
     def retire_values(
         self, values: set[FieldValueId], replacing: "list[FieldValue]"
@@ -3431,6 +3523,7 @@ class FieldValue:
         added_at: When it was added, so that only later answers vote on it (D-688).
         retired: True once it is retired.
         position: Its place in its field's list, from 0.
+        answers: How many answers name it; derived, and no record carries it.
         version: The version's number in the record history: 1 for the creation.
         record: The identifier of the version's record.
         supersedes: The record of the version that this one replaces; None for the creation and for
@@ -3448,6 +3541,7 @@ class FieldValue:
     added_at: dt.datetime
     retired: bool = False
     position: int
+    answers: int = 0
     version: int = 1
     record: RecordId
     supersedes: RecordId | None = None
@@ -3548,12 +3642,26 @@ class FieldValue:
             **_following(self.id, self.version, self.record, made_at),
         )
 
-    def destroy(self) -> "RemovalRecord":
-        """Destroys this object.
+    def destroy(self, *, made_at: dt.datetime) -> Deletion:
+        """Make the deletion of the value, which supersedes the version in force.
 
-        Steps that call it: delete_observation_field 5.1 and delete_field_value 4.1.
+        The deletion is a record of the type FieldValue also for a species, as every later
+        version of a species is (UC-43 main-update.1).
+
+        Steps that call it: delete_field_value 4.1.
+
+        Args:
+            made_at: The trusted time of the act, which starts the new identifier (D-580).
+
+        Returns:
+            The deletion.
         """
-        raise NotImplementedError
+        return Deletion(
+            record_type=FieldValue.record_type,
+            removed=self.id,
+            field=self.field,
+            **_following(self.id, self.version, self.record, made_at),
+        )
 
     def retire(self, replaced_by: "list[FieldValue]") -> "FieldValue":
         """Basic command: changes one attribute or one link of this object.

@@ -20,6 +20,7 @@ from pacha.annotation.field_rules import (
     clashing_name,
     clashing_scientific_name,
     dependency_circle,
+    name_dependents,
     refuse_unfit_change,
     reworded,
     texts_for,
@@ -210,9 +211,10 @@ class FieldChange:
             return
         dependents = reads.current_dependents(self.field.id)
         if dependents:
-            named = ", ".join(f"«{each.name.original}»" for each in dependents)
+            names = [each.name.original for each in dependents]
             message = (
-                f"the fields {named} depend on «{self.field.name.original}», so they retire first"
+                f"{name_dependents(names, self.field.name.original)};"
+                " retire each dependent field first"
             )
             raise FieldHasCurrentDependents(message)
 

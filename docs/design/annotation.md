@@ -884,7 +884,7 @@ The query exists because a mapping line holds a value's identifier alone, and `g
 
 ## How the observation fields keep their versions
 
-The commands `create_observation_field` and `update_observation_field` of [UC-43](../use-cases/UC-43.md) are built. A field, a value and a number field's setting are each their own record, and a later change makes a new record that supersedes the version it replaces, so the history keeps every earlier name ([D-265](../decisions.md#records-and-trust), [D-580](../decisions.md#records-and-trust)). The following table gives the records of one act and the rows that the handlers derive from them:
+The commands `create_observation_field`, `update_observation_field`, `delete_observation_field` and `delete_field_value` of [UC-43](../use-cases/UC-43.md) are built. A field, a value and a number field's setting are each their own record, and a later change makes a new record that supersedes the version it replaces, so the history keeps every earlier name ([D-265](../decisions.md#records-and-trust), [D-580](../decisions.md#records-and-trust)). The following table gives the records of one act and the rows that the handlers derive from them:
 
 | Record of the act | Written when | Rows derived |
 |---|---|---|
@@ -894,6 +894,8 @@ The commands `create_observation_field` and `update_observation_field` of [UC-43
 | `FieldValue`, a later version | An update adds a value to a list field, or renames, defines or retires one | `field_value`, from the version in force |
 | `Species`, version 1, one per row with a name | An update adds a value to the species field; the body holds the scientific name and the rank | `field_value` and `species` |
 | `ObservationField`, a later version | An update renames or describes the field, changes its dependencies or retires it | The field's rows, and for a retirement the open batches (see below) |
+| `ObservationField`, a deletion | `delete_observation_field`; the body names the field in `removed` and holds no name | No row, once the deletion arrives and counts: the field, its values and its links go, and so does its place in the open batches |
+| `FieldValue`, a deletion | `delete_field_value`; the body names the value in `removed` and its field | No row of the value, once the deletion arrives and counts |
 
 The handlers of `pacha.annotation.field_records` keep each version in `field_version`, then rebuild the shown rows from what they keep. `pacha.annotation.field_reads` reads a field back with its values, its dependencies, its dependents, its answers and its version in force. The following table gives the rules that arrival applies ([D-370](../decisions.md#records-and-trust)):
 
@@ -907,8 +909,11 @@ The handlers of `pacha.annotation.field_records` keep each version in `field_ver
 | Refused act | A record that fails the arrival check, such as one signed by a person without the expert or coordinator role, leaves no row ([D-801](../decisions.md#phase-2-requirements-september-to-november-2026), CE-6). |
 | Change overtaken | Of two changes that replace the same version of a field or of a value, the one whose record arrived first counts, and the other stays in `field_version` with `counts = 0` ([UC-43 E10](../use-cases/UC-43.md)). A version that replaces a version that does not count is not counted either, since she makes both changes again. |
 | Notice to the loser | The notice to the author of the change that lost is not built yet. The query `get_observation_field` of task Q-A9 will tell her, from the row with `counts = 0` ([UC-43 E10.1](../use-cases/UC-43.md)). |
-| Retirement leaves the batches | When a retirement of a field arrives and counts, its rows leave `annotation_batch_asked_fields` for every open batch. A batch that is complete, cancelled or deleted keeps the field its answers were given to. |
-| Batch after the retirement | A batch that arrives or waits after a retirement arrived asks no retired field. A retirement that still waits changes no batch. |
+| Retirement leaves the batches | When a retirement or a deletion of a field arrives and counts, its rows leave `annotation_batch_asked_fields` for every open batch. A batch that is complete, cancelled or deleted keeps the field its answers were given to. |
+| Batch after the retirement | A batch that arrives or waits after a retirement or a deletion arrived asks no such field. A retirement or a deletion that still waits changes no batch. |
+| Deletion beaten by an answer | A deletion counts unless an answer that arrived before it, and still counts, names the field or the value. When one does, the deletion stays in `field_version` with `counts = 0` and shows nothing, and her computer shows the field or the value again ([UC-43 E3.1](../use-cases/UC-43.md), [D-370](../decisions.md#records-and-trust)). |
+| Notice to the loser of a deletion | The notice that tells the author is not built yet. The query `get_observation_field` of task Q-A9 will tell her, from the row with `counts = 0` ([UC-43 E3.1](../use-cases/UC-43.md)). |
+| Answers that do not beat it | An answer that waits in an outbox, an answer that the arrival check did not count and a model's proposal do not beat a deletion. An answer to another value of the field does not beat the deletion of a value. |
 | Judged once | Each arrival is judged once, from the records that arrived before it, and a record that still waits is judged only when it arrives, so a replay in arrival order rebuilds the same rows (C52 of [D-1079](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026), [D-1091](../decisions.md#design-points-fixed-before-the-code)). |
 
 For example, a coordinator and an expert save «Altura de la vegetación» on two computers before either sees the other's act. The expert's file reaches the cloud first. Every computer then shows the expert's field with its values, and the coordinator's field stays in the history, not counted.
@@ -927,6 +932,16 @@ For example, a coordinator and an expert save «Altura de la vegetación» on tw
 A change writes its records in the order that the diagram appends them: the added values, the changed values and the field. A value's version never moves the field's, so the field gets a record only when its name, description, dependencies or retirement change. A change that leaves every part as it is writes no act.
 
 For example, an expert renames the value «Camina» of «Qué hace» while a coordinator retires it on another computer. Both changes replace the same version. The record that reaches the cloud first counts on every computer, and the other stays in the history, not counted.
+
+`delete_observation_field` and `delete_field_value` read the field with its values and its answers, refuse before they write, and write one record that supersedes the version in force ([D-265](../decisions.md#records-and-trust), [D-228](../decisions.md#phase-2-requirements-september-to-november-2026)). A field's deletion is one record, since each value ends with its field and no record of a value is written. The following table gives the refusals in the order of the sequence diagrams, each with its boundary:
+
+| Refusal | Refused when | Boundary the tests check |
+|---|---|---|
+| `InvalidInputError` | The field is «Cuántos» or «Tipo de observación», or the value is not one of the field's ([D-802](../decisions.md#phase-2-requirements-september-to-november-2026)). | A value of a fixed field is refused too. |
+| `FieldOrValueInUse` (X1) | At least one answer names the field, or the value, on this computer; the message gives how many ([UC-43 E3](../use-cases/UC-43.md)). | An answer to a value is an answer to its field. A model's proposal and an answer to another field or value do not count. |
+| `FieldHasCurrentDependents` (X2) | A field that is not retired depends on the field to delete ([UC-43 E11](../use-cases/UC-43.md)). | The deletion passes once the dependents are retired or deleted. A field with answers is refused as in use first. |
+
+For example, a coordinator adds «Excava» to «Qué hace» by mistake, and her computer shows it unused. An annotator's answer that names «Excava» reaches the cloud a minute before the deletion. Every computer then keeps «Excava», the deletion stays in the history marked not counted, and the coordinator retires the value instead.
 
 The code decides the following points that the design leaves open. The planner may reopen each ([D-1114](../decisions.md#how-the-coding-runs)):
 
@@ -950,7 +965,16 @@ The code decides the following points that the design leaves open. The planner m
 | Groups of a species | The class, the order and the family of a row join no group yet. The import of a species table adds them. |
 | Signatures of the changes | `revise`, `revise_values` and `FieldValue.revise` take the trusted time `made_at`, as `create` does, since a domain class never reads the clock. |
 | The circle's walk | The walk lives in `field_rules.dependency_circle`, because a field holds only the identifiers of its neighbours. `ObservationField.circle_through` and `get_dependents` keep their skeletons for the queries that need them. |
-| Left to later tasks | Task A15-BATCHES judges the batches' sequences again after a retirement or a change of dependencies. Task A15-VALUES (#736) adds the arrival rule for value names ([UC-43 E1.1](../use-cases/UC-43.md)). |
+| Left to later tasks | Task A15-BATCHES judges the batches' sequences again after a retirement, a deletion or a change of dependencies. Task A15-VALUES (#736) adds the arrival rule for value names ([UC-43 E1.1](../use-cases/UC-43.md)). |
+| The deletion's record | The record has the type of what it removes, as the contracts' `records` say, and a body with the key `removed` of `RemovalRecord`. `ObservationField.destroy` and `FieldValue.destroy` return a `Deletion`, not the `RemovalRecord` of the class diagram, whose own type could not be the record's. |
+| A value's deletion is a `FieldValue` | A species ends with a `FieldValue` record too, as every later version of a species does. |
+| An answer, not a proposal | The contract says `observations`, and the sequence diagram says «an answer or a proposal». [UC-43 E2 and E3](../use-cases/UC-43.md) let a model's proposals warn the person who deletes and say that answers block, so only answers block. |
+| Rows follow the arrival | A deletion that still waits takes no row away, since the consensus rule judges an answer from the rows and every computer must hold the same rows then. The reads of `FieldReads` hide the field, its values and its name from the author at once. |
+| The checks of the screen | The preconditions «the field is not hidden from her» and «she confirmed the proposals of a model in use» stay with the screen, as they do for an update. The code refuses a fixed field and a value of another field, which the screen never offers. |
+| PACHA's own fields | A default field or value other than the two fixed ones is deletable; its deletion supersedes nothing and says version 2, as its first change does. A second handing of the founding record shows the versions again over its rows, so a deleted default stays deleted. |
+| A dependency on a deleted field | A version that names in `depends_on` a field whose deletion arrived and counts adds no link to it, so a retired dependent keeps none. A deletion that still waits, or that lost to an answer, leaves the links as they are. |
+| An answer after the deletion | The contract judges only the answers that arrived before the deletion, so an answer to a field or value that a counted deletion removed stays in the file, and no rule says what the sequence shows then. The planner may assign it. |
+| Rows of other tables | A deleted field leaves its rows in `field_of_a_sequence` and in the per-field tables of later tasks. Task A15-BATCHES judges the sequences again, and a task that writes per-field rows deletes them with the field. |
 | Names at arrival | The arrival judges no name of an update, so two computers may each add «Venado» and «venado» to one field ([I-72](../domain-model/annotation.md#rules)). No task yet judges a renamed field or a renamed value at its arrival, and the planner may assign it. |
 | A value that someone else saved | The contract's `seen_record` is the record that a change supersedes, so a value that someone else saved moves no version of the field. The scene of [UC-43 E4](../use-cases/UC-43.md) is such a value, yet a rename saved over a value that another computer retired meanwhile meets no E4 and ends renamed and retired. |
 

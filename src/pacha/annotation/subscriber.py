@@ -467,10 +467,11 @@ class AnnotationBatchHandler:
             (batch, int(bool(record.body["blind"]))),
         )
         for field in fields:
-            if self._fields.is_retired(field):
-                # The retirement arrived first and took the field out of every open batch, so a
-                # batch that arrives or waits later asks no retired field either, and a second
-                # handing leaves the rows as they are (UC-43 Update step 4, C52 of D-1079).
+            if self._fields.has_ended(field):
+                # The retirement or the deletion arrived first and took the field out of every
+                # open batch, so a batch that arrives or waits later asks no such field either,
+                # and a second handing leaves the rows as they are (UC-43 Update step 4 and
+                # Delete step 2, C52 of D-1079).
                 continue
             self._connection.execute(
                 "INSERT OR IGNORE INTO annotation_batch_asked_fields"
@@ -788,6 +789,12 @@ class FoundingRecordHandler:
         # The dependencies come after every field, since a row names two fields that exist.
         for default in DEFAULT_FIELDS:
             self._write_dependencies(record.identifier, default)
+        # The rows above are the ones that PACHA gave. A version of a field or value that arrived
+        # since changed or deleted some of them, and a second handing of this record must not
+        # undo it, so the versions show again over the rows (C52 of D-1079, UC-43 Delete).
+        rows = FieldRows(self._connection)
+        for default in DEFAULT_FIELDS:
+            rows.show_field(_field_identifier(record.identifier, default.role))
 
     def _write_rule(
         self, record: Record, organisation: OrganisationId, arrival: ArrivalKey | None
