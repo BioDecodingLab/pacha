@@ -6,9 +6,12 @@ people that would read it is not filled yet, and P2 holds because the world has 
 exception X1 restores a computer from a backup: it keeps its key and loses the memory of the
 file that it sent (UC-10 E12). For Q4, a founder sends an answer and a record of a type that no
 operation writes, and a second computer, which runs the arrival check of acts, refuses that record
-as unreadable (UC-10 E23, D-370).
+as unreadable (UC-10 E23, D-370). For Q5, a founder whose exchange uploads media, wired as the core
+wires it, holds a finished card of two photos; once they are up, the card's CardUpload record
+waits in the outbox for the next record file (UC-10 V3.2).
 """
 
+import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -20,15 +23,21 @@ from pacha.shared_kernel.enumerations import (
     SynchronisationScope,
     SynchronisationTrigger,
 )
+from pacha.shared_kernel.identifiers import CardId, PersonId
 from pacha.shared_kernel.records import Record, Verdict
 from pacha.synchronisation.act_check import MembershipCheck
 from pacha.synchronisation.file_parts import last_line_of, record_lines_of
+from pacha.synchronisation.records import CardUploadBody, read_body
 from pacha.synchronisation.stamps import decode_stamp
 from tests.contracts.operations.contract import Call, Clause
-from tests.support.exchange_world import PERSON, SHARED, Computer, HalfWritingStore, World, world_in
+from tests.support.exchange_world import PERSON, SHARED, Computer, World, world_in
+from tests.support.founded_upload import FoundedUploader, founded_uploader
+from tests.support.media_upload import FakeMediaFiles, InlineApart, medium_file
 from tests.support.membership import found, grant, person_of, put
+from tests.support.synchronisation import FakeCloudStore
 
 _RECORDS: Final = 2
+_CARD: Final = CardId(uuid.UUID(int=10))
 
 
 class SynchroniseWorld:
@@ -46,6 +55,7 @@ class SynchroniseWorld:
         self.caller: Computer = self.sender
         self.sent: list[Record] = []
         self.store = world.store
+        self.uploader: FoundedUploader[FakeCloudStore] | None = None
 
     def arrange(self, clause: Clause) -> Call:
         """Build the state of one clause and return the call to make.
@@ -57,6 +67,16 @@ class SynchroniseWorld:
             The service of the computer that makes the call, with its arguments.
         """
         trigger = SynchronisationTrigger.REQUEST
+        if clause.identifier == "Q5":
+            uploader = self._founder_with_a_finished_card()
+            return Call(
+                uploader.service,
+                {
+                    "member": uploader.person(),
+                    "trigger": trigger,
+                    "scope": SynchronisationScope.RECORDS_AND_MEDIA,
+                },
+            )
         if clause.identifier == "X1":
             self.caller = self._restored_from_a_backup()
         elif clause.identifier == "Q4":
@@ -77,12 +97,14 @@ class SynchroniseWorld:
     def meets(self, precondition: Clause, call: Call) -> bool:
         """Read P1 and P2 in the arranged state."""
         return {
-            "P1": call.arguments["member"] == PERSON,
-            "P2": isinstance(self.world.cloud, HalfWritingStore),
+            "P1": call.arguments["member"] == self._member(),
+            "P2": isinstance(
+                self.world.cloud if self.uploader is None else self.uploader.store, FakeCloudStore
+            ),
         }[precondition.identifier]
 
     def holds(self, clause: Clause, call: Call, result: object) -> bool:
-        """Read Q1 to Q4 after the call."""
+        """Read Q1 to Q5 after the call."""
         del call  # The call's arguments say nothing that the stored files do not.
         return (
             result is None
@@ -91,6 +113,7 @@ class SynchroniseWorld:
                 "Q2": self._the_file_carries_two_stamps,
                 "Q3": self._the_outbox_is_empty,
                 "Q4": self._the_refused_record_stays_marked,
+                "Q5": self._the_card_s_record_waits_for_the_next_file,
             }[clause.identifier]()
         )
 
@@ -118,6 +141,31 @@ class SynchroniseWorld:
         self.world.advance()
         self.sent = [*founder.append(), put(founder, "InventedType", {"value": 1})]
         founder.synchronise()
+
+    def _member(self) -> PersonId:
+        return PERSON if self.uploader is None else self.uploader.person()
+
+    def _founder_with_a_finished_card(self) -> FoundedUploader[FakeCloudStore]:
+        media = FakeMediaFiles()
+        for number in (1, 2):
+            content = f"invented photo {number}".encode()
+            path = f"CAM03_R1/DCIM/0515{number:04}.JPG"
+            media.add(medium_file(_CARD, path, content), content)
+        folder = self.world.root / "uploader"
+        folder.mkdir(parents=True)
+        self.uploader = self.world.stack.enter_context(
+            founded_uploader(folder, media, InlineApart(), FakeCloudStore())
+        )
+        return self.uploader
+
+    def _the_card_s_record_waits_for_the_next_file(self) -> bool:
+        if self.uploader is None:
+            return False
+        written = [
+            (record.author, read_body(CardUploadBody, record).card)
+            for record in self.uploader.card_uploads()
+        ]
+        return written == [(self._member(), _CARD)]
 
     def _one_file_with_the_sent_records(self) -> bool:
         ((_, content),) = self.store.files.items()

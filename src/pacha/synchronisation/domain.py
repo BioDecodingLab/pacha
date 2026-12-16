@@ -7,7 +7,7 @@ that needs it fills it (D-1114).
 """
 
 # pylint: disable=duplicate-code  # Every skeleton has the same body until its task fills it.
-# pylint: disable=too-many-lines  # The class diagrams give the module 45 classes, and each keeps its place here.
+# pylint: disable=too-many-lines  # The class diagrams give the module 46 classes, and each keeps its place here.
 
 import base64
 import datetime as dt
@@ -59,6 +59,7 @@ from pacha.shared_kernel.enumerations import (
 from pacha.shared_kernel.files import to_column
 from pacha.shared_kernel.frozen import FrozenModel
 from pacha.shared_kernel.identifiers import (
+    CardId,
     ClientId,
     ComputerId,
     ComputerKeyId,
@@ -1454,6 +1455,36 @@ class Bundle:
         Steps that call it: pack_bundles 4.
         """
         raise NotImplementedError
+
+
+@dataclass(frozen=True, slots=True)
+class CardUpload:
+    """The record that every medium this computer imported of a card lies in the cloud store.
+
+    The computer that imported the card writes it once the last such medium, photo or video,
+    reached the store with its fingerprint, and its next record file carries it (UC-10 V3.2,
+    D-584). A later import that adds media to the card gives it a record of its own. A
+    coordinator's computer looks for a missing or altered medium of the card only after the
+    record (UC-10 E20.1).
+
+    Attributes:
+        card: The card.
+    """
+
+    card: CardId
+
+    def record_of(self, maker: RecordMaker, author: PersonId) -> Record:
+        """Make the CardUpload record, whose envelope names its author and time (D-580).
+
+        Args:
+            maker: Makes the record with this computer's key and the trusted clock.
+            author: The person whose import the upload sent.
+
+        Returns:
+            The record.
+        """
+        body = record_bodies.CardUploadBody(card=self.card)
+        return maker.make(record_bodies.CARD_UPLOAD, body, author=author)
 
 
 # The folders that hold a person file: her names in the shared folder and her contact in the

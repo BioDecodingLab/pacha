@@ -31,6 +31,7 @@ from tests.support.clock import FakeClock
 from tests.support.desktop_shell import shell_in
 from tests.support.media_upload import (
     FOLDERS,
+    CardRecords,
     DeferredApart,
     FakeMediaFiles,
     InlineApart,
@@ -486,6 +487,7 @@ def test_a_folder_path_that_holds_a_folder_named_media_lists_only_the_card_folde
         own=own,
         work=UploadWork(),
         clock=FakeClock(),
+        records=CardRecords(),
     ).upload_waiting(PERSON)
 
     assert hashes.listed == [f"mnt/media/fotos/{FOLDERS[SHARED]}/media/CAM03_R1"]
