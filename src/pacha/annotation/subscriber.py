@@ -63,7 +63,6 @@ from pacha.annotation.batch_records import (
     DISCARD,
     FREEING,
     BatchRecordHandler,
-    CancellationHandler,
     Coverage,
     DiscardHandler,
     FreeingHandler,
@@ -94,7 +93,11 @@ from pacha.annotation.catalogue import (
     ReferencePhotoHandler,
     handle_photo_removal,
 )
-from pacha.annotation.closing_records import HAND_BACK, HandBackHandler
+from pacha.annotation.closing_records import (
+    HAND_BACK,
+    CancellationRecordHandler,
+    HandBackHandler,
+)
 from pacha.annotation.consensus.experts import ExpertsInForce
 from pacha.annotation.consensus.field_states import (
     FieldJudge,
@@ -1191,7 +1194,9 @@ HANDLERS: Final[Mapping[str, HandlerFactory[OwnFile]]] = MappingProxyType(
         BatchAssignment.record_type: assignment_handler,
         # A coordinator's acts on batches count once they arrive as the earliest (UC-06 V2, V6,
         # V8, V9; D-370). The discard is judged with the rule, among the other handlers above.
-        CANCELLATION: CancellationHandler,
+        # A cancellation is either a batch's act or one assignment's closing (UC-07 V2), and its
+        # handler tells the two apart by the act's mark.
+        CANCELLATION: CancellationRecordHandler,
         FREEING: FreeingHandler,
         # A closing of one assignment counts when it arrives while the assignment still works
         # (UC-05 E2.1; D-370).

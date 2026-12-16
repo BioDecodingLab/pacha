@@ -13,6 +13,7 @@ import datetime as dt
 import json
 import sqlite3
 from collections.abc import Collection, Mapping
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import Final, NamedTuple, Protocol, cast
@@ -440,6 +441,8 @@ _ANSWERS_OF_E12: Final = 2
 _TRACK_INPUT: Final = "track"
 # The input of hand_back_assignment that names who hands the assignment back.
 _HOLDER_INPUT: Final = "holder"
+# The input of cancel_assignment and discard_assignment_answers that names the fields to discard.
+_FIELDS_INPUT: Final = "discarded_fields"
 TYPE_FIELD_NAME: Final = "Tipo de observación"
 """The Spanish name of PACHA's fixed field that says whether a track is an animal (D-802)."""
 # A restricted field is kept from the annotators: only the coordinators see it, or the coordinators
@@ -585,6 +588,35 @@ def _refuse_boxed_frames(
     frames = receiving.frames_held_by(annotator, given)
     if frames:
         raise FrameAlreadyBoxed(frames)
+
+
+def _refuse_unasked_fields(
+    a_assignment: BatchAssignment,
+    asked: AbstractSet[ObservationFieldId],
+    discarded_fields: Collection[ObservationFieldId],
+) -> None:
+    """Refuse a discard of fields that the assignment's batch does not ask.
+
+    The screen offers only the fields that the batch asks (UC-07 V1.1, V2.1, V5.1), so a field
+    outside them breaks P3 of cancel_assignment and of discard_assignment_answers. One field
+    outside the set is enough to refuse. The check stays out of the operations' docstrings for the
+    reason that ``_refuse_another_holder`` gives.
+
+    Args:
+        a_assignment: The assignment.
+        asked: The fields that its batch asks.
+        discarded_fields: The fields whose answers the coordinator discards.
+
+    Raises:
+        InvalidInputError: When a field is not one that the batch asks.
+    """
+    unasked = [field for field in discarded_fields if field not in asked]
+    if unasked:
+        message = (
+            f"the batch of assignment {a_assignment.id} does not ask {len(unasked)} of the fields"
+            " named"
+        )
+        raise InvalidInputError(_FIELDS_INPUT, message)
 
 
 def _refuse_another_holder(a_assignment: BatchAssignment, holder: PersonId) -> None:
@@ -1403,8 +1435,25 @@ class Annotation:
                 V2.1).
             reason: The contract states no precondition on this argument.
             discarded_fields: Every field named exists and the batch asks it (UC-07 V2.1).
+
+        Raises:
+            ValueError: The assignment is not Issued or Being worked, or its batch is cancelled,
+                which breaks P4. Nothing is written.
         """
-        raise NotImplementedError
+        # An unknown assignment breaks P2 and raises UnknownIdentifierError, and a field that the
+        # batch does not ask breaks P3. She names the fields whose answers she discards, and
+        # every other answer of the person keeps counting (UC-07 V2.1).
+        a_assignment = self._find_assignment(assignment)
+        answers = self._answers_on(a_assignment, discarded_fields) if discarded_fields else None
+        now = self._clock.now()
+        cancelled = a_assignment.cancel(reason, cancelled_at=now, answers=answers)
+        # The two records carry no act mark, since the cancellation counts by the closing rule
+        # at its arrival and the discard counts whatever closes the assignment, as a discard of
+        # a Complete assignment does (D-370, D-967).
+        records = [self._act_record(cancelled.closing, coordinator, now, None)]
+        if cancelled.discard is not None:
+            records.append(self._act_record(cancelled.discard, coordinator, now, None))
+        self._outbox.append(*records)
 
     def cancel_batch(
         self, coordinator: PersonId, batch: BatchId, reason: str, answers: AnswerDisposition
@@ -2202,8 +2251,24 @@ class Annotation:
                 V5.1).
             reason: The contract states no precondition on this argument.
             discarded_fields: Every field named exists and the batch asks it (UC-07 V5.1).
+
+        Raises:
+            ValueError: The assignment is not Complete, which breaks P4. Nothing is written.
         """
-        raise NotImplementedError
+        a_assignment = self._find_assignment(assignment)
+        if a_assignment.state is not AssignmentState.COMPLETE:
+            message = (
+                f"assignment {assignment} is {a_assignment.state.value}, and only a Complete "
+                "assignment's answers are discarded"
+            )
+            raise ValueError(message)
+        # She keeps every field, so nothing changes and no record is written (UC-07 V5.1).
+        if not discarded_fields:
+            return
+        answers = self._answers_on(a_assignment, discarded_fields)
+        now = self._clock.now()
+        discard = a_assignment.discard_answers(reason, discarded_at=now, answers=answers)
+        self._outbox.append(self._act_record(discard, coordinator, now, None))
 
     def discard_batch_answers(self, coordinator: PersonId, batch: BatchId, reason: str) -> None:
         """Discards every answer given in the batch, with a reason.
@@ -10027,6 +10092,32 @@ class Annotation:
         if row is not None and row[0] is not None:
             return str(row[0])
         return str(freeings[0][0]) if freeings and freeings[0][0] is not None else None
+
+    def _answers_on(
+        self, a_assignment: BatchAssignment, discarded_fields: set[ObservationFieldId]
+    ) -> list[ObservationId]:
+        """Read the answers of the assignment on the fields that a coordinator discards.
+
+        The helper serves the discard of one assignment's answers wherever a command makes one,
+        so the cancellation, the reassignment and the discard of a Complete assignment name the
+        same answers (D-967).
+
+        Steps that call it: cancel_assignment 3.3 and discard_assignment_answers 3.2.
+
+        Args:
+            a_assignment: The assignment, of an annotation batch or a review batch.
+            discarded_fields: The fields whose answers she discards.
+
+        Returns:
+            The identifiers of the answers that count on those fields.
+
+        Raises:
+            InvalidInputError: When a field is not one that the batch asks (P3).
+        """
+        reads = BatchActReads(self._own.connection)
+        asked = reads.asked_fields(a_assignment.batch)
+        _refuse_unasked_fields(a_assignment, asked, discarded_fields)
+        return reads.answers_on_fields(a_assignment.id, discarded_fields)
 
     def _find_assignment(self, assignment: AssignmentId) -> BatchAssignment:
         """Read a batch assignment with what its holder's acts read of its batch.

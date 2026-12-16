@@ -10,7 +10,7 @@ record's file passes the arrival check (D-370).
 
 import datetime as dt
 import uuid
-from collections.abc import Callable, Collection, Iterator
+from collections.abc import Callable, Collection, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -787,6 +787,23 @@ class PartitionWorld:  # pylint: disable=too-many-instance-attributes  # One mod
             self.minutes += 1
             self.history.land(arrival(record, self.minutes, verdict))
         self.bus.catch_up()
+
+    def receive(self, records: Sequence[Record], order: Sequence[int]) -> None:
+        """Stamp records one minute apart after the last arrival, then land them in another order.
+
+        A record that lands before the checkpoint makes the subscriber clear its derived rows and
+        replay every arrived record, as a file that comes late does (D-597, D-1091).
+
+        Args:
+            records: The records, in the order of their stamps.
+            order: Their positions in the order this computer receives them.
+        """
+        first = self.minutes + 1
+        stamped = [arrival(record, first + offset) for offset, record in enumerate(records)]
+        self.minutes = first + len(records) - 1
+        for position in order:
+            self.history.land(stamped[position])
+            self.bus.catch_up()
 
     def arrive_in_one_file(self, *records: Record) -> None:
         """Land records as one file, with one stamp, one minute after the last arrival.

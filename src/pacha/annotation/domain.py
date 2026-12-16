@@ -1266,6 +1266,19 @@ class BatchCancellation:
     discard: "Discard | None"
 
 
+@dataclass(frozen=True, slots=True)
+class AssignmentCancellation:
+    """What a coordinator's cancellation of one assignment makes: its closing and a discard.
+
+    Attributes:
+        closing: The cancellation that closes the assignment.
+        discard: The discard of the answers she names, or None when she keeps every answer.
+    """
+
+    closing: "Cancellation"
+    discard: "Discard | None"
+
+
 # pylint: disable-next=too-many-public-methods,too-many-instance-attributes  # The design gives each method and attribute.
 class Batch:
     """A set of sequences or doubtful fields, prepared for distribution.
@@ -5630,7 +5643,7 @@ class BatchAssignment(Assignment):
         batch's assignment keeps the answers its person gave, whether PACHA keeps them or not
         (UC-06 V6.2).
 
-        Steps that call it: cancel_batch 3.3.
+        Steps that call it: cancel_batch 3.3 and, through ``cancel``, cancel_assignment 3.2.
 
         Args:
             reason: The coordinator's reason.
@@ -5647,19 +5660,70 @@ class BatchAssignment(Assignment):
             raise ValueError(message)
         return Cancellation.create(self.id, closed_at, reason)
 
-    def cancel(self, reason: str, discarded_fields: set[ObservationFieldId]) -> list[Record]:
-        """Delegated step: carries out part of an operation on the data this object holds.
+    def cancel(
+        self,
+        reason: str,
+        *,
+        cancelled_at: dt.datetime,
+        answers: Collection[ObservationId] | None,
+    ) -> AssignmentCancellation:
+        """Cancel the assignment, and discard the answers that the coordinator names.
+
+        The assignment holds its closing (A201) and its answers (s13.4.1), so it makes both the
+        cancellation and the discard. The answers she does not name keep counting (UC-07 V2).
 
         Steps that call it: cancel_assignment 3.
-        """
-        raise NotImplementedError
 
-    def discard_answers(self, reason: str, discarded_fields: set[ObservationFieldId]) -> "Discard":
-        """Delegated step: carries out part of an operation on the data this object holds.
+        Args:
+            reason: The coordinator's reason, which the cancellation and the discard carry.
+            cancelled_at: The trusted time of the act.
+            answers: The answers on the fields she discards, which the caller read; None when she
+                discards no field, which writes no discard. An empty collection still writes one,
+                since she named fields (Q5 of cancel_assignment).
 
-        Steps that call it: discard_assignment_answers 3.
+        Returns:
+            The cancellation and, when she named fields, the discard.
+
+        Raises:
+            ValueError: When the assignment is not Issued or Being worked, or its batch is
+                cancelled (P4 of cancel_assignment).
         """
-        raise NotImplementedError
+        if not self.is_open():
+            message = (
+                f"assignment {self.id} is {self.state.value}"
+                f"{', and its batch is cancelled' if self.batch_cancelled else ''}"
+                ", and only an open one is cancelled"
+            )
+            raise ValueError(message)
+        closing = self.close_as_cancelled(reason, cancelled_at)
+        discard = (
+            None
+            if answers is None
+            else self.discard_answers(reason, discarded_at=cancelled_at, answers=answers)
+        )
+        return AssignmentCancellation(closing, discard)
+
+    def discard_answers(
+        self, reason: str, *, discarded_at: dt.datetime, answers: Collection[ObservationId]
+    ) -> "Discard":
+        """Make the discard of the answers of this assignment that her fields name.
+
+        An answer stays in the history, marked not counted with her reason, and any coordinator
+        may count it again (UC-07 V5.2; CE-7, D-900, D-967). The assignment's own state does not
+        matter to a discard, since a Complete assignment's answers are discarded too (UC-07 V5).
+
+        Steps that call it: discard_assignment_answers 3 and, through ``cancel``, cancel_assignment
+        3.3.
+
+        Args:
+            reason: The coordinator's reason.
+            discarded_at: The trusted time of the act.
+            answers: The answers of the assignment on the fields she discards.
+
+        Returns:
+            The discard, which names the assignment's batch.
+        """
+        return Discard.create(answers, discarded_at, reason, batch=self.batch)
 
     def summarise(self, holder: PersonId) -> AssignmentSummary:
         """Delegated step: carries out part of an operation on the data this object holds.
