@@ -2,11 +2,11 @@
 
 The world is Media in a folder of its own, with fakes for the backup places and the cloud store
 (C12 of D-1066). Disks and accounts have invented names and locations, and every count is the
-use case's own. The flows V2, V8, E4 and E5 run here. Every other flow reports pending at its
-first step, since each reads the deployment's state through get_deployment, the restore or the
-move of media, which no merged task builds yet. The record files of the three folders wait for
-RecordView, which no task has given a method (MB7 in docs/design/media.md), so the steps that
-show or lock them report pending.
+use case's own. The flows V2, V8, E4 and E5 run here, and V5 and E6 in restore_everything.py.
+Every other flow reports pending at its first step, since each reads the deployment's state
+through get_deployment, or the move of media, which no merged task builds yet. The record files
+of the three folders wait for RecordView, which no task has given a method (MB7 in
+docs/design/media.md), so the steps that show or lock them report pending.
 """
 
 import re
@@ -29,6 +29,8 @@ from pacha.shared_kernel.enumerations import (
 from pacha.shared_kernel.identifiers import BackupPlaceId, DeploymentId
 from tests.acceptance.steps.scenario import PENDING, Step
 from tests.contract_bindings.media.backups import BackupScene, scene_in
+from tests.scenario_bindings.media.restore_everything import FLOWS as RESTORE_FLOWS
+from tests.scenario_bindings.media.restore_everything import RestoreEverything
 from tests.support.backup_queries import arrange_season
 from tests.support.media_world import deployment_view
 
@@ -62,6 +64,7 @@ class BackupScenarioWorld:
         """Keep the scene, whose world holds Media and its fakes."""
         self.scene = scene
         self.world = scene.world
+        self.restores = RestoreEverything(scene)
         self.places: dict[str, BackupPlaceId] = {}
         self.deployment = DeploymentId(uuid.UUID(int=0))
         self.location = ""
@@ -106,6 +109,9 @@ class BackupScenarioWorld:
 
     def given(self, step: Step) -> None:
         """Arrange the places and the media that the step describes."""
+        if step.flow in RESTORE_FLOWS:
+            self.restores.given(step)
+            return
         if step.flow not in _MINE:
             _pending(f"UC-15 {step.flow} waits for get_deployment, the restore or move_media")
         text = step.text
@@ -157,6 +163,9 @@ class BackupScenarioWorld:
 
     def when(self, step: Step) -> None:
         """Act as the step says, through the service."""
+        if step.flow in RESTORE_FLOWS:
+            self.restores.when(step)
+            return
         text = step.text
         for pattern, act in self._whens():
             if re.search(pattern, text) is not None:
@@ -213,6 +222,8 @@ class BackupScenarioWorld:
 
     def then(self, step: Step) -> bool:
         """Tell whether the step's claim holds, reading through the queries."""
+        if step.flow in RESTORE_FLOWS:
+            return self.restores.then(step)
         text = step.text
         for pattern, claim in self._thens():
             if re.search(pattern, text) is not None:

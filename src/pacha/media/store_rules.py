@@ -12,10 +12,11 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Final
 
-from pacha.media.restores import RestoreMedium, restore_parts
+from pacha.media.restores import restore_parts
 from pacha.media.store_ports import StoredFile
 from pacha.shared_kernel.enumerations import FileState, FolderKind
 from pacha.shared_kernel.identifiers import CardId, MediaId
+from pacha.shared_kernel.values import Fingerprint
 
 
 class StoreProblem(StrEnum):
@@ -42,6 +43,27 @@ expects none of them there.
 
 
 @dataclass(frozen=True, slots=True)
+class StoreMedium:
+    """The columns of one medium that the check reads, whether a card or an expert brought it.
+
+    Attributes:
+        id: The medium.
+        fingerprint: The SHA-256 that the import recorded for the original (D-584).
+        file_state: The medium's state.
+        carries_gps: Whether the original carries GPS, so its members' copy lies in the shared
+            folder and its original in the coordinators' folder (D-861).
+        shared_copy_fingerprint: The SHA-256 of the members' copy without GPS of a photo with
+            GPS; None when the medium has no such copy (D-881).
+    """
+
+    id: MediaId
+    fingerprint: Fingerprint
+    file_state: FileState
+    carries_gps: bool
+    shared_copy_fingerprint: Fingerprint | None
+
+
+@dataclass(frozen=True, slots=True)
 class Checked:
     """One medium that the check reads, as the records left it.
 
@@ -54,7 +76,7 @@ class Checked:
         marked: Whether an earlier run of the check marked the medium unverified.
     """
 
-    medium: RestoreMedium
+    medium: StoreMedium
     card: CardId | None
     marked: bool
 
@@ -163,7 +185,7 @@ def judge(
 
 
 def _problem_of(
-    medium: RestoreMedium,
+    medium: StoreMedium,
     listed: Mapping[FolderKind, Sequence[StoredFile]],
     in_folder: Mapping[tuple[FolderKind, MediaId], StoredFile],
 ) -> Finding | None:

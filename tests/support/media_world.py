@@ -72,6 +72,7 @@ from tests.support.desktop_shell import ShellSetup, shell_in
 from tests.support.field_register import ORGANISATION
 from tests.support.media import (
     FakeAssignments,
+    FakeCloudHoldings,
     FakeComputers,
     FakeMediaStore,
     FakeSourceFolder,
@@ -747,6 +748,8 @@ class MediaWorld:
         cloud: The fake cloud store.
         coordinator: The coordinator who opened PACHA, whose access the shell holds.
         ports: The ports that the service was given, which a test may change for its own service.
+        people: The people whom the organisation holds, which a test gives her roles.
+        holdings: The media that the cloud store holds, as Synchronisation keeps them.
     """
 
     folder: Path
@@ -761,9 +764,12 @@ class MediaWorld:
     cloud: FakeMediaCloud
     coordinator: PersonId
     ports: MediaPorts
+    people: FakePeople
+    holdings: FakeCloudHoldings
 
     @classmethod
     @contextlib.contextmanager
+    # pylint: disable-next=too-many-locals  # One local per fake that the world hands to its test.
     def open(
         cls, folder: Path, *, real_outbox: bool = False, key: ComputerKeyId = KEY
     ) -> Iterator["MediaWorld"]:
@@ -789,6 +795,8 @@ class MediaWorld:
             reads = invented_visits()
             destination = FakeBackupDestination()
             cloud = FakeMediaCloud()
+            people = FakePeople()
+            holdings = FakeCloudHoldings()
             reads.station_visits[STATION] = [reads.visit]
             ports = MediaPorts(
                 outbox=outbox,
@@ -805,7 +813,8 @@ class MediaWorld:
                 assignments=FakeAssignments(),
                 changes=FakeChangeViews(shell),
                 computers=FakeComputers(),
-                people=FakePeople(),
+                people=people,
+                cloud_holdings=holdings,
             )
             service = MediaService(own, ports)
             yield cls(
@@ -821,6 +830,8 @@ class MediaWorld:
                 cloud,
                 shell.member,
                 ports,
+                people,
+                holdings,
             )
 
     def confirmation(self, card_folder: str, **changes: object) -> CardImportConfirmation:

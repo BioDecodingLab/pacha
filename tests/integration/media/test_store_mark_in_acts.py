@@ -13,6 +13,7 @@ import uuid
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
+import peewee
 import pytest
 
 from pacha.media.domain import Card, Sequence
@@ -88,8 +89,10 @@ def _group_again(scene: StoreScene) -> None:
             alone = Sequence.id_of(card_id, Fingerprint(fingerprint))
             # pylint: disable-next=no-value-for-parameter  # Pylint reads Peewee's update as a function.
             CardMediumRow.update(sequence=str(alone)).where(CardMediumRow.id == medium).execute()
-        # pylint: disable-next=no-value-for-parameter  # Pylint reads Peewee's delete as a function.
-        SequenceRow.delete().execute()
+        # The published Peewee stubs declare Model.delete through Self, which mypy refuses to read
+        # on the class; ModelDelete builds the same DELETE query and passes mypy strict (D-1105).
+        # pylint: disable-next=no-value-for-parameter  # Peewee's database_required fills it.
+        peewee.ModelDelete(SequenceRow).execute()
     service = world.service
     card = service._find_card(card_id)  # noqa: SLF001  # pylint: disable=protected-access  # The grouping has no operation, so the test calls it.
     assert card is not None  # nosec B101 # The scene imported the card.

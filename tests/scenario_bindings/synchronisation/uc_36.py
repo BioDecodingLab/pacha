@@ -1,14 +1,15 @@
 """The scenario binding of UC-36, Manage people: the flows whose steps the module can realise.
 
-Flows main-list, V5, V7, V8, E6, E8 and E13 run against the service. Every other flow whose
-operations all have bodies still needs a part that no merged task has built, and its scenario
-reports pending with that part's name, listed in ``_WAITING`` (D-1047, D-1114).
+Flows main-list, V5, V7, V8, V9, V10, E6, E8 and E13 run against the service, and V9 and V10
+read Media's queries through ``people_media``. Every other flow whose operations all have bodies
+still needs a part that no merged task has built, and its scenario reports pending with that
+part's name, listed in ``_WAITING`` (D-1047, D-1114).
 """
 
 import re
 import uuid
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import Final
 
@@ -35,6 +36,8 @@ from pacha.synchronisation import errors
 from pacha.synchronisation.records import ROLE_GRANT
 from pacha.synchronisation.role_use_cases import SURVEY_DESIGN, SURVEYS_WITHOUT_DEPLOYMENTS
 from tests.acceptance.steps.scenario import PENDING, Step
+from tests.scenario_bindings.synchronisation.people_media import FLOWS as PEOPLE_MEDIA_FLOWS
+from tests.scenario_bindings.synchronisation.people_media import PeopleMedia
 from tests.support.founding import (
     DETAILS,
     PLACE,
@@ -99,12 +102,18 @@ def open_world(folder: Path) -> Iterator["_Uc36"]:
         The world, which the scenario arranges, acts on and reads.
     """
     assignments = FakeOpenAssignments()
-    with founding_world(folder, locale="es_EC", assignments=assignments) as world:
+    with (
+        ExitStack() as stack,
+        founding_world(folder, locale="es_EC", assignments=assignments) as world,
+    ):
         world.service.found_organisation(access(), PLACE, DETAILS)
         own = folder / "laptop"
         own.mkdir()
+        founder = founder_of(world)
+        # V9 and V10 read Media's backups and media beside the people, on a second world.
+        media = PeopleMedia.open(world, founder, folder, stack)
         with joining_world(own, world, locale="es_EC") as laptop:
-            yield _Uc36(world, founder_of(world), assignments, laptop)
+            yield _Uc36(world, founder, assignments, laptop, media)
 
 
 # pylint: disable-next=too-many-instance-attributes  # One field for each answer that a Then step reads.
@@ -117,11 +126,13 @@ class _Uc36:
         coordinator: PersonId,
         assignments: FakeOpenAssignments,
         laptop: FoundingWorld,
+        media: PeopleMedia,
     ) -> None:
         self._world = world
         self._laptop = laptop
         self._coordinator = coordinator
         self._assignments = assignments
+        self._media = media
         self._people: dict[str, PersonId] = {}
         self._listing: PeopleListing | None = None
         self._permissions: list[RolePermissions] = []
@@ -134,14 +145,22 @@ class _Uc36:
 
     def given(self, step: Step) -> None:
         """Arrange what a Given step states."""
+        if step.flow in PEOPLE_MEDIA_FLOWS:
+            self._media.given(step)
+            return
         self._run(step, self._givens())
 
     def when(self, step: Step) -> None:
         """Carry out the act of a When step through the service."""
+        if step.flow in PEOPLE_MEDIA_FLOWS:
+            self._media.when(step)
+            return
         self._run(step, self._whens())
 
     def then(self, step: Step) -> bool:
         """Read what a Then step states, through queries only."""
+        if step.flow in PEOPLE_MEDIA_FLOWS:
+            return self._media.then(step)
         for pattern, reading in self._thens():
             if re.search(pattern, step.text):
                 return reading()
@@ -150,7 +169,7 @@ class _Uc36:
 
     def snapshot(self) -> bytes:
         """Digest the module's file, the waiting records, the cloud store and the secure store."""
-        return self._world.snapshot()
+        return self._world.snapshot() + b"|" + self._media.snapshot()
 
     def _run(self, step: Step, table: list[tuple[str, Callable[[], None]]]) -> None:
         """Pend a waiting flow, or perform the first entry of a table whose pattern matches."""

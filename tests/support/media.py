@@ -361,6 +361,21 @@ class FakeAssignments:
 
 
 @dataclasses.dataclass
+class FakeCloudHoldings:
+    """Serves CloudHoldings from the media that a test says the cloud store holds.
+
+    Attributes:
+        held: The media whose file the cloud store holds.
+    """
+
+    held: set[MediaId] = dataclasses.field(default_factory=set)
+
+    def holds(self, medium: MediaId) -> bool:
+        """Tell whether the test put the medium in the cloud store."""
+        return medium in self.held
+
+
+@dataclasses.dataclass
 class FakeComputers:
     """Serves Computers from the keys, removals and statuses that a test arranges.
 

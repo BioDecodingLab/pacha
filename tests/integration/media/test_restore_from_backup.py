@@ -316,6 +316,24 @@ def test_a_retry_reads_and_writes_only_the_files_that_the_stopped_restore_left(
     assert scene.row("IMG_0002.JPG").file_state == FileState.AVAILABLE.value
 
 
+def test_the_result_lists_the_files_restored_so_far_and_a_retry_lists_those_it_restored(
+    scene: RestoreScene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in ("IMG_0001.JPG", "IMG_0002.JPG"):
+        scene.set_state(name, FileState.UNREADABLE)
+    world = scene.world
+    _cancel_after_the_first_file(scene, monkeypatch)
+    stopped = world.service.get_restore_result(world.coordinator, scene.request())
+    world.shell.clock.advance(dt.timedelta(minutes=5))
+
+    _restore(scene)
+    retried = world.service.get_restore_result(world.coordinator, scene.request())
+
+    # B3 shows the files restored and verified so far; the retry restores only those left (E3.2).
+    assert [r.file_name for r in stopped.restored] == ["IMG_0001.JPG"]
+    assert [r.file_name for r in retried.restored] == ["IMG_0002.JPG", GPS_PHOTO]
+
+
 def test_a_file_that_the_cloud_store_spoiled_after_a_restore_is_written_again(
     scene: RestoreScene,
 ) -> None:
