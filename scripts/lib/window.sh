@@ -86,9 +86,11 @@ window_storybook() {
 
 # Build the window, then drive it through Playwright on a virtual screen where one exists, as
 # on the node. The second argument sets the retries: none in the pull-request checks, one at
-# night, so Playwright marks a test that passes only on its retry as flaky (D-1119).
+# night, so Playwright marks a test that passes only on its retry as flaky (D-1119). Any further
+# arguments name the spec files to run, such as e2e/cameras.spec.ts; without them, every journey
+# runs.
 window_journeys() {
-  local out retries=${2:-0}
+  local out retries=${2:-0} specs=("${@:3}")
   out=$(realpath -m "$1")
   local screen=()
   if command -v xvfb-run >/dev/null; then
@@ -104,7 +106,7 @@ window_journeys() {
     cd "$WINDOW" &&
       npx --no-install electron-vite build &&
       env PACHA_E2E_OUTPUT="$out/journeys" "${storybook[@]}" "${screen[@]}" \
-        npx --no-install playwright test --retries="$retries"
+        npx --no-install playwright test --retries="$retries" ${specs[@]+"${specs[@]}"}
   )
 }
 

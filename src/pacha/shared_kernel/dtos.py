@@ -5453,6 +5453,17 @@ class JobKitOffer(FrozenModel):
     job_kit: JobKit
 
 
+class JobValue(FrozenModel):
+    """Holds one value of a job's field, an item of what list_job_values returns."""
+
+    value: FieldValueId
+    name: str
+    name_translations: tuple[LocalisedText, ...]
+    scientific_name: str | None
+    rank: TaxonRank | None
+    status: ValueStatus
+
+
 class KitRefusal(FrozenModel):
     """Holds the kit refusal that get_job_kit_refusal returns."""
 
@@ -5759,7 +5770,10 @@ class ModelDecisionView(FrozenModel):
 
 
 class ModelToImport(FrozenModel):
-    """Holds the model to import that list_proposed_category_mappings receives."""
+    """Holds the model to import that list_proposed_category_mappings receives.
+
+    Each public model that list_public_models returns takes this form too.
+    """
 
     public_source: str | None
     weights_file: str | None
@@ -6567,6 +6581,24 @@ class RegisteredEntry(FrozenModel):
     entry: EpicollectEntryId
     registered_by: PersonId
     registered_at: dt.datetime
+
+
+class RegisteredModelRow(FrozenModel):
+    """Holds one registered model, an item of what list_registered_models returns."""
+
+    model: ModelId
+    model_name: str
+    model_version: str
+    model_size: str | None
+    model_kind: ModelKind
+    jobs: frozenset[ObservationFieldId]
+    state: ModelState
+    public_source: str | None
+    trained_here: bool
+    dataset_version_name: str | None
+    weights_retired: bool
+    untested: bool
+    local_use_only: bool
 
 
 class RegisterErasurePreview(FrozenModel):
