@@ -86,6 +86,7 @@ from pacha.shared_kernel.enumerations import (
     EvidenceLevel,
     FeatureType,
     FieldReaders,
+    FieldState,
     FileState,
     FolderKind,
     IndividualState,
@@ -1640,11 +1641,36 @@ class DeploymentView(ReadOnlyView):
         return height_band_of_altitude(None if altitude is None else float(str(altitude)))
 
     def sampling_designs_of(self, scope: ExportScope) -> dict[SamplingDesign, frozenset[SurveyId]]:
-        """Reads data that another module offers through this read-only view.
+        """Group the surveys that an export's scope reaches by their sampling design (D-766).
+
+        Camtrap DP holds one sampling design in each package, so the surveys of one design go into
+        one package. The scope reaches the surveys that it chose and every survey that holds one of
+        the deployments that it chose by itself, since such a deployment goes into the package of
+        each design that holds it (UC-11 main.1, D-761). A deleted survey stays out, and so does a
+        survey with no design, which the export's check of the metadata names (UC-11 E4).
 
         Steps that call it: export_package 2.
+
+        Args:
+            scope: The surveys and the deployments that the coordinator chose.
+
+        Returns:
+            The surveys of each design that the scope reaches, in the order of the designs' names.
         """
-        raise NotImplementedError
+        # A survey is reached by its own identifier or by a deployment that it holds, and the
+        # lists travel as parameters of one fixed statement (identifier_list).
+        rows = self._owner_file.rows(
+            'SELECT DISTINCT "id", "sampling_design" FROM "survey"'
+            ' WHERE "deleted_at" IS NULL AND "sampling_design" IS NOT NULL'
+            ' AND ("id" IN (SELECT "value" FROM json_each(?))'
+            ' OR "id" IN (SELECT "survey" FROM "survey_deployments"'
+            ' WHERE "deployment" IN (SELECT "value" FROM json_each(?))))',
+            (identifier_list(scope.surveys), identifier_list(scope.deployments)),
+        )
+        designs: dict[SamplingDesign, set[SurveyId]] = {}
+        for survey, design in rows:
+            designs.setdefault(SamplingDesign(str(design)), set()).add(SurveyId(UUID(str(survey))))
+        return {design: frozenset(designs[design]) for design in sorted(designs)}
 
     def in_scope(self, scope: ExportRequest | AnalysisFilters) -> list[Deployment]:
         """Reads data that another module offers through this read-only view.
@@ -1739,11 +1765,31 @@ class FieldView(ReadOnlyView):
         raise NotImplementedError
 
     def observation_tags(self, request: ExportRequest) -> frozenset[ObservationFieldId]:
-        """Reads data that another module offers through this read-only view.
+        """Name the fields that an export writes as tags, since Camtrap DP has no column for them.
+
+        A field is a candidate when it has no standard column, every member may read it and
+        someone has begun to answer it. A field that a coordinator restricted stays out of every
+        package (UC-11 main.2, D-360). The view reads Annotation's file alone, and the sequences
+        of the request's scope lie in Media's file, so the export keeps from this list the fields
+        that its observations carry (A229).
 
         Steps that call it: export_package 7.
+
+        Args:
+            request: The export's request. Annotation's file does not know which of its sequences
+                lie in the request's scope, so the view reads none of the request.
+
+        Returns:
+            The fields, each once.
         """
-        raise NotImplementedError
+        del request  # Only Media's file holds the scope's sequences; the export narrows the list.
+        rows = self._owner_file.rows(
+            'SELECT DISTINCT o."id" FROM "observation_field" o'
+            ' JOIN "field_of_a_sequence" f ON f."field" = o."id"'
+            ' WHERE o."has_standard_column" = 0 AND o."readers" = ? AND f."state" <> ?',
+            (to_column(FieldReaders.EVERY_MEMBER), to_column(FieldState.UNANNOTATED)),
+        )
+        return frozenset(ObservationFieldId(UUID(str(field))) for (field,) in rows)
 
     def values_at_level(self, request: ExportRequest) -> list[FieldValue]:
         """Reads data that another module offers through this read-only view.

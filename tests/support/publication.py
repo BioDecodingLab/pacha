@@ -26,11 +26,19 @@ from pacha.shared_kernel.files import Module, database_digest
 from pacha.shared_kernel.identifiers import PersonId
 from pacha.shared_kernel.records import Record, Verdict
 from pacha.shared_kernel.values import PersonReading
-from pacha.shared_kernel.views import OrganisationView, OwnerFile, PeopleView
+from pacha.shared_kernel.views import (
+    AnalysisFiles,
+    DeploymentView,
+    OrganisationView,
+    OwnerFile,
+    PeopleView,
+)
 from pacha.synchronisation import records
 from tests.support.bus import arrival
 from tests.support.founding import SHARED, FoundingWorld, waiting_records
+from tests.support.module_files import ModuleFiles
 from tests.support.people import founded_world
+from tests.support.publication_season import Season, arrange_season
 
 
 @dataclasses.dataclass
@@ -88,6 +96,8 @@ class PublicationWorld:
         outbox: The outbox that the service appends to.
         organisations: Synchronisation's view of the organisation, which Publication reads.
         people: Synchronisation's view of each person's status and roles.
+        files: The helper that writes rows into the files of the other modules, in the same
+            folder as Synchronisation's file.
     """
 
     founding: FoundingWorld
@@ -96,6 +106,7 @@ class PublicationWorld:
     outbox: LandingOutbox
     organisations: OrganisationView
     people: PeopleView
+    files: ModuleFiles
 
     @classmethod
     @contextlib.contextmanager
@@ -134,6 +145,7 @@ class PublicationWorld:
                 outbox,
                 organisations,
                 PeopleView(synchronisation, founding.clock),
+                ModuleFiles(folder),
             )
 
     def arrive(self, verdict: Verdict = Verdict.COUNTS) -> None:
@@ -144,6 +156,32 @@ class PublicationWorld:
         """
         arrived = {item.record.identifier for item in self.founding.arrivals.arrivals.values()}
         self.outbox.land([r for r in self.outbox.made if r.identifier not in arrived], verdict)
+
+    def season(self) -> Season:
+        """Arrange an invented season in the files of the Field register, Media and Annotation.
+
+        The season holds one survey, two stations and four sequences (publication_season.py).
+
+        Returns:
+            The identifiers of the season.
+        """
+        return arrange_season(self.files)
+
+    def analysis_files(self, extensions: Path) -> AnalysisFiles:
+        """Name the files that an export reads, which DuckDB opens read-only (D-1050).
+
+        Args:
+            extensions: The folder that holds DuckDB's sqlite extension.
+
+        Returns:
+            The files of the Field register, Media and Annotation.
+        """
+        modules = [Module.FIELD_REGISTER, Module.MEDIA, Module.ANNOTATION]
+        return AnalysisFiles(self.files.folder, modules, extensions)
+
+    def deployments(self) -> DeploymentView:
+        """Give the Field register's view of deployments, which an export reads."""
+        return DeploymentView(self.files.owner_file(Module.FIELD_REGISTER))
 
     def licences(self) -> DefaultLicences:
         """Read the organisation's default licences through Synchronisation's view.
