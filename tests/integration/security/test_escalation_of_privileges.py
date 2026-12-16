@@ -40,7 +40,7 @@ from tests.support.clock import FakeClock
 def api(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Api]:
     """Give one local API over a real core per worker, in a data folder of its own.
 
-    The 3,996 requests share the core, as one core per request would take minutes. The core's
+    The requests share the core, as one core per request would take minutes. The core's
     clock stands still at the fake clock's start, so the enforcement point dates every grant and
     the expired grant stays expired (D-371).
     """
@@ -56,7 +56,7 @@ def test_the_expected_matrix_holds_one_row_per_operation_of_the_catalog() -> Non
     served = sorted(operation.name for operation in OPERATIONS)
 
     assert served == sorted(EXPECTED)
-    assert len(served) == 668
+    assert len(served) == 671
 
 
 def test_every_minimal_body_passes_the_strict_check_of_its_operation() -> None:
