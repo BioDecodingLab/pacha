@@ -441,10 +441,12 @@ class FakePeople:
     Attributes:
         readings: The reading of each person; a person the test did not give is unknown.
         organisation: The organisation of every person the test gives.
+        keys: The person of each computer's key; a key the test did not give has none yet.
     """
 
     readings: dict[PersonId, PersonReading] = field(default_factory=dict)
     organisation: OrganisationId = field(default_factory=lambda: OrganisationId(uuid.uuid4()))
+    keys: dict[ComputerKeyId, PersonId] = field(default_factory=dict)
 
     def give(
         self, person: PersonId, *roles: Role, status: PersonStatus = PersonStatus.ACTIVE
@@ -491,6 +493,17 @@ class FakePeople:
         """
         self.get_person(person)  # A person the test did not give fails, as the view would.
         return self.organisation
+
+    def person_of(self, key: ComputerKeyId) -> PersonId | None:
+        """Give the person whom the test gave the key, or None for a key it did not give.
+
+        Args:
+            key: The computer's key.
+
+        Returns:
+            The person, or None.
+        """
+        return self.keys.get(key)
 
 
 @dataclass

@@ -37,7 +37,7 @@ from pacha.field_register.service import FieldRegister
 from pacha.field_register.subscriber import FieldRegisterSubscriber
 from pacha.field_register.tables import open_own_file as open_field_register_file
 from pacha.local_api.core_thread import CoreThread, ThreadsApart
-from pacha.local_api.enforcement import EnforcementPoint, LoggedRefusals
+from pacha.local_api.enforcement import CloudNeeded, EnforcementPoint, LoggedRefusals
 from pacha.local_api.handing_outbox import HandingOutbox
 from pacha.local_api.key_in_force import (
     FixedKey,
@@ -621,6 +621,9 @@ gives a folder or states the time (D-371). The running core composes its own por
 OUTGOING_FOLDER: Final = "outgoing"
 """The folder of PACHA's data folder where a packed record file waits until the store holds it."""
 
+_HAND_BACK_OVERDUE: Final = "hand_back_overdue_assignments"
+"""The catalog's name of PACHA's hand-back, which the enforcement point reads (S1 of D-1061)."""
+
 NO_STORE_SIGNED_IN: Final = ExchangeServices(
     cloud=NoStoreSignedIn(),
     folders=FolderList(()),
@@ -929,6 +932,24 @@ class Core:
         self._enforcement.admit(operation.name, actor, arguments)
         erase_due(self._recycle_bin)
         return operation.method(services[operation.module], **arguments)
+
+    def hand_back_overdue_assignments(self) -> None:
+        """Hand back each assignment whose time limit has passed, at the trusted time.
+
+        The clock's tick calls it after each exchange that completed (UC-05 V4.1, UC-19 E5.1).
+        The act passes the one enforcement point, so a store that refuses writes or counts as full
+        stops it, as it stops a person's hand-back (D-190, D-594). A core without a trusted time
+        hands back nothing either, since no computer's clock decides when a limit passes (D-371,
+        TC-16). Before this computer's key has a person, Annotation writes nothing.
+        """
+        services = self._services_in_force()
+        try:
+            self._enforcement.admit(_HAND_BACK_OVERDUE, None)
+            now = self._shared.signed.ports.clock.now()
+        except (CloudNeeded, TimeSourceError):
+            # The next completed exchange tries again, so a refusal here is no failure.
+            return
+        cast("Annotation", services[Module.ANNOTATION]).hand_back_overdue_assignments(now)
 
     def _services_in_force(self) -> Mapping[Module, object]:
         key = key_in_force(self._shared.signed.keys, self._composed.key)

@@ -227,10 +227,13 @@ class CoreThread:
     def tick(self) -> bool:
         """Let the timer start a clock exchange on the core's thread, when one is due.
 
+        After an exchange that completed, the core hands back the assignments whose time limit
+        has passed (UC-05 V4.1).
+
         Returns:
             True when an exchange ran.
         """
-        return self._thread.submit(self._automatic, self._core.exchanges.tick).result()
+        return self._thread.submit(self._tick).result()
 
     def close(self) -> None:
         """Stop the clock, run the closing exchange, close the core, then stop the thread."""
@@ -241,6 +244,25 @@ class CoreThread:
             self._thread.submit(self._core.close).result()
         finally:
             self._thread.shutdown()
+
+    def _tick(self) -> bool:
+        exchanged = self._automatic(self._core.exchanges.tick)
+        if exchanged:
+            self._hand_back_after_exchange()
+        return exchanged
+
+    def _hand_back_after_exchange(self) -> None:
+        # A hand-back needs the cloud store (UC-05 V1, CE-4), so PACHA hands back only after a
+        # clock exchange that completed. A hand-back that waits leaves its assignment open here,
+        # so each completed exchange before its arrival writes one more record, and only the
+        # first counts (UC-05 V4.1, D-370). Nobody waits on the hand-back, so its failure, the
+        # secure store's included, becomes one log line, as an exchange's does (C15 of D-1066).
+        try:
+            if self._core.exchanges.last_completed():
+                self._core.hand_back_overdue_assignments()
+        # pylint: disable-next=broad-exception-caught  # The log names every failure.
+        except Exception as failure:  # noqa: BLE001  # The log names every failure.
+            _LOG.warning("the hand-back of overdue assignments stopped: %s", type(failure).__name__)
 
     def _run_apart_steps(self) -> None:
         # A step handed back after the thread stopped has no core left to write to; the work's

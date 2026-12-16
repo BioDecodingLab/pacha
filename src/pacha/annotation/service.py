@@ -436,6 +436,8 @@ _FIELD_INPUT: Final = "field"
 # The two answers of one question that UC-02 E12 orders, the older one arriving last.
 _ANSWERS_OF_E12: Final = 2
 _TRACK_INPUT: Final = "track"
+# The input of hand_back_assignment that names who hands the assignment back.
+_HOLDER_INPUT: Final = "holder"
 TYPE_FIELD_NAME: Final = "Tipo de observación"
 """The Spanish name of PACHA's fixed field that says whether a track is an animal (D-802)."""
 # A restricted field is kept from the annotators: only the coordinators see it, or the coordinators
@@ -581,6 +583,25 @@ def _refuse_boxed_frames(
     frames = receiving.frames_held_by(annotator, given)
     if frames:
         raise FrameAlreadyBoxed(frames)
+
+
+def _refuse_another_holder(a_assignment: BatchAssignment, holder: PersonId) -> None:
+    """Refuse a hand-back of an assignment that another person holds.
+
+    A person hands back only her own assignment (QA-5). The screen asks from her own assignment,
+    so another holder breaks P3 of hand_back_assignment; the check stays out of the operation's
+    docstring for the reason that ``_refuse_answer_of_another_sequence`` gives.
+
+    Args:
+        a_assignment: The assignment.
+        holder: The person who asks.
+
+    Raises:
+        InvalidInputError: When she does not hold the assignment.
+    """
+    if a_assignment.holder != holder:
+        message = f"assignment {a_assignment.id} belongs to another person"
+        raise InvalidInputError(_HOLDER_INPUT, message)
 
 
 def _refuse_answer_of_another_sequence(answer: SequenceAnswer, sequence: SequenceId) -> None:
@@ -5268,7 +5289,22 @@ class Annotation:
             AssignmentNoLongerOpen: Her assignment is Reassigned, Handed back or Cancelled, or its
                 batch is Cancelled (UC-05 E2).
         """
-        raise NotImplementedError
+        # An unknown assignment breaks P2 and raises UnknownIdentifierError, which the local API
+        # answers as an unknown identifier. The hand-back's constructor refuses another reason
+        # without its note (P4).
+        a_assignment = self._find_assignment(assignment)
+        _refuse_another_holder(a_assignment, holder)
+        if not a_assignment.is_open():
+            message = (
+                f"assignment {assignment} is {a_assignment.state.value}"
+                f"{', and its batch is cancelled' if a_assignment.batch_cancelled else ''}"
+            )
+            raise AssignmentNoLongerOpen(message)
+        made_at = self._clock.now()
+        closing = a_assignment.hand_back(reason, note, made_at)
+        self._outbox.append(
+            self._record_of(closing.record_type, closing.body(), holder, made_at, closing.id)
+        )
 
     def hand_back_overdue_assignments(self, now: dt.datetime) -> None:
         """Hands back every assignment whose time limit has passed at the given moment.
@@ -5295,7 +5331,23 @@ class Annotation:
         Args:
             now: The contract states no precondition on this argument.
         """
-        raise NotImplementedError
+        # The records carry the person whose key signs them on this computer, since the arrival
+        # check refuses a record whose author does not hold the key that signed its file (D-580).
+        # Until her key's registration arrives, no record of hers could count, so none is written.
+        author = self._need(self._people, "the people view").person_of(self._key)
+        if author is None:
+            return
+        closings = [
+            a_overdue.hand_back_overdue(now)
+            for a_overdue in sorted(self._find_overdue_assignments(now), key=lambda a: str(a.id))
+        ]
+        if closings:
+            self._outbox.append(
+                *(
+                    self._record_of(closing.record_type, closing.body(), author, now, closing.id)
+                    for closing in closings
+                )
+            )
 
     def join_tracks(
         self, annotator: PersonId, sequence: SequenceId, first_track: TrackId, second_track: TrackId
@@ -10543,11 +10595,23 @@ class Annotation:
         )
 
     def _find_overdue_assignments(self, now: dt.datetime) -> set[BatchAssignment]:
-        """Derived query: computes its answer from stored data and changes nothing.
+        """Find the batch assignments that still work and whose time limit has passed.
 
         Steps that call it: hand_back_overdue_assignments 2.
+
+        Args:
+            now: The trusted time (D-371).
+
+        Returns:
+            The overdue assignments, each as ``_find_assignment`` reads it.
         """
-        raise NotImplementedError
+        rows = self._own.connection.execute(
+            "SELECT a.id FROM assignment a JOIN batch_assignment b ON b.id = a.id"
+            " WHERE a.time_limit IS NOT NULL AND a.state IN (?, ?)",
+            (AssignmentState.ISSUED.value, AssignmentState.BEING_WORKED.value),
+        ).fetchall()
+        found = (self._find_assignment(AssignmentId(UUID(str(row[0])))) for row in rows)
+        return {a_assignment for a_assignment in found if a_assignment.is_overdue(now)}
 
     def _find_blocking_locks(
         self,

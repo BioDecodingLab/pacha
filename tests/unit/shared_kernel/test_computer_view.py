@@ -3,15 +3,17 @@
 Each test arranges Synchronisation's rows in its own data folder, as its subscriber writes them,
 and reads them through the kernel's read-only view (D-1038, D-1057). Media serves an assignment
 on its holder's computers and erases the copy of a person deleted or set inactive there (UC-07
-main.4, D-769). Every person and key is invented.
+main.4, D-769). Annotation reads a key's person through the people view, which asks this view
+(UC-05 V4.1). Every person and key is invented.
 """
 
 import uuid
 
+from pacha.local_api.no_trusted_time import NoTrustedTime
 from pacha.shared_kernel.enumerations import PersonStatus
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import ComputerKeyId, PersonId
-from pacha.shared_kernel.views import ComputerView
+from pacha.shared_kernel.views import ComputerView, PeopleView
 from tests.support.module_files import ModuleFiles
 
 NORA = PersonId(uuid.UUID(int=8201))
@@ -43,6 +45,18 @@ def test_a_key_whose_registration_has_not_arrived_names_nobody(
     module_files: ModuleFiles,
 ) -> None:
     assert _view(module_files).person_of(ComputerKeyId("3" * 64)) is None
+
+
+def test_the_people_view_names_a_keys_person_without_reading_the_time(
+    module_files: ModuleFiles,
+) -> None:
+    _view(module_files)
+    # A clock that refuses proves that the answer never dates anything, since Annotation asks it
+    # before it writes PACHA's hand-back at a time limit (UC-05 V4.1).
+    people = PeopleView(module_files.owner_file(Module.SYNCHRONISATION), NoTrustedTime())
+
+    assert people.person_of(NORA_S_KEY) == NORA
+    assert people.person_of(ComputerKeyId("3" * 64)) is None
 
 
 def test_only_a_person_whose_removal_arrived_is_removed(module_files: ModuleFiles) -> None:

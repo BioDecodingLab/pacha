@@ -297,7 +297,7 @@ At each exchange of a coordinator, the shell lists her one notice per episode: `
 
 `AutomaticExchanges` in `automatic.py` runs `synchronise` for the person whose key this computer holds, and runs nothing while the computer belongs to no organisation ([D-565](../decisions.md#phase-2-requirements-september-to-november-2026), [D-583](../decisions.md#phase-2-requirements-september-to-november-2026)). The core's thread asks it at three moments:
 
-- **Clock.** About once a minute; `ExchangeTimer` starts an exchange once five minutes have passed. A clock exchange carries the media too, and after an exchange that could not reach the store its trigger is `ConnectionReturned`, so it sends what waits (UC-10 V1 step 2).
+- **Clock.** About once a minute; `ExchangeTimer` starts an exchange once five minutes have passed. A clock exchange carries the media too, and after an exchange that could not reach the store its trigger is `ConnectionReturned`, so it sends what waits (UC-10 V1 step 2). The core hands back the overdue assignments only after a clock exchange that completed, which `last_completed` tells (UC-05 V4.1).
 - **Urgent act.** Right after the call that saved the act's records, which `UrgentActs` notes as a listener on the bus, also when a subscriber failed. The call answers first, and this exchange carries the records only.
 - **Closing.** Once, before the core closes its files. The closing exchange carries the records only, so quitting never waits for photos.
 

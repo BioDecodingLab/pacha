@@ -142,6 +142,21 @@ class AutomaticExchanges:
         """Whether an urgent act waits for its exchange."""
         return self._urgent.owed
 
+    def last_completed(self) -> bool:
+        """Tell whether this computer's last exchange completed.
+
+        A clock exchange that could not reach the store, or that the store refused or found full,
+        still ran, since the timer counts it (D-583). Work that needs the cloud store reads this,
+        so an offline computer leaves that work undone until an exchange completes (CE-4).
+
+        Returns:
+            True only when the last exchange ended Completed.
+
+        Raises:
+            SecretStoreError: When the secure store refuses to answer.
+        """
+        return self._member.last_outcome() is ExchangeOutcome.COMPLETED
+
     def tick(self) -> bool:
         """Start a clock exchange when five minutes have passed since the last one.
 

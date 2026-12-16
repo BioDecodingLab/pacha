@@ -1,0 +1,140 @@
+"""The scenario binding of UC-05, Hand back a batch, for the flow of a specialist's time limit.
+
+Flow V4 calls ``hand_back_overdue_assignments`` and ``synchronise``, which both have bodies, so
+the harness runs it. Its third Given has the specialist answer doubtful fields of a review batch,
+which ``record_answer`` of task A6 (#86) records, so V4 reports pending at that step until A6
+builds it and adds the answers here. The other flows also call ``get_hand_back_preview``, which
+task Q-A7 (#162) builds, and the harness reports them pending until then.
+
+The world wires the real service, outbox, bus and subscriber over a file of its own, and plays the
+cloud store, which receives each record that the people sign (tests/acceptance/steps/scenario.py).
+"""
+
+import datetime as dt
+import hashlib
+import re
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Final, NoReturn, Self
+
+import pytest
+
+from pacha.shared_kernel.dtos import BatchNaming, NamedPerson
+from pacha.shared_kernel.enumerations import Role
+from pacha.shared_kernel.files import database_digest
+from tests.acceptance.steps.scenario import PENDING, Step
+from tests.support.annotation import PartitionWorld
+from tests.support.take import Scene
+
+_NAMED: Final = re.compile(
+    r"(?P<coordinator>\w+) named specialist \"(?P<name>\w+)\", a specialist in birds,"
+    r" on the birds review batch, with (?P<days>\d+) days"
+)
+_HOLDS: Final = re.compile(r"the batch holds (?P<fields>\d+) doubtful fields")
+_WAITING: Final = {
+    "answered 5 of them and then travelled": "record_answer of task A6 (#86)",
+}
+"""The Given steps that need answers on a review batch, with the operation that records them."""
+
+
+@dataclass
+class HandBackWorld:
+    """A world for the flow of UC-05 in which PACHA hands back at a specialist's time limit.
+
+    Attributes:
+        scene: The wired module with the people it made.
+        naming: The coordinator, the specialist and her days, until the batch's step cuts it.
+    """
+
+    scene: Scene
+    naming: tuple[str, str, int] | None = None
+
+    @classmethod
+    @contextmanager
+    def open(cls, folder: Path) -> Iterator[Self]:
+        """Open a world in a folder, and close its files at the end of the with block.
+
+        Args:
+            folder: A folder of the scenario's own.
+
+        Yields:
+            The world.
+        """
+        with PartitionWorld.open(folder) as world:
+            yield cls(Scene(world))
+
+    @property
+    def world(self) -> PartitionWorld:
+        """The wired module."""
+        return self.scene.world
+
+    def given(self, step: Step) -> None:
+        """Build the state that a Given step states.
+
+        Args:
+            step: The step to arrange.
+        """
+        text = step.text
+        waits = next((needed for end, needed in _WAITING.items() if text.endswith(end)), None)
+        if waits is not None:
+            pytest.skip(f"{PENDING} UC-05 flow {step.flow} waits for {waits}")
+        if text == "an organisation with the default consensus rule":
+            return  # A hand-back reads no rule, so the founding's rows add nothing here.
+        if (named := re.fullmatch(r'coordinator "(?P<name>\w+)" is identified', text)) is not None:
+            self.scene.person(named["name"], Role.COORDINATOR)
+        elif (naming := _NAMED.fullmatch(text)) is not None:
+            self.naming = (naming["coordinator"], naming["name"], int(naming["days"]))
+        elif (holds := _HOLDS.fullmatch(text)) is not None and self.naming is not None:
+            self._name_specialist(*self.naming, fields=int(holds["fields"]))
+        else:
+            self._unknown(step)
+
+    def _name_specialist(self, coordinator: str, name: str, days: int, *, fields: int) -> None:
+        # The coordinator names her once the batch's doubtful fields are known, and the cloud
+        # store lands the naming.
+        specialist = self.scene.person(name, Role.SPECIALIST)
+        offer = self.scene.review_batch(doubts=fields)
+        named = NamedPerson(person=specialist, time_limit=dt.timedelta(days=days))
+        self.world.service.assign_batch(
+            self.scene.people[coordinator],
+            {BatchNaming(batch=offer.batch, people=frozenset({named}))},
+        )
+        self.world.arrive(*self.scene.written())
+
+    def when(self, step: Step) -> None:
+        """Carry out the act that a When step states, through the service layer.
+
+        Args:
+            step: The step to perform.
+        """
+        self._unknown(step)
+
+    def then(self, step: Step) -> bool:
+        """Tell whether what a Then step states holds, reading the state through rows only.
+
+        Args:
+            step: The step to read.
+
+        Returns:
+            True when it holds.
+        """
+        return self._unknown(step)
+
+    def snapshot(self) -> bytes:
+        """Digest the module's file and what the world's fakes kept."""
+        kept = (
+            database_digest(self.world.own.connection),
+            len(self.world.outbox.appended),
+            len(self.world.history.arrivals),
+        )
+        return hashlib.sha256(repr(kept).encode()).digest()
+
+    def _unknown(self, step: Step) -> NoReturn:
+        message = f"the binding of UC-05 has no {step.keyword.value} step «{step.text}»"
+        raise AssertionError(message)
+
+
+open_world = HandBackWorld.open
+__all__ = ["HandBackWorld", "open_world"]

@@ -408,6 +408,9 @@ _ADJUSTMENT_INPUT: Final = "adjustment"
 _ACCEPTANCE_INPUT: Final = "acceptance"
 _FIELD_INPUT: Final = "field"
 _FRAME_INPUT: Final = "frame"
+# The inputs of hand_back_assignment whose values break a rule of the hand-back (UC-05 E3).
+_REASON_INPUT: Final = "reason"
+_NOTE_INPUT: Final = "note"
 _MICROSECOND: Final = dt.timedelta(microseconds=1)
 _NO_ORDER: Final = FrameOrder(())
 # The ready text of a flag whose annotator writes no doubt of her own (UC-02 V2.1, V4.1).
@@ -5391,19 +5394,60 @@ class BatchAssignment(Assignment):
             self.state = AssignmentState.COMPLETE
         return self
 
-    def hand_back(self, reason: HandBackReason, note: str | None) -> "HandBack":
-        """Delegated step: carries out part of an operation on the data this object holds.
+    def hand_back(
+        self, reason: HandBackReason, note: str | None, closed_at: dt.datetime
+    ) -> "HandBack":
+        """Make the hand-back that her reason gives, which closes the assignment once it arrives.
+
+        The method takes the trusted time, since a domain class never reads the clock.
 
         Steps that call it: hand_back_assignment 4.
+
+        Args:
+            reason: One of the six reasons that a person gives (UC-05 main.2).
+            note: Her note, or None.
+            closed_at: The trusted time of her act (D-371).
+
+        Returns:
+            The hand-back.
+
+        Raises:
+            InvalidInputError: When she gives the reason that her time ran out, which only PACHA
+                gives at a specialist's time limit (D-511).
         """
-        raise NotImplementedError
+        if reason is HandBackReason.HER_TIME_RAN_OUT:
+            message = "only PACHA hands an assignment back because its time ran out"
+            raise InvalidInputError(_REASON_INPUT, message)
+        return HandBack.create(self.id, closed_at, reason, note=note)
 
     def hand_back_overdue(self, now: dt.datetime) -> "HandBack":
-        """Delegated step: carries out part of an operation on the data this object holds.
+        """Make the hand-back that PACHA writes when her time limit has passed (UC-05 V4.1).
 
         Steps that call it: hand_back_overdue_assignments 3.
+
+        Args:
+            now: The trusted time that the caller read (P1 of hand_back_overdue_assignments).
+
+        Returns:
+            The hand-back, with the reason that her time ran out and no note.
         """
-        raise NotImplementedError
+        return HandBack.create(self.id, now, HandBackReason.HER_TIME_RAN_OUT)
+
+    def is_overdue(self, now: dt.datetime) -> bool:
+        """Tell whether the assignment is still working and its time limit has passed.
+
+        Only a specialist's assignment has a time limit; it counts from the issue (D-511). The
+        limit passes strictly after its last instant: an assignment issued on 1 March at 10:00
+        with 14 days is still hers on 15 March at 10:00 and overdue one second later.
+
+        Args:
+            now: The trusted time (D-371).
+
+        Returns:
+            True when the assignment is Issued or Being worked and its limit lies before now.
+        """
+        working = self.state in {AssignmentState.ISSUED, AssignmentState.BEING_WORKED}
+        return working and self.time_limit is not None and self.issued_at + self.time_limit < now
 
     def may_pass_to(self, reading: PersonReading) -> bool:
         """Derived query: computes its answer from stored data and changes nothing.
@@ -5638,6 +5682,40 @@ class HandBack(AssignmentClosing):
 
     reason: HandBackReason
     note: str | None
+    id: RecordId
+    assignment: AssignmentId
+
+    record_type: ClassVar[str] = "HandBack"
+
+    def __init__(
+        self,
+        identifier: RecordId,
+        assignment: AssignmentId,
+        closed_at: dt.datetime,
+        reason: HandBackReason,
+        note: str | None,
+    ) -> None:
+        """Start the hand-back of one assignment.
+
+        Args:
+            identifier: The identifier of the hand-back's record.
+            assignment: The assignment it closes (A201).
+            closed_at: When the person, or PACHA, handed it back.
+            reason: The reason.
+            note: Her note, or None.
+
+        Raises:
+            InvalidInputError: When another reason comes without a note, since the coordinators
+                could not tell why the batch came back (UC-05 E3, I-53).
+        """
+        if reason is HandBackReason.ANOTHER_REASON and (note is None or not note.strip()):
+            message = "a hand-back for another reason needs its note"
+            raise InvalidInputError(_NOTE_INPUT, message)
+        self.id = identifier
+        self.assignment = assignment
+        self.closed_at = closed_at
+        self.reason = reason
+        self.note = note
 
     @classmethod
     def create(
@@ -5648,11 +5726,33 @@ class HandBack(AssignmentClosing):
         *,
         note: str | None = None,
     ) -> Self:
-        """Creates an object of this class with its mandatory attributes and links.
+        """Create the hand-back of one assignment, with an identifier of its own.
 
         Steps that call it: hand_back_assignment 4.2 and hand_back_overdue_assignments 3.1.
+
+        Args:
+            assignment: The assignment that the hand-back closes (A201).
+            closed_at: The trusted time of the act, which the identifier takes as its time.
+            reason: The reason.
+            note: The note, or None.
+
+        Returns:
+            The hand-back.
         """
-        raise NotImplementedError
+        return cls(RecordId(new_record_id(closed_at)), assignment, closed_at, reason, note)
+
+    def body(self) -> dict[str, JsonValue]:
+        """Write the hand-back as the body of its record.
+
+        Returns:
+            The hand-back's fields as JSON values.
+        """
+        return {
+            "assignment": str(self.assignment),
+            "closed_at": _instant(self.closed_at),
+            "reason": self.reason.value,
+            "note": self.note,
+        }
 
 
 class Reassignment(AssignmentClosing):

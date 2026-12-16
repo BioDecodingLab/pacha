@@ -14,6 +14,7 @@ from pacha.shared_kernel.enumerations import BatchKind
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
     BatchId,
+    ComputerKeyId,
     DeploymentId,
     FieldOfASequenceId,
     MediaId,
@@ -289,6 +290,7 @@ class PeopleReads(Protocol):
 
     The read-only people view serves it, and its methods keep the signatures that the class
     diagrams give ``PeopleView.get_person`` and ``PeopleView.organisation_of`` (D-1038, D-1057).
+    ``person_of`` keeps the signature of ``ComputerView.person_of``, which the view reads.
     """
 
     def get_person(self, person: PersonId) -> PersonReading:
@@ -309,6 +311,16 @@ class PeopleReads(Protocol):
 
         Returns:
             Her organisation, whose settings Annotation keeps in its own file.
+        """
+
+    def person_of(self, key: ComputerKeyId) -> PersonId | None:
+        """Give the person whose computer a key signs for.
+
+        Args:
+            key: The computer's key, by its full fingerprint.
+
+        Returns:
+            The person; None while the key's registration has not arrived.
         """
 
 
