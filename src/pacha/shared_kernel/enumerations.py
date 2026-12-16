@@ -742,6 +742,9 @@ class DiskLockAdvice(StrEnum):
     BIT_LOCKER = "BitLocker"
     DEVICE_ENCRYPTION = "DeviceEncryption"
     FILE_VAULT = "FileVault"
+    LUKS = "Luks"
+    """An encrypted LUKS volume, the lock of Linux. The catalog's list stops at the three locks
+    that the use cases name, while the contract of get_disk_lock_advice names LUKS for Linux."""
 
 
 class DiskLockState(StrEnum):

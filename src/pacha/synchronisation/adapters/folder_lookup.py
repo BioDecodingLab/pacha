@@ -11,11 +11,17 @@ from collections.abc import Sequence
 
 from pacha.shared_kernel.dtos import SharedFolder
 from pacha.shared_kernel.identifiers import StoragePlaceId
-from pacha.synchronisation.adapters.network_drives import store_path
-from pacha.synchronisation.domain import SHARED_FOLDER, folder_name_of
+from pacha.synchronisation.adapters.network_drives import DrivePlaces, store_path
+from pacha.synchronisation.domain import SHARED_FOLDER, DriveFolder, folder_name_of
 from pacha.synchronisation.file_parts import RECORDS_FOLDER
-from pacha.synchronisation.founding_check import founding_in
-from pacha.synchronisation.ports import CloudStore, FolderFound
+from pacha.synchronisation.founding_check import founding_in, founding_record_in
+from pacha.synchronisation.ports import (
+    CloudStore,
+    FolderFound,
+    FoundingRecordReading,
+    SharedFolderReading,
+    StoredFileMissingError,
+)
 
 
 def path_in(place: StoragePlaceId, folder: str) -> str:
@@ -65,6 +71,70 @@ def folder_in_place(
     readings = (founding_in(store.read_file(stored.path)) for stored in files)
     founding = next((reading for reading in readings if reading is not None), None)
     return FolderFound(folder=SharedFolder(folder=root, shared_by=""), founding=founding)
+
+
+def shared_folder_reading(store: CloudStore, folder: str, shared_by: str) -> SharedFolderReading:
+    """Read the founding record of a shared folder that a person may join.
+
+    The folder is the organisation's shared folder, which holds «records» (D-354, D-582). As in
+    ``folder_in_place``, the founder's first record file sorts first, so a founded folder costs
+    one file. A record whose signature checks wins over one that fails, so a forged file added
+    to a valid folder never hides the organisation (UC-44 E5).
+
+    Args:
+        store: The cloud store that holds the folder.
+        folder: The shared folder's path from the store's root.
+        shared_by: The person who shared it, as the storage reports her.
+
+    Returns:
+        The folder with the reading of its founding record, or with none (UC-44 E12).
+
+    Raises:
+        CloudStoreError: When the store did not answer.
+    """
+    found: FoundingRecordReading | None = None
+    for stored in store.list_files(f"{folder}/{RECORDS_FOLDER}"):
+        reading = founding_record_in(store.read_file(stored.path))
+        if reading is not None and reading.signature_valid:
+            found = reading
+            break
+        found = found or reading
+    return SharedFolderReading(
+        folder=SharedFolder(folder=folder, shared_by=shared_by), founding_record=found
+    )
+
+
+def drive_folder_reading(
+    store: CloudStore, network: DrivePlaces, drive_folder: DriveFolder
+) -> SharedFolderReading | None:
+    """Open the organisation's folder on a network drive and read its founding record.
+
+    The person opens the folder «PACHA · name» herself, and the computer reaches it with the
+    office's network account, so PACHA's own user name and password reach no call (D-812).
+
+    Args:
+        store: The cloud store, whose root is the root of the file system.
+        network: The network drives of this computer.
+        drive_folder: The folder that she opened.
+
+    Returns:
+        The organisation's shared folder with its founding record, its sharer empty since a drive
+        without accounts names nobody; None when no network drive of this computer holds the
+        folder, or the folder holds no shared folder.
+
+    Raises:
+        CloudStoreError: When the drive did not answer.
+    """
+    root = store_path(drive_folder.path)
+    if not network.holds(root):
+        return None
+    try:
+        inside = store.list_folders(root)
+    except StoredFileMissingError:
+        return None
+    if SHARED_FOLDER not in inside:
+        return None
+    return shared_folder_reading(store, f"{root}/{SHARED_FOLDER}", shared_by="")
 
 
 def _listed_folder(listed: Sequence[str], wanted: str) -> str | None:

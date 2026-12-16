@@ -26,11 +26,13 @@ from pacha.shared_kernel.identifiers import (
     StorageAccountId,
     StoragePlaceId,
 )
+from pacha.synchronisation.adapters.folder_lookup import shared_folder_reading
 from pacha.synchronisation.adapters.rclone import RcloneStorageProvider
-from pacha.synchronisation.domain import folder_name_of
+from pacha.synchronisation.domain import SHARED_FOLDER, DriveFolder, folder_name_of
 from pacha.synchronisation.ports import (
     CloudStoreUnreachableError,
     FolderFound,
+    SharedFolderReading,
     SharingLock,
     SignInRefusedError,
 )
@@ -68,6 +70,8 @@ class ConsoleScript:  # pylint: disable=too-many-instance-attributes  # One fiel
         folders: The folders that stand in a place, each with what its founding record names;
             None for a folder whose founding record is missing or whose signature fails.
         sharing: What the storage says of «editors can share» on the organisation's folders.
+        shared: The folders that the storage shares with each account, each a shared folder of
+            the fake store with the person who shared it.
     """
 
     accounts: dict[ClientId, StorageAccountId] = field(default_factory=dict)
@@ -89,6 +93,7 @@ class ConsoleScript:  # pylint: disable=too-many-instance-attributes  # One fiel
         default_factory=dict
     )
     sharing: SharingLock = SharingLock.OFF
+    shared: dict[StorageAccountId, list[SharedFolder]] = field(default_factory=dict)
 
 
 # pylint: disable-next=abstract-method  # The founding tests use none of the methods that wait.
@@ -158,6 +163,30 @@ class ScriptedStorage(RcloneStorageProvider):
             return None
         folder = SharedFolder(folder=path, shared_by="the founder")
         return FolderFound(folder=folder, founding=self.script.folders.get(key))
+
+    def folders_shared_with(self, storage_account: StorageAccountId) -> list[SharedFolderReading]:
+        """Read the founding record of each folder that the script shares with the account.
+
+        The script plays the provider's listing; the real ``shared_folder_reading`` reads each
+        folder's record files from the fake store, through the Rust check of a record file.
+        """
+        self._reach_storage()
+        return [
+            shared_folder_reading(self._fake, shared.folder, shared.shared_by)
+            for shared in self.script.shared.get(storage_account, [])
+        ]
+
+    def folder_at(self, drive_folder: DriveFolder) -> SharedFolderReading | None:
+        """Read the founding record of a folder of the fake store, as a network drive holds it.
+
+        The real adapter first asks the computer's network drives, which a test does not have, so
+        the fake store stands for the drive.
+        """
+        self._reach_storage()
+        shared = f"{drive_folder.path.strip('/')}/{SHARED_FOLDER}"
+        if shared not in self._fake.folders:
+            return None
+        return shared_folder_reading(self._fake, shared, shared_by="")
 
     def sharing_lock_of(self, organisation: OrganisationId) -> SharingLock:
         """Give what the script holds for the folders' sharing setting."""

@@ -34,7 +34,6 @@ from pacha.shared_kernel.dtos import (
     ClientCheck,
     ConnectionState,
     DiskSpace,
-    SharedFolder,
     StorageAccess,
     StorageClient,
     StoragePlace,
@@ -49,7 +48,11 @@ from pacha.shared_kernel.identifiers import (
 )
 from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.values import SentFile
-from pacha.synchronisation.adapters.folder_lookup import folder_in_place, path_in
+from pacha.synchronisation.adapters.folder_lookup import (
+    drive_folder_reading,
+    folder_in_place,
+    path_in,
+)
 from pacha.synchronisation.adapters.network_drives import (
     DrivePlaces,
     SystemNetworkDrives,
@@ -72,6 +75,7 @@ from pacha.synchronisation.ports import (
     NetworkDrives,
     OrganisationFolderStore,
     PersonFiles,
+    SharedFolderReading,
     SharingLock,
     StorageProviderPort,
     StoredFile,
@@ -819,13 +823,13 @@ class RcloneStorageProvider(StorageProviderPort):
         """Waits for the task of pack_bundles, step 5."""
         raise NotImplementedError
 
-    def folders_shared_with(self, storage_account: StorageAccountId) -> list[SharedFolder]:
-        """Waits for the task of list_organisations_found, step 2."""
-        raise NotImplementedError
+    def folders_shared_with(self, storage_account: StorageAccountId) -> list[SharedFolderReading]:
+        """Waits for the sign-in adapters of Google Drive and OneDrive, which list the folders."""
+        raise NotImplementedError(_WAITS_FOR_SIGN_IN)
 
-    def folder_at(self, drive_folder: DriveFolder) -> SharedFolder | None:
-        """Waits for the task of get_organisation_in_folder, step 2."""
-        raise NotImplementedError
+    def folder_at(self, drive_folder: DriveFolder) -> SharedFolderReading | None:
+        """Open the organisation's folder on a network drive through ``drive_folder_reading``."""
+        return drive_folder_reading(self._store, self._network, drive_folder)
 
     def check_client(self, storage: StorageKind, client: StorageClient) -> ClientCheck:
         """Waits for the console adapters of Google Drive and OneDrive.

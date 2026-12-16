@@ -13,10 +13,11 @@ from collections.abc import Sequence
 
 from pacha.shared_kernel.dtos import ExistingOrganisation
 from pacha.shared_kernel.identifiers import OrganisationId, PersonId
-from pacha.shared_kernel.records import Record, decode_record
+from pacha.shared_kernel.records import Record, decode_record, fingerprint_of
 from pacha.synchronisation import records as record_bodies
 from pacha.synchronisation.arrival_check import rust_file_check
 from pacha.synchronisation.file_parts import first_line_of, record_lines_of
+from pacha.synchronisation.ports import FoundingRecordReading
 
 
 def founding_in(content: bytes) -> ExistingOrganisation | None:
@@ -44,6 +45,44 @@ def founding_in(content: bytes) -> ExistingOrganisation | None:
     if name is None or founder is None:
         return None
     return ExistingOrganisation(organisation_name=name, founder=founder)
+
+
+def founding_record_in(content: bytes) -> FoundingRecordReading | None:
+    """Read a record file's founding record, whether or not its signature checks.
+
+    A person who signs up must learn why a folder stays closed: its founding record matches
+    none of her join codes (UC-44 E12), or it matches one and fails the check of its founder's
+    signature (UC-44 E5). The fingerprint is the SHA-256 of the record's line as the file holds
+    it, the one that a join code carries (D-1092). The signature counts only under the rules of
+    ``founding_in``.
+
+    Args:
+        content: The file's bytes, as the cloud store holds them.
+
+    Returns:
+        The reading of the first founding record in the file; None when the file does not read
+        as a record file or holds no founding record.
+    """
+    try:
+        lines = record_lines_of(content)
+        records = [decode_record(line) for line in lines]
+    except ValueError:
+        return None
+    for line, record in zip(lines, records, strict=True):
+        if record.type != record_bodies.FOUNDING_RECORD:
+            continue
+        try:
+            body = record_bodies.read_body(record_bodies.FoundingBody, record)
+        except ValueError:
+            return None
+        named = founding_in(content)
+        return FoundingRecordReading(
+            fingerprint=fingerprint_of(line),
+            organisation=body.organisation,
+            organisation_name=_organisation_name(records, body.organisation),
+            signature_valid=named is not None,
+        )
+    return None
 
 
 def _signed_founding(
