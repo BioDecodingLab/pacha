@@ -119,6 +119,15 @@ from pacha.annotation.domain import (
     PartitionLock,
     scope_from_json,
 )
+from pacha.annotation.field_records import (
+    FIELD_TABLES,
+    FIELD_VALUE,
+    NUMBER_FIELD_SETTING,
+    OBSERVATION_FIELD,
+    FieldValueHandler,
+    NumberFieldSettingHandler,
+    ObservationFieldHandler,
+)
 from pacha.annotation.media_records import (
     CARD_MEDIUM,
     MEDIA_TABLES,
@@ -1173,6 +1182,9 @@ HANDLERS: Final[Mapping[str, HandlerFactory[OwnFile]]] = MappingProxyType(
         INDIVIDUAL: IndividualHandler,
         REFERENCE_PHOTO: ReferencePhotoHandler,
         CHARACTERISTIC: CharacteristicHandler,
+        OBSERVATION_FIELD: ObservationFieldHandler,
+        FIELD_VALUE: FieldValueHandler,
+        NUMBER_FIELD_SETTING: NumberFieldSettingHandler,
         TRACK: TrackHandler,
         BOUNDING_BOX: BoundingBoxHandler,
         CARD_MEDIUM: MediumRepairHandler,
@@ -1216,6 +1228,7 @@ REBUILT: Final[Mapping[str, DerivedRows]] = MappingProxyType(
                 # answers replay, so a replay may clear them (C52 of D-1079).
                 "field_of_a_sequence_final_values",
                 *CATALOGUE_TABLES,
+                *FIELD_TABLES,
                 *ANSWER_TABLES,
                 *MEDIA_TABLES,
             ),
