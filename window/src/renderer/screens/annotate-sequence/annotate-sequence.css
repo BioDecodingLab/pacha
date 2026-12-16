@@ -460,3 +460,28 @@
     overflow-y: auto;
   }
 }
+
+/* The place of the band that names a missing field, at the foot of the stage: as wide as the
+   stage, 12 px above the controls, and with no height while it is empty. Frame 305:39864 draws
+   the band against the photo's lower edge, where the photo fills the stage. The stage here
+   centres a photo that does not fill it, so the band keeps one place whatever the photo's size
+   (D-1117; the refinements of docs/screens/annotate-a-sequence.md). */
+.annotate-canvas__notice:not(:empty) {
+  padding: 0 36px 12px 104px;
+}
+
+/* The button «Atajos» sits in the top bar after the status. At 1024 px the crumbs and the status
+   need 852 of the bar's 896 px, so the button may take 44 px. With its word it takes 99 px: the
+   button's 83 px and the bar's 16 px gap, and the crumbs would end in ellipses. Below 1440 px the
+   word and the gap inside the button leave, and the button draws 8 px closer to the status, so it
+   takes 34 px. It keeps its name «Atajos de teclado» through its `aria-label` and a tooltip, and
+   its target of 26 by 40 px passes the 24 px of WCAG 2.2 criterion 2.5.8 (D-1106). */
+@media (width < 1440px) {
+  .button:has(.annotate-shortcuts__word) {
+    margin-inline-start: calc(var(--space-2) * -1);
+  }
+
+  .button:has(.annotate-shortcuts__word) .button__label {
+    display: none;
+  }
+}

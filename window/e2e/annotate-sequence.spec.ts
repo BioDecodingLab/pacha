@@ -36,12 +36,35 @@ const STATES = [
   'blank-saved',
   'moving-on',
   'save-failed',
+  'missing-answer',
+  'raised-count',
+  'second-look',
+  'shortcuts',
 ] as const;
 
 // The states that the Figma draws, with a baseline at each width: frame 46:841 (sequence and
-// answering), frame 47:2461 (brightness) and frame 51:2451 (saved). The failed save has no frame,
-// so its baseline records the refinement that the docs page names.
-const BASELINES = ['sequence', 'brightness', 'answering', 'saved', 'save-failed'] as const;
+// answering), frame 47:2461 (brightness), frame 51:2451 (saved), frame 305:39864 (missing-answer),
+// frame 51:2537 (second-look) and frame 51:2644 (shortcuts). The failed save and the raised count
+// have no frame of their own, so their baselines record the refinements that the docs page names.
+const BASELINES = [
+  'sequence',
+  'brightness',
+  'answering',
+  'saved',
+  'save-failed',
+  'missing-answer',
+  'raised-count',
+  'second-look',
+  'shortcuts',
+] as const;
+
+// The states whose dialog hides the screen from the accessibility tree and covers it with a veil.
+const DIALOG_STATES: Readonly<Record<string, string>> = {
+  saved: 'Guardada',
+  'blank-saved': 'Guardada',
+  'second-look': 'Mira otra vez la cuenta',
+  shortcuts: 'Atajos de teclado',
+};
 
 test.skip(
   process.env['PACHA_STORYBOOK_DIR'] === undefined,
@@ -99,11 +122,17 @@ async function settled(page: Page, state: string): Promise<void> {
     'no-tracks': 'Esta secuencia no tiene pistas.',
     'fields-unreadable': 'PACHA no pudo leer los campos de tu lote.',
     'save-failed': 'No se guardó tu respuesta. Falta responder un campo en alguna pista.',
+    'missing-answer':
+      'Falta responder «Qué hace» y «Sexo». Elige un valor, «No se ve» o marca una duda: todavía no se guardó nada.',
+    'raised-count': 'Cuántos 7, más que las pistas',
   };
   const text = ready[state];
-  if (state === 'saved' || state === 'blank-saved') {
-    await expect(page.getByRole('dialog', { name: 'Guardada' })).toBeVisible();
-    await expect(page.getByText(text ?? '')).toBeVisible();
+  const dialog = DIALOG_STATES[state];
+  if (dialog !== undefined) {
+    await expect(page.getByRole('dialog', { name: dialog })).toBeVisible();
+    if (text !== undefined) {
+      await expect(page.getByText(text)).toBeVisible();
+    }
     await expect
       .poll(() =>
         page
@@ -139,8 +168,7 @@ async function settled(page: Page, state: string): Promise<void> {
     state !== 'nothing-left' &&
     state !== 'core-unavailable' &&
     state !== 'moving-on' &&
-    state !== 'saved' &&
-    state !== 'blank-saved'
+    DIALOG_STATES[state] === undefined
   ) {
     await expect(
       panelText === undefined
@@ -191,6 +219,9 @@ for (const state of [
   'people-and-vehicles',
   'saved',
   'save-failed',
+  'missing-answer',
+  'second-look',
+  'shortcuts',
 ] as const) {
   test(`the state «${state}» has no violation in the dark mode`, async ({
     page,
@@ -219,8 +250,30 @@ for (const state of BASELINES) {
       await settled(page, state);
       // The dialog hides the stage from the accessibility tree and covers it with a veil, so the
       // frame's baseline of the dialog holds no check of the photo's place.
-      if (state !== 'saved') {
+      if (DIALOG_STATES[state] === undefined) {
         await stageIsInTheWindow(page, state);
+      }
+      // Below 1024 px the whole screen scrolls, and the story rests at its head, where the photo
+      // shows and the raised count lies below the fold, under the footer. The baseline of the
+      // count shows the box that holds it, so a drawing of the stepper that breaks changes the
+      // baseline. A trial hover fails when the footer covers the stepper.
+      if (state === 'raised-count' && width < 1024) {
+        await page.getByRole('region', { name: 'Tu respuesta' }).evaluate((box) => {
+          box.scrollIntoView({ block: 'center' });
+        });
+        await page.getByRole('spinbutton', { name: 'Cuántos' }).hover({ trial: true });
+      }
+      // The docs page says that the crumbs read whole from 1024 px, so the button «Atajos» may not
+      // take their room.
+      if (state === 'sequence' && width >= 1024) {
+        const cut = await page
+          .locator('.crumbs__level, .crumbs__current')
+          .evaluateAll((crumbs) =>
+            crumbs
+              .filter((crumb) => crumb.scrollWidth > crumb.clientWidth)
+              .map((crumb) => crumb.textContent),
+          );
+        expect(cut, 'the crumbs that end in an ellipsis').toEqual([]);
       }
 
       await expect(page).toHaveScreenshot(`${STORY}${state}-${String(width)}.png`, {
@@ -392,4 +445,92 @@ test('an annotator saves her answer and meets the next sequence with the keyboar
   ).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).toHaveCount(0);
+});
+
+test('an annotator raises a count and decides on the second look with the keyboard alone (UC-02 step 3, E5)', async ({
+  page,
+  origin,
+  storyIds,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await openStory(page, origin, storyIds, `${STORY}ready-to-raise`);
+  await settled(page, 'sequence');
+  await startAtTheTop(page);
+
+  // She marks the three animals and chooses the tapir for all of them.
+  await tabTo(page, page.getByRole('button', { name: 'Marcar todas' }));
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('/');
+  await page.keyboard.type('tapir');
+  const results = page.getByRole('radiogroup', { name: 'Resultados de la búsqueda' });
+  await tabTo(page, results.getByRole('radio', { name: /Tapir/ }));
+  await page.keyboard.press('Space');
+  await expect(page.getByText('Cuántos 3, de las pistas')).toBeVisible();
+
+  // «Es un grupo más grande» starts a count one above the tracks and gives its box the focus,
+  // and the arrow key raises the count from 4 to 7.
+  await tabTo(page, page.getByRole('button', { name: 'Es un grupo más grande' }));
+  await page.keyboard.press('Enter');
+  const count = page.getByRole('spinbutton', { name: 'Cuántos' });
+  await expect(count).toBeFocused();
+  await expect(count).toHaveValue('4');
+  for (let steps = 0; steps < 3; steps += 1) {
+    await page.keyboard.press('ArrowUp');
+  }
+  await expect(page.getByText('Cuántos 7, más que las pistas')).toBeVisible();
+
+  // The check asks for a second look. The focus starts on «Revisar la cuenta», so Enter saves
+  // nothing and returns her to the count.
+  await tabTo(page, page.getByRole('button', { name: /^Listo, siguiente/ }));
+  await page.keyboard.press('Enter');
+  const look = page.getByRole('dialog', { name: 'Mira otra vez la cuenta' });
+  await expect(look).toBeVisible();
+  await expect(look.getByRole('button', { name: /^Revisar la cuenta/ })).toBeFocused();
+  expect(await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze()).toHaveProperty(
+    'violations',
+    [],
+  );
+  await page.keyboard.press('Enter');
+  await expect(look).toHaveCount(0);
+  await expect(count).toBeFocused();
+  await expect(count).toHaveValue('7');
+
+  // She asks to save again and keeps the count with Shift+Tab and Enter.
+  await tabTo(page, page.getByRole('button', { name: /^Listo, siguiente/ }));
+  await page.keyboard.press('Enter');
+  await expect(look).toBeVisible();
+  await page.keyboard.press('Shift+Tab');
+  await expect(look.getByRole('button', { name: /^Guardar con 7/ })).toBeFocused();
+  await page.keyboard.press('Enter');
+  const saved = page.getByRole('dialog', { name: 'Guardada' });
+  await expect(saved).toBeVisible();
+  await expect(saved.getByText('7', { exact: true })).toBeVisible();
+});
+
+test('an annotator opens the keys of the screen and leaves them with the keyboard alone (UC-02)', async ({
+  page,
+  origin,
+  storyIds,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await openStory(page, origin, storyIds, `${STORY}sequence`);
+  await settled(page, 'sequence');
+  await startAtTheTop(page);
+
+  const button = page.getByRole('button', { name: 'Atajos de teclado' });
+  await tabTo(page, button);
+  await page.keyboard.press('Enter');
+
+  const dialog = page.getByRole('dialog', { name: 'Atajos de teclado' });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByText('1 … 9')).toBeVisible();
+  expect(await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze()).toHaveProperty(
+    'violations',
+    [],
+  );
+  await page.keyboard.press('Escape');
+
+  await expect(dialog).toHaveCount(0);
+  // The focus returns to the control that opened the dialog (WCAG 2.2, criterion 2.4.3).
+  await expect(button).toBeFocused();
 });

@@ -117,3 +117,56 @@ export const SAVE_TEXTS = {
       'Tu computadora tiene menos de 500 MB libres. Libera espacio y guarda otra vez.',
   } satisfies Readonly<Record<SaveRefusal, string>>,
 } as const;
+
+/**
+ * The texts of the checks before the save, from the Figma frames 305:39864 and 51:2537 and from
+ * UC-02 E5 and E8. The frame writes the species of the dialog in lower case, and the screen
+ * writes it as its list does, with a capital, as the dialog «Guardada» does.
+ */
+export const CHECK_TEXTS = {
+  aField: 'un campo',
+  missing: (names: string, offersDoubt: boolean) =>
+    `Falta responder ${names}. ${
+      offersDoubt ? 'Elige un valor, «No se ve» o marca una duda' : 'Elige un valor o «No se ve»'
+    }: todavía no se guardó nada.`,
+  otherRule: 'Tu respuesta rompe una regla de PACHA: todavía no se guardó nada.',
+  failed: 'No se pudo revisar tu respuesta, y todavía no se guardó nada.',
+  tracks: (count: string, one: boolean) => (one ? `${count} pista` : `${count} pistas`),
+  raisedSentence: (species: string, count: string, tracks: string) =>
+    `Subiste la cuenta de ${species} a ${count}, y hay ${tracks}.`,
+  raisedAdvice: (count: string) =>
+    `Si el grupo es más grande de lo que puedes marcar uno por uno, guarda otra vez y se queda ${count}. Si no, revisa la cuenta. Enter no guarda.`,
+  raisedAdviceMany:
+    'Si los grupos son más grandes de lo que puedes marcar uno por uno, guarda otra vez y se quedan esas cuentas. Si no, revisa las cuentas. Enter no guarda.',
+  raisedTitle: 'Mira otra vez la cuenta',
+  raisedTitleMany: 'Mira otra vez las cuentas',
+  keep: (count: string) => `Guardar con ${count}`,
+  keepMany: 'Guardar con esas cuentas',
+  review: 'Revisar la cuenta',
+  reviewMany: 'Revisar las cuentas',
+  ruleTitle: 'Mira otra vez tu respuesta',
+  ruleDescription:
+    'Una regla de PACHA pide que mires otra vez tu respuesta. Si está bien, guárdala otra vez. Si no, corrígela. Enter no guarda.',
+  keepRule: 'Guardar así',
+  reviewRule: 'Revisar la respuesta',
+  close: 'Cerrar el diálogo',
+} as const;
+
+/** The texts of the dialog «Atajos de teclado» and of its button in the top bar (frame 51:2644). */
+export const SHORTCUT_TEXTS = {
+  button: 'Atajos',
+  buttonLabel: 'Atajos de teclado',
+  title: 'Atajos de teclado',
+  subtitle: 'Edita las pistas sin soltar el teclado.',
+  understood: 'Entendido',
+  close: 'Cerrar el diálogo',
+  keys: {
+    done: 'Listo, siguiente: guarda tu respuesta y muestra la próxima secuencia',
+    blank: 'No hay animal: la secuencia queda vacía',
+    doubt: 'Duda: marca con tu duda los campos que aún no tienen respuesta',
+    magnifier: 'Lupa: agranda el detalle bajo el puntero, solo en fotos',
+    brightness: 'Brillo y contraste: abre o cierra la tarjeta',
+    species: 'Etiquetar las pistas marcadas con la especie de ese número en la lista',
+    search: 'Ir a la búsqueda de especies',
+  },
+} as const;

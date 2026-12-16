@@ -10,7 +10,7 @@
  * (UC-02 steps 3 and 4); the other acts of the footer come from the screen that opens it.
  */
 
-import { Select } from 'radix-ui';
+import { Select, Tooltip } from 'radix-ui';
 import { type ReactNode, type RefObject, useEffect, useId, useMemo, useRef, useState } from 'react';
 
 import { CallOutcome } from '../../api/local-api.ts';
@@ -25,6 +25,7 @@ import { MediaStage } from './MediaStage.tsx';
 import { AnswerArea } from './AnswerArea.tsx';
 import { failure } from './failure.ts';
 import { FOOTER_KEYS, type SequenceActions } from './SequenceFooter.tsx';
+import { ShortcutsDialog } from './ShortcutsDialog.tsx';
 import {
   headerLine,
   leftLabel,
@@ -37,7 +38,7 @@ import {
   type ViewSettings,
   type Zoom,
 } from './sequence-view.ts';
-import { TEXTS } from './texts.ts';
+import { SHORTCUT_TEXTS, TEXTS } from './texts.ts';
 import { useKeys } from './use-keys.ts';
 import { useNextSequence } from './use-next-sequence.ts';
 import { BRIGHTNESS_KEY, MAGNIFIER_KEY, ViewTools } from './ViewTools.tsx';
@@ -85,7 +86,44 @@ export function AnnotateSequence(props: AnnotateSequenceProps): ReactNode {
       ? { kind: 'ready', value: result.answer }
       : { kind: 'failed', message: failure(result) };
   }, `${annotator}/${assignment}/${sequenceKey}`);
-  useBatchBar(props.batch, left.kind === 'ready' ? left.value : undefined);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  // The button «Atajos» stands in the top bar, so the screen hands it up with the batch's levels.
+  // Below 1440 px its word leaves the page and the icon stays, so the crumbs keep their room
+  // (annotate-sequence.css). Its name «Atajos de teclado» then shows in a Radix Primitives
+  // tooltip, which opens on keyboard focus as well as on hover, since a title attribute never
+  // shows to a person who moves with the keyboard (CODING_RULES section 3, D-1106). The bar
+  // draws this element outside the screen, so it brings its own tooltip provider.
+  const tools = useMemo(
+    () => (
+      <Tooltip.Provider delayDuration={300}>
+        <Tooltip.Root>
+          <Tooltip.Trigger asChild>
+            <Button
+              variant={ButtonVariant.Text}
+              icon={<Glyph name="keyboard" />}
+              aria-label={SHORTCUT_TEXTS.buttonLabel}
+              aria-haspopup="dialog"
+              onClick={() => {
+                setShortcutsOpen(true);
+              }}
+            >
+              <span className="annotate-shortcuts__word">{SHORTCUT_TEXTS.button}</span>
+            </Button>
+          </Tooltip.Trigger>
+          <Tooltip.Portal>
+            <Tooltip.Content className="tooltip" side="bottom" sideOffset={8}>
+              {SHORTCUT_TEXTS.buttonLabel}
+            </Tooltip.Content>
+          </Tooltip.Portal>
+        </Tooltip.Root>
+      </Tooltip.Provider>
+    ),
+    [],
+  );
+  useBatchBar(props.batch, left.kind === 'ready' ? left.value : undefined, tools);
+  // The band that names a missing field belongs at the foot of the stage, in the canvas, while the
+  // check that raises it belongs to the answer area, so the canvas hands its place to the area.
+  const [noticeSlot, setNoticeSlot] = useState<HTMLElement | null>(null);
   const scope = useRef<HTMLElement | null>(null);
   useKeys(scope, { [FOOTER_KEYS.doubt.toLowerCase()]: props.onDoubt });
   // After a save the dialog closes and its focus goes with it, so the screen takes the focus when
@@ -102,7 +140,13 @@ export function AnnotateSequence(props: AnnotateSequenceProps): ReactNode {
     // click on the photo or the panel, and only there (WCAG 2.2 criterion 2.1.4, D-1106).
     <section ref={scope} className="annotate" aria-label={TEXTS.screenLabel} tabIndex={-1}>
       <div className="annotate__main">
-        <SequenceArea sequence={sequence} annotator={annotator} scope={scope} onRetry={askAgain} />
+        <SequenceArea
+          sequence={sequence}
+          annotator={annotator}
+          scope={scope}
+          onRetry={askAgain}
+          noticeRef={setNoticeSlot}
+        />
       </div>
       <aside className="annotate__panel">
         <AnswerArea
@@ -110,6 +154,7 @@ export function AnnotateSequence(props: AnnotateSequenceProps): ReactNode {
           assignment={assignment}
           sequence={sequence.kind === 'ready' ? sequence.value : null}
           scope={scope}
+          noticeSlot={noticeSlot}
           onNext={() => {
             movedOn.current = true;
             askAgain();
@@ -119,6 +164,11 @@ export function AnnotateSequence(props: AnnotateSequenceProps): ReactNode {
           onHandBack={props.onHandBack}
         />
       </aside>
+      <ShortcutsDialog
+        open={shortcutsOpen}
+        onOpenChange={setShortcutsOpen}
+        offersDoubt={props.onDoubt !== undefined}
+      />
     </section>
   );
 }
@@ -129,13 +179,18 @@ export function AnnotateSequence(props: AnnotateSequenceProps): ReactNode {
  *
  * @param batch - The batch, when the opening screen knows it.
  * @param left - The sequences left, the one on the canvas included, once the core answers.
+ * @param tools - The controls of the screen at the bar's end, such as the button «Atajos».
  */
-function useBatchBar(batch: BatchOfAssignment | undefined, left: number | undefined): void {
+function useBatchBar(
+  batch: BatchOfAssignment | undefined,
+  left: number | undefined,
+  tools: ReactNode,
+): void {
   const code = batch?.code;
   const size = batch?.size;
-  const bar = useMemo((): ScreenBar | undefined => {
+  const bar = useMemo((): ScreenBar => {
     if (left === undefined) {
-      return code === undefined ? undefined : { crumbs: [{ label: TEXTS.batch(code) }] };
+      return { crumbs: code === undefined ? [] : [{ label: TEXTS.batch(code) }], tools };
     }
     const status = (
       <>
@@ -144,7 +199,7 @@ function useBatchBar(batch: BatchOfAssignment | undefined, left: number | undefi
       </>
     );
     if (code === undefined || size === undefined) {
-      return { crumbs: [], detail: leftLabel(left), status };
+      return { crumbs: [], detail: leftLabel(left), status, tools };
     }
     const position = countLabel(sequencePosition(size, left));
     return {
@@ -154,8 +209,9 @@ function useBatchBar(batch: BatchOfAssignment | undefined, left: number | undefi
       ],
       detail: leftLabel(left),
       status,
+      tools,
     };
-  }, [code, size, left]);
+  }, [code, size, left, tools]);
   useScreenBar(bar);
 }
 
@@ -185,11 +241,13 @@ function SequenceArea({
   annotator,
   scope,
   onRetry,
+  noticeRef,
 }: {
   readonly sequence: Loaded<SequenceToAnswer | null>;
   readonly annotator: string;
   readonly scope: RefObject<HTMLElement | null>;
   readonly onRetry: () => void;
+  readonly noticeRef: (slot: HTMLElement | null) => void;
 }): ReactNode {
   if (sequence.kind === 'loading') {
     return (
@@ -231,6 +289,7 @@ function SequenceArea({
       sequence={sequence.value}
       annotator={annotator}
       scope={scope}
+      noticeRef={noticeRef}
     />
   );
 }
@@ -239,10 +298,12 @@ function Canvas({
   sequence,
   annotator,
   scope,
+  noticeRef,
 }: {
   readonly sequence: SequenceToAnswer;
   readonly annotator: string;
   readonly scope: RefObject<HTMLElement | null>;
+  readonly noticeRef: (slot: HTMLElement | null) => void;
 }): ReactNode {
   const [index, setIndex] = useState(0);
   const [zoom, setZoom] = useState<Zoom>(100);
@@ -348,6 +409,9 @@ function Canvas({
           )}
         </div>
       </div>
+      {/* The band of a missing field stands at the foot of the stage, above the controls, in a
+          place of its own. The place is empty, and so takes no height, until the band comes. */}
+      <div ref={noticeRef} className="annotate-canvas__notice" />
       <div className="annotate-controls" role="toolbar" aria-label={TEXTS.controlsLabel}>
         <button
           type="button"

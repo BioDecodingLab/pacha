@@ -337,3 +337,62 @@
   flex: 1 1 auto;
   width: 100%;
 }
+
+/* The control that raises a species' count above its tracks (frame 305:39864): the link of the
+   frame, and a stepper of 32 px targets while the count is raised. */
+.answer-count {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: center;
+}
+
+/* The frame draws the link as underlined text of 13 px and weight 700 in «Estados/éxito tinta»,
+   flush with the box's text (frame 305:39864). The padding above and below gives the target
+   the 24 px of WCAG 2.2 criterion 2.5.8 and never moves the text sideways (D-1106, D-1117). */
+.answer-count__link {
+  min-height: 24px;
+  padding: 4px 0;
+  border: 0;
+  color: var(--color-estados-exito-tinta);
+  background: transparent;
+  font: var(--text-etiqueta-13-negrita-subrayada);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.answer-count__stepper {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.answer-count__step {
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: var(--radius-chip);
+  color: var(--color-neutros-tinta);
+  background: var(--color-neutros-boton-secundario);
+  font: var(--text-cuerpo-15-negrita);
+  cursor: pointer;
+}
+
+/* A step that has nowhere to go stays in the keyboard order, so the focus never leaves a button
+   that she is pressing, and says so with its colour and its name. */
+.answer-count__step[aria-disabled='true'] {
+  color: var(--color-neutros-tinta-2);
+  cursor: default;
+}
+
+.answer-count__input {
+  width: 64px;
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: var(--radius-chip);
+  color: var(--color-neutros-tinta);
+  background: var(--color-neutros-superficie);
+  font: var(--text-cuerpo-14-seminegrita);
+  text-align: center;
+}

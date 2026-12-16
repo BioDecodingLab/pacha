@@ -12,6 +12,11 @@ import {
   type OperationPath,
   type OperationResult,
 } from '../../api/local-api.ts';
+import {
+  COUNT_ABOVE_TRACKS_RULE,
+  MISSING_FIELD_RULE,
+  type RuleViolation,
+} from './answer-checks.ts';
 import type { ChoiceView, FieldStatus, FieldToAnswer, TrackView } from './answer-draft.ts';
 import type { SequenceAnswer } from './save-answer.ts';
 import type { MediaFile, MediaView, SequenceToAnswer } from './sequence-view.ts';
@@ -226,6 +231,16 @@ export const SEQUENCE: SequenceToAnswer = {
   sequences_left: 106,
 };
 
+/** The violation that the core gives for a field without an answer on a track (UC-02 E8). */
+export function missingField(field: string, track: string): RuleViolation {
+  return { rule: MISSING_FIELD_RULE, field, track, severity: 'Error' };
+}
+
+/** The violation that the core gives for a count above the tracks of its species (UC-02 E5). */
+export function countAboveTracks(field: string, track: string): RuleViolation {
+  return { rule: COUNT_ABOVE_TRACKS_RULE, field, track, severity: 'Warning' };
+}
+
 /** The sequence that follows SEQUENCE once she saves it: one animal, with 105 left. */
 export const NEXT_SEQUENCE: SequenceToAnswer = {
   ...SEQUENCE,
@@ -356,6 +371,7 @@ export function sequenceCore(
     .answer('/annotation/get_next_sequence', { outcome: CallOutcome.Done, answer: sequence })
     .answer('/annotation/list_fields_to_answer', { outcome: CallOutcome.Done, answer: [...fields] })
     .answer('/annotation/count_sequences_left', { outcome: CallOutcome.Done, answer: 106 })
+    .answer('/annotation/list_rule_violations', { outcome: CallOutcome.Done, answer: [] })
     .answer('/annotation/record_sequence_answers', { outcome: CallOutcome.Done, answer: undefined })
     .answer('/annotation/get_current_answer', { outcome: CallOutcome.Done, answer: null });
   for (const view of sequence?.media ?? []) {
@@ -474,6 +490,7 @@ export function savingCore(
 ): SavingCore {
   core
     .answer('/annotation/list_fields_to_answer', { outcome: CallOutcome.Done, answer: [...FIELDS] })
+    .answer('/annotation/list_rule_violations', { outcome: CallOutcome.Done, answer: [] })
     .answer('/annotation/record_sequence_answers', { outcome: CallOutcome.Done, answer: undefined })
     .answer('/annotation/get_current_answer', { outcome: CallOutcome.Done, answer: null })
     .answer('/annotation/get_next_sequence', { outcome: CallOutcome.Done, answer: SEQUENCE })

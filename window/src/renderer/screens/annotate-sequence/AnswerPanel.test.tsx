@@ -47,6 +47,7 @@ function arrange(
         assignment={ASSIGNMENT}
         sequence={sequence}
         scope={SCOPE}
+        noticeSlot={null}
         onNext={() => undefined}
       />
     </LocalApiProvider>,
@@ -73,6 +74,30 @@ const statusesWith = (done: readonly string[]): SequenceToAnswer['fields'] =>
   FIELD_STATUSES.map((status) =>
     done.includes(status.field) ? { ...status, progress: 'Done' as const } : status,
   );
+
+describe('the band that names a missing field (UC-02 E8)', () => {
+  it('stands where the area is when the canvas gives it no place', async () => {
+    const core = sequenceCore({}, SEQUENCE);
+    core.answer('/annotation/list_rule_violations', {
+      outcome: CallOutcome.Done,
+      answer: [
+        {
+          rule: 'asked field without an answer',
+          field: FIELD_IDS.sex,
+          track: required(TRACKS[0]).track,
+          severity: 'Error',
+        },
+      ],
+    });
+    await arranged({ core });
+
+    await userEvent.click(screen.getByRole('button', { name: /^Listo, siguiente/ }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Falta responder «Sexo». Elige un valor o «No se ve»: todavía no se guardó nada.',
+    );
+  });
+});
 
 describe('the panel reads the fields of her batch (UC-02 step 3)', () => {
   it('asks list_fields_to_answer once for her assignment and draws a card for each field', async () => {
@@ -154,6 +179,7 @@ describe('the panel reads the fields of her batch (UC-02 step 3)', () => {
           assignment={ASSIGNMENT}
           sequence={lacking}
           scope={SCOPE}
+          noticeSlot={null}
           onNext={() => undefined}
         />
       </LocalApiProvider>,

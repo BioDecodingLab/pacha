@@ -4,7 +4,7 @@
 
 import { CallOutcome, type OperationResult } from '../../api/local-api.ts';
 import type { FailedCall } from '../surveys/loading.ts';
-import { FAILURE_TEXTS, SAVE_TEXTS } from './texts.ts';
+import { CHECK_TEXTS, FAILURE_TEXTS, SAVE_TEXTS } from './texts.ts';
 
 /**
  * Says why a call of the canvas failed, in the screen's words.
@@ -54,4 +54,27 @@ export function saveFailure(result: FailedSave): string {
   }
   const cause = WORDED_STATUSES.has(result.refusal.status) ? failure(result) : SAVE_TEXTS.fault;
   return `${SAVE_TEXTS.failed} ${cause}`;
+}
+
+type FailedCheck = Exclude<
+  OperationResult<'/annotation/list_rule_violations'>,
+  { readonly outcome: typeof CallOutcome.Done }
+>;
+
+/**
+ * Says why the check of her answer failed and that PACHA saved nothing, in the screen's words.
+ *
+ * The contract of list_rule_violations names no refusal, so every refusal shares the words of the
+ * statuses that the canvas knows, and any other status is a fault of the core. The answer is not
+ * saved without its check, since the check holds the rules that the core's save does not read
+ * (UC-02 E5).
+ *
+ * @param result - The failed call of list_rule_violations.
+ * @returns The text that the screen shows, which leaves her answer as she left it.
+ */
+export function checkFailure(result: FailedCheck): string {
+  if (result.outcome === CallOutcome.Refused && !WORDED_STATUSES.has(result.refusal.status)) {
+    return `${CHECK_TEXTS.failed} ${SAVE_TEXTS.fault}`;
+  }
+  return `${CHECK_TEXTS.failed} ${failure(result)}`;
 }

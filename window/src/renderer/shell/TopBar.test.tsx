@@ -125,6 +125,24 @@ describe('TopBar from 1024 px', () => {
       'Avisos',
     ]);
   });
+
+  it('places the controls that the screen hands up after the window’s own tools', () => {
+    render(
+      <TopBar
+        layout={WindowLayout.Wide}
+        trail={trail}
+        tools={<button type="button">Avisos</button>}
+        screenTools={<button type="button">Atajos</button>}
+      />,
+    );
+
+    expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual([
+      'Anotar',
+      'Avisos',
+      'Atajos',
+    ]);
+  });
+
   it('draws the screen’s status right after the crumbs and before the search', () => {
     render(
       <TopBar

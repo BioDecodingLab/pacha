@@ -3,9 +3,9 @@
  *
  * The frame reads the screen on view from the page's address, draws the sidebar from the route
  * table and hands every screen the client of the local API. A screen may hand the top bar its
- * deeper crumbs, a detail line and a status through `useScreenBar`. The frame itself calls no
- * operation; the application gives it what takes the screen's place while the window does not
- * know who uses PACHA.
+ * deeper crumbs, a detail line, a status and its own controls through `useScreenBar`. The frame
+ * itself calls no operation; the application gives it what takes the screen's place while the
+ * window does not know who uses PACHA.
  */
 
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
@@ -91,6 +91,7 @@ export function ApplicationFrame({
               status={bar?.status}
               onSearch={onSearch}
               tools={tools}
+              screenTools={bar?.tools}
             />
           )
         }

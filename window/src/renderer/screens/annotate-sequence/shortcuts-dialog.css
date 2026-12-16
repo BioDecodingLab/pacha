@@ -1,0 +1,41 @@
+/*
+ * The dialog «Atajos de teclado» of Figma frame 51:2644: a dialog 960 px wide with a neutral tile,
+ * and the rows of its keys in two columns, a key column of 110 px and the text beside it (D-1117).
+ */
+
+.shortcuts-dialog {
+  --dialog-icon-fill: var(--color-neutros-insignia);
+  --dialog-icon-ink: var(--color-neutros-tinta-2);
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  width: min(960px, 100%);
+}
+
+.shortcuts-dialog__list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  gap: 12px 24px;
+  margin: 0;
+}
+
+.shortcuts-dialog__row {
+  display: grid;
+  grid-template-columns: 110px minmax(0, 1fr);
+  gap: 12px;
+  align-items: baseline;
+}
+
+/* The frame draws the keys at 13 px and weight 500 in «Neutros/tinta 3», which reaches 3.0:1 on
+   the dialog's white, under the 4.5:1 of text, so they take «Neutros/tinta 2» (D-1106, D-1117). */
+.shortcuts-dialog__keys {
+  margin: 0;
+  color: var(--color-neutros-tinta-2);
+  font: var(--text-etiqueta-13-media);
+}
+
+.shortcuts-dialog__text {
+  margin: 0;
+  color: var(--color-neutros-tinta);
+  font: var(--text-cuerpo-14-media);
+}
