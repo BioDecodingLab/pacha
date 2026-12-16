@@ -26,14 +26,24 @@ import uuid
 from collections.abc import Iterable, Iterator, Mapping
 from typing import Final, cast
 
+from pacha.media import store_marks
 from pacha.media.card_files import MediaDigests
 from pacha.media.ports import Computers, MediaPorts
 from pacha.media.records import media_recorded_by
 from pacha.media.rules import MINIMUM_FREE_BYTES
+from pacha.media.store_ports import CardsInStore
+from pacha.media.store_rules import Finding, StoreProblem
 from pacha.media.tables import CardMediumRow, MediaRow, TakenBatchRow
-from pacha.shared_kernel.enumerations import FileState, PersonStatus, TaskKind
-from pacha.shared_kernel.files import OwnRows
-from pacha.shared_kernel.identifiers import BatchId, ComputerKeyId, MediaId, PersonId, SequenceId
+from pacha.shared_kernel.enumerations import FileState, FolderKind, PersonStatus, TaskKind
+from pacha.shared_kernel.files import OwnRows, to_column
+from pacha.shared_kernel.identifiers import (
+    BatchId,
+    CardId,
+    ComputerKeyId,
+    MediaId,
+    PersonId,
+    SequenceId,
+)
 from pacha.shared_kernel.values import Fingerprint
 from pacha.shared_kernel.work import TaskProgress
 
@@ -106,12 +116,15 @@ class WantedMedium:
 
     Attributes:
         id: The medium.
+        card: The card that the medium came from, whose record of a whole upload tells whether
+            a missing or altered file is a problem (UC-10 E20.1).
         size_bytes: The size of its original, which the room counts.
         fingerprints: The SHA-256 of its original and, for a photo with GPS, of the copy without
             GPS that a member receives (D-354, D-584).
     """
 
     id: MediaId
+    card: CardId
     size_bytes: int
     fingerprints: frozenset[Fingerprint]
 
@@ -223,6 +236,7 @@ def media_of(sequences: set[SequenceId]) -> list[WantedMedium]:
         rows = (
             CardMediumRow.select(
                 CardMediumRow.id,
+                CardMediumRow.card,
                 MediaRow.size_bytes,
                 MediaRow.fingerprint,
                 CardMediumRow.shared_copy_fingerprint,
@@ -235,7 +249,7 @@ def media_of(sequences: set[SequenceId]) -> list[WantedMedium]:
             .tuples()
         )
         # Peewee's stubs type a query of tuples as no iterable, so the cast states the columns.
-        columns = cast("Iterable[tuple[str, int, str, str | None]]", rows)
+        columns = cast("Iterable[tuple[str, str, int, str, str | None]]", rows)
         found.extend(_wanted(*row) for row in columns)
     return sorted(found, key=lambda medium: str(medium.id))
 
@@ -271,15 +285,18 @@ class AssignmentMedia:
     run, and a second run with nothing new changes nothing (QA-9).
     """
 
-    def __init__(self, own: OwnRows, ports: MediaPorts) -> None:
+    def __init__(self, own: OwnRows, ports: MediaPorts, in_store: CardsInStore) -> None:
         """Keep the module's file and the ports that reach Annotation and both stores.
 
         Args:
             own: The module's own file.
             ports: Media's ports.
+            in_store: The cards that the importing computer recorded as whole in the cloud store,
+                so a download marks no medium of a card that still uploads (UC-10 E20.1).
         """
         self._own = own
         self._ports = ports
+        self._in_store = in_store
 
     def prepare(self) -> None:
         """Remove the files that no open assignment needs, then download the missing ones.
@@ -349,11 +366,14 @@ class AssignmentMedia:
                 content = self._ports.cloud.fetch(medium.id)
             except FileNotFoundError:
                 refused += 1
+                self._mark_or_lift(medium, StoreProblem.MISSING)
             except ConnectionError:
                 progress.fail("the cloud store does not answer, so the media wait for it")
                 return False
             else:
-                refused += 0 if self._keep(medium, content) else 1
+                kept = self._keep(medium, content)
+                refused += 0 if kept else 1
+                self._mark_or_lift(medium, None if kept else StoreProblem.ALTERED)
             if not progress.advance(done + 1):
                 progress.stopped()
                 return False
@@ -362,6 +382,43 @@ class AssignmentMedia:
         else:
             progress.finish()
         return True
+
+    def _mark_or_lift(self, medium: WantedMedium, problem: StoreProblem | None) -> None:
+        """Mark a medium unverified when its download is missing or altered, or lift the mark.
+
+        A computer that receives a medium finds, as a coordinator's check does, that the cloud
+        store lost it or holds another file, so no batch offers the medium until a coordinator
+        restores it. Only a card that the importing computer recorded as whole in the store has
+        such a medium: while the card still uploads, its file is on its way and the download
+        marks nothing, so the next download looks again (UC-10 E20.1).
+
+        A download that matches verifies the medium again by itself, but only when a download set
+        the mark (UC-10 E20.2). A mark of the check stays until the check or a later record
+        ends it: the download of a coordinator reads the original first, and an intact original
+        says nothing about the members' copy that the check found altered. A download that finds
+        a problem under the check's mark only sets the time of the mark's latest run to its own,
+        so a restore made before the download does not end the mark, and the check stays the
+        mark's owner (SC9 in docs/design/media.md).
+        """
+        if problem is not None and medium.card not in self._in_store.recorded({medium.card}):
+            return
+        key = str(medium.id)
+        with self._own.transaction():
+            if problem is None:
+                store_marks.lift_download_mark(key)
+                return
+            if MediaRow.get_or_none(MediaRow.id == key) is None:
+                return
+            found_at = str(to_column(self._ports.clock.now()))
+            earlier = store_marks.marking_of(key)
+            if earlier is not None and not earlier.by_download:
+                store_marks.confirm_mark(key, found_at)
+                return
+            # A download reads the first folder that holds the file and cannot tell which, so the
+            # finding names the shared folder, which every computer reaches; the check names the
+            # exact folder when it marks the medium itself (SC9 in docs/design/media.md).
+            found = Finding(problem, FolderKind.SHARED_FOLDER, key, medium.id)
+            store_marks.write_finding(key, found, found_at, removed=False, by_download=True)
 
     def _keep(self, medium: WantedMedium, content: bytes) -> bool:
         """Keep a downloaded file in the local store once it matches its medium (D-584)."""
@@ -383,12 +440,16 @@ def _chunks(sequences: set[SequenceId]) -> Iterator[list[str]]:
         yield texts[start : start + _CHUNK]
 
 
-def _wanted(identifier: str, size: int, fingerprint: str, shared: str | None) -> WantedMedium:
+def _wanted(
+    identifier: str, card: str, size: int, fingerprint: str, shared: str | None
+) -> WantedMedium:
     """Read one medium that an assignment needs from the columns of its joined row."""
     fingerprints = {Fingerprint(fingerprint)}
     if shared is not None:
         fingerprints.add(Fingerprint(shared))
-    return WantedMedium(MediaId(_uuid(identifier)), size, frozenset(fingerprints))
+    return WantedMedium(
+        MediaId(_uuid(identifier)), CardId(_uuid(card)), size, frozenset(fingerprints)
+    )
 
 
 def _uuid(text: str) -> uuid.UUID:

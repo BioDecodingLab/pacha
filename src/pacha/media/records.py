@@ -32,7 +32,7 @@ from typing import Final, cast
 import peewee
 from pydantic import JsonValue
 
-from pacha.media import domain
+from pacha.media import domain, store_marks
 from pacha.media.backups import BackupMedium, is_chosen
 from pacha.media.ports import Outbox
 from pacha.media.rules import Firing
@@ -378,6 +378,10 @@ class RowHandler:
             return
         body = _body_to_write(record, models)
         if body is not None:
+            if record.type == "BroughtPhoto":
+                # The check marks a brought photo as it marks a card's medium, so the record
+                # that gave the photo, handed again, must not clear the mark (UC-10 E20.2).
+                store_marks.keep_over_record(body)
             _write_rows(body, models)
         refresh_backed_up(record.type, row)
         refresh_incomplete(record.type, row)
@@ -399,6 +403,9 @@ class RowHandler:
         # distance it holds.
         if before is not None:
             body["reference_distance_metres"] = before.reference_distance_metres
+        # The check of the cloud store marks a medium on this computer alone, and a record that
+        # still carries the state before the mark must not clear it (UC-10 E20.2).
+        store_marks.keep_over_record(body)
         _write_rows(body, models)
         self._lower_capture_time(body)
         _refresh_after_medium(before, _MediumColumns.of_body(body))
@@ -883,7 +890,10 @@ def _drop_rows_left_without_record(rows: Mapping[str, str]) -> None:
 
 
 def regrouped_body(
-    medium: CardMediumRow, row: MediaRow, sequence: SequenceId
+    medium: CardMediumRow,
+    row: MediaRow,
+    sequence: SequenceId,
+    kept: Mapping[str, JsonValue] | None = None,
 ) -> dict[str, JsonValue]:
     """Give the body of a medium's record again, from its rows, with the sequence it joins.
 
@@ -894,11 +904,14 @@ def regrouped_body(
         medium: The medium's row of the table «card_medium».
         row: The medium's row of the table «media».
         sequence: The sequence that the medium joins.
+        kept: The state that the records gave the medium before the check of the cloud store
+            marked it, or None when it carries no mark. The mark stays on this computer, so the
+            record carries the state before it (UC-10 E20.2).
 
     Returns:
         One key per column of the medium's two tables, as ``body_of`` gives them.
     """
-    return medium_body(medium, row, {"sequence": str(sequence)})
+    return medium_body(medium, row, {**(kept or {}), "sequence": str(sequence)})
 
 
 def medium_body(
@@ -1338,17 +1351,39 @@ def imported_cards() -> tuple[set[str], set[VisitId]]:
     return labels, visits
 
 
-def _medium_of(media: MediaRow, card_medium: CardMediumRow) -> domain.CardMedium:
-    """Read a medium back from its two rows, as body_of wrote them."""
+def _medium_of(
+    media: MediaRow, card_medium: CardMediumRow, kept: Mapping[str, JsonValue] | None = None
+) -> domain.CardMedium:
+    """Read a medium back from its two rows, as body_of wrote them.
+
+    Args:
+        media: The medium's row of the table «media».
+        card_medium: The medium's row of the table «card_medium».
+        kept: The three columns of the state that the records gave the medium before the check
+            of the cloud store marked it, or None when the row carries no mark.
+    """
+    # The mark lives in the row of this computer alone, and a record that this computer writes
+    # from the medium must never carry it, so every reader of these rows sees the state that the
+    # records gave (UC-10 E20.2; SC4 in docs/design/media.md).
+    shown: Mapping[str, object] = (
+        {
+            "file_state": media.file_state,
+            "file_state_reason": media.file_state_reason,
+            "file_state_since": media.file_state_since,
+        }
+        if kept is None
+        else kept
+    )
+    reason = shown["file_state_reason"]
     return domain.CardMedium(
         id=MediaId(uuid.UUID(media.id)),
         kind=MediaKind(media.kind),
         fingerprint=Fingerprint(media.fingerprint),
         size_bytes=int(media.size_bytes),
         imported_at=dt.datetime.fromisoformat(media.imported_at),
-        file_state=FileState(media.file_state),
-        file_state_reason=media.file_state_reason,
-        file_state_since=_instant(media.file_state_since),
+        file_state=FileState(str(shown["file_state"])),
+        file_state_reason=None if reason is None else str(reason),
+        file_state_since=_instant(shown["file_state_since"]),
         file_public=bool(media.file_public),
         imported_by=PersonId(uuid.UUID(media.imported_by)),
         file_name=card_medium.file_name,
@@ -1387,7 +1422,10 @@ def _media_where(condition: peewee.Expression) -> list[domain.CardMedium]:
     """Read the media whose card_medium row meets a condition, in the order of their paths.
 
     One query joins the medium's two rows, so it binds only the condition's values: a card of a
-    season holds up to 390,000 files (QA-6), and SQLite binds at most 32,766 values at once.
+    season holds up to 390,000 files (QA-6), and SQLite binds at most 32,766 values at once. A
+    medium that the check of the cloud store marked shows the state that the records gave it,
+    since the objects of these loaders end in records and the mark never leaves this computer
+    (UC-10 E20.2).
     """
     rows = (
         CardMediumRow.select(CardMediumRow, MediaRow)
@@ -1395,11 +1433,12 @@ def _media_where(condition: peewee.Expression) -> list[domain.CardMedium]:
         .where(condition)
         .order_by(CardMediumRow.store_path)
     )
+    kept = store_marks.kept_by_medium()
     media: list[domain.CardMedium] = []
     # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
     for row in rows:
         joined: MediaRow = getattr(row, "media_row")  # noqa: B009  # Peewee adds the joined row.
-        media.append(_medium_of(joined, row))
+        media.append(_medium_of(joined, row, kept.get(joined.id)))
     return media
 
 
