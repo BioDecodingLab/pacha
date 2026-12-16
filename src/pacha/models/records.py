@@ -38,12 +38,17 @@ RECORD_VERSION: Final = 1
 
 
 class RecordType(enum.StrEnum):
-    """The record types that Models and datasets writes for the acts of UC-27 and UC-28."""
+    """The record types that Models and datasets writes for the acts of UC-08, UC-27 and UC-28."""
 
     MODEL = "Model"
     MODEL_REMOVAL = "ModelRemoval"
     WEIGHTS_DELETION = "WeightsDeletion"
     FILE_DELETED_FOR_GOOD = "FileDeletedForGood"
+    LINE_OF_VERSIONS = "LineOfVersions"
+    DATASET_VERSION = "DatasetVersion"
+    DATASET_VERSION_REMOVAL = "DatasetVersionRemoval"
+    BEGUN_VERSION = "BegunVersion"
+    BEGUN_VERSION_REMOVAL = "BegunVersionRemoval"
 
 
 class ModelBody(FrozenModel):
