@@ -353,13 +353,21 @@ TABLES: Final = Tables(
             '  "final_stamp" TEXT, -- Optional[DateTime]: when it last became Final\n'
             '  "final_record" TEXT, -- Optional[RecordId]: that arrival\'s record\n'
             '  "final_blank" INTEGER\n'
-            '    CHECK ("final_blank" IN (0, 1)) -- Optional[bool]: Final as blank\n'
+            '    CHECK ("final_blank" IN (0, 1)), -- Optional[bool]: Final as blank\n'
+            '  "number_ahead" REAL -- Optional[float]: its number ahead, not Final\n'
             ") STRICT"
         ),
         (
             'CREATE TABLE "field_of_a_sequence_final_values" (\n'
             '  "field_of_a_sequence" TEXT NOT NULL, -- A84: FieldOfASequence, Final\n'
             '  "field_value" TEXT NOT NULL, -- A84: FieldValue, a value it reached\n'
+            '  PRIMARY KEY ("field_of_a_sequence", "field_value")\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "field_of_a_sequence_values_ahead" (\n'
+            '  "field_of_a_sequence" TEXT NOT NULL, -- FieldOfASequenceId: not Final\n'
+            '  "field_value" TEXT NOT NULL, -- FieldValueId: a value its vote puts ahead\n'
             '  PRIMARY KEY ("field_of_a_sequence", "field_value")\n'
             ") STRICT"
         ),

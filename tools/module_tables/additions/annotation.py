@@ -42,6 +42,14 @@ _MEDIA_FACTS: Final = (
     "open again, and a withdrawn sequence leaves the batches that hold it"
 )
 
+# At the second and third evidence levels an export takes, for a field that is not Final, what
+# the consensus rule puts ahead (D-530). The rule exists once (D-1046), so the values and the
+# number ahead lie beside the field's state, and no reader runs the vote again.
+_AHEAD: Final = (
+    "the planner's ruling of 3 December 2026 under D-1114: a field that is not Final keeps "
+    "what the consensus rule puts ahead, which the second and third evidence levels take (D-530)"
+)
+
 ADDITIONS: Final[tuple[Addition, ...]] = (
     Addition(
         "annotation_batch",
@@ -163,6 +171,11 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         indexes=(("sequence",),),
     ),
     Addition(
+        "field_of_a_sequence",
+        _AHEAD,
+        (optional("number_ahead", "REAL", "Optional[float]: its number ahead, not Final"),),
+    ),
+    Addition(
         "field_of_a_sequence_final_values",
         "the planner's ruling of 26 November 2026 under D-1114: the values that each "
         "Final field took (A84) lie beside its state, so a query or another module's view "
@@ -170,6 +183,15 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         (
             required("field_of_a_sequence", "TEXT", "A84: FieldOfASequence, Final"),
             required("field_value", "TEXT", "A84: FieldValue, a value it reached"),
+        ),
+        key=("field_of_a_sequence", "field_value"),
+    ),
+    Addition(
+        "field_of_a_sequence_values_ahead",
+        _AHEAD,
+        (
+            required("field_of_a_sequence", "TEXT", "FieldOfASequenceId: not Final"),
+            required("field_value", "TEXT", "FieldValueId: a value its vote puts ahead"),
         ),
         key=("field_of_a_sequence", "field_value"),
     ),

@@ -25,7 +25,10 @@ Beside the state, the judgement counts the further people that the field takes i
 answer agrees with its leader: the annotators of an annotation batch and the experts of a review
 batch. Those counts limit the people of a batch (D-541, D-545). Each further person counts at the
 starting reliability of her role in the rule in force, so the counts never read what a
-calibration learns of one person (UC-07 step 4).
+calibration learns of one person (UC-07 step 4). A field that is not Final also carries the
+values or the number that its vote puts ahead, and a tie carries none (D-530). An export takes
+them at the second and third evidence levels: Final fields with the fields an expert answered,
+and every human answer.
 """
 
 from collections.abc import Callable, Iterable, Sequence
@@ -149,6 +152,15 @@ class FieldJudgement:  # pylint: disable=too-many-instance-attributes  # The der
         more_experts: The further agreeing experts or specialists that would make the field
             Final, which limits a review batch (D-545); 0 for a Final field, which a review
             batch still gives its one expert.
+        values_ahead: The values that the vote of a field that is not Final puts ahead, which
+            an export at the second and third evidence levels takes (D-530). A field of one value
+            carries its leader, and a field that takes several carries each value whose present
+            leads its absent (D-688). A tie, a leading not visible or unknown, and a Final field
+            carry none; a Final field keeps its final values instead.
+        number_ahead: The number that leads the vote of a number field that is not Final, read
+            as `final_number` is read for a Final field (D-530). None means one of five cases: a
+            tie among the numbers or between numbers and not visible, a leading not visible or
+            unknown, a field with no vote, a Final field, or a field that takes no number.
     """
 
     state: FieldState
@@ -166,6 +178,8 @@ class FieldJudgement:  # pylint: disable=too-many-instance-attributes  # The der
     history: FieldHistory = NO_HISTORY
     more_annotators: int = 0
     more_experts: int = 0
+    values_ahead: frozenset[FieldValueId] = frozenset()
+    number_ahead: float | None = None
 
 
 @dataclass(frozen=True)
@@ -372,7 +386,11 @@ _NOTHING_NEEDED: Final = _Need(answers=0, annotators=0, experts=0)
 
 @dataclass(frozen=True)
 class _Weighing:  # pylint: disable=too-many-instance-attributes  # Each part a reading derives.
-    """One reading of a field's current answers under one waiver."""
+    """One reading of a field's current answers under one waiver.
+
+    Its number and values are those that the vote puts ahead. A Final reading becomes Final with
+    them, and a reading that is not Final gives those of each leader that is not tied (D-530).
+    """
 
     final_kind: FinalKind | None
     number: float | None
@@ -501,14 +519,16 @@ class _Scales:
             or (demand.experts is not None and demand.experts.waits_for_expert(standings[0]))
             or leader == AnswerKind.UNKNOWN.value
         )
+        number, values = _ahead(standings)
         return _Weighing(
             None,
-            None,
+            number,
             lead,
             case.need(demand, rule, standings),
             waits_for_expert=waits,
             final_blank=False,
             disputed=case.disputed,
+            values=values,
             flag_holds=case.flag and not waiver.flag,
             sent_to_experts=_sent_to_experts(demand.experts, standings[0]),
         )
@@ -724,6 +744,8 @@ def judge(
         history=history,
         more_annotators=now.need.annotators,
         more_experts=now.need.experts,
+        values_ahead=now.values,
+        number_ahead=now.number,
     )
 
 
@@ -918,6 +940,20 @@ def _detector_vote(rule: Rule, finding: DetectorFinding) -> Points:
 def _flags(given: CountedAnswer) -> bool:
     # An annotator's unknown is a flag that sends the field to an expert (D-564).
     return given.flagged or (given.kind is AnswerKind.UNKNOWN and given.role is Role.ANNOTATOR)
+
+
+def _ahead(standings: Sequence[Standing]) -> tuple[float | None, frozenset[FieldValueId]]:
+    # A tie stays out (D-530), so a standing that leads by nothing gives no number and no value.
+    # Where the answers differ in kind, the kinds vote first, and a tie there leaves the whole
+    # field out, since its vote cannot tell whether the field shows values at all. A field that
+    # takes several values votes each value on its own, so a tie leaves only that value out
+    # (D-688).
+    first = standings[0]
+    if first.option == AnswerKind.VALUE.value and first.lead == 0:
+        return None, frozenset()
+    leading = [standing for standing in standings if standing.lead > 0]
+    number = next((s.number for s in leading if s.number is not None), None)
+    return number, frozenset(value for standing in leading for value in standing.values)
 
 
 def _final_kind(leader: str) -> FinalKind:

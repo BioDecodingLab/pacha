@@ -8,9 +8,10 @@ A field of a sequence is judged again whenever something that the consensus rule
 - a record creates a field of a sequence, such as the field of a new track.
 
 Every computer runs the same rule over the same rows, so a replay in arrival order rebuilds the
-same states (C52 of D-1079). The state columns of ``field_of_a_sequence`` and the values of each
-Final field in ``field_of_a_sequence_final_values`` are a read model, and no record ever carries
-a state. The review queue follows each judgement, and the draw of the random check follows each
+same states (C52 of D-1079). The state columns of ``field_of_a_sequence``, the values of each
+Final field in ``field_of_a_sequence_final_values`` and the values ahead of each field that is not
+Final in ``field_of_a_sequence_values_ahead`` are a read model, and no record ever carries a
+state. The review queue follows each judgement, and the draw of the random check follows each
 sequence whose fields are all Final (pacha.annotation.consensus.review_queue). Beside the
 answers, the rule reads the sensitive species of the rule in force, the blank of «Tipo de
 observación», the detector's boxes on the sequence by their arrival and, through Synchronisation
@@ -306,7 +307,7 @@ class FieldStates:
             "UPDATE field_of_a_sequence SET state = ?, final_kind = ?, final_number = ?,"
             " lead = ?, answers_still_needed = ?, needs_another_expert = ?,"
             " final_under_waiver = ?, names_sensitive_species = ?, disputed_blank = ?,"
-            " final_stamp = ?, final_record = ?, final_blank = ? WHERE id = ?",
+            " final_stamp = ?, final_record = ?, final_blank = ?, number_ahead = ? WHERE id = ?",
             (
                 judgement.state.value,
                 None if judgement.final_kind is None else judgement.final_kind.value,
@@ -320,12 +321,15 @@ class FieldStates:
                 None if final is None else to_column(final.stamp),
                 None if final is None else str(final.record),
                 judgement.final_blank,
+                judgement.number_ahead,
                 str(field),
             ),
         )
-        # The values of a Final field lie beside its state, so a query or another module's view
-        # reads them and never repeats the vote (D-1046). A field that leaves Final, as after an
-        # expert's answer that disagrees, loses them in the same transaction (D-184).
+        # The values of a Final field, and the values ahead of one that is not, lie beside its
+        # state, so a query or another module's view reads them and never repeats the vote
+        # (D-1046, D-530). Each judgement rewrites both lists in the same transaction, so a field
+        # that leaves Final, as after an expert's answer that disagrees, loses its final values
+        # (D-184), and a field that becomes Final or falls into a tie loses its values ahead.
         self._connection.execute(
             "DELETE FROM field_of_a_sequence_final_values WHERE field_of_a_sequence = ?",
             (str(field),),
@@ -334,6 +338,15 @@ class FieldStates:
             "INSERT INTO field_of_a_sequence_final_values (field_of_a_sequence, field_value)"
             " VALUES (?, ?)",
             [(str(field), str(value)) for value in judgement.final_values],
+        )
+        self._connection.execute(
+            "DELETE FROM field_of_a_sequence_values_ahead WHERE field_of_a_sequence = ?",
+            (str(field),),
+        )
+        self._connection.executemany(
+            "INSERT INTO field_of_a_sequence_values_ahead (field_of_a_sequence, field_value)"
+            " VALUES (?, ?)",
+            [(str(field), str(value)) for value in judgement.values_ahead],
         )
         # Her newest counted answer makes each earlier answer of hers Superseded, counted or not.
         # Every other answer stays Current: a newer answer that does not count replaced nothing,

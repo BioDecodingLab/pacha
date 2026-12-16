@@ -1254,6 +1254,7 @@ REBUILT: Final[Mapping[str, DerivedRows]] = MappingProxyType(
                 # Only the judge writes these values, and it writes them again as each field's
                 # answers replay, so a replay may clear them (C52 of D-1079).
                 "field_of_a_sequence_final_values",
+                "field_of_a_sequence_values_ahead",
                 # The consensus rule derives the review queue with each field's state (D-265).
                 "review_queue_entry",
                 *CATALOGUE_TABLES,
