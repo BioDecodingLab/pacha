@@ -47,8 +47,11 @@ def test_a_replay_rebuilds_the_notices_and_keeps_what_people_changed(tmp_path: P
         bus.subscribe(DesktopShellSubscriber(shell.own).subscriber)
         bus.catch_up()
         bus.catch_up()
-        notices = shell.own.connection.execute("SELECT notice, kind FROM notice").fetchall()
-        assert [kind for _, kind in notices] == [NoticeKind.RECORD_NOT_COUNTED.value]
+        notices = shell.own.connection.execute(
+            "SELECT notice, kind FROM notice ORDER BY raised_at"
+        ).fetchall()
+        # A record of a type that no version writes tells its author too (UC-10 E23.1).
+        assert [kind for _, kind in notices] == [NoticeKind.RECORD_NOT_COUNTED.value] * 2
         progress = shell.start(units=10)
         shell.later()
         shell.service.cancel_task(shell.member, progress.task)
@@ -60,7 +63,7 @@ def test_a_replay_rebuilds_the_notices_and_keeps_what_people_changed(tmp_path: P
         rows = shell.own.connection.execute("SELECT notice FROM notice ORDER BY raised_at")
         rebuilt = [notice for (notice,) in rows]
         read = shell.own.connection.execute("SELECT notice FROM notice_read").fetchall()
-        assert len(rebuilt) == 2
+        assert len(rebuilt) == 3
         assert rebuilt[0] == notices[0][0]
         assert read == [(notices[0][0],)]
         assert shell.task(progress.task).state is TaskState.STOPPING

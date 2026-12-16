@@ -1,10 +1,13 @@
 """The subscriber of the Desktop shell, which reacts to records (D-1056).
 
 The records come from the other modules and from the other computers alike. The bus of the
-shared kernel hands each record of a type in ``HANDLERS`` to its handler, first when the record
-joins the outbox and again when it arrives (pacha.shared_kernel.bus).
+shared kernel hands each record of a type in ``REACTIONS`` or ``RUN_REACTIONS`` to its handlers,
+first when the record joins the outbox and again when it arrives. It hands every other record
+that arrives and does not count to ``RefusalNotices``, whatever its type, so the shell needs no
+list of the types that the other modules write (pacha.shared_kernel.bus).
 """
 
+import json
 import uuid
 from collections.abc import Mapping, Sequence
 from types import MappingProxyType
@@ -12,12 +15,12 @@ from typing import Final
 
 from pacha.desktop_shell.audience import NobodyKnown, NoticeAudience
 from pacha.desktop_shell.domain import TaskSource
-from pacha.desktop_shell.reactions import REACTIONS
+from pacha.desktop_shell.reactions import REACTIONS, NoticeBoard
 from pacha.desktop_shell.runs import RUN_REACTIONS, RunParts
 from pacha.shared_kernel.bus import (
     EVERY_ROW,
+    Arrival,
     DerivedRows,
-    HandlerFactory,
     RecordHandler,
     Subscriber,
     reaction_name,
@@ -27,54 +30,6 @@ from pacha.shared_kernel.files import Module, OwnFile, to_column
 from pacha.shared_kernel.identifiers import NoticeId
 from pacha.shared_kernel.records import Record, Verdict
 from pacha.shared_kernel.values import ArrivalKey
-
-# The record types that the commands of the main journey write: the import of media, the
-# batches and their answers, the consensus rule, the review, the export and the synchronisation
-# (D-1071). A later task of the shell adds the types of the other use cases.
-MAIN_JOURNEY_TYPES: Final = (
-    "Answer",
-    "Assignment",
-    "BatchAssignment",
-    "BoundingBox",
-    "Bundle",
-    "Camera",
-    "CameraEvent",
-    "Card",
-    "CardMedium",
-    "ComputerKeyRegistration",
-    "ConsensusRule",
-    "Countersignature",
-    "Deployment",
-    "EpicollectEntry",
-    "Escalation",
-    "FolderMapping",
-    "FolderNamePattern",
-    "HeldField",
-    "Message",
-    "NotPublicMark",
-    "Organisation",
-    "PeriodWithoutWork",
-    "PublishedPackage",
-    "RegistrationRejection",
-    "ReleaseRecord",
-    "Sequence",
-    "ThreatCategoryProposal",
-    "Visit",
-)
-
-# The record types of Models and datasets that the shell lists nothing for but the refusal of a
-# record. A review, decision or choice notice shows to the other expert who opens the evaluation,
-# the model or the job, through the queries of Models and datasets that read it (D-488, D-832,
-# D-841). A retraining request waits in the pending work that Models and datasets reports through
-# its view for the coordinators and the ML practitioners (UC-51; D-845).
-MODELS_TYPES_SHOWN_ELSEWHERE: Final = (
-    "ChoiceNotice",
-    "DecisionNotice",
-    "RequestWithdrawal",
-    "RetrainingRequest",
-    "RetrainingScope",
-    "ReviewNotice",
-)
 
 # Every computer names the notice of a refused record alike, from the record and its author, so
 # a second handing of the record finds the notice already there (C52 of D-1079).
@@ -98,7 +53,8 @@ class RefusedActNotice:
 
     Every computer judges an arriving record alike and keeps a refused record, marked not counted
     with its reason. The author learns of it through this notice on any computer where she opens
-    PACHA. A waiting record has no verdict yet, so it adds nothing.
+    PACHA, whatever the record's type (UC-10 E18, E23). A waiting record has no verdict yet, so
+    it adds nothing.
     """
 
     def __init__(self, own: OwnFile) -> None:
@@ -134,17 +90,58 @@ class RefusedActNotice:
         )
 
 
-# The map from record type to the maker of its handler, for the types whose only reaction is the
-# notice that tells an author her act was refused. A new reaction of another kind is one class
-# and one line in REACTIONS of pacha.desktop_shell.reactions (C13 of D-1066). A version that
-# changes what a reaction derives writes a new class and names it here, in REACTIONS or in
-# RUN_REACTIONS, because the module's file keeps the class of every reaction that InOrder
-# composes, and an edit inside the earlier class would go unseen. At the next start, the
-# subscriber finds the changed declaration, clears the rows of REBUILT and replays every record
-# (pacha.shared_kernel.bus).
-HANDLERS: Final[Mapping[str, HandlerFactory[OwnFile]]] = MappingProxyType(
-    dict.fromkeys((*MAIN_JOURNEY_TYPES, *MODELS_TYPES_SHOWN_ELSEWHERE), RefusedActNotice)
-)
+class RefusalNotices:
+    """Hears each refused record that no reaction of its type takes (pacha.shared_kernel.bus).
+
+    A refused record tells its author, as ``RefusedActNotice`` does, so a record of any type
+    reaches her, even one of a type that no version writes (UC-10 E23). A copy that reused the
+    identifier of a record that counts, with other content, tells the coordinators in force at
+    its arrival instead (UC-10 E17, D-583). Its notice names the identifier and both files.
+    """
+
+    def __init__(self, own: OwnFile, audience: NoticeAudience) -> None:
+        """Write the notices into the shell's own file, and ask the audience for the coordinators.
+
+        Args:
+            own: The shell's own file, open for writing.
+            audience: Who the coordinators are.
+        """
+        self._author = RefusedActNotice(own)
+        self._board = NoticeBoard(own)
+        self._audience = audience
+
+    def refused(self, arrival: Arrival) -> None:
+        """List the notice of one refused record, once.
+
+        Args:
+            arrival: The refused record, with the two files when it reused an identifier.
+        """
+        record = arrival.record
+        files = arrival.reused
+        if files is None:
+            self._author.handle(record, arrival.key)
+            return
+        # list_notices returns the text and not the notice's record, so the text names the
+        # identifier beside both paths, and the window reads them by these names (UC-51).
+        named = {
+            "identifier": str(record.identifier),
+            "counted_in": files.counted_in,
+            "kept_in": files.kept_in,
+        }
+        text = json.dumps(named)
+        # Three copies of one identifier make two reused copies, so each copy's line names its
+        # own notice, and a second handing of the same copy adds nothing (C52 of D-1079).
+        copy = f"{record.identifier}|{arrival.fingerprint}"
+        for coordinator in sorted(self._audience.coordinators(arrival.key)):
+            self._board.tell(
+                record,
+                arrival.key,
+                coordinator,
+                NoticeKind.REUSED_IDENTIFIER,
+                text=text,
+                subject=copy,
+            )
+
 
 # The rows that the handlers derive from records, by table. A table that only the handlers
 # write maps to EVERY_ROW; a table that also holds rows that no record gives maps to
@@ -223,7 +220,8 @@ class DesktopShellSubscriber:
         """Read the checkpoint and make the handlers of the maps of reactions.
 
         Every type of ``REACTIONS`` and ``RUN_REACTIONS`` also gets the notice that tells an
-        author her act was refused, which ``HANDLERS`` gives the types of the main journey.
+        author her act was refused, before its reactions. The bus hands a refused record of any
+        other type to ``RefusalNotices``, which lists the same notice (C13 of D-1066).
 
         Args:
             own: The module's own file, open for writing.
@@ -238,12 +236,17 @@ class DesktopShellSubscriber:
         heard = NobodyKnown() if audience is None else audience
         parts = RunParts() if runs is None else runs
         handlers: dict[str, RecordHandler] = {}
-        for kind in sorted(HANDLERS.keys() | REACTIONS.keys() | RUN_REACTIONS.keys()):
-            refusal = HANDLERS.get(kind, RefusedActNotice)(own)
+        for kind in sorted(REACTIONS.keys() | RUN_REACTIONS.keys()):
             reactions = [make(own, heard) for make in REACTIONS.get(kind, ())]
             runs_made = [make(own, parts) for make in RUN_REACTIONS.get(kind, ())]
-            handlers[kind] = InOrder([refusal, *reactions, *runs_made])
-        self.subscriber: Final = Subscriber(Module.DESKTOP_SHELL, own, handlers, rebuilt=REBUILT)
+            handlers[kind] = InOrder([RefusedActNotice(own), *reactions, *runs_made])
+        self.subscriber: Final = Subscriber(
+            Module.DESKTOP_SHELL,
+            own,
+            handlers,
+            rebuilt=REBUILT,
+            refusals=RefusalNotices(own, heard),
+        )
 
     @property
     def checkpoint(self) -> ArrivalKey | None:
