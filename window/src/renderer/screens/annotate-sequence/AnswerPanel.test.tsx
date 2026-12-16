@@ -1,4 +1,5 @@
 import { act, render, screen, within } from '@testing-library/react';
+import { createRef } from 'react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 
@@ -24,6 +25,9 @@ import {
 } from './fixtures.ts';
 import type { SequenceToAnswer } from './sequence-view.ts';
 
+// The panel's tests press no letter key, so the screen element that the keys listen on is empty.
+const SCOPE = createRef<HTMLElement>();
+
 const SEX = required(FIELDS[3]);
 const MALE = required(SEX.choices[0]);
 
@@ -42,7 +46,8 @@ function arrange(
         annotator={ANNOTATOR}
         assignment={ASSIGNMENT}
         sequence={sequence}
-        onDone={() => undefined}
+        scope={SCOPE}
+        onNext={() => undefined}
       />
     </LocalApiProvider>,
   );
@@ -144,7 +149,13 @@ describe('the panel reads the fields of her batch (UC-02 step 3)', () => {
 
     view.rerender(
       <LocalApiProvider api={core}>
-        <AnswerArea annotator={ANNOTATOR} assignment={ASSIGNMENT} sequence={lacking} />
+        <AnswerArea
+          annotator={ANNOTATOR}
+          assignment={ASSIGNMENT}
+          sequence={lacking}
+          scope={SCOPE}
+          onNext={() => undefined}
+        />
       </LocalApiProvider>,
     );
 

@@ -2,9 +2,9 @@
  * The words of a failed call of the annotation screen, which the canvas and the answer panel share.
  */
 
-import { CallOutcome } from '../../api/local-api.ts';
+import { CallOutcome, type OperationResult } from '../../api/local-api.ts';
 import type { FailedCall } from '../surveys/loading.ts';
-import { FAILURE_TEXTS } from './texts.ts';
+import { FAILURE_TEXTS, SAVE_TEXTS } from './texts.ts';
 
 /**
  * Says why a call of the canvas failed, in the screen's words.
@@ -26,4 +26,32 @@ export function failure(result: FailedCall): string {
     503: FAILURE_TEXTS.unavailable,
   };
   return byStatus[result.refusal.status] ?? FAILURE_TEXTS.fault;
+}
+
+type FailedSave = Exclude<
+  OperationResult<'/annotation/record_sequence_answers'>,
+  { readonly outcome: typeof CallOutcome.Done }
+>;
+
+// The statuses that failure() words; a save that ends in another status is a fault of the core.
+const WORDED_STATUSES: ReadonlySet<number> = new Set([403, 404, 501, 503]);
+
+/**
+ * Says why a save failed and that PACHA saved nothing, in the screen's words.
+ *
+ * A refusal of the contract names its cause, such as a field without an answer; the other
+ * failures share the words of every call of the canvas.
+ *
+ * @param result - The failed call of record_sequence_answers.
+ * @returns The text that the screen shows under her answer, which stays as she left it.
+ */
+export function saveFailure(result: FailedSave): string {
+  if (result.outcome !== CallOutcome.Refused) {
+    return `${SAVE_TEXTS.failed} ${failure(result)}`;
+  }
+  if (result.refusal.status === 409) {
+    return `${SAVE_TEXTS.failed} ${SAVE_TEXTS.reasons[result.refusal.body.exception]}`;
+  }
+  const cause = WORDED_STATUSES.has(result.refusal.status) ? failure(result) : SAVE_TEXTS.fault;
+  return `${SAVE_TEXTS.failed} ${cause}`;
 }
