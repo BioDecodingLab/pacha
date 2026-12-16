@@ -49,10 +49,11 @@ from pacha.annotation.domain import (
     wording_from_json,
 )
 from pacha.annotation.field_rules import holds_name, is_given, names_of
+from pacha.annotation.rule_records import mark_species
 from pacha.annotation.versions import CatalogueVersion, chain_of
 from pacha.shared_kernel.enumerations import BatchState, FieldKind, TaxonRank
 from pacha.shared_kernel.files import OwnFile, to_column
-from pacha.shared_kernel.identifiers import RecordId
+from pacha.shared_kernel.identifiers import OrganisationId, RecordId
 from pacha.shared_kernel.records import Record, Verdict
 from pacha.shared_kernel.values import ArrivalKey, Interval, MultilingualText
 
@@ -92,7 +93,7 @@ _UPSERT_VALUE: Final = (
 # The taxon belongs to the value's first record, which no later version changes, so a row that
 # exists holds the same taxon and a second handing leaves it as it is (C52 of D-1079). The founding
 # and the rule of the sensitive list decide sensitive and identified_individually, so no version's
-# body holds either (D-946).
+# body holds either (D-946). The version of the rule in force marks a new row at once.
 _INSERT_SPECIES: Final = (
     "INSERT INTO species (id, scientific_name, rank, feeding_guild, sensitive,"
     ' identified_individually, taxonomic_group, "group") VALUES (?, ?, ?, ?, 0, 0, ?, NULL)'
@@ -512,7 +513,13 @@ class FieldRows:
 
     def _show_settings(self, field: uuid.UUID) -> None:
         key = str(field)
-        self._connection.execute("DELETE FROM number_field_setting WHERE number_field = ?", (key,))
+        # Only the settings that the field's own records gave go. Each version of the consensus
+        # rule gives the field a setting of its own, which the rule's handler keeps (A238).
+        self._connection.execute(
+            "DELETE FROM number_field_setting WHERE number_field = ?"
+            " AND id IN (SELECT entity FROM field_version WHERE record_type = ?)",
+            (key, NUMBER_FIELD_SETTING),
+        )
         for entity, head in self.heads((NUMBER_FIELD_SETTING,), field).items():
             if head is None:
                 continue
@@ -574,6 +581,14 @@ class FieldRows:
                 ),
             )
             self._show_species(entity)
+        # A species' value may arrive after the version of the rule that lists the species, so
+        # the version in force marks the organisation's species once a field's values show
+        # (D-948, C52 of D-1079).
+        owner = self._connection.execute(
+            "SELECT organisation FROM observation_field WHERE id = ?", (key,)
+        ).fetchone()
+        if owner is not None:
+            mark_species(self._connection, OrganisationId(uuid.UUID(str(owner[0]))))
 
 
 def _text(body: Mapping[str, object], name: str) -> str:

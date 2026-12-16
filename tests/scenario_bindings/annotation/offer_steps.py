@@ -50,10 +50,7 @@ _OUTAGE_WAIT: Final = (
     f"{PENDING} the refusal while the cloud store does not answer belongs to the local API and"
     " the outbox of Synchronisation and membership, which no merged task builds (UC-01 E6, D-370)"
 )
-_V1_WAIT: Final = (
-    f"{PENDING} UC-01 V1 raises the rule's target through update_consensus_rule, still a"
-    " skeleton, and task Q-A4 names the flow with the review queue"
-)
+_V1_WAIT: Final = f"{PENDING} UC-01 V1 waits for the review queue of task Q-A4 (#87)"
 _FILTERS: Final = {
     "the day batches only": BatchFilter.DAY,
     "all the batches again": BatchFilter.ALL,

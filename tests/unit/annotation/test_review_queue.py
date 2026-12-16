@@ -37,8 +37,10 @@ from pacha.shared_kernel.enumerations import FieldKind, FieldState, ReviewReason
 from pacha.shared_kernel.identifiers import (
     FieldOfASequenceId,
     FieldValueId,
+    OrganisationId,
     PersonId,
     RecordId,
+    RuleVersionNumber,
     SequenceId,
 )
 from pacha.shared_kernel.values import ArrivalKey
@@ -140,8 +142,14 @@ def test_a_stamp_without_its_time_zone_is_refused() -> None:
 
 
 def test_the_domain_rule_draws_with_its_own_version() -> None:
-    rule = ConsensusRule()
-    rule.number = 1
+    rule = ConsensusRule(
+        id=RecordId(uuid.UUID(int=8)),
+        number=RuleVersionNumber(1),
+        organisation=OrganisationId(uuid.UUID(int=3)),
+        signed_by=PersonId(uuid.UUID(int=1)),
+        signed_at=EXAMPLE_STAMP,
+        values=DEFAULT_RULE,
+    )
 
     assert rule.draw(EXAMPLE_SEQUENCE, EXAMPLE_STAMP) == draw(EXAMPLE_SEQUENCE, 1, EXAMPLE_STAMP)
 

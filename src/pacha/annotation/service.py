@@ -41,6 +41,7 @@ from pacha.annotation.answering import (
 from pacha.annotation.batch_acts import ActId, ActMark, BatchAct
 from pacha.annotation.batch_parts import parts_of
 from pacha.annotation.batch_reads import BatchActReads
+from pacha.annotation.consensus.ranges import describe, dropped_sensitive, range_violations
 from pacha.annotation.domain import (
     ANSWER_FLOOR_BYTES,
     PEOPLE_TERMS,
@@ -114,10 +115,13 @@ from pacha.annotation.errors import (
     NoRoomForAnswers,
     NoRoomForBatchMedia,
     NothingCanEnterBatch,
+    ParameterOutsideRange,
     PartitionLockLapsed,
     PersonAlreadyHoldsBatch,
     PersonHasNothingLeftInBatch,
     PersonMayNotHoldBatch,
+    RuleChangedMeanwhile,
+    SensitiveSpeciesStaysSensitive,
     SequenceNoLongerInBatch,
     TooManyPeopleForBatch,
 )
@@ -155,6 +159,7 @@ from pacha.annotation.ports import (
     PartitionReads,
     PeopleReads,
 )
+from pacha.annotation.rule_records import RuleReads
 from pacha.annotation.subscriber import find_field_of_a_sequence
 from pacha.annotation.versions import holds_wording
 from pacha.shared_kernel import dtos
@@ -1954,8 +1959,7 @@ class Annotation:
         if isinstance(new_field, NumberField) and field.range is not None:
             # The setting is the first of this field in the consensus rule in force. The person who
             # saves the field authors this record beside the field's, and her computer signs both
-            # (D-265, D-801). ConsensusRule is no data class yet, so the setting names the rule's
-            # version by identifier.
+            # (D-265, D-801). The setting names the rule's version by identifier.
             setting = NumberFieldSetting.create(
                 self._rule_in_force_of(the_organisation),
                 new_field.id,
@@ -8888,7 +8892,30 @@ class Annotation:
             SensitiveSpeciesStaysSensitive: A species that the species table lists as vulnerable or
                 worse is not among the sensitive species of the parameters (UC-37 E5, I-62, D-696).
         """
-        raise NotImplementedError
+        the_organisation = self._need(self._people, "the people view").organisation_of(coordinator)
+        a_rule = self._find_rule_in_force(the_organisation)
+        violations = self._check_ranges(parameters, a_rule)
+        if violations:
+            raise ParameterOutsideRange(describe(violations))
+        if a_rule.get_number() != replaces:
+            message = (
+                f"version {a_rule.number} of the rule is in force, and her change replaces"
+                f" version {replaces}"
+            )
+            raise RuleChangedMeanwhile(message)
+        dropped = self._find_dropped_sensitive(parameters, a_rule)
+        if dropped:
+            listed = ", ".join(sorted(str(each) for each in dropped))
+            message = f"the species {listed} are listed as Vulnerable or worse and stay sensitive"
+            raise SensitiveSpeciesStaysSensitive(message)
+        signed_at = self._clock.now()
+        new_rule = ConsensusRule.create(
+            the_organisation, coordinator, signed_at, a_rule, parameters
+        )
+        # The record supersedes no record: version 1 has none, since the founding record carries
+        # it (D-1098), so the body names the replaced version by number. Synchronisation sends
+        # the type at once as an urgent act and waits for the store's stamp (UC-37 main.4).
+        self._outbox.append(self._own_record(new_rule, coordinator, signed_at))
 
     def update_individual(self, expert: PersonId, change: IndividualChange) -> None:
         """Changes an individual's photos, characteristics or description.
@@ -11785,26 +11812,32 @@ class Annotation:
         return FieldReads(self._own.connection).find_individual()
 
     def _rule_in_force_of(self, organisation: OrganisationId) -> RecordId:
-        # ConsensusRule stays a skeleton until the task of update_consensus_rule builds it, so
-        # the setting of a new number field names the version in force by its identifier. The
-        # founding record gives every organisation its first version (D-1098), so a missing one
-        # means that the organisation is unknown to this file.
-        row = self._own.connection.execute(
-            "SELECT id FROM consensus_rule WHERE organisation_ruled = ?", (str(organisation),)
-        ).fetchone()
-        if row is None:
-            message = f"the organisation {organisation} has no consensus rule in force"
-            raise UnknownIdentifierError(message)
-        return RecordId(UUID(str(row[0])))
+        # The setting of a new number field names the version in force by its identifier, since
+        # NumberFieldSetting's record carries only that link to its rule (A238).
+        return self._find_rule_in_force(organisation).id
 
-    def _find_rule_in_force(self, *, at: dt.datetime | None = None) -> ConsensusRule:
+    def _find_rule_in_force(self, organisation: OrganisationId) -> ConsensusRule:
         """Basic query: returns stored data and changes nothing.
 
         Steps that call it: create_observation_field 6, split_value 6, merge_values 6,
         restrict_observation_field 6, accept_calibration 2, decline_calibration 2,
         return_to_calibration 2, update_consensus_rule 3 and 8 more.
+
+        Args:
+            organisation: The organisation whose rule is read.
+
+        Returns:
+            The version in force on this computer, with every setting it gives.
+
+        Raises:
+            UnknownIdentifierError: The file holds no rule of the organisation, since its
+                founding record has not reached this computer (D-1098).
         """
-        raise NotImplementedError
+        rule = RuleReads(self._own.connection).in_force(organisation)
+        if rule is None:
+            message = f"the organisation {organisation} has no consensus rule in force"
+            raise UnknownIdentifierError(message)
+        return rule
 
     def _find_missing_column(self, table: ValueTable, field: ObservationField) -> str | None:
         """Derived query: computes its answer from stored data and changes nothing.
@@ -12007,19 +12040,38 @@ class Annotation:
             record=RecordId(UUID(str(row[0]))),
         )
 
-    def _check_ranges(self, parameters: RuleParameters) -> list[RangeViolation]:
+    def _check_ranges(
+        self, parameters: RuleParameters, rule_in_force: ConsensusRule
+    ) -> list[RangeViolation]:
         """Derived query: computes its answer from stored data and changes nothing.
 
         Steps that call it: update_consensus_rule 4 and list_range_violations 3.
-        """
-        raise NotImplementedError
 
-    def _find_dropped_sensitive(self, parameters: RuleParameters) -> set[Species]:
+        Args:
+            parameters: The values she is setting.
+            rule_in_force: The version in force, whose values set a dependent range while the
+                value it depends on lies outside its own range (UC-37 E1, E2.1).
+
+        Returns:
+            Each value outside its range, empty when every value lies inside.
+        """
+        return range_violations(parameters, rule_in_force.values)
+
+    def _find_dropped_sensitive(
+        self, parameters: RuleParameters, rule_in_force: ConsensusRule
+    ) -> set[SpeciesId]:
         """Derived query: computes its answer from stored data and changes nothing.
 
         Steps that call it: update_consensus_rule 6.
+
+        Args:
+            parameters: The values she is setting, with the categories she entered.
+            rule_in_force: The version in force, whose species settings are the species table.
+
+        Returns:
+            The species listed as Vulnerable or worse that she leaves out of the sensitive species.
         """
-        raise NotImplementedError
+        return dropped_sensitive(parameters, rule_in_force.settings.species)
 
     def _find_threat_category_proposal(
         self, proposal: ThreatCategoryProposalId
