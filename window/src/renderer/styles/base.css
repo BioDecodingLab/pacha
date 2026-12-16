@@ -82,14 +82,20 @@ button {
   white-space: nowrap;
 }
 
-/* Motion follows the system's setting: a person who asks for less motion gets none (D-1106). */
+/* Motion follows the system's setting: a person who asks for less motion gets none (D-1106).
+   An animation shortens to 0.01 ms, so it still ends, and Radix still removes a closed notice
+   once the notice's animation ends. Every transition stops, including the 150 ms fill of a
+   switch's track. A short duration on every element would not do, since an element that names
+   no transition property transitions every property. Each colour change would then become a
+   transition. The name inside a chosen chip would keep its grey for a frame or two after the
+   chip turns dark, at a contrast of 2.3 to 1. */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+    transition: none !important;
     scroll-behavior: auto !important;
   }
 }

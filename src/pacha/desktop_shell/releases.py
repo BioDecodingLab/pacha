@@ -10,6 +10,7 @@ tasks serve, stays behind a protocol (C12 of D-1066).
 """
 
 import logging
+import sys
 import uuid
 from dataclasses import dataclass
 from enum import StrEnum
@@ -43,6 +44,36 @@ unit, so the list never holds two tasks for one download (UC-50 V2.1, V3.1).
 """
 
 
+PACKAGE_SUFFIXES: Final = {"linux": ".AppImage", "win32": ".exe", "darwin": ".dmg"}
+"""The end of the installer's file name for each system, as ``sys.platform`` names it.
+
+The release job writes one version record for each installer (D-1074), so the folder holds three
+records for one version, and a computer takes the record whose package is its system's (C46 to
+C48 of D-1075). A new system is one more row.
+"""
+
+
+EVERY_PACKAGE: Final = ""
+"""A suffix that every package name ends with, so a folder that takes it offers every record.
+
+Only a test that needs no system passes it. PACHA's start passes its own system's suffix, or None
+on a system without an installer, which offers nothing (C7 of D-1066).
+"""
+
+
+def package_suffix_of(platform: str = sys.platform) -> str | None:
+    """Name the end of the installer's file name that a system installs.
+
+    Args:
+        platform: The system, as ``sys.platform`` names it.
+
+    Returns:
+        The suffix, such as «.AppImage», or None for a system that PACHA builds no installer for,
+        which ``ReleaseFolder`` then offers no version.
+    """
+    return PACKAGE_SUFFIXES.get(platform)
+
+
 def result_of(version: Version) -> str:
     """Name what a finished download of a version produced, as its task lists it.
 
@@ -61,12 +92,30 @@ def result_of(version: Version) -> str:
 PARTIAL_SUFFIX: Final = ".part"
 """The end of the name under which a package arrives, so a half-copied file never looks ready."""
 
+RECORD_FILE: Final = "version-record.json"
+"""The signed record that the download keeps beside its package.
+
+The install at the next start checks the signature and the digest again from this file, so the
+check does not depend on the folder of releases, which may be out of reach by then (D-592).
+"""
+
 
 class DownloadFailure(StrEnum):
     """Why the download of a version failed, as its task's failure names it for the window."""
 
     NOT_DOWNLOADED = "NotDownloaded"
     SIGNATURE_INVALID = "SignatureInvalid"
+
+
+def _keep_record(folder: Path, offer: VersionRecord) -> None:
+    """Write the signed record beside its package, whole or not at all.
+
+    The file takes its name only once it is complete, so a power cut never leaves half a record
+    that the install step would read (D-577).
+    """
+    partial_file = folder / (RECORD_FILE + PARTIAL_SUFFIX)
+    partial_file.write_bytes(offer.file())
+    partial_file.replace(folder / RECORD_FILE)
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,13 +150,15 @@ class ReleaseFolder:
     key did not sign.
     """
 
-    def __init__(
+    def __init__(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One per part it uses.
         self,
         files: ReleaseFilesPort,
         key: ReleaseKeyPort,
         work: BackgroundWork,
         updates: Path,
         running: Version,
+        *,
+        package_suffix: str | None,
     ) -> None:
         """Read the folder through the files port and report downloads through the shell's work.
 
@@ -118,8 +169,14 @@ class ReleaseFolder:
                 the shell listed.
             updates: The folder of PACHA's data folder that holds the downloaded packages.
             running: The version of PACHA that runs.
+            package_suffix: The end of the file name of the installer that this system installs,
+                such as «.AppImage». The folder offers only a record whose package ends so. None,
+                for a system without an installer, offers nothing, and ``EVERY_PACKAGE`` offers
+                every record, as a test that needs no system does. A caller must say which, so a
+                lost argument never brings back another system's installer.
         """
         self._files = files
+        self._suffix = package_suffix
         self._key = key
         self._work = work
         self._updates = updates
@@ -128,18 +185,27 @@ class ReleaseFolder:
         """The copies that run now; the shell delivers their reports on the core's thread."""
 
     def newer_version(self) -> VersionRecord | None:
-        """Find the newest signed version record whose version is newer than the one that runs.
+        """Find the newest signed version record for this system that is newer than the running one.
+
+        The folder holds one record for each installer of a version, and a computer offers only the
+        record of the installer that its system installs, so a Linux computer never downloads
+        the macOS disk image (C46 to C48 of D-1075).
 
         Of several records of the newest version, the offer is the one whose signed text sorts
         last, so the order in which the store lists the files never changes the offer.
 
         Returns:
-            The record, or None when no signed record offers a newer version.
+            The record, or None when no signed record offers a newer version, or when this system
+            has no installer, since a record of another system's installer cannot install here.
 
         Raises:
             ReleaseFolderUnreachableError: When the cloud store does not answer.
         """
-        records = self._records(None)
+        if self._suffix is None:
+            return None
+        records = [
+            record for record in self._records(None) if record.package.endswith(self._suffix)
+        ]
         if not records:
             return None
         # A version has one record for each installer (C46 to C48 of D-1075), and the store
@@ -198,6 +264,7 @@ class ReleaseFolder:
         """Copy and check one package; this runs on the copy's own thread, never the core's."""
         target = self._updates / str(offer.version) / offer.package
         if target.is_file() and digest_of(target) == offer.digest:
+            _keep_record(target.parent, offer)
             report(offer.size)
             return Ended(TaskState.FINISHED, result_of(offer.version))
         partial_file = target.with_name(target.name + PARTIAL_SUFFIX)
@@ -229,6 +296,7 @@ class ReleaseFolder:
             partial_file.unlink()
             return Ended(TaskState.FAILED, DownloadFailure.SIGNATURE_INVALID.value)
         partial_file.replace(target)
+        _keep_record(target.parent, offer)
         report(offer.size)
         return Ended(TaskState.FINISHED, result_of(offer.version))
 

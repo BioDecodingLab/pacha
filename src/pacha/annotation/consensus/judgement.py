@@ -20,6 +20,12 @@ expert counting as two. The following cases change what the rule demands:
 
 The rule reads the answers and the detector's boxes in the arrival order that every computer
 shares (D-694, D-1091), so a field's state follows from what had arrived by each arrival.
+
+Beside the state, the judgement counts the further people that the field takes if every next
+answer agrees with its leader: the annotators of an annotation batch and the experts of a review
+batch. Those counts limit the people of a batch (D-541, D-545). Each further person counts at the
+starting reliability of her role in the rule in force, so the counts never read what a
+calibration learns of one person (UC-07 step 4).
 """
 
 from collections.abc import Callable, Iterable, Sequence
@@ -134,6 +140,15 @@ class FieldJudgement:  # pylint: disable=too-many-instance-attributes  # The der
             keeps its number instead, and a field Final as not visible or unknown has none.
         final_blank: Whether it is Final as blank, which the blank sweep draws from (D-277).
         history: When it became Final and when a flag or a sensitive species called an expert.
+        more_annotators: The further agreeing annotators that the field takes before it becomes
+            Final or goes to the experts (D-541). A hold by a flag, an annotator's unknown or a
+            disputed blank leaves 0, and so do a leading expert's unknown and a sensitive
+            species' species that went to the experts (D-246, D-914, D-944). A flag or an
+            annotator's unknown whose expert the rule waives holds nothing, so annotators count
+            toward the stricter lead (D-273).
+        more_experts: The further agreeing experts or specialists that would make the field
+            Final, which limits a review batch (D-545); 0 for a Final field, which a review
+            batch still gives its one expert.
     """
 
     state: FieldState
@@ -149,6 +164,8 @@ class FieldJudgement:  # pylint: disable=too-many-instance-attributes  # The der
     final_values: frozenset[FieldValueId] = frozenset()
     final_blank: bool = False
     history: FieldHistory = NO_HISTORY
+    more_annotators: int = 0
+    more_experts: int = 0
 
 
 @dataclass(frozen=True)
@@ -158,12 +175,10 @@ class ExpertsDemand:
     Attributes:
         experts: The agreeing experts that suffice alone; a specialist counts as one (D-786).
         annotators_beside_one_expert: The agreeing annotators that suffice beside one expert.
-        per_expert: What one more agreeing expert adds.
     """
 
     experts: int
     annotators_beside_one_expert: int
-    per_expert: Points
 
     def met_by(self, standing: Standing) -> bool:
         """Tell whether the experts and annotators who agree on the leader suffice.
@@ -204,12 +219,14 @@ class Demand:
         target: The lead the leader needs.
         minimum_people: The people who must agree on the leader, an expert counting as two.
         per_annotator: What one more agreeing annotator adds to the lead.
+        per_expert: What one more agreeing expert or specialist adds to the lead.
         experts: The experts a sensitive species' species field needs, or None.
     """
 
     target: Points
     minimum_people: int
     per_annotator: Points
+    per_expert: Points
     experts: ExpertsDemand | None = None
 
     def met_by(self, standing: Standing) -> bool:
@@ -246,6 +263,55 @@ class Demand:
         mixes = {max(experts.experts - standing.experts, 0), max(1 - standing.experts, 0)}
         return min(self._answers_with(added, standing, experts) for added in mixes)
 
+    def annotators_for(self, standing: Standing) -> int:
+        """Count the further agreeing annotators that an annotation batch takes for a standing.
+
+        Without experts in the demand, the annotators alone make the field Final. A sensitive
+        species' species field goes to the experts once as many annotators as the rule asks
+        beside one expert agree on its leader, whatever its lead, and takes no annotator until
+        an expert agrees (D-944). By the rule's defaults that is two annotators, as UC-07 step 3
+        says. Once an expert or a specialist agrees, annotators may make it Final beside her
+        (D-741).
+
+        Args:
+            standing: The standing of one contest of the field.
+
+        Returns:
+            The annotators; 0 when the standing needs only experts or nothing more.
+        """
+        experts = self.experts
+        if experts is None:
+            return self._annotators_short(standing.lead, standing.people)
+        if experts.waits_for_expert(standing):
+            return max(experts.annotators_beside_one_expert - standing.annotators, 0)
+        return self._answers_with(0, standing, experts)
+
+    def experts_for(self, standing: Standing) -> int:
+        """Count the further agreeing experts that would make a standing meet the demand.
+
+        A review batch takes experts and specialists, and a specialist's answer weighs as an
+        expert's (D-511, D-545). Each further expert adds her points to the lead and counts as
+        two agreeing people, as D-691 counts an expert and D-990 a specialist. A sensitive
+        species' species field also needs its experts among those who agree: one beside enough
+        annotators, or all that the rule asks (D-741).
+
+        Args:
+            standing: The standing of one contest of the field.
+
+        Returns:
+            The experts; 0 when the standing meets the demand already.
+        """
+        needed = max(
+            _answers_for(self.target - standing.lead, self.per_expert),
+            _answers_for(self.minimum_people - standing.people, PEOPLE_OF_AN_EXPERT),
+        )
+        if self.experts is None:
+            return needed
+        experts = self.experts
+        beside = standing.annotators >= experts.annotators_beside_one_expert
+        wanted = min(experts.experts, 1) if beside else experts.experts
+        return max(needed, wanted - standing.experts)
+
     def _annotators_short(self, lead: Points, people: int) -> int:
         return max(
             _answers_for(self.target - lead, self.per_annotator), self.minimum_people - people
@@ -253,7 +319,7 @@ class Demand:
 
     def _answers_with(self, added: int, standing: Standing, experts: ExpertsDemand) -> int:
         # The added experts agree too, so at least one expert agrees in either mix.
-        lead = Points(standing.lead + added * experts.per_expert)
+        lead = Points(standing.lead + added * self.per_expert)
         people = standing.people + PEOPLE_OF_AN_EXPERT * added
         beside = 0
         if standing.experts + added < experts.experts:
@@ -287,13 +353,31 @@ _NO_WAIVER: Final = _Waiver(flag=False, sensitive=False)
 
 
 @dataclass(frozen=True)
+class _Need:
+    """What one reading of a field still needs if every next answer agrees with its leader.
+
+    Attributes:
+        answers: The fewest further agreeing answers, whatever their roles.
+        annotators: The further agreeing annotators that an annotation batch takes.
+        experts: The further agreeing experts or specialists that a review batch takes.
+    """
+
+    answers: int
+    annotators: int
+    experts: int
+
+
+_NOTHING_NEEDED: Final = _Need(answers=0, annotators=0, experts=0)
+
+
+@dataclass(frozen=True)
 class _Weighing:  # pylint: disable=too-many-instance-attributes  # Each part a reading derives.
     """One reading of a field's current answers under one waiver."""
 
     final_kind: FinalKind | None
     number: float | None
     lead: Points
-    still: int
+    need: _Need
     waits_for_expert: bool
     final_blank: bool
     disputed: bool
@@ -401,7 +485,7 @@ class _Scales:
                 _final_kind(leader),
                 number,
                 lead,
-                still=0,
+                need=_NOTHING_NEEDED,
                 waits_for_expert=False,
                 final_blank=case.blank_leads,
                 disputed=case.disputed,
@@ -409,10 +493,6 @@ class _Scales:
                 # the one value, or each value found present (A84, D-688).
                 values=frozenset(value for standing in standings for value in standing.values),
             )
-        still = max(demand.still_for(standing) for standing in standings)
-        if case.hold:
-            # A held field needs at least the expert's answer that ends the hold (D-246).
-            still = max(still, 1)
         # Only experts' unknown answers vote for unknown, so a leading unknown waits for an
         # expert (D-914). A sensitive species waits only while no expert agrees on the leader,
         # since annotators may then finish it beside her (D-741).
@@ -425,7 +505,7 @@ class _Scales:
             None,
             None,
             lead,
-            still,
+            case.need(demand, rule, standings),
             waits_for_expert=waits,
             final_blank=False,
             disputed=case.disputed,
@@ -637,11 +717,13 @@ def judge(
         None,
         None,
         now.lead,
-        now.still,
+        now.need.answers,
         superseded,
         needs_another_expert=now.waits_for_expert and nobody,
         names_sensitive_species=sensitive,
         history=history,
+        more_annotators=now.need.annotators,
+        more_experts=now.need.experts,
     )
 
 
@@ -731,16 +813,49 @@ class _Case:
             # A blank keeps its own minimum of people and its own weights (D-277, D-692). A
             # waived flag asks it the stricter lead, as it asks every field (D-273, UC-02 V4).
             target = rule.sensitive.target if self.flag and waiver.flag else rule.target
-            return Demand(target, rule.blank.minimum_people, rule.blank.annotator)
+            blank = rule.blank
+            return Demand(target, blank.minimum_people, blank.annotator, blank.expert)
+        ordinary = Demand(rule.target, rule.minimum_people, rule.annotator, rule.expert)
         if self.strict and not waiver.sensitive:
             experts = ExpertsDemand(
-                rule.sensitive.experts, rule.sensitive.annotators_beside_one_expert, rule.expert
+                rule.sensitive.experts, rule.sensitive.annotators_beside_one_expert
             )
-            return Demand(rule.sensitive.target, rule.minimum_people, rule.annotator, experts)
+            return replace(ordinary, target=rule.sensitive.target, experts=experts)
         if self.strict or (self.flag and waiver.flag):
             # A waived expert leaves the stricter lead alone to make the field Final (D-273).
-            return Demand(rule.sensitive.target, rule.minimum_people, rule.annotator)
-        return Demand(rule.target, rule.minimum_people, rule.annotator)
+            return replace(ordinary, target=rule.sensitive.target)
+        return ordinary
+
+    def need(self, demand: Demand, rule: Rule, standings: Sequence[Standing]) -> _Need:
+        """Count what a field that is not Final still needs if every next answer agrees.
+
+        Every standing must meet the demand, so the neediest standing decides each count.
+
+        Args:
+            demand: What the rule demands in these cases, under this reading's waiver.
+            rule: The rule in force.
+            standings: The standings of the field's contests, the leading contest first.
+
+        Returns:
+            The fewest further answers, the annotators that an annotation batch takes, and the
+            experts that a review batch takes.
+        """
+        still = max(demand.still_for(standing) for standing in standings)
+        # A held field and a leading unknown wait for an expert's answer, since an annotator's
+        # unknown is a flag and no annotator ends a hold (D-246, D-564, D-914).
+        annotators = 0
+        if not self.hold and standings[0].option != AnswerKind.UNKNOWN.value:
+            annotators = max(demand.annotators_for(standing) for standing in standings)
+        # The first expert or specialist who agrees ends a flag and a hold, and with the flag the
+        # stricter lead of a waived flag. Her answer also carries her grant, which ends the
+        # waiver of a sensitive species' experts. Her count therefore reads the demand without
+        # a waiver, which no flag and no hold change (D-246, D-273, D-947).
+        settled = self.demand(rule, _NO_WAIVER)
+        experts = max(settled.experts_for(standing) for standing in standings)
+        # The field is not Final as it stands, so it needs at least one more answer and at least
+        # one more expert. Three agreeing annotators beside a flag meet the rule, yet the field
+        # waits for the expert who ends the hold (D-246).
+        return _Need(max(still, 1), annotators, max(experts, 1))
 
 
 def _standing_final(
@@ -811,8 +926,9 @@ def _final_kind(leader: str) -> FinalKind:
     return FinalKind.VALUE
 
 
-def _answers_for(missing: int, per_answer: Points) -> int:
-    # Integer division rounded up, so no floating point decides the count.
+def _answers_for(missing: int, per_answer: int) -> int:
+    # Integer division rounded up, so no floating point decides the count. The share is the
+    # points of one answer for a lead, or the people of one answer for a minimum of people.
     return -(-max(0, missing) // per_answer)
 
 

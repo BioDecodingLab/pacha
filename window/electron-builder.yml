@@ -22,11 +22,23 @@ extraResources:
     to: licences/FFmpeg.txt
   - from: ../build/installer/licences/pi-heif
     to: licences/pi-heif
+  # The release key's public half, which the window hands the core at each launch so that the core
+  # checks a version's signature before it installs it (C50 of D-1075, D-592).
+  # scripts/installer.sh writes the file.
+  - from: ../build/installer/release
+    to: release
 icon: ../build/installer/icon.png
 # The window holds no native module, so nothing needs compiling for Electron.
 npmRebuild: false
-# Releases go to the organisation's own cloud folder until the preprint (D-1074, ADR-0044).
-publish: null
+# Releases go to the organisation's own cloud folder until the preprint (D-1074, ADR-0044), so
+# nothing publishes from here. electron-updater still reads its cache folder's name from the
+# app-update.yml that this setting makes electron-builder write. The address is a placeholder
+# that no one answers: the main process points the updater at its own feed on the loopback
+# address at run time (D-592).
+publish:
+  provider: generic
+  url: http://127.0.0.1:9/
+  updaterCacheDirName: pacha-updater
 
 # Windows installs for the person alone, under the user's own folders, so no administrator
 # right is needed (C46 of D-1075). Uninstalling keeps PACHA's data (D-1074).

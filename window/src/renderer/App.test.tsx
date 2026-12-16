@@ -17,6 +17,8 @@ function bridgeOfNoCore(): PachaBridge {
     request: () => Promise.resolve({ outcome: 'core-unavailable' }),
     onCoreMessage: () => () => undefined,
     keepAwake: vi.fn<PachaBridge['keepAwake']>(),
+    installUpdate: vi.fn<PachaBridge['installUpdate']>(),
+    reportUnsavedWork: vi.fn<PachaBridge['reportUnsavedWork']>(),
   };
 }
 
