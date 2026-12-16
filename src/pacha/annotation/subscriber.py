@@ -117,6 +117,7 @@ from pacha.annotation.defaults import (
 )
 from pacha.annotation.domain import (
     BatchAssignment,
+    ConsensusRule,
     OrganisationSettings,
     PartitionLock,
     RemovalRecord,
@@ -142,6 +143,7 @@ from pacha.annotation.media_records import (
     withdraw_from_batches,
 )
 from pacha.annotation.ports import BatchLimits
+from pacha.annotation.rule_records import RULE_SETTING_TABLES, ConsensusRuleHandler
 from pacha.shared_kernel.bus import EVERY_ROW, DerivedRows, HandlerFactory, Subscriber
 from pacha.shared_kernel.enumerations import (
     AssignmentKind,
@@ -1206,6 +1208,8 @@ HANDLERS: Final[Mapping[str, HandlerFactory[OwnFile]]] = MappingProxyType(
         FIELD_VALUE: FieldValueHandler,
         SPECIES: FieldValueHandler,
         NUMBER_FIELD_SETTING: NumberFieldSettingHandler,
+        # A version of the rule rules from its arrival (D-371, D-1095).
+        ConsensusRule.record_type: ConsensusRuleHandler,
         TRACK: TrackHandler,
         BOUNDING_BOX: BoundingBoxHandler,
         CARD_MEDIUM: MediumRepairHandler,
@@ -1253,6 +1257,7 @@ REBUILT: Final[Mapping[str, DerivedRows]] = MappingProxyType(
                 "review_queue_entry",
                 *CATALOGUE_TABLES,
                 *FIELD_TABLES,
+                *RULE_SETTING_TABLES,
                 *ANSWER_TABLES,
                 *MEDIA_TABLES,
             ),

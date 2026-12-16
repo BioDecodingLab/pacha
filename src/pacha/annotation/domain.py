@@ -13,6 +13,7 @@ import dataclasses
 import datetime as dt
 import hashlib
 import json
+import math
 import uuid
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, replace
@@ -22,6 +23,8 @@ from typing import Any, ClassVar, Final, NewType, Self, TypedDict
 from pydantic import JsonValue
 
 from pacha.annotation.consensus.draw import draw
+from pacha.annotation.consensus.rule import MILLIONTHS, fixed_points
+from pacha.annotation.defaults import RULE_PARAMETERS, RuleValues
 from pacha.annotation.field_rules import (
     TextPurpose,
     definition_of,
@@ -33,6 +36,7 @@ from pacha.annotation.field_rules import (
 )
 from pacha.annotation.frames import FrameOrder
 from pacha.shared_kernel.dtos import (
+    AcceptedRank,
     AnimalToIdentify,
     AnswerComparison,
     AnswerCounts,
@@ -107,6 +111,7 @@ from pacha.shared_kernel.dtos import (
     MessageView,
     ModelPrecisionFigure,
     NameHolder,
+    NumberFieldLimits,
     ObservationFieldChange,
     ObservationFieldDraft,
     ObservationFieldListItem,
@@ -129,6 +134,7 @@ from pacha.shared_kernel.dtos import (
     ProposedBatch,
     ReferencePhotoView,
     RemovalSummary,
+    RestrictedFieldAgreement,
     ReturnWarning,
     ReviewAssignmentSummary,
     ReviewBatchOffer,
@@ -7913,39 +7919,119 @@ class AuditDisagreement:
         raise NotImplementedError
 
 
+@dataclass(frozen=True, kw_only=True)
+class RuleSettings:
+    """The settings that one version of the rule gives the fields, groups and species it names.
+
+    Attributes:
+        number_fields: The range and the tolerance of each number field (A238, D-803).
+        restricted_fields: The agreeing answers of each restricted field (A114, D-955).
+        accepted_ranks: The accepted rank of each species group (A207, D-294).
+        species: The threat categories and the sensitive mark of each species (A208, D-696).
+        accepted_proposals: The threat category proposals that the version takes in (A209).
+    """
+
+    number_fields: tuple[NumberFieldLimits, ...] = ()
+    restricted_fields: tuple[RestrictedFieldAgreement, ...] = ()
+    accepted_ranks: tuple[AcceptedRank, ...] = ()
+    species: tuple[SpeciesThreat, ...] = ()
+    accepted_proposals: frozenset[ThreatCategoryProposalId] = frozenset()
+
+    @classmethod
+    def of(cls, parameters: RuleParameters) -> Self:
+        """Take the settings that a coordinator gives with the values of a new version.
+
+        A species she marks sensitive keeps a setting even when she gives it no threat category,
+        since a Data Deficient species is sensitive only by her hand (D-1000). Without the
+        setting, the version would lose that mark.
+
+        Args:
+            parameters: The parameters she confirmed.
+
+        Returns:
+            The settings, in the order she gave them; the species marked sensitive by hand alone
+            follow, ordered by identifier.
+        """
+        categorised = {threat.species for threat in parameters.threat_categories}
+        by_hand = sorted(parameters.sensitive_species - categorised, key=str)
+        species = (
+            *(
+                threat.model_copy(
+                    update={"sensitive": threat.species in parameters.sensitive_species}
+                )
+                for threat in parameters.threat_categories
+            ),
+            *(
+                SpeciesThreat(species=each, iucn=None, national=None, sensitive=True)
+                for each in by_hand
+            ),
+        )
+        return cls(
+            number_fields=parameters.number_field_limits,
+            restricted_fields=parameters.restricted_field_agreements,
+            accepted_ranks=parameters.accepted_ranks,
+            species=species,
+            accepted_proposals=parameters.accepted_proposals,
+        )
+
+    def body(self) -> dict[str, JsonValue]:
+        """Write the settings as the part of a version's record body that holds them.
+
+        Returns:
+            One list per kind of setting, each item as its JSON object.
+        """
+        proposals: list[JsonValue] = [
+            str(each) for each in sorted(self.accepted_proposals, key=str)
+        ]
+        return {
+            # JSON has no infinity, so a number field's open upper end travels as null (D-803).
+            "number_fields": [
+                {
+                    **each.model_dump(mode="json"),
+                    "range_high": None if math.isinf(each.range_high) else each.range_high,
+                }
+                for each in self.number_fields
+            ],
+            "restricted_fields": [each.model_dump(mode="json") for each in self.restricted_fields],
+            "accepted_ranks": [each.model_dump(mode="json") for each in self.accepted_ranks],
+            "species": [each.model_dump(mode="json") for each in self.species],
+            "accepted_proposals": proposals,
+        }
+
+
+@dataclass(frozen=True, kw_only=True)
 class ConsensusRule:
     """One version of the organisation's consensus rule.
 
-    The version holds every parameter of its two algorithms as one coordinator signed them, with the
-    first settings of the fields added since. Version 8, for example, raised the minimum of agreeing
-    people from 3 to 4.
+    The version holds every parameter of the rule's two algorithms as one coordinator signed
+    them, with the settings of the fields, groups and species it names. Version 8, for example,
+    raised the minimum of agreeing people from 3 to 4. A version is in force from its arrival
+    until the next version's arrival (D-371, D-1095), so its arrival and its span live in the
+    module's file, which the handler of its record writes.
+
+    The class diagram's 18 parameters live in ``values``, the same RuleValues that the founding
+    gives version 1, so one list of names serves the record, the table and the defaults.
+
+    Attributes:
+        id: The identifier of the version's record. Version 1 takes an identifier derived from the
+            founding record that carries it (D-1098).
+        number: The version's number; each signed version adds one to the version it replaces.
+        organisation: The organisation it rules (A113).
+        signed_by: The coordinator who signed it (A206).
+        signed_at: When she signed it, by the trusted clock.
+        values: The 18 parameters. The detector's vote holds whole millionths of a point.
+        settings: The settings of the fields, groups and species it names.
     """
 
-    number: int
-    signed_at: dt.datetime
-    arrived_at: dt.datetime
-    in_force: Interval[dt.datetime]
-    ordinary_target: float
-    sensitive_target: float
-    annotator_starting_reliability: float
-    expert_starting_reliability: float
-    minimum_agreeing_people: int
-    animal_answer_weight: float
-    blank_answer_weight: float
-    blank_minimum_annotators: int
-    detector_blank_weight: float
-    answers_before_experts: int
-    sensitive_species_experts: int
-    annotators_beside_one_expert: int
-    individual_needs_expert: bool
-    count_tolerance_share: float
-    blank_audit_share: float
-    random_check_share: float
-    audit_line: float
-    box_match_overlap: float
+    record_type: ClassVar[str] = "ConsensusRule"
+
+    id: RecordId
+    number: RuleVersionNumber
     organisation: OrganisationId
-    organisation_ruled: OrganisationId | None
     signed_by: PersonId
+    signed_at: dt.datetime
+    values: RuleValues
+    settings: RuleSettings = RuleSettings()
 
     def add_number_field(
         self,
@@ -7978,11 +8064,14 @@ class ConsensusRule:
         raise NotImplementedError
 
     def get_number(self) -> RuleVersionNumber:
-        """Basic query: returns stored data and changes nothing.
+        """Give the version's number, which a new version compares with the one she read.
 
         Steps that call it: accept_calibration 3 and update_consensus_rule 5.
+
+        Returns:
+            The number.
         """
-        raise NotImplementedError
+        return self.number
 
     def save_audit(
         self, findings: list[AuditFinding], flagged_annotators: set[PersonId]
@@ -8022,11 +8111,61 @@ class ConsensusRule:
         replaces: "ConsensusRule",
         parameters: RuleParameters,
     ) -> Self:
-        """Creates an object of this class with its mandatory attributes and links.
+        """Make the version that a coordinator signs over the version in force.
+
+        The detector's vote is a log-odds value, so the version keeps it in whole millionths of a
+        point, the form in which every computer adds the vote (D-1044). A vote of 1.3900004
+        points becomes 1.39.
 
         Steps that call it: update_consensus_rule 8.
+
+        Args:
+            organisation: The organisation it rules (A113).
+            signed_by: The coordinator who signs it (A206).
+            signed_at: The trusted time of the signature, which also starts its identifier
+                (D-580).
+            replaces: The version in force that it replaces (A205).
+            parameters: The values and settings she confirmed, each inside its range.
+
+        Returns:
+            The new version, numbered one above the version it replaces.
         """
-        raise NotImplementedError
+        entered = {name: getattr(parameters, name) for name in RULE_PARAMETERS}
+        entered["detector_blank_weight"] = (
+            fixed_points(parameters.detector_blank_weight) / MILLIONTHS
+        )
+        return cls(
+            id=RecordId(new_record_id(signed_at)),
+            number=RuleVersionNumber(replaces.number + 1),
+            organisation=organisation,
+            signed_by=signed_by,
+            signed_at=signed_at,
+            values=RuleValues(**entered),
+            settings=RuleSettings.of(parameters),
+        )
+
+    def body(self) -> dict[str, JsonValue]:
+        """Write the version as its record's body.
+
+        The body names the version it replaces by number, since version 1 has no record of its
+        own: the founding record carries it (D-1098). The detector's vote travels as an integer
+        of millionths, so no computer reads it back through a decimal fraction (D-1044).
+
+        Returns:
+            The organisation, the number replaced, the values and the settings.
+        """
+        values: dict[str, JsonValue] = {
+            name: getattr(self.values, name)
+            for name in RULE_PARAMETERS
+            if name != "detector_blank_weight"
+        }
+        values["detector_blank_weight_millionths"] = fixed_points(self.values.detector_blank_weight)
+        return {
+            "organisation": str(self.organisation),
+            "replaces": self.number - 1,
+            "values": values,
+            **self.settings.body(),
+        }
 
     def to_change(self) -> RuleChange:
         """Delegated step: carries out part of an operation on the data this object holds.
