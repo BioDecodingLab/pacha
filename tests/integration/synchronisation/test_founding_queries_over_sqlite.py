@@ -26,12 +26,20 @@ from pacha.shared_kernel.services import OUTBOX_FILE, OneFolder, RecordOutbox
 from pacha.shared_kernel.values import Fingerprint
 from pacha.synchronisation import records
 from pacha.synchronisation.domain import LocalSettings, read_join_code
+from pacha.synchronisation.exchange_sources import FolderList, ThisComputersWaiting
 from pacha.synchronisation.service import Collaborators, Synchronisation
 from pacha.synchronisation.store import MembershipRows
 from pacha.synchronisation.tables import open_own_file
 from tests.support.bus import History, Waiting
 from tests.support.clock import FakeClock
-from tests.support.founding import PLACE, SHARED, FakeOpenAssignments, NoExchange, access
+from tests.support.founding import (
+    PLACE,
+    SHARED,
+    FakeActivity,
+    FakeOpenAssignments,
+    NoExchange,
+    access,
+)
 from tests.support.secret_stores import FakeComputerKeyStore
 from tests.support.storage_console import ConsoleScript, ScriptedStorage
 from tests.support.synchronisation import FakeCloudStore, FakeDiskLock, FakeInterfaceLocale
@@ -110,6 +118,8 @@ def _service(folder: Path, secrets: FakeComputerKeyStore) -> Iterator[Synchronis
             assignments=FakeOpenAssignments(),
             disk_lock=FakeDiskLock(),
             exchange=NoExchange(),
+            activity=FakeActivity(),
+            waiting=ThisComputersWaiting(own, out, FolderList((SHARED,)), secrets),
         )
         yield Synchronisation(own, collaborators)
 

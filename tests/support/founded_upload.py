@@ -39,7 +39,7 @@ from pacha.synchronisation.service import Collaborators, Synchronisation
 from pacha.synchronisation.subscriber import SynchronisationSubscriber
 from pacha.synchronisation.tables import open_own_file
 from tests.support.exchange_world import SHARED, FakeStampChecker, RecordingWork, world_in
-from tests.support.founding import DETAILS, PLACE, FakeOpenAssignments, access
+from tests.support.founding import DETAILS, PLACE, FakeActivity, FakeOpenAssignments, access
 from tests.support.media_upload import FakeMediaFiles, StoreHashes, note_cards
 from tests.support.secret_stores import FakeComputerKeyStore
 from tests.support.storage_console import ConsoleScript, ScriptedStorage
@@ -155,6 +155,8 @@ def founded_uploader[S: FakeCloudStore](
                 assignments=FakeOpenAssignments(),
                 disk_lock=FakeDiskLock(),
                 exchange=FoundedExchange(parts),
+                activity=FakeActivity(),
+                waiting=ThisComputersWaiting(own, outbox, folders, secrets),
             ),
         )
         service.found_organisation(access(), PLACE, DETAILS)

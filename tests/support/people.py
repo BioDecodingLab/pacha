@@ -465,12 +465,13 @@ def arrive_record(world: FoundingWorld, record: Record) -> None:
     keep_arrived(world.own, record)
 
 
-def keep_arrived(own: OwnFile, record: Record) -> None:
+def keep_arrived(own: OwnFile, record: Record, *, arrived_at: dt.datetime | None = None) -> None:
     """Keep a record in the record table of a module's file, as ``arrive_record`` does.
 
     Args:
         own: The module's own file.
         record: The record; one without a verdict counts.
+        arrived_at: The later notary stamp of the record's file; None for the record's own time.
     """
     with own.transaction() as connection:
         connection.execute(
@@ -490,8 +491,9 @@ def keep_arrived(own: OwnFile, record: Record) -> None:
                 Verdict.COUNTS if record.verdict is None else record.verdict,
                 record.reason,
                 # The exchange keeps the arrival and the file of each record; the record's own
-                # time and a fingerprint made from its identifier stand in for them (D-1091).
-                record.time.isoformat(),
+                # time, unless the test gives an arrival, and a fingerprint made from its
+                # identifier stand in for them (D-1091).
+                (record.time if arrived_at is None else arrived_at).isoformat(),
                 hashlib.sha256(str(record.identifier).encode()).hexdigest(),
                 fingerprint_of(encode_record(record)),
             ),
