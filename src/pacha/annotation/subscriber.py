@@ -94,6 +94,7 @@ from pacha.annotation.catalogue import (
     ReferencePhotoHandler,
     handle_photo_removal,
 )
+from pacha.annotation.closing_records import HAND_BACK, HandBackHandler
 from pacha.annotation.consensus.experts import ExpertsInForce
 from pacha.annotation.consensus.field_states import (
     FieldJudge,
@@ -1184,6 +1185,9 @@ HANDLERS: Final[Mapping[str, HandlerFactory[OwnFile]]] = MappingProxyType(
         # V8, V9; D-370). The discard is judged with the rule, among the other handlers above.
         CANCELLATION: CancellationHandler,
         FREEING: FreeingHandler,
+        # A closing of one assignment counts when it arrives while the assignment still works
+        # (UC-05 E2.1; D-370).
+        HAND_BACK: HandBackHandler,
         OrganisationSettings.record_type: OrganisationSettingsHandler,
         BEHAVIOUR_SPAN: BehaviourSpanHandler,
         NOT_PUBLIC_MARK: NotPublicMarkHandler,
@@ -1228,6 +1232,7 @@ REBUILT: Final[Mapping[str, DerivedRows]] = MappingProxyType(
                 "batch_act",
                 "assignment_closing",
                 "cancellation",
+                "hand_back",
                 "freeing",
                 "discard",
                 "discard_discarded_answers",

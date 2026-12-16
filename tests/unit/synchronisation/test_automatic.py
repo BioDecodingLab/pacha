@@ -110,6 +110,20 @@ def test_the_clock_exchange_after_an_outage_is_the_returning_connection(parts: _
     assert [run[1] for run in parts.service.runs] == [SynchronisationTrigger.CONNECTION_RETURNED]
 
 
+@pytest.mark.parametrize("last", [None, *ExchangeOutcome])
+def test_work_that_needs_the_store_follows_only_a_completed_exchange(
+    parts: _Parts, last: ExchangeOutcome | None
+) -> None:
+    # The timer counts an exchange that ended Unreachable, Full, Refused or Stopped as ran. After
+    # Full or Refused, the store's state also stops PACHA's hand-back at the enforcement point,
+    # so after Unreachable and Stopped this check alone keeps the hand-back from following (CE-4).
+    parts.member.last = last
+
+    completed = parts.exchanges.last_completed()
+
+    assert completed is (last is ExchangeOutcome.COMPLETED)
+
+
 def test_an_urgent_act_runs_one_exchange_of_its_records(parts: _Parts) -> None:
     parts.urgent.saved([sample_record(record_type="Cancellation")])
     owed = parts.exchanges.urgent_owed

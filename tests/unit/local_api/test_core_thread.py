@@ -8,6 +8,7 @@ import asyncio
 import datetime as dt
 import functools
 import logging
+import sqlite3
 import threading
 from typing import TYPE_CHECKING, cast
 
@@ -21,22 +22,35 @@ if TYPE_CHECKING:
     from pacha.local_api.operations import Operation, OperationInput
 
 
+# pylint: disable-next=too-many-instance-attributes  # Each test arranges a switch or reads a note.
 class _Exchanges:
     def __init__(self, jobs: list[str]) -> None:
         self.jobs = jobs
         self.threads: list[str] = []
         self.urgent_owed = False
-        self.failing = False
+        # What a clock tick gives: whether an exchange ran, or the failure it raises.
+        self.outcome: bool | ConnectionError = True
+        # Whether the last exchange completed, or the secure store's failure that the check meets.
+        self.completed: bool | OSError = True
+        # Whether the tick's own exchange completes; None leaves the earlier answer in place.
+        self.tick_completes: bool | None = None
         self.ticked = threading.Event()
         self.answered: threading.Event | None = None
 
     def tick(self) -> bool:
         self._note("tick")
         self.ticked.set()
-        if self.failing:
-            message = "the store answered nothing"
-            raise ConnectionError(message)
-        return True
+        if isinstance(self.outcome, ConnectionError):
+            raise self.outcome
+        if self.tick_completes is not None:
+            self.completed = self.tick_completes
+        return self.outcome
+
+    def last_completed(self) -> bool:
+        self.threads.append(threading.current_thread().name)
+        if isinstance(self.completed, OSError):
+            raise self.completed
+        return self.completed
 
     def after_act(self) -> bool:
         self.urgent_owed = False
@@ -60,6 +74,7 @@ class _Core:
         self.jobs: list[str] = []
         self.exchanges = _Exchanges(self.jobs)
         self.subscriber_fails = False
+        self.hand_back_fails = False
         self.apart = ThreadsApart()
 
     def call(self, operation: object, checked: object) -> object:
@@ -72,6 +87,13 @@ class _Core:
             message = "a subscriber failed"
             raise ExceptionGroup(message, [ValueError("the subscriber's file refused a row")])
         return "saved"
+
+    def hand_back_overdue_assignments(self) -> None:
+        self.jobs.append("hand_back")
+        self.exchanges.threads.append(threading.current_thread().name)
+        if self.hand_back_fails:
+            message = "the module's file refused the hand-back"
+            raise sqlite3.OperationalError(message)
 
     def close(self) -> None:
         self.apart.close()
@@ -93,7 +115,7 @@ def test_an_urgent_calls_exchange_runs_next_on_the_core_thread() -> None:
         thread.tick()
 
     assert answer == "saved"
-    assert core.jobs == ["call", "after_act", "tick", "closing", "close"]
+    assert core.jobs == ["call", "after_act", "tick", "hand_back", "closing", "close"]
     assert {name.rsplit("_", 1)[0] for name in core.exchanges.threads} == {"pacha-core"}
 
 
@@ -108,7 +130,7 @@ def test_an_urgent_call_answers_before_its_exchange_goes_on() -> None:
         thread.tick()
 
     assert answer == "saved"
-    assert core.jobs == ["call", "after_act", "tick", "closing", "close"]
+    assert core.jobs == ["call", "after_act", "tick", "hand_back", "closing", "close"]
 
 
 def test_a_call_whose_subscriber_failed_still_runs_the_exchange_of_its_act() -> None:
@@ -119,22 +141,73 @@ def test_a_call_whose_subscriber_failed_still_runs_the_exchange_of_its_act() -> 
             _call(thread)
         thread.tick()
 
-    assert core.jobs == ["call", "after_act", "tick", "closing", "close"]
+    assert core.jobs == ["call", "after_act", "tick", "hand_back", "closing", "close"]
 
 
 def test_a_failing_automatic_exchange_leaves_a_log_line_and_the_thread_runs_the_next_job(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     core = _Core()
-    core.exchanges.failing = True
+    core.exchanges.outcome = ConnectionError("the store answered nothing")
     with caplog.at_level(logging.WARNING), _opened(core) as thread:
         first = thread.tick()
-        core.exchanges.failing = False
+        core.exchanges.outcome = True
         second = thread.tick()
 
     assert (first, second) == (False, True)
+    assert core.jobs[:3] == ["tick", "tick", "hand_back"]
     assert [record.getMessage() for record in caplog.records] == [
         "an automatic exchange stopped: ConnectionError"
+    ]
+
+
+def test_a_tick_that_runs_no_exchange_hands_back_nothing() -> None:
+    # A hand-back that waits leaves its assignment open, so only an exchange may let PACHA hand
+    # back again (UC-05 V4.1, D-370).
+    core = _Core()
+    core.exchanges.outcome = False
+    with _opened(core) as thread:
+        ran = thread.tick()
+
+    assert not ran
+    assert core.jobs == ["tick", "closing", "close"]
+
+
+def test_a_tick_whose_exchange_did_not_complete_hands_back_nothing() -> None:
+    # An exchange that ended Unreachable, Full or Refused still ran, yet a hand-back needs the
+    # cloud store, so an offline computer writes none every five minutes (UC-05 V1, CE-4). The
+    # exchange before this tick completed, so the tick must read the outcome of its own exchange:
+    # the exchange at 10:02 completes, the network drops, and the one at 10:07 ends Unreachable.
+    core = _Core()
+    core.exchanges.tick_completes = False
+    with _opened(core) as thread:
+        ran = thread.tick()
+
+    assert ran
+    assert core.jobs == ["tick", "closing", "close"]
+
+
+@pytest.mark.parametrize(
+    ("check_failure", "jobs", "failure"),
+    [
+        (None, ["tick", "hand_back"], "OperationalError"),
+        (OSError("the secure store answered nothing"), ["tick"], "OSError"),
+    ],
+    ids=["hand-back", "check-of-the-exchange"],
+)
+def test_a_failing_hand_back_leaves_a_log_line_and_the_tick_still_reports_its_exchange(
+    caplog: pytest.LogCaptureFixture, check_failure: OSError | None, jobs: list[str], failure: str
+) -> None:
+    core = _Core()
+    core.exchanges.completed = True if check_failure is None else check_failure
+    core.hand_back_fails = True
+    with caplog.at_level(logging.WARNING), _opened(core) as thread:
+        ran = thread.tick()
+
+    assert ran
+    assert core.jobs == [*jobs, "closing", "close"]
+    assert [record.getMessage() for record in caplog.records] == [
+        f"the hand-back of overdue assignments stopped: {failure}"
     ]
 
 

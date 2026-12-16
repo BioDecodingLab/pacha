@@ -2964,6 +2964,20 @@ class PeopleView(ReadOnlyView):
         super().__init__(owner_file)
         self._clock = clock
 
+    def person_of(self, key: ComputerKeyId) -> PersonId | None:
+        """Give the person whose computer a key signs for, as the computers' view gives her.
+
+        Annotation asks it to write PACHA's hand-back at a specialist's time limit under the
+        person of this computer, whose key signs the record (UC-05 V4.1, D-580).
+
+        Args:
+            key: The computer's key, by its full fingerprint.
+
+        Returns:
+            The person; None while the key's registration has not arrived.
+        """
+        return ComputerView(self._owner_file).person_of(key)
+
     def get_person(self, person: PersonId) -> PersonReading:
         """Read a person's status and the roles she holds in force at the trusted time.
 
