@@ -492,6 +492,39 @@ check_commitlint() {
   bash scripts/commitlint.sh --from "$base" --to HEAD --verbose --color false
 }
 
+# Lists the scenarios, passing, failing or pending, of the use cases that the branch's commit
+# messages or its pull request's body name, so that a coder and both reviewers see a missing flow
+# before the review (D-1047, D-1119). The scenario list informs and fails nothing; the check
+# fails only when pytest stops before it reports.
+#
+# The check reads the messages of the commits since main, then the body of the branch's pull
+# request. The program checks a detached worktree, where «gh pr view» cannot tell the branch. The
+# check therefore asks GitHub for the open pull request that holds the branch's last commit that
+# is no merge. The program's own merge of main into the branch exists only on the node, so GitHub
+# knows no such commit. Before the pull request exists, the search exits with status 0 and prints
+# nothing. Where gh is absent, offline or not signed in, it fails, and its error stays unseen.
+# In both cases the text holds the commit messages alone. The status of gh decides nothing,
+# since the tool's status is the check's.
+#
+# The check takes half the workers of the check tests, rounded up, and the same thread limits,
+# so that it adds little to the load that the strategy gives each run (D-1119).
+check_flow_coverage() {
+  local text="$OUT/flow-coverage-text.txt" base range=HEAD commit
+  : >"$text"
+  if base=$(branch_base 2>/dev/null); then
+    range="$base..HEAD"
+    git log --format=%B "$range" >>"$text"
+  fi
+  commit=$(git rev-list --no-merges --max-count=1 "$range")
+  if [ -n "$commit" ]; then
+    GH_PROMPT_DISABLED=1 timeout 30 gh pr list --state open --search "$commit" --json body \
+      --jq '.[0].body // empty' >>"$text" 2>/dev/null
+  fi
+  PYTEST_ADDOPTS="-p tests.support.one_thread" \
+    OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 RAYON_NUM_THREADS=1 \
+    run python -m tools.flow_coverage --jobs "$(((JOBS + 1) / 2))" --named-in "$text"
+}
+
 # commitlint's package never ships, so its locked packages meet the window's rules for tools:
 # npm audit fails on a known flaw of high or critical severity, and license-checker-rseidelsohn
 # fails on a licence outside the window's list for tools (D-1119, TC-2). The licence checker
@@ -674,6 +707,7 @@ start names check_names
 start silenced-checks check_silenced
 start docs-rules check_docs_rules
 start scenario-flows run python -m tools.scenario_flows --all
+start flow-coverage check_flow_coverage
 start commitlint check_commitlint
 start commitlint-packages check_commitlint_packages
 wait
@@ -711,6 +745,15 @@ else
   REPORT="No Allure report; see $OUT/report.log"
 fi
 
+# The check flow-coverage writes its scenario list to its log, and the summary below gives one
+# line to each check, so the scenario list prints here, above the summary, which stays the last
+# lines of the output (D-1119).
+print_flow_coverage() {
+  echo
+  echo "Scenarios of the use cases that the branch names; the scenario list fails nothing:"
+  cat "$OUT/flow-coverage.log"
+}
+
 # Print one line per check, with the reason of each skip, then the last lines of the log of each
 # check that failed or wrote no status, and fail when any did. A skipped check fails nothing.
 # Each check's status starts as «missing», so a check that died before it wrote its status
@@ -737,6 +780,8 @@ summarise_checks() {
   done
   [ "${#failed[@]}" -eq 0 ]
 }
+
+print_flow_coverage
 
 if ! summarise_checks; then
   echo

@@ -42,6 +42,7 @@ The following table defines each term the page relies on. Tool and test names th
 | acceptance test | A Gherkin scenario written from a use case's scenario and run with pytest-bdd against the service layer ([D-1047](decisions.md#rules-of-the-code), [D-1051](decisions.md#technology-of-the-modules)). | Every scenario of UC-10 is a test ([D-585](decisions.md#records-and-trust)). |
 | step definition | The Python function that pytest-bdd runs for one Gherkin step ([D-1119](decisions.md#rules-of-the-code)). | One definition per keyword serves every step and hands it to the use case's binding. |
 | scenario binding | The module that performs a use case's steps on the service layer: it arranges each Given, calls each When and reads each Then. | `tests/scenario_bindings/annotation/uc_05.py` performs the steps of UC-05. |
+| scenario list | The list that `tools/flow_coverage.py` prints for the use cases of a change: one line for each scenario with its state, and one line for each flow of the use case's page that no scenario tags ([D-1119](decisions.md#rules-of-the-code)). | A scenario of UC-05 V3 is pending while `hand_back_assignment` keeps its skeleton body. |
 | end-to-end test | A test of a whole flow, one journey per feature ([D-1047](decisions.md#rules-of-the-code)); Playwright drives the Electron window ([D-1049](decisions.md#technology-of-the-modules)). | A power cut during an import shows the task interrupted and resumes it on «Reintentar» ([D-577](decisions.md#records-and-trust)). |
 | Storybook and axe | Storybook is the catalogue where every component is arranged and seen in each of its states, with its accessibility add-on; axe checks every screen in the end-to-end tests ([D-1106](decisions.md#rules-of-the-code)). | @axe-core/playwright scans every screen of every journey. |
 | jsdom | A model of a browser's page that runs in Node.js without drawing anything, so a component test renders React and presses keys in milliseconds. | `AnnotateSequence.test.tsx` renders the annotation canvas in jsdom and finds its photo by role and name. |
@@ -87,6 +88,33 @@ flowchart LR
     CODE["Coding agent<br/>builds the code"] --> RUN
     CODE -.->|"may not change the files"| QA
     RUN --> MEAS["mutmut and coverage.py<br/>measure the tests"]
+```
+
+The scenario list shows a coder and both reviewers which scenarios of a change pass and which still wait. `tools/flow_coverage.py` prints it for the use cases that the change names, such as `UC-05 UC-12`. The tool reads each use case's page in `docs/use-cases/` for its flows and for the feature files that the page links, and it runs the step module of each file. A page that links no existing feature file takes the file named `uc_NN_<title>.feature`. The scenario list has one line for each scenario, then one line for each flow of the page that no scenario tags ([D-1047](decisions.md#rules-of-the-code), [D-1119](decisions.md#rules-of-the-code)).
+
+The following table gives the three states of a line:
+
+| State | When | What the line adds |
+| --- | --- | --- |
+| passing | Every test of the scenario passed. | Nothing. |
+| failing | A test of the scenario failed in its setup, its call or its teardown. A Scenario Outline fails when one of its rows fails. | The first line of the failure. |
+| pending | pytest skipped the scenario, as it does while an operation keeps its skeleton body, or no test ran it, or no scenario tags the flow. | The skip reason, such as the names of the waiting operations, or «no test ran this scenario», or «no scenario tags this flow». |
+
+The following lines show the form for an invented use case, with the paths shortened:
+
+```text
+UC-91: 1 passing, 0 failing, 2 pending
+  passing  UC-91  main         The coordinator opens the count (uc_91_count_tapirs.feature:12)
+  pending  UC-91  V1           The count is empty (uc_91_count_tapirs.feature:21) - pending: UC-91 flow V1 waits for count_tapirs, still skeletons
+  pending  UC-91  E1           no scenario tags this flow
+```
+
+`scripts/check.sh` runs the tool as the check `flow-coverage` for the use cases that the branch's commit messages or its pull request's body name, and prints the scenario list above its summary. The scenario list fails nothing. The tool exits 1 only when pytest stops before it reports, as when a step module cannot be imported. A test that no scenario made, such as a plain function in a step module, shows apart as «failing  outside any scenario» when it fails. The body of a pull request lists each scenario of its use cases from the scenario list, as passing or as pending with the task that will bind it.
+
+The following command lists the scenarios of two use cases:
+
+```sh
+uv run python -m tools.flow_coverage UC-05 UC-12
 ```
 
 ## Operation contract tests exist before the code and report pending until their operation is built
