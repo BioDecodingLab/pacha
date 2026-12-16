@@ -5,15 +5,24 @@ who acts holds in force, through Synchronisation's read-only view of people. An 
 roles never reaches its module, and the point records the attempt with actor, action and time.
 A role that an operation asks for only for some inputs, such as an expert who changes only a
 survey's design, stays a rule of that operation (D-606).
+
+While the cloud store refuses this computer's writes or counts as full, the point also refuses,
+before it saves anything, every command that the table of acts ``STORE_ACTS`` does not let
+through. Answers, messages, the acts of the reserve and the acts without a record still save, and
+queries still answer. Synchronisation and membership owns that table, and the point reads the
+store's state through the module's view (D-594, D-891, D-1057).
 """
 
 import logging
+from collections.abc import Mapping
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Final, Protocol
 
-from pacha.shared_kernel.enumerations import Role
+from pacha.shared_kernel.enumerations import Role, StoreWrites
 from pacha.shared_kernel.identifiers import PersonId
 from pacha.synchronisation.domain import RoleMatrix
+from pacha.synchronisation.store_room import refuses_while
 
 if TYPE_CHECKING:
     from collections.abc import Set as AbstractSet
@@ -22,8 +31,40 @@ REFUSALS: Final = logging.getLogger("pacha.local_api.refusals")
 """The log of refused acts, which a test or an operator reads to see every attempt."""
 
 
+_NO_ARGUMENTS: Final[Mapping[str, object]] = MappingProxyType({})
+
+
 class ActOutsideRole(Exception):  # noqa: N818  # The window shows the Spanish text of this name.
     """The person who acts holds none of the roles that the act asks for."""
+
+
+class CloudNeeded(Exception):  # noqa: N818  # The window shows the Spanish text of this name.
+    """The act needs the cloud store, which refuses this computer's writes or counts as full.
+
+    Attributes:
+        writes: The store's state, which the window names to the person (UC-10 E3.1).
+    """
+
+    def __init__(self, action: str, writes: StoreWrites) -> None:
+        """Name the act and the store's state.
+
+        Args:
+            action: The catalog's name of the act.
+            writes: The store's state.
+        """
+        super().__init__(f"{action} needs the cloud store, whose state is {writes.value}")
+        self.writes = writes
+
+
+class StoreState(Protocol):
+    """Gives whether the cloud store takes this computer's writes; StoreRoomView serves it."""
+
+    def writes(self) -> StoreWrites:
+        """Read the state that this computer's last exchange found.
+
+        Returns:
+            The state.
+        """
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,28 +136,53 @@ class EnforcementPoint:
         matrix: The role matrix of Synchronisation and membership.
     """
 
-    def __init__(self, matrix: RoleMatrix, roles: RolesInForce, refusals: RefusalLog) -> None:
+    def __init__(
+        self,
+        matrix: RoleMatrix,
+        roles: RolesInForce,
+        refusals: RefusalLog,
+        store: StoreState | None = None,
+    ) -> None:
         """Make the point.
 
         Args:
             matrix: The role matrix of Synchronisation and membership.
             roles: The view that gives each person's roles in force.
             refusals: Where each refused attempt is kept.
+            store: The view of the store's state; None admits every act whatever the store.
         """
         self.matrix = matrix
         self._roles = roles
         self._refusals = refusals
+        self._store = store
 
-    def admit(self, action: str, actor: PersonId | None) -> None:
-        """Let an act pass, or refuse it and keep the attempt.
+    def admit(
+        self,
+        action: str,
+        actor: PersonId | None,
+        arguments: Mapping[str, object] = _NO_ARGUMENTS,
+    ) -> None:
+        """Let an act pass, or refuse it; an act outside a role is kept as an attempt.
 
         Args:
             action: The catalog's name of the act.
             actor: The person who acts, or None when the act names no person.
+            arguments: The act's arguments, which tell whether a change of a person only
+                removes roles or ends her access (UC-36 E12.1).
 
         Raises:
             ActOutsideRole: When the act asks for a role that the actor does not hold in force.
+            CloudNeeded: When the store refuses writes or counts as full and the table of acts
+                ``STORE_ACTS`` does not let the command through (D-594, D-891).
         """
+        self._admit_role(action, actor)
+        if self._store is None:
+            return
+        writes = self._store.writes()
+        if refuses_while(writes, action, arguments):
+            raise CloudNeeded(action, writes)
+
+    def _admit_role(self, action: str, actor: PersonId | None) -> None:
         if action not in self.matrix.rows:
             return
         held: AbstractSet[Role] = self._roles.roles_in_force(actor) if actor is not None else set()

@@ -1,0 +1,106 @@
+"""Fakes and helpers for the tests of a refusing or full cloud store (C12 of D-1066).
+
+No test can fill a disk, so ``FakeRoom`` gives the room and the items that a test sets. The
+shell's file lists a store notice once for each person, kind and episode and keeps the first
+text, so ``KeptNotices`` keeps the notices by the same key (UC-10 E3.2, E27.1). The watch tells
+only a coordinator, so ``make_coordinator`` grants that role and ``grant_role`` any other.
+``writes_of`` reads the state that the enforcement point reads.
+"""
+
+import uuid
+from pathlib import Path
+from typing import Final
+
+from pacha.shared_kernel.enumerations import NoticeKind, Role, StoreWrites
+from pacha.shared_kernel.files import Module, OwnFile, to_column
+from pacha.shared_kernel.identifiers import PersonId
+from pacha.shared_kernel.views import OwnerFile, StoreRoomView
+from pacha.synchronisation.room_ports import Room
+from pacha.synchronisation.store_room import RoomPolicy
+from tests.support.role_grants import grant_row
+
+ROOMY: Final = Room(free=10**12, total=10**13)
+"""A store with a tenth of its 10 TB free, far above the reserve and the warning."""
+LITTLE_ROOM: Final = Room(free=4 * 10**11, total=10**13)
+"""A store with 4% of its 10 TB free, under the warning's 5% and above the reserve."""
+RESERVE_LEFT: Final = Room(free=RoomPolicy().reserve_bytes, total=10**12)
+"""A store with only the reserve of room left, so it counts as full (D-891)."""
+
+
+class FakeRoom:
+    """Gives a set room and item count, as a storage would report them."""
+
+    def __init__(self, room: Room, items: int = 0, limit: int | None = None) -> None:
+        """Start with the room, the items and the limit that the test sets."""
+        self.reading = room
+        self.counted = items
+        self.limit = limit
+        self.counts = 0
+
+    def item_limit(self) -> int | None:
+        """Give the set limit."""
+        return self.limit
+
+    def room(self, folder: str) -> Room:
+        """Give the set room."""
+        del folder
+        return self.reading
+
+    def items(self, folder: str) -> int:
+        """Give the set count, and note that a count ran."""
+        del folder
+        self.counts += 1
+        return self.counted
+
+
+class KeptNotices:
+    """Keeps each notice that the exchange hands to the shell, once per person, kind and episode.
+
+    Attributes:
+        told: The text of each notice, by its person, kind and episode.
+    """
+
+    def __init__(self) -> None:
+        """Start with no notice."""
+        self.told: dict[tuple[PersonId, NoticeKind, str], str | None] = {}
+
+    def tell(self, person: PersonId, kind: NoticeKind, text: str | None, episode: str) -> None:
+        """Keep the notice, unless its episode already listed it."""
+        self.told.setdefault((person, kind, episode), text)
+
+    def listed(self) -> set[tuple[NoticeKind, str | None]]:
+        """Give the kind and text of every notice listed."""
+        return {(kind, text) for (_, kind, _), text in self.told.items()}
+
+    def episodes(self, kind: NoticeKind) -> set[str]:
+        """Give the episodes of every notice of the kind."""
+        return {episode for (_, told, episode) in self.told if told is kind}
+
+
+def writes_of(folder: Path) -> StoreWrites:
+    """Read the store's state as the enforcement point reads it, through the module's view."""
+    return StoreRoomView(OwnerFile.of(folder, Module.SYNCHRONISATION)).writes()
+
+
+def make_coordinator(own: OwnFile, person: PersonId) -> None:
+    """Grant the person the coordinator's role in Synchronisation's file, as a counted grant does.
+
+    The watch tells only a coordinator (D-591), and a test's computer founds no organisation.
+    """
+    grant_role(own, person, Role.COORDINATOR)
+
+
+def grant_role(own: OwnFile, person: PersonId, role: Role) -> None:
+    """Grant the person a role in Synchronisation's file, as a counted grant does.
+
+    Args:
+        own: The computer's Synchronisation file.
+        person: The person who holds the grant.
+        role: The role it gives.
+    """
+    row = {"id": str(uuid.uuid4()), **grant_row(person, role)}
+    names = ", ".join(f'"{name}"' for name in row)
+    marks = ", ".join("?" * len(row))
+    sql = f"INSERT INTO role_grant ({names}) VALUES ({marks})"  # noqa: S608  # The test names them.
+    with own.transaction() as connection:
+        connection.execute(sql, tuple(to_column(value) for value in row.values()))

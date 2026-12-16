@@ -16,6 +16,7 @@ record file carries the two stamps in a ``FileStamps`` record (D-597).
 
 import datetime as dt
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
@@ -23,7 +24,7 @@ from typing import Final
 from pacha.shared_kernel.dtos import SharedFolder
 from pacha.shared_kernel.identifiers import PersonId, RecordId
 from pacha.shared_kernel.record_files import discard_partial_files, save_whole
-from pacha.shared_kernel.records import decode_record, make_record
+from pacha.shared_kernel.records import Record, decode_record, make_record
 from pacha.shared_kernel.services import RecordOutbox, TrustedClock
 from pacha.shared_kernel.values import Fingerprint
 from pacha.synchronisation.exchange_parts import FolderPlan, SignerSource, ThisComputer
@@ -110,8 +111,12 @@ class Outgoing:  # pylint: disable=too-many-instance-attributes  # The sending h
             if not self._outbox.remembers_sending([sent_file_of(path.read_bytes())]):
                 path.unlink()
 
-    def pack(self) -> list[Path]:
+    def pack(self, admits: Callable[[Record], bool]) -> list[Path]:
         """Write one record file for each folder that holds records not yet in a local file.
+
+        Args:
+            admits: Says whether a record goes up now; a record it leaves out waits in the
+                outbox, as an answer does while the store counts as full (D-594).
 
         Returns:
             The paths of the new files, one per folder with new records.
@@ -123,7 +128,7 @@ class Outgoing:  # pylint: disable=too-many-instance-attributes  # The sending h
             records = [
                 record
                 for record in self._outbox.records_for(folder)
-                if record.identifier not in held
+                if record.identifier not in held and admits(record)
             ]
             if not records:
                 continue
@@ -145,6 +150,17 @@ class Outgoing:  # pylint: disable=too-many-instance-attributes  # The sending h
             The paths, ordered by the day and time in their names.
         """
         return sorted(self._outgoing.glob(f"*{FILE_SUFFIX}"))
+
+    def records_in(self, path: Path) -> list[Record]:
+        """Read the records of one local file.
+
+        Args:
+            path: A file of ``waiting_files``.
+
+        Returns:
+            The records, in file order.
+        """
+        return [decode_record(line) for line in record_lines_of(path.read_bytes())]
 
     def send(self, path: Path) -> Sent:
         """Stamp one local file, send it, take its records out of the outbox and delete the copy.
@@ -226,11 +242,9 @@ class Outgoing:  # pylint: disable=too-many-instance-attributes  # The sending h
         )
 
     def _held_identifiers(self) -> set[RecordId]:
-        held: set[RecordId] = set()
-        for path in self.waiting_files():
-            for line in record_lines_of(path.read_bytes()):
-                held.add(decode_record(line).identifier)
-        return held
+        return {
+            record.identifier for path in self.waiting_files() for record in self.records_in(path)
+        }
 
 
 def _carries_stamps(content: bytes) -> bool:

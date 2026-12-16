@@ -21,8 +21,9 @@ from pacha.desktop_shell.releases import Releases
 from pacha.desktop_shell.tables import open_own_file
 from pacha.local_api.app import create_app
 from pacha.local_api.changes import ChangeFeed
-from pacha.local_api.core import Core, CoreThread, KernelPorts, NoRecordFileRead
+from pacha.local_api.core import Core, CoreThread, KernelPorts
 from pacha.local_api.launch_key import LaunchKey
+from pacha.local_api.no_record_file_read import NoRecordFileRead
 from pacha.local_api.shell_releases import releases_of
 from pacha.shared_kernel.enumerations import TaskKind, TaskState
 from pacha.shared_kernel.identifiers import PersonId

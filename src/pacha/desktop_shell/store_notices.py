@@ -1,0 +1,51 @@
+"""The notices about the cloud store, which Synchronisation and membership hands to the shell.
+
+A full store, a store whose room runs out and a shared drive near its item limit concern every
+coordinator, and each coordinator's computer finds the state at her own exchange (UC-10 E3.2,
+E27.1; D-591). No record carries the state, so the exchange hands each notice here, and only the
+shell's code writes the shell's file (D-1057, D-1059).
+"""
+
+import uuid
+from typing import Final
+
+from pacha.shared_kernel.enumerations import NoticeKind
+from pacha.shared_kernel.files import OwnFile, to_column
+from pacha.shared_kernel.identifiers import PersonId
+from pacha.shared_kernel.services import TrustedClock
+
+# The notice's identifier comes from its kind, its person and the state's episode, so each
+# exchange of one episode lists the notice once, and a rebuilt file lists it again unread.
+_STORE_NOTICES: Final = uuid.UUID("5d0c9f6e-2a41-4b8e-9c37-81e4a6f2b0d3")
+
+
+class ShellStoreNotices:
+    """Lists the store's notices in the shell's own file; serves ``StoreNotices``."""
+
+    def __init__(self, own: OwnFile, clock: TrustedClock) -> None:
+        """Write the notices into the shell's file.
+
+        Args:
+            own: The shell's own file, open for writing.
+            clock: The trusted time, which dates each notice (D-371).
+        """
+        self._own = own
+        self._clock = clock
+
+    def tell(self, person: PersonId, kind: NoticeKind, text: str | None, episode: str) -> None:
+        """List a notice for a coordinator, unless this episode already listed it.
+
+        Args:
+            person: The coordinator whose computer found the state.
+            kind: StoreFull, RoomRunningOut or ItemsRemaining.
+            text: What the notice names, such as the items that remain; None for nothing.
+            episode: Names the state's episode, such as the time the store became full.
+        """
+        notice = str(uuid.uuid5(_STORE_NOTICES, f"{kind.value}|{person}|{episode}"))
+        raised_at = to_column(self._clock.now())
+        with self._own.transaction() as connection:
+            connection.execute(
+                "INSERT OR IGNORE INTO notice (id, notice, person, read, kind, text, raised_at)"
+                " VALUES (?, ?, ?, 0, ?, ?, ?)",
+                (notice, notice, str(person), kind.value, text, raised_at),
+            )
