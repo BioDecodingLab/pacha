@@ -109,11 +109,16 @@ class AnalysisResult:
     """A figure of an analysis, computed when asked and never stored (D-204, D-792)."""
 
 
+@dataclass(frozen=True, slots=True)
 class LicenceRecord:
     """The default data licence and the default media licence of the organisation's exports.
 
     Each record supersedes the one before, and every export starts with the licences of the latest
-    record (D-265).
+    record (D-265). The record never changes once made, so the class is frozen (C8 of D-1066).
+
+    Attributes:
+        default_data_licence: The licence of the data, or None while the organisation has none.
+        default_media_licence: The licence of the media files, or None while it has none.
     """
 
     default_data_licence: str | None
@@ -126,11 +131,31 @@ class LicenceRecord:
         default_media_licence: str | None,
         previous: DefaultLicences,
     ) -> Self:
-        """Creates an object of this class with its mandatory attributes and links.
+        """Create the record that supersedes the licences in force.
 
         Steps that call it: set_default_licences 3.
+
+        Args:
+            default_data_licence: The new data licence, or None to keep the one in force.
+            default_media_licence: The new media licence, or None to keep the one in force.
+            previous: The licences in force, each an empty text while the organisation has none.
+
+        Returns:
+            The record, which carries both licences, so the latest record alone gives the pair.
         """
-        raise NotImplementedError
+        # The record supersedes the pair it read (message 2 of the sequence diagram), so a
+        # licence left out keeps the one in force, and an empty text there means none (D-265).
+        return cls(
+            default_data_licence=_kept(default_data_licence, previous.data_licence),
+            default_media_licence=_kept(default_media_licence, previous.media_licence),
+        )
+
+
+def _kept(given: str | None, in_force: str) -> str | None:
+    """Give the licence a record carries: the given one, else the one in force, else None."""
+    if given is not None:
+        return given
+    return in_force or None
 
 
 class ReleaseRecord:

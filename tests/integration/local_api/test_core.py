@@ -292,6 +292,41 @@ def test_a_media_act_hands_its_record_to_the_core_s_outbox_and_media(
     assert mapped == [("CAM07", str(station))]
 
 
+def test_a_publication_act_reads_synchronisation_s_file_and_appends_to_the_core_s_outbox(
+    module_files: ModuleFiles,
+) -> None:
+    _grant(module_files, COORDINATOR, Role.COORDINATOR, RoleGrantState.GRANTED)
+    # Only Synchronisation's file holds the organisation, so the call fails when Publication's
+    # view opens another file (D-1057).
+    organisation = OrganisationId(fresh_id())
+    module_files.arrange(Module.SYNCHRONISATION, "organisation", {"id": str(organisation)})
+    history = NoRecordFileRead()
+    folders = OneFolder(SHARED_FOLDER)
+    ports = KernelPorts(history, history, folders, FakeClock(), KEY)
+    feed = ChangeFeed()
+
+    with (
+        CoreThread(lambda: Core.open(module_files.folder, ports, feed)) as core,
+        TestClient(create_app(LaunchKey(THE_KEY), core, feed)) as test_client,
+    ):
+        response = test_client.post(
+            "/publication/set_default_licences",
+            json={
+                "coordinator": str(COORDINATOR),
+                "default_data_licence": "CC BY 4.0",
+                "default_media_licence": "CC BY-NC 4.0",
+            },
+            headers=HEADERS,
+        )
+
+    with RecordOutbox(module_files.folder / OUTBOX_FILE, folders) as outbox:
+        waiting = [(record.type, record.key) for record in outbox.records_for(SHARED_FOLDER)]
+    # Publication reads the licences in force through Synchronisation's view and signs its
+    # record with the kernel's key (D-1057, D-580).
+    assert response.status_code == 204, response.text
+    assert waiting == [("LicenceRecord", KEY)]
+
+
 def test_a_card_import_lists_its_task_in_the_shell_s_file_before_it_reads_the_visit(
     module_files: ModuleFiles, tmp_path: Path
 ) -> None:
