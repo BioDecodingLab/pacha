@@ -21,9 +21,11 @@ from pacha.synchronisation.act_writers import RECORD_WRITERS
 WRITTEN_AS: Final[Mapping[str, tuple[str, ...]]] = MappingProxyType(
     {
         "BatchMembership": ("AnnotationBatch", "Batch"),
+        "BegunVersionRemoval": ("BegunVersion removal",),
         "BroughtPhoto": ("ReferencePhoto",),
         "CameraForCoordinators": ("Camera",),
         "ContributorForCoordinators": ("Contributor",),
+        "DatasetVersionRemoval": ("DatasetVersion removal",),
         "DeploymentForCoordinators": ("Deployment",),
         "DiscardedCard": ("Card",),
         "EpicollectEntryForCoordinators": ("EpicollectEntry",),

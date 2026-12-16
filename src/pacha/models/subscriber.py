@@ -41,6 +41,14 @@ from pacha.models.records import (
     RecordType,
 )
 from pacha.models.run_bodies import InferenceRunBody
+from pacha.models.version_records import (
+    PART_TABLES,
+    BegunHandler,
+    BegunRemovalHandler,
+    LineHandler,
+    VersionHandler,
+    VersionRemovalHandler,
+)
 from pacha.shared_kernel.bus import EVERY_ROW, DerivedRows, HandlerFactory, Subscriber
 from pacha.shared_kernel.enumerations import InferenceRunState
 from pacha.shared_kernel.files import Module, OwnFile, to_column
@@ -325,6 +333,11 @@ HANDLERS: Final[Mapping[str, HandlerFactory[OwnFile]]] = MappingProxyType(
         RecordType.MODEL_REMOVAL: lambda own: ActHandler(own, REMOVALS),
         RecordType.WEIGHTS_DELETION: lambda own: ActHandler(own, DELETIONS),
         RecordType.FILE_DELETED_FOR_GOOD: FileGoneWithSizeHandler,
+        RecordType.LINE_OF_VERSIONS: LineHandler,
+        RecordType.DATASET_VERSION: VersionHandler,
+        RecordType.DATASET_VERSION_REMOVAL: VersionRemovalHandler,
+        RecordType.BEGUN_VERSION: BegunHandler,
+        RecordType.BEGUN_VERSION_REMOVAL: BegunRemovalHandler,
         "CardMedium": MediumImported,
         "Sequence": SequenceRecorded,
         "InferenceRun": ScopedRunRecorded,
@@ -350,6 +363,12 @@ _DERIVED_TABLES: Final = (
     "inference_run",
     "model_use",
     "run_sequence",
+    "line_of_versions",
+    "dataset_version",
+    *PART_TABLES,
+    "begun_version",
+    "begun_removal",
+    "version_removal",
 )
 REBUILT: Final[Mapping[str, DerivedRows]] = MappingProxyType(
     dict.fromkeys(_DERIVED_TABLES, EVERY_ROW)
