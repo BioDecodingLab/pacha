@@ -684,7 +684,45 @@ wait
 # that way, while the same five passed in 3.5 s alone (D-1119). The limit stays at 30 s,
 # except in smoke.spec.ts, which allows 120 s. No journey retries. Other runs on the node drive
 # browsers too, so the journeys also wait for their turn in the browser queue.
-start journeys in_browser_queue window_journeys "$OUT" 0
+#
+# On 15 December 2026 the journeys ran about 14 minutes in each turn, while other runs waited
+# up to 48 minutes for theirs. The program therefore runs the check of a pull request with
+# PACHA_CHECK_KIND=pr, and that check runs only the spec files that tools/journey_scope.py
+# chooses from the files changed since the branch left main; the log gives each spec's choice
+# and reason. A change that reaches no spec takes no turn and ends «skipped». Every other run,
+# such as the checks of main and an agent's own run, runs every journey, so the whole set still
+# gates each merge (D-1119).
+check_journeys() {
+  local chosen="$OUT/journeys.chosen" specs=()
+  if choose_journeys "$chosen"; then
+    mapfile -t specs <"$chosen"
+    if [ "${#specs[@]}" -eq 0 ]; then
+      echo "the change reaches no journey" >"$OUT/$CHECK_NAME.skipped"
+      return 0
+    fi
+  fi
+  in_browser_queue window_journeys "$OUT" 0 ${specs[@]+"${specs[@]}"}
+}
+
+# Write the spec files that the check of a pull request runs into the file that the argument
+# names, one per line, and succeed. Fail, with the reason, when every journey must run: on any
+# other run, or when the base or the choice fails, since a doubt never skips a journey.
+choose_journeys() {
+  local base
+  if [ "${PACHA_CHECK_KIND:-}" != pr ]; then
+    echo "PACHA_CHECK_KIND is not «pr», so every journey runs"
+    return 1
+  fi
+  if ! base=$(run_base); then
+    echo "$base, so every journey runs"
+    return 1
+  fi
+  if ! run python -m tools.journey_scope --base "$base" --chosen "$1"; then
+    echo "the choice of journeys failed, so every journey runs"
+    return 1
+  fi
+}
+start journeys check_journeys
 wait
 
 # The benchmarks run alone and pinned to four cores, because pytest-benchmark switches
