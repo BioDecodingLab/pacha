@@ -22,6 +22,10 @@ SHA-256, SHA-1 or MD5 on Google Drive, QuickXorHash on OneDrive (D-584). Only a 
 every copy matches is noted as uploaded, in the module's own file. An upload that stops halfway
 therefore resumes at the next exchange, and a file that already lies in the store with the
 right hash is noted without a second write.
+
+Once every medium that the person imported of a card is noted, the upload writes a
+``CardUpload`` record, which the next record file carries (UC-10 V3.2). A coordinator's computer
+looks for a missing or altered medium of the card only after that record (UC-10 E20.1).
 """
 
 import datetime as dt
@@ -39,14 +43,16 @@ from uuid import UUID
 
 import pacha_loops
 
+from pacha.shared_kernel.bus import RecordBus
 from pacha.shared_kernel.enumerations import FolderKind, TaskKind
 from pacha.shared_kernel.files import OwnFile
 from pacha.shared_kernel.identifiers import CardId, MediaId, PersonId, RecordId, TaskId
-from pacha.shared_kernel.services import TrustedClock
+from pacha.shared_kernel.services import RecordOutbox, TrustedClock
 from pacha.shared_kernel.values import ArrivalKey
 from pacha.shared_kernel.views import CardFiles, MediumFile
 from pacha.shared_kernel.work import BackgroundWork, TaskProgress, ThreadApart, WorkApart
 from pacha.synchronisation.card_changes import ChangedCards
+from pacha.synchronisation.domain import CardUpload
 from pacha.synchronisation.ports import (
     CloudStore,
     CloudStoreError,
@@ -54,6 +60,7 @@ from pacha.synchronisation.ports import (
     ProviderHashes,
     StoredFileMissingError,
 )
+from pacha.synchronisation.records import RecordMaker
 
 MEDIA_FOLDER: Final = "media"
 """The folder of the shared and the coordinators' folder that holds the card folders.
@@ -116,6 +123,46 @@ class MediaFiles(Protocol):
         Args:
             medium: The medium.
         """
+
+
+class CardUploads(Protocol):
+    """Writes the record that every medium this computer imported of a card is in the store."""
+
+    def write(self, card: CardId, author: PersonId) -> None:
+        """Write the card's ``CardUpload`` record, which the next record file carries.
+
+        Args:
+            card: The card whose imported media all lie in the cloud store.
+            author: The person whose import the upload sent.
+        """
+
+
+@dataclass(frozen=True, slots=True)
+class OutboxCardUploads(CardUploads):
+    """Writes each ``CardUpload`` record to the outbox, then hands it to the bus.
+
+    Attributes:
+        maker: Makes the record with this computer's key and the trusted clock (D-371).
+        outbox: The outbox, which the next exchange sends.
+        bus: The bus, which hands the record to the modules that react to it (D-1056).
+    """
+
+    maker: RecordMaker
+    outbox: RecordOutbox
+    bus: RecordBus
+
+    def write(self, card: CardId, author: PersonId) -> None:
+        """Write the card's record to the outbox, then hand it to the bus.
+
+        Args:
+            card: The card whose imported media all lie in the cloud store.
+            author: The person whose import the upload sent.
+        """
+        record = CardUpload(card).record_of(self.maker, author)
+        self.outbox.append(record)
+        # The record reaches the subscribers only after the outbox holds it, so a row that a
+        # subscriber writes from it always has its record on disk (D-577).
+        self.bus.hand_on_waiting([record])
 
 
 @dataclass(frozen=True, slots=True)
@@ -235,6 +282,17 @@ class UploadedMedia:
         """
         rows = self._own.connection.execute("SELECT medium FROM uploaded_medium").fetchall()
         return {MediaId(UUID(str(medium))) for (medium,) in rows}
+
+    def all_uploaded(self, media: Collection[MediaId]) -> bool:
+        """Tell whether every one of some media is noted as uploaded.
+
+        Args:
+            media: The media, such as every medium of one card.
+
+        Returns:
+            True when the module's file notes each of them.
+        """
+        return len(self.uploaded_among(media)) == len(set(media))
 
     def uploaded_among(self, media: Iterable[MediaId]) -> set[MediaId]:
         """Give the media among some that are noted as uploaded.
@@ -418,12 +476,15 @@ class _Card:  # pylint: disable=too-many-instance-attributes  # One field per co
 
     The upload's thread reads ``card`` and ``files`` and watches ``cancelled``; every other
     field changes only on the core's thread. ``read_with`` is the record that named the card
-    when the run read it, so a later record keeps the card for the next run.
+    when the run read it, so a later record keeps the card for the next run. ``media`` holds
+    every medium of the card that the person imported, so a file that this computer lacks
+    still holds the card's record back.
     """
 
     card: CardId
     files: tuple[MediumFile, ...]
     read_with: RecordId
+    media: tuple[MediaId, ...]
     restarted: bool = False
     cancelled: threading.Event = field(default_factory=threading.Event)
     progress: TaskProgress | None = None
@@ -445,6 +506,7 @@ class MediaUpload:  # pylint: disable=too-many-instance-attributes  # One field 
         own: OwnFile,
         work: BackgroundWork,
         clock: TrustedClock,
+        records: CardUploads,
     ) -> None:
         """Set the upload over its services.
 
@@ -457,6 +519,8 @@ class MediaUpload:  # pylint: disable=too-many-instance-attributes  # One field 
                 of each card whose upload did not finish.
             work: The list of background work, kept by the Desktop shell (D-1059).
             clock: The trusted clock (D-371).
+            records: Writes the record of each card whose imported media all lie in the store
+                (UC-10 V3.2).
         """
         self._parts = parts
         self._cloud = cloud
@@ -467,6 +531,7 @@ class MediaUpload:  # pylint: disable=too-many-instance-attributes  # One field 
         self._changes = ChangedCards(own)
         self._work = work
         self._clock = clock
+        self._records = records
 
     def upload_waiting(self, person: PersonId) -> bool:
         """Start uploading each card's waiting files, one card after the other, apart.
@@ -499,42 +564,65 @@ class MediaUpload:  # pylint: disable=too-many-instance-attributes  # One field 
         restarted = self._tasks.restarted()
         # The list still shows a restarted card's task cancelled, so no look at the list holds
         # that card; the task's resume runs it again (UC-50 V5.2).
-        for card in noted.keys() - held - restarted:
-            # A task that the person cancelled or dismissed while no run held its card stops
-            # before any of its files goes up, and waits for her restart (UC-50 V4.2, V5).
-            kept = self._tasks.task_of(card)
-            if kept is not None and self._work.is_cancelled(kept):
-                self._hold(card, kept)
-                held.add(card)
+        held_now = self._cancelled_between_runs(noted.keys() - held - restarted)
+        # A card held before this run is read again only after her restart, so when a record
+        # names it meanwhile, the run neither reads it nor writes a second CardUpload record.
         to_read = noted.keys() - held
         if not to_read:
             return []
         cards: list[_Card] = []
         for finished in self._parts.media.finished_cards(person, to_read):
-            files = self._waiting_files(finished.files)
-            again = finished.card in restarted
-            if files:
-                cards.append(_Card(finished.card, files, noted[finished.card], restarted=again))
+            media = tuple(medium.medium for medium in finished.files)
+            if finished.card in held_now:
+                # A card held at this run may have all its media up already, when PACHA's
+                # closing dropped the end of the run that sent its last file. Its record goes
+                # out now, and its task stays cancelled until her restart (UC-10 V3.2, UC-50 V5).
+                if self._uploaded.all_uploaded(media):
+                    self._records.write(finished.card, person)
                 continue
-            if again:
-                self._end_if_up(finished)
+            files = self._waiting_files(finished.files)
+            if files:
+                again = finished.card in restarted
+                cards.append(
+                    _Card(finished.card, files, noted[finished.card], media, restarted=again)
+                )
+                continue
+            self._end_if_up(person, finished.card, media)
             # Nothing of the card waits here, so the next exchange reads the card again only
             # after a record names it again.
             self._changes.clear(finished.card, noted[finished.card])
+        # Each hold comes after the card's record, so a stop between the two writes the record
+        # again at the next run instead of losing it (D-577).
+        for card, kept in held_now.items():
+            self._hold(card, kept)
         return cards
 
-    def _end_if_up(self, restarted: CardFiles) -> None:
-        # A restarted card whose files all lie in the store has nothing to send, so its task
-        # finishes now and its daily reminder stops (UC-50 V5.2; D-936). A card whose files this
-        # computer lacks keeps its task cancelled, since its photos are not in the store yet.
-        files = restarted.files
-        if len(self._uploaded.uploaded_among(medium.medium for medium in files)) < len(files):
+    def _cancelled_between_runs(self, cards: Iterable[CardId]) -> dict[CardId, TaskId]:
+        # A task that the person cancelled or dismissed while no run held its card stops
+        # before any of its files goes up, and waits for her restart (UC-50 V4.2, V5).
+        tasks: dict[CardId, TaskId] = {}
+        for card in cards:
+            kept = self._tasks.task_of(card)
+            if kept is not None and self._work.is_cancelled(kept):
+                tasks[card] = kept
+        return tasks
+
+    def _end_if_up(self, person: PersonId, card: CardId, media: tuple[MediaId, ...]) -> None:
+        # A card that keeps its task while all its media lie in the store comes here in one of
+        # two ways. PACHA's closing dropped the steps that its run handed back last, which the
+        # next run must write (D-1059). Or the person restarted a task that she cancelled or
+        # dismissed once its last file was up, so nothing is left to send (UC-50 V5.2). A
+        # restarted row no longer tells whether a closing dropped the record of that cancel,
+        # so the record goes out again and states nothing new. The end of the task comes with
+        # it, and its daily reminder stops (UC-10 V3.2; D-936). A card whose files this
+        # computer lacks keeps its task, since its photos are not in the store yet.
+        kept = self._tasks.task_of(card)
+        if kept is None or not self._uploaded.all_uploaded(media):
             return
-        task = self._tasks.task_of(restarted.card)
-        if task is not None:
-            with suppress(LookupError):
-                self._work.resume(task).finish()
-        self._tasks.drop(restarted.card)
+        self._records.write(card, person)
+        with suppress(LookupError):
+            self._work.resume(kept).finish()
+        self._tasks.drop(card)
 
     def _waiting_files(self, files: tuple[MediumFile, ...]) -> tuple[MediumFile, ...]:
         media = self._parts.media
@@ -566,7 +654,7 @@ class MediaUpload:  # pylint: disable=too-many-instance-attributes  # One field 
                     matched = self._upload_file(medium, kind, listed)
                     apart.hand_back(partial(self._sent, card, medium, matched=matched))
                 else:
-                    apart.hand_back(partial(self._ended, card))
+                    apart.hand_back(partial(self._ended, person, card))
         except CloudStoreError as error:
             if card_in_hand is None:
                 _LOG.warning("the store did not name its hashes: %s", type(error).__name__)
@@ -694,16 +782,28 @@ class MediaUpload:  # pylint: disable=too-many-instance-attributes  # One field 
             card.cancelled.set()
             card.progress = None
 
-    def _ended(self, card: _Card) -> None:
+    def _ended(self, person: PersonId, card: _Card) -> None:
         progress = card.progress
-        if progress is None:
-            return
         if card.unmatched:
             # UC-10 E29's three tries and the coordinators' notice belong to a later task; until
-            # then the card's task fails and the next exchange goes on with it.
-            progress.fail(_failed_check(card.unmatched))
-            self._tasks.keep(card.card, progress.task, UploadTaskState.FAILED)
+            # then the card's task fails and the next exchange goes on with it. The card's
+            # record waits for the file, as it waits after E29's third try (D-971). A task that
+            # the person cancelled meanwhile stays cancelled.
+            if progress is not None:
+                progress.fail(_failed_check(card.unmatched))
+                self._tasks.keep(card.card, progress.task, UploadTaskState.FAILED)
             return
+        # A medium that this computer's local store lacks never went up, so it holds the record
+        # back (UC-10 V3.2). The record follows the card's last file even when her cancel took
+        # effect at that file, since that cancel leaves no medium unsent.
+        if self._uploaded.all_uploaded(card.media):
+            self._records.write(card.card, person)
+        if progress is None:
+            # The cancel keeps the task cancelled, listed until her restart (UC-50 V1.2, V5).
+            return
+        # The record comes before the task's end: a stop between the two writes the record a
+        # second time at the next run, which says nothing new, while the other order would
+        # lose it (D-577).
         progress.finish()
         self._tasks.drop(card.card)
         self._changes.clear(card.card, card.read_with)
