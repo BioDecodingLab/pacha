@@ -174,10 +174,12 @@ def database_imports(folders: Iterable[Path]) -> list[str]:
         folders: The folders of one package.
 
     Returns:
-        One problem per file and library, such as ``jobs.py imports sqlite3``.
+        One problem per file and library, such as ``stages/train.py imports peewee``.
     """
+    # Windows writes «\» between folders, so the problem names the file with «/» and reads
+    # the same on each of the three systems that run the tests (D-1047).
     return [
-        f"{path.relative_to(folder)} imports {driver}"
+        f"{path.relative_to(folder).as_posix()} imports {driver}"
         for folder in folders
         for path in sorted(folder.rglob("*.py"))
         for driver in sorted(

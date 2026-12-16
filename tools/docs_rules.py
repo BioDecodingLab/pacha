@@ -582,7 +582,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     arguments = parser.parse_args(argv)
     if not arguments.decisions.is_file():
-        _complain(f"{arguments.decisions}: no decision history to link to")
+        # Windows writes «\» between folders, so the message names the file with «/», as a
+        # fault names its page, and reads the same on each system that runs the tool (D-1047).
+        _complain(f"{arguments.decisions.as_posix()}: no decision history to link to")
         return 2
     index = read_decisions(arguments.decisions.read_text(encoding="utf-8"))
     try:
