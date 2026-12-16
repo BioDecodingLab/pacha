@@ -4,7 +4,8 @@ The steps run in this order, each said in plain words on screen: pack, send, loo
 download and check, apply, tell. ``Outgoing`` does the first two and ``Incoming`` the next
 three, and this class runs them, refuses to send from a restored backup (UC-10 E12), lists the
 exchange as background work that nobody can cancel (D-1059) and keeps one row in the exchange
-log. A computer whose outbox holds records of another key receives before it sends and drops
+log. After receiving, it uploads again each held file that the store lost or altered (``repairs``,
+D-267). A computer whose outbox holds records of another key receives before it sends and drops
 those that the store already holds (UC-10 E12.3). The schedule that decides when an exchange runs
 lives apart in ``schedule`` (C15 of D-1066).
 
@@ -21,6 +22,7 @@ check (UC-10 E13 to E16, E21, E22).
 """
 
 import datetime as dt
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 from pacha.shared_kernel.bus import RecordBus
@@ -36,6 +38,7 @@ from pacha.synchronisation.exchange_store import (
     ExchangeEntry,
     ExchangeOutcome,
     ExchangeStore,
+    FileState,
 )
 from pacha.synchronisation.file_findings import FileFindings
 from pacha.synchronisation.file_parts import RECORDS_FOLDER, HalfSentFileError, sent_file_of
@@ -48,6 +51,7 @@ from pacha.synchronisation.ports import (
     CloudStoreRefusedError,
     CloudStoreUnreachableError,
 )
+from pacha.synchronisation.repairs import StoreRepair
 from pacha.synchronisation.room_watch import RoomWatch
 from pacha.synchronisation.schedule import ExchangePolicy
 
@@ -113,6 +117,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         self._policy = ExchangePolicy() if policy is None else policy
         self._room = room
         self._findings = findings
+        self._repair = StoreRepair(store=store, cloud=cloud, folders=folders, clock=clock)
 
     def run(
         self, member: PersonId, trigger: SynchronisationTrigger, scope: SynchronisationScope
@@ -145,8 +150,18 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
             if self._room is not None:
                 self._room.measure()
             self._send(trigger, started, tally)
-            tally.received = _sum(tally.received, self._incoming.receive())
+            received = self._incoming.receive()
+            tally.received = _sum(tally.received, received)
             self._outgoing.carry_stamps(member)
+            # The repair comes last, so a store that fails it still lets the exchange apply what
+            # arrived and queue the stamps; the file stays named missing for the next exchange,
+            # as a file left half sent goes up at the next one (D-590). The room's test holds a
+            # held file back as it holds a waiting file, so a repair never spends the reserve
+            # that D-891 keeps for the security and privacy acts.
+            repaired = self._repair.repair(
+                received.listed, _every_file if self._room is None else self._room.sends
+            )
+            tally.received = _sum(tally.received, self._incoming.judge_again(repaired.altered))
         except CloudStoreError as error:
             outcome, reason = _outcome_of(error), str(error)
         if tally.received.records:
@@ -230,7 +245,8 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
 
         The name of a file carries the first 16 characters of its key (D-582), so only such
         names are read. A file's key comes from its signed first line and never from its name
-        (UC-10 E21). A file that this computer already judged needs no second download.
+        (UC-10 E21). A file that this computer already judged needs no second download, and one
+        that failed its check counts as no file of this key.
         """
         prefix = self._computer.key[:_KEY_PREFIX]
         found: list[SentFile] = []
@@ -239,6 +255,12 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
                 if prefix not in stored.path.rsplit("/", 1)[-1]:
                     continue
                 row = self._store.file_at(stored.path)
+                if row is not None and row.state is FileState.REJECTED and row.fingerprint is None:
+                    # A copy that failed its check was never sent as it lies, such as this
+                    # computer's own file with its number or folder edited in place. The use case
+                    # rejects it and uploads the original (UC-10 E13, E21.1), so it never makes
+                    # this computer stop sending and ask for a new key (E12).
+                    continue
                 if row is not None and row.fingerprint is not None and row.number is not None:
                     if row.key == self._computer.key and row.folder is not None:
                         found.append(
@@ -319,6 +341,12 @@ def _sum(first: Received, second: Received) -> Received:
 def _every(record: Record) -> bool:
     # Without a watch over the room, the exchange sends every record that waits.
     del record
+    return True
+
+
+def _every_file(records: Sequence[Record]) -> bool:
+    # Without a watch over the room, the repair uploads every held file that the store lost.
+    del records
     return True
 
 

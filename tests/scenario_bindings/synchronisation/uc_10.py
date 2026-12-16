@@ -191,8 +191,8 @@ class Uc10World:  # pylint: disable=too-many-instance-attributes  # One scenario
         if step.flow not in _FLOWS:
             waits = _FLOWS_WAITING.get(
                 step.flow,
-                "the tasks that build its notices, repairs and queries "
-                "(S3-FILES, S3-REPAIR, S3-REMOVE, S3-ACTS and Q-S)",
+                "the tasks that build its notices and queries "
+                "(S3-FILES, S3-REMOVE, S3-ACTS and Q-S)",
             )
             pytest.skip(f"pending: UC-10 flow {step.flow} waits for {waits}")
 

@@ -241,6 +241,30 @@ def test_a_record_that_lands_before_the_checkpoint_replays_every_record_in_order
     assert subscriber.checkpoint == ArrivalKey(stamp_at(5), late.identifier)
 
 
+def test_a_withdrawal_replays_every_record_when_a_late_record_keeps_the_count(
+    own: OwnFile, history: History, waiting: Waiting
+) -> None:
+    subscriber, ledger = _wired(own, "Answer")
+    withdrawn, late, last = (sample_record(number=number) for number in range(3))
+    history.land(arrival(withdrawn, 3), arrival(last, 5))
+    subscriber.catch_up(history, waiting)
+    history.withdraw(ArrivalKey(stamp_at(3), withdrawn.identifier))
+    history.land(arrival(late, 4))
+
+    subscriber.catch_up(history, waiting)
+    handed = len(ledger.handings)
+    subscriber.catch_up(history, waiting)
+
+    # One record left and one landed before the checkpoint, so only the withdrawal changes the
+    # count; the replay keeps the history's count, and the next catch-up hands nothing again
+    # (UC-10 E14.2, C52 of D-1079).
+    assert ledger.rows() == replay(history.arrivals.values(), [], frozenset({"Answer"}))
+    assert [identifier for identifier, _ in ledger.handings][2:] == [
+        str(record.identifier) for record in (late, last)
+    ]
+    assert len(ledger.handings) == handed
+
+
 def test_a_late_record_clears_only_the_tables_that_the_handlers_write(
     own: OwnFile, history: History, waiting: Waiting
 ) -> None:

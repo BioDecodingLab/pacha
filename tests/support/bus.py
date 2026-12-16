@@ -131,10 +131,12 @@ class History:
     Attributes:
         arrivals: Each arrival by its key; a second landing of a key adds nothing.
         reads: How many times a subscriber read the records after a checkpoint.
+        withdrawn: How many arrivals left the history with a file withdrawn from its series.
     """
 
     arrivals: dict[ArrivalKey, Arrival] = field(default_factory=dict)
     reads: int = 0
+    withdrawn: int = 0
 
     def land(self, *arrivals: Arrival) -> None:
         """Add arrivals, as the exchange does once their files pass the check.
@@ -144,6 +146,16 @@ class History:
         """
         for item in arrivals:
             self.arrivals.setdefault(item.key, item)
+
+    def withdraw(self, *keys: ArrivalKey) -> None:
+        """Take arrivals back, as the exchange does with a file that fails its series (UC-10 E14.2).
+
+        Args:
+            *keys: The keys of the arrivals that leave the history.
+        """
+        for key in keys:
+            del self.arrivals[key]
+        self.withdrawn += len(keys)
 
     def after(self, checkpoint: ArrivalKey | None) -> Iterator[Arrival]:
         """List the arrivals after a checkpoint, in arrival order.
@@ -166,9 +178,9 @@ class History:
             checkpoint: The key to count up to.
 
         Returns:
-            The count.
+            The count, plus two for each arrival withdrawn, as the protocol counts them.
         """
-        return sum(1 for key in self.arrivals if key <= checkpoint)
+        return sum(1 for key in self.arrivals if key <= checkpoint) + 2 * self.withdrawn
 
     def last(self) -> ArrivalKey | None:
         """Give the greatest key, or None while nothing arrived.

@@ -6,7 +6,7 @@ test, so no test reaches the network (D-1119).
 """
 
 import shutil
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
@@ -15,7 +15,7 @@ from pacha.shared_kernel.enumerations import SynchronisationTrigger
 from pacha.shared_kernel.records import Verdict
 from pacha.synchronisation.adapters.rclone import RcloneControl, RcloneDaemon, RcloneStore
 from pacha.synchronisation.exchange_store import FileState
-from pacha.synchronisation.file_parts import last_line_of
+from pacha.synchronisation.file_parts import last_line_of, with_stamps
 from tests.support.exchange_world import SHARED, world_in
 
 REQUEST = SynchronisationTrigger.REQUEST
@@ -131,3 +131,71 @@ def test_a_forged_file_in_the_store_is_rejected_and_stays_there(
         assert rejected.key == nadia.key
         assert not iker.arrived()
         assert path.exists()
+
+
+def _edit_the_first(files: list[Path]) -> Path:
+    """Change a record of the first file and its size, as someone editing it would (E13)."""
+    files[0].write_bytes(files[0].read_bytes().replace(b'"n":0', b'"n":70', 1))
+    return files[0]
+
+
+def _delete_the_first(files: list[Path]) -> Path:
+    """Delete the first file, which the second one names (E14)."""
+    files[0].unlink()
+    return files[0]
+
+
+def _delete_the_last(files: list[Path]) -> Path:
+    """Delete the last file of the series, which no later file names (E14)."""
+    files[-1].unlink()
+    return files[-1]
+
+
+def _remove_the_stamps_of_the_first(files: list[Path]) -> Path:
+    """Remove both stamps of the first file, so that it would count later (E16)."""
+    files[0].write_bytes(with_stamps(files[0].read_bytes(), ()))
+    return files[0]
+
+
+@pytest.mark.parametrize(
+    "alter",
+    [_edit_the_first, _delete_the_first, _delete_the_last, _remove_the_stamps_of_the_first],
+)
+def test_a_holder_uploads_the_original_again_and_a_computer_that_lacked_it_applies_it(
+    rclone_control: RcloneControl, tmp_path: Path, alter: Callable[[list[Path]], Path]
+) -> None:
+    folder = tmp_path / "store"
+    folder.mkdir()
+    with world_in(tmp_path / "world", RcloneStore(rclone_control, str(folder))) as world:
+        iker, nadia, greta = (world.computer(name) for name in ("iker", "nadia", "greta"))
+        for _ in range(2):
+            iker.append()
+            world.advance()
+            iker.synchronise(REQUEST)
+        world.advance()
+        nadia.synchronise(REQUEST)
+        files = sorted(folder.rglob("*.jsonl"))
+        originals = {file.read_bytes() for file in files}
+        altered = alter(files)
+
+        world.advance()
+        nadia.synchronise(REQUEST)
+        world.advance()
+        greta.synchronise(REQUEST)
+
+        # Nadia's computer held both files and uploaded the lost or altered one again, so the
+        # store holds both originals once more, and Greta's computer applies both records.
+        on_disk = [file.read_bytes() for file in folder.rglob("*.jsonl")]
+        assert originals <= set(on_disk)
+        assert [a.record.identifier for a in greta.arrived()] == [
+            a.record.identifier for a in nadia.arrived()
+        ]
+        assert len(greta.arrived()) == 2
+        if altered.exists():
+            # The altered copy keeps its name and place, marked rejected on both computers
+            # (UC-10 E13.1).
+            for computer in (nadia, greta):
+                row = computer.store.file_at(str(altered.relative_to(folder)))
+                assert row is not None
+                assert row.state is FileState.REJECTED
+        assert greta.store.missing_files() == []

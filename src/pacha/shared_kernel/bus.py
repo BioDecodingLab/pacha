@@ -22,12 +22,15 @@ module's own file (D-1091, D-1057). At every start, and whenever records arrive,
 Synchronisation and membership the records after its checkpoint, in arrival order (C52 of
 D-1079). A record can still land before the checkpoint, when its file or its stamp comes late
 (D-597), and a late copy with an earlier stamp can take the count from a copy before it
-(D-601). The checkpoint therefore also keeps how many records had arrived up to it. When that
-count grows, the subscriber clears the rows that its handlers derived from records and replays
-every arrived record, so those rows always equal one replay in arrival order (D-694). Rows that
-no record gives, such as the exchange log of Synchronisation and membership or a download that
-the Desktop shell starts itself, stay, because no replay could rebuild them. A table can hold
-both kinds of row, so each module names the derived rows of each table as ``DerivedRows``.
+(D-601). A file that counted before its predecessor can also leave the history with its records
+(UC-10 E14.2).
+
+The checkpoint therefore also keeps how many records had arrived up to it. When that count
+grows, the subscriber clears the rows that its handlers derived from records and replays every
+arrived record, so those rows always equal one replay in arrival order (D-694). Rows that no
+record gives, such as the exchange log of Synchronisation and membership or a download that the
+Desktop shell starts itself, stay, because no replay could rebuild them. A table can hold both
+kinds of row, so each module names the derived rows of each table as ``DerivedRows``.
 
 Beside the checkpoint, the module's file keeps the declaration of the subscriber's reactions:
 the handler of each record type and the derived rows of each table. A later version of PACHA
@@ -41,6 +44,7 @@ module files.
 """
 
 import datetime as dt
+import itertools
 import json
 import sqlite3
 import threading
@@ -252,9 +256,20 @@ class ArrivedRecords(Protocol):
     stamp, leaves one at its former place (D-601, D-583).
 
     The history only grows, because a copy that moves or loses the count leaves a vacated place
-    behind. The subscriber's replay rests on this promise: ``count_through`` never falls for any
-    checkpoint, and it rises whenever a record, a reused copy or a vacated place joins at or
-    before the checkpoint (C52 of D-1079).
+    behind. The one exception is a file that counted before its predecessor arrived and then
+    fails the rule of its series (UC-10 E14.2, D-581). That file's records and reused copies
+    leave the history, with every vacated place of their identifiers, and the history becomes
+    that of a computer that never accepted the file: each record counts from its earliest copy
+    left in a file that counts (D-601).
+
+    ``count_through`` adds two for each arrival that left the history to every count, which
+    keeps the promise below. One per arrival would only cancel an arrival that left before the
+    checkpoint: when nothing lands there, the count would stay, and the subscriber would keep
+    the rows of the withdrawn record. The subscriber's replay rests on this promise:
+    ``count_through`` never falls for any checkpoint, and it rises whenever a record, a reused
+    copy or a vacated place joins at or before the checkpoint (C52 of D-1079). Beyond what it
+    adds for withdrawals, it counts only what ``after`` lists, so a replay saves the count that
+    the next catch-up reads.
     """
 
     def after(self, checkpoint: ArrivalKey | None) -> Iterable[Arrival]:
@@ -277,8 +292,9 @@ class ArrivedRecords(Protocol):
 
         Returns:
             The number of records, reused copies and vacated places whose key is at most the
-            checkpoint. A cut between two of them with one key therefore leaves a count that
-            the checkpoint does not hold, and the subscriber replays.
+            checkpoint, plus two for each of them that a withdrawal took out of the history. A
+            cut between two arrivals with one key therefore leaves a count that the checkpoint
+            does not hold, and the subscriber replays.
         """
 
 
@@ -669,8 +685,9 @@ class Subscriber:
     def catch_up(self, arrived: ArrivedRecords, waiting: WaitingRecords) -> None:
         """Handle every record that arrived after the checkpoint, then the waiting records.
 
-        When a record has landed before the checkpoint since the subscriber saved it, the
-        subscriber clears the rows that its handlers derived and replays every arrived record.
+        When a record has landed before the checkpoint, or left the history, since the
+        subscriber saved it, the subscriber clears the rows that its handlers derived and
+        replays every arrived record.
         A start that found another declaration kept has cleared them already, so the first
         catch-up after it replays every arrived record too. The waiting records follow, since
         the clearing lost their rows, and handing them again changes nothing.
@@ -684,14 +701,26 @@ class Subscriber:
             with self._file.transaction() as connection:
                 self._clear(connection, {})
             saved = None
-        count = 0 if saved is None else saved.arrived
+        count = None if saved is None else saved.arrived
         unsaved: _Saved | None = None
-        for arrival in arrived.after(None if saved is None else saved.key):
-            count += 1
-            unsaved = _Saved(arrival.key, count)
-            if self._takes(arrival):
-                self._handle(arrival, unsaved)
-                unsaved = None
+        arrivals = arrived.after(None if saved is None else saved.key)
+        for key, sharing in itertools.groupby(arrivals, key=lambda arrival: arrival.key):
+            shared = list(sharing)
+            if count is None:
+                # The history adds two for each arrival that left it to every count, since one
+                # would only cancel an arrival that left before the checkpoint, and no replay
+                # would follow. A replay therefore takes its first count from the history. That
+                # count includes every arrival that shares the first key, so the replay starts
+                # below it by their number, and each arrival adds one, as the next catch-up
+                # counts it. A start at the full count would save a count too high, which a
+                # later vacated place could reach with no replay (UC-10 E14.2, C52 of D-1079).
+                count = arrived.count_through(key) - len(shared)
+            for arrival in shared:
+                count += 1
+                unsaved = _Saved(arrival.key, count)
+                if self._takes(arrival):
+                    self._handle(arrival, unsaved)
+                    unsaved = None
         # The records that no handler took move the checkpoint in one write, not one each.
         if unsaved is not None:
             with self._file.transaction() as connection:
