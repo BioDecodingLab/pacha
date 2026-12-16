@@ -82,7 +82,7 @@ The following rules govern the path. Each carries its reason:
 | Never delete a branch, on GitHub or locally, and never merge with the delete-branch option. | The branches are the project's history ([D-1084](decisions.md#repository-release-and-documents)). |
 | Never push to main, never merge, never skip a hook with `--no-verify`. | The project's own checks protect main: the coordinating agent alone merges, and a hook stops pushes to main ([D-1103](decisions.md#repository-release-and-documents), [D-1078](decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). From 1 December 2026, a ruleset on main also refuses, for every account, any change that is not a merge commit of a pull request with the status pacha/checks ([ADR-0044](adr/0044-make-the-repository-public.md)). |
 | Make one Conventional Commit per pull request. | C21 of [D-1066](decisions.md#rules-of-the-code) sets the rule, and commitlint checks the format (C6 of [D-1063](decisions.md#rules-of-the-code), [D-1105](decisions.md#rules-of-the-code)). |
-| End the commit message with a Co-Authored-By line that names your model. Put no emoji and no attribution footer in the pull request title or body. | The commit's co-author line is the attribution. |
+| End the commit message with a Co-Authored-By line that names your model. Put no emoji and no attribution footer in the pull request title or body. | The commit's co-author line is the attribution. The check `docs-rules` fails a body that holds either ([checks.md](checks.md)). |
 | Write the pull request's body under the headings of `.github/pull_request_template.md`, and a new issue under those of its template in `.github/ISSUE_TEMPLATE/`. | The templates keep the form that the project's tasks and pull requests already take, so a reviewer finds each part under its heading (C25 of [D-1066](decisions.md#rules-of-the-code)). |
 | Pick up a task from its issue, and close the issue with «Closes #n» in the pull request. | GitHub holds the work, and the project board moves each issue from the backlog to done ([D-1102](decisions.md#repository-release-and-documents)). |
 | Keep the branch short, and merge it when every check passes. | Trunk-based development (C20 of [D-1066](decisions.md#rules-of-the-code)). |
@@ -103,7 +103,7 @@ PACHA takes no outside contributions before its first release. Until 1 June 2027
 
 The code of conduct and the security policy name the maintainers of the repository on GitHub as their contact, and none of the four files names a person, an e-mail address or an institution of the project ([D-1082](decisions.md#repository-release-and-documents), C22 of [D-1066](decisions.md#rules-of-the-code)).
 
-## Every change passes the tools of D-1105
+## Every change passes the tools of [D-1105](decisions.md#rules-of-the-code)
 
 [D-1105](decisions.md#rules-of-the-code) lints and formats every file before it is committed. The hooks of pre-commit run the checks before each commit, `scripts/check.sh` runs them again for each pull request, and a reviewer rejects any failure (section 2 of the coding rules, [checks.md](checks.md)). The following table lists the tools by area:
 
@@ -112,7 +112,7 @@ The code of conduct and the security policy name the maintainers of the reposito
 | Python | Ruff for lint and format; mypy in strict mode; import-linter | Style and complexity; declared types; the allowed directions between modules (C14 of [D-1066](decisions.md#rules-of-the-code)) |
 | TypeScript and React | `tsc --noEmit` in strict mode; ESLint with typescript-eslint (strict, type-checked), react-hooks and jsx-a11y (strict); Prettier | Types, style and accessibility faults while a screen is written ([D-1105](decisions.md#rules-of-the-code)) |
 | Rust | rustfmt; clippy with warnings denied | Format and lint of the three loops ([D-1046](decisions.md#technology-of-the-modules)) |
-| Text and history | Vale and markdownlint for `docs/`; commitlint | The writing directive, the Markdown and Conventional Commits |
+| Text and history | Vale and markdownlint for `docs/`; the writing rules of `tools/docs_rules.py`; commitlint | The writing directive, the Markdown, the decision links and Conventional Commits |
 | Secrets and names | gitleaks and the list of forbidden paths; a names check that compares hashed tokens | Nothing private enters (C22 of [D-1066](decisions.md#rules-of-the-code)); no forbidden name appears in the repository ([D-1082](decisions.md#repository-release-and-documents)) |
 
 The test tools have their own page: [testing.md](testing.md). Three more rules apply:
