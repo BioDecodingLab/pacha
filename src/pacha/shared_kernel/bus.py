@@ -21,7 +21,8 @@ Each subscriber keeps its checkpoint, the arrival key of the last record it went
 module's own file (D-1091, D-1057). At every start, and whenever records arrive, it reads from
 Synchronisation and membership the records after its checkpoint, in arrival order (C52 of
 D-1079). A record can still land before the checkpoint, when its file or its stamp comes late
-(D-597). The checkpoint therefore also keeps how many records had arrived up to it. When that
+(D-597), and a late copy with an earlier stamp can take the count from a copy before it
+(D-601). The checkpoint therefore also keeps how many records had arrived up to it. When that
 count grows, the subscriber clears the rows that its handlers derived from records and replays
 every arrived record, so those rows always equal one replay in arrival order (D-694). Rows that
 no record gives, such as the exchange log of Synchronisation and membership or a download that
@@ -53,7 +54,7 @@ from typing import Final, Protocol, Self, runtime_checkable
 from pacha.shared_kernel.files import Module, quoted, to_column
 from pacha.shared_kernel.frozen import FrozenModel
 from pacha.shared_kernel.identifiers import RecordId
-from pacha.shared_kernel.records import Record, encode_record, fingerprint_of
+from pacha.shared_kernel.records import Record, Verdict, encode_record, fingerprint_of
 from pacha.shared_kernel.values import ArrivalKey, Fingerprint
 
 CHECKPOINT_TABLE: Final = "subscriber_checkpoint"
@@ -139,6 +140,22 @@ EVERY_ROW: Final = DerivedRows()
 
 
 @dataclass(frozen=True, slots=True)
+class ReusedCopy:
+    """The two record files that carry one identifier with different content (UC-10 E17).
+
+    The copy with the earliest stamp counts, and the other stays in the history, not counted
+    (D-583). A file is named by its path in the cloud store, where a coordinator finds it.
+
+    Attributes:
+        counted_in: The path of the file whose copy counts.
+        kept_in: The path of the file whose copy is kept, not counted.
+    """
+
+    counted_in: str
+    kept_in: str
+
+
+@dataclass(frozen=True, slots=True)
 class Arrival:
     """A record that arrived, with its arrival key, its verdict and the fingerprint of its line.
 
@@ -147,23 +164,37 @@ class Arrival:
             identifier (D-1091).
         record: The record, with the verdict of its arrival check (D-370).
         fingerprint: The SHA-256 of the record's line in the file that carried it (D-1092).
+        reused: The two files, when this copy reused the identifier of a record that counts
+            with other content; None for every other record.
+        vacated: True for a place that a copy of the record left, when an earlier copy took
+            the count or the copy moved to an earlier stamp. It carries the record as it counts
+            now, and no handler hears it.
     """
 
     key: ArrivalKey
     record: Record
     fingerprint: Fingerprint
+    reused: ReusedCopy | None = None
+    vacated: bool = False
 
     def __post_init__(self) -> None:
-        """Refuse a key of another record, and a record without its verdict.
+        """Refuse a key of another record, a record without its verdict and a counted reuse.
 
         Raises:
-            ValueError: When the key names another record, or the record has no verdict.
+            ValueError: When the key names another record, the record has no verdict, a copy
+                that reused an identifier counts, or a vacated place names a reused copy.
         """
         if self.key.record != self.record.identifier:
             message = f"the arrival key of {self.key.record} cannot place {self.record.identifier}"
             raise ValueError(message)
         if self.record.verdict is None:
             message = f"record {self.record.identifier} arrived, so it carries its verdict"
+            raise ValueError(message)
+        if self.reused is not None and self.record.verdict is not Verdict.NOT_COUNTED:
+            message = f"a copy that reused the identifier {self.record.identifier} never counts"
+            raise ValueError(message)
+        if self.vacated and self.reused is not None:
+            message = f"a vacated place of {self.record.identifier} holds no copy to name"
             raise ValueError(message)
 
 
@@ -214,29 +245,40 @@ class ArrivedRecords(Protocol):
     """The records that arrived on this computer, as Synchronisation and membership keeps them.
 
     The history holds each record whose file passed the arrival check and carries its stamps,
-    with its verdict. The history only grows: a record that fails the check stays, marked not
-    counted (D-370), and a file that comes twice adds nothing. A record whose file waits for its
-    stamp joins once the stamp arrives (D-1091).
+    with its verdict. A record that fails the check stays, marked not counted (D-370), and a
+    file that comes twice adds nothing. A record whose file waits for its stamp joins once the
+    stamp arrives (D-1091). The history also holds each copy that reused an identifier, and
+    each vacated place: a copy that loses the count to an earlier copy, or moves to an earlier
+    stamp, leaves one at its former place (D-601, D-583).
+
+    The history only grows, because a copy that moves or loses the count leaves a vacated place
+    behind. The subscriber's replay rests on this promise: ``count_through`` never falls for any
+    checkpoint, and it rises whenever a record, a reused copy or a vacated place joins at or
+    before the checkpoint (C52 of D-1079).
     """
 
     def after(self, checkpoint: ArrivalKey | None) -> Iterable[Arrival]:
-        """List the records that arrived after a checkpoint, in arrival order.
+        """List what arrived after a checkpoint, in arrival order.
 
         Args:
             checkpoint: The arrival key to start after, or None to start from the first record.
 
         Returns:
-            The arrived records, each key greater than the one before.
+            The arrived records, reused copies and vacated places, each key no smaller than the
+            one before. Several can share one key, such as a record and a reused copy that came
+            with one stamp, and ``count_through`` counts them all.
         """
 
     def count_through(self, checkpoint: ArrivalKey) -> int:
-        """Count the records that arrived up to a checkpoint, the checkpoint's record included.
+        """Count what arrived up to a checkpoint, the checkpoint's key included.
 
         Args:
             checkpoint: The arrival key to count up to.
 
         Returns:
-            The number of arrived records whose key is at most the checkpoint.
+            The number of records, reused copies and vacated places whose key is at most the
+            checkpoint. A cut between two of them with one key therefore leaves a count that
+            the checkpoint does not hold, and the subscriber replays.
         """
 
 
@@ -318,6 +360,25 @@ type Handler = RecordHandler | LineHandler
 """One reaction of a module to one record type, with or without the fingerprint of its line."""
 
 
+class RefusalHandler(Protocol):
+    """Hears each arrived record that does not count and that no handler of its type takes.
+
+    The Desktop shell tells the author of every refused record, whatever its type, and a type
+    that no version writes has no handler anywhere (D-370, UC-10 E23). A copy that reused the
+    identifier of a record that counts reaches only this handler: the handlers of its type would
+    take it for the counted record that shares its identifier (D-583, UC-10 E17). The rules of
+    ``RecordHandler`` hold here too.
+    """
+
+    def refused(self, arrival: Arrival) -> None:
+        """React to one refused record.
+
+        Args:
+            arrival: The record with its arrival key, its verdict and, for a reused identifier,
+                the two files that carry it.
+        """
+
+
 class SubscriberFile(Protocol):
     """A module's own file as its subscriber writes it, one transaction at a time.
 
@@ -354,7 +415,10 @@ class NamedHandler(Protocol):
         """The name that the declaration of the subscriber's reactions keeps for this handler."""
 
 
-def reaction_name(handler: Handler) -> str:
+# The union spells out the two members of Handler, because mypy cannot narrow the alias
+# inside a wider union with isinstance and would call the named branch unreachable (C3 of
+# D-1063).
+def reaction_name(handler: RecordHandler | LineHandler | RefusalHandler) -> str:
     """Name a handler as the declaration of the subscriber's reactions keeps it.
 
     A handler of its own class takes the qualified name of that class, such as
@@ -362,7 +426,7 @@ def reaction_name(handler: Handler) -> str:
     gives that name.
 
     Args:
-        handler: One reaction of a module to one record type.
+        handler: One reaction of a module to one record type, or to the refused records.
 
     Returns:
         The handler's name.
@@ -384,24 +448,34 @@ class Reactions(FrozenModel):
     Attributes:
         handlers: The name of the handler of each record type that the module reacts to.
         rebuilt: The rows that those handlers derive, by table.
+        refusals: The name of the handler of the refused records that no handler of their type
+            takes, or None for a module without one.
     """
 
     handlers: Mapping[str, str]
     rebuilt: Mapping[str, DerivedRows]
+    refusals: str | None = None
 
     @classmethod
-    def of(cls, handlers: Mapping[str, Handler], rebuilt: Mapping[str, DerivedRows]) -> Self:
+    def of(
+        cls,
+        handlers: Mapping[str, Handler],
+        rebuilt: Mapping[str, DerivedRows],
+        refusals: RefusalHandler | None = None,
+    ) -> Self:
         """Declare the reactions of a map of handlers and the rows they derive.
 
         Args:
             handlers: The handler of each record type that the module reacts to.
             rebuilt: The rows that those handlers derive, by table.
+            refusals: The handler of the refused records that no handler of their type takes.
 
         Returns:
             The declaration.
         """
         named = {kind: reaction_name(handler) for kind, handler in handlers.items()}
-        return cls(handlers=named, rebuilt=dict(rebuilt))
+        refused = None if refusals is None else reaction_name(refusals)
+        return cls(handlers=named, rebuilt=dict(rebuilt), refusals=refused)
 
     @classmethod
     def from_json(cls, text: str) -> Self:
@@ -431,7 +505,12 @@ class Reactions(FrozenModel):
             table: {"column": rows.column, "values": sorted(rows.values)}
             for table, rows in self.rebuilt.items()
         }
-        return json.dumps({"handlers": dict(self.handlers), "rebuilt": rebuilt}, sort_keys=True)
+        declared: dict[str, object] = {"handlers": dict(self.handlers), "rebuilt": rebuilt}
+        # A module without a handler of refusals keeps the text of the versions before it, so
+        # its file sees no new declaration and replays nothing (C13 of D-1066).
+        if self.refusals is not None:
+            declared["refusals"] = self.refusals
+        return json.dumps(declared, sort_keys=True)
 
 
 type _Delivery = Callable[[Record, ArrivalKey | None, Fingerprint], None]
@@ -467,6 +546,11 @@ class Subscriber:
     The module's file also keeps the declaration of the subscriber's reactions. When a start
     finds another declaration kept, the subscriber clears the derived rows and the checkpoint,
     so its next ``catch_up`` replays every record under the current handlers.
+
+    A module may also name a handler of refusals. It hears each arrived record that does not
+    count and that no handler of its type takes, and each copy that reused an identifier. A
+    module without one never hears a reused copy, which only moves its checkpoint. No handler
+    hears a vacated place either.
     """
 
     def __init__(
@@ -476,6 +560,7 @@ class Subscriber:
         handlers: Mapping[str, Handler],
         *,
         rebuilt: Mapping[str, DerivedRows],
+        refusals: RefusalHandler | None = None,
     ) -> None:
         """Read the checkpoint from the module's own file, and compare the declarations.
 
@@ -490,6 +575,8 @@ class Subscriber:
             handlers: The handler of each record type that the module reacts to.
             rebuilt: The rows that the handlers derive, by table. The subscriber clears them
                 before a replay, and every other row of the file stays.
+            refusals: The handler of the refused records that no handler of their type takes,
+                or None when the module reacts to none of them.
 
         Raises:
             ValueError: When the file lacks a table or a column of ``rebuilt``, ``rebuilt`` names
@@ -501,7 +588,8 @@ class Subscriber:
             {kind: _delivery(handler) for kind, handler in handlers.items()}
         )
         self._rebuilt = MappingProxyType(dict(rebuilt))
-        self._reactions = Reactions.of(handlers, self._rebuilt)
+        self._refusals = refusals
+        self._reactions = Reactions.of(handlers, self._rebuilt, refusals)
         self._saved: _Saved | None = None
         with file.transaction() as connection:
             _refuse_unknown(module, connection, self._rebuilt)
@@ -601,9 +689,8 @@ class Subscriber:
         for arrival in arrived.after(None if saved is None else saved.key):
             count += 1
             unsaved = _Saved(arrival.key, count)
-            deliver = self._handlers.get(arrival.record.type)
-            if deliver is not None:
-                self._handle(deliver, arrival, unsaved)
+            if self._takes(arrival):
+                self._handle(arrival, unsaved)
                 unsaved = None
         # The records that no handler took move the checkpoint in one write, not one each.
         if unsaved is not None:
@@ -619,11 +706,24 @@ class Subscriber:
                 with self._file.transaction():
                     deliver(item.record, None, item.fingerprint)
 
-    def _handle(self, deliver: _Delivery, arrival: Arrival, saved: _Saved) -> None:
+    def _takes(self, arrival: Arrival) -> bool:
+        # A vacated place only moves the checkpoint and the count, which the replay compares.
+        if arrival.vacated:
+            return False
+        if arrival.reused is None and arrival.record.type in self._handlers:
+            return True
+        return self._refusals is not None and arrival.record.verdict is Verdict.NOT_COUNTED
+
+    def _handle(self, arrival: Arrival, saved: _Saved) -> None:
         # One transaction holds the handler's rows and the checkpoint, so a cut leaves both
-        # before the record or both after it.
+        # before the record or both after it. A reused copy shares its identifier with the
+        # counted record, so only the handler of refusals hears it (D-583).
+        deliver = None if arrival.reused is not None else self._handlers.get(arrival.record.type)
         with self._file.transaction() as connection:
-            deliver(arrival.record, arrival.key, arrival.fingerprint)
+            if deliver is not None:
+                deliver(arrival.record, arrival.key, arrival.fingerprint)
+            elif self._refusals is not None:
+                self._refusals.refused(arrival)
             self._save(connection, saved)
         self._saved = saved
 
