@@ -17,7 +17,6 @@ from pacha.shared_kernel.files import Module, OwnFile, Tables, own_file_path
 
 TABLES: Final = Tables(
     module=Module.ANNOTATION,
-    version=14,
     statements=(
         (
             'CREATE TABLE "annotation_batch" (\n'

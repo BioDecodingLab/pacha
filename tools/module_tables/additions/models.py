@@ -1,0 +1,249 @@
+"""The columns and tables that Models and datasets' code keeps beyond its class diagrams.
+
+Entries follow the sorted order of their tables' names, and a second addition of one table
+follows the first, since its columns follow the first's.
+"""
+
+from typing import Final
+
+from tools.module_tables.additions.shared import RECORD_ORDER, Addition, flag, optional, required
+
+_COUNTED: Final = "bool: its record arrived and counts"
+
+# The run after an import reads Media's records and never Media's file (D-1056, D-1057), so the
+# models' file keeps the medium's card, sequence and path from them (D-833). The owed sequences
+# are rows of this computer's own acts, which their run marks taken; no replay clears them, so a
+# restart starts no second run for them. A withdrawn sequence keeps one row per record that
+# withdrew it, so a refused record drops only its own row and a replay rebuilds the rest.
+#
+# Models and datasets keeps each record of a model, each removal and each deletion of weights as
+# a row of its own. A refused record then removes only its own row, and the model's row follows
+# from the records that remain, whatever order they came in (D-370, D-853, D-371).
+#
+# A dataset version is one record that holds its whole draw, and its handler writes the rows of
+# the version's parts from it (D-265, D-580). The class diagrams give each association class
+# its own columns, so the link to its version and to its other end is the planner's ruling.
+ADDITIONS: Final[tuple[Addition, ...]] = (
+    Addition(
+        "begun_removal",
+        "D-228: an abandon is a record that supersedes the record of the begun version",
+        (
+            required("record", "TEXT", "RecordId: the removal's record"),
+            required("begun", "TEXT", "BegunVersionId"),
+        ),
+        key=("record",),
+        indexes=(("begun",),),
+    ),
+    Addition(
+        "begun_version",
+        "D-265: the record of a begun version, which an abandon supersedes (D-228)",
+        (required("record", "TEXT", "RecordId: the record that began the version"),),
+        indexes=(("author", "parent_version"),),
+    ),
+    Addition(
+        "carried_field",
+        "A171: the association class's two ends, the version and the field",
+        (
+            required("dataset_version", "TEXT", "A171: DatasetVersionId"),
+            required("field", "TEXT", "A171: ObservationFieldId"),
+        ),
+        indexes=(("dataset_version",),),
+    ),
+    Addition(
+        "category_decision",
+        "A251: the association class's two ends, the version and the category",
+        (
+            required("dataset_version", "TEXT", "A251: DatasetVersionId"),
+            required("category", "TEXT", "A251: FieldValueId"),
+        ),
+        indexes=(("dataset_version",),),
+    ),
+    Addition(
+        "classification_owed",
+        "sequence that this computer grouped and the models still owe a run (D-833)",
+        (
+            required("sequence", "TEXT", "SequenceId"),
+            required("grouped_by", "TEXT", "PersonId: the author of the Sequence record"),
+            flag("taken", "bool: a run took it, or no job had a model to run"),
+        ),
+        key=("sequence",),
+    ),
+    Addition(
+        "dataset_version",
+        "D-265: the version's record, which a removal supersedes (D-228)",
+        (required("record", "TEXT", "RecordId: the record that saved the version"),),
+    ),
+    Addition(
+        "excluded_medium",
+        "A246: the association class's two ends, the version and the medium",
+        (
+            required("dataset_version", "TEXT", "A246: DatasetVersionId"),
+            required("medium", "TEXT", "A246: MediaId"),
+        ),
+        indexes=(("dataset_version",),),
+    ),
+    Addition(
+        "file_deleted_for_good",
+        "task Q-MD9 under D-1114: get_model_removal shows the weights' size after the file left, "
+        "and the cloud store's listing reads 0 once a record says so (D-895)",
+        (
+            required(
+                "space_freed",
+                "INTEGER",
+                "int: the bytes that the file had when its author deleted it",
+            ),
+        ),
+    ),
+    Addition(
+        "held_medium",
+        "A172: the association class's two ends, the version and the medium",
+        (
+            required("dataset_version", "TEXT", "A172: DatasetVersionId"),
+            required("medium", "TEXT", "A172: MediaId"),
+        ),
+        indexes=(("dataset_version",),),
+    ),
+    Addition(
+        "imported_medium",
+        "medium of a card, from its latest CardMedium record (D-833, D-1056)",
+        (
+            required("id", "TEXT", "MediaId"),
+            required("card", "TEXT", "CardId"),
+            required("sequence", "TEXT", "SequenceId"),
+            required("store_path", "TEXT", "PurePosixPath: its copy in the local store"),
+            *RECORD_ORDER,
+        ),
+        indexes=(("sequence",),),
+    ),
+    Addition(
+        "inference_run",
+        "D-1091: the later of two records of one run decides its row",
+        RECORD_ORDER,
+    ),
+    Addition(
+        "job_setting",
+        "task Q-MD9 under D-1114: list_model_uses gives each use the time of its record (D-580), "
+        "and the class diagram keeps that time for no other column of a job's setting",
+        (
+            optional(
+                "current_since",
+                "TEXT",
+                "DateTime (D-371): when the record that made current_model current was made",
+            ),
+        ),
+    ),
+    Addition(
+        "line_of_versions",
+        "D-906: the scope and the line's number among the lines drawn on that scope fix the order",
+        (
+            required("scope", "TEXT", "str: the scope's key, which the seed reads (D-906)"),
+            required("number_on_scope", "INTEGER", "int: the line's number on that scope, from 1"),
+        ),
+        indexes=(("name",), ("scope",)),
+    ),
+    Addition(
+        "model_record",
+        "D-265 and D-371: a change of mapping supersedes the model's record",
+        (
+            required("record", "TEXT", "RecordId: a Model record"),
+            required("model", "TEXT", "ModelId"),
+            required("recorded_at", "TEXT", "DateTime (D-371): the record's time"),
+            required("body", "TEXT", "ModelBody: the record's body"),
+        ),
+        key=("record",),
+        indexes=(("model",),),
+    ),
+    Addition(
+        "model_removal",
+        "D-228 and D-370: a deletion of a model is a record of removal, judged on arrival",
+        (
+            required("record", "TEXT", "RecordId: the removal's record"),
+            required("model", "TEXT", "ModelId"),
+            required("removed_by", "TEXT", "PersonId"),
+            required("removed_at", "TEXT", "DateTime (D-371)"),
+            flag("counted", _COUNTED),
+        ),
+        key=("record",),
+        indexes=(("model",),),
+    ),
+    Addition(
+        "run_sequence",
+        "sequence sent to a run (D-833)",
+        (
+            required("inference_run", "TEXT", "InferenceRunId"),
+            required("sequence", "TEXT", "SequenceId"),
+        ),
+        key=("inference_run", "sequence"),
+        indexes=(("sequence",),),
+    ),
+    # The shell names each task by an identifier that it makes at the task's start, and no
+    # record carries it, since a task lives on one computer (D-1059). The module keeps which task
+    # lists each run that it started here, so the result of an import names the task that a
+    # coordinator follows and cancels (UC-14 main.4, UC-50). No replay clears these rows.
+    Addition(
+        "run_task",
+        "the task that lists a run on this computer (UC-14 main.4, D-1059)",
+        (
+            required("run", "TEXT", "InferenceRunId"),
+            required("task", "TEXT", "TaskId: its task in the list of background work"),
+        ),
+        key=("run",),
+    ),
+    Addition(
+        "station_placement",
+        "A170: the association class's two ends, the version and the station",
+        (
+            required("dataset_version", "TEXT", "A170: DatasetVersionId"),
+            required("station", "TEXT", "A170: StationId"),
+        ),
+        indexes=(("dataset_version",),),
+    ),
+    Addition(
+        "training_run",
+        "task Q-MD9 under D-1114: list_model_uses gives each use the time of its record (D-580), "
+        "and the class diagram keeps that time for no other column of a training run",
+        (
+            required(
+                "configured_at",
+                "TEXT",
+                "DateTime (D-371): when the record that configured the run was made",
+            ),
+        ),
+    ),
+    Addition(
+        "version_removal",
+        "D-228 and D-370: a deletion of a version is a record of removal, judged on arrival",
+        (
+            required("record", "TEXT", "RecordId: the removal's record"),
+            required("version", "TEXT", "DatasetVersionId"),
+            required("removed_by", "TEXT", "PersonId"),
+            required("removed_at", "TEXT", "DateTime (D-371)"),
+            flag("counted", _COUNTED),
+        ),
+        key=("record",),
+        indexes=(("version",),),
+    ),
+    Addition(
+        "weights_deletion",
+        "D-853 and UC-27 E3, E5: a deletion of weights waits for its arrival",
+        (
+            required("record", "TEXT", "RecordId: the deletion's record"),
+            required("model", "TEXT", "ModelId"),
+            required("asked_by", "TEXT", "PersonId"),
+            required("asked_at", "TEXT", "DateTime (D-371)"),
+            flag("counted", _COUNTED),
+        ),
+        key=("record",),
+        indexes=(("model",),),
+    ),
+    Addition(
+        "withdrawn_sequence",
+        "sequence that a Sequence record withdrew from annotation, which no run is owed (D-302)",
+        (
+            required("record", "TEXT", "RecordId: the Sequence record that withdrew it"),
+            required("sequence", "TEXT", "SequenceId"),
+        ),
+        key=("record",),
+        indexes=(("sequence",),),
+    ),
+)

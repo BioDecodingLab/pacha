@@ -1,8 +1,10 @@
 """Tests of tools/module_tables: the rules that turn the class diagrams into each module's tables.
 
 The rules run on small invented class diagrams, so each rule fails here before it reaches a
-module's file. The last tests check that the committed tables.py of every module equals a new
-run over the committed extract, so a hand edit or a stale file fails the pull request.
+module's file. The last tests check that each module's additions follow their tables' names and
+that the committed tables.py of every module equals a new run over the committed extract, so a
+hand edit or a stale file fails the pull request. They also check that the command takes exactly
+one source of the class diagrams: the design folder or the committed extract.
 """
 
 import json
@@ -16,6 +18,7 @@ import pytest
 from pacha.shared_kernel.bus import CHECKPOINT_TABLE, REACTIONS_TABLE, SUBSCRIBER_STATEMENTS
 from pacha.shared_kernel.files import Module
 from tools.module_tables import rules
+from tools.module_tables.__main__ import main
 from tools.module_tables.additions import ADDITIONS, KeptForCoordinators
 from tools.module_tables.design import (
     EXTRACT,
@@ -26,14 +29,7 @@ from tools.module_tables.design import (
     snake,
     to_json,
 )
-from tools.module_tables.render import (
-    VERSIONS,
-    digest_of,
-    generated_files,
-    next_version,
-    read_versions,
-    write_versions,
-)
+from tools.module_tables.render import generated_files
 from tools.module_tables.rules import PlanError, column_type, plan, statements
 
 REPOSITORY = Path(__file__).resolve().parents[3]
@@ -439,33 +435,60 @@ def test_the_design_folder_gives_one_design_per_module(tmp_path: Path) -> None:
     assert from_json(to_json(designs)) == designs
 
 
-def test_a_version_grows_only_when_its_statements_change(tmp_path: Path) -> None:
-    first = next_version(None, ["CREATE TABLE a (x)"])
-    same = next_version(first, ["CREATE TABLE a (x)"])
-    changed = next_version(same, ["CREATE TABLE a (x, y)"])
-    ledger = tmp_path / "versions.json"
-    write_versions({Module.MEDIA: changed}, ledger)
+@pytest.mark.parametrize("module", list(ADDITIONS))
+def test_each_module_lists_its_additions_in_the_order_of_their_tables(module: Module) -> None:
+    tables = [addition.table for addition in ADDITIONS[module]]
 
-    assert (first.number, same.number, changed.number) == (1, 1, 2)
-    assert read_versions(ledger) == {Module.MEDIA: changed}
-    assert read_versions(tmp_path / "absent.json") == {}
+    # Two additions of one table give equal names, so only a table out of its place makes the
+    # lists differ.
+    assert tables == sorted(tables)
 
 
 def test_every_module_tables_file_equals_a_new_run_over_the_extract() -> None:
     designs = from_json(EXTRACT.read_text(encoding="utf-8"))
-    versions = read_versions(VERSIONS)
 
-    for path, text in generated_files(designs, versions):
+    for path, text in generated_files(designs):
         assert (REPOSITORY / path).read_text(encoding="utf-8") == text, (
-            f"{path} differs from a new run; run python -m tools.module_tables --design PATH"
+            f"{path} differs from a new run; run python -m tools.module_tables --extract"
         )
 
 
-def test_each_version_in_the_ledger_carries_the_digest_of_its_statements() -> None:
-    designs = from_json(EXTRACT.read_text(encoding="utf-8"))
-    versions = read_versions(VERSIONS)
+@pytest.mark.parametrize(
+    "design_folder", [None, "design"], ids=["without PACHA_DESIGN", "with an empty design folder"]
+)
+def test_the_command_with_extract_writes_every_tables_file_from_the_committed_extract(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, design_folder: str | None
+) -> None:
+    # A command that needed a design folder would stop without PACHA_DESIGN, and one that read a
+    # folder without class diagrams would write tables without the diagrams' classes.
+    monkeypatch.delenv("PACHA_DESIGN", raising=False)
+    if design_folder is not None:
+        monkeypatch.setenv("PACHA_DESIGN", str(tmp_path / design_folder))
+    for module in Module:
+        (tmp_path / "src" / "pacha" / str(module)).mkdir(parents=True)
+    # Ruff formats every file before the command would save the extract, so a rewrite of the
+    # extract, even with the same bytes, would change its time.
+    extract_changed_at = EXTRACT.stat().st_mtime_ns
 
-    assert {design.module: versions[design.module].digest for design in designs} == {
-        design.module: digest_of(statements(plan(design))) for design in designs
-    }
-    assert all(version.number >= 1 for version in versions.values())
+    status = main(["--root", str(tmp_path), "--extract"])
+
+    assert status == 0
+    for module in Module:
+        path = Path("src") / "pacha" / str(module) / "tables.py"
+        assert (tmp_path / path).read_bytes() == (REPOSITORY / path).read_bytes(), path
+    assert EXTRACT.stat().st_mtime_ns == extract_changed_at
+
+
+@pytest.mark.parametrize(
+    "arguments", [[], ["--design", "design", "--extract"]], ids=["no source", "both sources"]
+)
+def test_the_command_stops_with_its_usage_unless_it_has_exactly_one_source_of_the_diagrams(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, arguments: list[str]
+) -> None:
+    monkeypatch.delenv("PACHA_DESIGN", raising=False)
+
+    with pytest.raises(SystemExit) as stop:
+        main(["--root", str(tmp_path), *arguments])
+
+    assert stop.value.code == 2
+    assert not list(tmp_path.iterdir())

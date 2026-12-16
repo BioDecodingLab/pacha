@@ -322,7 +322,7 @@ class _Seen:
 @contextmanager
 def _module() -> Iterator[tuple[OwnFile, Subscriber]]:
     connection = sqlite3.connect(":memory:")
-    tables = Tables(Module.ANNOTATION, 1, (*_SEEN_STATEMENTS, *SUBSCRIBER_STATEMENTS))
+    tables = Tables(Module.ANNOTATION, (*_SEEN_STATEMENTS, *SUBSCRIBER_STATEMENTS))
     for statement in tables.statements:
         connection.execute(statement)
     with OwnFile(connection, TablesOutcome.CREATED) as own:

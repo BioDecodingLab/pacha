@@ -68,6 +68,9 @@ _OWN_OBJECTS: Final = (
     "SELECT type, name, sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite~_%' ESCAPE '~'"
 )
 _ONE_MICROSECOND: Final = dt.timedelta(microseconds=1)
+# SQLite keeps a file's user_version as a signed 32-bit integer, so the version of a module's
+# tables stays at or below its largest value.
+_LARGEST_VERSION: Final = 2**31 - 1
 
 
 def own_file_path(folder: Path, module: Module) -> Path:
@@ -85,34 +88,43 @@ def own_file_path(folder: Path, module: Module) -> Path:
 
 @dataclass(frozen=True, slots=True)
 class Tables:
-    """The tables of one module's file and their version, as tools/module_tables writes them.
+    """The tables of one module's file, as tools/module_tables writes them, and their version.
 
-    The version grows by one whenever the generated statements change, so a file whose version
-    differs holds tables of another release of PACHA (S2 of D-1061).
+    The version follows the statements, so no file of the repository keeps a number that two
+    changes of one module could both raise. A file whose version differs holds the tables of
+    another release of PACHA, and its opening replaces them (S2 of D-1061).
 
     Attributes:
         module: The module that owns the file.
-        version: The version of the tables, from 1 on.
         statements: The statements that create the tables and their indexes, in order.
     """
 
     module: Module
-    version: int
     statements: tuple[str, ...]
 
     def __post_init__(self) -> None:
-        """Refuse a version below 1 or an empty list of statements.
+        """Refuse an empty list of statements.
 
         Raises:
-            ValueError: When the version is below 1 or no statement creates a table. SQLite
-                gives a new file the version 0, so 0 would hide a file that lacks its tables.
+            ValueError: When no statement creates a table.
         """
-        if self.version < 1:
-            message = f"the tables of {self.module} need a version of 1 or more, not {self.version}"
-            raise ValueError(message)
         if not self.statements:
             message = f"the tables of {self.module} need at least one statement"
             raise ValueError(message)
+
+    @property
+    def version(self) -> int:
+        """The version of the tables, which the file keeps in SQLite's ``user_version``.
+
+        The SHA-256 of the statements, joined by blank lines and written in UTF-8, gives its
+        first four bytes as an unsigned big-endian number. That number modulo 2,147,483,647,
+        plus one, is the version. For example, ``("CREATE TABLE a (x)",)`` gives 1,618,485,540
+        and ``("CREATE TABLE a (x, y)",)`` gives 1,627,485,226. The version stays within the
+        positive range of ``user_version``, a signed 32-bit integer, and is never 0, which SQLite
+        gives a new file. Other statements give the same version once in about two billion.
+        """
+        digest = hashlib.sha256("\n\n".join(self.statements).encode("utf-8")).digest()
+        return int.from_bytes(digest[:4], "big") % _LARGEST_VERSION + 1
 
 
 class TablesOutcome(Enum):
@@ -321,7 +333,7 @@ def _bring_tables(connection: sqlite3.Connection, tables: Tables) -> TablesOutco
             connection.execute(f"DROP {kind.upper()} IF EXISTS {quoted(name)}")
     for statement in tables.statements:
         connection.execute(statement)
-    # PRAGMA takes no parameter, and the version is an int that Tables checked.
+    # PRAGMA takes no parameter, and the version is an int that Tables computes.
     connection.execute(f"PRAGMA user_version = {int(tables.version)}")
     return outcome
 

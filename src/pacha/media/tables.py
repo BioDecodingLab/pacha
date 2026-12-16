@@ -28,7 +28,6 @@ from pacha.shared_kernel.files import (
 
 TABLES: Final = Tables(
     module=Module.MEDIA,
-    version=12,
     statements=(
         (
             'CREATE TABLE "backup_password" (\n'

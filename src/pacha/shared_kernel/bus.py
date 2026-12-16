@@ -59,7 +59,7 @@ from pacha.shared_kernel.values import ArrivalKey, Fingerprint
 
 CHECKPOINT_TABLE: Final = "subscriber_checkpoint"
 # Every module's file carries this table, which tools/module_tables adds to the tables of each
-# module, so a change here raises the version of every file and replays every module (S2 of
+# module, so a change here changes the version of every file and replays every module (S2 of
 # D-1061). The count «arrived» reveals a record that landed before the checkpoint later on.
 CHECKPOINT_STATEMENT: Final = (
     'CREATE TABLE "subscriber_checkpoint" (\n'

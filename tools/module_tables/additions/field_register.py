@@ -1,0 +1,155 @@
+"""The columns and tables that the Field register's code keeps beyond its class diagrams.
+
+Entries follow the sorted order of their tables' names, and a second addition of one table
+follows the first, since its columns follow the first's.
+"""
+
+from typing import Final
+
+from tools.module_tables.additions.shared import (
+    RECORD_ORDER,
+    Addition,
+    KeptForCoordinators,
+    flag,
+    optional,
+    required,
+)
+
+
+def _restore_undo(table: str) -> Addition:
+    """Give a table that names a camera the record that last wrote each of its rows."""
+    return Addition(
+        table,
+        "D-674 and D-711: the undo of a camera's restore reads, from the identifier of the "
+        "record that last wrote each row naming the camera, whether that record was made "
+        "since the restore",
+        (optional("record", "TEXT", "RecordId: the shared record that last wrote it"),),
+    )
+
+
+# The Field register's reactions keep the few facts of Media's and Annotation's records that its
+# derived columns need, because a reaction reads records and never another module's file (D-1056,
+# D-1057). Six tables hold them: card_place, failed_card, lost_backup_place, medium_copy,
+# medium_placement and sensitive_sighting. Every row of these six follows from records alone, so
+# a replay rebuilds each of them.
+ADDITIONS: Final[tuple[Addition, ...]] = (
+    Addition(
+        "camera",
+        "D-580 and D-674, with the planner's ruling of 18 November 2026 under D-1114: a "
+        "change names the camera's current record as the record it supersedes, and the "
+        "undo of a restore needs what the restore replaced",
+        (
+            optional("record", "TEXT", "RecordId: the shared record that last wrote it"),
+            optional("superseded_record", "TEXT", "RecordId: the one that record superseded"),
+            optional("last_restore", "TEXT", "CameraRestore: what its undo puts back"),
+        ),
+    ),
+    _restore_undo("camera_event"),
+    _restore_undo("camera_spelling"),
+    Addition(
+        "card_place",
+        "card's period (D-668)",
+        (
+            required("card", "TEXT", "CardId"),
+            required("deployment", "TEXT", "DeploymentId"),
+            required("period", "TEXT", "Interval[DateTime]: from the visit that put it in"),
+            *RECORD_ORDER,
+        ),
+        key=("card",),
+        indexes=(("deployment",),),
+    ),
+    Addition(
+        "contributor",
+        "D-228 and UC-35 V5: a change of the contributors records the removal of each earlier "
+        "one, which a late record for coordinators must not bring back",
+        (optional("removed_at", "TEXT", "Optional[DateTime]: its removal (D-228)"),),
+    ),
+    Addition(
+        "deployment",
+        "D-674 and D-711: a restore stands until its undo, which every computer can make",
+        (
+            optional(
+                "standing_restore",
+                "TEXT",
+                "JSON: what the undo of the standing restore puts back and removes",
+            ),
+            optional(
+                "restore_basis",
+                "TEXT",
+                "SHA-256: what the restore left, which a later record changes",
+            ),
+        ),
+    ),
+    _restore_undo("deployment"),
+    Addition(
+        "failed_card",
+        "failed card (D-668)",
+        (
+            required("card", "TEXT", "CardId"),
+            required("kind", "TEXT", "CardProblem"),
+        ),
+        key=("card",),
+    ),
+    Addition(
+        "lost_backup_place",
+        "lost backup place (D-913)",
+        (
+            required("backup_place", "TEXT", "BackupPlaceId"),
+            required("lost_at", "TEXT", "DateTime (D-371): its first record as lost"),
+        ),
+        key=("backup_place",),
+    ),
+    Addition(
+        "medium_copy",
+        "verified copy (D-913)",
+        (
+            required("id", "TEXT", "the identifier of Media's VerifiedCopy"),
+            required("medium", "TEXT", "MediaId"),
+            required("backup_place", "TEXT", "BackupPlaceId"),
+            flag("counts", "bool: the copy counts as verified"),
+            *RECORD_ORDER,
+        ),
+        indexes=(("medium",), ("backup_place",)),
+    ),
+    Addition(
+        "medium_placement",
+        "medium's placement (D-863, D-949)",
+        (
+            required("record", "TEXT", "RecordId: the CardMedium record that placed it"),
+            required("medium", "TEXT", "MediaId"),
+            optional("sequence", "TEXT", "Optional[SequenceId]: its sequence then"),
+            required("deployment", "TEXT", "DeploymentId: its deployment then"),
+            flag("needs_copy", "bool: its file exists, so a backup must hold it"),
+            required("since", "TEXT", "DateTime (D-371): the record's time"),
+        ),
+        key=("record",),
+        indexes=(("medium",), ("sequence",), ("deployment",)),
+    ),
+    Addition(
+        "sensitive_sighting",
+        "sensitive sighting (D-949)",
+        (
+            required("sequence", "TEXT", "SequenceId"),
+            required("since", "TEXT", "DateTime (D-371): its first such answer or guess"),
+        ),
+        key=("sequence",),
+    ),
+    Addition(
+        "survey",
+        "D-580 and D-674, with the planner's ruling of 18 November 2026 under D-1114: a change "
+        "names the survey's current record as the record it supersedes, and the undo of a "
+        "restore needs what the restore replaced",
+        (
+            optional("record", "TEXT", "RecordId: the shared record that last wrote it"),
+            optional("superseded_record", "TEXT", "RecordId: the one that record superseded"),
+            optional("last_restore", "TEXT", "SurveyRestore: what its undo puts back"),
+        ),
+    ),
+)
+
+
+# Members know a habitat by its number alone, and only the coordinators' folder maps the number
+# to its name (D-999).
+KEPT_FOR_COORDINATORS: Final[tuple[KeptForCoordinators, ...]] = (
+    KeptForCoordinators("habitat", "name", "D-999"),
+)

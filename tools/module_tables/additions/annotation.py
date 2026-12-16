@@ -1,0 +1,313 @@
+"""The columns and tables that Annotation's code keeps beyond its class diagrams.
+
+Entries follow the sorted order of their tables' names, and a second addition of one table
+follows the first, since its columns follow the first's.
+"""
+
+from typing import Final
+
+from tools.module_tables.additions.shared import Addition, flag, optional, required
+from tools.module_tables.columns import Column
+
+# A person's unsaved work never leaves this computer and becomes a record only when she saves it
+# (D-1050), so these tables stay out of the subscriber's REBUILT and a replay keeps their rows.
+_UNSAVED_WORK: Final = (
+    "the planner's ruling of 18 November 2026 under D-1114: a person's unsaved work on this "
+    "computer is no record, so no replay clears it (D-1050, UC-02 E2)"
+)
+
+_FIELD_VERSIONS: Final = (
+    "D-265 and D-580: a change of a field, a value or a number field's setting is a new record "
+    "that supersedes the last one, and D-370: the version that arrives first counts"
+)
+
+_CATALOGUE_VERSIONS: Final = (
+    "D-265 and D-580: a change of the catalogue is a new record that supersedes the last one, "
+    "and D-370: the version that arrives first counts"
+)
+
+_BATCH_LOCK: Final = (
+    "the planner's ruling of 19 November 2026 under D-1114: two acceptances in one millisecond "
+    "give batch identifiers that start with the same instant, so a batch names the lock whose "
+    "acceptance made it, and list_created_batches finds its batches by that name"
+)
+
+# Annotation's reactions to Media's records keep the facts of a medium's file and of a sequence's
+# withdrawal that the batches need, because a reaction reads records and never Media's file
+# (D-1056, D-1057). Each record of a medium is kept, so that a sequence's repair follows the
+# records' times and not the order in which they arrive (D-371, D-694). Nobody answers from
+# damaged media (D-301), and a withdrawn sequence leaves its batch (D-302, D-537).
+_MEDIA_FACTS: Final = (
+    "D-301, D-302 and D-537: a sequence in repair counts among no batch's work until its media "
+    "open again, and a withdrawn sequence leaves the batches that hold it"
+)
+
+ADDITIONS: Final[tuple[Addition, ...]] = (
+    Addition(
+        "annotation_batch",
+        "D-265 and D-580: a change of a batch is a new record that supersedes the last "
+        "one, so the batch keeps the record of its version in force for the next change",
+        (
+            optional(
+                "record",
+                "TEXT",
+                "Optional[RecordId]: the batch's last version",
+            ),
+        ),
+    ),
+    Addition(
+        "annotation_batch_version",
+        "D-265, D-371 and D-694: two coordinators may release one batch on two "
+        "computers, and a release may lose at its arrival, so the batch keeps every "
+        "later version and every computer derives the same version in force from them",
+        (
+            required("id", "TEXT", "RecordId: the record of the version"),
+            required("batch", "TEXT", "BatchId: the annotation batch it versions"),
+            required("supersedes", "TEXT", "RecordId: the version it replaced"),
+            flag("held_off_offer", "bool: the hold off the offer that it gives"),
+            flag("counts", "bool: 0 once the arrival check refused it"),
+        ),
+        indexes=(("batch",),),
+    ),
+    Addition(
+        "answer",
+        "D-265 and D-580: a later version of an answer holds the whole answer, "
+        "its models too, and no class diagram keeps them, so the row keeps the list that "
+        "the answer's first record names",
+        (required("accepted_from", "TEXT", "frozenset[ModelId]: the models she accepted"),),
+    ),
+    Addition(
+        "answer_marking",
+        "D-265, D-580 and D-1091: a later version of an answer may mark its time as "
+        "estimated, versions arrive in any order and the arrival check may refuse one, so "
+        "the answer keeps each version of its author that marks it and every computer "
+        "derives the mark from them",
+        (
+            required("id", "TEXT", "RecordId: the record of the version"),
+            required("answer", "TEXT", "ObservationId: the answer it marks"),
+            required("author", "TEXT", "PersonId: who wrote the version"),
+            flag("counts", "bool: 0 once the arrival check refused it"),
+        ),
+        indexes=(("answer",),),
+    ),
+    Addition(
+        "batch",
+        _BATCH_LOCK,
+        (
+            optional(
+                "partition_lock",
+                "TEXT",
+                "Optional[PartitionLockId]: the lock whose acceptance made the batch",
+            ),
+        ),
+    ),
+    Addition(
+        "batch_act",
+        "D-370 and D-1091: a coordinator's act on batches writes several records into "
+        "one file, which sort at random, so the first record handled judges the act once "
+        "and each other record of it reads that verdict, and a later act reads which "
+        "acts counted on its batches",
+        (
+            required("id", "TEXT", "ActId: the act that each of its records names"),
+            flag("counts", "bool: 1 when the act was the earliest on each batch it names"),
+            required("batches", "TEXT", "JSON list of BatchId: the batches the act names"),
+        ),
+    ),
+    Addition(
+        "catalogue_version",
+        _CATALOGUE_VERSIONS,
+        (
+            required("id", "TEXT", "RecordId: the record of the version"),
+            required("entity", "TEXT", "the individual or characteristic it versions"),
+            required("number", "INTEGER", "int: 1 for the record that creates it"),
+            optional("supersedes", "TEXT", "Optional[RecordId]: the version replaced"),
+            required("body", "TEXT", "JSON: the entity as the version gives it"),
+            optional("arrived_stamp", "TEXT", "Optional[DateTime] (D-1091): its arrival"),
+            required("counts", "INTEGER", "bool: judged once, when the record arrives"),
+        ),
+    ),
+    Addition(
+        "characteristic",
+        _CATALOGUE_VERSIONS,
+        (required("record", "TEXT", "RecordId: the record of the version shown"),),
+    ),
+    Addition(
+        "closed_guide",
+        _UNSAVED_WORK,
+        (required("person", "TEXT", "PersonId: who skipped or finished the guide"),),
+        key=("person",),
+    ),
+    # Records of one file share a stamp, so the draw needs a version's record too to
+    # tell whether the version had arrived before an answer of the same file (D-1091).
+    Addition(
+        "consensus_rule",
+        "D-1091 and D-1095: the draw reads the version in force at an arrival",
+        (required("arrived_record", "TEXT", "RecordId: the record of its arrival"),),
+    ),
+    # The draw of the random check and the blank sweep reads when each field of a
+    # sequence last became Final and whether it is Final as blank (D-1085, D-1095).
+    Addition(
+        "field_of_a_sequence",
+        "D-1085 and D-1095: the draw reads the arrival that made a sequence's last field Final",
+        (
+            optional("final_stamp", "TEXT", "Optional[DateTime]: when it last became Final"),
+            optional("final_record", "TEXT", "Optional[RecordId]: that arrival's record"),
+            Column(
+                "final_blank",
+                "INTEGER",
+                nullable=True,
+                note="Optional[bool]: Final as blank",
+                flag=True,
+            ),
+        ),
+        indexes=(("sequence",),),
+    ),
+    Addition(
+        "field_of_a_sequence_final_values",
+        "the planner's ruling of 26 November 2026 under D-1114: the values that each "
+        "Final field took (A84) lie beside its state, so a query or another module's view "
+        "reads them without running the consensus rule again (D-1046)",
+        (
+            required("field_of_a_sequence", "TEXT", "A84: FieldOfASequence, Final"),
+            required("field_value", "TEXT", "A84: FieldValue, a value it reached"),
+        ),
+        key=("field_of_a_sequence", "field_value"),
+    ),
+    Addition(
+        "field_value",
+        "the planner's ruling of 18 November 2026 under D-1114: UC-43 shows a field's "
+        "values in order, and the agreement on the life stage reads that order (D-793)",
+        (required("position", "INTEGER", "int: its place in its field's list, from 0"),),
+    ),
+    Addition(
+        "field_version",
+        _FIELD_VERSIONS,
+        (
+            required("id", "TEXT", "RecordId: the record of the version"),
+            required("entity", "TEXT", "the field, value or setting it versions"),
+            required("record_type", "TEXT", "the record's type: its kind of entity"),
+            required("number", "INTEGER", "int: 1 for the record that creates it"),
+            optional("supersedes", "TEXT", "Optional[RecordId]: the version replaced"),
+            required("body", "TEXT", "JSON: the entity as the version gives it"),
+            optional("arrived_stamp", "TEXT", "Optional[DateTime] (D-1091): its arrival"),
+            required("counts", "INTEGER", "bool: judged once, when the record arrives"),
+        ),
+        indexes=(("entity",),),
+    ),
+    Addition(
+        "individual",
+        _CATALOGUE_VERSIONS,
+        (
+            required("version", "INTEGER", "int: the number of the version shown"),
+            required("record", "TEXT", "RecordId: the record of the version shown"),
+        ),
+    ),
+    Addition(
+        "last_batch_size",
+        _UNSAVED_WORK,
+        (
+            required("coordinator", "TEXT", "PersonId"),
+            required("kind", "TEXT", "BatchKind"),
+            required("size", "INTEGER", "int: the size of her last accepted request"),
+        ),
+        key=("coordinator", "kind"),
+    ),
+    Addition(
+        "medium_file_state",
+        _MEDIA_FACTS,
+        (
+            required("record", "TEXT", "RecordId: one counted CardMedium record"),
+            required("medium", "TEXT", "MediaId: the medium that the record gives"),
+            required("sequence", "TEXT", "SequenceId: its sequence by that record"),
+            required("file_state", "TEXT", "FileState: its file by that record"),
+            required("recorded_at", "TEXT", "DateTime (D-371): the record's time"),
+        ),
+        key=("record",),
+        indexes=(("medium",), ("sequence",)),
+    ),
+    Addition(
+        "reference_photo",
+        _CATALOGUE_VERSIONS,
+        (required("record", "TEXT", "RecordId: the photo's last record"),),
+    ),
+    Addition(
+        "reference_photo_change",
+        _CATALOGUE_VERSIONS,
+        (
+            required("id", "TEXT", "RecordId: the photo's record or its removal"),
+            required("photo", "TEXT", "ReferencePhotoId: the photo it changes"),
+            required("act", "TEXT", "RecordId: the individual's version of the act"),
+            required("change", "TEXT", "PhotoChange: added, best or removed"),
+            required("body", "TEXT", "JSON: the photo as the change leaves it"),
+        ),
+    ),
+    # The draw leaves out the rows of a track that a counted removal ended, and only from
+    # the removal's arrival, so every computer draws the sequence at that arrival
+    # (D-1085, D-1091).
+    Addition(
+        "removal_record",
+        "D-1085 and D-1091: the draw reads when a removal ended a drawn track",
+        (
+            optional(
+                "arrived_at",
+                "TEXT",
+                "Optional[DateTime]: when a counted removal of a track arrived",
+            ),
+        ),
+        indexes=(("removed",),),
+    ),
+    # A drawn field keeps its entry while it stays Final, so a later draw of its sequence
+    # compares the field's last Final arrival with the earlier draw's, record included,
+    # since records of one file share a stamp (D-731, D-1091).
+    Addition(
+        "review_queue_entry",
+        "D-731 and D-1091: a later draw reads the arrival of an earlier draw's entry",
+        (optional("entered_queue_record", "TEXT", "Optional[RecordId]: that arrival's record"),),
+    ),
+    Addition(
+        "sequence_repair",
+        _MEDIA_FACTS,
+        (
+            required("sequence", "TEXT", "SequenceId"),
+            flag("in_repair", "bool: a medium of it is unreadable now"),
+            optional(
+                "returned_at",
+                "TEXT",
+                "Optional[DateTime] (D-371): the record that ended its last repair",
+            ),
+        ),
+        key=("sequence",),
+    ),
+    Addition(
+        "sequence_withdrawal",
+        _MEDIA_FACTS,
+        (
+            required("sequence", "TEXT", "SequenceId"),
+            required("withdrawn_at", "TEXT", "DateTime (D-371): the record's time"),
+            required("record", "TEXT", "RecordId: the first record that withdrew it"),
+        ),
+        key=("sequence",),
+    ),
+    Addition(
+        "unsaved_answer",
+        _UNSAVED_WORK,
+        (
+            required("annotator", "TEXT", "PersonId: who set the sequence aside"),
+            required("sequence", "TEXT", "SequenceId: the sequence set aside"),
+            required("answer", "TEXT", "JSON: her SequenceAnswer so far"),
+            required("place", "INTEGER", "int: the order in which the work was kept, from 1"),
+        ),
+        key=("annotator", "sequence"),
+    ),
+    Addition(
+        "unsaved_field_work",
+        _UNSAVED_WORK,
+        (
+            required("member", "TEXT", "PersonId: who set the field aside"),
+            required("field_of_a_sequence", "TEXT", "FieldOfASequenceId"),
+            required("work", "TEXT", "JSON: her UnsavedWork so far"),
+            required("place", "INTEGER", "int: the order in which the work was kept, from 1"),
+        ),
+        key=("member", "field_of_a_sequence"),
+    ),
+)

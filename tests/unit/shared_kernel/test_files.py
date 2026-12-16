@@ -38,12 +38,10 @@ from pacha.shared_kernel.files import (
 
 PEOPLE = Tables(
     Module.SYNCHRONISATION,
-    1,
     ('CREATE TABLE "person" ("id" TEXT NOT NULL PRIMARY KEY, "name" TEXT) STRICT',),
 )
 PEOPLE_2 = dataclasses.replace(
     PEOPLE,
-    version=2,
     statements=('CREATE TABLE "person" ("id" TEXT NOT NULL PRIMARY KEY, "age" INTEGER) STRICT',),
 )
 # Each type of a STRICT column draws the values that the column accepts.
@@ -74,12 +72,38 @@ def test_each_module_has_one_file_named_after_its_package(tmp_path: Path) -> Non
     assert own_file_path(tmp_path, Module.FIELD_REGISTER) == tmp_path / "field_register.sqlite3"
 
 
-@pytest.mark.parametrize(("version", "statements"), [(0, ("CREATE TABLE t (a)",)), (1, ())])
-def test_tables_without_a_version_of_1_or_without_a_statement_are_refused(
-    version: int, statements: tuple[str, ...]
+def test_tables_without_a_statement_are_refused() -> None:
+    with pytest.raises(ValueError, match="at least one statement"):
+        Tables(Module.MEDIA, ())
+
+
+@given(
+    st.sampled_from(Module),
+    st.sampled_from(Module),
+    st.lists(st.text(alphabet=st.characters(exclude_categories=["Cs"])), min_size=1),
+)
+def test_equal_statements_give_equal_versions_within_the_range_of_user_version(
+    one: Module, other: Module, statements: list[str]
 ) -> None:
-    with pytest.raises(ValueError, match=r"version of 1 or more|at least one statement"):
-        Tables(Module.MEDIA, version, statements)
+    version = Tables(one, tuple(statements)).version
+
+    assert Tables(other, tuple(statements)).version == version
+    assert 1 <= version <= 2_147_483_647
+
+
+@pytest.mark.parametrize(
+    ("statements", "version"),
+    [
+        (("CREATE TABLE a (x)",), 1_618_485_540),
+        (("CREATE TABLE a (x, y)",), 1_627_485_226),
+        # Two statements join, in their order, with a blank line before the hash.
+        (("CREATE TABLE b (y)", "CREATE TABLE a (x)"), 1_901_753_224),
+    ],
+)
+def test_the_version_comes_from_the_first_four_bytes_of_the_statements_digest(
+    statements: tuple[str, ...], version: int
+) -> None:
+    assert Tables(Module.MEDIA, statements).version == version
 
 
 def test_only_a_current_file_needs_no_replay() -> None:
@@ -93,7 +117,7 @@ def test_a_new_file_gets_its_tables_its_version_and_wal_mode(
 
     assert outcome is TablesOutcome.CREATED
     assert _names(connection) == ["person"]
-    assert connection.execute("PRAGMA user_version").fetchone() == (1,)
+    assert connection.execute("PRAGMA user_version").fetchone() == (PEOPLE.version,)
     assert connection.execute("PRAGMA journal_mode").fetchone() == ("wal",)
     # FULL is 2: each commit waits for the disk (QA-4, D-577).
     assert connection.execute("PRAGMA synchronous").fetchone() == (2,)
@@ -124,7 +148,7 @@ def test_a_file_at_another_version_gets_the_new_tables_empty(
     assert _names(connection) == ["person"]
     assert connection.execute("SELECT * FROM person").fetchall() == []
     assert [row[1] for row in connection.execute("PRAGMA table_info(person)")] == ["id", "age"]
-    assert connection.execute("PRAGMA user_version").fetchone() == (2,)
+    assert connection.execute("PRAGMA user_version").fetchone() == (PEOPLE_2.version,)
 
 
 def test_a_file_with_tables_but_no_version_is_replaced(connection: sqlite3.Connection) -> None:
@@ -137,13 +161,13 @@ def test_a_file_with_tables_but_no_version_is_replaced(connection: sqlite3.Conne
 
 def test_a_failing_statement_leaves_the_earlier_tables(connection: sqlite3.Connection) -> None:
     prepare_own_file(connection, PEOPLE)
-    broken = Tables(Module.SYNCHRONISATION, 2, ("CREATE TABLE ok (a)", "CREATE TABLE ("))
+    broken = Tables(Module.SYNCHRONISATION, ("CREATE TABLE ok (a)", "CREATE TABLE ("))
 
     with pytest.raises(sqlite3.OperationalError):
         prepare_own_file(connection, broken)
 
     assert _names(connection) == ["person"]
-    assert connection.execute("PRAGMA user_version").fetchone() == (1,)
+    assert connection.execute("PRAGMA user_version").fetchone() == (PEOPLE.version,)
 
 
 def test_a_file_that_cannot_run_in_wal_mode_is_refused() -> None:

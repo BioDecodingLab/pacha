@@ -1,0 +1,184 @@
+"""The columns and tables that Media's code keeps beyond its class diagrams.
+
+Entries follow the sorted order of their tables' names, and a second addition of one table
+follows the first, since its columns follow the first's.
+"""
+
+from typing import Final
+
+from tools.module_tables.additions.shared import Addition, flag, optional, required
+
+ADDITIONS: Final[tuple[Addition, ...]] = (
+    Addition(
+        "card_medium",
+        "D-584 and TC-11: the store finds a medium's copy again by its path in the card's "
+        "folder, which the file name alone cannot give, since two folders of a card may "
+        "hold the same name",
+        (
+            required(
+                "store_path",
+                "TEXT",
+                "PurePosixPath: the path of the copy in the local store",
+            ),
+            # A card that moves whole keeps no trace of the deployment it left, so each
+            # moved medium keeps it for the move's result (UC-14 V3.2, MQ8).
+            optional(
+                "moved_from",
+                "TEXT",
+                "Optional[DeploymentId]: the deployment it left at its latest move",
+            ),
+        ),
+    ),
+    # The class diagram gives a medium only the camera's serial number, while the Field
+    # register proposes a camera's make and model from its last card's photos and warns
+    # when they differ, so each medium keeps both names as its file writes them.
+    Addition(
+        "card_medium",
+        "the planner's ruling of 21 November 2026 under D-1114: a medium keeps the make "
+        "and the model that its file names (UC-12 V6.1, E7; D-623)",
+        (
+            optional("camera_make", "TEXT", "Optional[str]: the make its file names"),
+            optional("camera_model", "TEXT", "Optional[str]: the model its file names"),
+        ),
+    ),
+    # Nothing of a cancelled card may reach the cloud store (D-574), so no record can
+    # carry the cancel. This computer alone notes the card discarded whole and its removed
+    # copies, which the archive's result shows (UC-14 V10.2; MQ12).
+    Addition(
+        "discarded_import",
+        "cancelled card (UC-14 V10.2)",
+        (
+            required("card", "TEXT", "CardId: the card that the cancel discarded"),
+            required("discarded_at", "TEXT", "DateTime (D-371): the cancel"),
+            required("removed_files", "INTEGER", "int: the copies that it removed"),
+        ),
+        key=("card",),
+    ),
+    Addition(
+        "held_sequence",
+        "hold on a sequence (D-681)",
+        (
+            required("id", "TEXT", "RecordId: the record that holds the sequence"),
+            required("sequence", "TEXT", "SequenceId: the sequence held"),
+            required("hold", "TEXT", "SequenceHold: an answer or a batch"),
+            optional("batch", "TEXT", "Optional[BatchId]: the batch that holds it"),
+        ),
+    ),
+    # The design reads what a restore returned from the backup place, and no port keeps
+    # it, while a medium's rows cannot tell a file that a run wrote from one that never
+    # left, nor a healthy file whose restore failed its check from one that never ran.
+    # This computer alone notes each run's request, the files it restored and verified,
+    # and the files that failed their check, so the result shows what the run did and a
+    # request that no run served shows nothing (UC-14 V5.2, UC-15 V5.4, E6.3; RQ4 and
+    # RQ6 in docs/design/media.md).
+    Addition(
+        "restore_failure",
+        "file that a run failed (UC-15 V5.4)",
+        (
+            required("task", "TEXT", "TaskId: the restore run that failed the file"),
+            required("media", "TEXT", "MediaId: the medium whose file failed its check"),
+        ),
+        key=("task", "media"),
+    ),
+    Addition(
+        "restore_run",
+        "restore run (UC-14 V5.2, UC-15 V5.4)",
+        (
+            required("task", "TEXT", "TaskId: the task of the list that ran the restore"),
+            optional("backup_place", "TEXT", "Optional[BackupPlaceId]: the place named"),
+            optional("deployment", "TEXT", "Optional[DeploymentId]: the deployment named"),
+            flag("coordinators_part_opened", "bool: the password opened that part"),
+        ),
+        key=("task",),
+    ),
+    Addition(
+        "restored_file",
+        "file that a run restored (UC-14 V5.2)",
+        (
+            required("task", "TEXT", "TaskId: the restore run that wrote the file"),
+            required("media", "TEXT", "MediaId: the medium whose file returned"),
+            required("folder", "TEXT", "FolderKind: the folder it returned to"),
+        ),
+        key=("task", "media"),
+    ),
+    # Two computers that import one card at once may both record a file, and a cancel
+    # withdraws only its own records, so each row keeps the records that gave it: a
+    # discarded card drops a row only when no other record keeps it (UC-14 E16.1). The
+    # grouping's record of a medium only places it, so it keeps no row (UC-14 V15.2).
+    Addition(
+        "row_record",
+        "record behind a row (UC-14 E16.1)",
+        (
+            required("record", "TEXT", "RecordId"),
+            optional("record_type", "TEXT", "Optional[str]: empty until it arrives"),
+            optional("row", "TEXT", "Optional[str]: the row it gave; empty until then"),
+            flag("discarded", "bool: a discarded card names it, so it no longer counts"),
+            flag("keeps_row", "bool: a recording; a grouping's record keeps no medium"),
+            optional("sequence", "TEXT", "Optional[SequenceId]: where a grouping places it"),
+            # A backup run's record dates the run, which its row cannot, so the reads
+            # tell the place's latest run from the one before it (MB18).
+            optional(
+                "recorded_at",
+                "TEXT",
+                "Optional[DateTime] (D-371): the record's time; empty until it arrives",
+            ),
+            # A placement that arrives before every recording of its medium has no row
+            # to write, so it keeps its body until a recording gives the row (MC10).
+            optional("body", "TEXT", "Optional[str]: a waiting placement's body, as JSON"),
+            # The local store also holds the cards imported here, so the key that signed
+            # a medium's recording tells an imported file from one that an assignment
+            # brought and removes at its end (UC-01 main.4).
+            optional(
+                "computer",
+                "TEXT",
+                "Optional[ComputerKeyId]: the key that signed it; empty until it arrives",
+            ),
+        ),
+        key=("record",),
+        indexes=(("row",),),
+    ),
+    # The check of the cloud store marks a medium unverified on the computer that finds it
+    # altered or missing, and no record carries the mark (UC-10 E20.2). This computer
+    # alone keeps the finding, so a rebuild from the record files leaves it, and the next
+    # check ends it once the file matches again. The kept state is the one that the
+    # records gave the medium before the mark, and each record of the medium that leaves
+    # the mark updates it. Every run that finds the problem, a check or a download, sets
+    # last_found_at to its own time, while found_at stays as the first run set it. A
+    # record that gives the state a time later than last_found_at ends the mark, and a
+    # replay of older records leaves it (SC4 in docs/design/media.md). A download that
+    # fits lifts only a mark that a download set, and a download that finds a problem
+    # under the check's mark sets only last_found_at (SC9).
+    Addition(
+        "store_finding",
+        "finding in the store (UC-10 E20, E24)",
+        (
+            required("id", "TEXT", "the medium for a mark, or the folder and the name"),
+            required("problem", "TEXT", "StoreProblem: what the check found"),
+            required("folder", "TEXT", "FolderKind: the folder that holds or lacks it"),
+            required("name", "TEXT", "str: the file's name in the cloud store"),
+            optional("medium", "TEXT", "Optional[MediaId]: the medium it concerns"),
+            required("found_at", "TEXT", "DateTime (D-371): the first run that found it"),
+            required("last_found_at", "TEXT", "DateTime (D-371): the latest run that found it"),
+            flag("removed", "bool: the check removed the file"),
+            flag("by_download", "bool: a download of this computer set the mark"),
+            optional("kept_state", "TEXT", "Optional[FileState]: the state before a mark"),
+            optional("kept_reason", "TEXT", "Optional[str]: its reason before the mark"),
+            optional("kept_since", "TEXT", "Optional[DateTime]: its time before the mark"),
+        ),
+        key=("id",),
+    ),
+    # Annotation decides whether a take counts and when its assignment ends, but its file
+    # keeps no computer, so Media notes the computer that signed each take and brings the
+    # media only to the holder's own computer (UC-01 main.4).
+    Addition(
+        "taken_batch",
+        "take (UC-01 main.4)",
+        (
+            required("id", "TEXT", "AssignmentId: the take's record"),
+            required("batch", "TEXT", "BatchId: the batch taken"),
+            required("holder", "TEXT", "PersonId: the person who took it"),
+            required("computer", "TEXT", "ComputerKeyId: the key that signed the take"),
+        ),
+        key=("id",),
+    ),
+)

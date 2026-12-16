@@ -17,7 +17,6 @@ from pacha.shared_kernel.files import Module, OwnFile, Tables, own_file_path
 
 TABLES: Final = Tables(
     module=Module.DESKTOP_SHELL,
-    version=7,
     statements=(
         (
             'CREATE TABLE "background_task" (\n'

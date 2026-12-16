@@ -22,10 +22,11 @@ the same tables from the same diagrams:
    says (C52 of D-1079, D-1091), and ``subscriber_reactions``, in which it keeps the declaration
    of its reactions (C13 of D-1066).
 8. The columns and tables that a module's code keeps beyond its diagrams come from
-   ``ADDITIONS`` of additions.py, each with the decision behind it, after the diagrams' own.
+   ``ADDITIONS`` of the additions package, one file per module, each with the decision behind
+   it, after the diagrams' own.
 9. A mandatory column that only coordinators read admits NULL, since a computer without the
-   coordinators' folder keeps the row without it; ``KEPT_FOR_COORDINATORS`` of additions.py
-   names each such column with its decision.
+   coordinators' folder keeps the row without it; ``KEPT_FOR_COORDINATORS`` of the additions
+   package names each such column with its decision.
 
 No column declares a foreign key: the records are the truth (D-265), and a read model replays
 them in their arrival order, which may name a row before the record that creates it arrives.
