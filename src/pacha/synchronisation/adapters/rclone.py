@@ -55,6 +55,7 @@ from pacha.synchronisation.adapters.network_drives import (
     SystemNetworkDrives,
 )
 from pacha.synchronisation.adapters.rclone_replies import FolderListing, FsInfo, Listing
+from pacha.synchronisation.adapters.store_replies import error_of
 from pacha.synchronisation.domain import (
     COORDINATORS_FOLDER,
     SHARED_FOLDER,
@@ -282,7 +283,7 @@ class RcloneControl:
         if answer.status_code == _NOT_FOUND:
             raise StoredFileMissingError(text)
         message = f"rclone refused {method} {url} with status {answer.status_code}: {text}"
-        raise CloudStoreError(message)
+        raise error_of(text)(message)
 
 
 class RcloneDaemon:

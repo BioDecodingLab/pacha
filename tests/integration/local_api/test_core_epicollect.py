@@ -26,8 +26,9 @@ from pacha.field_register.client_apps import CLIENT_APP_FILE, ClientApp, Keyring
 from pacha.local_api import core
 from pacha.local_api.app import create_app
 from pacha.local_api.changes import ChangeFeed
-from pacha.local_api.core import Core, CoreThread, KernelPorts, NoRecordFileRead
+from pacha.local_api.core import Core, CoreThread, KernelPorts
 from pacha.local_api.launch_key import LaunchKey
+from pacha.local_api.no_record_file_read import NoRecordFileRead
 from pacha.shared_kernel.dtos import ImportRequest, Period, SharedFolder
 from pacha.shared_kernel.enumerations import VisitAction
 from pacha.shared_kernel.identifiers import PersonId

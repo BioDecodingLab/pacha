@@ -17144,6 +17144,23 @@ export interface components {
          */
         ClosureReason: "Replaced" | "Cancelled" | "HandedBackElsewhere";
         /**
+         * CloudNeededRefusal
+         * @description The body of a command that needs the cloud store while the store takes no such write.
+         *
+         *     Attributes:
+         *         store: Whether the store refuses this computer's writes, is full or keeps only its
+         *             reserve, which the window names to the person (UC-10 E3.1).
+         */
+        CloudNeededRefusal: {
+            /**
+             * Exception
+             * @default CloudNeeded
+             * @constant
+             */
+            exception: "CloudNeeded";
+            store: components["schemas"]["StoreWrites"];
+        };
+        /**
          * CodeProposal
          * @description Holds the code proposal that get_code_proposal returns.
          */
@@ -34928,6 +34945,17 @@ export interface components {
          */
         StorageUnit: "Megabyte" | "Gigabyte";
         /**
+         * StoreWrites
+         * @description Whether the cloud store takes this computer's writes, as its last exchange found.
+         *
+         *     The enforcement point of the local API reads it through Synchronisation and membership's
+         *     view. While it is not ``Accepted``, the point refuses every command that the table of acts
+         *     ``STORE_ACTS`` does not let through: answers, messages, the acts of the reserve and the acts
+         *     without a record still save, and queries still answer (D-594, D-891).
+         * @enum {string}
+         */
+        StoreWrites: "Accepted" | "ReserveOnly" | "Full" | "Refused";
+        /**
          * SuggestionReason
          * @description The values that DeletedEntrySuggestion.reason takes.
          * @enum {string}
@@ -37120,6 +37148,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     accept_calibration: {
@@ -37203,6 +37240,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -37290,6 +37336,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     accept_proposals: {
@@ -37373,6 +37428,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -37460,6 +37524,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     assign_batch: {
@@ -37545,6 +37618,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     cancel_assignment: {
@@ -37621,6 +37703,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     cancel_batch: {
@@ -37695,6 +37786,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -37782,6 +37882,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     change_field_readers: {
@@ -37856,6 +37965,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -37943,6 +38061,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     close_guide: {
@@ -38017,6 +38144,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -38338,6 +38474,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     create_individual: {
@@ -38421,6 +38566,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -38508,6 +38662,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     decline_calibration: {
@@ -38584,6 +38747,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     delete_batch: {
@@ -38658,6 +38830,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -38745,6 +38926,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     delete_field_value: {
@@ -38828,6 +39018,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -38915,6 +39114,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     delete_observation_field: {
@@ -39000,6 +39208,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     discard_assignment_answers: {
@@ -39074,6 +39291,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -39152,6 +39378,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     doubt_field: {
@@ -39226,6 +39461,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -39304,6 +39548,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     erase_message_text: {
@@ -39378,6 +39631,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -39465,6 +39727,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     exclude_person_answers: {
@@ -39539,6 +39810,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -39626,6 +39906,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     free_unanswered_sequences: {
@@ -39700,6 +39989,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -46801,6 +47099,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     give_stretch: {
@@ -46884,6 +47191,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -46971,6 +47287,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     hand_back_overdue_assignments: {
@@ -47045,6 +47370,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -47132,6 +47466,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     lift_field_restriction: {
@@ -47206,6 +47549,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -47291,6 +47643,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -52337,6 +52698,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     mark_time_estimated: {
@@ -52413,6 +52783,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     mark_values_shown_first: {
@@ -52487,6 +52866,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -52574,6 +52962,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     merge_values: {
@@ -52659,6 +53056,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     open_field_answers: {
@@ -52733,6 +53139,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -52811,6 +53226,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     open_field_messages: {
@@ -52885,6 +53309,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -52963,6 +53396,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     open_sequence_answers: {
@@ -53037,6 +53479,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -53124,6 +53575,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     prepare_calibration: {
@@ -53198,6 +53658,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -53285,6 +53754,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     record_answer: {
@@ -53368,6 +53846,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -53455,6 +53942,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     record_sequence_answers: {
@@ -53538,6 +54034,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -53625,6 +54130,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     release_batch: {
@@ -53701,6 +54215,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     release_prioritised_set: {
@@ -53775,6 +54298,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -53862,6 +54394,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     return_to_calibration: {
@@ -53936,6 +54477,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -54023,6 +54573,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     set_aside_sequence: {
@@ -54106,6 +54665,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -54193,6 +54761,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     set_calibration_schedule: {
@@ -54269,6 +54846,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     set_experts_check: {
@@ -54343,6 +54929,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -54430,6 +55025,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     supersede_earlier_answer: {
@@ -54504,6 +55108,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -54591,6 +55204,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     undo_merge: {
@@ -54665,6 +55287,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -54752,6 +55383,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     update_consensus_rule: {
@@ -54835,6 +55475,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -54922,6 +55571,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     update_observation_field: {
@@ -55005,6 +55663,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -55092,6 +55759,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     cancel_task: {
@@ -55168,6 +55844,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     dismiss_task: {
@@ -55242,6 +55927,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -55327,6 +56021,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -56029,6 +56732,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     recover_background_work: {
@@ -56105,6 +56817,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     retry_task: {
@@ -56179,6 +56900,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -56266,6 +56996,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     answer_register_notes_line: {
@@ -56340,6 +57079,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -56427,6 +57175,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     confirm_import: {
@@ -56512,6 +57269,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     confirm_visit_changes: {
@@ -56586,6 +57352,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -56664,6 +57439,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     correct_register_camera_grouping: {
@@ -56738,6 +57522,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -56825,6 +57618,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     create_cameras: {
@@ -56899,6 +57701,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -56986,6 +57797,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     create_survey: {
@@ -57069,6 +57889,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -57156,6 +57985,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     delete_deployment: {
@@ -57239,6 +58077,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -57326,6 +58173,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     disconnect_epicollect_project: {
@@ -57400,6 +58256,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -60460,6 +61325,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     list_camera_restore_conflicts: {
@@ -62573,6 +63447,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     record_deployment_without_media: {
@@ -62649,6 +63532,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     record_habitat: {
@@ -62723,6 +63615,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -62810,6 +63711,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     record_reference_distance: {
@@ -62884,6 +63794,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -62971,6 +63890,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     replace_epicollect_client_app: {
@@ -63045,6 +63973,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -63132,6 +64069,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     restore_deployment: {
@@ -63215,6 +64161,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -63302,6 +64257,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     save_form_mapping: {
@@ -63376,6 +64340,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -63463,6 +64436,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     undo_deployment_restore: {
@@ -63546,6 +64528,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -63633,6 +64624,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     undo_survey_restore: {
@@ -63716,6 +64716,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -63803,6 +64812,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     update_deployment: {
@@ -63886,6 +64904,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -63973,6 +65000,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     back_up_media: {
@@ -64058,6 +65094,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     correct_clock: {
@@ -64132,6 +65177,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -64375,6 +65429,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     free_space: {
@@ -64449,6 +65512,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -67344,6 +68416,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     import_card: {
@@ -67427,6 +68508,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -69455,6 +70545,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     move_media: {
@@ -69529,6 +70628,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -69607,6 +70715,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     record_backup_place_lost: {
@@ -69683,6 +70800,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     record_card_problem: {
@@ -69757,6 +70883,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -69844,6 +70979,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     remove_sequence_from_batch: {
@@ -69920,6 +71064,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     restart_photo_transfer: {
@@ -69994,6 +71147,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -70081,6 +71243,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     save_folder_mapping: {
@@ -70155,6 +71326,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -70233,6 +71413,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     send_sequence_to_repair: {
@@ -70307,6 +71496,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -70385,6 +71583,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     set_backup_password: {
@@ -70461,6 +71668,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     abandon_dataset_version: {
@@ -70535,6 +71751,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -70622,6 +71847,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     add_scope_to_retraining_request: {
@@ -70707,6 +71941,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     begin_dataset_version: {
@@ -70781,6 +72024,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -70868,6 +72120,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     cancel_inference_run: {
@@ -70951,6 +72212,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -71038,6 +72308,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     configure_training_run_from_checkpoint: {
@@ -71121,6 +72400,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -71286,6 +72574,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     delete_evaluation: {
@@ -71369,6 +72666,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -71456,6 +72762,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     delete_model_weights: {
@@ -71541,6 +72856,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     delete_retired_weight_files: {
@@ -71615,6 +72939,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -71702,6 +73035,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     doubt_model_label: {
@@ -71776,6 +73118,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -71854,6 +73205,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     end_review_notice: {
@@ -71930,6 +73290,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     fail_evaluation: {
@@ -72004,6 +73373,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -72089,6 +73467,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -77570,6 +78957,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     list_active_inference_runs: {
@@ -80532,6 +81928,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     post_decision_notice: {
@@ -80606,6 +82011,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -80684,6 +82098,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     queue_training_run: {
@@ -80758,6 +82181,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -80836,6 +82268,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     record_hpc_evaluation: {
@@ -80910,6 +82351,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -80997,6 +82447,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     record_hpc_training_run: {
@@ -81071,6 +82530,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -81158,6 +82626,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     reject_model: {
@@ -81243,6 +82720,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     restart_evaluation_training: {
@@ -81317,6 +82803,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -81395,6 +82890,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     retry_inference_run: {
@@ -81469,6 +82973,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -81556,6 +83069,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     set_acceptance_targets: {
@@ -81639,6 +83161,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -81726,6 +83257,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     set_current_model: {
@@ -81809,6 +83349,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -81896,6 +83445,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     set_species_minimums: {
@@ -81979,6 +83537,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -82066,6 +83633,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     start_experiment_series: {
@@ -82140,6 +83716,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -82227,6 +83812,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     start_training_run: {
@@ -82312,6 +83906,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     time_models: {
@@ -82386,6 +83989,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -82473,6 +84085,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     update_category_mappings: {
@@ -82549,6 +84170,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     withdraw_category_automation: {
@@ -82623,6 +84253,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -82710,6 +84349,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     withdraw_training_run: {
@@ -82795,6 +84443,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     export_package: {
@@ -82878,6 +84535,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -84534,6 +86200,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     list_detection_counts_by_level: {
@@ -85078,6 +86753,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     anonymise_person: {
@@ -85161,6 +86845,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -85248,6 +86941,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     change_language: {
@@ -85324,6 +87026,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     countersign_key_registration: {
@@ -85398,6 +87109,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -85485,6 +87205,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     delete_person: {
@@ -85570,6 +87299,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     disconnect_computer: {
@@ -85644,6 +87382,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -85731,6 +87478,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     found_organisation: {
@@ -85805,6 +87561,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -89246,6 +91011,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     pack_bundles: {
@@ -89320,6 +91094,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -89407,6 +91190,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     reject_key_registration: {
@@ -89481,6 +91273,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -89559,6 +91360,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     replace_storage_client: {
@@ -89635,6 +91445,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     revoke_computer_key: {
@@ -89709,6 +91528,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };
@@ -89796,6 +91624,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     synchronise: {
@@ -89881,6 +91718,15 @@ export interface operations {
                     "application/json": components["schemas"]["UnavailableRefusal"];
                 };
             };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
         };
     };
     update_person: {
@@ -89964,6 +91810,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
                 };
             };
         };

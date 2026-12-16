@@ -10,7 +10,8 @@ from typing import Final
 
 import pytest
 
-from pacha.local_api.core import FOLDER_TABLE, OrganisationFolderUnknownError
+from pacha.local_api.core import FOLDER_TABLE
+from pacha.local_api.no_record_file_read import OrganisationFolderUnknownError
 from pacha.local_api.running import KeptFolderRule, running_parts
 from pacha.shared_kernel.dtos import SharedFolder
 from pacha.synchronisation.adapters.key_store import KeyringSecretStore
