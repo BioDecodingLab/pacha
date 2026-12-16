@@ -1,17 +1,15 @@
-"""Write each module's tables.py from its plan, and keep the version of its tables.
+"""Write each module's tables.py from its plan.
 
-A module's tables.py holds its statements, its version and the function by which the module
-opens its own file for writing. The Field register and Media map their rows with Peewee
+A module's tables.py holds its statements and the function by which the module opens its own
+file for writing. The file names no version: the version of the tables follows the statements
+(pacha.shared_kernel.files.Tables). The Field register and Media map their rows with Peewee
 (D-1050, D-1087), so their files add one row model per table. The other modules write through
 Python's sqlite3.
 """
 
-import hashlib
-import json
 import keyword
 import re
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
@@ -19,11 +17,10 @@ import peewee
 
 from pacha.shared_kernel.files import Module
 from tools.module_tables.columns import Column
-from tools.module_tables.design import HERE, ModuleDesign
+from tools.module_tables.design import ModuleDesign
 from tools.module_tables.rules import INTEGER, REAL, Table, plan, statements
 from tools.skeletons.output import formatted
 
-VERSIONS: Final = HERE / "versions.json"
 PEEWEE_MODULES: Final = frozenset({Module.FIELD_REGISTER, Module.MEDIA})
 TITLES: Final[Mapping[Module, str]] = {
     Module.ANNOTATION: "Annotation",
@@ -43,85 +40,11 @@ _TAKEN: Final = frozenset(dir(peewee.Model)) | frozenset(keyword.kwlist)
 _FIELDS: Final = {INTEGER: "IntegerField", REAL: "FloatField"}
 
 
-@dataclass(frozen=True)
-class Version:
-    """The version of one module's tables and the digest of the statements that carry it.
-
-    Attributes:
-        number: The version, from 1 on.
-        digest: The SHA-256 of the statements, joined by blank lines.
-    """
-
-    number: int
-    digest: str
-
-
-def digest_of(texts: Iterable[str]) -> str:
-    """Give the digest by which the ledger notices a change of a module's statements.
-
-    Args:
-        texts: The module's statements.
-
-    Returns:
-        The SHA-256 of the statements joined by blank lines, in hexadecimal.
-    """
-    return hashlib.sha256("\n\n".join(texts).encode("utf-8")).hexdigest()
-
-
-def read_versions(path: Path = VERSIONS) -> dict[Module, Version]:
-    """Read the ledger of versions.
-
-    Args:
-        path: The ledger, versions.json.
-
-    Returns:
-        Each module's version; a module that the ledger lacks is absent.
-    """
-    if not path.exists():
-        return {}
-    items = json.loads(path.read_text(encoding="utf-8"))
-    return {Module(name): Version(item["number"], item["digest"]) for name, item in items.items()}
-
-
-def write_versions(versions: Mapping[Module, Version], path: Path = VERSIONS) -> None:
-    """Write the ledger of versions, in the order of the Module enumeration.
-
-    Args:
-        versions: Each module's version.
-        path: The ledger, versions.json.
-    """
-    items = {
-        str(module): {"number": versions[module].number, "digest": versions[module].digest}
-        for module in Module
-        if module in versions
-    }
-    path.write_text(json.dumps(items, indent=1) + "\n", encoding="utf-8")
-
-
-def next_version(earlier: Version | None, texts: Iterable[str]) -> Version:
-    """Give the version of a module's statements: the earlier one, or one more if they changed.
-
-    Args:
-        earlier: The module's version in the ledger, or None for a new module.
-        texts: The module's statements now.
-
-    Returns:
-        The version that the statements carry.
-    """
-    digest = digest_of(texts)
-    if earlier is None:
-        return Version(1, digest)
-    if earlier.digest == digest:
-        return earlier
-    return Version(earlier.number + 1, digest)
-
-
-def module_file(design: ModuleDesign, version: Version) -> str:
+def module_file(design: ModuleDesign) -> str:
     """Write the text of one module's tables.py, before Ruff formats it.
 
     Args:
         design: The module's design.
-        version: The version that its statements carry.
 
     Returns:
         The file's text.
@@ -139,7 +62,7 @@ def module_file(design: ModuleDesign, version: Version) -> str:
     peewee_rows = design.module in PEEWEE_MODULES
     parts = [
         _header(design.module, peewee_rows=peewee_rows),
-        _tables(design.module, version, texts),
+        _tables(design.module, texts),
     ]
     if peewee_rows:
         parts.extend(_row_model(table) for table in table_plan.tables)
@@ -151,14 +74,11 @@ def module_file(design: ModuleDesign, version: Version) -> str:
     return "\n\n\n".join(parts) + "\n"
 
 
-def generated_files(
-    designs: Iterable[ModuleDesign], versions: Mapping[Module, Version]
-) -> list[tuple[Path, str]]:
+def generated_files(designs: Iterable[ModuleDesign]) -> list[tuple[Path, str]]:
     """Write every module's tables.py, formatted by Ruff.
 
     Args:
         designs: The designs of the modules.
-        versions: The version of each module's statements.
 
     Returns:
         Each file's path, relative to the repository's root, and its text.
@@ -166,7 +86,7 @@ def generated_files(
     files = []
     for design in designs:
         path = Path("src") / "pacha" / str(design.module) / "tables.py"
-        files.append((path, formatted(str(path), module_file(design, versions[design.module]))))
+        files.append((path, formatted(str(path), module_file(design))))
     return files
 
 
@@ -219,12 +139,11 @@ def _statement(text: str) -> str:
     return f"        (\n{inner}\n        ),"
 
 
-def _tables(module: Module, version: Version, texts: Iterable[str]) -> str:
+def _tables(module: Module, texts: Iterable[str]) -> str:
     written = "\n".join(_statement(text) for text in texts)
     return (
         "TABLES: Final = Tables(\n"
         f"    module=Module.{module.name},\n"
-        f"    version={version.number},\n"
         f"    statements=(\n{written}\n    ),\n)"
     )
 

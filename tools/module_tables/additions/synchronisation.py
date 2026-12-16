@@ -1,0 +1,232 @@
+"""The columns and tables that Synchronisation and membership keeps beyond its class diagrams.
+
+Entries follow the sorted order of their tables' names, and a second addition of one table
+follows the first, since its columns follow the first's.
+"""
+
+from typing import Final
+
+from tools.module_tables.additions.shared import Addition, flag, optional, required
+
+_EXCHANGE: Final = (
+    "task S2 under D-1114: the design leaves to the code the files the exchange received and "
+    "the arrival of each record (D-583, D-694)"
+)
+
+_WEIGHTS: Final = (
+    "task S15 under D-1114: S6 of D-1061 keeps a model's weights in the shared folder, and the "
+    "design leaves to the code which weights a computer holds and what the cloud store lists"
+)
+
+ADDITIONS: Final[tuple[Addition, ...]] = (
+    # Media's record of a card file notes its card, and the upload reads only the noted
+    # cards, so a season whose files are all up costs the exchange no read (D-1056, D-379).
+    Addition(
+        "changed_card",
+        "D-1056: the computer notes each card that a record of one of its files named, "
+        "until the upload read the card with that record",
+        (
+            required("card", "TEXT", "CardId: the card whose media changed"),
+            required("record", "TEXT", "RecordId: the latest record that named it"),
+        ),
+        key=("card",),
+    ),
+    # The clock keeps one row, the error that its last check measured, so that PACHA
+    # writes an estimated time after a restart without a connection (D-371). No record
+    # gives the row, so no replay clears it.
+    Addition(
+        "clock_error",
+        "D-371: PACHA saves the last known error of the computer's clock",
+        (
+            required("id", "INTEGER", "int: always 1, since the file keeps one error"),
+            required("error", "INTEGER", "int: microseconds that the computer's clock lags"),
+            required("measured_at", "TEXT", "DateTime (D-371): the check's time"),
+        ),
+    ),
+    Addition(
+        "exchange_log",
+        _EXCHANGE,
+        (
+            required("computer_key", "TEXT", "ComputerKeyId: this computer's key"),
+            required("started_at", "TEXT", "DateTime (D-371): its start"),
+            required("finished_at", "TEXT", "DateTime (D-371): its end"),
+            required("trigger", "TEXT", "SynchronisationTrigger"),
+            required("scope", "TEXT", "SynchronisationScope"),
+            required("sent_files", "INTEGER", "int: record files sent"),
+            required("sent_records", "INTEGER", "int: records sent"),
+            required("received_files", "INTEGER", "int: record files received"),
+            required("received_records", "INTEGER", "int: records received"),
+            required("outcome", "TEXT", "ExchangeOutcome"),
+            optional("reason", "TEXT", "Optional[str]: why the exchange stopped"),
+        ),
+    ),
+    Addition(
+        "founding_record",
+        "D-772 and D-1092: the join code carries the fingerprint of the founding record",
+        (
+            optional(
+                "fingerprint",
+                "TEXT",
+                "Optional[Fingerprint]: the SHA-256 of the record's line",
+            ),
+        ),
+    ),
+    # The flags of a model's weights follow its records, so a replay rebuilds them.
+    Addition(
+        "model_weights",
+        _WEIGHTS,
+        (
+            required("model", "TEXT", "ModelId"),
+            flag("registered", "bool: a Model record of it counts"),
+            flag("retired", "bool: a deletion of its weights counts (D-853)"),
+            flag("removed", "bool: a removal of the model counts (D-228)"),
+            flag("gone", "bool: a record says its file left the cloud store (D-895)"),
+        ),
+        key=("model",),
+    ),
+    # Each computer reaches the organisation's folder by a path of its own, so no record
+    # carries the path, and no replay clears the row.
+    Addition(
+        "organisation_folder",
+        "the planner's ruling of 20 November 2026 under D-1114: the module's file keeps "
+        "the place of the organisation's folder, which the storage adapter reads at every "
+        "start (D-361, D-1057)",
+        (
+            required("id", "INTEGER", "int: always 1, since a computer has one folder"),
+            required("root", "TEXT", "str: the path of «PACHA · name» in the store"),
+        ),
+    ),
+    Addition(
+        "received_file",
+        _EXCHANGE,
+        (
+            required("path", "TEXT", "the file's path in the cloud store"),
+            optional("file_key", "TEXT", "ComputerKeyId: the key its first line names"),
+            optional("folder", "TEXT", "SharedFolder: the folder its first line names"),
+            optional("number", "INTEGER", "int: its place in its key's series"),
+            optional("fingerprint", "TEXT", "Fingerprint: its own, once it passed"),
+            required("state", "TEXT", "FileState: accepted, rejected or waiting"),
+            optional("reason", "TEXT", "Optional[str]: why it was rejected or waits"),
+            optional("arrived_at", "TEXT", "DateTime (D-371): the later stamp"),
+            required("seen_at", "TEXT", "DateTime (D-371): when this computer saw it"),
+            optional("content", "TEXT", "Optional[str]: its lines while it waits"),
+        ),
+        key=("path",),
+    ),
+    # Annotation's consensus rule reads when a grant's removal arrived, through the
+    # people view, so it finds the records that supersede a grant (D-947, D-1091).
+    Addition(
+        "record",
+        _EXCHANGE,
+        (
+            required("arrived_at", "TEXT", "DateTime (D-371): its file's later stamp"),
+            required("file", "TEXT", "Fingerprint: the file that carried it"),
+            required("line", "TEXT", "Fingerprint (D-1092): the SHA-256 of its line"),
+        ),
+        indexes=(("superseded_record",),),
+    ),
+    # Of two records with one identifier and different content, the copy with the
+    # earliest stamp counts; each other copy stays here, out of the record table that the
+    # other modules read, and only the shell hears of it (UC-10 E17, D-583).
+    Addition(
+        "reused_record",
+        "the planner's ruling of 2 December 2026 under D-1114: a copy that reuses another "
+        "record's identifier stays in the history, marked as a reused identifier, with "
+        "no row in refused_act (UC-10 E17, D-583)",
+        (
+            required("line", "TEXT", "Fingerprint (D-1092): the SHA-256 of its line"),
+            required("identifier", "TEXT", "RecordId: the identifier it reuses"),
+            required("type", "TEXT", "str"),
+            required("version", "INTEGER", "int"),
+            required("author", "TEXT", "PersonId"),
+            required("key", "TEXT", "ComputerKeyId"),
+            required("time", "TEXT", "DateTime"),
+            optional("superseded_record", "TEXT", "Optional[RecordId]"),
+            required("body", "TEXT", "dict[str, object]"),
+            required("arrived_at", "TEXT", "DateTime (D-371): its file's later stamp"),
+            required("file", "TEXT", "Fingerprint: the file that carried it"),
+        ),
+        key=("line",),
+        indexes=(("identifier",),),
+    ),
+    # Each computer finds the store's state at its own exchanges, so no record gives the
+    # row, and no replay clears it.
+    Addition(
+        "store_room",
+        "D-891: the enforcement point reads whether the store takes this computer's writes",
+        (
+            required("id", "INTEGER", "int: always 1, since a computer has one store"),
+            required("writes", "TEXT", "StoreWrites"),
+            required("writes_since", "TEXT", "DateTime (D-371): when that state began"),
+            optional("items", "INTEGER", "Optional[int]: the last count of items"),
+            optional("counted_at", "TEXT", "Optional[DateTime] (D-371): its time"),
+            optional("room_low_since", "TEXT", "Optional[DateTime] (D-371): warned"),
+            optional("items_high_since", "TEXT", "Optional[DateTime] (D-890): told"),
+        ),
+    ),
+    # The list of background work keeps each task; this row ties a card to its task, so
+    # the next run goes on with the same task and a cancelled card waits for its restart
+    # (UC-50 V1.2, V5; D-575, D-936).
+    Addition(
+        "upload_task",
+        "D-936: the computer keeps the task of each card whose upload did not finish, so "
+        "the card keeps one task and a cancelled card waits for its restart",
+        (
+            required("card", "TEXT", "CardId: the card whose files the task uploads"),
+            required("task", "TEXT", "TaskId: the card's task in the list (D-1059)"),
+            required("state", "TEXT", "UploadTaskState: why the upload did not finish"),
+            # The arrival key of the last restart that the card took, so a replay of
+            # that record or of an earlier one restarts nothing (C52 of D-1079, D-1091).
+            optional(
+                "restart_stamp",
+                "TEXT",
+                "Optional[DateTime] (D-371): the later stamp of its last restart",
+            ),
+            optional(
+                "restart_record",
+                "TEXT",
+                "Optional[RecordId]: the record of its last restart",
+            ),
+        ),
+        key=("card",),
+    ),
+    # Only the computer that holds a card's files uploads them, so no record carries the
+    # upload and no replay clears the row (D-574, D-584).
+    Addition(
+        "uploaded_medium",
+        "D-584: the computer notes each medium whose every copy matched the storage's "
+        "hash, so an upload that stopped resumes at the first file not noted",
+        (
+            required("medium", "TEXT", "MediaId: the medium"),
+            required("checked_at", "TEXT", "DateTime (D-371): the check that matched"),
+        ),
+        key=("medium",),
+    ),
+    # A copy that loses the count, or moves to an earlier stamp, leaves a row at its
+    # former place. The count of arrivals up to any later checkpoint then grows, so every
+    # subscriber past that place replays, as it does for a late record (C52 of D-1079).
+    Addition(
+        "vacated_place",
+        "C52 of D-1079 and D-601: an earlier copy that takes the count, or a copy that "
+        "moves to an earlier stamp, makes every subscriber past its former place replay",
+        (
+            required("number", "INTEGER", "int: tells apart two rows of one place"),
+            required("arrived_at", "TEXT", "DateTime (D-371): the stamp it left"),
+            required("identifier", "TEXT", "RecordId: the record whose copy left"),
+        ),
+        key=("number",),
+    ),
+    # The listing of the cloud store's weights files comes from no record, so no replay
+    # clears it; each move of the weights lists the files again.
+    Addition(
+        "weights_file",
+        _WEIGHTS,
+        (
+            required("path", "TEXT", "str: the file's path in the cloud store"),
+            required("model", "TEXT", "ModelId"),
+            required("size", "INTEGER", "int: the file's size in bytes"),
+        ),
+        key=("path",),
+        indexes=(("model",),),
+    ),
+)

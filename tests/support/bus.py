@@ -63,10 +63,10 @@ def ledger_tables(module: Module) -> Tables:
         module: The module whose file the test arranges.
 
     Returns:
-        The tables, version 1.
+        The tables, whose version follows their statements.
     """
     statements = (LEDGER_STATEMENT, KEPT_STATEMENT, *SUBSCRIBER_STATEMENTS)
-    return Tables(module=module, version=1, statements=statements)
+    return Tables(module=module, statements=statements)
 
 
 def keep(connection: sqlite3.Connection, note: str) -> None:

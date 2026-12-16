@@ -51,7 +51,7 @@ def _expected_tables(design: ModuleDesign) -> set[str]:
     }
     # Every file also keeps its subscriber's checkpoint (C52 of D-1079) and reactions (C13 of
     # D-1066), and the tables that its code keeps beyond the diagrams, each with its decision in
-    # tools/module_tables/additions.py.
+    # tools/module_tables/additions/.
     added = {addition.table for addition in ADDITIONS.get(design.module, ())}
     return classes | pairs | added | {CHECKPOINT_TABLE, REACTIONS_TABLE}
 

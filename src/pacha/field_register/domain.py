@@ -336,8 +336,9 @@ class Deployment:
     # the record it supersedes. The row keeps it from the record's envelope (D-580, the planner's
     # ruling of 18 November 2026 under D-1114); None while no shared record has written the row.
     record: RecordId | None
-    # The two columns that tools/module_tables/additions.py adds, which no class diagram gives: a
-    # restore stands until its undo, and any computer may make the undo (D-674, D-711).
+    # The two columns that tools/module_tables/additions/field_register.py adds, which no class
+    # diagram gives: a restore stands until its undo, and any computer may make the undo (D-674,
+    # D-711).
     standing_restore: str | None = None
     restore_basis: str | None = None
     # The surveys that the deployment held when the act read it from the link table. Its record

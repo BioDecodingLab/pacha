@@ -17,7 +17,6 @@ from pacha.shared_kernel.files import Module, OwnFile, Tables, own_file_path
 
 TABLES: Final = Tables(
     module=Module.SYNCHRONISATION,
-    version=15,
     statements=(
         (
             'CREATE TABLE "blanking_act" (\n'

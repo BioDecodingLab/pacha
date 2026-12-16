@@ -28,7 +28,6 @@ from pacha.shared_kernel.files import (
 
 TABLES: Final = Tables(
     module=Module.FIELD_REGISTER,
-    version=8,
     statements=(
         (
             'CREATE TABLE "camera" (\n'

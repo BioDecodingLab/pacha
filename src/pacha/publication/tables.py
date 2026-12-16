@@ -17,7 +17,6 @@ from pacha.shared_kernel.files import Module, OwnFile, Tables, own_file_path
 
 TABLES: Final = Tables(
     module=Module.PUBLICATION,
-    version=3,
     statements=(
         (
             'CREATE TABLE "licence_record" (\n'
