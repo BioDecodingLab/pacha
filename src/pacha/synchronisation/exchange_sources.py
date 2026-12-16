@@ -37,6 +37,7 @@ from pacha.synchronisation.exchange_store import (
     ExchangeStore,
     OwnWaitingRecords,
 )
+from pacha.synchronisation.file_findings import FileFindings
 from pacha.synchronisation.incoming import Incoming
 from pacha.synchronisation.key_trust import ChainHolders, TrustedKeys
 from pacha.synchronisation.media_upload import MediaUpload, OutboxCardUploads, UploadParts
@@ -420,7 +421,8 @@ class ExchangeParts:  # pylint: disable=too-many-instance-attributes  # One fiel
         uploads: The parts that the upload of a card's files uses beyond the module's own, or
             None for a core that uploads no media, such as one whose tests exchange records
             alone.
-        notices: The Desktop shell's notices about the store (D-591); None lists none.
+        notices: The Desktop shell's notices about the store and the files that fail the
+            arrival check (D-591, UC-10 E13); None lists none.
     """
 
     own: OwnFile
@@ -520,6 +522,9 @@ class FoundedExchange(ExchangeRun):
                 clock=parts.clock,
                 notices=parts.notices,
             ),
+            findings=None
+            if parts.notices is None
+            else FileFindings(parts.own, clock=parts.clock, notices=parts.notices),
         ).run(member, trigger, scope)
         if carries_media(scope, store.last_outcome(computer.key)):
             self._upload_media(member, computer)

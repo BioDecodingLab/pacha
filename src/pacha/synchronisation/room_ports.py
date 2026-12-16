@@ -65,16 +65,19 @@ class StoreRoom(Protocol):
 class StoreNotices(Protocol):
     """Lists a notice about the cloud store for this computer's person in the Desktop shell.
 
-    The shell keeps the notices in its own file (D-1059), so Synchronisation and membership
-    hands each notice over and never writes that file.
+    The notices concern the store's room and the record files that fail the arrival check. The
+    shell keeps them in its own file (D-1059), so Synchronisation and membership hands each
+    notice over and never writes that file.
     """
 
-    def tell(self, person: PersonId, kind: NoticeKind, text: str | None, episode: str) -> None:
-        """List a notice once for each episode of the store's state.
+    def tell(self, person: PersonId, kind: NoticeKind, text: str | None, occasion: str) -> None:
+        """List a notice once for each occasion of its kind.
 
         Args:
-            person: The coordinator whose computer found the state.
-            kind: StoreFull, RoomRunningOut or ItemsRemaining.
+            person: The coordinator whose computer found the state or the file.
+            kind: StoreFull, RoomRunningOut or ItemsRemaining for the room; RecordFileRejected,
+                RecordFileMissing, FileNameMismatch or MisplacedFile for a file.
             text: What the notice names, such as the items that remain; None for nothing.
-            episode: Names the state's episode, so a second exchange in it lists nothing new.
+            occasion: Names what the notice is about, such as the episode of the store's state
+                or the file, so a second exchange lists nothing new.
         """

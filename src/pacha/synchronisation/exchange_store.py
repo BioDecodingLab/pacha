@@ -543,7 +543,7 @@ class ExchangeStore:
         ]
 
     def misnamed_files(self) -> list[ReceivedFile]:
-        """List the accepted files whose name or folder no longer matches their first line.
+        """List the files kept whose name or folder no longer matches their first line.
 
         PACHA applies such a file in its place by its signed first line, and tells the
         coordinators which files they are (UC-10 E21, D-582).
@@ -551,9 +551,14 @@ class ExchangeStore:
         Returns:
             The files, ordered by path.
         """
+        # A computer that held a file before someone renamed it keeps the new path as a repeated
+        # copy of the accepted row, while a computer that sees only the new path accepts it
+        # there. Both states count, and the order by path puts the same name of a file first on
+        # every computer, whichever name it accepted (D-370).
+        kept = self.files_in(FileState.ACCEPTED) + self.files_in(FileState.REPEATED)
         return [
             file
-            for file in self.files_in(FileState.ACCEPTED)
+            for file in sorted(kept, key=lambda file: file.path)
             if file.key is not None
             and file.folder is not None
             and file.number is not None

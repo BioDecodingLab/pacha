@@ -16,6 +16,8 @@ API's enforcement point reads (D-594). While the store counts as full, the excha
 the records of the reserve. While only the reserve is left, it sends only the files that hold an
 act of the reserve, and the other files stay local, so their answers wait in the outbox (D-891).
 An exchange that ends while only the reserve is left logs the outcome ``full`` (UC-10 E3.1).
+At its end, ``FileFindings`` tells a coordinator of each record file that failed the arrival
+check (UC-10 E13 to E16, E21, E22).
 """
 
 import datetime as dt
@@ -35,6 +37,7 @@ from pacha.synchronisation.exchange_store import (
     ExchangeOutcome,
     ExchangeStore,
 )
+from pacha.synchronisation.file_findings import FileFindings
 from pacha.synchronisation.file_parts import RECORDS_FOLDER, HalfSentFileError, sent_file_of
 from pacha.synchronisation.incoming import Incoming, Received
 from pacha.synchronisation.outgoing import Outgoing
@@ -78,6 +81,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         clock: TrustedClock,
         policy: ExchangePolicy | None = None,
         room: RoomWatch | None = None,
+        findings: FileFindings | None = None,
     ) -> None:
         """Set the exchange over its two halves and the services it shares with them.
 
@@ -94,6 +98,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
             clock: The trusted clock (D-371).
             policy: The intervals of the exchange; the intervals of D-583 when None.
             room: The watch over the store's room; None sends every record and keeps no state.
+            findings: The notices of the files that failed the arrival check; None tells no one.
         """
         self._computer = computer
         self._store = store
@@ -107,6 +112,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         self._clock = clock
         self._policy = ExchangePolicy() if policy is None else policy
         self._room = room
+        self._findings = findings
 
     def run(
         self, member: PersonId, trigger: SynchronisationTrigger, scope: SynchronisationScope
@@ -148,6 +154,10 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         if self._room is not None:
             self._room.settle(outcome, member)
             outcome, reason = self._room.ended(outcome, reason)
+        # The findings follow the records of this exchange, since a role granted or removed in
+        # them decides who is a coordinator in force and hears of the files (D-591).
+        if self._findings is not None:
+            self._findings.tell(member)
         self._tell(
             member=member,
             progress=progress,

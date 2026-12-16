@@ -48,6 +48,7 @@ from pacha.synchronisation.exchange_store import (
     OwnWaitingRecords,
     ReceivedFile,
 )
+from pacha.synchronisation.file_findings import FileFindings
 from pacha.synchronisation.incoming import Incoming
 from pacha.synchronisation.key_trust import ChainHolders
 from pacha.synchronisation.outgoing import Outgoing
@@ -562,6 +563,7 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
         countersigned: bool = False,
         author: PersonId = PERSON,
         room: RoomWatchParts | None = None,
+        notices: StoreNotices | None = None,
     ) -> Computer:
         """Add a computer with its own folder, key, files and exchange.
 
@@ -579,6 +581,8 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
                 that the running core composes, the registry asked last (D-954).
             author: The person whose records the computer makes.
             room: The room reading that the exchange watches; None sends every record.
+            notices: Where the exchange tells the computer's coordinator of the files that
+                fail the arrival check; None tells no one.
 
         Returns:
             The computer.
@@ -649,6 +653,7 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
             room=None
             if room is None
             else RoomWatch(own, room=room.room, folders=plan, clock=clock, notices=room.notices),
+            findings=None if notices is None else FileFindings(own, clock=clock, notices=notices),
         )
         made = Computer(
             name=name,
