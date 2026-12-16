@@ -22,8 +22,8 @@ The rule reads the answers and the detector's boxes in the arrival order that ev
 shares (D-694, D-1091), so a field's state follows from what had arrived by each arrival.
 """
 
-from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from typing import Final
 
@@ -72,6 +72,45 @@ class Detector:
 
 
 @dataclass(frozen=True)
+class Spell:
+    """The latest stretch of a field's arrivals during which it waited for an expert for one reason.
+
+    Attributes:
+        since: The arrival at which the stretch began.
+        holds: Whether the field still waits after the last arrival.
+    """
+
+    since: ArrivalKey
+    holds: bool
+
+
+@dataclass(frozen=True)
+class FieldHistory:
+    """What the review queue reads of a field's arrivals, in the order every computer shares.
+
+    Attributes:
+        final_since: The arrival at which the field last became Final, or None while it is
+            not Final. The draw of the random check reads it (D-1085).
+        flag: The latest spell in which a flag made the field wait for an expert, or None. The
+            field waits while a flag holds it Open (D-246), and while it stays Final under the
+            waiver of the flag's expert, until an expert's or a specialist's answer arrives
+            (D-251, D-273).
+        sensitive: The latest spell in which a sensitive species' species made the field wait
+            for the experts, or None. The field waits once the annotators who agree on it sent
+            it to them (D-944), and while it stays Final under the waiver of the experts
+            (D-273, UC-16 pre).
+    """
+
+    final_since: ArrivalKey | None = None
+    flag: Spell | None = None
+    sensitive: Spell | None = None
+
+
+NO_HISTORY: Final = FieldHistory()
+"""The history of a field with no arrival."""
+
+
+@dataclass(frozen=True)
 class FieldJudgement:  # pylint: disable=too-many-instance-attributes  # The derived attributes.
     """The state that the rule derives for one field of a sequence, with its derived attributes.
 
@@ -93,6 +132,8 @@ class FieldJudgement:  # pylint: disable=too-many-instance-attributes  # The der
         final_values: The values that a Final field reached (A84): its one value, or each value
             that its vote found present in a field that takes several (D-688). A number field
             keeps its number instead, and a field Final as not visible or unknown has none.
+        final_blank: Whether it is Final as blank, which the blank sweep draws from (D-277).
+        history: When it became Final and when a flag or a sensitive species called an expert.
     """
 
     state: FieldState
@@ -106,6 +147,8 @@ class FieldJudgement:  # pylint: disable=too-many-instance-attributes  # The der
     names_sensitive_species: bool = False
     disputed_blank: bool = False
     final_values: frozenset[FieldValueId] = frozenset()
+    final_blank: bool = False
+    history: FieldHistory = NO_HISTORY
 
 
 @dataclass(frozen=True)
@@ -255,6 +298,8 @@ class _Weighing:  # pylint: disable=too-many-instance-attributes  # Each part a 
     final_blank: bool
     disputed: bool
     values: frozenset[FieldValueId] = frozenset()
+    flag_holds: bool = False
+    sent_to_experts: bool = False
 
 
 @dataclass(frozen=True)
@@ -263,11 +308,16 @@ class _Ground:
 
     Attributes:
         weighing: The reading at which the field stood Final.
-        under_waiver: Whether that reading was Final only under the waiver.
+        waived: The experts whose waiver that reading needed to be Final, if any.
     """
 
     weighing: _Weighing
-    under_waiver: bool
+    waived: _Waiver
+
+    @property
+    def under_waiver(self) -> bool:
+        """Whether the reading was Final only under the waiver of an absent expert."""
+        return self.waived != _NO_WAIVER
 
     def after(self, reading: _Weighing) -> "_Ground | None":
         """Tell whether the ground still stands after a reading that is not Final.
@@ -379,6 +429,8 @@ class _Scales:
             waits_for_expert=waits,
             final_blank=False,
             disputed=case.disputed,
+            flag_holds=case.flag and not waiver.flag,
+            sent_to_experts=_sent_to_experts(demand.experts, standings[0]),
         )
 
     def only_under_waiver(self, arrived: _Arrived, reading: _Weighing) -> bool:
@@ -391,37 +443,138 @@ class _Scales:
         Returns:
             True when the reading is Final and the same answers without the waiver are not.
         """
-        if reading.final_kind is None or arrived.waiver == _NO_WAIVER:
-            return False
-        return self.weigh(arrived, _NO_WAIVER).final_kind is None
+        return self.waived_for(arrived, reading) != _NO_WAIVER
 
-    def ground(self, course: Sequence[_Arrived]) -> _Ground | None:
-        """Follow the field through its arrivals and give the ground that stands after them.
+    def waived_for(self, arrived: _Arrived, reading: _Weighing) -> _Waiver:
+        """Name the experts whose waiver a Final reading needed (D-273, D-947).
+
+        The review queue tells the two apart: a field made Final under the flag's waiver waits
+        there with the reason «flag», and one made Final under the sensitive species' waiver
+        waits with the reason «sensitive species» (D-251, UC-16 pre).
+
+        Args:
+            arrived: What had arrived.
+            reading: The reading of what had arrived under the arrival's waiver.
+
+        Returns:
+            For each expert, whether the same answers without that expert's waiver are not Final;
+            no waiver for a reading that is not Final.
+        """
+        waiver = arrived.waiver
+        # Without a waiver no reading needs one, which spares two readings of most arrivals.
+        if reading.final_kind is None or waiver == _NO_WAIVER:
+            return _NO_WAIVER
+        return _Waiver(
+            flag=self.weigh(arrived, replace(waiver, flag=False)).final_kind is None,
+            sensitive=self.weigh(arrived, replace(waiver, sensitive=False)).final_kind is None,
+        )
+
+    def walk(self, course: Sequence[tuple[ArrivalKey, _Arrived]]) -> tuple["_Step", ...]:
+        """Follow the field through its arrivals and give its reading and ground after each.
 
         An expert's or a specialist's answer ends every ground, since her answer decides the
         field afresh (D-246, D-947). A Final reading under the waiver starts a ground of the
         waiver. Any other Final reading is the ground of a disputed blank, unless a ground of
-        the waiver already stands (UC-37 post).
+        the waiver already stands (UC-37 post). The field is Final after an arrival exactly
+        when a ground stands after it, since every Final reading starts or keeps one.
 
         Args:
-            course: What had arrived by each arrival, in arrival order.
+            course: Each arrival's key and what had arrived by it, in arrival order.
 
         Returns:
-            The ground that keeps the field Final after the last arrival, or None.
+            One step per arrival, in arrival order.
         """
         ground: _Ground | None = None
-        for arrived in course:
+        steps: list[_Step] = []
+        for key, arrived in course:
             if arrived.expert_answered:
                 ground = None
             reading = self.weigh(arrived, arrived.waiver)
-            if self.only_under_waiver(arrived, reading):
-                ground = _Ground(reading, under_waiver=True)
+            waived = self.waived_for(arrived, reading)
+            if waived != _NO_WAIVER:
+                ground = _Ground(reading, waived)
             elif reading.final_kind is not None:
                 if ground is None or not ground.under_waiver:
-                    ground = _Ground(reading, under_waiver=False)
+                    ground = _Ground(reading, _NO_WAIVER)
             elif ground is not None:
                 ground = ground.after(reading)
-        return ground
+            steps.append(_Step(key, arrived, reading, ground))
+        return tuple(steps)
+
+
+@dataclass(frozen=True)
+class _Step:
+    """The field after one arrival: the reading of what had arrived and the ground that stands.
+
+    Attributes:
+        key: The arrival's key.
+        arrived: What had arrived by then.
+        reading: The reading under the arrival's waiver.
+        ground: The ground that keeps the field Final, or None while it is not Final.
+    """
+
+    key: ArrivalKey
+    arrived: _Arrived
+    reading: _Weighing
+    ground: _Ground | None
+
+    @property
+    def waived(self) -> _Waiver:
+        """The experts whose waiver keeps the field Final after this arrival, if any."""
+        return _NO_WAIVER if self.ground is None else self.ground.waived
+
+
+def _history(steps: Sequence[_Step]) -> FieldHistory:
+    # The spells follow the arrival order that every computer shares, so every computer that
+    # holds the same records finds the same arrival for each, whatever order it received them in
+    # (D-694, D-1091).
+    final = _spell(steps, lambda step: step.ground is not None)
+    return FieldHistory(
+        final_since=final.since if final is not None and final.holds else None,
+        flag=_spell(steps, _waits_for_flag),
+        sensitive=_spell(steps, _waits_for_sensitive),
+    )
+
+
+def _waits_for_flag(step: _Step) -> bool:
+    # A Final field needs no expert any more, unless it became Final only because the flag's
+    # expert was waived: it then waits for the first expert, still Final (D-731, D-251, D-273).
+    if step.ground is not None:
+        return step.waived.flag
+    return step.reading.flag_holds
+
+
+def _waits_for_sensitive(step: _Step) -> bool:
+    # A sensitive species' species made Final only because its experts were waived waits for
+    # them likewise, still Final, with the reason «Especie sensible» (D-273, UC-16 pre).
+    if step.ground is not None:
+        return step.waived.sensitive
+    return step.reading.sent_to_experts
+
+
+def _spell(steps: Sequence[_Step], held: Callable[[_Step], bool]) -> Spell | None:
+    # The latest spell begins at the first arrival of the last run of steps in which the field
+    # waited; it still holds when that run reaches the last step.
+    since: ArrivalKey | None = None
+    holds = False
+    for step in steps:
+        now = held(step)
+        if now and not holds:
+            since = step.key
+        holds = now
+    return None if since is None else Spell(since, holds=holds)
+
+
+def _sent_to_experts(experts: ExpertsDemand | None, leader: Standing) -> bool:
+    # Once as many annotators as the rule asks beside one expert agree on a sensitive species'
+    # species, the field goes to the experts with the reason «Especie sensible», and it waits
+    # there until an expert agrees (D-944, D-741). A waived expert leaves no demand of experts,
+    # so such a field waits for the experts only once it becomes Final under the waiver (D-273).
+    return (
+        experts is not None
+        and leader.annotators >= experts.annotators_beside_one_expert
+        and experts.waits_for_expert(leader)
+    )
 
 
 def judge(
@@ -452,13 +605,13 @@ def judge(
         The field's state and the attributes that come with it.
     """
     scales = _Scales(shape, rule, detector.finding)
-    course = _course(answers, detector.boxes)
-    last = course[-1] if course else _NOTHING_ARRIVED
+    steps = scales.walk(_course(answers, detector.boxes))
+    history = _history(steps)
+    last = steps[-1].arrived if steps else _NOTHING_ARRIVED
     kept, superseded = current(last.given, not_counted)
     now = scales.weigh(last, last.waiver)
     sensitive = names_sensitive_species(kept, shape)
-    on_hand = last.given[-1].on_hand if last.given else None
-    nobody = _nobody_may_answer(on_hand, last.given)
+    nobody = _nobody_may_answer(last.given[-1].on_hand if last.given else None, last.given)
     if now.final_kind is not None:
         return FieldJudgement(
             FieldState.FINAL,
@@ -470,10 +623,15 @@ def judge(
             final_under_waiver=scales.only_under_waiver(last, now),
             names_sensitive_species=sensitive,
             final_values=now.values,
+            final_blank=now.final_blank,
+            history=history,
         )
-    stood = scales.ground(course)
+    stood = steps[-1].ground if steps else None
     if stood is not None:
-        return _standing_final(stood, now, superseded, sensitive=sensitive, nobody=nobody)
+        return replace(
+            _standing_final(stood, now, superseded, sensitive=sensitive, nobody=nobody),
+            history=history,
+        )
     return FieldJudgement(
         FieldState.OPEN if kept else FieldState.UNANNOTATED,
         None,
@@ -483,6 +641,7 @@ def judge(
         superseded,
         needs_another_expert=now.waits_for_expert and nobody,
         names_sensitive_species=sensitive,
+        history=history,
     )
 
 
@@ -609,10 +768,13 @@ def _standing_final(
         names_sensitive_species=sensitive,
         disputed_blank=disputed,
         final_values=weighing.values,
+        final_blank=weighing.final_blank,
     )
 
 
-def _course(answers: Iterable[CountedAnswer], boxes: Iterable[ArrivalKey]) -> list[_Arrived]:
+def _course(
+    answers: Iterable[CountedAnswer], boxes: Iterable[ArrivalKey]
+) -> list[tuple[ArrivalKey, _Arrived]]:
     # Every computer orders the answers and the detector's boxes by their arrival keys, so every
     # computer follows the field through the same arrivals (D-694, D-1091).
     arrivals: list[tuple[ArrivalKey, CountedAnswer | None]] = [
@@ -620,16 +782,16 @@ def _course(answers: Iterable[CountedAnswer], boxes: Iterable[ArrivalKey]) -> li
         *((box, None) for box in boxes),
     ]
     arrivals.sort(key=lambda arrival: arrival_order(arrival[0]))
-    course: list[_Arrived] = []
+    course: list[tuple[ArrivalKey, _Arrived]] = []
     given: tuple[CountedAnswer, ...] = ()
     boxed = False
-    for _, answer in arrivals:
+    for key, answer in arrivals:
         if answer is None:
             boxed = True
         else:
             given = (*given, answer)
         expert = answer is not None and answer.role in EXPERT_ROLES
-        course.append(_Arrived(given, boxed, expert_answered=expert))
+        course.append((key, _Arrived(given, boxed, expert_answered=expert)))
     return course
 
 

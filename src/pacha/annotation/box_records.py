@@ -323,8 +323,11 @@ def handle_work_removal(own: OwnFile, record: Record, arrival: ArrivalKey | None
 def handle_track_removal(own: OwnFile, record: Record, arrival: ArrivalKey | None) -> bool:
     """End a drawn track that a removal names, while the removal counts.
 
-    The removal's row hides the track from every read at once. A counted arrival keeps the row,
-    and one that does not count deletes it, so the track shows again. The track's own row
+    The removal's row hides the track from every read at once. A counted arrival keeps the row
+    with its arrival stamp, and one that does not count deletes it, so the track shows again.
+    The draw of the random check leaves the track's rows out only once that stamp is there,
+    since a waiting removal has no place yet in the arrival order that every computer shares
+    (D-1085, D-1091). The track's own row
     always stays with its number, so no later track of the sequence takes that number (I-11).
     A detector's track never ends this way, since the detector's tracks stay recorded (Q1 of
     clear_proposals).
@@ -352,7 +355,14 @@ def handle_track_removal(own: OwnFile, record: Record, arrival: ArrivalKey | Non
         return True
     # The assignment's row judges the removal, as it judges her boxes, because the records of
     # one act arrive in any order (D-1091).
-    _keep(own, record, removed, kept=_counts(own, record, str(body.assignment)))
+    if not _counts(own, record, str(body.assignment)):
+        _keep(own, record, removed, kept=False)
+        return True
+    own.connection.execute(
+        "INSERT INTO removal_record (id, removed, arrived_at) VALUES (?, ?, ?)"
+        " ON CONFLICT (id) DO UPDATE SET arrived_at = excluded.arrived_at",
+        (str(record.identifier), removed, to_column(arrival.stamp)),
+    )
     return True
 
 
