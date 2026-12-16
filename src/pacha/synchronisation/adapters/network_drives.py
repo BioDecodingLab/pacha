@@ -5,16 +5,18 @@ folder, so the operating system already knows each drive (D-812). Linux lists th
 its mounts, macOS among the lines of its command «mount», and Windows among its logical disks of
 the network type. A test or a journey names folders of its own in the environment variable
 PACHA_NETWORK_DRIVES instead, as PACHA_DATA_DIR names the data folder (D-1119). rclone's local
-backend serves every drive from the root of the file system, as it serves a web storage from the
-root of a remote, so the cloud store reads a drive's folders as it reads any folder (D-263).
+backend serves each drive from the root of the file system that holds it, as it serves a web
+storage from the root of a remote, so the cloud store reads a drive's folders as it reads any
+folder (D-263). Linux and macOS have one root, «/», while Windows gives each drive its own.
 """
 
 import os
 import platform
 import re
 from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass
 from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
-from typing import Final
+from typing import Final, Self
 
 from pacha.shared_kernel.dtos import ConnectionState, StoragePlace
 from pacha.shared_kernel.enumerations import PlaceKind
@@ -132,18 +134,20 @@ class SystemNetworkDrives(NetworkDrives):
 
 
 class DrivePlaces:
-    """Reads the places of this computer's network drives through the cloud store.
+    r"""Reads the places of this computer's network drives through the cloud store.
 
     A place of a network drive is a folder of this computer's file system, named by its path,
     because the computer reaches the drive with the office's network account (D-812). The store
-    reads the folder «/mnt/office/Proyectos» at «mnt/office/Proyectos» from its root.
+    reads the folder «/mnt/office/Proyectos» at «mnt/office/Proyectos», and «Z:\Proyectos» at
+    «Z:/Proyectos».
     """
 
     def __init__(self, store: CloudStore, drives: NetworkDrives) -> None:
-        """Read the drives through a store whose root is the root of the file system.
+        """Read the drives through a store that reads each folder at its path in «/» form.
 
         Args:
-            store: The cloud store, which rclone's local backend serves.
+            store: The cloud store, which serves each path from the root of its drive, as
+                ``SignedInStore`` does through rclone's local backend.
             drives: The network drives of this computer.
         """
         self._store = store
@@ -202,6 +206,25 @@ class DrivePlaces:
         """
         return any(_lies_in(path, store_path(drive)) for drive in self._drives.drives())
 
+    def folder_opened(self, opened: PurePath) -> str | None:
+        r"""Give the path in the store of a folder that a person opened inside one of the drives.
+
+        Windows reads «z:\Proyectos» and «Z:\Proyectos» as one folder, while every path in the
+        store starts with its drive as the system lists it. The folder therefore takes the
+        drive's own text, so the store and ``drive_root_of`` find its drive.
+
+        Args:
+            opened: The folder, as a path of this computer's system, such as «z:\Proyectos\X».
+
+        Returns:
+            The folder's path in the store, such as «Z:/Proyectos/X»; None when no drive holds
+            it, as for a drive's own root.
+        """
+        for drive in self._drives.drives():
+            if opened != drive and opened.is_relative_to(drive):
+                return store_path(drive / opened.relative_to(drive))
+        return None
+
     def _answers(self, drive: PurePath) -> bool:
         try:
             self._store.list_folders(store_path(drive))
@@ -211,16 +234,92 @@ class DrivePlaces:
 
 
 def store_path(folder: PurePath | str) -> str:
-    """Give a folder's path from the store's root, which is the root of the file system.
+    r"""Give a folder's path in the store: its path in «/» form, with no slash at either end.
 
     Args:
         folder: The folder, as a path of this computer or as a place's text.
 
     Returns:
-        The path in «/» form, without a leading or a trailing slash.
+        The path, such as «mnt/office/Proyectos» for «/mnt/office/Proyectos» and «Z:/Proyectos»
+        for «Z:\Proyectos».
     """
     text = folder.as_posix() if isinstance(folder, PurePath) else folder
     return text.strip("/")
+
+
+@dataclass(frozen=True, slots=True)
+class DriveRoot:
+    r"""The root of the file system that holds a network drive, from which rclone serves the drive.
+
+    Linux and macOS have one root, «/», for every drive. Windows gives each drive a root of its
+    own, such as «Z:\», and reads «/» as the root of the current drive only, so a store at «/»
+    reaches no folder of drive Z:. The store cuts the root off only in its calls to rclone, so a
+    store path keeps the root's text in front, such as «Z:/Proyectos». A place therefore keeps
+    the identifier that ``places_for`` gave it, its folder's path in «/» form, and a place that
+    a computer kept still reads after a restart.
+
+    Attributes:
+        remote: rclone's name of the root, such as «/» or «Z:/».
+        prefix: The root's path in the store, which starts every path under the root: empty for
+            «/», and «Z:» for «Z:\».
+    """
+
+    remote: str
+    prefix: str
+
+    @classmethod
+    def of(cls, drive: PurePath) -> Self:
+        r"""Give the root of the file system that holds a drive's folder.
+
+        Args:
+            drive: The drive's folder as an absolute path, such as «/mnt/office» or «Z:\».
+
+        Returns:
+            The root: «/» on Linux and macOS, and the drive's own root, such as «Z:\», on Windows.
+        """
+        root = type(drive)(drive.anchor)
+        return cls(remote=root.as_posix(), prefix=store_path(root))
+
+    def inside(self, path: str) -> str:
+        """Cut this root from a store path, which rclone then reads at the root.
+
+        Args:
+            path: The path in the store, which lies under this root, such as «Z:/Proyectos».
+
+        Returns:
+            The path from the root, such as «Proyectos» under «Z:/», the whole path under «/»,
+            and an empty path for the root itself.
+        """
+        return path.removeprefix(self.prefix).removeprefix("/")
+
+    def outside(self, path: str) -> str:
+        """Put this root back in front of a path that rclone gives from the root.
+
+        Args:
+            path: The path from the root, such as «Proyectos/PACHA · Bosque».
+
+        Returns:
+            The path in the store, such as «Z:/Proyectos/PACHA · Bosque».
+        """
+        return "/".join(part for part in (self.prefix, path) if part)
+
+
+def drive_root_of(path: str, drives: Iterable[PurePath]) -> DriveRoot | None:
+    """Find the drive that holds a store path, and give the root of the drive's file system.
+
+    Args:
+        path: The path in the store, such as «Z:/Proyectos/PACHA · Bosque/shared».
+        drives: The folder of each network drive of this computer.
+
+    Returns:
+        The root of the first drive that is the path or holds it; None when no drive holds it.
+    """
+    for drive in drives:
+        folder = store_path(drive)
+        # A drive mounted at the root of the file system holds every path.
+        if not folder or path == folder or path.startswith(f"{folder}/"):
+            return DriveRoot.of(drive)
+    return None
 
 
 def _place_in(drive: PurePath, name: str) -> StoragePlace:

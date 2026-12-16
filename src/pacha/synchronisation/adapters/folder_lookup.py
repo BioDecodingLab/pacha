@@ -8,6 +8,7 @@ record names the organisation only when its file passes the checks of ``founding
 
 import unicodedata
 from collections.abc import Sequence
+from pathlib import PurePath
 
 from pacha.shared_kernel.dtos import SharedFolder
 from pacha.shared_kernel.identifiers import StoragePlaceId
@@ -105,17 +106,24 @@ def shared_folder_reading(store: CloudStore, folder: str, shared_by: str) -> Sha
 
 
 def drive_folder_reading(
-    store: CloudStore, network: DrivePlaces, drive_folder: DriveFolder
+    store: CloudStore,
+    network: DrivePlaces,
+    drive_folder: DriveFolder,
+    system_path: type[PurePath] = PurePath,
 ) -> SharedFolderReading | None:
-    """Open the organisation's folder on a network drive and read its founding record.
+    r"""Open the organisation's folder on a network drive and read its founding record.
 
     The person opens the folder «PACHA · name» herself, and the computer reaches it with the
-    office's network account, so PACHA's own user name and password reach no call (D-812).
+    office's network account, so PACHA's own user name and password reach no call (D-812). She
+    names it in her system's form, such as «z:\Proyectos\PACHA · X» on Windows, and the store
+    reads it in «/» form under its drive as the system lists it, as «Z:/Proyectos/PACHA · X».
 
     Args:
-        store: The cloud store, whose root is the root of the file system.
+        store: The cloud store, which reads a drive's folder at its path in «/» form.
         network: The network drives of this computer.
         drive_folder: The folder that she opened.
+        system_path: The pure path class of the system that names the folder, such as
+            PureWindowsPath; this computer's by default.
 
     Returns:
         The organisation's shared folder with its founding record, its sharer empty since a drive
@@ -125,8 +133,8 @@ def drive_folder_reading(
     Raises:
         CloudStoreError: When the drive did not answer.
     """
-    root = store_path(drive_folder.path)
-    if not network.holds(root):
+    root = network.folder_opened(system_path(drive_folder.path))
+    if root is None:
         return None
     try:
         inside = store.list_folders(root)

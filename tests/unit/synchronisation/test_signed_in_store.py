@@ -66,24 +66,33 @@ def test_a_computer_without_drives_refuses_any_path(name: str) -> None:
         store.list_folders(f"mnt/{name}")
 
 
-# Media's backup destination reads «/Z:/…» as the drive «Z:» of a Windows computer (MB24).
+# rclone reads a Windows drive's folder from the drive's own root, and Media's backup destination
+# reads «Z:/…» as a folder of this computer (MB24).
 @pytest.mark.parametrize(
-    ("drive", "path"),
+    ("drive", "path", "named"),
     [
-        (_DRIVE, "mnt/office/PACHA · Invented Group/shared"),
-        (PureWindowsPath("Z:\\"), "Z:/PACHA · Invented Group/shared"),
+        (
+            _DRIVE,
+            "mnt/office/PACHA · Invented Group/shared",
+            "/mnt/office/PACHA · Invented Group/shared",
+        ),
+        (
+            PureWindowsPath("Z:\\"),
+            "Z:/PACHA · Invented Group/shared",
+            "Z:/PACHA · Invented Group/shared",
+        ),
     ],
     ids=["a mounted drive", "a Windows drive"],
 )
 def test_rclone_names_a_drive_s_path_as_a_folder_of_its_local_backend(
-    drive: PurePath, path: str
+    drive: PurePath, path: str, named: str
 ) -> None:
     store = SignedInStore(_NOWHERE, FakeNetworkDrives([drive]))
 
     control, name = store.rclone_name(path)
 
     assert control is _NOWHERE
-    assert name == f"/{path}"
+    assert name == named
 
 
 @pytest.mark.parametrize(
@@ -108,3 +117,11 @@ def test_every_path_inside_a_drive_keeps_its_text_after_the_file_system_s_root(n
     _, named = store.rclone_name(f"mnt/office/{name}")
 
     assert named == f"/mnt/office/{name}"
+
+
+def test_a_network_drive_sets_no_limit_on_the_items_it_holds() -> None:
+    store = SignedInStore(_NOWHERE, FakeNetworkDrives([_DRIVE]))
+
+    # Only a Google shared drive limits its items (D-890), and no web storage reaches the store
+    # yet, so the exchange never counts a drive's items.
+    assert store.item_limit() is None

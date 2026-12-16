@@ -1,7 +1,8 @@
-"""The running core's store reaches a network drive through rclone's local backend (D-263, D-812).
+r"""The running core's store reaches a network drive through rclone's local backend (D-263, D-812).
 
-The drive is a folder of the test. rclone serves it from the root of the file system, so a path
-inside the drive lands in that folder, and a drive that the computer no longer lists, as an
+The drive is a folder of the test. rclone serves it from the root of the file system that holds
+it, «/» on Linux and macOS and the drive's own root, such as «C:\», on Windows. A path inside
+the drive therefore lands in that folder, and a drive that the computer no longer lists, as an
 unmounted one, takes no write into the empty folder where it was.
 """
 

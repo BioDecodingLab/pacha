@@ -1,10 +1,12 @@
 """The storage adapter founds on a network drive that rclone's local backend serves, and opens it.
 
 The drive is a folder of the test, which the variable PACHA_NETWORK_DRIVES names as the drives'
-adapter reads it in a journey (D-1119). rclone serves the drive from the root of the file system,
-as it serves a web storage from the root of a remote (D-263), so a place is a folder's path and
-the founding writes real folders on the disk. A person who signs up on the drive opens the
-organisation's folder herself, and the adapter reads its founding record (UC-44 E3.2).
+adapter reads it in a journey (D-1119). The running core's store sends each call to rclone at the
+root of the file system that holds the drive, «/» on Linux and macOS and the drive's own root on
+Windows, as rclone serves a web storage from the root of a remote (D-263). A place is therefore
+a folder's path, and the founding writes real folders on the disk. A person who signs up on the
+drive opens the organisation's folder herself, and the adapter reads its founding record
+(UC-44 E3.2).
 """
 
 import string
@@ -25,11 +27,8 @@ from pacha.synchronisation.adapters.network_drives import (
     NETWORK_DRIVES_VARIABLE,
     SystemNetworkDrives,
 )
-from pacha.synchronisation.adapters.rclone import (
-    RcloneControl,
-    RcloneStorageProvider,
-    RcloneStore,
-)
+from pacha.synchronisation.adapters.rclone import RcloneControl, RcloneStorageProvider
+from pacha.synchronisation.adapters.signed_in_store import SignedInStore
 from pacha.synchronisation.domain import (
     COORDINATORS_FOLDER,
     SHARED_FOLDER,
@@ -50,11 +49,17 @@ from tests.support.network_drive import (
 _ACCESS: Final = StorageAccess(
     storage=StorageKind.NETWORK_DRIVE, client=None, account=None, login=None
 )
+# Windows keeps these names for its devices in any case, so a folder named «NUL» never appears
+# in a listing there.
+_WINDOWS_DEVICES: Final = frozenset(
+    {"CON", "PRN", "AUX", "NUL"}
+    | {f"{port}{digit}" for port in ("COM", "LPT") for digit in range(10)}
+)
 # Folder names that every system's file system keeps as written, with a space, a hash and the
 # dot of PACHA's folder names; no two differ only in case, which macOS would merge.
 _NAMES: Final = st.text(
     alphabet=string.ascii_letters + string.digits + " -_#·", min_size=1, max_size=12
-).filter(lambda name: name.strip() == name)
+).filter(lambda name: name.strip() == name and name.upper() not in _WINDOWS_DEVICES)
 
 
 @pytest.fixture(scope="module")
@@ -64,7 +69,7 @@ def drives_root(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 def _provider(control: RcloneControl, drive: Path) -> RcloneStorageProvider:
     drives = SystemNetworkDrives({NETWORK_DRIVES_VARIABLE: str(drive)})
-    return RcloneStorageProvider(RcloneStore(control, "/"), (), drives=drives)
+    return RcloneStorageProvider(SignedInStore(control, drives), (), drives=drives)
 
 
 def _root(place: str) -> str:

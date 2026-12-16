@@ -351,9 +351,11 @@ def test_a_drive_a_share_or_a_volume_is_a_folder_whose_disk_decides(
 
 
 # The organisation's folder on a network drive, mounted at «/office-drive» or as the drive «Z:» of
-# a Windows computer, which the core names from the root as rclone's local backend serves it.
+# a Windows computer. The core names the folder on «Z:» from the drive's own root, as rclone's
+# local backend serves it, and the same folder named from the root, «/Z:/…», reads alike (MB24).
 ON_A_MOUNT: Final = "/office-drive/Proyectos/PACHA · Invented Group"
 ON_A_LETTER: Final = "/Z:/Proyectos/PACHA · Invented Group"
+FROM_THE_LETTER: Final = "Z:/Proyectos/PACHA · Invented Group"
 
 
 @pytest.mark.parametrize(
@@ -378,6 +380,7 @@ ON_A_LETTER: Final = "/Z:/Proyectos/PACHA · Invented Group"
             "C:/Copias PACHA",
             BackupPlaceProblemReason.NOT_RECORDED_AS_ORGANISATION_PLACE,
         ),
+        (FROM_THE_LETTER, "/Z:/Copias PACHA", BackupPlaceProblemReason.IN_CLOUD_STORE_ACCOUNT),
     ],
     ids=[
         "the store's drive",
@@ -387,6 +390,7 @@ ON_A_LETTER: Final = "/Z:/Proyectos/PACHA · Invented Group"
         "the store's drive letter",
         "the store's drive letter from the root",
         "the system disk beside a drive letter",
+        "a store named from its drive letter",
     ],
 )
 @pytest.mark.parametrize("store_mounted", [True, False], ids=["drive mounted", "drive gone"])
