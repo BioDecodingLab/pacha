@@ -460,11 +460,22 @@ A late arrival before the checkpoint makes every subscriber replay, so the modul
 
 When no file waits for its key, a first exchange judges each record once, whatever order its files came in. On the node, a new computer read the founding file and 60 files of 100 records in reverse arrival order at 14.4 ms a file, against the 22.5 ms of [QA-4](../quality-attributes.md#qa-4-and-the-signed-record-files), and a nightly benchmark holds that budget. The author learns of a refused record of any type, an unreadable one included, through the shell's notice «RecordNotCounted», and the coordinators' list of refused acts reads `refused_act` (task Q-S).
 
+Each coordinator learns of every file that the check finds wrong through a notice in the shell. No record carries such a finding, since every computer judges each file alike ([D-370](../decisions.md#records-and-trust)). At the end of each exchange, once its records apply, `FileFindings` in `file_findings.py` reads the rows of `received_file`, so a role granted or removed in those records decides who hears. When this computer's person is a coordinator in force, `FileFindings` hands the shell one notice per finding through `StoreNotices`, the port that already carries the store's notices ([D-591](../decisions.md#phase-2-requirements-september-to-november-2026)). The following table gives the notice of each finding and the keys of its JSON text:
+
+| Finding | Notice kind | Keys of its text |
+|---|---|---|
+| A rejected file (E13, E15, E16) | `RecordFileRejected` | `path`, `computer_key`, `folder`, `number` and `reason`. A file whose first line does not read gives null for its key, folder and number. |
+| A file whose key no registration names after a day of waiting (E15) | `RecordFileRejected` | The keys of a rejected file, with the reason that no registration of its key arrived. The file still waits, so a registration that arrives later applies it. |
+| A gap in a series (E14) | `RecordFileMissing` | `computer_key`, `folder` and `number`. A place that a rejected file holds in its own folder is no gap, since that file's notice names it. |
+| A renamed or moved file (E21) | `FileNameMismatch` | `path`, `computer_key`, `folder` and `number`. A computer that held the file under its old name names the new path too, from its repeated copy. |
+| A file of another folder or organisation (E22) | `MisplacedFile` | `path`, `computer_key`, `folder`, `number` and `reason`. Here `folder` is the folder that the first line names, where the file belongs. |
+
+Each exchange hands every finding again, and the identifier makes the shell list it once (C52 of [D-1079](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The identifier comes from the kind, the person and the file's key, folder and number, since a key numbers one series in each folder ([D-581](../decisions.md#records-and-trust)). A file whose first line does not read takes its identifier from its path. Two misplaced copies of one file share one identifier, so the coordinators hear only of the copy told first until task S3-REMOVE (#651) gives each removed copy its own notice. A file of a key registered but not yet countersigned keeps waiting without a notice (UC-10 E15.2). UC-10 E5.1 tells the coordinators of a record that still waits after a day; no task builds that notice yet, and the pull request of S3-FILES lists it for the planner.
+
 The following tasks build what the arrival check leaves:
 
 | Task | What it builds |
 |---|---|
-| S3-FILES (#649) | The notices to the coordinators of a rejected, misplaced, renamed or missing file. |
 | S3-REPAIR (#648) | The second check of a file when its predecessor arrives, and the repairs that upload an original again (E13, E14, E16). |
 | S3-REMOVE (#651) | The body of `remove_misplaced_copy`, which removes a misplaced copy (E22). |
 

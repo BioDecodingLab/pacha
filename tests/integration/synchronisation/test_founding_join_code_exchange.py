@@ -23,7 +23,11 @@ from pathlib import Path
 from typing import Final
 
 from pacha.shared_kernel.bus import Reactions, RecordBus
-from pacha.shared_kernel.enumerations import SynchronisationScope, SynchronisationTrigger
+from pacha.shared_kernel.enumerations import (
+    NoticeKind,
+    SynchronisationScope,
+    SynchronisationTrigger,
+)
 from pacha.shared_kernel.files import Module, OwnFile
 from pacha.shared_kernel.identifiers import (
     ComputerKeyId,
@@ -46,7 +50,7 @@ from pacha.synchronisation.exchange_sources import (
     ThisComputersWaiting,
 )
 from pacha.synchronisation.exchange_store import ArrivalHistory, FileState
-from pacha.synchronisation.file_parts import last_line_of, record_lines_of
+from pacha.synchronisation.file_parts import last_line_of, lines_of, record_lines_of
 from pacha.synchronisation.service import Collaborators, Synchronisation
 from pacha.synchronisation.store import MembershipRows
 from pacha.synchronisation.subscriber import SynchronisationSubscriber
@@ -62,6 +66,7 @@ from tests.support.exchange_world import (
 from tests.support.founding import CLIENT, DETAILS, PLACE, FakeActivity, FakeOpenAssignments, access
 from tests.support.secret_stores import FakeComputerKeyStore
 from tests.support.storage_console import ConsoleScript, ScriptedStorage
+from tests.support.store_room import KeptNotices
 from tests.support.synchronisation import FakeCloudStore, FakeDiskLock, FakeInterfaceLocale
 
 REQUEST: Final = SynchronisationTrigger.REQUEST
@@ -98,7 +103,9 @@ class _Founder:
 
 
 @contextmanager
-def _founder_computer(world: World, folder: Path) -> Iterator[_Founder]:
+def _founder_computer(
+    world: World, folder: Path, notices: KeptNotices | None = None
+) -> Iterator[_Founder]:
     # The core's own parts: the bus reads the exchange's history and the outbox, and the exchange
     # signs with the key that the founding keeps in the secure store (D-885). The organisation's
     # folders go to a fake store, and only the record files go through rclone.
@@ -123,7 +130,15 @@ def _founder_computer(world: World, folder: Path) -> Iterator[_Founder]:
             time=world.clock,
         )
         parts = ExchangeParts(
-            own, outbox, bus, RecordingWork(), world.clock, secrets, services, folder / "outgoing"
+            own,
+            outbox,
+            bus,
+            RecordingWork(),
+            world.clock,
+            secrets,
+            services,
+            folder / "outgoing",
+            notices=notices,
         )
         collaborators = Collaborators(
             storage=ScriptedStorage(FakeCloudStore(), console),
@@ -330,3 +345,32 @@ def test_a_founding_line_that_another_writer_made_keeps_its_sha256_when_its_stam
     assert unstamped == ()
     assert waiting == []
     assert read_join_code(on_second).founding_fingerprint == hashlib.sha256(line).hexdigest()
+
+
+def test_the_founders_exchange_tells_her_of_an_edited_copy_of_her_founding_file(
+    rclone_control: RcloneControl, tmp_path: Path
+) -> None:
+    remote = tmp_path / "store"
+    remote.mkdir()
+    notices = KeptNotices()
+    with (
+        world_in(tmp_path / "world", RcloneStore(rclone_control, str(remote))) as world,
+        _founder_computer(world, tmp_path / "founder", notices) as founder,
+    ):
+        founder.service.found_organisation(access(), PLACE, DETAILS)
+        person = founder.person()
+        founder.service.synchronise(person, REQUEST, RECORDS_ONLY)
+        lines = lines_of(_founding_file(remote))
+        # A space inside a record line keeps it JSON and changes its fingerprint (UC-10 E13).
+        lines[1] = lines[1][:-1] + b" }"
+        edited = f"{SHARED.folder}/records/2030-01-08/edited.jsonl"
+        world.cloud.write_file(edited, b"\n".join(lines) + b"\n")
+        world.advance()
+
+        founder.service.synchronise(person, REQUEST, RECORDS_ONLY)
+
+    # The core composes the findings over the shell's notices, and the founder coordinates.
+    ((told_to, kind, _), text) = next(iter(notices.told.items()))
+    assert len(notices.told) == 1
+    assert (told_to, kind) == (person, NoticeKind.RECORD_FILE_REJECTED)
+    assert json.loads(text or "{}")["path"] == edited

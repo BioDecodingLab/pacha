@@ -66,6 +66,9 @@ _UNREADABLE_RECORD: Final = "a record line of the file does not read as a record
 _NOT_UTF8: Final = "the file is not UTF-8 text"
 _NO_STAMPS: Final = "the file waits for the stamps of two notaries"
 _NO_KEY: Final = "this computer holds no registration of the file's key yet"
+# The coordinators hear of a file rejected for one of these reasons as a misplaced file, with the
+# folder that its first line names, and of any other rejected file by its reason (UC-10 E22).
+MISPLACEMENT_REASONS: Final = frozenset({_OTHER_ORGANISATION, _OTHER_FOLDER})
 
 
 @dataclass(frozen=True, slots=True)

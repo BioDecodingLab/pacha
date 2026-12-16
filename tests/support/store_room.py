@@ -54,19 +54,19 @@ class FakeRoom:
 
 
 class KeptNotices:
-    """Keeps each notice that the exchange hands to the shell, once per person, kind and episode.
+    """Keeps each notice that the exchange hands to the shell, once per person, kind and occasion.
 
     Attributes:
-        told: The text of each notice, by its person, kind and episode.
+        told: The text of each notice, by its person, kind and occasion.
     """
 
     def __init__(self) -> None:
         """Start with no notice."""
         self.told: dict[tuple[PersonId, NoticeKind, str], str | None] = {}
 
-    def tell(self, person: PersonId, kind: NoticeKind, text: str | None, episode: str) -> None:
-        """Keep the notice, unless its episode already listed it."""
-        self.told.setdefault((person, kind, episode), text)
+    def tell(self, person: PersonId, kind: NoticeKind, text: str | None, occasion: str) -> None:
+        """Keep the notice, unless its occasion already listed it."""
+        self.told.setdefault((person, kind, occasion), text)
 
     def listed(self) -> set[tuple[NoticeKind, str | None]]:
         """Give the kind and text of every notice listed."""

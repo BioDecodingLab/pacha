@@ -2,8 +2,9 @@
 
 A full store, a store whose room runs out and a shared drive near its item limit concern every
 coordinator, and each coordinator's computer finds the state at her own exchange (UC-10 E3.2,
-E27.1; D-591). No record carries the state, so the exchange hands each notice here, and only the
-shell's code writes the shell's file (D-1057, D-1059).
+E27.1; D-591). So does a record file that fails the arrival check (UC-10 E13 to E16, E21, E22).
+No record carries these findings, so the exchange hands each notice here, and only the shell's
+code writes the shell's file (D-1057, D-1059).
 """
 
 import uuid
@@ -14,8 +15,9 @@ from pacha.shared_kernel.files import OwnFile, to_column
 from pacha.shared_kernel.identifiers import PersonId
 from pacha.shared_kernel.services import TrustedClock
 
-# The notice's identifier comes from its kind, its person and the state's episode, so each
-# exchange of one episode lists the notice once, and a rebuilt file lists it again unread.
+# The notice's identifier comes from its kind, its person and its occasion: the episode of the
+# store's state, or the file that failed the check. Each exchange of one occasion therefore lists
+# the notice once, and a rebuilt file lists it again unread.
 _STORE_NOTICES: Final = uuid.UUID("5d0c9f6e-2a41-4b8e-9c37-81e4a6f2b0d3")
 
 
@@ -32,16 +34,18 @@ class ShellStoreNotices:
         self._own = own
         self._clock = clock
 
-    def tell(self, person: PersonId, kind: NoticeKind, text: str | None, episode: str) -> None:
-        """List a notice for a coordinator, unless this episode already listed it.
+    def tell(self, person: PersonId, kind: NoticeKind, text: str | None, occasion: str) -> None:
+        """List a notice for a coordinator, unless this occasion already listed it.
 
         Args:
-            person: The coordinator whose computer found the state.
-            kind: StoreFull, RoomRunningOut or ItemsRemaining.
+            person: The coordinator whose computer found the state or the file.
+            kind: StoreFull, RoomRunningOut or ItemsRemaining for the room; RecordFileRejected,
+                RecordFileMissing, FileNameMismatch or MisplacedFile for a file.
             text: What the notice names, such as the items that remain; None for nothing.
-            episode: Names the state's episode, such as the time the store became full.
+            occasion: Names what the notice is about, such as the time the store became full or
+                the key, folder and number of a file.
         """
-        notice = str(uuid.uuid5(_STORE_NOTICES, f"{kind.value}|{person}|{episode}"))
+        notice = str(uuid.uuid5(_STORE_NOTICES, f"{kind.value}|{person}|{occasion}"))
         raised_at = to_column(self._clock.now())
         with self._own.transaction() as connection:
             connection.execute(
