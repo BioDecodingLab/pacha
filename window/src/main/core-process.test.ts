@@ -1,5 +1,5 @@
 import { type ChildProcess, spawn } from 'node:child_process';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -11,6 +11,8 @@ import {
   coreEnvironment,
   CoreStartError,
   installedParts,
+  readPublicHalf,
+  RELEASE_PUBLIC_HALF_VARIABLE,
   type Spawner,
   VERSION_VARIABLE,
 } from './core-process.ts';
@@ -185,10 +187,11 @@ describe('CoreProcess', () => {
 });
 
 describe('installedParts', () => {
-  it('finds the packed core and rclone in the resources that electron-builder fills', () => {
+  it('finds the packed core, rclone and the release key in the resources that electron-builder fills', () => {
     expect(installedParts('/opt/PACHA/resources', 'linux')).toEqual({
       core: { program: join('/opt/PACHA/resources', 'core', 'pacha-core'), args: [] },
       rclone: join('/opt/PACHA/resources', 'rclone', 'rclone'),
+      releaseKey: join('/opt/PACHA/resources', 'release', 'public-half.txt'),
     });
   });
 
@@ -201,7 +204,12 @@ describe('installedParts', () => {
 });
 
 describe('coreEnvironment', () => {
-  const settings = { dataFolder: '/home/ana/core', version: '1.1.0', rclone: '/opt/PACHA/rclone' };
+  const settings = {
+    dataFolder: '/home/ana/core',
+    version: '1.1.0',
+    rclone: '/opt/PACHA/rclone',
+    releasePublicHalf: 'MCowBQYDK2VwAyEA',
+  };
 
   it('hands the core the version that Electron reports for the window, beside its folder', () => {
     const environment = coreEnvironment({ PATH: '/usr/bin' }, settings);
@@ -211,6 +219,7 @@ describe('coreEnvironment', () => {
       PACHA_DATA_DIR: '/home/ana/core',
       PACHA_VERSION: '1.1.0',
       PACHA_RCLONE: '/opt/PACHA/rclone',
+      PACHA_RELEASE_PUBLIC_HALF: 'MCowBQYDK2VwAyEA',
     });
     expect(VERSION_VARIABLE).toBe('PACHA_VERSION');
   });
@@ -219,5 +228,33 @@ describe('coreEnvironment', () => {
     const environment = coreEnvironment({ PACHA_VERSION: '9.9' }, settings);
 
     expect(environment[VERSION_VARIABLE]).toBe('1.1.0');
+  });
+
+  it('replaces a public half that the window inherited, even when the installer carries none', () => {
+    const environment = coreEnvironment(
+      { [RELEASE_PUBLIC_HALF_VARIABLE]: 'a half from the shell of the person' },
+      { ...settings, releasePublicHalf: '' },
+    );
+
+    // An empty value makes the core fall back to the half that its source names (C50 of D-1075).
+    expect(environment[RELEASE_PUBLIC_HALF_VARIABLE]).toBe('');
+  });
+});
+
+describe('readPublicHalf', () => {
+  it('reads the text that the installer carries, without the line end', async () => {
+    const file = join(folder, 'public-half.txt');
+    await writeFile(file, 'MCowBQYDK2VwAyEA\n');
+
+    expect(await readPublicHalf(file)).toBe('MCowBQYDK2VwAyEA');
+  });
+
+  it('gives an empty text when the installer carries no half', async () => {
+    expect(await readPublicHalf(join(folder, 'missing.txt'))).toBe('');
+  });
+
+  it('throws a fault that is not a missing file', async () => {
+    // A folder in the file's place gives EISDIR, which the main process must not hide.
+    await expect(readPublicHalf(folder)).rejects.toThrow();
   });
 });

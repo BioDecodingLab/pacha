@@ -25,6 +25,8 @@ function bridgeAnswering(reply: LocalApiReply): BridgeDouble {
       };
     },
     keepAwake: vi.fn<PachaBridge['keepAwake']>(),
+    installUpdate: vi.fn<PachaBridge['installUpdate']>(),
+    reportUnsavedWork: vi.fn<PachaBridge['reportUnsavedWork']>(),
   };
   const push = (message: string): void => {
     for (const listener of listeners) {

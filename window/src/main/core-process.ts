@@ -9,6 +9,7 @@
  */
 
 import { type ChildProcess, spawn } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 
@@ -21,12 +22,14 @@ export interface Command {
   readonly args: readonly string[];
 }
 
-/** What the core needs from an installed PACHA: its program and the bundled rclone. */
+/** What the core needs from an installed PACHA: its program, the bundled rclone and the key. */
 export interface InstalledParts {
   /** The packed core. */
   readonly core: Command;
   /** rclone's program, PACHA's one connection to the cloud store (D-263). */
   readonly rclone: string;
+  /** The file that holds the release key's public half, which the installer carries. */
+  readonly releaseKey: string;
 }
 
 /**
@@ -41,7 +44,27 @@ export function installedParts(resourcesPath: string, platform: NodeJS.Platform)
   return {
     core: { program: join(resourcesPath, 'core', `pacha-core${suffix}`), args: [] },
     rclone: join(resourcesPath, 'rclone', `rclone${suffix}`),
+    releaseKey: join(resourcesPath, 'release', 'public-half.txt'),
   };
+}
+
+/**
+ * Reads the release key's public half that an installer carries.
+ *
+ * @param file - The file `release/public-half.txt` of the installed resources.
+ * @returns The base64 text of the half, or an empty text when the installer carries none. The core
+ *   then checks signatures against the half that the repository names, `PUBLIC_HALF`, and refuses
+ *   every version record while that half is empty (C50 of D-1075). Any other fault is thrown.
+ */
+export async function readPublicHalf(file: string): Promise<string> {
+  try {
+    return (await readFile(file, 'utf8')).trim();
+  } catch (error: unknown) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
+      return '';
+    }
+    throw error;
+  }
 }
 
 /** The environment variable that names the core's data folder. */
@@ -60,6 +83,14 @@ export const RCLONE_VARIABLE = 'PACHA_RCLONE';
  */
 export const VERSION_VARIABLE = 'PACHA_VERSION';
 
+/**
+ * The environment variable in which the window hands the core the release key's public half. The
+ * installer carries the half as a file, so a build chooses its half without a second build of the
+ * core, and the window sets the variable at every launch, empty when the installer carries none,
+ * so no value from a person's own shell reaches the installed core (C50 of D-1075).
+ */
+export const RELEASE_PUBLIC_HALF_VARIABLE = 'PACHA_RELEASE_PUBLIC_HALF';
+
 /** What the main process hands the core besides the launch key. */
 export interface CoreSettings {
   /** The folder in which the core keeps its files. */
@@ -68,6 +99,8 @@ export interface CoreSettings {
   readonly version: string;
   /** The bundled rclone's program. */
   readonly rclone: string;
+  /** The base64 text of the release key's public half, or empty when the installer carries none. */
+  readonly releasePublicHalf: string;
 }
 
 /**
@@ -75,7 +108,7 @@ export interface CoreSettings {
  *
  * @param inherited - The window's environment, which the core keeps.
  * @param settings - What the window hands the core.
- * @returns The inherited variables with the settings' three, which replace any inherited value.
+ * @returns The inherited variables with the settings' four, which replace any inherited value.
  */
 export function coreEnvironment(
   inherited: NodeJS.ProcessEnv,
@@ -86,6 +119,7 @@ export function coreEnvironment(
     [DATA_FOLDER_VARIABLE]: settings.dataFolder,
     [VERSION_VARIABLE]: settings.version,
     [RCLONE_VARIABLE]: settings.rclone,
+    [RELEASE_PUBLIC_HALF_VARIABLE]: settings.releasePublicHalf,
   };
 }
 

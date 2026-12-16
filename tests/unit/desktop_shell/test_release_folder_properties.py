@@ -8,7 +8,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from pacha.desktop_shell.domain import Version
-from pacha.desktop_shell.releases import ReleaseFolder
+from pacha.desktop_shell.releases import EVERY_PACKAGE, ReleaseFolder
 from pacha.shared_kernel.enumerations import TaskKind
 from pacha.shared_kernel.identifiers import PersonId, StorageAccountId, TaskId
 from pacha.shared_kernel.work import HardwareUse, TaskProgress
@@ -42,7 +42,14 @@ class _NoWork:
 
 
 def _folder(files: FakeReleaseFiles, running: Version) -> ReleaseFolder:
-    return ReleaseFolder(files, InventedReleaseKey(), _NoWork(), Path("unused"), running)
+    return ReleaseFolder(
+        files,
+        InventedReleaseKey(),
+        _NoWork(),
+        Path("unused"),
+        running,
+        package_suffix=EVERY_PACKAGE,
+    )
 
 
 def _files_of(pairs: list[tuple[Version, Version]]) -> FakeReleaseFiles:

@@ -10,6 +10,8 @@ check, and PACHA neither offers nor installs it (D-592).
 import base64
 import binascii
 import logging
+import os
+from collections.abc import Mapping
 from typing import Final, Self
 
 from cryptography.exceptions import InvalidSignature
@@ -28,6 +30,16 @@ _LOG: Final = logging.getLogger(__name__)
 # stays empty until then, and a core with no public half refuses every signature, so no version
 # installs without a key that checks it (C50 of D-1075).
 PUBLIC_HALF: Final = ""
+
+PUBLIC_HALF_VARIABLE: Final = "PACHA_RELEASE_PUBLIC_HALF"
+"""The environment variable in which the window hands the core the public half that it carries.
+
+The installer carries the public half beside the window, as a file of its resources, and the
+window hands it on at each launch, as it hands the core its version (S9 of D-1061). The build of
+an installer therefore chooses its public half without a second build of the core. A window sets
+the variable at every launch, empty when its installer carries no half, so a value that the
+person's own shell holds never reaches an installed core (C50 of D-1075).
+"""
 
 
 class ReleaseKey:
@@ -110,18 +122,33 @@ class NoReleaseKey:
         return False
 
 
-def packed_release_key(public_half: str = PUBLIC_HALF) -> ReleaseKeyPort:
-    """Make the check that this core holds, from the public half that the repository names.
+def release_public_half(environment: Mapping[str, str]) -> str:
+    """Choose the public half that this core checks signatures with.
 
     Args:
-        public_half: The base64 text of the public half's DER form; the repository's own by
-            default.
+        environment: The core's environment variables.
+
+    Returns:
+        The half that the window handed the core, or ``PUBLIC_HALF`` when the window handed none,
+        as in a core that runs from the source.
+    """
+    return environment.get(PUBLIC_HALF_VARIABLE, "") or PUBLIC_HALF
+
+
+def packed_release_key(public_half: str | None = None) -> ReleaseKeyPort:
+    """Make the check that this core holds, from the public half that it carries.
+
+    Args:
+        public_half: The base64 text of the public half's DER form; the half of the core's own
+            environment by default (``release_public_half``).
 
     Returns:
         The release key, or a check that refuses every signature when the text is empty or
         unreadable. Both cases are logged, so the person who maintains the build learns why no
         version is ever offered.
     """
+    if public_half is None:
+        public_half = release_public_half(os.environ)
     if not public_half:
         _LOG.warning(
             "no public half of the release key is set, so PACHA refuses every version record"
