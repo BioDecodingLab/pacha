@@ -35,12 +35,13 @@ function NoticesScreen(): ReactNode {
   );
 }
 
-// A screen that hands the top bar a deeper level and a status, as the annotation canvas does
-// with its batch and its sequence (frame 395:689).
+// A screen that hands the top bar a deeper level, a status and its own control, as the annotation
+// canvas does with its batch, its sequence and «Atajos» (frames 395:689 and 305:39864).
 const SEQUENCE_BAR = {
   crumbs: [{ label: 'Lote KUY26-0516-5b02' }, { label: 'Secuencia 15 de 120' }],
   detail: '106 por responder',
   status: <span>106 por responder</span>,
+  tools: <button type="button">Atajos</button>,
 };
 
 function SequenceScreen(): ReactNode {
@@ -132,7 +133,7 @@ describe('ApplicationFrame', () => {
     expect(document.title).toBe('Lotes · PACHA');
   });
 
-  it('adds the levels and the status that the screen hands up, and drops them when it leaves', async () => {
+  it('adds the levels, the status and the controls that the screen hands up, and drops them when it leaves', async () => {
     renderFrame(1440);
 
     await userEvent.click(screen.getByRole('button', { name: 'Anotar' }));
@@ -145,11 +146,13 @@ describe('ApplicationFrame', () => {
     ).toEqual(['Anotar', 'Lote KUY26-0516-5b02', 'Secuencia 15 de 120']);
     expect(within(crumbs).getByText('Secuencia 15 de 120')).toHaveAttribute('aria-current', 'page');
     expect(screen.getByText('106 por responder')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Atajos' })).toBeVisible();
     await userEvent.click(screen.getByRole('button', { name: 'Lotes' }));
     await screen.findByRole('heading', { name: 'Lotes' });
 
     expect(screen.queryByText('Secuencia 15 de 120')).toBeNull();
     expect(screen.queryByText('106 por responder')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Atajos' })).toBeNull();
   });
 
   it('shows the screen’s last level and its detail below 1024 px', async () => {

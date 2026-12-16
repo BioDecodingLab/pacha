@@ -8,9 +8,10 @@
  * save starts again for each sequence, since the marks and the save belong to one sequence.
  */
 
-import { type ReactNode, type RefObject, useMemo, useState } from 'react';
+import { type ReactNode, type RefObject, useMemo, useRef, useState } from 'react';
 
 import { Button, ButtonVariant } from '../../components/Button.tsx';
+import { blockedNotice, raisedLines, secondLookTexts } from './answer-checks.ts';
 import {
   type AnswerDraft,
   draftOfSavedAnswers,
@@ -18,10 +19,21 @@ import {
   fieldLine,
   type FieldToAnswer,
   isAnimal,
+  speciesFieldOf,
+  speciesGroups,
 } from './answer-draft.ts';
 import { ANSWER_TEXTS } from './answer-texts.ts';
 import { AnswerPanel } from './AnswerPanel.tsx';
+import { CheckNotice } from './CheckNotice.tsx';
+import {
+  keepRaised,
+  NO_RAISED,
+  raisedCountsOf,
+  raisedOfSavedAnswers,
+  type RaisedCounts,
+} from './raised-counts.ts';
 import { SavedDialog } from './SavedDialog.tsx';
+import { SecondLookDialog } from './SecondLookDialog.tsx';
 import { answerOfDraft, blankAnswer } from './save-answer.ts';
 import { FOOTER_KEYS, type SequenceActions, SequenceFooter } from './SequenceFooter.tsx';
 import type { SequenceToAnswer } from './sequence-view.ts';
@@ -45,6 +57,11 @@ export interface AnswerAreaProps extends OtherActions {
   readonly scope: RefObject<HTMLElement | null>;
   /** Shows the next sequence once her answer is saved and she has seen the confirmation. */
   readonly onNext: () => void;
+  /**
+   * The place at the foot of the stage where the band that names a missing field belongs, or null
+   * where the canvas gives none, such as in a test of the panel alone.
+   */
+  readonly noticeSlot: HTMLElement | null;
 }
 
 /**
@@ -59,6 +76,7 @@ export function AnswerArea({
   sequence,
   scope,
   onNext,
+  noticeSlot,
   ...actions
 }: AnswerAreaProps): ReactNode {
   const { read, retry } = useFieldsToAnswer(
@@ -86,6 +104,7 @@ export function AnswerArea({
       actions={actions}
       scope={scope}
       onNext={onNext}
+      noticeSlot={noticeSlot}
     />
   );
 }
@@ -99,6 +118,7 @@ function SequenceAnswer({
   actions,
   scope,
   onNext,
+  noticeSlot,
 }: {
   readonly annotator: string;
   readonly assignment: string;
@@ -108,6 +128,7 @@ function SequenceAnswer({
   readonly actions: OtherActions;
   readonly scope: RefObject<HTMLElement | null>;
   readonly onNext: () => void;
+  readonly noticeSlot: HTMLElement | null;
 }): ReactNode {
   const fields: readonly FieldToAnswer[] | undefined =
     read.kind === 'ready' ? read.value : undefined;
@@ -126,12 +147,27 @@ function SequenceAnswer({
     [fields, sequence.tracks],
   );
   const draft = edited ?? saved;
+  // The counts she raised above the tracks of a species (UC-02 step 3, E5): her saved counts until
+  // she changes one, as for the draft.
+  const [editedRaised, setRaised] = useState<RaisedCounts | undefined>(undefined);
+  const savedRaised = useMemo(
+    () => (fields === undefined ? NO_RAISED : raisedOfSavedAnswers(saved, sequence.tracks, fields)),
+    [fields, saved, sequence.tracks],
+  );
+  const raised = editedRaised ?? savedRaised;
+  const body = useRef<HTMLDivElement | null>(null);
+  const animals = useMemo(() => sequence.tracks.filter(isAnimal), [sequence.tracks]);
+  const speciesField = fields === undefined ? undefined : speciesFieldOf(fields);
+  const groupsOf = (from: AnswerDraft) =>
+    speciesField === undefined ? [] : speciesGroups(from, animals, speciesField);
   const line =
     fields === undefined ? undefined : fieldLine(fields, sequence.fields, draft, sequence.tracks);
   const {
     state,
     saved: confirmation,
     save,
+    confirm,
+    review,
     dismiss,
   } = useSaveAnswer(annotator, assignment, sequence.sequence);
   const timeOnScreen = useTimeOnScreen();
@@ -139,12 +175,12 @@ function SequenceAnswer({
   // none, but it waits too, so the two acts that end her work show together with the line of
   // fields and the footer does not change while the panel loads. A sequence with no animal has
   // nothing to label, so only «No hay animal» answers it (UC-02 step 3).
-  const hasAnimal = sequence.tracks.some(isAnimal);
+  const hasAnimal = animals.length > 0;
   const done =
     fields === undefined || !hasAnimal
       ? undefined
       : (): void => {
-          const answer = answerOfDraft(sequence, fields, draft, timeOnScreen());
+          const answer = answerOfDraft(sequence, fields, draft, timeOnScreen(), raised);
           if (answer !== undefined) {
             save('done', answer);
           }
@@ -161,7 +197,7 @@ function SequenceAnswer({
   });
   return (
     <>
-      <div className="annotate__panel-body">
+      <div ref={body} className="annotate__panel-body">
         {fields === undefined ? (
           <FieldsState read={read} onRetry={onRetry} />
         ) : (
@@ -175,6 +211,13 @@ function SequenceAnswer({
             onDraftChange={(next) => {
               dismiss();
               setEdited(next);
+              // A count that the tracks reached, or whose species no animal holds now, is no raise.
+              setRaised(keepRaised(raised, groupsOf(next)));
+            }}
+            raised={raised}
+            onRaisedChange={(next) => {
+              dismiss();
+              setRaised(next);
             }}
           />
         )}
@@ -187,6 +230,27 @@ function SequenceAnswer({
         problem={state.kind === 'failed' ? state.message : undefined}
         saving={state.kind === 'saving' ? state.act : undefined}
       />
+      {state.kind === 'broken' && fields !== undefined ? (
+        <CheckNotice
+          text={blockedNotice(state.errors, fields, actions.onDoubt !== undefined)}
+          slot={noticeSlot}
+        />
+      ) : null}
+      {state.kind === 'second look' ? (
+        <SecondLookDialog
+          texts={secondLookTexts(
+            raisedLines(
+              raisedCountsOf(raised, groupsOf(draft)),
+              (species) =>
+                groupsOf(draft).find((group) => group.species === species)?.tracks.length ?? 0,
+              speciesField,
+            ),
+          )}
+          onKeep={confirm}
+          onReview={review}
+          returnTo={() => body.current?.querySelector<HTMLElement>('[data-raised-control]') ?? null}
+        />
+      ) : null}
       {confirmation === undefined ? null : (
         <SavedDialog
           saved={confirmation}

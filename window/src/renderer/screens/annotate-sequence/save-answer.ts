@@ -24,6 +24,7 @@ import {
   type TrackView,
 } from './answer-draft.ts';
 import { ANSWER_TEXTS } from './answer-texts.ts';
+import { countOfSpecies, NO_RAISED, raisedCountsOf, type RaisedCounts } from './raised-counts.ts';
 import type { SequenceToAnswer } from './sequence-view.ts';
 import { SAVE_TEXTS } from './texts.ts';
 
@@ -99,14 +100,15 @@ function answersOfEntry(field: FieldToAnswer, entry: FieldDraft): readonly Field
 }
 
 // PACHA counts the tracks that share a species answer and gives that number as the count of each
-// of them (UC-02 step 3). Animals without a species answer have no count, unless the species is
-// Done, which leaves every animal in one group.
+// of them, or the count that she raised above them (UC-02 step 3, E5). Animals without a species
+// answer have no count, unless the species is Done, which leaves every animal in one group.
 function countOf(
   track: TrackView,
   animals: readonly TrackView[],
   fields: readonly FieldToAnswer[],
   sequence: SequenceToAnswer,
   draft: AnswerDraft,
+  raised: RaisedCounts,
 ): number | undefined {
   const species = speciesFieldOf(fields);
   if (species === undefined) {
@@ -118,8 +120,10 @@ function countOf(
   if (group === undefined) {
     return undefined;
   }
-  const answered = group.species !== undefined || group.notVisible;
-  return answered || isDone(sequence.fields, species) ? group.tracks.length : undefined;
+  if (group.species !== undefined) {
+    return countOfSpecies(raised, group.species, group.tracks.length);
+  }
+  return group.notVisible || isDone(sequence.fields, species) ? group.tracks.length : undefined;
 }
 
 /**
@@ -138,23 +142,28 @@ function countOf(
  * @param fields - The fields that she answers.
  * @param draft - What she marked.
  * @param timeOnScreen - How long the sequence was on her screen, in milliseconds.
- * @returns The answer, or undefined when the sequence has no animal to answer for.
+ * @param raised - The counts she raised above the tracks of a species (UC-02 step 3, E5).
+ * @returns The answer, or undefined when the sequence has no animal to answer for. A count that
+ *   she raised travels as the count of each animal of its species and as an entry of
+ *   `raised_counts`, and the answer asks for no second look until she confirms it.
  */
 export function answerOfDraft(
   sequence: SequenceToAnswer,
   fields: readonly FieldToAnswer[],
   draft: AnswerDraft,
   timeOnScreen: number,
+  raised: RaisedCounts = NO_RAISED,
 ): SequenceAnswer | undefined {
   const animals = sequence.tracks.filter(isAnimal);
   if (animals.length === 0) {
     return undefined;
   }
+  const speciesField = speciesFieldOf(fields);
   const trackAnswers = animals.map((track): TrackAnswer => {
     const fieldAnswers: FieldAnswer[] = [];
     for (const field of fields) {
       if (isCountField(field, fields)) {
-        const count = countOf(track, animals, fields, sequence, draft);
+        const count = countOf(track, animals, fields, sequence, draft, raised);
         if (count !== undefined) {
           fieldAnswers.push(valueAnswer(field.field, String(count)));
         }
@@ -177,7 +186,10 @@ export function answerOfDraft(
     blank: false,
     comment: null,
     marked_camera_setup: false,
-    raised_counts: [],
+    raised_counts:
+      speciesField === undefined
+        ? []
+        : [...raisedCountsOf(raised, speciesGroups(draft, animals, speciesField))],
     second_look_confirmed: false,
     time_on_screen: durationText(timeOnScreen),
     track_answers: trackAnswers,

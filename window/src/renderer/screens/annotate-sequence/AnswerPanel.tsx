@@ -36,6 +36,8 @@ import {
 } from './answer-draft.ts';
 import { ANSWER_TEXTS } from './answer-texts.ts';
 import { FieldsCard } from './FieldsCard.tsx';
+import { countOfSpecies, raiseCount, type RaisedCounts } from './raised-counts.ts';
+import { RaiseCount } from './RaiseCount.tsx';
 import { SpeciesCard } from './SpeciesCard.tsx';
 import { isTextEntry } from './text-entry.ts';
 
@@ -57,6 +59,10 @@ export interface AnswerPanelProps {
   readonly draft: AnswerDraft;
   /** Called with the new draft after each choice. */
   readonly onDraftChange: (draft: AnswerDraft) => void;
+  /** The counts she raised above the tracks of a species (UC-02 step 3, E5). */
+  readonly raised: RaisedCounts;
+  /** Called with the new counts after she raises one, lowers one or takes one away. */
+  readonly onRaisedChange: (raised: RaisedCounts) => void;
 }
 
 /**
@@ -70,7 +76,8 @@ export interface AnswerPanelProps {
  * @returns The panel's content.
  */
 export function AnswerPanel(props: AnswerPanelProps): ReactNode {
-  const { tracks, fields, statuses, selected, draft, onDraftChange } = props;
+  const { tracks, fields, statuses, selected, draft, onDraftChange, raised, onRaisedChange } =
+    props;
   const root = useRef<HTMLDivElement | null>(null);
   const editing: FieldEditing = { draft, selected, statuses, onDraftChange };
   const species = speciesFieldOf(fields);
@@ -102,7 +109,14 @@ export function AnswerPanel(props: AnswerPanelProps): ReactNode {
         layout={SegmentLayout.Fill}
       />
       <TracksCard {...props} />
-      <YourAnswerCard tracks={tracks} fields={fields} statuses={statuses} draft={draft} />
+      <YourAnswerCard
+        tracks={tracks}
+        fields={fields}
+        statuses={statuses}
+        draft={draft}
+        raised={raised}
+        onRaisedChange={onRaisedChange}
+      />
       {species === undefined ? null : <SpeciesCard field={species} editing={editing} />}
       <FieldsCard fields={fields} editing={editing} />
     </div>
@@ -217,11 +231,15 @@ function YourAnswerCard({
   fields,
   statuses,
   draft,
+  raised,
+  onRaisedChange,
 }: {
   readonly tracks: readonly TrackView[];
   readonly fields: readonly FieldToAnswer[];
   readonly statuses: readonly FieldStatus[];
   readonly draft: AnswerDraft;
+  readonly raised: RaisedCounts;
+  readonly onRaisedChange: (raised: RaisedCounts) => void;
 }): ReactNode {
   const species = speciesFieldOf(fields);
   const speciesDone = species !== undefined && isDone(statuses, species);
@@ -259,19 +277,40 @@ function YourAnswerCard({
       {askSpecies ? (
         <p className="answer-note answer-note--lead">{ANSWER_TEXTS.noSpeciesYet}</p>
       ) : null}
-      {shown.map(({ group, asked, rows }) => (
-        <YourGroup
-          key={group.species ?? (group.notVisible ? 'not-visible' : 'none')}
-          title={groupTitle(group, species, speciesDone)}
-          count={
-            asked && count !== undefined
-              ? ANSWER_TEXTS.count(fieldName(count), group.tracks.length)
-              : undefined
-          }
-          rows={asked ? rows : rows.filter((row) => row.lines.length > 0)}
-          tracks={tracks}
-        />
-      ))}
+      {shown.map(({ group, asked, rows }) => {
+        const title = groupTitle(group, species, speciesDone);
+        // She raises the count of a species that she named, never of «No se ve» or of animals
+        // without a species, which the core's raised counts leave out (UC-02 E5).
+        const raisable = asked && count !== undefined ? group.species : undefined;
+        const total =
+          raisable === undefined
+            ? group.tracks.length
+            : countOfSpecies(raised, raisable, group.tracks.length);
+        const countText =
+          total > group.tracks.length ? ANSWER_TEXTS.raisedCount : ANSWER_TEXTS.count;
+        return (
+          <YourGroup
+            key={group.species ?? (group.notVisible ? 'not-visible' : 'none')}
+            title={title}
+            count={asked && count !== undefined ? countText(fieldName(count), total) : undefined}
+            raise={
+              raisable === undefined || count === undefined ? undefined : (
+                <RaiseCount
+                  field={fieldName(count)}
+                  species={title}
+                  tracks={group.tracks.length}
+                  count={total}
+                  onCountChange={(next) => {
+                    onRaisedChange(raiseCount(raised, raisable, group.tracks.length, next));
+                  }}
+                />
+              )
+            }
+            rows={asked ? rows : rows.filter((row) => row.lines.length > 0)}
+            tracks={tracks}
+          />
+        );
+      })}
       {others.map(({ kind, tracks: joined }) => (
         <YourGroup
           key={kind}
@@ -316,11 +355,13 @@ function groupTitle(
 function YourGroup({
   title,
   count,
+  raise,
   rows,
   tracks,
 }: {
   readonly title: string;
   readonly count: string | undefined;
+  readonly raise?: ReactNode;
   readonly rows: readonly AnswerRow[];
   readonly tracks: readonly TrackView[];
 }): ReactNode {
@@ -330,6 +371,7 @@ function YourGroup({
         <strong className="answer-group-box__name">{title}</strong>
         {count === undefined ? null : <span className="answer-group-box__count">{count}</span>}
       </p>
+      {raise}
       <ul className="answer-group-box__tracks">
         {rows.map(({ tracks: joined, lines }) => (
           <li key={joined.map((track) => track.track).join()}>

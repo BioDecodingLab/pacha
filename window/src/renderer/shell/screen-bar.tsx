@@ -1,6 +1,6 @@
 /**
  * The way a screen hands the top bar what the route alone cannot say: the levels below the
- * screen, a detail line and a short status after the crumbs.
+ * screen, a detail line, a short status after the crumbs and the controls that belong to it.
  *
  * Frame 395:689, variant «Tipo=Anotación», draws «Anotar › Lote … › Secuencia 14 de 120» with
  * the batch's paws and «106 por responder» after the crumbs, and the narrow frame 157:15150 a
@@ -20,6 +20,8 @@ export interface ScreenBar {
   readonly detail?: string | undefined;
   /** What follows the crumbs from 1024 px, such as a batch's progress. */
   readonly status?: ReactNode;
+  /** The screen's own controls at the bar's end, after those of the frame, such as «Atajos». */
+  readonly tools?: ReactNode;
 }
 
 type HandBar = (bar: ScreenBar | undefined) => void;
@@ -45,7 +47,7 @@ export function ScreenBarHost({
 }
 
 /**
- * Hands the top bar the screen's levels, detail and status while the screen shows.
+ * Hands the top bar the screen's levels, detail, status and controls while the screen shows.
  *
  * The bar leaves the top bar when the screen goes away. Build the bar with `useMemo`, because
  * each new bar makes the frame draw the top bar again.

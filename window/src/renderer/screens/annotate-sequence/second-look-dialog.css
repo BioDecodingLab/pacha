@@ -1,0 +1,13 @@
+/*
+ * The dialog «Mira otra vez la cuenta» of Figma frame 51:2537: the dialog of the design system
+ * with a tile in «Estados/error», the colours of a warning that blocks until she decides, and 18 px
+ * between its rows (D-1117).
+ */
+
+.second-look-dialog {
+  --dialog-icon-fill: var(--color-estados-error-suave);
+  --dialog-icon-ink: var(--color-estados-error-tinta);
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}

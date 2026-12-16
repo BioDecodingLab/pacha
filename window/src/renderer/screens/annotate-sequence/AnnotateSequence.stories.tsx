@@ -21,11 +21,13 @@ import {
   ASSIGNMENT,
   BATCH,
   contentOfDataAddress,
+  countAboveTracks,
   FIELD_IDS,
   fileOf,
   FIRST_PHOTO,
   HeldCore,
   MEDIA,
+  missingField,
   PERSON_TRACK,
   required,
   savingCore,
@@ -437,4 +439,110 @@ export const SaveFailed: Story = {
 /** The sequence waits for her answer, with a core that saves it and gives the next sequence. */
 export const ReadyToSave: Story = {
   args: { api: savingCore(CONTENTS) },
+};
+
+// The core's answer to the check of an answer that leaves the behaviour and the sex unanswered on
+// each animal (UC-02 E8).
+const MISSING_ON_EVERY_ANIMAL = TRACKS.flatMap((track) => [
+  missingField(FIELD_IDS.behaviour, track.track),
+  missingField(FIELD_IDS.sex, track.track),
+]);
+
+/**
+ * She presses «Listo, siguiente» with the behaviour and the sex unanswered. The check names both
+ * fields in the band at the foot of the stage, as the refinements of the docs page place frame
+ * 305:39864's band, and nothing saves (UC-02 E8).
+ */
+export const MissingAnswer: Story = {
+  args: {
+    api: savingCore(CONTENTS).answer('/annotation/list_rule_violations', {
+      outcome: CallOutcome.Done,
+      answer: MISSING_ON_EVERY_ANIMAL,
+    }),
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await userEvent.click(await canvas.findByRole('button', { name: 'Marcar todas' }));
+    const first = canvas.getByRole('radiogroup', { name: 'Los primeros de la lista' });
+    await userEvent.click(within(first).getByRole('radio', { name: /Tapir de montaña/ }));
+    await userEvent.click(canvas.getByRole('button', { name: /^Listo, siguiente/ }));
+    await expect(await canvas.findByRole('alert')).toHaveTextContent(
+      'Falta responder «Qué hace» y «Sexo». Elige un valor, «No se ve» o marca una duda: todavía no se guardó nada.',
+    );
+    scrollToTheHead(canvasElement);
+  },
+};
+
+// She raises the tapirs' count from 3 to 7 with the stepper under «Tu respuesta».
+async function raiseTheCount(canvasElement: HTMLElement): Promise<void> {
+  const canvas = within(canvasElement);
+  await answerEveryAnimal(canvasElement);
+  const yours = within(canvas.getByRole('region', { name: 'Tu respuesta' }));
+  await userEvent.click(yours.getByRole('button', { name: 'Es un grupo más grande' }));
+  for (let count = 4; count < 7; count += 1) {
+    await userEvent.click(yours.getByRole('button', { name: 'Subir la cuenta' }));
+  }
+}
+
+/**
+ * She raises the count of the tapirs from 3 to 7 for a group too large to box one by one: the box
+ * shows the count she gave beside the tracks' number, and the stepper never goes below them
+ * (UC-02 step 3, frame 305:39864).
+ */
+export const RaisedCount: Story = {
+  play: async ({ canvasElement }) => {
+    await raiseTheCount(canvasElement);
+    const canvas = within(canvasElement);
+    await expect(canvas.getByText('Cuántos 7, más que las pistas')).toBeVisible();
+    await expect(canvas.getByRole('spinbutton', { name: 'Cuántos' })).toHaveValue(7);
+    scrollToTheHead(canvasElement);
+  },
+};
+
+/**
+ * She presses «Listo, siguiente» with the count raised to 7 over 3 tracks, and the dialog asks her
+ * to look again before it saves (UC-02 E5, frame 51:2537). The focus starts on «Revisar la cuenta»,
+ * so Enter saves nothing.
+ */
+export const SecondLook: Story = {
+  args: {
+    api: savingCore(CONTENTS).answer('/annotation/list_rule_violations', {
+      outcome: CallOutcome.Done,
+      answer: [countAboveTracks(FIELD_IDS.count, required(TRACKS[0]).track)],
+    }),
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await raiseTheCount(canvasElement);
+    scrollToTheHead(canvasElement);
+    await userEvent.click(canvas.getByRole('button', { name: /^Listo, siguiente/ }));
+    const dialog = await within(document.body).findByRole('dialog', {
+      name: 'Mira otra vez la cuenta',
+    });
+    await expect(within(dialog).getByRole('button', { name: /^Revisar la cuenta/ })).toHaveFocus();
+  },
+};
+
+/** She opens «Atajos» in the top bar, and the dialog lists each key of the screen (frame 51:2644). */
+export const Shortcuts: Story = {
+  play: async ({ canvasElement }) => {
+    await userEvent.click(
+      await within(canvasElement).findByRole('button', { name: 'Atajos de teclado' }),
+    );
+    const dialog = await within(document.body).findByRole('dialog', { name: 'Atajos de teclado' });
+    await expect(within(dialog).getByText('1 … 9')).toBeVisible();
+  },
+};
+
+/**
+ * The sequence waits for her answer, with a core whose check asks for a second look at any count
+ * above the tracks, so a journey raises the count and decides with the keyboard alone (UC-02 E5).
+ */
+export const ReadyToRaise: Story = {
+  args: {
+    api: savingCore(CONTENTS).answer('/annotation/list_rule_violations', {
+      outcome: CallOutcome.Done,
+      answer: [countAboveTracks(FIELD_IDS.count, required(TRACKS[0]).track)],
+    }),
+  },
 };

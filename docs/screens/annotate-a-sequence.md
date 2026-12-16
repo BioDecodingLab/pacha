@@ -4,7 +4,9 @@
 
 ## Overview
 
-The annotation screen shows the next sequence of an annotator's batch and takes her answer, field by field. The canvas shows one photo or clip at a time, as step 2 of UC-02 describes: it draws the line above the media, two view tools, the controls and the fixed footer, and hands the batch's progress to the top bar. The answer panel at the right, tab «Etiquetar», follows step 3 without proposals: she selects one animal or several, answers each field that her batch asks, and sees what PACHA would save. «Listo, siguiente» and «No hay animal» save her answer with `record_sequence_answers`, the dialog «Guardada» shows what she answered and how many sequences she has left, and the next sequence follows (UC-02 step 4). The view tools change only what she sees, and the panel keeps her marks in the window until she saves them. The window shows each medium from the bytes that `get_medium` returns, so Electron serves no folder of the computer ([D-1049](../decisions.md#technology-of-the-modules)). The screen follows Figma frames 46:841, 47:2461, 51:2451, 368:43576, 395:689, 395:698, 462:939, 379:78662, 490:948 and 368:43721, with the refinements listed below ([D-1117](../decisions.md#how-the-coding-runs)).
+The annotation screen shows the next sequence of an annotator's batch and takes her answer, field by field. The canvas shows one photo or clip at a time, as step 2 of UC-02 describes: it draws the line above the media, two view tools, the controls and the fixed footer, and hands the batch's progress to the top bar. The answer panel at the right, tab «Etiquetar», follows step 3 without proposals: she selects one animal or several, answers each field that her batch asks, and sees what PACHA would save. «Listo, siguiente» and «No hay animal» first check her answer, then save it with `record_sequence_answers`, the dialog «Guardada» shows what she answered and how many sequences she has left, and the next sequence follows (UC-02 step 4).
+
+The check calls `list_rule_violations` before each save. An error, such as a field without an answer, is named in a band at the foot of the stage and blocks the save (UC-02 E8). A warning about a count that she raised above its tracks opens the dialog «Mira otra vez la cuenta», and saving again keeps her count (UC-02 E5). «Atajos» in the top bar opens the dialog «Atajos de teclado», which lists each key of the screen. The view tools change only what she sees, and the panel keeps her marks in the window until she saves them. The window shows each medium from the bytes that `get_medium` returns, so Electron serves no folder of the computer ([D-1049](../decisions.md#technology-of-the-modules)). The screen follows Figma frames 46:841, 47:2461, 51:2451, 51:2537, 51:2644, 305:39864, 368:43576, 395:689, 395:698, 462:939, 379:78662, 490:948 and 368:43721, with the refinements listed below ([D-1117](../decisions.md#how-the-coding-runs)).
 
 ## Background
 
@@ -22,6 +24,9 @@ The following table defines each term that this page relies on, with one example
 | behaviour span | A stretch of a track that she marked with a behaviour. | A tapir walks through a 15 s clip and eats from 0:05 to 0:09: «Come» is a span, while «Camina» for the whole track has none. |
 | field dependency | A field that PACHA asks together with another while that field is not Final ([D-805](../decisions.md#phase-2-requirements-september-to-november-2026)). | The sex comes with the species until the species becomes Final. |
 | rank | The level of a value of the species list in the classification of living things: species, genus, family, order or class. | «Felinos pequeños» stands at the genus rank, as «Leopardus». |
+| consistency rule | A rule of the core that her answer must keep. A rule that she breaks is an error, which blocks the save, or a warning, which asks for a second look. | A field that the batch asks without an answer is an error, and a count above its tracks is a warning. |
+| raised count | The count of a species that she sets above the number of its tracks, for a group too large to box one by one. | Seven guans cross in a group, she boxes three, and she raises the count to 7. |
+| second look | The dialog that asks her to look at a warning once more before her answer saves. | «Mira otra vez la cuenta» asks whether she means 7 where the tracks give 3. |
 | level stretch | A view filter that maps a photo's 2nd percentile of luminance to black and its 98th to white. | A night photo whose points lie between 0.10 and 0.40 spreads from 0 to 1. |
 
 ## Route and how the screen opens
@@ -37,7 +42,8 @@ The screen calls the following operations of the local API, with the inputs that
 | `get_next_sequence` | At the start, at «Volver a intentarlo» and after a save, when she leaves the dialog «Guardada» | Shows «Buscando la próxima secuencia…» while it reads, then the sequence, or «No te quedan secuencias por responder en este lote.» when the answer is empty. Its `tracks` give the animals and her saved answers, and its `fields` give the progress of each field. |
 | `list_fields_to_answer` | Once when the canvas opens on an assignment, and once more for a sequence whose `fields` name a field or a value that the last answer lacked | Draws the panel from its names, kinds, choices and definitions. A failed read shows its cause and «Volver a intentarlo». |
 | `count_sequences_left` | Each time a sequence shows, and once after each save | Writes «106 por responder» and, with the batch's size, «Secuencia 15 de 120» and the 20 paws. The count includes the sequence on the canvas, so 106 left of 120 means 14 behind her. |
-| `record_sequence_answers` | At «Listo, siguiente» and at «No hay animal» | Saves her answer for the sequence, or the blank answer. A refusal keeps her answer on the screen and names its cause. |
+| `list_rule_violations` | At «Listo, siguiente» and at «No hay animal», before the save | Names what blocks the save or asks for a second look, as the section «Checking her answer before it saves» says. A failed call saves nothing and shows its cause. |
+| `record_sequence_answers` | After the check passes, and after she keeps a count in the second look | Saves her answer for the sequence, or the blank answer; the answer carries `raised_counts` and `second_look_confirmed`. A refusal keeps her answer on the screen and names its cause. |
 | `get_current_answer` | Once after a save of «Listo, siguiente» | Gives the answer as the core holds it, which the dialog «Guardada» writes. A blank answer reads nothing back. |
 | `get_medium` | Each time a photo or the clip shows | Decodes the base64url content into a blob: address and frees it when the medium leaves the stage. |
 
@@ -62,7 +68,11 @@ The following table lists the canvas's states, each with a story and a journey:
 | Saved | The dialog «Guardada» over the canvas: her answer in neutral badges, «Te faltan 105.» and «Siguiente secuencia». | UC-02 step 4, frame 51:2451 |
 | Blank saved | The same dialog, saying «Respondiste que no hay animal en esta secuencia.» with no badges. | UC-02 V6 |
 | Moving on | «Buscando la próxima secuencia…» while the next sequence is read, with no panel, no «Listo, siguiente» and no «No hay animal». The footer keeps the other acts that the opening screen gives, such as «Duda», «Luego» and «Devolver el lote». | UC-02 step 4 |
-| Save failed | A red band above the line of fields names the cause, her answer stays and both acts work again. | UC-02 E4, E8, E10, E15 |
+| Save failed | A red band above the line of fields names the cause, her answer stays and both acts work again. The same band names a check that failed. | UC-02 E4, E8, E10, E15 |
+| Missing answer | The amber band at the foot of the stage names the fields without an answer and says that nothing saved. | UC-02 E8, frame 305:39864 |
+| Raised count | The box of the species reads «Cuántos 7, más que las pistas» above a stepper that stops one above the tracks. | UC-02 step 3 |
+| Second look | The dialog «Mira otra vez la cuenta» over the canvas, with «Guardar con 7» and «Revisar la cuenta». | UC-02 E5, frame 51:2537 |
+| Shortcuts | The dialog «Atajos de teclado» over the canvas, with one row for each key that works. | UC-02, frame 51:2644 |
 
 The canvas covers step 1 of E1 only, since `get_medium` fetches the file again. Step 2, which sends the sequence to repair with `send_sequence_to_repair` and shows the next one, comes with issue #266, «annotate offline, with doubts, comments and notices».
 
@@ -73,7 +83,7 @@ The panel holds four cards under the tab. The following table says what each sho
 | Card | What it shows | Rule |
 | --- | --- | --- |
 | Pistas de esta secuencia | A checkbox for each animal, with its species or «sin especie», and «Marcar todas». A person or a vehicle shows its name alone. | The first animal is selected at the start. A choice applies to every animal selected (UC-02 step 3). With none selected, the choices are disabled and the card says so. |
-| Tu respuesta | For each species a box with «Cuántos 3, de las pistas» and the answers of its animals in the other fields. Animals with the same answers share one line. People and vehicles each have a box with their count. | PACHA counts the tracks of each species, of the people and of the vehicles, and she never types the count. |
+| Tu respuesta | For each species a box with «Cuántos 3, de las pistas», the link «Es un grupo más grande» and the answers of its animals in the other fields, one line for animals with the same answers. People and vehicles each have a box with their count. | PACHA counts the tracks of each species, of the people and of the vehicles, and she never types the count. She raises a species' count only for a group too large to box, and never below its tracks. |
 | Especie | A search box, «Tus últimas respuestas», and every value that the coordination shows first, the first nine numbered 1 to 9. | The search folds capitals and accents and matches the name, a translation and the scientific name, at every rank. The list shows 30 values at most and says how many match. |
 | Lo que pide el lote | One section for each other field, in the order of `list_fields_to_answer`. | A field that is Done shows «Listo» and asks nothing. |
 
@@ -100,7 +110,9 @@ The documents leave the following points open, so this panel handles them as fol
 | A field of the kind individual | The section says that its screen is not built, and the line of fields leaves it out. | UC-02 V15 has its own task, and the panel never offers a choice that it could not save. |
 | A field with time ranges | The panel marks its values for the whole track, and the save sends each value as its answer with no span (UC-02 V13.1). | A span records a stretch that she marks (V14), which comes with the timeline of issue #267, «draw boxes and shape tracks». |
 | First selection | The first animal is selected when the sequence opens. | The fields never stay inert. |
-| A field that is Done or of the kind individual | The save sends no answer for it. | Contract exception X5 reads every field that the batch asks on each track, so the core refuses such a save as «Falta responder un campo…» until a task of the core or W5-CHECKS settles it. |
+| A field that is Done or of the kind individual | The save sends no answer for it, and the check names it as missing when the core lists it. | The core's check and contract exception X5 read every field that the batch asks on each track. The window cannot answer a Done field, since `get_next_sequence` does not say which value is Final, so a task of the core settles it. |
+| A raised count on the running core | The window sends `raised_counts`; the core answers 501 and the band says «Esta parte de PACHA todavía no está construida.». | `record_sequence_answers` refuses `raised_counts` until a task writes its record, so a second look ends in that band on the running core. |
+| The names of the rules | The window knows the core's text for a field without an answer, «asked field without an answer», and words every other error as a rule it does not know, without a name. A warning opens the dialog of the raised counts while she holds a raised count, and the dialog without a count otherwise. | The schema types `rule` as free text, so the window cannot check a name that a later version adds. A rule enumeration in the schema would let the band name each rule with its field and its animal (UC-02 E5.1). |
 | «No hay animal» on the running core | The window sends `blank: true`; the core answers 501 until a task writes the blank's record, and the band says «Esta parte de PACHA todavía no está construida.». | `record_sequence_answers` refuses `blank`, `marked_camera_setup` and `raised_counts` today. |
 | A sequence with no animal track | Only «No hay animal» shows. | A sequence of people alone is answered by accepting the models' proposals (UC-02 V8), which come with a later milestone. |
 | Leaving the dialog «Guardada» | Every way out shows the next sequence. | Her answer is saved, and a second save of the sequence would add a second answer. |
@@ -110,10 +122,10 @@ The documents leave the following points open, so this panel handles them as fol
 
 ## Saving her answer
 
-«Listo, siguiente» and «No hay animal» call `record_sequence_answers` with her annotator, her assignment and the sequence, as step 3 of [UC-02](../use-cases/UC-02.md) asks. The following rules shape the answer:
+«Listo, siguiente» and «No hay animal» check her answer and then call `record_sequence_answers` with her annotator, her assignment and the sequence, as step 3 of [UC-02](../use-cases/UC-02.md) asks. The following rules shape the answer:
 
 - **One entry for each animal.** Every animal track carries the fields she marked: one value answer for each value of a field, `not visible` for «No se ve», and the count. A person or a vehicle track sends no entry, as the open point «People and vehicles in the answer» says.
-- **The count.** PACHA counts the tracks that share a species answer and sends that number as the count of each. Animals that answer «No se ve» for the species count as one group, and a Done species puts every animal in one group. A count that she raised would travel in `raised_counts`, which this screen does not send yet (UC-02 E5).
+- **The count.** PACHA counts the tracks that share a species answer and sends that number as the count of each. Animals that answer «No se ve» for the species count as one group, and a Done species puts every animal in one group. A count that she raised travels as the count of each animal of its species and as an entry of `raised_counts` (UC-02 E5); `second_look_confirmed` is true only after she keeps the count in the second look.
 - **Behaviours.** A behaviour that she marks for the whole track travels as its value answer with no span (UC-02 V13.1). A span comes only when she marks a stretch (V14), which the panel does not offer yet.
 - **Time on screen.** The count starts when the sequence shows and stops while the window is hidden, so a sequence left open in the background adds nothing. It travels as an ISO 8601 duration, such as `PT7.5S`.
 - **Blank.** «No hay animal» sends `blank: true` and no track, and asks no confirmation (UC-02 V6).
@@ -133,11 +145,33 @@ A save that fails shows its cause in a red band above the line of fields, and he
 | `NoRoomForAnswers` | Tu computadora tiene menos de 500 MB libres. Libera espacio y guarda otra vez. |
 | Another status or no answer | The words of every call of the canvas, or «PACHA encontró un error al guardar.» for a status that the contract does not name. |
 
-The band leaves when she changes her answer or saves again. Task W5-CHECKS names the missing fields before the save and replaces the first of these causes.
+The band leaves when she changes her answer or saves again. The check names the missing fields before the save, so `FieldWithoutAnswer` reaches the band only when the check and the save disagree.
+
+## Checking her answer before it saves
+
+Both acts call `list_rule_violations` before `record_sequence_answers`. The core names each consistency rule that the answer breaks, with the track and the field that break it, and gives it the severity Error or Warning. The following table says what the screen does with each result:
+
+| The core says | The screen does |
+| --- | --- |
+| Nothing | Saves the answer. |
+| An error: an asked field without an answer | Saves nothing, and the band at the foot of the stage names each missing field once, in the order of the batch, as «Falta responder «Qué hace» y «Sexo».». The band tells her to choose a value or «No se ve», and adds «o marca una duda» only when the footer offers «Duda». |
+| An error of a rule that the screen does not know | Saves nothing. The band reads «Tu respuesta rompe una regla de PACHA: todavía no se guardó nada.». |
+| A warning while she holds a raised count | Saves nothing yet and opens «Mira otra vez la cuenta», which names each raised count. «Guardar con 7» saves the same answer with `second_look_confirmed`; «Revisar la cuenta», the cross and Escape save nothing and return her to the count. |
+| A warning while she holds no raised count, such as a rule that a later version adds | The dialog «Mira otra vez tu respuesta» asks for the same look without a count, with «Guardar así» and «Revisar la respuesta». |
+| The call fails | Saves nothing. The red band of a failed save names the cause. |
+
+The following rules shape the check:
+
+- **A change takes the band away.** The band of a missing field and the band of a failed check leave as soon as she changes a mark or the count. The check runs again at her next press of the act.
+- **The raised count.** «Es un grupo más grande» starts a count one above the tracks, and the stepper moves it. The count never goes below that, and «Volver a contar las pistas» takes the raise away. A count that the tracks reach, or that no animal holds any more, stops being raised.
+- **Only a named species.** Animals without a species, and animals answered «No se ve», show no link, since the core's raised counts name a species.
+- **The dialog starts on «Revisar la cuenta».** Enter therefore saves nothing, as the dialog says. After a return the focus goes to the box of the raised count, or to the control that held the focus when she asked to save, as for a warning that names no count.
+- **One check for each press.** Keeping the count saves the answer that the dialog holds, without a second check, since the dialog is modal and the answer cannot change while it is open.
+- **The blank answer.** «No hay animal» goes through the check too. Its answer holds no track, so the core's rules give nothing.
 
 ## The top bar shows where she is in her batch
 
-The screen hands the frame its levels through `useScreenBar`, as frame 395:689 draws the variant «Tipo=Anotación». From 1024 px the crumbs read «Anotar › Lote KUY26-0516-5b02 › Secuencia 15 de 120», with the 20 paws and «106 por responder» after them. Below 1024 px the bar names «Secuencia 15 de 120» with «106 por responder» beneath it.
+The screen hands the frame its levels through `useScreenBar`, as frame 395:689 draws the variant «Tipo=Anotación». From 1024 px the crumbs read «Anotar › Lote KUY26-0516-5b02 › Secuencia 15 de 120», with the 20 paws and «106 por responder» after them. Below 1024 px the bar names «Secuencia 15 de 120» with «106 por responder» beneath it. At every width the button «Atajos» ends the bar, after the window's own tools, and opens the dialog «Atajos de teclado». Below 1440 px the button shows its icon alone, so the crumbs read whole from 1024 px, and its name stays «Atajos de teclado».
 
 ## How the view tools work
 
@@ -154,6 +188,8 @@ Each tool changes only what she sees; the stored media stay as the camera took t
 Each tool of the rail says what it is for in a tooltip, which opens on keyboard focus and on hover. The screen owns «Listo, siguiente» (A) and «No hay animal» (B), which save. The opening screen gives «Duda» (D), «Luego» and «Devolver el lote», and the footer shows each act only when its handler exists, since the tasks that flag a doubt, set a sequence aside and hand the batch back come later.
 
 The letter keys Z, C, A, D and B work only while the focus sits inside the screen, and a click anywhere on the screen puts it there. A letter pressed in the sidebar or the top bar therefore does nothing, as WCAG 2.2 criterion 2.1.4 asks of a shortcut of one letter ([D-1106](../decisions.md#rules-of-the-code)). A letter typed in a text field stays text.
+
+The dialog «Atajos de teclado» lists the keys that work now, in the order of the frame: Z, C, 1 to 9 in the species card, «/» to search, D when the footer offers «Duda», B and A. Each key has a control that the pointer reaches, and that control announces the key with `aria-keyshortcuts`, so a test finds the control of every row. The dialog closes with «Entendido», the cross or Escape, and the focus returns to «Atajos».
 
 ## Refinements of the Figma
 
@@ -174,7 +210,7 @@ The following refinements keep the design system, and Claude reconciles the Figm
 | «Pistas de esta secuencia» stands in the panel, with a checkbox for each animal; frame 46:841 lists the tracks in the timeline. | UC-02 step 3 selects tracks from the track list, and the timeline comes with issue #267, «draw boxes and shape tracks». The card reuses the frame's header texts. |
 | The panel holds the tab «Etiquetar» alone; the tabs «Pistas y cajas» and «Conversación» stay out. | Their tasks, WS13 and WS22, add them. |
 | The card «Propuestas del modelo» stays out, and «Tu respuesta» reads «Todavía no hay especie. Elige en la lista.» | The models come with a later milestone, and task WS14 adds the card. |
-| «Tu respuesta» has no «Es un grupo más grande», no «propuesta aceptada» and no «Añadir un comentario». | Tasks W5-CHECKS, WS14 and WS12 add them. The hint keeps only «Cuántos sale de las pistas: no lo escribes.». |
+| «Tu respuesta» has no «propuesta aceptada» and no «Añadir un comentario». | Tasks WS14 and WS12 add them. |
 | «Tu respuesta» lists the other answers of each animal under its species. | The card shows what PACHA would save, and the frame draws the species and the count alone. |
 | «Tu respuesta» keeps the first and the last sentence of frame 490:948's third card, «Las fotos con personas quedan como no públicas: ningún paquete para publicar las lleva.» and «Una persona o un vehículo no lleva especie, sexo, edad ni comportamiento.»; the checkbox «Es el equipo instalando, revisando o retirando la cámara» and the sentence between them, which says that the coordinator uses the team's photos to correct the camera's clock, stay out. | The checkbox is the camera-setup mark of UC-02 V8, which this panel does not save, and the sentence explains that mark. The two kept sentences state rules that hold for any answer with a person or a vehicle (UC-02 V8, [D-966](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | The box of a person reads «Persona · Cuántos 2, de las pistas»; frame 490:948 writes «Cuántas 2, de las pistas». | The panel writes the name of every field as `list_fields_to_answer` gives it, and the organisation names that field «Cuántos». A text of the panel never fixes a field's name, which the organisation may change. |
@@ -197,6 +233,17 @@ The following refinements keep the design system, and Claude reconciles the Figm
 | The cross of the dialog shows the next sequence, and its name stays «Cerrar el diálogo». | The frame gives the cross no action, and a dialog that stays after the answer is saved would invite a second save. |
 | The chip «Si era la última del lote →» stays out. | Task W5-END adds the question that ends the batch, which comes when `get_next_sequence` gives none. |
 | A red band above the line of fields names the cause of a failed save. | The Figma has no state for it, and the band is the design system's error band ([D-1117](../decisions.md#how-the-coding-runs)). |
+| The stepper of a raised count stands in «Tu respuesta», under the link «Es un grupo más grande»; frame 305:39864 draws a stepper under «Cuántos» in «Lo que pide el lote». | UC-02 step 3 says that she never types the count and that PACHA shows what it saves, so the count stays in one place. The stepper stops one above the tracks, and «Volver a contar las pistas» takes the raise away. |
+| The band of a missing field names the fields in the order of the batch and offers the flag only when the footer shows «Duda». | Frame 305:39864 names one field and offers the flag. Task W5-DOUBT adds the act, and a band that offers a flag that does not exist is easy to use wrongly. |
+| The dialog «Mira otra vez la cuenta» names the species as its list writes it, with a capital, and has a plural variant and one without a count. | Frame 51:2537 names one species in lower case. A batch may raise two counts, and a rule that a later version adds may warn about another part. |
+| The dialog «Atajos de teclado» lists the keys that work now, and has no choice of the letters' language or of the keyboard, no «Ver la guía otra vez» and no paragraph on the mouse. | The frame lists every key of the full tool. No setting holds the language of the letters or the layout of the keyboard, the guide belongs to UC-02 V18, and the mouse paragraph names tools that come later. |
+| The rows Z and C name the one key that works, each with a text of its own that also says what the key does: «Lupa: agranda el detalle bajo el puntero, solo en fotos» for the frame's «lupa», and «Brillo y contraste: abre o cierra la tarjeta» for «Brillo y contraste». Frame rows «H · Z» and «C · X» pair each with the key of a tool that the screen does not draw. | The keys H and X would work nowhere, and the dialog lists only the keys that work. The frame's texts say what the pair does, so each new text says what its one key does. |
+| The row A reads «Listo, siguiente: guarda tu respuesta y muestra la próxima secuencia»; the frame adds that PACHA asks whether she ends the batch. | Task W5-END (issue #625) adds that question, and a row must not promise what the screen does not do yet. |
+| The row «1 … 9» says «marcadas», where the frame says «resaltadas». | The panel marks tracks with checkboxes and says «las pistas que marcaste», so the dialog uses its word. |
+| The dialog lists the row «/», which goes to the species search; the frame has no row for it. | The key works in the panel, and a person who uses the keyboard alone needs to find it. |
+| The keys of the dialog draw in «Neutros/tinta 2»; frame 51:2644 draws them in «Neutros/tinta 3». | «Neutros/tinta 3» reaches 3.0:1 on the dialog's white, and text needs 4.5:1 ([D-1106](../decisions.md#rules-of-the-code)). Size and weight follow the frame. |
+| The button «Atajos» shows its icon alone below 1440 px, 8 px closer to the status. | Frame 395:689 draws only a 1368 px bar, and with the word the crumbs end in ellipses at 1024 px. The button keeps its name «Atajos de teclado» for assistive tools and in a Radix Primitives tooltip, which opens on keyboard focus and on hover ([D-1106](../decisions.md#rules-of-the-code)). |
+| The band of a missing field stands at the foot of the stage, 12 px above the controls; frame 305:39864 draws it against the photo's lower edge. | The frame's photo fills the stage. The stage here centres a photo that does not fill it, so the band keeps one place whatever the photo's size. |
 | The tile of «Tu respuesta» is violet, as the frame draws it, so `IconTile` gains the tone Violet. | The design system had four tones, none violet. |
 
 ## Why the medium travels as base64url

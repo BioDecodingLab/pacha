@@ -30,6 +30,7 @@ import {
   type SequenceAnswer,
 } from './save-answer.ts';
 import type { SequenceToAnswer } from './sequence-view.ts';
+import { raiseCount } from './raised-counts.ts';
 
 const [SPECIES, COUNT, BEHAVIOUR, SEX] = FIELDS as unknown as [
   FieldToAnswer,
@@ -202,6 +203,41 @@ describe('the answer that «Listo, siguiente» saves (UC-02 step 3)', () => {
       [SPECIES.field, 'not visible', null],
       [COUNT.field, 'value', '2'],
     ]);
+  });
+
+  it('sends a count that she raised as the count of each animal of its species and as a raised count (UC-02 E5)', () => {
+    const draft = chooseValue(marked([ONE, TWO], { species: TAPIR }), [THREE], SPECIES, BEAR);
+    const raised = raiseCount({}, TAPIR, 2, 7);
+    const answer = answerOfDraft(SEQUENCE, FIELDS, draft, 0, raised);
+
+    const counts = [ONE, TWO, THREE].map(
+      (track) =>
+        answer?.track_answers
+          .find((given) => given.track === track)
+          ?.field_answers.find((given) => given.field === COUNT.field)?.value,
+    );
+    expect(counts).toEqual(['7', '7', '1']);
+    expect(answer?.raised_counts).toEqual([{ species: TAPIR, count: 7 }]);
+    expect(answer?.second_look_confirmed).toBe(false);
+  });
+
+  it('sends no raised count for a count that does not pass the tracks of its species', () => {
+    const draft = marked([ONE, TWO], { species: TAPIR });
+
+    const answer = answerOfDraft(SEQUENCE, FIELDS, draft, 0, { [TAPIR]: 2, [BEAR]: 9 });
+
+    expect(answer?.raised_counts).toEqual([]);
+    expect(answersOn(answer ?? answerOf(draft), ONE)).toContainEqual(
+      expect.objectContaining({ field: COUNT.field, value: '2' }),
+    );
+  });
+
+  it('orders the raised counts by species, as the core does', () => {
+    const draft = chooseValue(marked([ONE], { species: TAPIR }), [TWO], SPECIES, BEAR);
+
+    const answer = answerOfDraft(SEQUENCE, FIELDS, draft, 0, { [TAPIR]: 5, [BEAR]: 4 });
+
+    expect(answer?.raised_counts.map((one) => one.species)).toEqual([BEAR, TAPIR].toSorted());
   });
 
   it('gives no count to an animal that has no species answer yet', () => {

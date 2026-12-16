@@ -25,8 +25,10 @@ export interface TopBarProps {
   readonly status?: ReactNode;
   /** Opens PACHA's search; without it the bar shows no search. */
   readonly onSearch?: (() => void) | undefined;
-  /** The screen's own controls at the bar's end, such as the state of synchronisation. */
+  /** The window's own controls at the bar's end, such as the state of synchronisation. */
   readonly tools?: ReactNode;
+  /** The controls of the screen on view, after the window's, such as the keys of the screen. */
+  readonly screenTools?: ReactNode;
 }
 
 // Ctrl K opens the search on every system, and Command K also opens it on macOS, whose
@@ -68,9 +70,17 @@ function useSearchShortcut(onSearch: (() => void) | undefined): void {
  * Draws the top bar's content for the layout of the window.
  *
  * @param props - What the top bar shows.
- * @returns The breadcrumbs or the screen's name, the search and the tools.
+ * @returns The breadcrumbs or the screen's name, the search, the tools and the screen's tools.
  */
-export function TopBar({ layout, trail, detail, status, onSearch, tools }: TopBarProps): ReactNode {
+export function TopBar({
+  layout,
+  trail,
+  detail,
+  status,
+  onSearch,
+  tools,
+  screenTools,
+}: TopBarProps): ReactNode {
   useSearchShortcut(onSearch);
   const narrow = layout === WindowLayout.Narrow;
   return (
@@ -90,6 +100,7 @@ export function TopBar({ layout, trail, detail, status, onSearch, tools }: TopBa
       )}
       {onSearch === undefined ? null : <SearchBox onOpen={onSearch} compact={narrow} />}
       {tools}
+      {screenTools}
     </>
   );
 }

@@ -13,6 +13,7 @@
 import type { ReactNode } from 'react';
 
 const GLYPH_PATHS = {
+  'arrow-counter-clockwise': 'M4 12a8 8 0 1 0 2.5-5.8M6 3.5v3.7h3.7',
   'arrow-left': 'M20 12H4M10 6l-6 6 6 6',
   'arrow-right': 'M4 12h16M14 6l6 6-6 6',
   'arrow-u-up-left': 'M9 14L4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3',
@@ -41,6 +42,7 @@ const GLYPH_PATHS = {
   'hard-drives': 'M4 5h16v6H4zM4 13h16v6H4zM8 8v.01M8 16v.01',
   hand: 'M8 12V6.5a1.5 1.5 0 0 1 3 0V11M11 11V4.5a1.5 1.5 0 0 1 3 0V11M14 11V6.5a1.5 1.5 0 0 1 3 0V15c0 3.5-2.5 6-6 6s-4.5-1.5-6-4l-2-3.5a1.5 1.5 0 0 1 2.5-1.5L8 14',
   info: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 11v5M12 8v.01',
+  keyboard: 'M3 6h18v12H3zM7 10v.01M11 10v.01M15 10v.01M18 10v.01M7 14h10',
   'list-checks': 'M3 7l1.5 1.5L7 6M3 17l1.5 1.5L7 16M11 7h10M11 12h10M11 17h10',
   'magnifying-glass-plus':
     'M10.5 3a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15zM16 16l5 5M10.5 7.5v6M7.5 10.5h6',
