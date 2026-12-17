@@ -8,6 +8,8 @@ A test lands a record from another computer with ``arrive``, as the exchange doe
 record's file passes the arrival check (D-370).
 """
 
+# pylint: disable=too-many-lines  # The fakes of every port stay beside the world that wires them.
+
 import datetime as dt
 import uuid
 from collections.abc import Callable, Collection, Iterator, Sequence
@@ -21,6 +23,7 @@ from pacha.annotation.domain import LocalWork, PartitionLock, SequenceFacts
 from pacha.annotation.ports import (
     BackupPort,
     BatchLimits,
+    CoordinatorsInForce,
     LocalStore,
     LocalWorkStore,
     MediaReads,
@@ -588,6 +591,24 @@ class FakeMedia:
         """
         return self.orders.get(sequence, ())
 
+    def sequence_of(self, medium: MediaId) -> SequenceId:
+        """Give the sequence whose media the test gave this medium.
+
+        Args:
+            medium: The medium.
+
+        Returns:
+            The sequence that lists it.
+
+        Raises:
+            LookupError: When no sequence of the test lists the medium.
+        """
+        for sequence, media in self.orders.items():
+            if medium in media:
+                return sequence
+        message = f"the test gave no sequence to medium {medium}"
+        raise LookupError(message)
+
     def get_media(self, a_sequence: SequenceId) -> list[MediaView]:
         """Give the media that the test gave the sequence, taken at one moment."""
         return [
@@ -764,6 +785,8 @@ class PartitionWorld:  # pylint: disable=too-many-instance-attributes  # One mod
         time_limits: The fake days of a specialist's escalations.
         experts: Reads the experts on hand for the consensus rule's waiver, or None to waive
             nothing, as a module without that reader does.
+        coordinators: Tells who was a coordinator at an arrival, which only the lift of a
+            not-public mark reads; None counts no lift.
         minutes: The minute of the next arrival after the fake clock's start.
         service: The service under test, wired to the parts above.
     """
@@ -785,6 +808,7 @@ class PartitionWorld:  # pylint: disable=too-many-instance-attributes  # One mod
     limits: FakeLimits = field(default_factory=FakeLimits)
     time_limits: FakeTimeLimits = field(default_factory=FakeTimeLimits)
     experts: ExpertsInForce | None = None
+    coordinators: CoordinatorsInForce | None = None
     minutes: int = 0
     service: Annotation = field(init=False)
 
@@ -795,7 +819,9 @@ class PartitionWorld:  # pylint: disable=too-many-instance-attributes  # One mod
         decides both whether the command refuses a take and whether an arriving take counts
         (D-370).
         """
-        subscriber = AnnotationSubscriber(self.own, limits=self.limits, experts=self.experts)
+        subscriber = AnnotationSubscriber(
+            self.own, limits=self.limits, experts=self.experts, coordinators=self.coordinators
+        )
         self.bus.subscribe(subscriber.subscriber)
         self.service = self.wired(self.media)
 
@@ -830,7 +856,12 @@ class PartitionWorld:  # pylint: disable=too-many-instance-attributes  # One mod
     @classmethod
     @contextmanager
     def open(
-        cls, folder: Path, *, key: ComputerKeyId = KEY, experts: ExpertsInForce | None = None
+        cls,
+        folder: Path,
+        *,
+        key: ComputerKeyId = KEY,
+        experts: ExpertsInForce | None = None,
+        coordinators: CoordinatorsInForce | None = None,
     ) -> Iterator[Self]:
         """Open a world in a folder, and close its files at the end of the with block.
 
@@ -838,6 +869,8 @@ class PartitionWorld:  # pylint: disable=too-many-instance-attributes  # One mod
             folder: A folder of the test's own.
             key: This computer's key, which every record carries.
             experts: Reads the experts on hand for the consensus rule, or None to waive nothing.
+            coordinators: Tells who was a coordinator at an arrival, or None so that no lift of a
+                not-public mark counts.
 
         Yields:
             The world.
@@ -851,7 +884,17 @@ class PartitionWorld:  # pylint: disable=too-many-instance-attributes  # One mod
         ):
             bus = RecordBus(history, waiting)
             outbox = HandingOutbox(real, waiting, bus)
-            yield cls(folder, own, FakeClock(), history, bus, outbox, key=key, experts=experts)
+            yield cls(
+                folder,
+                own,
+                FakeClock(),
+                history,
+                bus,
+                outbox,
+                key=key,
+                experts=experts,
+                coordinators=coordinators,
+            )
 
     def cover(self, scope: PartitionScope, *sequences: SequenceId) -> None:
         """Tell the fake reads which sequences a scope covers.

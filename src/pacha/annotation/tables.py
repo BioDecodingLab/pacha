@@ -324,7 +324,10 @@ TABLES: Final = Tables(
         ),
         (
             'CREATE TABLE "escalation" (\n'
-            '  "id" TEXT NOT NULL PRIMARY KEY -- the identifier of its Assignment row\n'
+            '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of its Assignment row\n'
+            "  -- bool: its record arrived and counted; false while it waits\n"
+            '  "arrived" INTEGER NOT NULL\n'
+            '    CHECK ("arrived" IN (0, 1))\n'
             ") STRICT"
         ),
         (

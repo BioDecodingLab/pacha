@@ -7,7 +7,8 @@ The records are the following:
   later answer that supersedes it (UC-02 E12) or record when she opened the experts' reply to
   her doubt (UC-45 V3).
 - The doubt that a flag writes, which opens the field's conversation.
-- A behaviour span along a track, and a not-public mark on a medium that shows a person.
+- A behaviour span along a track, and a not-public mark on a medium that shows a person, which a
+  coordinator's later record lifts (UC-11 V5).
 - A change of a batch assignment: the moment its holder first worked it, or ended it.
 
 Every answer is a record, and the state of a field is never stored (D-235). An answer counts only
@@ -27,6 +28,8 @@ from typing import Final
 from pydantic import AwareDatetime, BaseModel, ConfigDict, ValidationError
 
 from pacha.annotation.domain import Answer, BehaviourSpan, Message, NotPublicMark
+from pacha.annotation.escalation_records import settle_escalation_of_answer
+from pacha.annotation.ports import CoordinatorsInForce
 from pacha.annotation.shown_records import answer_is_not_blind, answers_are_closed, set_locks
 from pacha.shared_kernel.bus import RecordHandler
 from pacha.shared_kernel.enumerations import (
@@ -140,6 +143,7 @@ class _MarkBody(_Body):
 
     medium: MediaId
     set_by: ObservationId
+    lifted_by: PersonId | None = None
 
 
 class _ChangeBody(_Body):
@@ -236,6 +240,10 @@ class AnswerHandler:
             "UPDATE answer SET counted = ?, not_counted_reason = ? WHERE id = ?",
             (int(counted), reason, answer),
         )
+        # Her counted answer to the last field that her escalation holds closes the escalation as
+        # Complete (UC-19 E8.2). The escalation derives its state from the answers that count, and
+        # the rows of this one are written by now, so an answer that does not count moves nothing.
+        settle_escalation_of_answer(self._connection, str(to_column(body.assignment)))
 
     def _answers_closed(self, body: _AnswerBody) -> bool:
         # Her answers on a sequence close once the opening of her reply arrived, whichever field
@@ -537,31 +545,67 @@ class BehaviourSpanHandler:
 
 
 class NotPublicMarkHandler:
-    """Derives a not-public mark from its record, counted or not (D-966)."""
+    """Derives a not-public mark from its record, counted or not, and lifts it by a coordinator's.
 
-    def __init__(self, own: OwnFile) -> None:
-        """Keep the module's own file.
+    A mark that an answer set stays whatever the verdict of that answer (D-966). A lift is a later
+    record of the same type that names the coordinator in ``lifted_by`` and supersedes the record
+    that set the mark. It counts when it arrives, from an author who was a coordinator then, since
+    the arrival check admits the type from every role that writes it. Whichever record of the two
+    arrives first writes the row, and the other changes nothing but what the first left, so every
+    arrival order gives the same row (C52 of D-1079).
+    """
+
+    def __init__(self, own: OwnFile, coordinators: CoordinatorsInForce | None) -> None:
+        """Keep the module's own file and the reader of the coordinators.
 
         Args:
             own: The module's own file.
+            coordinators: Tells whether a lift's author was a coordinator at its arrival. The
+                caller must pass it, so that a wiring which forgets the reader fails here and
+                does not drop every lift without a sign; None says that no reader is wired, and
+                then no lift counts, since nothing shows its author's right (UC-11 V5, QA-5).
         """
         self._connection = own.connection
+        self._coordinators = coordinators
 
     def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
-        """Keep the mark's row whatever the verdict of the answer that set it.
+        """Keep the mark's row whatever the verdict of the answer that set it, or lift the mark.
 
         Args:
-            record: The mark's record.
-            arrival: The record's arrival key, which the mark does not read.
+            record: The mark's record, or a coordinator's lift of it.
+            arrival: The record's arrival key, which only a lift reads.
         """
-        del arrival  # Any answer that holds a person sets the mark, counted or not (D-966).
         body = _read(_MarkBody, record)
         if body is None:
             return
+        if body.lifted_by is None:
+            # Any answer that holds a person sets the mark, counted or not (D-966).
+            self._connection.execute(
+                "INSERT OR IGNORE INTO not_public_mark (id, lifted, medium, lifted_by, set_by)"
+                " VALUES (?, 0, ?, NULL, ?)",
+                (str(record.identifier), to_column(body.medium), to_column(body.set_by)),
+            )
+            return
+        if (
+            arrival is None
+            or record.verdict is Verdict.NOT_COUNTED
+            or record.superseded_record is None
+            or self._coordinators is None
+            or not self._coordinators.held_by(record.author, arrival)
+        ):
+            return
+        # The first lift to arrive keeps its coordinator, and a lift that arrives before the record
+        # of the mark writes the lifted row, which that record then leaves as it is.
         self._connection.execute(
-            "INSERT OR IGNORE INTO not_public_mark (id, lifted, medium, lifted_by, set_by)"
-            " VALUES (?, 0, ?, NULL, ?)",
-            (str(record.identifier), to_column(body.medium), to_column(body.set_by)),
+            "INSERT INTO not_public_mark (id, lifted, medium, lifted_by, set_by)"
+            " VALUES (?, 1, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET lifted = 1,"
+            " lifted_by = excluded.lifted_by WHERE lifted = 0",
+            (
+                str(record.superseded_record),
+                to_column(body.medium),
+                to_column(record.author),
+                to_column(body.set_by),
+            ),
         )
 
 

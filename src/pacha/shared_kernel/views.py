@@ -2298,11 +2298,27 @@ class MediaView(ReadOnlyView):
         raise NotImplementedError
 
     def sequence_of(self, medium: MediaId) -> SequenceId:
-        """Reads data that another module offers through this read-only view.
+        """Read the sequence that a medium lies in.
 
         Steps that call it: get_answer_holding_person_or_vehicle 2 and lift_not_public_mark 2.
+
+        Args:
+            medium: The medium, which Media's file holds (UC-11 V5.1).
+
+        Returns:
+            Its sequence; each medium lies in one.
+
+        Raises:
+            UnknownIdentifierError: When Media's file holds no such medium, because the caller
+                broke the precondition that it exists.
         """
-        raise NotImplementedError
+        rows = self._owner_file.rows(
+            'SELECT "sequence" FROM "card_medium" WHERE "id" = ?', (to_column(medium),)
+        )
+        if not rows:
+            message = f"no medium {medium} exists"
+            raise UnknownIdentifierError(message)
+        return SequenceId(UUID(str(rows[0][0])))
 
     def sequences_of(self, request: InferenceRequest) -> set[SequenceId]:
         """Reads data that another module offers through this read-only view.

@@ -41,7 +41,7 @@ from pacha.shared_kernel.dtos import (
     UnsavedWork,
 )
 from pacha.shared_kernel.enumerations import BatchKind, Role, ScopeLevel
-from pacha.shared_kernel.errors import InvalidInputError
+from pacha.shared_kernel.errors import InvalidInputError, UnknownIdentifierError
 from pacha.shared_kernel.files import Module, OwnFile
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
@@ -663,6 +663,38 @@ class LocalWorkTables:
         """
         row = self._own.connection.execute(_LAST_SIZE, (str(coordinator), kind.value)).fetchone()
         return None if row is None else int(row[0])
+
+
+class CoordinatorsInForceView:
+    """Tells whether a person was a coordinator at an arrival, through the people view.
+
+    Synchronisation and membership owns the grants, so Annotation reads them through its
+    read-only view (D-1038, D-1057).
+    """
+
+    def __init__(self, people: PeopleView) -> None:
+        """Keep the people view.
+
+        Args:
+            people: The read-only view of Synchronisation and membership's people.
+        """
+        self._people = people
+
+    def held_by(self, person: PersonId, arrival: ArrivalKey) -> bool:
+        """Tell whether the person's coordinator grant counted when the record arrived.
+
+        Args:
+            person: The author of the record.
+            arrival: The record's arrival key (D-1091).
+
+        Returns:
+            True when she was a coordinator then; a person whom the people's file lacks is none.
+        """
+        try:
+            organisation = self._people.organisation_of(person)
+        except UnknownIdentifierError:
+            return False
+        return person in self._people.with_role_on_arrival(organisation, Role.COORDINATOR, arrival)
 
 
 class ExpertsInForceView:

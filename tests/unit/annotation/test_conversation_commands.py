@@ -103,7 +103,7 @@ def _escalate_on(scene: ConversationScene, holder: PersonId, row: FieldOfASequen
             " 'Issued', ?, ?)",
             (escalation, str(holder), str(scene.expert)),
         )
-        connection.execute("INSERT INTO escalation (id) VALUES (?)", (escalation,))
+        connection.execute("INSERT INTO escalation (id, arrived) VALUES (?, 1)", (escalation,))
         connection.execute(
             "INSERT INTO escalation_escalated_fields (escalation, field_of_a_sequence)"
             " VALUES (?, ?)",

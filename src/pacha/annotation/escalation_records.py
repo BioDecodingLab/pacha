@@ -8,9 +8,26 @@ issuing record and takes the same road as a change of a batch assignment
 (``pacha.annotation.answer_records.AssignmentRecordHandler``).
 
 A holder who escalates a field on takes it out of the fields escalated to her, and her escalation
-completes once it holds none (UC-19 main.2, D-174). The rows of an escalation stay as its record
-gave them, and the handler derives from them which fields their holders handed on, so a replay
-and any arrival order leave the same rows (C52 of D-1079).
+completes once no field is left in it (UC-19 main.2, D-174). A field is left while she has
+neither escalated it on, given it back nor answered it. The rows of an escalation stay as its
+record gave them, and the handler derives from them which fields their holders handed on, so a
+replay and any arrival order leave the same rows (C52 of D-1079).
+
+Her computer handles her own escalation while its record waits, so that she holds at once what
+she did not hand on. The state of an escalation derives from the escalations that arrived and
+counted alone (``escalation.arrived``), so the waiting record moves no state and its refusal
+leaves none to undo: her computer ends with the rows that every other computer derives.
+
+A specialist who gives a field back (UC-19 E8) ends her hold on it. The give-back counts when it
+arrives while her escalation holds the field, so the first record to arrive wins on every computer,
+and the field returns to the review queue by itself, since nothing holds it. The escalation closes
+once no field is left: as Handed back when she gave back every field, otherwise as Complete, which
+includes the escalation whose last field she answers (UC-19 E8.2, D-174).
+
+A closed escalation stays closed, at its stamp, when her answers end later: a coordinator's discard
+or her own removal of an answer leaves the field dealt with, as the batch's assignment stays
+Complete (D-167, D-521). Only an answer that arrived and counted closes it, so a removal that still
+waits changes nothing on the computer of its author (C52 of D-1079).
 
 The handler of the issuing record writes with ``INSERT OR IGNORE`` on the record's identifier, so
 a second handing leaves the same rows. A body without its keys changes no row, since one wrong
@@ -24,15 +41,16 @@ from typing import Final
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, ValidationError
 
-from pacha.annotation.domain import Escalation
+from pacha.annotation.domain import Escalation, GiveBack
 from pacha.shared_kernel.enumerations import AssignmentKind, AssignmentState
 from pacha.shared_kernel.files import OwnFile, to_column
-from pacha.shared_kernel.identifiers import FieldOfASequenceId, PersonId
+from pacha.shared_kernel.identifiers import AssignmentId, FieldOfASequenceId, PersonId
 from pacha.shared_kernel.records import Record, Verdict
 from pacha.shared_kernel.values import ArrivalKey
 
 ESCALATION = Escalation.record_type
 ESCALATION_CHANGE = Escalation.change_record_type
+GIVE_BACK = GiveBack.record_type
 
 _WORKING: Final = (AssignmentState.ISSUED.value, AssignmentState.BEING_WORKED.value)
 
@@ -58,20 +76,48 @@ def _read(record: Record) -> _EscalationBody | None:
         return None
 
 
+class _GiveBackBody(BaseModel):
+    """The keys of a give-back's body, as ``GiveBack.body`` writes them."""
+
+    model_config = ConfigDict(strict=True, frozen=True, extra="ignore")
+
+    escalation: AssignmentId
+    field: FieldOfASequenceId
+    given_back_at: AwareDatetime
+    reason: str
+
+
+def _read_give_back(record: Record) -> _GiveBackBody | None:
+    # A body that lacks a key changes no row (D-370).
+    try:
+        return _GiveBackBody.model_validate_json(json.dumps(record.body))
+    except ValidationError:
+        return None
+
+
 def held_fields(
-    connection: sqlite3.Connection, *, escalation: str | None = None, field: str | None = None
+    connection: sqlite3.Connection,
+    *,
+    escalation: str | None = None,
+    field: str | None = None,
+    arrived_only: bool = False,
 ) -> list[tuple[str, str, str, str]]:
-    """Give the escalated fields that their holders still hold, which none of them escalated on.
+    """Give the escalated fields that their holders still hold, which none of them left.
 
     A holder escalates a field on when she is the author of a later escalation that names it
-    (UC-19 main.2). The rows of the escalation she received stay, so the answer depends only on
-    which records arrived and never on their order (C52 of D-1079). A later escalation whose
-    record does not count has no rows, so the field returns to the earlier one (D-370).
+    (UC-19 main.2), and she gives it back by a give-back that counted (UC-19 E8). The rows of the
+    escalation she received stay, so the answer depends only on which records arrived and never
+    on their order (C52 of D-1079). A later escalation whose record does not count has no rows,
+    so the field returns to the earlier one (D-370). The author's computer holds her later
+    escalation while its record waits, so her view of what she holds already leaves the field out,
+    and a state derives from the escalations that arrived alone.
 
     Args:
         connection: The connection to Annotation's own file.
         escalation: Only the rows of this escalation, or None for every escalation.
         field: Only the rows of this field of a sequence, or None for every field.
+        arrived_only: Whether a later escalation takes a field only once its record arrived and
+            counted, as every state derives it, and not while it waits on its author's computer.
 
     Returns:
         One tuple for each held field: the escalation, the field, its holder and the state of the
@@ -82,16 +128,85 @@ def held_fields(
         " FROM escalation_escalated_fields ef JOIN assignment a ON a.id = ef.escalation"
         " WHERE (? IS NULL OR ef.escalation = ?) AND (? IS NULL OR ef.field_of_a_sequence = ?)"
         " AND NOT EXISTS (SELECT 1 FROM escalation_escalated_fields nf"
-        " JOIN assignment n ON n.id = nf.escalation"
+        " JOIN assignment n ON n.id = nf.escalation JOIN escalation ne ON ne.id = n.id"
         " WHERE nf.field_of_a_sequence = ef.field_of_a_sequence AND n.assigned_by = a.holder"
-        " AND n.issued_at > a.issued_at)",
-        (escalation, escalation, field, field),
+        " AND n.issued_at > a.issued_at AND (? = 0 OR ne.arrived = 1))"
+        " AND NOT EXISTS (SELECT 1 FROM give_back g"
+        " WHERE g.escalation = ef.escalation AND g.field = ef.field_of_a_sequence)",
+        (escalation, escalation, field, field, int(arrived_only)),
     ).fetchall()
     return [(str(each[0]), str(each[1]), str(each[2]), str(each[3])) for each in rows]
 
 
+# Her counted answers to the fields of an escalation, each with the stamp at which it arrived. An
+# answer that another person wrote under her escalation answers nothing for her. A removal that
+# still waits hides nothing here, because it waits on one computer only and reading it would give
+# her computer another state than the others read (C52 of D-1079). A removal that counts deletes the
+# answer's rows when it arrives.
+_HER_ANSWERS: Final = (
+    "SELECT o.field_of_a_sequence AS field, o.arrived_at AS left_at"
+    " FROM answer r JOIN observation o ON o.id = r.id JOIN assignment a ON a.id = r.assignment"
+    " JOIN escalation_escalated_fields ef ON ef.escalation = r.assignment"
+    " AND ef.field_of_a_sequence = o.field_of_a_sequence"
+    " WHERE r.assignment = ? AND r.counted = 1 AND r.classified_by = a.holder"
+)
+
+# The fields of an escalation that left it by a later escalation of its holder that arrived and
+# counted, or by her give-back, each with the moment of that act. A field may appear twice, and the
+# first moment counts.
+_LEFT_BY_HER_ACT: Final = (
+    "SELECT own.field_of_a_sequence, n.issued_at"
+    " FROM assignment e JOIN escalation_escalated_fields own ON own.escalation = e.id"
+    " JOIN escalation_escalated_fields nf ON nf.field_of_a_sequence = own.field_of_a_sequence"
+    " JOIN assignment n ON n.id = nf.escalation JOIN escalation ne ON ne.id = n.id"
+    " WHERE e.id = ? AND n.assigned_by = e.holder AND n.issued_at > e.issued_at AND ne.arrived = 1"
+    " UNION ALL SELECT field, given_back_at FROM give_back WHERE escalation = ?"
+)
+
+
+def fields_left(connection: sqlite3.Connection, escalation: str) -> list[str]:
+    """Give the fields of an escalation that its holder has not yet dealt with.
+
+    A field is left while its holder still holds it and no counted answer of hers covers it
+    (UC-19 E8.2). A later escalation of hers that still waits takes no field here, since the state
+    derives from the records that arrived (C52 of D-1079). The escalation closes once none is left.
+
+    Args:
+        connection: The connection to Annotation's own file.
+        escalation: The escalation's identifier.
+
+    Returns:
+        The fields of a sequence that stay left, which is none for an escalation without rows.
+    """
+    answered = {str(each[0]) for each in connection.execute(_HER_ANSWERS, (escalation,))}
+    held = held_fields(connection, escalation=escalation, arrived_only=True)
+    return [field for _, field, _, _ in held if field not in answered]
+
+
+def settle_escalation_of_answer(connection: sqlite3.Connection, assignment: str) -> None:
+    """Derive the state of the escalation that an answer came through, if the assignment is one.
+
+    The escalation derives its state from the answers that count, so an answer that does not count
+    moves nothing, and her counted answer to the last field that it holds closes it as Complete
+    (UC-19 E8.2). An answer through a closed escalation still counts (UC-02) and moves nothing: the
+    closing stays at its stamp, as the batch's assignment does (D-167). A batch's assignment holds
+    no escalated field, so it stays out: it would close at once as an escalation that holds none.
+
+    Args:
+        connection: The connection to Annotation's own file, inside the subscriber's transaction.
+        assignment: The assignment that the answer names.
+    """
+    working = connection.execute(
+        "SELECT 1 FROM escalation e JOIN assignment a ON a.id = e.id WHERE e.id = ?"
+        " AND a.state IN (?, ?)",
+        (assignment, *_WORKING),
+    ).fetchone()
+    if working is not None:
+        settle_escalation(connection, assignment)
+
+
 def fields_handed_on(connection: sqlite3.Connection, escalation: str) -> frozenset[str]:
-    """Give the fields of an escalation that its holder escalated on.
+    """Give the fields of an escalation that its holder escalated on or gave back.
 
     Args:
         connection: The connection to Annotation's own file.
@@ -114,7 +229,9 @@ class EscalationHandler:
     The escalation counts when its record does: the author's right to write it was judged with the
     record (D-190). Its holder may answer from then on, and an answer that comes through it counts
     while the escalation stays open (UC-16 V13, UC-19 E5, E7). The author may hold some of the
-    fields through an escalation of her own, which this one then takes from her.
+    fields through an escalation of her own, which this one then takes from her once its record
+    arrived and counted. While it waits, her computer writes its rows and settles nothing (C52 of
+    D-1079).
     """
 
     def __init__(self, own: OwnFile) -> None:
@@ -130,9 +247,8 @@ class EscalationHandler:
 
         Args:
             record: The escalation's record; its verdict is None while it waits.
-            arrival: The record's arrival key, which the escalation does not read.
+            arrival: The record's arrival key, or None while the record waits for its stamp.
         """
-        del arrival  # The record's verdict carries the judgement.
         identifier = str(record.identifier)
         if record.verdict is Verdict.NOT_COUNTED:
             self._forget(identifier)
@@ -156,14 +272,21 @@ class EscalationHandler:
                 to_column(body.assigned_by),
             ),
         )
-        self._connection.execute("INSERT OR IGNORE INTO escalation (id) VALUES (?)", (identifier,))
+        self._connection.execute(
+            "INSERT OR IGNORE INTO escalation (id, arrived) VALUES (?, 0)", (identifier,)
+        )
         self._connection.executemany(
             "INSERT OR IGNORE INTO escalation_escalated_fields (escalation, field_of_a_sequence)"
             " VALUES (?, ?)",
             [(identifier, to_column(field)) for field in body.escalated_fields],
         )
+        if arrival is None:
+            # The author holds nothing she handed on, and the states of the escalations stay as
+            # the arrived records give them, which no other computer can tell apart (C52 of D-1079).
+            return
+        self._connection.execute("UPDATE escalation SET arrived = 1 WHERE id = ?", (identifier,))
         # An escalation of hers that arrived after this one finds the fields already taken, so
-        # this escalation settles itself too (C52 of D-1079).
+        # this escalation derives its state too (C52 of D-1079).
         self._settle(identifier)
         self._settle_those_of(
             str(to_column(body.assigned_by)),
@@ -171,28 +294,18 @@ class EscalationHandler:
         )
 
     def _forget(self, identifier: str) -> None:
-        row = self._connection.execute(
-            "SELECT assigned_by FROM assignment WHERE id = ?", (identifier,)
-        ).fetchone()
-        fields = [
-            str(each[0])
-            for each in self._connection.execute(
-                "SELECT field_of_a_sequence FROM escalation_escalated_fields WHERE escalation = ?",
-                (identifier,),
-            )
-        ]
+        # A record that does not count took no field in any state, since a state reads the
+        # escalations that arrived and counted alone, so deleting its rows leaves every other row
+        # as it is and her computer ends where the others end (C52 of D-1079).
         self._connection.execute(
             "DELETE FROM escalation_escalated_fields WHERE escalation = ?", (identifier,)
         )
         self._connection.execute("DELETE FROM escalation WHERE id = ?", (identifier,))
         self._connection.execute("DELETE FROM assignment WHERE id = ?", (identifier,))
-        # The fields that this escalation took from its author's own escalations return to them.
-        if row is not None:
-            self._settle_those_of(str(row[0]), fields)
 
-    def _settle_those_of(self, holder: str, fields: Iterable[str]) -> None:
+    def _naming(self, holder: str, fields: Iterable[str]) -> list[str]:
         # The escalations of the holder that name one of these fields may have lost it, or got it
-        # back, so each derives its state again.
+        # back.
         affected = {
             str(each[0])
             for field in fields
@@ -202,50 +315,123 @@ class EscalationHandler:
                 (holder, field),
             )
         }
-        for escalation in sorted(affected):
+        return sorted(affected)
+
+    def _settle_those_of(self, holder: str, fields: Iterable[str]) -> None:
+        for escalation in self._naming(holder, fields):
             self._settle(escalation)
 
     def _settle(self, escalation: str) -> None:
-        # An escalation closes as Complete once no field is left in it (UC-19 main.2, D-174), and
-        # its state follows the fields that its holder still holds, since a state is derived and
-        # never set (D-235). Only this rule completes an escalation so far, so the escalation
-        # that holds a field again, because a later escalation did not count, reopens.
-        if held_fields(self._connection, escalation=escalation):
-            self._connection.execute(
-                "UPDATE assignment SET completed_at = NULL, state = CASE"
-                " WHEN opened_at IS NOT NULL THEN ? ELSE ? END WHERE id = ? AND state = ?",
-                (
-                    AssignmentState.BEING_WORKED.value,
-                    AssignmentState.ISSUED.value,
-                    escalation,
-                    AssignmentState.COMPLETE.value,
-                ),
-            )
+        settle_escalation(self._connection, escalation)
+
+
+def settle_escalation(connection: sqlite3.Connection, escalation: str) -> None:
+    """Derive the state of an escalation from the fields that its holder still has to deal with.
+
+    An escalation closes once no field is left in it (UC-19 main.2, D-174), and its state follows
+    the fields that its holder has neither escalated on, given back nor answered, since a state is
+    derived and never set (D-235). It closes as Handed back when its holder gave back every field,
+    and otherwise as Complete, the answer to the last field included (UC-19 E8.2). A closed
+    escalation with a field left again stays closed, and its stamp only moves earlier, when a record
+    that arrives late shows that its last field left sooner. A discard or a removal of her answers
+    takes the answer's moment from the evidence, so a later escalation of that field would give a
+    later moment, which the stamp ignores (D-167, D-521).
+
+    Args:
+        connection: The connection to Annotation's own file, inside the subscriber's transaction.
+        escalation: The escalation's identifier.
+    """
+    if fields_left(connection, escalation):
+        return
+    # A field leaves the escalation at the first later escalation of its holder that names it, at
+    # her give-back or at her counted answer, and the escalation closed when the last of its
+    # fields left. A field that came back to its holder and went on again had left already, so a
+    # later escalation of it moves nothing (UC-19 E3, Assignment.completedAt of the conceptual
+    # model). The stamp of a give-back or of an escalation on is the trusted time of that act,
+    # and the stamp of an answer is its arrival.
+    first_moment_left: dict[str, str] = {}
+    for field, moment in (
+        *connection.execute(_LEFT_BY_HER_ACT, (escalation, escalation)),
+        *connection.execute(_HER_ANSWERS, (escalation,)),
+    ):
+        first_moment_left[str(field)] = min(
+            first_moment_left.get(str(field), str(moment)), str(moment)
+        )
+    (given_back, named) = connection.execute(
+        "SELECT (SELECT COUNT(*) FROM give_back WHERE escalation = ?),"
+        " (SELECT COUNT(*) FROM escalation_escalated_fields WHERE escalation = ?)",
+        (escalation, escalation),
+    ).fetchone()
+    handed_back = given_back == named
+    closed_at = None if handed_back else max(first_moment_left.values(), default=None)
+    connection.execute(
+        "UPDATE assignment SET state = ?, completed_at = CASE"
+        " WHEN completed_at IS NULL OR completed_at > ? THEN ? ELSE completed_at END"
+        " WHERE id = ? AND state IN (?, ?, ?)",
+        (
+            AssignmentState.HANDED_BACK.value if handed_back else AssignmentState.COMPLETE.value,
+            closed_at,
+            closed_at,
+            escalation,
+            *_WORKING,
+            AssignmentState.COMPLETE.value,
+        ),
+    )
+
+
+class GiveBackHandler:
+    """Derives a give-back's row, and the state of the escalation it leaves, when it counts.
+
+    A give-back counts when it arrives while its author's escalation, Issued or Being worked,
+    still holds the field (UC-19 E8, E4). The first of two records that give one field back wins,
+    and a give-back that arrives after the escalation closed, or after her escalation of the field
+    on arrived, stays in the record file and changes no row (D-370). Her later escalation that
+    still waits takes no field from the check, so her computer counts a give-back as every other
+    one does (C52 of D-1079). The role matrix admits any specialist to write the type, so the
+    handler checks the author against the escalation's holder.
+    """
+
+    def __init__(self, own: OwnFile) -> None:
+        """Keep the module's own file, which the subscriber's transaction has open.
+
+        Args:
+            own: The module's own file.
+        """
+        self._connection = own.connection
+
+    def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
+        """Keep the give-back once it arrives and counts, and derive the escalation's state.
+
+        Args:
+            record: The give-back's record; its verdict is None while it waits.
+            arrival: The record's arrival key, or None while the record waits for its stamp.
+        """
+        if arrival is None or record.verdict is Verdict.NOT_COUNTED:
             return
-        # A field leaves the escalation at the first later escalation of its holder that names it,
-        # and the escalation completed when the last of its fields left. A field that came back
-        # to its holder and went on again had left already, so a later escalation of it moves
-        # nothing (UC-19 E3, Assignment.completedAt of the conceptual model).
-        moments_each_field_left = self._connection.execute(
-            "SELECT MIN(n.issued_at) FROM assignment e"
-            " JOIN escalation_escalated_fields own ON own.escalation = e.id"
-            " JOIN escalation_escalated_fields nf"
-            " ON nf.field_of_a_sequence = own.field_of_a_sequence"
-            " JOIN assignment n ON n.id = nf.escalation"
-            " WHERE e.id = ? AND n.assigned_by = e.holder AND n.issued_at > e.issued_at"
-            " GROUP BY own.field_of_a_sequence",
-            (escalation,),
-        ).fetchall()
+        body = _read_give_back(record)
+        if body is None:
+            return
+        escalation, field = str(to_column(body.escalation)), str(to_column(body.field))
+        holds = any(
+            holder == str(to_column(record.author)) and state in _WORKING
+            for _, _, holder, state in held_fields(
+                self._connection, escalation=escalation, field=field, arrived_only=True
+            )
+        )
+        if not holds:
+            return
         self._connection.execute(
-            "UPDATE assignment SET state = ?, completed_at = ? WHERE id = ? AND state IN (?, ?, ?)",
+            "INSERT OR IGNORE INTO give_back (id, given_back_at, reason, escalation, field)"
+            " VALUES (?, ?, ?, ?, ?)",
             (
-                AssignmentState.COMPLETE.value,
-                max((str(each[0]) for each in moments_each_field_left), default=None),
+                str(record.identifier),
+                to_column(body.given_back_at),
+                body.reason,
                 escalation,
-                *_WORKING,
-                AssignmentState.COMPLETE.value,
+                field,
             ),
         )
+        settle_escalation(self._connection, escalation)
 
 
 class NoFirstVersion:
