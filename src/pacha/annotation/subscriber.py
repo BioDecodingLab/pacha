@@ -17,8 +17,9 @@ The handlers of this file derive nine kinds of rows from records:
 - The organisation's settings of the version that arrived last (UC-07 V7).
 - The first consensus rule, the default observation fields, their dependencies and the starting
   values of their lists for an organisation, from its founding record (D-1098).
-- The catalogue of individuals: each individual with its photos, and each characteristic of a
-  species' list (UC-49), through the handlers of pacha.annotation.catalogue.
+- The catalogue of individuals: each individual with its photos, each characteristic of a
+  species' list, and each merge of two individuals, whose arrival judges the fields that name
+  either one again (UC-49), through the handlers of pacha.annotation.catalogue.
 - The sequences in repair and the withdrawn sequences, from Media's records of media and
   sequences (D-301, D-302), through the handlers of pacha.annotation.media_records.
 - A coordinator's erasure of a message's text, through the handler of
@@ -90,9 +91,11 @@ from pacha.annotation.catalogue import (
     CATALOGUE_TABLES,
     CHARACTERISTIC,
     INDIVIDUAL,
+    MERGE,
     REFERENCE_PHOTO,
     CharacteristicHandler,
     IndividualHandler,
+    MergeHandler,
     ReferencePhotoHandler,
     handle_photo_removal,
 )
@@ -170,6 +173,7 @@ from pacha.annotation.media_records import (
     SequenceWithdrawalHandler,
     withdraw_from_batches,
 )
+from pacha.annotation.merges import merged_fields
 from pacha.annotation.ports import BatchLimits, CoordinatorsInForce
 from pacha.annotation.queue_records import (
     PRIORITISED_SET,
@@ -1399,6 +1403,9 @@ JUDGED: Final[Mapping[str, tuple[HandlerFactory[OwnFile], TouchedFields]]] = Map
         RemovalRecord.record_type: (RemovalHandler, ended_fields),
         # A discard that a reassignment issued counts with the act's closing (UC-07 V1.2).
         DISCARD: (DiscardRecordHandler, discarded_fields),
+        # A merge, and its undoing, send the answers that name the absorbed code to the code kept
+        # and back, so the individual fields they vote on are judged again (UC-49 V1.1, V5.2).
+        MERGE: (MergeHandler, merged_fields),
     }
 )
 

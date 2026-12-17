@@ -5,7 +5,9 @@ A field of a sequence is judged again whenever something that the consensus rule
 - an answer arrives, and keeps the role that its assignment gave its author (D-914);
 - a doubt flags an answer, whichever of the two records arrives first;
 - a version of the rule arrives, which judges every field of its organisation again;
-- a record creates a field of a sequence, such as the field of a new track.
+- a record creates a field of a sequence, such as the field of a new track;
+- a merge of two individuals, or its undoing, arrives, which judges again the individual fields
+  whose answers name either one (UC-49 V1, V5).
 
 Every computer runs the same rule over the same rows, so a replay in arrival order rebuilds the
 same states (C52 of D-1079). The state columns of ``field_of_a_sequence``, the values of each
@@ -16,7 +18,8 @@ sequence whose fields are all Final (pacha.annotation.consensus.review_queue). B
 answers, the rule reads every version of the rule with its arrival and its sensitive species,
 the blank of «Tipo de observación», the detector's boxes on the sequence by their arrival and,
 through Synchronisation and membership's view, the experts on hand when each answer arrived
-(D-273, D-277, D-741, D-1095).
+(D-273, D-277, D-741, D-1095). An individual field also reads the merges that arrived, and gives
+its answers no vote while the species field of its track is not Final (UC-48 E9, D-286).
 """
 
 import datetime as dt
@@ -50,6 +53,7 @@ from pacha.annotation.consensus.rule import (
     current,
 )
 from pacha.annotation.defaults import RULE_PARAMETERS, RuleValues
+from pacha.annotation.merges import OptionMove, arrived_moves
 from pacha.annotation.shown_records import lock_work_answer
 from pacha.shared_kernel.bus import RecordHandler, reaction_name
 from pacha.shared_kernel.enumerations import (
@@ -99,7 +103,8 @@ _VERSIONS: Final = (
 # Only an answer that arrived and counts takes part in the vote (D-370, D-235).
 _COUNTED_ANSWERS: Final = (
     "SELECT o.id, a.classified_by, o.arrived_at, a.author_role, a.answer_kind, a.flagged,"
-    " o.number_value, o.classification_timestamp FROM observation o JOIN answer a ON a.id = o.id"
+    " o.number_value, o.classification_timestamp, o.named_individual FROM observation o"
+    " JOIN answer a ON a.id = o.id"
     " WHERE o.field_of_a_sequence = ? AND a.counted = 1 AND o.arrived_at IS NOT NULL"
 )
 # An answer that arrived and does not count gives no vote, yet her newer counted answer still
@@ -108,6 +113,12 @@ _NOT_COUNTED_ANSWERS: Final = (
     "SELECT o.id, a.classified_by, o.arrived_at, o.classification_timestamp FROM observation o"
     " JOIN answer a ON a.id = o.id"
     " WHERE o.field_of_a_sequence = ? AND a.counted = 0 AND o.arrived_at IS NOT NULL"
+)
+# The species field of the animal that a track shows: the rule acts on the individual only once
+# that field is Final (UC-48 E9, D-286).
+_SPECIES_STATE: Final = (
+    "SELECT f.state FROM field_of_a_sequence f JOIN observation_field o ON o.id = f.field"
+    " WHERE f.track = ? AND o.kind = ?"
 )
 # The species of the field's list that the version in force marks sensitive, as Species.sensitive
 # derives it for that version (D-696, D-948, pacha.annotation.rule_records.mark_species).
@@ -159,6 +170,8 @@ class _Setup:
         answers: The counted answers that arrived, in arrival order.
         not_counted: The answers that arrived and do not count.
         detector: What the detector gave the field's sequence.
+        moves: The merges of two individuals that arrived and counted, which only an individual
+            field reads.
     """
 
     shape: FieldShape
@@ -166,6 +179,7 @@ class _Setup:
     answers: tuple[CountedAnswer, ...]
     not_counted: tuple[NotCountedAnswer, ...]
     detector: Detector
+    moves: tuple[OptionMove, ...] = ()
 
 
 class FieldStates:
@@ -246,7 +260,14 @@ class FieldStates:
         kept, _ = current(setup.answers, setup.not_counted)
         voting = [given for given in kept if casts_vote(given)]
         return FieldReading(
-            judge(setup.answers, shape, versions, setup.not_counted, setup.detector),
+            judge(
+                setup.answers,
+                shape,
+                versions,
+                setup.not_counted,
+                setup.detector,
+                moves=setup.moves,
+            ),
             rule.target,
             answer_points(voting, rule, shape),
         )
@@ -293,7 +314,8 @@ class FieldStates:
         )
         # An answer that does not count gives no vote and only marks older answers of its author
         # as superseded, which the state never reads, so the replay leaves them out.
-        judged = judge(before, setup.shape, in_force, (), setup.detector)
+        moves = [each for each in setup.moves if earlier(each.arrival)]
+        judged = judge(before, setup.shape, in_force, (), setup.detector, moves=moves)
         return judged.state is FieldState.FINAL
 
     def _waits(self, field: FieldOfASequenceId, answer: ObservationId) -> bool:
@@ -310,13 +332,13 @@ class FieldStates:
         # What judging one field reads: its shape, the versions of the rule, its answers and the
         # detector's boxes. None when the file holds no such field or no rule yet.
         found = self._connection.execute(
-            "SELECT o.kind, o.several_values, o.organisation, o.id, f.sequence"
+            "SELECT o.kind, o.several_values, o.organisation, o.id, f.sequence, f.track"
             " FROM field_of_a_sequence f JOIN observation_field o ON o.id = f.field WHERE f.id = ?",
             (str(field),),
         ).fetchone()
         if found is None:
             return None
-        kind, several, organisation_text, observation_field, sequence = found
+        kind, several, organisation_text, observation_field, sequence, track = found
         organisation = OrganisationId(uuid.UUID(str(organisation_text)))
         reading = self._reading(
             ObservationFieldId(uuid.UUID(str(observation_field))), kind, several, organisation
@@ -324,13 +346,24 @@ class FieldStates:
         if reading is None:
             return None
         shape, versions = reading
+        individual = shape.kind is FieldKind.INDIVIDUAL
+        # The rule acts on the individual only after the animal's species is Final, so until then
+        # each individual answer stays in the history and gives no vote (UC-48 E9, D-286).
+        silent = individual and not self._species_is_final(track)
         return _Setup(
             shape,
             versions,
-            tuple(self._answers(field, organisation)),
+            () if silent else tuple(self._answers(field, organisation)),
             tuple(self._not_counted(field)),
             self._detector(str(sequence)),
+            tuple(arrived_moves(self._connection)) if individual else (),
         )
+
+    def _species_is_final(self, track: object) -> bool:
+        # The state of the species field as the last judgement left it, which is the state at
+        # the arrival being handled, since the subscriber handles records in arrival order.
+        row = self._connection.execute(_SPECIES_STATE, (str(track), FieldKind.SPECIES.value))
+        return any(state == FieldState.FINAL.value for (state,) in row)
 
     def unanswered(self, observation_field: ObservationFieldId) -> FieldJudgement | None:
         """Judge a field that a batch asks of a sequence and that has no row yet.
@@ -468,14 +501,21 @@ class FieldStates:
                 arrival=_arrival(arrived_at, answer),
                 role=None if role is None else Role(str(role)),
                 kind=AnswerKind(str(kind)),
-                values=frozenset(chosen.get(str(answer), ())),
+                values=frozenset(chosen.get(str(answer), ())) | self._named(named),
                 number=None if number is None else float(number),
                 flagged=bool(flagged),
                 made_at=_instant(made_at),
                 on_hand=self._on_hand(organisation, _arrival(arrived_at, answer)),
             )
-            for answer, author, arrived_at, role, kind, flagged, number, made_at in rows
+            for answer, author, arrived_at, role, kind, flagged, number, made_at, named in rows
         ]
+
+    @staticmethod
+    def _named(individual: object) -> frozenset[FieldValueId]:
+        # An answer on the individual field votes for the individual it names, whose identifier
+        # is the vote's option, as a value's identifier is the option of a list field. The merges
+        # that had arrived by each arrival send the vote on to the code kept (UC-49 V1, V5).
+        return frozenset() if individual is None else frozenset({_value_of(individual)})
 
     def _on_hand(self, organisation: OrganisationId, arrival: ArrivalKey) -> ExpertsOnHand | None:
         # The waiver is judged once per answer, with the grants and removals whose records had

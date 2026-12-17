@@ -3,8 +3,11 @@
 Flow V4 calls ``escalate_fields``, ``give_back_field`` and ``list_notices``, which all have bodies,
 so the harness runs it. The world wires Annotation alone, so the step that reads the Desktop
 shell's notice reports pending, and the steps after it do not run until a task wires the shell
-into a scenario world. The other flows of UC-48 call operations that keep their skeleton bodies,
-and the harness reports them pending (tests/acceptance/steps/scenario.py).
+into a scenario world. Flow V7 calls ``record_individual_answer``, ``escalate_fields`` and
+``get_pending_work``, which have bodies too, but its steps need a coordinator who sets an expert
+inactive and an expert who passes an animal to nobody, so this world reports it pending. The
+other flows of UC-48 call operations that keep their skeleton bodies, and the harness reports
+them pending (tests/acceptance/steps/scenario.py).
 """
 
 import re
@@ -49,6 +52,10 @@ _RETURNS: Final = re.compile(
 _NO_NOTICE_WORLD: Final = (
     "this world wires Annotation alone, so the Desktop shell's notice has no reader"
 )
+_BOUND_FLOW: Final = "V4"
+_UNBOUND_WORLD: Final = (
+    "this world arranges the escalation of flow V4 only, and no task wrote the steps of this flow"
+)
 
 
 @dataclass
@@ -88,6 +95,7 @@ class BearWorld:
         Args:
             step: The step to arrange.
         """
+        self._wait_unless_bound(step)
         text = step.text
         if (experts := _EXPERTS.fullmatch(text)) is not None:
             # The first expert took the review batch, and the second is another active expert.
@@ -106,6 +114,7 @@ class BearWorld:
         Args:
             step: The step to perform.
         """
+        self._wait_unless_bound(step)
         text = step.text
         if (escalates := _ESCALATES.fullmatch(text)) is not None:
             self.world.service.escalate_fields(
@@ -131,6 +140,7 @@ class BearWorld:
         Returns:
             True when it holds.
         """
+        self._wait_unless_bound(step)
         text = step.text
         field_row = str(self.scene.field)
         if text == _GONE:
@@ -153,6 +163,10 @@ class BearWorld:
         if text == "PACHA tells Beatriz Lozano":
             pytest.skip(f"{PENDING} UC-48 flow {step.flow}: {_NO_NOTICE_WORLD}")
         return self._unknown(step)
+
+    def _wait_unless_bound(self, step: Step) -> None:
+        if step.flow != _BOUND_FLOW:
+            pytest.skip(f"{PENDING} UC-48 flow {step.flow}: {_UNBOUND_WORLD}")
 
     def snapshot(self) -> bytes:
         """Digest the module's file and what the world's fakes kept."""

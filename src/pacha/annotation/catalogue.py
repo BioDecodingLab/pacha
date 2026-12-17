@@ -12,7 +12,13 @@ records. The handlers keep every version in ``catalogue_version`` and every phot
   record arrives, from the records that arrived before it, so every computer that replays the
   records in arrival order judges alike.
 - A photo change counts while the individual's version of its act counts, so the photos of an
-  overtaken change leave with it.
+  overtaken change leave with it. A photo shows under the individual that keeps the code of its
+  owner, which the standing merges decide, so a merge and its undoing move every photo of the
+  absorbed individual with no other change (UC-49 V1, V5).
+- A merge counts only when no merge that arrived before it, and still stands, absorbed one of its
+  two individuals, and neither was deleted first (UC-48 E5, UC-49 E3). A merge stands from its
+  record to the version that records its undoing, and the absorbed individual is Merged while
+  it stands (D-1015).
 
 Each handler then rebuilds the shown rows of the entry from the kept rows. The rebuilt rows
 depend only on what the file keeps, never on the order in which records of one act came, so a
@@ -27,16 +33,18 @@ from collections.abc import Mapping
 from typing import Final
 
 from pacha.annotation.domain import RemovalRecord, wording_from_json
+from pacha.annotation.merges import individual_kept, individuals_held
 from pacha.annotation.versions import CHANGE_ORDER, CatalogueVersion, PhotoChange, chain_of
 from pacha.shared_kernel.enumerations import IndividualState
 from pacha.shared_kernel.files import OwnFile, to_column
-from pacha.shared_kernel.identifiers import CharacteristicId, IndividualId, RecordId
+from pacha.shared_kernel.identifiers import CharacteristicId, IndividualId, MergeId, RecordId
 from pacha.shared_kernel.records import Record, Verdict
 from pacha.shared_kernel.values import ArrivalKey
 
 INDIVIDUAL: Final = "Individual"
 CHARACTERISTIC: Final = "Characteristic"
 REFERENCE_PHOTO: Final = "ReferencePhoto"
+MERGE: Final = "Merge"
 
 _KEEP_VERSION: Final = (
     "INSERT OR REPLACE INTO catalogue_version"
@@ -56,13 +64,26 @@ _NAMED: Final = (
     " OR EXISTS (SELECT 1 FROM observation o JOIN answer a ON a.id = o.id"
     " WHERE o.named_individual = ? AND a.counted = 1 AND o.arrived_at IS NOT NULL)"
 )
-_Entry = IndividualId | CharacteristicId
+_Entry = IndividualId | CharacteristicId | MergeId
+# A merge that arrived, counts and names one of the two individuals as the one it absorbed: the
+# merge it would follow takes that individual first (UC-48 E5, UC-49 E3).
+_MERGES_ABSORBING: Final = (
+    "SELECT DISTINCT entity FROM catalogue_version WHERE arrived_stamp IS NOT NULL AND counts = 1"
+    " AND entity != ? AND json_extract(body, '$.absorbed') IN (?, ?)"
+)
+# A deletion that arrived and counts, of either individual.
+_DELETED_FIRST: Final = (
+    "SELECT 1 FROM catalogue_version WHERE arrived_stamp IS NOT NULL AND counts = 1"
+    " AND entity IN (?, ?) AND json_extract(body, '$.deleted_at') IS NOT NULL LIMIT 1"
+)
+# While a merge stands, the individual it absorbed is Merged (D-1015).
+_MERGED: Final = "SELECT 1 FROM merge WHERE absorbed = ? AND undone_at IS NULL"
 _UPSERT_INDIVIDUAL: Final = (
     "INSERT INTO individual (id, code, description, confirmed, deleted_at, state, last_seen,"
-    " sighting_count, species, version, record) VALUES (?, ?, ?, 1, ?, ?, NULL, 0, ?, ?, ?)"
+    " sighting_count, species, version, record) VALUES (?, ?, ?, ?, ?, ?, NULL, 0, ?, ?, ?)"
     " ON CONFLICT (id) DO UPDATE SET code = excluded.code, description = excluded.description,"
-    " deleted_at = excluded.deleted_at, state = excluded.state, species = excluded.species,"
-    " version = excluded.version, record = excluded.record"
+    " confirmed = excluded.confirmed, deleted_at = excluded.deleted_at, state = excluded.state,"
+    " species = excluded.species, version = excluded.version, record = excluded.record"
 )
 
 
@@ -233,13 +254,14 @@ class CatalogueRows:
             return
         head, body = chain[-1]
         deleted_at = body["deleted_at"]
-        state = IndividualState.CONFIRMED if deleted_at is None else IndividualState.DELETED
+        state = self._state_of(key, body)
         self._connection.execute(
             _UPSERT_INDIVIDUAL,
             (
                 key,
                 body["code"],
                 body["description"],
+                int(body["code"] is not None),
                 None if deleted_at is None else str(deleted_at),
                 state.value,
                 _text(body, "species"),
@@ -256,29 +278,118 @@ class CatalogueRows:
                 "INSERT INTO individual_characteristics (individual, characteristic) VALUES (?, ?)",
                 (key, str(characteristic)),
             )
-        self._show_photos(individual, [version.record for version, _ in chain])
+        self._show_photos(individual)
 
-    def _show_photos(self, individual: IndividualId, acts: list[RecordId]) -> None:
-        position = {str(act): index for index, act in enumerate(acts)}
-        # One fixed statement for each act keeps the SQL free of text built at run time.
-        changes = [
-            (position[act], CHANGE_ORDER[PhotoChange(str(change))], str(record), photo, body)
-            for act in position
-            for record, photo, change, body in self._connection.execute(
-                "SELECT id, photo, change, body FROM reference_photo_change WHERE act = ?", (act,)
+    def _state_of(self, individual: str, body: Mapping[str, object]) -> IndividualState:
+        # An individual that an expert deleted stays Deleted, whatever merged it. One that a
+        # standing merge absorbed is Merged, and one with no code yet is only Proposed.
+        if body["deleted_at"] is not None:
+            return IndividualState.DELETED
+        if self._connection.execute(_MERGED, (individual,)).fetchone() is not None:
+            return IndividualState.MERGED
+        return IndividualState.PROPOSED if body["code"] is None else IndividualState.CONFIRMED
+
+    def show_merge(self, merge: MergeId) -> None:
+        """Rebuild the row of one merge from the version that counts.
+
+        Args:
+            merge: The merge.
+        """
+        chain = self.chain(merge)
+        if not chain:
+            self._connection.execute("DELETE FROM merge WHERE id = ?", (str(merge),))
+            return
+        _, body = chain[-1]
+        undone_at = body["undone_at"]
+        self._connection.execute(
+            "INSERT OR REPLACE INTO merge (id, merged_at, undone_at, kept, absorbed)"
+            " VALUES (?, ?, ?, ?, ?)",
+            (
+                str(merge),
+                _text(body, "merged_at"),
+                None if undone_at is None else str(undone_at),
+                _text(body, "kept"),
+                _text(body, "absorbed"),
+            ),
+        )
+
+    def merge_refused(self, merge: MergeId, kept: IndividualId, absorbed: IndividualId) -> bool:
+        """Tell whether a merge that arrives finds one of its two individuals merged or deleted.
+
+        The question is asked once, when the merge's record arrives, of the records that arrived
+        before it, so every computer that replays the records in arrival order answers alike
+        (UC-48 E5, UC-49 E3, D-1091). A merge that an arrived version undid takes nothing.
+
+        Args:
+            merge: The arriving merge.
+            kept: The individual whose code stays.
+            absorbed: The individual that joins it.
+
+        Returns:
+            True when an earlier merge stands that absorbed either individual, or either was
+            deleted first.
+        """
+        if self._connection.execute(_DELETED_FIRST, (str(kept), str(absorbed))).fetchone():
+            return True
+        earlier = self._connection.execute(
+            _MERGES_ABSORBING, (str(merge), str(kept), str(absorbed))
+        ).fetchall()
+        for (entity,) in earlier:
+            arrived = [
+                body
+                for version, body in self.chain(MergeId(uuid.UUID(str(entity))))
+                if version.arrival is not None
+            ]
+            if arrived and arrived[-1]["undone_at"] is None:
+                return True
+        return False
+
+    def _show_photos(self, individual: IndividualId) -> None:
+        # The photos of an absorbed individual show under the individual that keeps its code, so
+        # an absorbed individual shows none, and the one that keeps a code shows its own photos
+        # and those of every individual absorbed into it. The merge's rows decide this, so the
+        # photos land where the merges stand whichever order the records arrived in (UC-49 V1, V5).
+        if individual_kept(self._connection, individual) != individual:
+            return
+        # One fixed statement for each act keeps the SQL free of text built at run time. An
+        # absorbed individual's acts apply first, so that the change of an expert who marked a
+        # moved photo best, in the version of the individual that holds it now, applies after the
+        # photo's own act.
+        changes: list[tuple[int, int, int, str, str, str, PhotoChange]] = []
+        for rank, owner in enumerate(self._held(individual)):
+            acts = [version.record for version, _ in self.chain(owner)]
+            changes.extend(
+                (
+                    rank,
+                    index,
+                    CHANGE_ORDER[PhotoChange(str(change))],
+                    str(record),
+                    photo,
+                    body,
+                    PhotoChange(str(change)),
+                )
+                for index, act in enumerate(acts)
+                for record, photo, change, body in self._connection.execute(
+                    "SELECT id, photo, change, body FROM reference_photo_change WHERE act = ?",
+                    (str(act),),
+                )
             )
-        ]
         shown: dict[str, dict[str, object]] = {}
-        for _, order, record, photo, body in sorted(changes):
+        for _, _, _, record, photo, body, change in sorted(changes):
             kept = json.loads(str(body))
-            if order == CHANGE_ORDER[PhotoChange.REMOVED]:
+            if change is PhotoChange.REMOVED:
                 shown.pop(str(photo), None)
-            elif order == CHANGE_ORDER[PhotoChange.ADDED] or str(photo) in shown:
+            elif change is PhotoChange.ADDED or str(photo) in shown:
+                # A merge's move is a later version of the photo, so it brings the photo's last
+                # record up to date, and a move of a photo that this individual does not hold
+                # adds nothing: the merges place a photo with its owner's code.
                 shown[str(photo)] = {**kept, "record": record}
         for photo, kept in sorted(shown.items()):
             self._connection.execute(
-                "INSERT INTO reference_photo (id, flank, best, added_at, medium, individual,"
-                " record) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                # A photo that moved is still a row of the individual that gave it up, until that
+                # individual is rebuilt, whichever of the two comes first (UC-49 V1).
+                "INSERT OR REPLACE INTO reference_photo (id, flank, best, added_at, medium,"
+                " individual, record) VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (
                     photo,
                     _text(kept, "flank"),
@@ -289,6 +400,17 @@ class CatalogueRows:
                     _text(kept, "record"),
                 ),
             )
+
+    def _held(self, individual: IndividualId) -> list[IndividualId]:
+        # The individual and each one that a standing merge absorbed into it, the deepest first.
+        return individuals_held(individual, self._absorbed_by)
+
+    def _absorbed_by(self, kept: IndividualId) -> list[IndividualId]:
+        rows = self._connection.execute(
+            "SELECT absorbed FROM merge WHERE kept = ? AND undone_at IS NULL ORDER BY id",
+            (str(kept),),
+        )
+        return [IndividualId(uuid.UUID(str(row[0]))) for row in rows]
 
     def show_characteristic(self, characteristic: CharacteristicId) -> None:
         """Rebuild the row of one characteristic from the version that counts.
@@ -470,7 +592,42 @@ class CharacteristicHandler:
         self._rows.show_characteristic(characteristic)
 
 
+class MergeHandler:
+    """Derives a merge's row, and the rows of its two individuals, from its versions (UC-49)."""
+
+    def __init__(self, own: OwnFile) -> None:
+        """Keep the module's own file, which the subscriber's transaction has open.
+
+        Args:
+            own: The module's own file.
+        """
+        self._rows = CatalogueRows(own.connection)
+
+    def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
+        """Keep the version, judge the merge's arrival, and rebuild what the merge touches.
+
+        Args:
+            record: The merge's version record; its verdict is None while it waits.
+            arrival: The record's arrival key, or None while it waits.
+        """
+        body = record.body
+        merge = MergeId(_uuid(body, "merge"))
+        kept, absorbed = IndividualId(_uuid(body, "kept")), IndividualId(_uuid(body, "absorbed"))
+        if record.verdict is Verdict.NOT_COUNTED:
+            self._rows.forget_version(record.identifier)
+        else:
+            counts = True
+            if arrival is not None and record.superseded_record is None:
+                counts = not self._rows.merge_refused(merge, kept, absorbed)
+            self._rows.keep_version(record, arrival, merge, counts=counts)
+        self._rows.show_merge(merge)
+        # The photos of the absorbed individual and the state of both follow the merge's row.
+        for each in sorted({kept, absorbed}, key=str):
+            self._rows.show_individual(each)
+
+
 CATALOGUE_TABLES: Final = (
+    "merge",
     "catalogue_version",
     "reference_photo_change",
     "individual",

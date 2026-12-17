@@ -44,6 +44,7 @@ from pacha.annotation.batch_needs import BatchNeeds
 from pacha.annotation.batch_parts import parts_of
 from pacha.annotation.batch_reads import BatchActReads
 from pacha.annotation.batch_records import EXCLUDE_PERSON_ANSWERS, ROLE_REMOVED_REASON
+from pacha.annotation.catalogue import CatalogueRows
 from pacha.annotation.closing_records import REASSIGNED_KEY, ReassignmentMark
 from pacha.annotation.consensus.field_states import FieldStates
 from pacha.annotation.consensus.ranges import describe, dropped_sensitive, range_violations
@@ -64,6 +65,7 @@ from pacha.annotation.distribution import (
 from pacha.annotation.distribution_reads import AssignmentReading, DistributionReads, FieldRow
 from pacha.annotation.domain import (
     ANSWER_FLOOR_BYTES,
+    MERGE_INPUT,
     PEOPLE_TERMS,
     SET_BY_COORDINATOR,
     AnnotationBatch,
@@ -115,6 +117,7 @@ from pacha.annotation.domain import (
     passes_filters,
     propose_batches,
     refuse_unbuilt_filters,
+    refuse_unfit_merge,
     room_check,
 )
 from pacha.annotation.errors import (
@@ -138,6 +141,8 @@ from pacha.annotation.errors import (
     IndividualCodeTaken,
     IndividualFieldAlreadyExists,
     IndividualMergedOrDeleted,
+    IndividualOnTwoTracks,
+    IndividualsCannotMerge,
     IndividualStillCounted,
     LevelLockedByAnotherCoordinator,
     MessageCarriesPrivateData,
@@ -172,6 +177,7 @@ from pacha.annotation.field_rules import (
     wording_of,
 )
 from pacha.annotation.frames import FrameOrder
+from pacha.annotation.merges import individual_kept
 from pacha.annotation.offers import (
     Candidate,
     KindScores,
@@ -438,6 +444,7 @@ from pacha.shared_kernel.enumerations import (
     FinalKind,
     Flank,
     HandBackReason,
+    IndividualAnswerKind,
     IndividualState,
     InterfaceLanguage,
     LeftOutReason,
@@ -8282,7 +8289,28 @@ class Annotation:
             IndividualMergedOrDeleted: Another expert merged or deleted one of the two individuals
                 after she chose them (UC-48 E5, UC-49 E3).
         """
-        raise NotImplementedError
+        kept = self._find_individual(merge.kept)
+        absorbed = self._find_individual(merge.absorbed)
+        refuse_unfit_merge(merge, kept, absorbed)
+        # The guards read what the file holds now, since another computer may have changed the
+        # two individuals after she chose them (X1, X2; s12.1, pp. 218-219).
+        if kept.refusal_with(absorbed) is not None:
+            raise IndividualsCannotMerge
+        if {kept.get_state(), absorbed.get_state()} & {
+            IndividualState.MERGED,
+            IndividualState.DELETED,
+        }:
+            raise IndividualMergedOrDeleted
+        now = self._clock.now()
+        new_merge = kept.merge_with(absorbed, made_at=now)
+        # A description that she left empty keeps the one the individual has (Q7).
+        revised = kept.revise(set(merge.characteristics), merge.description or None, made_at=now)
+        moved = absorbed.move_photos_to(revised, merge=new_merge, made_at=now)
+        self._outbox.append(
+            self._version_record(new_merge, expert, now),
+            *(self._version_record(photo, expert, now) for photo in moved),
+            self._version_record(revised, expert, now),
+        )
 
     def merge_values(
         self,
@@ -8944,7 +8972,32 @@ class Annotation:
             IndividualMergedOrDeleted: The individual she chose is merged into another, or deleted
                 (UC-48 E5, D-1015).
         """
-        raise NotImplementedError
+        individual_field = self._find_field_of_track(track, FieldKind.INDIVIDUAL)
+        self._refuse_foreign_views(answer, individual_field)
+        her_assignment = self._need_assignment_for(member, individual_field)
+        now = self._clock.now()
+        records: list[Record] = []
+        named: IndividualId | None = None
+        if answer.individual is not None:
+            named = answer.individual
+            if self._find_individual(named).get_state() in {
+                IndividualState.MERGED,
+                IndividualState.DELETED,
+            }:
+                raise IndividualMergedOrDeleted
+            if self._find_answer_on_other_track(member, named, individual_field) is not None:
+                raise IndividualOnTwoTracks
+        elif answer.kind is IndividualAnswerKind.NEW_INDIVIDUAL:
+            # The proposed individual belongs to the animal's species, which its field settled
+            # on (Q8), and has no code until the rule makes the field Final on it (I-68).
+            proposed = Individual.create(
+                self._find_species_to_identify(track), None, None, set(), made_at=now
+            )
+            named = proposed.id
+            records.append(self._version_record(proposed, member, now))
+        new_answer = individual_field.add_answer(member, answer, her_assignment, named, made_at=now)
+        records.append(self._own_record(new_answer, member, now))
+        self._outbox.append(*records)
 
     def record_sequence_answers(
         self,
@@ -9699,7 +9752,25 @@ class Annotation:
             expert: A person with this identifier exists and holds the expert role (UC-49 pre).
             merge: A merge with this identifier exists (UC-49 V5.1).
         """
-        raise NotImplementedError
+        a_merge = self._find_merge(merge)
+        if a_merge.undone_at is not None:
+            # The caller owns P3: list_merges offers only the merges still in force, so a merge
+            # that was undone is an invalid input, which the local API answers with 422.
+            message = f"the merge {merge} was undone already"
+            raise InvalidInputError(MERGE_INPUT, message)
+        now = self._clock.now()
+        restored = a_merge.restore_individuals(
+            self._find_individual(a_merge.kept),
+            self._find_individual(a_merge.absorbed),
+            shown=_photos_named(self._own.connection, a_merge.moved),
+            made_at=now,
+        )
+        self._outbox.append(
+            self._version_record(a_merge.undo(at=now), expert, now),
+            *(self._version_record(photo, expert, now) for photo in restored.photos),
+            self._version_record(restored.kept, expert, now),
+            self._version_record(restored.absorbed, expert, now),
+        )
 
     def update_characteristic(
         self, expert: PersonId, characteristic: CharacteristicId, wording: str
@@ -13885,15 +13956,30 @@ class Annotation:
             counting_answers=_count(connection, _COUNTING_ANSWERS, individual),
             version=int(version),
             record=RecordId(UUID(str(record))),
+            appearances=_appearances_of(connection, individual),
         )
         return replace(an_individual, photos=_photos_of(connection, an_individual))
 
     def _find_merge(self, merge: MergeId) -> Merge:
-        """Basic query: returns stored data and changes nothing.
+        """Read the merge as the version that counts shows it, a merge that waits included.
 
         Steps that call it: undo_merge 2 and list_merged_individuals 2.
+
+        Args:
+            merge: The merge's identifier.
+
+        Returns:
+            The merge, with how each individual was before it and the photos it moved.
+
+        Raises:
+            UnknownIdentifierError: When the file holds no such merge, because the caller broke P2.
         """
-        raise NotImplementedError
+        chain = CatalogueRows(self._own.connection).chain(merge)
+        if not chain:
+            message = f"no merge {merge} exists"
+            raise UnknownIdentifierError(message)
+        head, body = chain[-1]
+        return Merge.read(body, record=head.record, supersedes=head.supersedes)
 
     def _find_characteristic(self, characteristic: CharacteristicId) -> Characteristic:
         """Basic query: returns stored data and changes nothing.
@@ -14041,35 +14127,167 @@ class Annotation:
     def _find_track(self, track: TrackId) -> Track:
         """Basic query: returns stored data and changes nothing.
 
-        Steps that call it: record_individual_answer 2, list_candidate_individuals 2,
-        get_individual_outcome 2 and get_animal_preview 2.
+        Steps that call it: list_candidate_individuals 2, get_individual_outcome 2 and
+        get_animal_preview 2.
         """
         raise NotImplementedError
 
     def _find_answer_on_other_track(
-        self, member: PersonId, individual: IndividualId, track: TrackId
-    ) -> domain.Answer | None:
-        """Derived query: computes its answer from stored data and changes nothing.
+        self, member: PersonId, individual: IndividualId, field: FieldOfASequence
+    ) -> ObservationId | None:
+        """Find her own current answer that names the individual on another track of the sequence.
+
+        One individual cannot be on two tracks of a sequence. A merge sends an answer that names
+        the absorbed code to the code kept, so two codes that a standing merge joins are one
+        individual here (UC-48 E4, I-52, D-1015). Her earlier answers stay hidden from others, so
+        only her own answers are read (D-274).
+
+        The class diagram returns her answer and takes the track. This reads only its identifier,
+        and takes the individual field of the track, which holds the sequence and the track.
 
         Steps that call it: record_individual_answer 5.
+
+        Args:
+            member: The expert or specialist who answers.
+            individual: The individual that she names now.
+            field: The individual field of the track she answers.
+
+        Returns:
+            The identifier of the answer, or None when no answer of hers names it on another track.
         """
-        raise NotImplementedError
+        connection = self._own.connection
+        rows = connection.execute(
+            "SELECT o.id, o.named_individual FROM observation o JOIN answer a ON a.id = o.id"
+            " JOIN field_of_a_sequence f ON f.id = o.field_of_a_sequence"
+            " WHERE a.classified_by = ? AND a.state = ? AND o.named_individual IS NOT NULL"
+            " AND f.sequence = ? AND f.track != ? ORDER BY o.id",
+            (
+                str(member),
+                AnswerState.CURRENT.value,
+                str(field.sequence),
+                str(field.track),
+            ),
+        ).fetchall()
+        for answer, named in rows:
+            # The individual she names now is no absorbed one, since the caller refused those
+            # (UC-48 E5), so it is its own code; her earlier answer may name an absorbed one.
+            if individual_kept(connection, IndividualId(UUID(str(named)))) == individual:
+                return ObservationId(UUID(str(answer)))
+        return None
 
     def _find_field_of_track(self, track: TrackId, kind: FieldKind) -> FieldOfASequence:
-        """Basic query: returns stored data and changes nothing.
+        """Read the field of a track that answers an observation field of one kind.
 
         Steps that call it: record_individual_answer 6 and record_individual_answer 7.
+
+        Args:
+            track: The track.
+            kind: The kind of observation field, such as the individual.
+
+        Returns:
+            The field of the sequence, with who holds it and who answered it.
+
+        Raises:
+            UnknownIdentifierError: When the track has no such field, because the caller broke P2.
         """
-        raise NotImplementedError
+        row = self._own.connection.execute(
+            "SELECT f.id FROM field_of_a_sequence f JOIN observation_field o ON o.id = f.field"
+            " WHERE f.track = ? AND o.kind = ? ORDER BY f.id LIMIT 1",
+            (str(track), kind.value),
+        ).fetchone()
+        if row is None:
+            message = f"track {track} has no field of kind {kind.value}"
+            raise UnknownIdentifierError(message)
+        return self._find_field(FieldOfASequenceId(UUID(str(row[0]))))
+
+    def _find_species_to_identify(self, track: TrackId) -> SpeciesId:
+        """Read the species that the animal's species field settled on, if its individuals count.
+
+        Steps that call it: record_individual_answer 9 and 10.
+
+        Args:
+            track: The track whose species field is Final.
+
+        Returns:
+            The species, which the organisation identifies individually (D-284).
+
+        Raises:
+            InvalidInputError: When the species field is not Final, or its species is not on the
+                list of species identified individually, which breaks P4.
+        """
+        species_field = self._find_field_of_track(track, FieldKind.SPECIES)
+        rows = self._own.connection.execute(
+            "SELECT v.field_value FROM field_of_a_sequence_final_values v"
+            " JOIN species s ON s.id = v.field_value"
+            " JOIN field_of_a_sequence f ON f.id = v.field_of_a_sequence"
+            " WHERE f.id = ? AND f.state = ? AND s.identified_individually = 1",
+            (str(species_field.id), FieldState.FINAL.value),
+        ).fetchall()
+        if len(rows) != 1:
+            message = f"the species of track {track} is not Final on a species of individuals"
+            raise InvalidInputError(_TRACK_INPUT, message)
+        return SpeciesId(UUID(str(rows[0][0])))
 
     def _find_assignment_for(
         self, member: PersonId, field: FieldOfASequence
     ) -> AssignmentId | None:
-        """Derived query: computes its answer from stored data and changes nothing.
+        """Find the assignment through which she works the field, the earliest one still open.
 
         Steps that call it: record_individual_answer 8.
+
+        Args:
+            member: The expert or specialist.
+            field: The individual field of the animal.
+
+        Returns:
+            The assignment's identifier, or None when she holds the field through no open one.
         """
-        raise NotImplementedError
+        holding = self._find_assignments_holding_field(member, field.id)
+        her_open = self._open_one_of(holding, field.id)
+        return None if her_open is None else her_open.id
+
+    def _need_assignment_for(self, member: PersonId, field: FieldOfASequence) -> AssignmentId:
+        """Find the assignment through which she works the field, or refuse the call.
+
+        Steps that call it: record_individual_answer 8.
+
+        Args:
+            member: The expert or specialist.
+            field: The individual field of the animal.
+
+        Returns:
+            The assignment's identifier.
+
+        Raises:
+            UnknownIdentifierError: When she holds the field through no open assignment, because
+                the animal reaches her through a review batch or an escalation and the caller
+                broke P5 (UC-48 pre).
+        """
+        found = self._find_assignment_for(member, field)
+        if found is None:
+            message = f"{member} holds no assignment on the individual field {field.id}"
+            raise UnknownIdentifierError(message)
+        return found
+
+    def _refuse_foreign_views(self, answer: IndividualAnswer, field: FieldOfASequence) -> None:
+        """Refuse an answer that picks a view which is no medium of the animal's sequence.
+
+        Steps that call it: record_individual_answer 3.
+
+        Args:
+            answer: The answer she gives.
+            field: The individual field of the animal.
+
+        Raises:
+            InvalidInputError: When a view is none of the sequence's media, which breaks P3. The
+                screen offers only the animal's own views.
+        """
+        if not answer.views:
+            return
+        media = self._need(self._media, "the media view").media_order(field.sequence)
+        if not answer.views <= set(media):
+            message = f"a view she picked is no medium of sequence {field.sequence}"
+            raise InvalidInputError(_ANSWER_INPUT, message)
 
     def _find_assignment_in(self, annotator: PersonId, sequence: SequenceId) -> BatchAssignment:
         """Read her batch assignment on a batch that holds the sequence (definition a_assignment).
@@ -14862,16 +15080,45 @@ class Annotation:
         return found
 
 
-_SIGHTINGS: Final = "SELECT COUNT(*) FROM track WHERE individual = ?"
+# An individual holds the sightings and the answers that name it, and those of each individual
+# that a standing merge absorbed into it, however many merges deep (UC-49 V1, D-1015). Each
+# statement spells its own list of held individuals, so that no text is joined at run time.
+_SIGHTINGS: Final = (
+    "WITH RECURSIVE held(id) AS (SELECT ? UNION SELECT m.absorbed FROM merge m"
+    " JOIN held h ON m.kept = h.id WHERE m.undone_at IS NULL)"
+    " SELECT COUNT(*) FROM track WHERE individual IN (SELECT id FROM held)"
+)
 _COUNTING_ANSWERS: Final = (
-    "SELECT COUNT(*) FROM observation o JOIN answer a ON a.id = o.id"
-    " WHERE o.named_individual = ? AND a.counted = 1"
+    "WITH RECURSIVE held(id) AS (SELECT ? UNION SELECT m.absorbed FROM merge m"
+    " JOIN held h ON m.kept = h.id WHERE m.undone_at IS NULL)"
+    " SELECT COUNT(*) FROM observation o JOIN answer a ON a.id = o.id"
+    " WHERE o.named_individual IN (SELECT id FROM held) AND a.counted = 1"
+)
+_APPEARANCES: Final = (
+    "WITH RECURSIVE held(id) AS (SELECT ? UNION SELECT m.absorbed FROM merge m"
+    " JOIN held h ON m.kept = h.id WHERE m.undone_at IS NULL)"
+    " SELECT sequence, id FROM track WHERE individual IN (SELECT id FROM held)"
+    " UNION SELECT o.sequence, f.track FROM observation o JOIN answer a ON a.id = o.id"
+    " JOIN field_of_a_sequence f ON f.id = o.field_of_a_sequence"
+    " WHERE o.named_individual IN (SELECT id FROM held) AND a.counted = 1"
 )
 
 
 def _count(connection: sqlite3.Connection, statement: str, individual: IndividualId) -> int:
     row = connection.execute(statement, (str(individual),)).fetchone()
     return int(row[0])
+
+
+def _appearances_of(
+    connection: sqlite3.Connection, individual: IndividualId
+) -> frozenset[domain.Appearance]:
+    return frozenset(
+        domain.Appearance(
+            sequence=SequenceId(UUID(str(sequence))),
+            track=None if track is None else TrackId(UUID(str(track))),
+        )
+        for sequence, track in connection.execute(_APPEARANCES, (str(individual),))
+    )
 
 
 def _photos_of(
@@ -14895,6 +15142,35 @@ def _photos_of(
         )
         for photo, flank, best, added_at, medium, record in rows
     )
+
+
+def _photos_named(
+    connection: sqlite3.Connection, photos: Iterable[domain.ReferencePhotoId]
+) -> tuple[domain.ReferencePhoto, ...]:
+    # A photo shows under one individual at a time, and a later merge may have sent it on, so the
+    # photos that a merge moved are read by identifier, wherever they show now, in the order of
+    # the merge's own list of them. Each carries the act and the individual of its last record,
+    # which the next version replaces (D-580).
+    found = [
+        domain.ReferencePhoto(
+            id=domain.ReferencePhotoId(UUID(str(photo))),
+            individual=IndividualId(UUID(str(individual))),
+            flank=Flank(str(flank)),
+            best=bool(best),
+            added_at=dt.datetime.fromisoformat(str(added_at)),
+            medium=MediaId(UUID(str(medium))),
+            record=RecordId(UUID(str(record))),
+            act=RecordId(UUID(str(act))),
+        )
+        for each in sorted(photos, key=str)
+        for photo, flank, best, added_at, medium, individual, record, act in connection.execute(
+            "SELECT p.id, p.flank, p.best, p.added_at, p.medium, p.individual, p.record, c.act"
+            " FROM reference_photo p JOIN reference_photo_change c ON c.id = p.record"
+            " WHERE p.id = ?",
+            (str(each),),
+        )
+    ]
+    return tuple(found)
 
 
 def _characteristic_of(

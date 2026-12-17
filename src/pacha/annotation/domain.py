@@ -101,6 +101,7 @@ from pacha.shared_kernel.dtos import (
     IndividualCandidate,
     IndividualCard,
     IndividualDetail,
+    IndividualMerge,
     IndividualOutcome,
     IndividualRemoval,
     IndividualStatus,
@@ -193,11 +194,13 @@ from pacha.shared_kernel.enumerations import (
     Flank,
     HandBackReason,
     HoldingLostReason,
+    IndividualAnswerKind,
     IndividualState,
     InterfaceLanguage,
     LeftOutReason,
     LevelOfMeasurement,
     MembershipEnd,
+    MergeRefusalReason,
     NotReadableBecause,
     PartitionCriterion,
     PersonStatus,
@@ -257,6 +260,54 @@ from pacha.shared_kernel.values import (
 )
 from pacha.shared_kernel.views import Sequence
 
+
+def refuse_unfit_individual_answer(answer: IndividualAnswer) -> None:
+    """Refuse an answer whose parts do not fit its kind (P6 of record_individual_answer).
+
+    A catalogue individual names one, a new individual picks views and names none, and not
+    identifiable names none (UC-48 main.3, V1.1, V2.1).
+
+    Args:
+        answer: The answer as the screen built it.
+
+    Raises:
+        InvalidInputError: When a part is missing or does not belong to the kind. The screen builds
+            the answer from her choice among the three, so the caller broke P6.
+    """
+    named = answer.individual is not None
+    fits = {
+        IndividualAnswerKind.CATALOGUE_INDIVIDUAL: named,
+        IndividualAnswerKind.NEW_INDIVIDUAL: not named and bool(answer.views),
+        IndividualAnswerKind.NOT_IDENTIFIABLE: not named,
+    }[answer.kind]
+    if not fits:
+        message = f"the parts of an answer of kind {answer.kind.value} do not fit it"
+        raise InvalidInputError(_ANSWER_INPUT, message)
+
+
+def refuse_unfit_merge(merge: IndividualMerge, kept: "Individual", absorbed: "Individual") -> None:
+    """Refuse a merge that the screen never offers (P3 of merge_individuals).
+
+    The two must be different individuals, and each characteristic she keeps comes from one of
+    them (UC-49 V1.1, I-17).
+
+    Args:
+        merge: What she asks for.
+        kept: The individual whose code stays, as the catalogue shows it now.
+        absorbed: The individual that joins it, as the catalogue shows it now.
+
+    Raises:
+        InvalidInputError: When the two are one individual, or she keeps a characteristic that
+            neither carries.
+    """
+    if merge.kept == merge.absorbed:
+        message = "an individual cannot be merged with itself"
+        raise InvalidInputError(MERGE_INPUT, message)
+    if not merge.characteristics <= kept.characteristics | absorbed.characteristics:
+        message = "the characteristics she keeps come from the two individuals"
+        raise InvalidInputError(MERGE_INPUT, message)
+
+
 ReferencePhotoId = NewType("ReferencePhotoId", uuid.UUID)
 """Identifies one reference photo of an individual. The photo is its own first record (D-580).
 
@@ -302,6 +353,14 @@ def kept_photo(photo: ReferencePhotoId) -> MediaId:
 def _id_list(identifiers: Iterable[uuid.UUID]) -> list[JsonValue]:
     # A set has no order, so a record writes its identifiers sorted, and one act gives one line.
     return [str(identifier) for identifier in sorted(identifiers, key=str)]
+
+
+def _items(value: object) -> list[object]:
+    # A record's body keeps a set of identifiers as a list of their texts.
+    if not isinstance(value, list):
+        message = f"a record keeps a list of identifiers, not {value!r}"
+        raise TypeError(message)
+    return value
 
 
 def _instant(value: dt.datetime) -> str:
@@ -425,6 +484,9 @@ WORKING_STATES: Final = frozenset({AssignmentState.ISSUED, AssignmentState.BEING
 PEOPLE_TERMS: Final = frozenset({"human", "vehicle"})
 # The input whose values break a rule of the answer, as the local API names it to the window.
 _ANSWER_INPUT: Final = "answer"
+# The input that names a merge, as the local API names it to the window: a merge that breaks a
+# rule of merge_individuals, or one that undo_merge cannot undo.
+MERGE_INPUT: Final = "merge"
 # A caller that gives no groups adds species that join none, since only a table's import writes
 # groups (D-768), so ``add_values`` takes this empty map for its default.
 _NO_GROUPS: Final[Mapping[GroupKey, TaxonomicGroupId]] = MappingProxyType({})
@@ -1943,6 +2005,10 @@ class Answer(Observation):
             record of its supersession names (UC-02 E12.1), or None.
         reply_opened_at: When she opened the reply to the doubt that this answer flags, or None
             while she has not (UC-45 V3.2); her answers on the sequence close from then on.
+        named_individual: The individual that an expert's answer on the individual field names,
+            a catalogue individual or the one she proposes (A87); None for any other answer and
+            for the answer «not identifiable».
+        picked_views: The views of the animal that she picked as showing its marks best (A230).
     """
 
     record_type: ClassVar[str] = "Answer"
@@ -1968,6 +2034,8 @@ class Answer(Observation):
     time_estimated: bool = False
     superseded_by: ObservationId | None = None
     reply_opened_at: dt.datetime | None = None
+    named_individual: IndividualId | None = None
+    picked_views: frozenset[MediaId] = frozenset()
 
     @classmethod
     def create(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # An answer to one field keeps each of these parts.
@@ -2129,7 +2197,7 @@ class Answer(Observation):
         Returns:
             The answer's stored attributes and links as JSON values.
         """
-        return {
+        body: dict[str, JsonValue] = {
             "sequence": str(self.sequence),
             "field_of_a_sequence": str(self.field_of_a_sequence),
             "field": str(self.field),
@@ -2146,6 +2214,13 @@ class Answer(Observation):
             "accepted_proposals": _id_list(self.accepted_proposals),
             "time_estimated": self.time_estimated,
         }
+        # The two keys of an individual answer appear only when it has them, so the body of every
+        # other answer stays as the records written before them keep it (D-1093).
+        if self.named_individual is not None:
+            body["named_individual"] = str(self.named_individual)
+        if self.picked_views:
+            body["picked_views"] = _id_list(self.picked_views)
+        return body
 
     def version_body(self) -> dict[str, JsonValue]:
         """Write a later version of the answer as the body of the record that supersedes its first.
@@ -4763,18 +4838,60 @@ class FieldOfASequence:
         """
         raise NotImplementedError
 
-    def add_answer(
+    def add_answer(  # pylint: disable=too-many-arguments  # The act's time joins the diagram's four parts.
         self,
         member: PersonId,
         answer: IndividualAnswer,
-        assignment: AssignmentId | None,
+        assignment: AssignmentId,
         named_individual: IndividualId | None,
+        *,
+        made_at: dt.datetime,
     ) -> Answer:
-        """Delegated step: carries out part of an operation on the data this object holds.
+        """Create her answer on this individual field: an individual, a new one or none.
+
+        A not identifiable answer is an unknown, which an expert's vote counts like a value (UC-48
+        V2, D-748). An answer that names an individual carries it and the views she picked.
 
         Steps that call it: record_individual_answer 12.
+
+        Args:
+            member: The expert or specialist who answers.
+            answer: What she gave: the kind of answer, its individual and its views.
+            assignment: The assignment she works the field through.
+            named_individual: The catalogue individual or the proposed one that the answer names;
+                None for not identifiable.
+            made_at: The trusted time of the answer (D-371).
+
+        Returns:
+            The answer, which counts once its record arrives.
+
+        Raises:
+            InvalidInputError: When the parts of the answer do not fit its kind, which breaks P6.
         """
-        raise NotImplementedError
+        refuse_unfit_individual_answer(answer)
+        return Answer(
+            id=ObservationId(new_record_id(made_at)),
+            sequence=self.sequence,
+            field_of_a_sequence=self.id,
+            field=self.field,
+            track=self.track,
+            classified_by=member,
+            assignment=assignment,
+            classification_timestamp=made_at,
+            answer_kind=(
+                AnswerKind.UNKNOWN
+                if answer.kind is IndividualAnswerKind.NOT_IDENTIFIABLE
+                else AnswerKind.VALUE
+            ),
+            values=frozenset(),
+            number_value=None,
+            comment=None,
+            time_taken=None,
+            accepted_from=frozenset(),
+            holds_people=False,
+            named_individual=named_individual,
+            picked_views=answer.views,
+        )
 
     record_type: ClassVar[str] = "FieldOfASequence"
 
@@ -7979,6 +8096,8 @@ class Individual:
         record: The identifier of the version's record.
         supersedes: The record of the version that this one replaces; None for the creation.
         photos: Its reference photos (A75).
+        appearances: The tracks on which a sighting, or an answer that still counts, names it; a
+            merge reads them to refuse two individuals that share a sequence (UC-49 E4).
     """
 
     record_type: ClassVar[str] = "Individual"
@@ -7998,6 +8117,7 @@ class Individual:
     record: RecordId
     supersedes: RecordId | None = None
     photos: "tuple[ReferencePhoto, ...]" = ()
+    appearances: "frozenset[Appearance]" = frozenset()
 
     @classmethod
     def create(
@@ -8009,13 +8129,17 @@ class Individual:
         *,
         made_at: dt.datetime,
     ) -> Self:
-        """Create version 1 of a new individual, which an expert keeps in the catalogue.
+        """Create version 1 of a new individual, in the catalogue or proposed by an answer.
+
+        An individual with a code is one that an expert keeps in the catalogue. An individual with
+        no code is Proposed: an expert's answer names it, and the rule gives it a code once the
+        field becomes Final on it (I-68, UC-48 V1).
 
         Steps that call it: create_individual 4.1 and record_individual_answer 11.1.
 
         Args:
             species: The species it belongs to.
-            code: Its code.
+            code: Its code, or None for a proposed individual.
             description: The description of its marks, or None.
             characteristics: The characteristics it carries.
             made_at: The trusted time of the act, which starts the new identifier (D-580).
@@ -8030,6 +8154,8 @@ class Individual:
             code=code,
             description=description or None,
             characteristics=frozenset(characteristics),
+            confirmed=code is not None,
+            state=IndividualState.CONFIRMED if code is not None else IndividualState.PROPOSED,
             record=RecordId(identifier),
         )
 
@@ -8204,39 +8330,118 @@ class Individual:
         }
 
     def refusal_with(self, other: "Individual") -> MergeRefusal | None:
-        """Derived query: computes its answer from stored data and changes nothing.
+        """Tell why an expert may not merge this individual with another, or None when she may.
+
+        One animal cannot be of two species, nor on two tracks of one sequence at once. Two
+        appearances on one track do not refuse, since the merge is what settles them (UC-49 E4,
+        I-17, D-450).
 
         Steps that call it: merge_individuals 4 and get_merge_refusal 3.
-        """
-        raise NotImplementedError
 
-    def merge_with(self, absorbed: "Individual") -> "Merge":
-        """Delegated step: carries out part of an operation on the data this object holds.
+        Args:
+            other: The individual that would join this one.
+
+        Returns:
+            The refusal, naming one sequence in which they appear on two tracks; None when the
+            two may merge.
+        """
+        if self.species != other.species:
+            return MergeRefusal(reason=MergeRefusalReason.DIFFERENT_SPECIES, sequence=None)
+        shared = {
+            mine.sequence
+            for mine in self.appearances
+            for theirs in other.appearances
+            if mine.sequence == theirs.sequence
+            and mine.track is not None
+            and theirs.track is not None
+            and mine.track != theirs.track
+        }
+        if not shared:
+            return None
+        # Every computer names the same sequence when several qualify.
+        return MergeRefusal(
+            reason=MergeRefusalReason.TOGETHER_IN_ONE_SEQUENCE,
+            sequence=min(shared, key=str),
+        )
+
+    def merge_with(self, absorbed: "Individual", *, made_at: dt.datetime) -> "Merge":
+        """Create the merge in which this individual keeps its code and absorbs another.
 
         Steps that call it: merge_individuals 7.
-        """
-        raise NotImplementedError
 
-    def move_photos_to(self, target: "Individual") -> "list[ReferencePhoto]":
-        """Delegated step: carries out part of an operation on the data this object holds.
+        Args:
+            absorbed: The individual that joins this one.
+            made_at: The trusted time of the merge (D-371).
+
+        Returns:
+            The merge, which remembers both individuals as they are before it.
+        """
+        return Merge.create(self, absorbed, made_at)
+
+    def move_photos_to(
+        self, target: "Individual", *, merge: "Merge", made_at: dt.datetime
+    ) -> "list[ReferencePhoto]":
+        """Move each reference photo of this individual to the one that keeps its code.
 
         Steps that call it: merge_individuals 8.
-        """
-        raise NotImplementedError
 
-    def restore_photos(self, merge: "Merge") -> "list[ReferencePhoto]":
-        """Delegated step: carries out part of an operation on the data this object holds.
+        Args:
+            target: The individual that keeps its code, in the version that the merge makes.
+            merge: The merge that moves them.
+            made_at: The trusted time of the merge.
+
+        Returns:
+            A new version of each photo, in the order the photos are shown; empty when this
+            individual has none.
+        """
+        return [
+            photo.move_to(target, made_at=made_at, act=target.record, merge=merge.id)
+            for photo in self.photos
+        ]
+
+    def restore_photos(
+        self, merge: "Merge", shown: "tuple[ReferencePhoto, ...]", *, made_at: dt.datetime
+    ) -> "list[ReferencePhoto]":
+        """Take back the photos that a merge moved, wherever the catalogue shows them now.
 
         Steps that call it: undo_merge 4.1.
-        """
-        raise NotImplementedError
 
-    def restore_as_before(self, merge: "Merge") -> "Individual":
-        """Basic command: changes one attribute or one link of this object.
+        Args:
+            merge: The merge that moved them.
+            shown: The reference photos that the catalogue shows, each as its last record left
+                it. A later merge may have sent a photo on, so the individual that holds it
+                now need not be the one that kept its code in this merge.
+            made_at: The trusted time of the undoing.
+
+        Returns:
+            A new version of each photo that the merge moved and the catalogue still shows; a
+            photo that an expert removed meanwhile does not come back.
+        """
+        return [
+            photo.move_to(self, made_at=made_at, act=self.record, merge=merge.id)
+            for photo in shown
+            if photo.id in merge.moved
+        ]
+
+    def restore_as_before(self, merge: "Merge", *, made_at: dt.datetime) -> "Individual":
+        """Make the version that carries the characteristics and description it had before a merge.
 
         Steps that call it: undo_merge 4.2 and undo_merge 4.3.
+
+        Args:
+            merge: The merge that is undone.
+            made_at: The trusted time of the undoing.
+
+        Returns:
+            The next version, whose record supersedes this version's record.
         """
-        raise NotImplementedError
+        before = merge.kept_before if self.id == merge.kept else merge.absorbed_before
+        return self.revise(
+            set(before.characteristics),
+            # An empty text clears a description, and None would keep the merged one.
+            "" if before.description is None else before.description,
+            made_at=made_at,
+        )
 
     def describe(self) -> IndividualView:
         """Delegated step: carries out part of an operation on the data this object holds.
@@ -8561,36 +8766,233 @@ class Species(FieldValue):
         raise NotImplementedError
 
 
+@dataclass(frozen=True, slots=True)
+class Appearance:
+    """One track of one sequence on which a sighting or a counting answer names an individual.
+
+    Attributes:
+        sequence: The sequence.
+        track: The track; None for a field of the whole sequence, which no merge compares.
+    """
+
+    sequence: SequenceId
+    track: TrackId | None
+
+
+@dataclass(frozen=True, slots=True)
+class IndividualBefore:
+    """What a merge changes of an individual, as it was before the merge (UC-49 V5).
+
+    Attributes:
+        characteristics: The characteristics it carried.
+        description: Its description, or None when it had none.
+    """
+
+    characteristics: frozenset[CharacteristicId]
+    description: str | None
+
+    @classmethod
+    def of(cls, individual: Individual) -> Self:
+        """Read an individual's characteristics and description as they are now."""
+        return cls(individual.characteristics, individual.description)
+
+    @classmethod
+    def read(cls, part: object) -> Self:
+        """Read it back from the part of the merge's record body that ``body`` wrote."""
+        if not isinstance(part, Mapping):
+            message = f"a merge's record keeps each individual's earlier state, not {part!r}"
+            raise TypeError(message)
+        description = part["description"]
+        return cls(
+            frozenset(
+                CharacteristicId(uuid.UUID(str(each))) for each in _items(part["characteristics"])
+            ),
+            None if description is None else str(description),
+        )
+
+    def body(self) -> dict[str, JsonValue]:
+        """Write it as a part of the merge's record body."""
+        return {
+            "characteristics": _id_list(self.characteristics),
+            "description": self.description,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class Restoration:
+    """What undoing a merge writes: both individuals as before it, and the photos that return.
+
+    Attributes:
+        kept: The next version of the individual that kept its code.
+        absorbed: The next version of the individual that had joined it.
+        photos: The photos that go back to the absorbed individual.
+    """
+
+    kept: Individual
+    absorbed: Individual
+    photos: "tuple[ReferencePhoto, ...]"
+
+
+@dataclass(frozen=True, kw_only=True)
+# pylint: disable-next=too-many-instance-attributes  # A merge keeps both individuals' earlier state, the photos it moved and the version of D-580.
 class Merge:
     """The joining of two individual records found to be one animal.
 
-    Undoing a merge brings both codes back and keeps the merge in the history.
+    Undoing a merge brings both codes back and keeps the merge in the history. The merge is its
+    own record: undoing it writes the next version, which supersedes the one it replaces, so the
+    history keeps both (D-265, D-580, D-1015).
+
+    Attributes:
+        id: The merge's identifier, which is the identifier of its first record.
+        kept: The individual whose code stays (A77).
+        absorbed: The individual that joins it (A78).
+        merged_at: When the merge was made.
+        undone_at: When an expert undid it; None while it stands.
+        kept_before: The kept individual's characteristics and description before the merge.
+        absorbed_before: The absorbed individual's characteristics and description before it.
+        moved: The reference photos that the merge moved to the kept individual.
+        version: The version's number in the record history: 1 for the merge itself.
+        record: The identifier of the version's record.
+        supersedes: The record of the version that this one replaces; None for the merge itself.
     """
 
+    record_type: ClassVar[str] = "Merge"
+
+    id: MergeId
+    kept: IndividualId
+    absorbed: IndividualId
     merged_at: dt.datetime
-    undone_at: dt.datetime | None
+    undone_at: dt.datetime | None = None
+    kept_before: IndividualBefore
+    absorbed_before: IndividualBefore
+    moved: frozenset[ReferencePhotoId] = frozenset()
+    version: int = 1
+    record: RecordId
+    supersedes: RecordId | None = None
 
     @classmethod
     def create(cls, kept: Individual, absorbed: Individual, merged_at: dt.datetime) -> Self:
-        """Creates an object of this class with its mandatory attributes and links.
+        """Create the merge of two individuals, remembering how each one was.
 
         Steps that call it: merge_individuals 7.2.
-        """
-        raise NotImplementedError
 
-    def undo(self) -> "Merge":
-        """Delegated step: carries out part of an operation on the data this object holds.
+        Args:
+            kept: The individual whose code stays.
+            absorbed: The individual that joins it.
+            merged_at: The trusted time of the merge (D-371).
+
+        Returns:
+            The merge, whose record is the merge itself.
+        """
+        identifier = new_record_id(merged_at)
+        return cls(
+            id=MergeId(identifier),
+            kept=kept.id,
+            absorbed=absorbed.id,
+            merged_at=merged_at,
+            kept_before=IndividualBefore.of(kept),
+            absorbed_before=IndividualBefore.of(absorbed),
+            moved=frozenset(photo.id for photo in absorbed.photos),
+            record=RecordId(identifier),
+        )
+
+    @classmethod
+    def read(
+        cls, body: Mapping[str, object], *, record: RecordId, supersedes: RecordId | None
+    ) -> Self:
+        """Read a merge back from the body of the version that counts.
+
+        Args:
+            body: The body that ``body`` wrote.
+            record: The identifier of the version's record.
+            supersedes: The record of the version it replaces, or None for the merge itself.
+
+        Returns:
+            The merge as that version holds it.
+        """
+        undone_at = body["undone_at"]
+        return cls(
+            id=MergeId(uuid.UUID(str(body["merge"]))),
+            kept=IndividualId(uuid.UUID(str(body["kept"]))),
+            absorbed=IndividualId(uuid.UUID(str(body["absorbed"]))),
+            merged_at=dt.datetime.fromisoformat(str(body["merged_at"])),
+            undone_at=None if undone_at is None else dt.datetime.fromisoformat(str(undone_at)),
+            kept_before=IndividualBefore.read(body["kept_before"]),
+            absorbed_before=IndividualBefore.read(body["absorbed_before"]),
+            moved=frozenset(
+                ReferencePhotoId(uuid.UUID(str(photo))) for photo in _items(body["moved"])
+            ),
+            version=int(str(body["version"])),
+            record=record,
+            supersedes=supersedes,
+        )
+
+    def undo(self, *, at: dt.datetime) -> "Merge":
+        """Make the version that records when an expert undid the merge.
 
         Steps that call it: undo_merge 3.
-        """
-        raise NotImplementedError
 
-    def restore_individuals(self) -> list[Record]:
-        """Delegated step: carries out part of an operation on the data this object holds.
+        Args:
+            at: The trusted time of the undoing (D-371).
 
-        Steps that call it: undo_merge 4.
+        Returns:
+            The next version, undone at that time; the merge stays in the history (D-1015).
         """
-        raise NotImplementedError
+        return replace(
+            self,
+            undone_at=at,
+            version=self.version + 1,
+            record=RecordId(new_record_id(at)),
+            supersedes=self.record,
+        )
+
+    def restore_individuals(
+        self,
+        kept: Individual,
+        absorbed: Individual,
+        *,
+        shown: "tuple[ReferencePhoto, ...]",
+        made_at: dt.datetime,
+    ) -> Restoration:
+        """Bring both individuals back as they were before the merge.
+
+        Steps that call it: undo_merge 4. The class diagram gives this method no ``shown``: the
+        kept individual's own photos name no photo of a merge that a later merge sent on, since
+        that individual shows none.
+
+        Args:
+            kept: The individual that kept its code, as the catalogue shows it now.
+            absorbed: The individual that had joined it, as the catalogue shows it now.
+            shown: The photos that the merge moved and the catalogue still shows, wherever.
+            made_at: The trusted time of the undoing.
+
+        Returns:
+            The next version of each individual, and the photos that return.
+        """
+        returned = absorbed.restore_as_before(self, made_at=made_at)
+        return Restoration(
+            kept=kept.restore_as_before(self, made_at=made_at),
+            absorbed=returned,
+            photos=tuple(returned.restore_photos(self, shown, made_at=made_at)),
+        )
+
+    def body(self) -> dict[str, JsonValue]:
+        """Write the version as the body of its record: the whole merge, so it stands alone.
+
+        Returns:
+            The merge's attributes, both individuals' earlier state and the photos it moved.
+        """
+        return {
+            "merge": str(self.id),
+            "kept": str(self.kept),
+            "absorbed": str(self.absorbed),
+            "merged_at": _instant(self.merged_at),
+            "undone_at": None if self.undone_at is None else _instant(self.undone_at),
+            "kept_before": self.kept_before.body(),
+            "absorbed_before": self.absorbed_before.body(),
+            "moved": _id_list(self.moved),
+            "version": self.version,
+        }
 
     def individuals(self) -> set[Individual]:
         """Basic query: returns stored data and changes nothing.
@@ -9188,6 +9590,8 @@ class ReferencePhoto:
         act: The record of the individual's version whose act made this version.
         file: The file she gave, which Media reads on her computer; None after the first
             version.
+        moved_by: The merge that moved the photo to this individual or took it back; None for any
+            other version.
     """
 
     record_type: ClassVar[str] = "ReferencePhoto"
@@ -9202,6 +9606,7 @@ class ReferencePhoto:
     supersedes: RecordId | None = None
     act: RecordId
     file: str | None = None
+    moved_by: MergeId | None = None
 
     @classmethod
     def create(  # pylint: disable=too-many-arguments  # The act of D-580 and the file Media reads join the diagram's parts.
@@ -9276,15 +9681,17 @@ class ReferencePhoto:
             supersedes=self.record,
             act=act,
             file=None,
+            moved_by=None,
         )
 
     def body(self) -> dict[str, JsonValue]:
         """Write the version as the body of its record.
 
         Returns:
-            The photo's attributes, its individual and its act as JSON values.
+            The photo's attributes, its individual and its act as JSON values; a version that a
+            merge made also names the merge.
         """
-        return {
+        body: dict[str, JsonValue] = {
             "photo": str(self.id),
             "individual": str(self.individual),
             "act": str(self.act),
@@ -9294,13 +9701,40 @@ class ReferencePhoto:
             "medium": str(self.medium),
             "file": self.file,
         }
+        # The key appears only for a move, so the body of any other version stays as the records
+        # written before the merge kept it (D-1093).
+        if self.moved_by is not None:
+            body["moved_by"] = str(self.moved_by)
+        return body
 
-    def move_to(self, individual: Individual) -> "ReferencePhoto":
-        """Basic command: changes one attribute or one link of this object.
+    def move_to(
+        self, individual: Individual, *, made_at: dt.datetime, act: RecordId, merge: MergeId
+    ) -> "ReferencePhoto":
+        """Make the version of the photo that belongs to another individual.
+
+        A merge moves the photos of the absorbed individual to the one that keeps its code, and
+        undoing the merge moves them back (UC-49 V1, V5).
 
         Steps that call it: merge_individuals 8.1 and undo_merge 4.1.1.
+
+        Args:
+            individual: The individual that holds the photo from now on.
+            made_at: The trusted time of the act.
+            act: The record of that individual's version whose act moves the photo.
+            merge: The merge that moves it or takes it back.
+
+        Returns:
+            The photo's next version, whose record supersedes its last record.
         """
-        raise NotImplementedError
+        return replace(
+            self,
+            individual=individual.id,
+            record=RecordId(new_record_id(made_at)),
+            supersedes=self.record,
+            act=act,
+            file=None,
+            moved_by=merge,
+        )
 
     def to_view(self) -> PhotoView:
         """Delegated query: answers from the data this object holds, changing nothing.
