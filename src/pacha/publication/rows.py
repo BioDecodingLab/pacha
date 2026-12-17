@@ -273,7 +273,8 @@ class FieldValues:
 
     A level of evidence makes these from its own source. «Final fields» makes them from the values
     that each Final field took, which Annotation keeps (D-1046). Another level makes the same
-    class from the values it picks, and the rule of observations stays one.
+    class from the values it picks (``pacha.publication.levels``), and the rule of observations
+    stays one.
 
     Attributes:
         sequence: The sequence that the field belongs to.
@@ -284,6 +285,8 @@ class FieldValues:
         number: The number that a number field gave, or None.
         values: The values that a list field gave, in no fixed order; the rule of observations
             orders them.
+        method: Whether people or a model gave the values, which the observation names as its
+            classification method (D-204).
     """
 
     sequence: SequenceId
@@ -292,6 +295,7 @@ class FieldValues:
     kind: FinalKind
     number: float | None
     values: tuple[ValueFacts, ...]
+    method: ClassificationMethod = ClassificationMethod.HUMAN
 
 
 @dataclass(frozen=True, slots=True)

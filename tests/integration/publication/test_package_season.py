@@ -13,10 +13,12 @@ from pathlib import Path
 import pytest
 
 from pacha.publication.checks import validate_package
+from pacha.publication.levels import NO_AUTOMATION
 from pacha.publication.rows import PackageSources
 from pacha.publication.sources import read_packages
 from pacha.publication.staging import Staging
 from pacha.shared_kernel.dtos import ExportScope
+from pacha.shared_kernel.enumerations import EvidenceLevel
 from pacha.shared_kernel.identifiers import SurveyId
 from tests.support.package_sources import METADATA
 from tests.support.publication import PublicationWorld
@@ -35,7 +37,11 @@ def season(tmp_path: Path, duckdb_extensions: Path) -> Iterator[PackageSources]:
         )
         designs = world.deployments().sampling_designs_of(scope)
         ((_, package),) = read_packages(
-            world.analysis_files(duckdb_extensions), scope, designs
+            world.analysis_files(duckdb_extensions),
+            scope,
+            designs,
+            level=EvidenceLevel.FINAL_FIELDS,
+            automated=NO_AUTOMATION,
         ).items()
         yield package
 

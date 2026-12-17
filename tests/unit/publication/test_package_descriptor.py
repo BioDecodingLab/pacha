@@ -360,6 +360,14 @@ def test_the_description_names_the_level_of_evidence_and_the_tags_of_the_observa
     )
 
 
+def test_the_description_names_the_models_level_as_model_only() -> None:
+    made = dataclasses.replace(METADATA, evidence_level=EvidenceLevel.MODELS_ONLY)
+
+    description = _described(sources(), made)["description"]
+
+    assert description == "Camera-trap data exported from PACHA. Evidence level: model-only."
+
+
 def test_the_description_names_no_tags_when_the_observations_carry_none() -> None:
     description = _described(sources(), METADATA)["description"]
 
