@@ -132,6 +132,42 @@ class CopyRemovalBody(Reading):
     found_in: FolderKind
 
 
+class RemovedAccessReading(Reading):
+    """The keys of one access that a coordinator's access check removed (UC-10 E10.2).
+
+    Attributes:
+        folder: The folder that the access opened.
+        audience: Who the access opened the folder to, such as «Account» or «Anyone».
+        holder: The person of PACHA whom the access named; None for anyone else.
+        account: The account or the group's address that names no person of PACHA; None for a
+            person and for a link open to anyone.
+        granter: The person of PACHA who gave the access; None for anyone else.
+        granted_by: The account that gave the access, where the storage reported it and it
+            names no person of PACHA.
+        granted_at: When the access was given, where the storage reported it.
+    """
+
+    folder: FolderKind
+    audience: str = Field(min_length=1)
+    holder: PersonId | None
+    account: str | None
+    granter: PersonId | None
+    granted_by: str | None
+    granted_at: AwareDatetime | None
+
+
+class AccessRemovalBody(Reading):
+    """The keys of a FolderAccessRemoval that the coordinators' notice names (UC-10 E10.1).
+
+    Attributes:
+        accesses: Each access removed.
+        sharing_turned_off: Each folder whose «editors can share» the check turned off.
+    """
+
+    accesses: tuple[RemovedAccessReading, ...]
+    sharing_turned_off: tuple[FolderKind, ...]
+
+
 class ModelTimingBody(Reading):
     """The keys of a ModelTiming that the measurement log keeps (time_models; IFR-10).
 
@@ -607,6 +643,47 @@ class CopyRemovedNotice:
             )
 
 
+class AccessRemovedNotice:
+    """Tells every other coordinator what a coordinator's access check removed (UC-10 E10.1).
+
+    The computer that removed an access told its own coordinator at once, and every other
+    coordinator's computer finds the access already gone (D-877). The notice therefore goes to
+    each coordinator at the record's arrival but its author. Its text has the form of the check's
+    own notice, each access marked removed, so the window reads both alike. Only coordinators read
+    the record's folder (D-354).
+    """
+
+    def __init__(self, own: OwnFile, audience: NoticeAudience) -> None:
+        """Write the notices into the shell's file, and ask the audience for the coordinators.
+
+        Args:
+            own: The shell's own file.
+            audience: Who the coordinators are.
+        """
+        self._board = NoticeBoard(own)
+        self._audience = audience
+
+    def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
+        """List one notice for each coordinator other than the author.
+
+        Args:
+            record: A FolderAccessRemoval record.
+            arrival: The record's arrival key, or None while the record waits.
+        """
+        body = read_body(AccessRemovalBody, record)
+        if arrival is None or not counted(record, arrival) or body is None:
+            return
+        details = {
+            "accesses": [
+                {**access.model_dump(mode="json"), "removed": True} for access in body.accesses
+            ],
+            "sharing_turned_off": [kind.value for kind in body.sharing_turned_off],
+        }
+        text = json.dumps(details, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        for coordinator in sorted(self._audience.coordinators(arrival) - {record.author}):
+            self._board.tell(record, arrival, coordinator, NoticeKind.FOLDER_ACCESS, text=text)
+
+
 # Every computer names a timing alike from its record, so a replay keeps one event (D-1091).
 _TIMINGS: Final = uuid.UUID("7a0d5e2c-91b4-4f63-8c27-3e6b1f4d9a58")
 
@@ -678,6 +755,7 @@ REACTIONS: Final[Mapping[str, tuple[ReactionMaker, ...]]] = MappingProxyType(
         "BackupPlace": (BackupPlaceLostNotice,),
         "FileDeletedForGood": (FreedSpaceNotice,),
         "MisplacedCopyRemoval": (CopyRemovedNotice,),
+        "FolderAccessRemoval": (AccessRemovedNotice,),
         "ModelTiming": (ModelTimingLog,),
     }
 )

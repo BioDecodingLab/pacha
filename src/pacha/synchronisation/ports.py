@@ -12,7 +12,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import PurePath
-from typing import Protocol
+from typing import NewType, Protocol
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
@@ -48,6 +48,7 @@ from pacha.synchronisation.domain import (
     SpareKey,
     StampAnswer,
 )
+from pacha.synchronisation.records import Audience
 
 
 class CloudStoreError(Exception):
@@ -106,6 +107,32 @@ class SharingLock(StrEnum):
     NOT_ALLOWED = "NotAllowed"
     """The storage has no such setting, as for a Google shared drive: its own sharing rules
     apply, and the access check reports any extra access."""
+
+
+FolderAccessId = NewType("FolderAccessId", str)
+"""Identifies one access to a folder in the storage's own form, such as a permission in Drive."""
+
+
+@dataclass(frozen=True, slots=True)
+class FolderAccess:
+    """One access to a folder of the organisation, as the storage reports it (D-357, D-595).
+
+    Attributes:
+        access: The storage's identifier of the access, which ``remove_access`` takes back.
+        audience: Who the access opens the folder to.
+        account: The account, or a group's address, such as «iker@example.org»; None for
+            anyone.
+        owner: True for the owner's access, which no storage lets PACHA remove.
+        granted_by: The account that gave the access, where the storage reports it.
+        granted_at: When the access was given, where the storage reports it.
+    """
+
+    access: FolderAccessId
+    audience: Audience
+    account: StorageAccountId | None
+    owner: bool = False
+    granted_by: StorageAccountId | None = None
+    granted_at: dt.datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -665,6 +692,55 @@ class StorageProviderPort(Protocol):
         """Reads whether «editors can share» is off on the organisation's two folders.
 
         Steps that call it: get_founding_summary 3.
+
+        Raises:
+            CloudStoreError: When the storage did not answer.
+        """
+
+    def accesses_of(self, folder: str) -> list[FolderAccess]:
+        """Read who can open one of the organisation's folders, from the storage, read-only.
+
+        Steps that call it: synchronise, the access check of UC-10 E10.1. Google Drive and
+        OneDrive report it through their own interfaces, and a network drive through its own
+        permissions (D-595, D-812). The design draws no message for the check.
+
+        Args:
+            folder: The folder's path from the store's root.
+
+        Returns:
+            Every access that the storage reports for the folder.
+
+        Raises:
+            CloudStoreError: When the storage did not answer.
+        """
+
+    def remove_access(self, folder: str, access: FolderAccess) -> bool:
+        """Remove one access to a folder, where the storage lets PACHA remove it.
+
+        Steps that call it: synchronise, the access check of UC-10 E10.2.
+
+        Args:
+            folder: The folder's path from the store's root.
+            access: The access, as ``accesses_of`` reported it.
+
+        Returns:
+            True when the access is gone; False when the storage keeps it, such as an owner's.
+
+        Raises:
+            CloudStoreError: When the storage did not answer.
+        """
+
+    def lock_sharing(self, folder: str) -> bool:
+        """Turn off «editors can share» on a folder, where the storage has the setting.
+
+        Steps that call it: synchronise, the access check of UC-10 E10.2 (D-933).
+
+        Args:
+            folder: The folder's path from the store's root.
+
+        Returns:
+            True when the setting was on and is now off; False when it was off already or the
+            storage has no such setting.
 
         Raises:
             CloudStoreError: When the storage did not answer.

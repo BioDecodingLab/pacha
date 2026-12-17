@@ -20,7 +20,8 @@ An exchange that ends while only the reserve is left logs the outcome ``full`` (
 Once the records apply, a coordinator's computer removes each misplaced copy that the arrival
 check found and sends the removal at once, as an urgent act (UC-10 E22.1, D-970). At its end,
 ``FileFindings`` tells a coordinator of each record file that failed the arrival check (UC-10 E13
-to E16, E21, E22).
+to E16, E21, E22). On a coordinator's computer, ``AccessCheck`` then reads who can open each folder,
+removes what the rule removes and alerts every coordinator (UC-10 E10).
 """
 
 import datetime as dt
@@ -40,6 +41,7 @@ from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.services import RecordOutbox, TrustedClock
 from pacha.shared_kernel.values import SentFile
 from pacha.shared_kernel.work import BackgroundWork, TaskProgress
+from pacha.synchronisation.access_check import AccessCheck
 from pacha.synchronisation.errors import KeyFilesNotRemembered
 from pacha.synchronisation.exchange_parts import FolderPlan, ThisComputer
 from pacha.synchronisation.exchange_store import (
@@ -79,7 +81,7 @@ class _Tally:
 class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange shares each service with its two halves.
     """Runs one exchange for this computer: send what waits, receive and apply what arrived."""
 
-    def __init__(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # The exchange runs each of these services, none twice.
+    def __init__(  # noqa: PLR0913  # pylint: disable=too-many-arguments,too-many-locals  # The exchange runs each of these services, none twice.
         self,
         *,
         computer: ThisComputer,
@@ -96,6 +98,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         room: RoomWatch | None = None,
         findings: FileFindings | None = None,
         copies: CopyRemoval | None = None,
+        access: AccessCheck | None = None,
     ) -> None:
         """Set the exchange over its two halves and the services it shares with them.
 
@@ -114,6 +117,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
             room: The watch over the store's room; None sends every record and keeps no state.
             findings: The notices of the files that failed the arrival check; None tells no one.
             copies: The removal of the misplaced copies; None removes none.
+            access: The access check of the organisation's folders; None checks none.
         """
         self._computer = computer
         self._store = store
@@ -130,6 +134,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         self._findings = findings
         self._repair = StoreRepair(store=store, cloud=cloud, folders=folders, clock=clock)
         self._copies = copies
+        self._access = access
 
     def run(
         self, member: PersonId, trigger: SynchronisationTrigger, scope: SynchronisationScope
@@ -189,6 +194,10 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         # them decides who is a coordinator in force and hears of the files (D-591).
         if self._findings is not None:
             self._findings.tell(member)
+        # The check follows the records too, for the same reason, and it runs after a failed
+        # exchange as well, since an extra access must leave at once (D-877).
+        if self._access is not None:
+            self._access.run(member)
         self._tell(
             member=member,
             progress=progress,

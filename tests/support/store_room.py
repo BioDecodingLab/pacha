@@ -11,7 +11,7 @@ import uuid
 from pathlib import Path
 from typing import Final
 
-from pacha.shared_kernel.enumerations import NoticeKind, Role, StoreWrites
+from pacha.shared_kernel.enumerations import NoticeKind, Role, RoleGrantState, StoreWrites
 from pacha.shared_kernel.files import Module, OwnFile, to_column
 from pacha.shared_kernel.identifiers import PersonId
 from pacha.shared_kernel.views import OwnerFile, StoreRoomView
@@ -90,15 +90,18 @@ def make_coordinator(own: OwnFile, person: PersonId) -> None:
     grant_role(own, person, Role.COORDINATOR)
 
 
-def grant_role(own: OwnFile, person: PersonId, role: Role) -> None:
+def grant_role(
+    own: OwnFile, person: PersonId, role: Role, state: RoleGrantState = RoleGrantState.GRANTED
+) -> None:
     """Grant the person a role in Synchronisation's file, as a counted grant does.
 
     Args:
         own: The computer's Synchronisation file.
         person: The person who holds the grant.
         role: The role it gives.
+        state: The grant's state at the fake clock's start, such as Withdrawn.
     """
-    row = {"id": str(uuid.uuid4()), **grant_row(person, role)}
+    row = {"id": str(uuid.uuid4()), **grant_row(person, role, state)}
     names = ", ".join(f'"{name}"' for name in row)
     marks = ", ".join("?" * len(row))
     sql = f"INSERT INTO role_grant ({names}) VALUES ({marks})"  # noqa: S608  # The test names them.

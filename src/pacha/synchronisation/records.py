@@ -15,6 +15,7 @@ import datetime as dt
 import json
 import uuid
 from dataclasses import dataclass
+from enum import StrEnum
 from typing import Annotated, Final, Literal
 
 from pydantic import AfterValidator, Field
@@ -35,6 +36,7 @@ from pacha.shared_kernel.identifiers import (
     OrganisationId,
     PersonId,
     RecordId,
+    StorageAccountId,
     TaxonomicGroupId,
 )
 from pacha.shared_kernel.records import SHA256_HEX, Record, make_record, new_record_id
@@ -70,13 +72,18 @@ CARD_UPLOAD: Final = "CardUpload"
 # copy of a record file that a coordinator's computer removed from a folder where the copy must not
 # stay.
 MISPLACED_COPY_REMOVAL: Final = "MisplacedCopyRemoval"
+# The type of the record by which a coordinator's computer tells every other coordinator what its
+# access check removed and turned off (UC-10 E10.2, D-877). The design draws no message for the
+# check, so the module names the type, as it names its other types.
+FOLDER_ACCESS_REMOVAL: Final = "FolderAccessRemoval"
 # The type of the record that write_confidentiality_commitment writes: the text that each member
 # accepts at sign-up (UC-46 main.4, D-959). The record goes to the shared folder, because a person
 # who signs up reads that folder before she has a role.
 CONFIDENTIALITY_COMMITMENT: Final = "ConfidentialityCommitment"
-# The types that this module writes into the coordinators' folder. A removal names a file of the
-# coordinators' folder or of the third folder, and only coordinators hear of it (D-354, D-970).
-COORDINATOR_RECORD_TYPES: Final = frozenset({MISPLACED_COPY_REMOVAL})
+# The types that this module writes into the coordinators' folder. A removed copy names a file of
+# the coordinators' folder or of the third folder, a removed access names who could open such a
+# folder, and only coordinators hear of either (D-354, D-877, D-970).
+COORDINATOR_RECORD_TYPES: Final = frozenset({MISPLACED_COPY_REMOVAL, FOLDER_ACCESS_REMOVAL})
 # Version 1 of every type. A change of a body raises its version, and the module keeps one
 # adapter for each old version of each type it owns (D-1093).
 VERSION: Final = 1
@@ -295,6 +302,61 @@ class MisplacedCopyRemovalBody(FrozenModel):
     folder: Annotated[str, Field(min_length=1)]
     number: Annotated[int, Field(ge=1)]
     found_in: FolderKind
+
+
+class Audience(StrEnum):
+    """Who an access to a folder opens it to, as the storage reports the access (D-595)."""
+
+    ACCOUNT = "Account"
+    """One storage account, such as a person's Google account."""
+    GROUP = "Group"
+    """A group of accounts or a whole domain, whose members PACHA cannot list."""
+    ANYONE = "Anyone"
+    """Anyone who has the folder's link, or everyone that a network drive's permissions admit."""
+
+
+class RemovedAccess(FrozenModel):
+    """One access that a coordinator's access check removed from a folder (UC-10 E10.2).
+
+    A person's storage account is her contact, so the record names a person of PACHA by her
+    identifier and keeps an account only when no person holds it as her contact (D-770, D-933).
+    For example, Iker's removed access names Iker as the holder and his account as None, while a
+    stranger's access keeps the stranger's account.
+
+    Attributes:
+        folder: The folder that the access opened.
+        audience: Who the access opened the folder to.
+        holder: The person of PACHA whose contact the access named; None for anyone else.
+        account: The account or the group's address when no person holds it as her contact; None
+            for a person of PACHA and for a link open to anyone.
+        granter: The person of PACHA whose contact gave the access; None for anyone else.
+        granted_by: The account that gave the access, where the storage reported it and no
+            person holds it as her contact.
+        granted_at: When the access was given, where the storage reported it.
+    """
+
+    folder: FolderKind
+    audience: Audience
+    holder: PersonId | None
+    account: StorageAccountId | None
+    granter: PersonId | None
+    granted_by: StorageAccountId | None
+    granted_at: dt.datetime | None
+
+
+class FolderAccessRemovalBody(FrozenModel):
+    """The body of a FolderAccessRemoval record: what one access check changed in the storage.
+
+    The computer that removes an access tells its own coordinator at once, and the record tells
+    every other coordinator, whose computer finds the access already gone (UC-10 E10.1, D-877).
+
+    Attributes:
+        accesses: Each access removed, in the order the check met them.
+        sharing_turned_off: Each folder whose «editors can share» the check turned off (D-933).
+    """
+
+    accesses: tuple[RemovedAccess, ...]
+    sharing_turned_off: tuple[FolderKind, ...]
 
 
 def is_blank(text: str) -> bool:

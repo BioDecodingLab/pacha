@@ -21,6 +21,7 @@ from pacha.synchronisation.adapters.key_store import KeyringSecretStore
 from pacha.synchronisation.adapters.organisation_folder import KeptOrganisationFolder
 from pacha.synchronisation.adapters.rclone import RcloneControl
 from pacha.synchronisation.exchange_sources import KeptFolders, ThisComputersKey
+from pacha.synchronisation.records import Audience
 from pacha.synchronisation.tables import open_own_file
 from tests.support.network_drive import FakeNetworkDrives
 from tests.support.outside import NO_OUTSIDE
@@ -47,11 +48,13 @@ def test_a_record_for_coordinators_goes_to_their_folder_and_any_other_to_the_sha
     assert rule.folder_of(sample_record(record_type="Answer")) == _SHARED
 
 
-def test_the_removal_of_a_misplaced_copy_goes_to_the_coordinators_folder() -> None:
-    # The removal names a file of the coordinators' folder, which only coordinators read (D-970).
+@pytest.mark.parametrize("record_type", ["MisplacedCopyRemoval", "FolderAccessRemoval"])
+def test_a_removal_from_the_store_goes_to_the_coordinators_folder(record_type: str) -> None:
+    # A removed copy names a file of the coordinators' folder, and a removed access names who
+    # could open it; only coordinators read that folder (D-877, D-970).
     rule = KeptFolderRule(FakeOrganisationFolders(root=_ROOT))
 
-    removal = sample_record(record_type="MisplacedCopyRemoval")
+    removal = sample_record(record_type=record_type)
 
     assert rule.folder_of(removal) == _COORDINATORS
 
@@ -143,3 +146,23 @@ def test_the_exchange_reads_the_room_of_the_folder_from_the_root_of_its_drive(
     assert room is not None
     assert (room.room(folder).free, room.items(folder)) == (2_000, 12)
     assert control.asked == [("operations/about", named), ("operations/size", named)]
+
+
+def test_the_exchange_reads_who_can_open_a_folder_from_the_drive_s_own_permissions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("keyring.get_keyring", InMemoryKeyring)
+    folder = tmp_path / "drive" / "coordinators"
+    folder.mkdir(parents=True)
+    folder.chmod(0o775)
+    outside = dataclasses.replace(
+        NO_OUTSIDE, drives=FakeNetworkDrives([PurePath(tmp_path / "drive")])
+    )
+    with open_own_file(tmp_path) as own:
+        sharing = running_parts(outside, None)(own).exchange.sharing
+
+    # The access check of every exchange reads the storage that the core hands it, so a folder
+    # open to everyone else on the office's drive reaches the check (UC-10 E10, D-812).
+    assert sharing is not None
+    found = sharing.accesses_of(str(folder).strip("/"))
+    assert [access.audience for access in found] == [Audience.ANYONE]

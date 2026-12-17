@@ -14,7 +14,8 @@ tests decide when a task is done (D-1114). Each step waits for the following tas
 - V3, the videos of the card and the record that its media are in the store: task S7.
 
 The steps of E20 and E24 that tell the coordinators about what the check of the store found run in
-uc_10_store, through the shell's ``list_notices``.
+uc_10_store, and the steps of E10, the access check, run in uc_10_access; both read the alerts
+through the shell's ``list_notices``.
 """
 
 import datetime as dt
@@ -32,7 +33,8 @@ from pacha.synchronisation.exchange_store import FileState
 from pacha.synchronisation.file_parts import last_line_of
 from pacha.synchronisation.schedule import ExchangeTimer
 from tests.acceptance.steps.scenario import Step
-from tests.scenario_bindings.synchronisation import uc_10_store, uc_10_update
+from tests.scenario_bindings.synchronisation import uc_10_access, uc_10_store, uc_10_update
+from tests.scenario_bindings.synchronisation.uc_10_access import ACCESS_FLOWS, AccessEpisode
 from tests.scenario_bindings.synchronisation.uc_10_store import STORE_FLOWS, StoreEpisode
 from tests.scenario_bindings.synchronisation.uc_10_update import UPDATE_FLOWS, UpdateEpisode
 from tests.support.clock import START
@@ -44,7 +46,7 @@ from tests.support.synchronisation import (
     FakeStopwatch,
 )
 
-_FLOWS: Final = frozenset({"V1", "V3"}) | UPDATE_FLOWS | STORE_FLOWS
+_FLOWS: Final = frozenset({"V1", "V3"}) | UPDATE_FLOWS | STORE_FLOWS | ACCESS_FLOWS
 _DAY: Final = START.replace(hour=0, minute=0)
 # Seven seconds after the world's clock, so a time read from the servers differs from it.
 _RIDGE_TIME: Final = dt.datetime(2030, 1, 7, 10, 20, 7, tzinfo=dt.UTC)
@@ -110,6 +112,7 @@ class Uc10World:  # pylint: disable=too-many-instance-attributes  # One scenario
         self.forged_path = ""
         self.update: UpdateEpisode | None = None
         self.store: StoreEpisode | None = None
+        self.access: AccessEpisode | None = None
 
     def close(self) -> None:
         """Close every episode's files."""
@@ -399,6 +402,7 @@ class Uc10World:  # pylint: disable=too-many-instance-attributes  # One scenario
         "2,412 photos are not yet in the store": _the_outbox_holds_answers_and_imports,
         **uc_10_update.GIVEN,
         **uc_10_store.GIVEN,
+        **uc_10_access.GIVEN,
     }
     _WHEN: Final[Mapping[str, Callable[["Uc10World", Step], bool]]] = {
         "the clock reaches 10:00, 10:05 and 10:10": _the_clock_reaches_ten_oclock_to_ten_ten,
@@ -413,6 +417,7 @@ class Uc10World:  # pylint: disable=too-many-instance-attributes  # One scenario
         "the card also holds videos": _the_card_also_holds_videos,
         **uc_10_update.WHEN,
         **uc_10_store.WHEN,
+        **uc_10_access.WHEN,
     }
     _THEN: Final[Mapping[str, Callable[["Uc10World", Step], bool]]] = {
         "Iker's computer receives at 10:00, at 10:05 and at 10:10": _iker_receives_at_each_tick,
@@ -440,6 +445,7 @@ class Uc10World:  # pylint: disable=too-many-instance-attributes  # One scenario
         "video has reached the store too": _the_media_record_waits_for_the_last_video,
         **uc_10_update.THEN,
         **uc_10_store.THEN,
+        **uc_10_access.THEN,
     }
 
 

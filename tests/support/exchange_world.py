@@ -41,6 +41,7 @@ from pacha.shared_kernel.services import (
 )
 from pacha.shared_kernel.values import ArrivalKey, Fingerprint
 from pacha.shared_kernel.work import BackgroundWork, HardwareUse, Progress, TaskProgress
+from pacha.synchronisation.access_check import AccessAlert, AccessCheck
 from pacha.synchronisation.act_check import ActCheck, ActRefusal, ArrivedAct
 from pacha.synchronisation.adapters.notaries import NotaryList
 from pacha.synchronisation.adapters.rclone import RcloneStorageProvider
@@ -65,6 +66,7 @@ from pacha.synchronisation.ports import (
     CloudStore,
     CloudStoreUnreachableError,
     StampChecker,
+    StorageProviderPort,
 )
 from pacha.synchronisation.records import COORDINATOR_RECORD_TYPES, RecordMaker
 from pacha.synchronisation.room_ports import StoreNotices, StoreRoom
@@ -575,6 +577,7 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
         room: RoomWatchParts | None = None,
         notices: StoreNotices | None = None,
         kinds: Mapping[str, FolderKind] | None = None,
+        sharing: StorageProviderPort | None = None,
     ) -> Computer:
         """Add a computer with its own folder, key, files and exchange.
 
@@ -596,6 +599,8 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
                 fail the arrival check; None tells no one.
             kinds: The kind of each folder by its text, which lets the computer remove the
                 misplaced copies that it finds; None removes none.
+            sharing: The storage that the access check reads, with ``kinds`` and ``notices``;
+                None runs no access check (UC-10 E10).
 
         Returns:
             The computer.
@@ -684,6 +689,16 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
                 bus=bus,
                 maker=RecordMaker(clock, key),
                 clock=clock,
+            ),
+            access=None
+            if sharing is None or kinds is None or notices is None
+            else AccessCheck(
+                own,
+                storage=sharing,
+                kinds=kinds,
+                clock=clock,
+                alert=AccessAlert(notices=notices, maker=RecordMaker(clock, key), outbox=outbox),
+                waiting=waiting,
             ),
         )
         made = Computer(

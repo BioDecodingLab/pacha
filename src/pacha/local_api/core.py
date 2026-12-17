@@ -580,8 +580,9 @@ FOLDER_TABLE: Final[Mapping[str, FolderKind]] = MappingProxyType(
 The Field register lists its records for coordinators, which carry such values as a station's
 exact position, its location's name (D-874) and who set up a deployment. Media lists the protected
 backup password (D-861). Synchronisation lists the removal of a misplaced copy, which names a
-file of the coordinators' folder (D-970). Only coordinators read the coordinators' folder
-(D-354). A module that restricts a type adds its list here (C13 of D-1066)."""
+file of the coordinators' folder (D-970), and the removal of accesses, which names who could open
+such a folder (D-877). Only coordinators read the coordinators' folder (D-354). A module that
+restricts a type adds its list here (C13 of D-1066)."""
 
 
 def folder_rule_of(folders: Mapping[FolderKind, SharedFolder]) -> FolderRule:
