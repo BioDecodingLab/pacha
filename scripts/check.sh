@@ -6,22 +6,26 @@
 # and commit messages (D-1105, C22 of D-1066, D-1082).
 #
 # The program on the node runs this script on every pull request, and every agent runs it before
-# opening one (D-1119, D-1103). PACHA_CHECK_JOBS sets the number of test workers, six by
-# default, as the strategy gives one check run six cores. Each check writes its log under
-# build/checks/, and the script exits 1 when any check fails or writes no status. On a branch
-# that changes none of their inputs, the four checks of dependencies write «skipped», which
-# fails nothing. mypy and the Rust checks keep lasting caches, which scripts/lib/caches.sh
-# describes. When a signal stops the run, the log names it and the trap of scripts/lib/stop.sh
-# stops the checks. The Rust checks need cargo; scripts/install-rust-tools.sh adds the cargo
-# subcommands they use. The check «pre-commit» gives the hooks of .pre-commit-config.yaml the
-# files that the branch changes, or on main those of the last merge, so a hook that would stop a
-# commit fails the pull request first. The tool of each hook also runs below as a check of its
-# own over the whole repository; only the checks of commit messages and «cargo-mutants» read the
-# branch alone. A later task adds its tool as a check function and one start line before the
-# first wait below, and as a hook only when a person edits the hooks file. The journeys and then
-# the benchmarks run alone after that wait, since both measure time.
+# opening one (D-1119, D-1103). Each check writes its log under build/checks/, and the script exits
+# 1 when any check fails or writes no status. On a branch that changes none of their inputs, the
+# four checks of dependencies write «skipped», which fails nothing. mypy and the Rust checks keep
+# lasting caches, which scripts/lib/caches.sh describes. When a signal stops the run, the log names
+# it and the trap of scripts/lib/stop.sh stops the checks. The Rust checks need cargo;
+# scripts/install-rust-tools.sh adds the cargo subcommands they use. The check «pre-commit» gives
+# the hooks of .pre-commit-config.yaml the files that the branch changes, or on main those of the
+# last merge, so a hook that would stop a commit fails the pull request first. The tool of each hook
+# also runs below as a check of its own over the whole repository; only the checks of commit
+# messages and «cargo-mutants» read the branch alone. A later task adds its tool as a check function
+# and one start line before the first wait below, and as a hook only when a person edits the hooks
+# file. The journeys and then the benchmarks run alone after that wait, since both measure time.
 #
-# Usage: PACHA_CHECK_JOBS=6 bash scripts/check.sh
+# Usage: bash scripts/check.sh
+#
+# A coder's run before the commit, an own run, sets no variable. The program sets
+# PACHA_CHECK_JOBS on every run that it starts, as in PACHA_CHECK_JOBS=6 bash scripts/check.sh.
+# The variable sets the number of test workers, six by default, as the strategy gives one check
+# run six cores. A non-empty value also marks a run of the program, whose browser steps take
+# their turns before an own run's, as scripts/lib/browsers.sh explains (D-1114).
 
 set -uo pipefail
 
@@ -727,9 +731,17 @@ wait
 # up to 48 minutes for theirs. The program therefore runs the check of a pull request with
 # PACHA_CHECK_KIND=pr, and that check runs only the spec files that tools/journey_scope.py
 # chooses from the files changed since the branch left main; the log gives each spec's choice
-# and reason. A change that reaches no spec takes no turn and ends «skipped». Every other run,
-# such as the checks of main and an agent's own run, runs every journey, so the whole set still
-# gates each merge (D-1119).
+# and reason. A change that reaches no spec takes no turn and ends «skipped». The other runs of
+# the program, the checks of main, the merge queue's check and the nightly run, run every journey,
+# so the whole set still gates each merge (D-1119).
+#
+# An own run chooses its journeys from its own change too, since the strategy scopes an agent's
+# run to what it touched and the merge queue's check still runs every journey before each merge.
+# On 16 December 2026 about six coding sessions started an hour. At the turns measured in the
+# merge queue's checks, 49 to 97 s for window-tests and 178 to 361 s for the journeys, their own
+# runs asked the queue for roughly 23 to 46 minutes of each hour. The arbiter ruled this choice on
+# 17 December 2026 under D-1114. An own run that changed nothing runs every journey, as a check of
+# main does, so a person can still run the whole set on main.
 check_journeys() {
   local chosen="$OUT/journeys.chosen" specs=()
   if choose_journeys "$chosen"; then
@@ -742,16 +754,27 @@ check_journeys() {
   in_browser_queue window_journeys "$OUT" 0 ${specs[@]+"${specs[@]}"}
 }
 
-# Write the spec files that the check of a pull request runs into the file that the argument
-# names, one per line, and succeed. Fail, with the reason, when every journey must run: on any
-# other run, or when the base or the choice fails, since a doubt never skips a journey.
+# Write the spec files that the run chooses into the file that the argument names, one per line,
+# and succeed. The check of a pull request measures its change from run_base, and an own run from
+# branch_point, so that before its first commit it reads only its uncommitted and untracked files,
+# never main's last merge. Fail, with the reason, when every journey must run: in another run of
+# the program, in an own run that changed nothing, or when the base or the choice fails, since a
+# doubt never skips a journey.
 choose_journeys() {
   local base
-  if [ "${PACHA_CHECK_KIND:-}" != pr ]; then
-    echo "PACHA_CHECK_KIND is not «pr», so every journey runs"
+  if ! run_of_the_program; then
+    base=$(branch_point) || {
+      echo "$base, so every journey runs"
+      return 1
+    }
+    if ! differs_on_disk "$base"; then
+      echo "the own run changed no file since $base, so every journey runs"
+      return 1
+    fi
+  elif [ "${PACHA_CHECK_KIND:-}" != pr ]; then
+    echo "PACHA_CHECK_KIND is not «pr» in a run of the program, so every journey runs"
     return 1
-  fi
-  if ! base=$(run_base); then
+  elif ! base=$(run_base); then
     echo "$base, so every journey runs"
     return 1
   fi

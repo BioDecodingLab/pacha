@@ -1,13 +1,17 @@
 """Run the journeys check of scripts/check.sh on throwaway branches, with the real choice.
 
-With PACHA_CHECK_KIND=pr, the check runs only the spec files that tools/journey_scope.py
-chooses from the files changed since the branch left main, and a change that reaches none ends
-«skipped» without a turn of the browser queue. Every other run, and any doubt about the choice,
-runs every journey (D-1119). Each test arranges a throwaway repository whose window holds two
-story specs and one spec that drives Electron. It runs the check's functions as check.sh defines
-them and starts the step with check.sh's own line, with a stand-in queue that logs the step
-that it would start. The last tests run
-window_journeys itself, with stand-ins for npx and xvfb-run on the PATH.
+The check of a pull request, a run of the program with PACHA_CHECK_KIND=pr, runs only the spec
+files that tools/journey_scope.py chooses from the files changed since the branch left main. An
+own run, whose environment lacks PACHA_CHECK_JOBS, chooses from its own change, measured from
+the merge base alone, and runs every journey when it changed nothing (D-1114). A change that
+reaches no spec ends «skipped» without a turn of the browser queue. The other runs of the program,
+and any doubt about the choice, run every journey (D-1119). Every run sets or removes both
+variables, since the node's check holds PACHA_CHECK_JOBS and an agent's run lacks it.
+
+Each test arranges a throwaway repository whose window holds two story specs and one spec that
+drives Electron. It runs the check's functions as check.sh defines them and starts the step with
+check.sh's own line, with a stand-in queue that logs the step that it would start. The last tests
+run window_journeys itself, with stand-ins for npx and xvfb-run on the PATH.
 """
 
 import re
@@ -18,6 +22,7 @@ import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Final
 
 import pytest
 
@@ -54,6 +59,14 @@ STAND_INS = """
 in_browser_queue() { local IFS=' '; echo "$*" >>"$QUEUE_LOG"; [ "$QUEUE_FAILS" != 1 ]; }
 run() { if [ "$1" = python ]; then shift; fi; "$PYTHON" "$@"; }
 """
+
+# The value of PACHA_CHECK_JOBS in a run of the program, which sets the variable on every run it
+# starts, and its absence in an own run.
+PROGRAM: Final = "6"
+OWN: Final = None
+SURVEYS_CHANGED: Mapping[str, str] = {
+    "window/src/renderer/screens/surveys/Surveys.tsx": "export const a = 1;\n"
+}
 
 # The program runs scripts/check.sh only on the node, which runs Linux (D-1119).
 pytestmark = pytest.mark.skipif(
@@ -132,11 +145,22 @@ class ThrowawayRepository:
         self.git("add", "--all")
         self.git("commit", "--quiet", "--allow-empty", "-m", "feat: a branch")
 
-    def run_journeys(self, kind: str | None, *, queue_fails: bool = False) -> JourneysRun:
+    def merge_into_main(self, changes: Mapping[str, str | None]) -> None:
+        """Commit the changes on main as its last merge, and move origin/main to it."""
+        self.write(changes)
+        self.git("add", "--all")
+        self.git("commit", "--quiet", "-m", "chore: merge a change")
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+
+    def run_journeys(
+        self, kind: str | None, jobs: str | None, *, queue_fails: bool = False
+    ) -> JourneysRun:
         """Run the journeys check as check.sh starts it, then read what it left behind.
 
         Args:
-            kind: The value of PACHA_CHECK_KIND, or None to leave it unset.
+            kind: The value of PACHA_CHECK_KIND, or None to remove it.
+            jobs: The value of PACHA_CHECK_JOBS, PROGRAM in a run of the program, or OWN to
+                remove it, as in an own run.
             queue_fails: True to fail the step that the queue starts.
 
         Returns:
@@ -165,9 +189,15 @@ class ThrowawayRepository:
         )
         variables = {"QUEUE_LOG": str(queue_log), "QUEUE_FAILS": "1" if queue_fails else "0"}
         variables |= {"PYTHON": sys.executable, "PYTHONPATH": str(REPOSITORY)}
-        environment = {k: v for k, v in self.environment.items() if k != "PACHA_CHECK_KIND"}
+        environment = {
+            k: v
+            for k, v in self.environment.items()
+            if k not in {"PACHA_CHECK_KIND", "PACHA_CHECK_JOBS"}
+        }
         if kind is not None:
             environment["PACHA_CHECK_KIND"] = kind
+        if jobs is not None:
+            environment["PACHA_CHECK_JOBS"] = jobs
         subprocess.run(  # noqa: S603 -- the test runs bash on check.sh's own functions.
             [BASH, "-uo", "pipefail", "-c", program],
             timeout=120,
@@ -190,7 +220,7 @@ def test_a_pull_request_that_changes_no_window_file_takes_no_turn(tmp_path: Path
     repository = ThrowawayRepository(tmp_path)
     repository.branch({"docs/guide.md": "# A longer guide\n"})
 
-    run = repository.run_journeys("pr")
+    run = repository.run_journeys("pr", PROGRAM)
 
     assert not run.steps
     assert re.fullmatch(r"skipped \d+ the change reaches no journey", run.status)
@@ -202,7 +232,7 @@ def test_a_pull_request_that_changes_one_screen_runs_that_screen_s_journeys(
     repository = ThrowawayRepository(tmp_path)
     repository.branch({"window/src/renderer/screens/surveys/Surveys.tsx": "export const a = 1;\n"})
 
-    run = repository.run_journeys("pr")
+    run = repository.run_journeys("pr", PROGRAM)
 
     assert run.steps == (f"window_journeys {tmp_path / 'out'} 0 e2e/surveys.spec.ts",)
     assert run.status.startswith("passed ")
@@ -212,7 +242,7 @@ def test_the_log_gives_each_spec_s_choice_and_its_reason(tmp_path: Path) -> None
     repository = ThrowawayRepository(tmp_path)
     repository.branch({"window/src/renderer/screens/surveys/Surveys.tsx": "export const a = 1;\n"})
 
-    run = repository.run_journeys("pr")
+    run = repository.run_journeys("pr", PROGRAM)
 
     assert run.log.splitlines()[1:] == [
         "skip e2e/cameras.spec.ts: it reaches none of the changed files",
@@ -224,23 +254,30 @@ def test_the_log_gives_each_spec_s_choice_and_its_reason(tmp_path: Path) -> None
     ]
 
 
-@pytest.mark.parametrize("kind", [None, "nightly"])
-def test_a_run_of_another_kind_runs_every_journey(tmp_path: Path, kind: str | None) -> None:
+@pytest.mark.parametrize("kind", [None, "nightly"], ids=["merge-queue-or-main", "nightly"])
+def test_a_run_of_the_program_of_another_kind_runs_every_journey(
+    tmp_path: Path, kind: str | None
+) -> None:
     repository = ThrowawayRepository(tmp_path)
     repository.branch({"docs/guide.md": "# A longer guide\n"})
 
-    run = repository.run_journeys(kind)
+    run = repository.run_journeys(kind, PROGRAM)
 
     assert _every_journey(run)
-    assert "PACHA_CHECK_KIND is not «pr», so every journey runs" in run.log
+    assert "PACHA_CHECK_KIND is not «pr» in a run of the program, so every journey runs" in run.log
 
 
-def test_a_pull_request_without_origin_main_runs_every_journey(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("kind", "jobs"), [("pr", PROGRAM), (None, OWN)], ids=["pull-request", "own-run"]
+)
+def test_a_run_without_origin_main_runs_every_journey(
+    tmp_path: Path, kind: str | None, jobs: str | None
+) -> None:
     repository = ThrowawayRepository(tmp_path)
     repository.branch({"docs/guide.md": "# A longer guide\n"})
     repository.git("update-ref", "-d", "refs/remotes/origin/main")
 
-    run = repository.run_journeys("pr")
+    run = repository.run_journeys(kind, jobs)
 
     assert _every_journey(run)
     assert "fetch origin first, so every journey runs" in run.log
@@ -250,7 +287,7 @@ def test_a_choice_that_fails_runs_every_journey(tmp_path: Path) -> None:
     repository = ThrowawayRepository(tmp_path)
     repository.branch({"window/src/preload/index.ts": None})
 
-    run = repository.run_journeys("pr")
+    run = repository.run_journeys("pr", PROGRAM)
 
     assert _every_journey(run)
     assert "the choice of journeys failed, so every journey runs" in run.log
@@ -260,7 +297,7 @@ def test_a_deleted_file_of_the_build_runs_every_journey_by_name(tmp_path: Path) 
     repository = ThrowawayRepository(tmp_path)
     repository.branch({"window/package.json": None})
 
-    run = repository.run_journeys("pr")
+    run = repository.run_journeys("pr", PROGRAM)
 
     assert run.steps == (f"window_journeys {tmp_path / 'out'} 0 {' '.join(SPECS)}",)
 
@@ -288,7 +325,7 @@ def test_a_moved_file_counts_under_its_old_name_and_its_new_one(
     repository.git("update-ref", "refs/remotes/origin/main", "HEAD")
     repository.branch({old: None, new: text})
 
-    run = repository.run_journeys("pr")
+    run = repository.run_journeys("pr", PROGRAM)
 
     assert run.steps == (f"window_journeys {tmp_path / 'out'} 0 {' '.join(chosen)}",)
 
@@ -298,16 +335,78 @@ def test_a_new_spec_that_git_does_not_track_yet_runs(tmp_path: Path) -> None:
     repository.branch({})
     repository.write({"window/e2e/route.spec.ts": "export {};\n"})
 
-    run = repository.run_journeys("pr")
+    run = repository.run_journeys("pr", PROGRAM)
 
     assert run.steps == (f"window_journeys {tmp_path / 'out'} 0 e2e/route.spec.ts",)
+
+
+def test_an_own_run_on_a_branch_with_a_commit_runs_only_the_journeys_that_it_reaches(
+    tmp_path: Path,
+) -> None:
+    repository = ThrowawayRepository(tmp_path)
+    repository.branch(SURVEYS_CHANGED)
+
+    run = repository.run_journeys(None, OWN)
+
+    assert run.steps == (f"window_journeys {tmp_path / 'out'} 0 e2e/surveys.spec.ts",)
+    assert run.status.startswith("passed ")
+
+
+@pytest.mark.parametrize(
+    ("uncommitted", "chosen"),
+    [
+        pytest.param(SURVEYS_CHANGED, "e2e/surveys.spec.ts", id="changed-screen"),
+        pytest.param(
+            {"window/e2e/route.spec.ts": "export {};\n"}, "e2e/route.spec.ts", id="untracked-spec"
+        ),
+    ],
+)
+def test_an_own_run_before_its_first_commit_chooses_from_its_own_files_never_main_s_last_merge(
+    tmp_path: Path, uncommitted: Mapping[str, str], chosen: str
+) -> None:
+    # main's last merge changed the cameras screen, and the branch has no commit yet, so
+    # origin/main holds HEAD. The program's check of main reads that merge; an own run does not.
+    repository = ThrowawayRepository(tmp_path)
+    repository.merge_into_main(
+        {"window/src/renderer/screens/cameras/Cameras.tsx": "export const b = 2;\n"}
+    )
+    repository.git("switch", "--quiet", "--create", "task/one")
+    repository.write(uncommitted)
+
+    run = repository.run_journeys(None, OWN)
+
+    assert run.steps == (f"window_journeys {tmp_path / 'out'} 0 {chosen}",)
+
+
+def test_an_own_run_whose_change_reaches_no_journey_takes_no_turn(tmp_path: Path) -> None:
+    repository = ThrowawayRepository(tmp_path)
+    repository.branch({"docs/guide.md": "# A longer guide\n"})
+
+    run = repository.run_journeys(None, OWN)
+
+    assert not run.steps
+    assert re.fullmatch(r"skipped \d+ the change reaches no journey", run.status)
+
+
+def test_an_own_run_that_changed_no_file_runs_every_journey(tmp_path: Path) -> None:
+    # By the time it chooses, a real own run has written its logs under build/, which
+    # .gitignore leaves out, so the run must not take an ignored file for its change.
+    repository = ThrowawayRepository(tmp_path)
+    repository.merge_into_main({".gitignore": "build/\n"})
+    repository.git("switch", "--quiet", "--create", "task/one")
+    repository.write({"build/checks/check.out": "the run's own log\n"})
+
+    run = repository.run_journeys(None, OWN)
+
+    assert _every_journey(run)
+    assert re.search(r"the own run changed no file since [0-9a-f]{40}, so every journey", run.log)
 
 
 def test_a_failing_journey_fails_the_check(tmp_path: Path) -> None:
     repository = ThrowawayRepository(tmp_path)
     repository.branch({"window/src/renderer/screens/surveys/Surveys.tsx": "export const a = 1;\n"})
 
-    run = repository.run_journeys("pr", queue_fails=True)
+    run = repository.run_journeys("pr", PROGRAM, queue_fails=True)
 
     assert run.status.startswith("failed ")
 
