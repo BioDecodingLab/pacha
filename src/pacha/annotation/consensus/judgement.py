@@ -18,10 +18,12 @@ expert counting as two. The following cases change what the rule demands:
   with the experts on hand when each answer arrived, and a field made Final under it stays Final
   until an expert answers it (D-947).
 
-The rule reads the answers, the detector's boxes and the versions of the rule in the arrival
-order that every computer shares (D-694, D-1091), so a field's state follows from what had
-arrived by each arrival. Each arrival reads the version in force at it, and a version's own
-arrival reads every answer again under the new values (D-694, D-695, D-1095).
+The rule reads the answers, the detector's boxes, the versions of the rule and, in an individual
+field, the merges of two individuals and their undoing in the arrival order that every computer
+shares (D-694, D-1091), so a field's state follows from what had arrived by each arrival. Each
+arrival reads the version in force at it, and a version's own arrival reads every answer again
+under the new values (D-694, D-695, D-1095). A merge's arrival, and its undoing's, reads every
+answer again under the codes that stand at it (UC-49 V1.1, V5.2, D-1015).
 
 Beside the state, the judgement counts the further people that the field takes if every next
 answer agrees with its leader: the annotators of an annotation batch and the experts of a review
@@ -56,6 +58,7 @@ from pacha.annotation.consensus.rule import (
     deciding_options,
     value_option,
 )
+from pacha.annotation.merges import OptionMove, Sent, follow_merges, sent_after
 from pacha.shared_kernel.enumerations import AnswerKind, FieldKind, FieldState, FinalKind, Role
 from pacha.shared_kernel.identifiers import FieldValueId, ObservationId
 from pacha.shared_kernel.values import ArrivalKey
@@ -344,11 +347,13 @@ class _Arrived:
         given: The counted answers that had arrived, in arrival order.
         boxed: Whether a box of the detector had arrived.
         expert_answered: Whether this arrival is an expert's or a specialist's answer.
+        sent: Each option that a standing merge absorbed, with the option it went to.
     """
 
     given: tuple[CountedAnswer, ...]
     boxed: bool
     expert_answered: bool
+    sent: Sent = ()
 
     @property
     def waiver(self) -> _Waiver:
@@ -414,7 +419,7 @@ class _Scales:
             The reading.
         """
         kept, _ = current(arrived.given)
-        votes = [given for given in kept if casts_vote(given)]
+        votes = [_after_merges(given, arrived.sent) for given in kept if casts_vote(given)]
         rule = self.rule
         contest = contest_of(self.shape, votes, _detector_vote(rule, self.finding))
         standings = contest.standings(votes, rule)
@@ -502,7 +507,7 @@ class _Moment:
     """One arrival of a field: its key, the version in force and what had arrived by then.
 
     Attributes:
-        key: The arrival's key: an answer's, a detector's box's or a version's.
+        key: The arrival's key: an answer's, a detector's box's, a rule version's or a merge's.
         scales: The scales of the version in force at the arrival.
         arrived: What had arrived by then.
     """
@@ -519,9 +524,9 @@ def _walk(course: Sequence[_Moment]) -> tuple["_Step", ...]:
     afresh (D-246, D-947). A Final reading under the waiver starts a ground of the waiver. Any
     other Final reading is the ground of a disputed blank, unless a ground of the waiver already
     stands (UC-37 post). The field is Final after an arrival exactly when a ground stands after
-    it, since every Final reading starts or keeps one. A version's arrival ends no ground, so a
-    field made Final under the waiver stays Final under a stricter version until an expert
-    answers it (D-947).
+    it, since every Final reading starts or keeps one. A version's or a merge's arrival ends no
+    ground, so a field made Final under the waiver stays Final under a stricter version, or after
+    the undoing of a merge, until an expert answers it (D-947).
 
     Args:
         course: Each arrival, in arrival order.
@@ -626,18 +631,21 @@ def _sent_to_experts(experts: ExpertsDemand | None, leader: Standing) -> bool:
     )
 
 
-def judge(
+def judge(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One per kind of arrival.
     answers: Iterable[CountedAnswer],
     shape: FieldShape,
     rule: Rule | RuleVersions,
     not_counted: Iterable[NotCountedAnswer] = (),
     detector: Detector = NOTHING_DETECTED,
+    *,
+    moves: Iterable[OptionMove] = (),
 ) -> FieldJudgement:
     """Derive the state of one field of a sequence from its counted answers.
 
-    The rule reads the answers, the detector's boxes and the versions of the rule in their
-    arrival order. Each arrival reads every answer that had arrived under the version in force
-    at it, and a version's arrival reads them again under the new values (D-694, D-1095). The
+    The rule reads the answers, the detector's boxes, the versions of the rule and the merges in
+    their arrival order. Each arrival reads every answer that had arrived under the version in force
+    at it, and a version's arrival reads them again under the new values (D-694, D-1095). A
+    merge's arrival, and its undoing's, reads them again under the codes that stand (D-1015). The
     newest reading decides the field, under the waiver of the newest answer's experts on hand
     (D-947). When that reading is not Final, the field may still stand Final from an earlier
     arrival: under the waiver, or as a blank that was Final when an animal answer or a box
@@ -652,11 +660,20 @@ def judge(
         not_counted: The answers that arrived and do not count, which give no vote and which
             their author's newer counted answer still supersedes.
         detector: What the detector gave the field's sequence.
+        moves: The merges of two individuals that arrived and counted, each version at its
+            arrival; only an individual field reads them.
 
     Returns:
         The field's state and the attributes that come with it.
     """
-    scales, steps = _follow(answers, detector, shape, rule)
+    scales, steps = _follow(answers, detector, shape, rule, moves)
+    return _judged(scales, steps, not_counted)
+
+
+def _judged(
+    scales: _Scales, steps: Sequence[_Step], not_counted: Iterable[NotCountedAnswer]
+) -> FieldJudgement:
+    # The newest reading decides the field, and an earlier arrival's ground may keep it Final.
     history = _history(steps)
     last = steps[-1].arrived if steps else _NOTHING_ARRIVED
     kept, superseded = current(last.given, not_counted)
@@ -877,6 +894,7 @@ def _follow(
     detector: Detector,
     shape: FieldShape,
     rule: Rule | RuleVersions,
+    moves: Iterable[OptionMove],
 ) -> tuple[_Scales, tuple[_Step, ...]]:
     # Each version marks its own sensitive species (D-696, D-948), so one version that rules
     # every arrival marks the shape's own sensitive values. A version rules until the next
@@ -887,7 +905,7 @@ def _follow(
         if isinstance(rule, RuleVersions)
         else RuleVersions(RuleVersion(rule, shape.sensitive_values))
     )
-    scales, course = _course(answers, detector, shape, versions)
+    scales, course = _course(answers, detector, shape, versions, moves)
     return scales, _walk(course)
 
 
@@ -896,31 +914,38 @@ def _course(
     detector: Detector,
     shape: FieldShape,
     versions: RuleVersions,
+    moves: Iterable[OptionMove],
 ) -> tuple[_Scales, list[_Moment]]:
-    # Every computer orders the answers, the detector's boxes and the versions of the rule by
-    # their arrival keys, so every computer follows the field through the same arrivals (D-694,
-    # D-1091). A version's arrival reads the same answers again under its values.
-    arrivals: list[tuple[ArrivalKey, CountedAnswer | _Scales | _Box]] = [
+    # Every computer orders the answers, the detector's boxes, the versions of the rule and the
+    # merges by their arrival keys, so every computer follows the field through the same arrivals
+    # (D-694, D-1091). A version's or a merge's arrival reads the same answers again under its
+    # values or its codes.
+    arrivals: list[tuple[ArrivalKey, CountedAnswer | _Scales | _Box | OptionMove]] = [
         *((given.arrival, given) for given in answers),
         *((box, _BOX) for box in detector.boxes),
         *(
             (key, _Scales.under(version, shape, detector.finding))
             for key, version in versions.later
         ),
+        *((move.arrival, move) for move in moves),
     ]
     arrivals.sort(key=lambda arrival: arrival_order(arrival[0]))
     scales = _Scales.under(versions.first, shape, detector.finding)
     course: list[_Moment] = []
     arrived = _NOTHING_ARRIVED
     for key, item in arrivals:
+        # Only an expert's or a specialist's answer is an expert's arrival, which ends the
+        # grounds of the field (_walk), so every other arrival clears the mark.
+        arrived = replace(arrived, expert_answered=False)
         if isinstance(item, _Scales):
             scales = item
-            arrived = replace(arrived, expert_answered=False)
         elif isinstance(item, _Box):
-            arrived = _Arrived(arrived.given, boxed=True, expert_answered=False)
+            arrived = replace(arrived, boxed=True)
+        elif isinstance(item, OptionMove):
+            arrived = replace(arrived, sent=sent_after(arrived.sent, item))
         else:
             given = (*arrived.given, item)
-            arrived = _Arrived(given, arrived.boxed, expert_answered=item.role in EXPERT_ROLES)
+            arrived = replace(arrived, given=given, expert_answered=item.role in EXPERT_ROLES)
         course.append(_Moment(key, scales, arrived))
     return scales, course
 
@@ -928,6 +953,13 @@ def _course(
 def _detector_vote(rule: Rule, finding: DetectorFinding) -> Points:
     # The detector votes for a blank only when it ran and found nothing (D-1008).
     return rule.blank.detector if finding is DetectorFinding.NOTHING_FOUND else Points(0)
+
+
+def _after_merges(given: CountedAnswer, sent: Sent) -> CountedAnswer:
+    # An answer on the individual field votes for the individual it names, or for the code that
+    # the standing merges lead that individual to (UC-49 V1.1).
+    table = dict(sent)
+    return replace(given, values=frozenset(follow_merges(table, value) for value in given.values))
 
 
 def _flags(given: CountedAnswer) -> bool:

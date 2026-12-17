@@ -46,6 +46,7 @@ from pacha.shared_kernel.identifiers import (
     AssignmentId,
     FieldOfASequenceId,
     FieldValueId,
+    IndividualId,
     MediaId,
     MessageId,
     ModelId,
@@ -110,6 +111,9 @@ class _AnswerBody(_Body):
     time_estimated: bool = False
     # A version that records the opening of the reply holds the moment; every other answer none.
     reply_opened_at: AwareDatetime | None = None
+    # Only an expert's answer on the individual field names an individual or picks views.
+    named_individual: IndividualId | None = None
+    picked_views: tuple[MediaId, ...] = ()
 
 
 class _MessageBody(_Body):
@@ -367,7 +371,7 @@ class AnswerHandler:
         self._connection.execute(
             "INSERT OR IGNORE INTO observation (id, classification_method,"
             " classification_timestamp, arrived_at, number_value, sequence, field_of_a_sequence,"
-            " named_individual) VALUES (?, ?, ?, NULL, ?, ?, ?, NULL)",
+            " named_individual) VALUES (?, ?, ?, NULL, ?, ?, ?, ?)",
             (
                 answer,
                 ClassificationMethod.HUMAN.value,
@@ -375,6 +379,7 @@ class AnswerHandler:
                 body.number_value,
                 to_column(body.sequence),
                 to_column(body.field_of_a_sequence),
+                None if body.named_individual is None else to_column(body.named_individual),
             ),
         )
         # A doubt's record may come first, so the flag reads the message that names the answer
@@ -387,7 +392,7 @@ class AnswerHandler:
             " time_estimated, author_role, not_counted_reason, counted_later_at, counted,"
             " accepted_proposal, reply_opened_at, locked, not_blind, blanked, state,"
             " classified_by, picked_views, assignment, accepted_from)"
-            " VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, NULL, 0, ?, NULL, ?, ?, 0, ?, ?, '[]', ?, ?)",
+            " VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, NULL, 0, ?, NULL, ?, ?, 0, ?, ?, ?, ?, ?)",
             (
                 answer,
                 body.answer_kind.value,
@@ -409,6 +414,7 @@ class AnswerHandler:
                 ),
                 AnswerState.CURRENT.value,
                 to_column(body.classified_by),
+                to_column(frozenset(body.picked_views)),
                 to_column(body.assignment),
                 # The row keeps the models that the first record names, since a later version
                 # holds the whole answer and no other row says which model each accepted value
