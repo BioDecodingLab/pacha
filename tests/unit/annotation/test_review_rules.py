@@ -66,6 +66,7 @@ def _holders(
         readers=readers,
         answerers=answerers,
         flaggers=flaggers,
+        final_flaggers=frozenset(),
         locked_by=frozenset(),
         review_holds=review_holds,
         escalated_to=escalated_to,

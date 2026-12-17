@@ -107,6 +107,24 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         indexes=(("answer",),),
     ),
     Addition(
+        "answer_reply_opening",
+        "D-717, D-370 and D-1091: a later version of a flagged answer records when its author "
+        "opened the experts' reply, her later answers on the sequence count only if they arrive "
+        "before that version does, and every computer derives the moment from the versions that "
+        "count, so the answer keeps each version, with its arrival once it has one",
+        (
+            required("id", "TEXT", "RecordId: the record of the version"),
+            required("answer", "TEXT", "ObservationId: the flagged answer it opens"),
+            required("author", "TEXT", "PersonId: who wrote the version"),
+            required("opened_at", "TEXT", "DateTime (D-371): when she opened the reply"),
+            optional(
+                "arrived_at", "TEXT", "Optional[DateTime]: the arrival stamp; none while it waits"
+            ),
+            flag("counts", "bool: 0 once the arrival check refused it"),
+        ),
+        indexes=(("answer",), ("author",)),
+    ),
+    Addition(
         "batch",
         _BATCH_LOCK,
         (
@@ -254,6 +272,13 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         ),
         key=("record",),
         indexes=(("medium",), ("sequence",)),
+    ),
+    Addition(
+        "message",
+        "D-370 and D-1091: a message that arrives after its author's right ended stays in the "
+        "history, marked not counted, and out of the conversation until a coordinator counts it, "
+        "so the row keeps the verdict that the arrival check gave",
+        (flag("counted", "bool: 0 once the arrival check refused it"),),
     ),
     Addition(
         "reference_photo",

@@ -8,6 +8,8 @@ adapters joins its row, so a service that gains a store or an adapter changes on
 SQLite connections refuse any other thread.
 """
 
+# pylint: disable=too-many-lines  # One row of WIRING for each module keeps the wiring in one file.
+
 import datetime as dt
 from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager, ExitStack, suppress
@@ -16,7 +18,8 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Final, Protocol, Self, cast
 
-from pacha.annotation.adapters import LocalStoreDisk, LocalWorkTables, OwnerViews, PartitionViews
+from pacha.annotation.adapters import ADAPTERS as ANNOTATION_ADAPTERS
+from pacha.annotation.adapters import LocalWorkTables, OwnerViews, PartitionViews
 from pacha.annotation.service import Annotation
 from pacha.annotation.subscriber import AnnotationSubscriber
 from pacha.annotation.tables import open_own_file as open_annotation_file
@@ -47,7 +50,6 @@ from pacha.local_api.key_in_force import (
     clock_of_others,
     key_in_force,
 )
-from pacha.local_api.local_store_without_erasure import LocalStoreWithoutErasure
 from pacha.local_api.media_stand_ins import MediaPartsNotBuilt
 from pacha.local_api.media_stores import RcloneNames, SignedInBackupPlaces, SignedInMediaCloud
 from pacha.local_api.no_record_file_read import NoRecordFileRead
@@ -345,7 +347,10 @@ def _annotation(parts: ComposedModule) -> Annotation:
         media=_media_view(parts.folder),
         # The take measures the folder that Media's store makes when the core opens, so the take
         # and Media's MediaStore.free_space measure one disk (UC-01 E5, D-593).
-        store=LocalStoreWithoutErasure(LocalStoreDisk(parts.folder / MEDIA_STORE_FOLDER)),
+        store=ANNOTATION_ADAPTERS.local_store(parts.folder / MEDIA_STORE_FOLDER, parts.own),
+        # Media lists the backups that still hold an erased text from the erasure's own row
+        # (UC-45 V7.3, D-958).
+        backups=ANNOTATION_ADAPTERS.backups(parts.own),
         # The consensus rule gives a batch's limit, and the tasks that derive the state of a
         # field serve it. Until then no limit is known, so no take is refused for one (D-901).
         limits=None,
@@ -519,7 +524,9 @@ WIRING: Final[Mapping[Module, ModuleWiring]] = MappingProxyType(
             _synchronisation,
             SYNCHRONISATION_ADAPTERS,
         ),
-        Module.ANNOTATION: ModuleWiring(open_annotation_file, AnnotationSubscriber, _annotation),
+        Module.ANNOTATION: ModuleWiring(
+            open_annotation_file, AnnotationSubscriber, _annotation, ANNOTATION_ADAPTERS
+        ),
         Module.MODELS: ModuleWiring(open_models_file, ModelsSubscriber, _models),
         Module.FIELD_REGISTER: ModuleWiring(
             open_field_register_file,

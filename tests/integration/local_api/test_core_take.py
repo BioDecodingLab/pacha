@@ -19,8 +19,8 @@ from typing import Final
 import pytest
 from fastapi.testclient import TestClient
 
+from pacha.annotation import adapters
 from pacha.annotation.domain import ROOM_FLOOR_BYTES
-from pacha.local_api import core
 from pacha.local_api.app import create_app
 from pacha.local_api.changes import ChangeFeed
 from pacha.local_api.core import Core, CoreThread, KernelPorts
@@ -100,7 +100,7 @@ class _FixedDisk:
 @pytest.fixture
 def disk(monkeypatch: pytest.MonkeyPatch) -> _FixedDisk:
     fixed = _FixedDisk()
-    monkeypatch.setattr(core, "LocalStoreDisk", fixed.over)
+    monkeypatch.setattr(adapters, "LocalStoreDisk", fixed.over)
     return fixed
 
 

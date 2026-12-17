@@ -21,6 +21,8 @@ The handlers of this file derive nine kinds of rows from records:
   species' list (UC-49), through the handlers of pacha.annotation.catalogue.
 - The sequences in repair and the withdrawn sequences, from Media's records of media and
   sequences (D-301, D-302), through the handlers of pacha.annotation.media_records.
+- A coordinator's erasure of a message's text, through the handler of
+  pacha.annotation.conversation_records (UC-45 V7).
 - The state of each field of a sequence, which the consensus rule derives again after an answer,
   a flag, a rule version or the field's own record, through
   pacha.annotation.consensus.field_states (D-235, D-694).
@@ -116,6 +118,11 @@ from pacha.annotation.consensus.field_states import (
     recorded_field,
     ruled_fields,
     versioned_fields,
+)
+from pacha.annotation.conversation_records import (
+    CONVERSATION_TABLES,
+    MESSAGE_ERASURE,
+    MessageErasureHandler,
 )
 from pacha.annotation.defaults import (
     DEFAULT_FIELDS,
@@ -1439,6 +1446,9 @@ HANDLERS: Final[Mapping[str, HandlerFactory[OwnFile]]] = MappingProxyType(
         SHOWN_FIELD: ShownFieldHandler,
         BEHAVIOUR_SPAN: BehaviourSpanHandler,
         NOT_PUBLIC_MARK: NotPublicMarkHandler,
+        # A coordinator's erasure of a message's text counts when the arrival check lets it
+        # (UC-45 V7; D-957).
+        MESSAGE_ERASURE: MessageErasureHandler,
         INDIVIDUAL: IndividualHandler,
         REFERENCE_PHOTO: ReferencePhotoHandler,
         CHARACTERISTIC: CharacteristicHandler,
@@ -1501,6 +1511,7 @@ REBUILT: Final[Mapping[str, DerivedRows]] = MappingProxyType(
                 *FIELD_TABLES,
                 *RULE_SETTING_TABLES,
                 *ANSWER_TABLES,
+                *CONVERSATION_TABLES,
                 *MEDIA_TABLES,
                 *SHOWN_TABLES,
             ),

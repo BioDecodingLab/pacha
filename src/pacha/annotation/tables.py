@@ -97,6 +97,18 @@ TABLES: Final = Tables(
             ") STRICT"
         ),
         (
+            'CREATE TABLE "answer_reply_opening" (\n'
+            '  "id" TEXT NOT NULL PRIMARY KEY, -- RecordId: the record of the version\n'
+            '  "answer" TEXT NOT NULL, -- ObservationId: the flagged answer it opens\n'
+            '  "author" TEXT NOT NULL, -- PersonId: who wrote the version\n'
+            '  "opened_at" TEXT NOT NULL, -- DateTime (D-371): when she opened the reply\n'
+            "  -- Optional[DateTime]: the arrival stamp; none while it waits\n"
+            '  "arrived_at" TEXT,\n'
+            '  "counts" INTEGER NOT NULL\n'
+            '    CHECK ("counts" IN (0, 1)) -- bool: 0 once the arrival check refused it\n'
+            ") STRICT"
+        ),
+        (
             'CREATE TABLE "assignment" (\n'
             '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the Assignment\n'
             '  "issued_at" TEXT NOT NULL, -- DateTime\n'
@@ -523,7 +535,9 @@ TABLES: Final = Tables(
             '  "replies_to" TEXT, -- A100: Message\n'
             '  "flagged_answer" TEXT, -- A102: Answer\n'
             '  "escalation" TEXT, -- A103: Escalation\n'
-            '  "field_of_a_sequence" TEXT NOT NULL -- A95: FieldOfASequence\n'
+            '  "field_of_a_sequence" TEXT NOT NULL, -- A95: FieldOfASequence\n'
+            '  "counted" INTEGER NOT NULL\n'
+            '    CHECK ("counted" IN (0, 1)) -- bool: 0 once the arrival check refused it\n'
             ") STRICT"
         ),
         (
@@ -882,6 +896,8 @@ TABLES: Final = Tables(
         ),
         ('CREATE INDEX "answer_by_assignment"\n  ON "answer" ("assignment")'),
         ('CREATE INDEX "answer_marking_by_answer"\n  ON "answer_marking" ("answer")'),
+        ('CREATE INDEX "answer_reply_opening_by_answer"\n  ON "answer_reply_opening" ("answer")'),
+        ('CREATE INDEX "answer_reply_opening_by_author"\n  ON "answer_reply_opening" ("author")'),
         (
             'CREATE INDEX "assignment_closing_by_assignment"\n'
             '  ON "assignment_closing" ("assignment")'

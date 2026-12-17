@@ -18,7 +18,13 @@ from typing import Final, Self
 
 from pacha.annotation.consensus.experts import ExpertsInForce
 from pacha.annotation.domain import LocalWork, PartitionLock, SequenceFacts
-from pacha.annotation.ports import BatchLimits, LocalStore, LocalWorkStore, MediaReads
+from pacha.annotation.ports import (
+    BackupPort,
+    BatchLimits,
+    LocalStore,
+    LocalWorkStore,
+    MediaReads,
+)
 from pacha.annotation.service import Annotation
 from pacha.annotation.subscriber import AnnotationSubscriber
 from pacha.annotation.tables import open_own_file
@@ -59,6 +65,7 @@ from pacha.shared_kernel.identifiers import (
     DeploymentId,
     FieldOfASequenceId,
     MediaId,
+    MessageId,
     ObservationFieldId,
     OrganisationId,
     PartitionLockId,
@@ -611,13 +618,15 @@ class FakeMedia:
 
 @dataclass
 class FakeStore(LocalStore):
-    """Fakes the free space of this computer's disk.
+    """Fakes the free space of this computer's disk and the drop of a message's text.
 
     Attributes:
         free: The free bytes the disk reports; ample until a test lowers it.
+        dropped: The messages whose text the service asked the store to drop, in order.
     """
 
     free: int = 100 * 1024**3
+    dropped: list[MessageId] = field(default_factory=list)
 
     def free_bytes(self) -> int:
         """Give the free space.
@@ -627,9 +636,32 @@ class FakeStore(LocalStore):
         """
         return self.free
 
-    def drop_text(self, message: object) -> None:
-        """Fail: no take calls it."""
-        raise NotImplementedError
+    def drop_text(self, message: MessageId) -> None:
+        """Keep the message whose text the service asked the store to drop.
+
+        Args:
+            message: The message.
+        """
+        self.dropped.append(message)
+
+
+@dataclass
+class FakeBackups(BackupPort):
+    """Fakes the backups, which learn which erased texts to drop.
+
+    Attributes:
+        noted: The messages whose erased text the service told the backups of, in order.
+    """
+
+    noted: list[MessageId] = field(default_factory=list)
+
+    def note_erased_text(self, message: MessageId) -> None:
+        """Keep the message whose erased text the backups are told of.
+
+        Args:
+            message: The message.
+        """
+        self.noted.append(message)
 
 
 @dataclass
@@ -727,6 +759,7 @@ class PartitionWorld:  # pylint: disable=too-many-instance-attributes  # One mod
         people: The fake people view.
         media: The fake media view.
         store: The fake disk.
+        backups: The fake backups.
         limits: The fake limits of people for each batch.
         time_limits: The fake days of a specialist's escalations.
         experts: Reads the experts on hand for the consensus rule's waiver, or None to waive
@@ -748,6 +781,7 @@ class PartitionWorld:  # pylint: disable=too-many-instance-attributes  # One mod
     people: FakePeople = field(default_factory=FakePeople)
     media: FakeMedia = field(default_factory=FakeMedia)
     store: FakeStore = field(default_factory=FakeStore)
+    backups: FakeBackups = field(default_factory=FakeBackups)
     limits: FakeLimits = field(default_factory=FakeLimits)
     time_limits: FakeTimeLimits = field(default_factory=FakeTimeLimits)
     experts: ExpertsInForce | None = None
@@ -790,6 +824,7 @@ class PartitionWorld:  # pylint: disable=too-many-instance-attributes  # One mod
             store=self.store,
             limits=self.limits,
             time_limits=self.time_limits,
+            backups=self.backups,
         )
 
     @classmethod
