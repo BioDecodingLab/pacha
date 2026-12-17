@@ -1,0 +1,99 @@
+"""Compose the service of Media, and Media's view, from the parts that the start-up gives.
+
+Media's composition keeps a file of its own, as every module's does (C13 of D-1066; the arbiter's
+ruling of 17 December 2026 under D-1114). A task that wires Media changes this file alone, so
+``core.py`` stays under Pylint's limit of 1,000 lines. The other modules' builders make Media's
+view with ``media_view`` from this file, since none may import ``core.py``, which imports them all.
+"""
+
+from pathlib import Path
+
+from pacha.local_api.composed_module import ComposedModule
+from pacha.local_api.handing_outbox import HandingOutbox
+from pacha.local_api.media_stand_ins import MediaPartsNotBuilt
+from pacha.local_api.media_stores import SignedInBackupPlaces, SignedInMediaCloud
+from pacha.local_api.store_check_start import store_check_start
+from pacha.media.adapters import ADAPTERS as MEDIA_ADAPTERS
+from pacha.media.adapters import (
+    MEDIA_STORE_FOLDER,
+    AnnotationAssignments,
+    RegisterViews,
+    recorded_paths,
+)
+from pacha.media.ports import MediaPorts
+from pacha.media.service import MediaService
+from pacha.shared_kernel.files import Module
+from pacha.shared_kernel.views import (
+    AssignmentView,
+    BatchView,
+    ComputerView,
+    DeploymentView,
+    MediaView,
+    OrganisationView,
+    OwnerFile,
+    SyncView,
+)
+
+
+def media_view(folder: Path) -> MediaView:
+    """Make Media's read-only view over the files of Media, Annotation and the Field register.
+
+    Args:
+        folder: PACHA's data folder, which holds one file per module.
+
+    Returns:
+        The view, which looks for each medium's file in the folder of Media's store.
+    """
+    # Media's view reads the sequences of a batch through Annotation's view and a camera's
+    # deployments through the Field register's, since only their files keep them; every view
+    # opens its file read-only (D-1057). Media's view looks for each medium's file in the
+    # folder that Media's store uses, so the view and the store agree on what lies here.
+    batches = BatchView(OwnerFile.of(folder, Module.ANNOTATION))
+    deployments = DeploymentView(OwnerFile.of(folder, Module.FIELD_REGISTER))
+    media = OwnerFile.of(folder, Module.MEDIA)
+    return MediaView(media, batches, deployments, local_store=folder / MEDIA_STORE_FOLDER)
+
+
+def media_wiring(parts: ComposedModule) -> MediaService:
+    """Make the service of Media from the start-up's parts.
+
+    Args:
+        parts: What the start-up gives every module's service.
+
+    Returns:
+        The service, whose check of the cloud store follows each completed exchange.
+    """
+    organisations = OrganisationView(OwnerFile.of(parts.folder, Module.SYNCHRONISATION))
+    register = OwnerFile.of(parts.folder, Module.FIELD_REGISTER)
+    store = MEDIA_ADAPTERS.media_store(parts.folder / MEDIA_STORE_FOLDER, recorded_paths(parts.own))
+    cloud = SignedInMediaCloud(parts.rclone, parts.exchange.folders)
+    ports = MediaPorts(
+        outbox=HandingOutbox(parts.outbox, parts.bus),
+        clock=parts.clock,
+        key=parts.key,
+        source=MEDIA_ADAPTERS.source_folder(),
+        store=store,
+        work=parts.work,
+        visits=MEDIA_ADAPTERS.card_visits(RegisterViews.over(register), organisations),
+        cloud=cloud,
+        organisations=organisations,
+        destination=SignedInBackupPlaces(parts.rclone, parts.exchange.folders, parts.folder),
+        # Models and the shell own a card's run and import task; Media reads their views (D-1057).
+        card_work=MEDIA_ADAPTERS.card_work(parts.folder),
+        # Annotation decides when a take counts and when its assignment ends, so Media reads
+        # both through Annotation's views, opened read-only (D-1057; UC-01 main.4).
+        assignments=AnnotationAssignments(
+            AssignmentView(OwnerFile.of(parts.folder, Module.ANNOTATION)),
+            BatchView(OwnerFile.of(parts.folder, Module.ANNOTATION)),
+        ),
+        changes=MediaPartsNotBuilt(),
+        # Synchronisation registers each computer's key with its person, so Media reads whose
+        # computer this is through its view, opened read-only (D-1057; UC-07 main.4).
+        computers=ComputerView(OwnerFile.of(parts.folder, Module.SYNCHRONISATION)),
+        people=parts.people,
+        cloud_holdings=SyncView(OwnerFile.of(parts.folder, Module.SYNCHRONISATION)),
+    )
+    # The check of the cloud store follows each completed exchange on a thread apart (UC-10 E20.1).
+    start = store_check_start(parts.own, ports, cloud, parts.apart, parts.notices)
+    parts.after_exchange.add(start)
+    return MediaService(parts.own, ports)

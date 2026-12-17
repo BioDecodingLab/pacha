@@ -1,0 +1,76 @@
+"""Compose the service of Synchronisation and membership from the parts that the start-up gives.
+
+Synchronisation's composition keeps a file of its own, as every module's does (C13 of D-1066; the
+arbiter's ruling of 17 December 2026 under D-1114). A task that wires Synchronisation and
+membership changes this file alone, so ``core.py`` stays under Pylint's limit of 1,000 lines.
+"""
+
+from typing import Final
+
+from pacha.local_api.composed_module import ComposedModule
+from pacha.local_api.media_parts import media_view
+from pacha.local_api.stand_ins import PersonActivityNotBuilt
+from pacha.media.shared_copies import shared_copy_of
+from pacha.shared_kernel.files import Module
+from pacha.shared_kernel.views import AssignmentView, OwnerFile
+from pacha.synchronisation.adapters import ADAPTERS as SYNCHRONISATION_ADAPTERS
+from pacha.synchronisation.adapters.disk_lock import OsDiskLock
+from pacha.synchronisation.domain import LocalSettings
+from pacha.synchronisation.exchange_sources import (
+    ExchangeParts,
+    FoundedExchange,
+    ThisComputersWaiting,
+)
+from pacha.synchronisation.media_upload import UploadParts
+from pacha.synchronisation.service import Collaborators, Synchronisation
+
+OUTGOING_FOLDER: Final = "outgoing"
+"""The folder of PACHA's data folder where a packed record file waits until the store holds it."""
+
+
+def synchronisation_wiring(parts: ComposedModule) -> Synchronisation:
+    """Make the service of Synchronisation and membership from the start-up's parts.
+
+    Args:
+        parts: What the start-up gives every module's service.
+
+    Returns:
+        The service, whose founding and exchange reach one cloud store.
+    """
+    adapters = SYNCHRONISATION_ADAPTERS
+    secrets = parts.secrets
+    # The founding and the exchange reach one cloud store, so the files that a founding writes
+    # are the ones that the exchange lists (D-263, D-583).
+    exchange = FoundedExchange(
+        ExchangeParts(
+            own=parts.own,
+            outbox=parts.outbox,
+            bus=parts.bus,
+            work=parts.work,
+            clock=parts.clock,
+            secrets=secrets,
+            services=parts.exchange,
+            outgoing=parts.folder / OUTGOING_FOLDER,
+            notices=parts.notices,
+            # The upload reads the card files through Media's view and writes a GPS photo's
+            # shared copy with Media's own function, so both modules make the same bytes
+            # (D-881, C14 of D-1066). It sends on a thread of its own (D-1059).
+            uploads=UploadParts(
+                media=media_view(parts.folder), shared_copy_of=shared_copy_of, apart=parts.apart
+            ),
+        )
+    )
+    collaborators = Collaborators(
+        storage=parts.storage,
+        secrets=secrets,
+        clock=parts.clock,
+        settings=LocalSettings(adapters.interface_locale()),
+        outbox=parts.outbox,
+        bus=parts.bus,
+        assignments=AssignmentView(OwnerFile.of(parts.folder, Module.ANNOTATION)),
+        disk_lock=OsDiskLock(parts.folder),
+        exchange=exchange,
+        activity=PersonActivityNotBuilt(),
+        waiting=ThisComputersWaiting(parts.own, parts.outbox, parts.exchange.folders, secrets),
+    )
+    return Synchronisation(parts.own, collaborators)

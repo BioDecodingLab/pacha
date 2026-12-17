@@ -20,13 +20,13 @@ from pacha.desktop_shell.domain import OutsideFacts, Version
 from pacha.desktop_shell.release_key import PUBLIC_HALF_VARIABLE
 from pacha.desktop_shell.releases import RECORD_FILE
 from pacha.local_api import __main__ as start
-from pacha.local_api import core
+from pacha.local_api import desktop_shell_parts
 from pacha.local_api.core import (
     BEFORE_SYNCHRONISATION,
     Core,
     CoreThread,
-    ViewReadings,
 )
+from pacha.local_api.desktop_shell_parts import ViewReadings
 from pacha.local_api.launch_key import LaunchKey
 from pacha.local_api.no_record_file_read import NoRecordFileRead
 from pacha.local_api.no_store_signed_in import NoStoreSignedIn
@@ -355,7 +355,7 @@ def test_a_reading_of_the_table_names_the_act_for_its_kind_of_task(
         erased[task] = since
         return RestartReason.FILE_ERASED
 
-    monkeypatch.setattr(core, "RESTARTING_ACTS", {TaskKind.UPLOAD: file_erased})
+    monkeypatch.setattr(desktop_shell_parts, "RESTARTING_ACTS", {TaskKind.UPLOAD: file_erased})
     readings = ViewReadings(_people(data_folder))
     task, stopped = TaskId(uuid.uuid4()), dt.datetime(2030, 1, 7, tzinfo=dt.UTC)
 
@@ -404,7 +404,7 @@ def test_a_reading_of_the_facts_table_gives_the_facts_of_its_kind_of_task(
         asked.append(task)
         return upload
 
-    monkeypatch.setattr(core, "FACTS_OF_TASKS", {TaskKind.UPLOAD: facts_of_upload})
+    monkeypatch.setattr(desktop_shell_parts, "FACTS_OF_TASKS", {TaskKind.UPLOAD: facts_of_upload})
     readings = ViewReadings(_people(data_folder))
     task = TaskId(uuid.uuid4())
 

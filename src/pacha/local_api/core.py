@@ -2,15 +2,14 @@
 
 The start-up opens every module's own file in the data folder (D-1057), subscribes each module's
 subscriber to the bus (D-1056), lets every subscriber catch up from its checkpoint (C52 of D-1079)
-and makes each service. ``WIRING`` holds one row per module, and each module's table of ports and
-adapters joins its row, so a service that gains a store or an adapter changes one line here
-(C13 of D-1066). One thread opens the files and runs every call, because the bus and Python's
-SQLite connections refuse any other thread.
+and makes each service. ``WIRING`` holds one row per module: its file, its subscriber, the function
+that composes its service and its table of ports and adapters. Each module's service is composed in
+its own file ``<module>_parts.py`` beside this one, so a service that gains a store or an adapter
+changes that file alone (C13 of D-1066; the arbiter's ruling of 17 December 2026 under D-1114).
+One thread opens the files and runs every call, because the bus and Python's SQLite connections
+refuse any other thread.
 """
 
-# pylint: disable=too-many-lines  # One row of WIRING for each module keeps the wiring in one file.
-
-import datetime as dt
 from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager, ExitStack, suppress
 from dataclasses import dataclass, field
@@ -19,30 +18,27 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Final, Protocol, Self, cast
 
 from pacha.annotation.adapters import ADAPTERS as ANNOTATION_ADAPTERS
-from pacha.annotation.adapters import LocalWorkTables, OwnerViews, PartitionViews
-from pacha.annotation.service import Annotation
 from pacha.annotation.subscriber import AnnotationSubscriber
 from pacha.annotation.tables import open_own_file as open_annotation_file
 from pacha.desktop_shell.changes import ListChanges
-from pacha.desktop_shell.domain import OutsideFacts, Version
+from pacha.desktop_shell.domain import Version
 from pacha.desktop_shell.releases import Releases
-from pacha.desktop_shell.service import DesktopShell
 from pacha.desktop_shell.store_notices import ShellStoreNotices
 from pacha.desktop_shell.subscriber import DesktopShellSubscriber
 from pacha.desktop_shell.tables import open_own_file as open_desktop_shell_file
 from pacha.desktop_shell.work import ShellWork
 from pacha.field_register.adapters import ADAPTERS as REGISTER_ADAPTERS
-from pacha.field_register.adapters import EpicollectParts
-from pacha.field_register.ports import RegisterPorts
 from pacha.field_register.records import COORDINATOR_RECORD_TYPES as REGISTER_COORDINATOR_TYPES
 from pacha.field_register.recycle_bin import RecycleBin
-from pacha.field_register.service import FieldRegister
 from pacha.field_register.subscriber import FieldRegisterSubscriber
 from pacha.field_register.tables import open_own_file as open_field_register_file
+from pacha.local_api.annotation_parts import annotation_wiring
+from pacha.local_api.composed_module import ComposedModule
 from pacha.local_api.core_thread import CoreThread, ThreadsApart
+from pacha.local_api.desktop_shell_parts import desktop_shell_wiring
 from pacha.local_api.enforcement import CloudNeeded, EnforcementPoint, LoggedRefusals
 from pacha.local_api.exchange_starts import ExchangeStarts
-from pacha.local_api.handing_outbox import HandingOutbox
+from pacha.local_api.field_register_parts import field_register_wiring
 from pacha.local_api.key_in_force import (
     FixedKey,
     KeyInForce,
@@ -50,55 +46,31 @@ from pacha.local_api.key_in_force import (
     clock_of_others,
     key_in_force,
 )
-from pacha.local_api.media_stand_ins import MediaPartsNotBuilt
-from pacha.local_api.media_stores import RcloneNames, SignedInBackupPlaces, SignedInMediaCloud
+from pacha.local_api.media_parts import media_wiring
+from pacha.local_api.media_stores import RcloneNames
+from pacha.local_api.models_parts import models_wiring
 from pacha.local_api.no_record_file_read import NoRecordFileRead
 from pacha.local_api.no_store_signed_in import NoStoreSignedIn
 from pacha.local_api.no_trusted_time import NoTrustedTime
 from pacha.local_api.operations import Operation, OperationInput
 from pacha.local_api.publication_parts import publication_wiring
-from pacha.local_api.shell_disk_lock import ShellDiskLock
 from pacha.local_api.shell_releases import UNBUILT, releases_while
-from pacha.local_api.stand_ins import (
-    ModelsPartsNotBuilt,
-    PendingWorkNotBuilt,
-    PersonActivityNotBuilt,
-    SearchNotBuilt,
-    not_built,
-)
 from pacha.local_api.started_bin import erase_due, started_bin
-from pacha.local_api.store_check_start import store_check_start
 from pacha.local_api.synchronisation_in_force import SynchronisationInForce
+from pacha.local_api.synchronisation_parts import synchronisation_wiring
 from pacha.media.adapters import ADAPTERS as MEDIA_ADAPTERS
-from pacha.media.adapters import (
-    MEDIA_STORE_FOLDER,
-    AnnotationAssignments,
-    RegisterViews,
-    recorded_paths,
-)
-from pacha.media.ports import MediaPorts
 from pacha.media.records import COORDINATOR_RECORD_TYPES as MEDIA_COORDINATOR_TYPES
-from pacha.media.service import MediaService
-from pacha.media.shared_copies import shared_copy_of
 from pacha.media.subscriber import MediaSubscriber
 from pacha.media.tables import open_own_file as open_media_file
-from pacha.models.adapters import ADAPTERS as MODELS_ADAPTERS
-from pacha.models.local_models import MODELS_FOLDER
-from pacha.models.ports import ModelsPorts
-from pacha.models.service import Models
 from pacha.models.subscriber import ModelsSubscriber
 from pacha.models.tables import open_own_file as open_models_file
 from pacha.publication.subscriber import PublicationSubscriber
 from pacha.publication.tables import open_own_file as open_publication_file
 from pacha.shared_kernel.bus import ArrivedRecords, RecordBus, Subscriber, WaitingRecords
 from pacha.shared_kernel.dtos import SharedFolder
-from pacha.shared_kernel.enumerations import (
-    FolderKind,
-    RestartReason,
-    TaskKind,
-)
+from pacha.shared_kernel.enumerations import FolderKind
 from pacha.shared_kernel.files import Module, OwnFile
-from pacha.shared_kernel.identifiers import ComputerKeyId, PersonId, TaskId
+from pacha.shared_kernel.identifiers import ComputerKeyId
 from pacha.shared_kernel.services import (
     OUTBOX_FILE,
     FolderRule,
@@ -106,41 +78,20 @@ from pacha.shared_kernel.services import (
     TrustedClock,
     TypeFolderRule,
 )
-from pacha.shared_kernel.views import (
-    AnswerView,
-    AssignmentView,
-    BatchView,
-    CardView,
-    ComputerView,
-    DeploymentView,
-    MediaView,
-    OrganisationView,
-    OwnerFile,
-    PeopleView,
-    StoreRoomView,
-    SyncView,
-    TimeLimitView,
-)
+from pacha.shared_kernel.views import OwnerFile, PeopleView, StoreRoomView
 from pacha.shared_kernel.work import BackgroundWork
 from pacha.synchronisation.adapters import ADAPTERS as SYNCHRONISATION_ADAPTERS
 from pacha.synchronisation.adapters.clock import MonotonicStopwatch
-from pacha.synchronisation.adapters.coordinator_files import CoordinatorFiles
-from pacha.synchronisation.adapters.disk_lock import OsDiskLock
-from pacha.synchronisation.adapters.lock_marks import LockMarkFiles
 from pacha.synchronisation.adapters.notaries import PACHA_NOTARIES, NotaryList, Rfc3161StampChecker
 from pacha.synchronisation.adapters.rclone import RcloneStorageProvider
 from pacha.synchronisation.automatic import AutomaticExchanges, FoundedMember, Synchronises
-from pacha.synchronisation.domain import LocalSettings
 from pacha.synchronisation.exchange_sources import (
-    ExchangeParts,
     ExchangeServices,
     FolderList,
-    FoundedExchange,
     NoExtraKeys,
     ThisComputersWaiting,
 )
 from pacha.synchronisation.exchange_store import ArrivalHistory
-from pacha.synchronisation.media_upload import UploadParts
 from pacha.synchronisation.ports import (
     SecretStore,
     StorageProviderPort,
@@ -148,15 +99,13 @@ from pacha.synchronisation.ports import (
 )
 from pacha.synchronisation.records import COORDINATOR_RECORD_TYPES as SYNC_COORDINATOR_TYPES
 from pacha.synchronisation.role_matrix import ROLE_MATRIX
-from pacha.synchronisation.room_ports import StoreNotices
 from pacha.synchronisation.schedule import UrgentActs
-from pacha.synchronisation.service import Collaborators, Synchronisation
 from pacha.synchronisation.subscriber import SynchronisationSubscriber
 from pacha.synchronisation.tables import open_own_file as open_synchronisation_file
 
 if TYPE_CHECKING:
-    from pacha.desktop_shell.ports import DiskLockPort as ShellDiskLockPort
-    from pacha.desktop_shell.ports import ShellReadings
+    from pacha.annotation.service import Annotation
+    from pacha.shared_kernel.identifiers import PersonId
 
 # CoreThread moved to core_thread.py, and every caller that imports it from here keeps working.
 __all__ = ["CoreThread"]
@@ -168,335 +117,6 @@ class HoldsSubscriber(Protocol):
     @property
     def subscriber(self) -> Subscriber:
         """The kernel's subscriber of the module."""
-
-
-@dataclass(frozen=True, slots=True)
-class ComposedModule:  # pylint: disable=too-many-instance-attributes  # One field per part a service takes.
-    """What the start-up gives a module's service when it makes it.
-
-    Attributes:
-        module: The module.
-        own: The module's own file, open for writing (D-1057).
-        outbox: The outbox, where every new record waits until it is sent (D-577).
-        bus: The bus that hands each record to its subscribers (D-1056).
-        adapters: The module's table of ports and adapters, or None while it has none.
-        changes: Where the Desktop shell names each list that changed (D-1059).
-        clock: The time that PACHA trusts (D-371).
-        folder: PACHA's data folder, whose disk the disk lock checks (D-959).
-        people: Synchronisation's view of each person's status and roles in force (D-1038).
-        key: This computer's key, which names the author's computer in every record (D-580).
-        work: The Desktop shell's list of background work, where a module starts its long work
-            (D-1059).
-        exchange: The services outside PACHA that the exchange of Synchronisation and membership
-            uses (D-583).
-        storage: Synchronisation and membership's storage provider, over the exchange's store,
-            which outlives a new composition of the services.
-        secrets: The operating system's secure store, one for the whole core (D-885).
-        releases: What the Desktop shell offers and downloads a version of PACHA with, one for the
-            whole core so that a download in flight outlives a new composition (D-592).
-        apart: The threads of long work, whose writes return to the core's thread (D-1059).
-        rclone: Names each path of the store as rclone reaches it; None when no rclone runs.
-        notices: The Desktop shell's notices about the cloud store: the room, the record files and
-            the media files that the check finds (UC-10 E3.2, E27.1, E20.1, E24.1).
-        after_exchange: Where the module's wiring adds the start of its work once an exchange
-            completed; every module of one composition shares the registry, which the core reads
-            when the composition is done.
-    """
-
-    module: Module
-    own: Any
-    outbox: RecordOutbox
-    bus: RecordBus
-    adapters: object | None
-    changes: ListChanges
-    clock: TrustedClock
-    folder: Path
-    people: PeopleView
-    key: ComputerKeyId
-    work: BackgroundWork
-    exchange: ExchangeServices
-    storage: StorageProviderPort
-    secrets: SecretStore
-    releases: Releases
-    apart: ThreadsApart
-    rclone: RcloneNames | None
-    notices: StoreNotices | None = None
-    after_exchange: ExchangeStarts = field(default_factory=ExchangeStarts)
-
-
-def _media_view(folder: Path) -> MediaView:
-    # Media's view reads the sequences of a batch through Annotation's view and a camera's
-    # deployments through the Field register's, since only their files keep them; every view
-    # opens its file read-only (D-1057). Media's view looks for each medium's file in the
-    # folder that Media's store uses, so the view and the store agree on what lies here.
-    batches = BatchView(OwnerFile.of(folder, Module.ANNOTATION))
-    deployments = DeploymentView(OwnerFile.of(folder, Module.FIELD_REGISTER))
-    media = OwnerFile.of(folder, Module.MEDIA)
-    return MediaView(media, batches, deployments, local_store=folder / MEDIA_STORE_FOLDER)
-
-
-type ActFinder = Callable[[TaskId, dt.datetime], RestartReason | None]
-
-RESTARTING_ACTS: Final[Mapping[TaskKind, ActFinder]] = MappingProxyType({})
-"""For each kind of task, the reading that finds an act since the task stopped that makes its
-retry start from the beginning.
-
-Such an act anonymises, blanks, erases or marks the task's data (UC-50 V2.2). No module records
-one yet, so the table is empty; the task that builds the first such act adds its view's reading
-here as one line (C13 of D-1066)."""
-
-type FactsFinder = Callable[[TaskId], OutsideFacts]
-
-NO_OUTSIDE_FACTS: Final = OutsideFacts(None, None, None)
-"""The facts of a task that no module holds, as the shell's port gives them."""
-
-FACTS_OF_TASKS: Final[Mapping[TaskKind, FactsFinder]] = MappingProxyType({})
-"""For each kind of task, the reading that gives what its module knows about a task of that kind.
-
-These facts are the organisation's name and, for an upload, the days left at the storage's daily
-limit and the room its photos take on this computer (UC-50 main.2). No module serves them through
-a view yet, so the table is empty and every task shows none. The task that builds a kind's facts
-adds its view's reading here as one line, such as the reading of an upload's days and room
-(C13 of D-1066)."""
-
-
-class ViewReadings:
-    """Serves the Desktop shell's readings from the other modules' read-only views (D-1038).
-
-    Until a module serves a reading, the planner's ruling of 18 November 2026 under D-1114 gives
-    it an answer. A task gets the facts that no module holds, so the list of background work keeps
-    answering, since the main journey follows its import there (UC-50). An evaluation's finished
-    runs raise NotImplementedError, so only an evaluation's cancel warning answers 501.
-    """
-
-    def __init__(self, people: PeopleView) -> None:
-        """Read through Synchronisation's people view.
-
-        Args:
-            people: The view of each person's roles in force.
-        """
-        self._people = people
-
-    def access_in_force(self, person: PersonId) -> bool:
-        """Tell whether a person still holds access, that is a role in force (UC-50 V3.1).
-
-        Args:
-            person: The person.
-
-        Returns:
-            True while she holds a role in force.
-        """
-        return bool(self._people.roles_in_force(person))
-
-    def event_since(self, task: TaskId, kind: TaskKind, since: dt.datetime) -> RestartReason | None:
-        """Find an act since a task stopped that makes its retry start from the beginning.
-
-        Args:
-            task: The task.
-            kind: What the task does, which picks the reading of ``RESTARTING_ACTS``.
-            since: When the task stopped, by PACHA's trusted time (D-371).
-
-        Returns:
-            The act's reason, or None when no reading covers the kind or none finds an act.
-        """
-        find = RESTARTING_ACTS.get(kind)
-        return None if find is None else find(task, since)
-
-    def facts_of(self, task: TaskId, kind: TaskKind) -> OutsideFacts:
-        """Give what the module that runs a task knows about it and the shell does not keep.
-
-        Args:
-            task: The task.
-            kind: What the task does, which picks the reading of ``FACTS_OF_TASKS``.
-
-        Returns:
-            The facts that the kind's reading gives, or ``NO_OUTSIDE_FACTS`` when no reading
-            covers the kind.
-        """
-        find = FACTS_OF_TASKS.get(kind)
-        return NO_OUTSIDE_FACTS if find is None else find(task)
-
-    def time_of_finished_runs(self, evaluation: TaskId) -> dt.timedelta:
-        """Refuse to give an evaluation's finished runs, since Models and datasets serves no view.
-
-        The runs come from Models and datasets once its task builds evaluations (UC-32).
-
-        Args:
-            evaluation: The evaluation's task.
-
-        Raises:
-            NotImplementedError: Always.
-        """
-        del evaluation  # No view reads the runs.
-        not_built("the finished runs of an evaluation")
-
-
-def _annotation(parts: ComposedModule) -> Annotation:
-    return Annotation(
-        parts.own,
-        outbox=HandingOutbox(parts.outbox, parts.bus),
-        clock=parts.clock,
-        key=parts.key,
-        reads=PartitionViews(parts.own, OwnerViews.in_folder(parts.folder)),
-        # A lock's marks live in the coordinators' folder of the store that the exchange reaches
-        # (D-904, D-354), so a computer of no organisation answers that the store is unavailable.
-        heartbeats=LockMarkFiles(parts.exchange.cloud, parts.exchange.folders),
-        # The unsaved work lives in Annotation's own file, where no replay clears it (D-1050).
-        work=LocalWorkTables(parts.own),
-        people=parts.people,
-        media=_media_view(parts.folder),
-        # The take measures the folder that Media's store makes when the core opens, so the take
-        # and Media's MediaStore.free_space measure one disk (UC-01 E5, D-593).
-        store=ANNOTATION_ADAPTERS.local_store(parts.folder / MEDIA_STORE_FOLDER, parts.own),
-        # Media lists the backups that still hold an erased text from the erasure's own row
-        # (UC-45 V7.3, D-958).
-        backups=ANNOTATION_ADAPTERS.backups(parts.own),
-        # The consensus rule gives a batch's limit, and the tasks that derive the state of a
-        # field serve it. Until then no limit is known, so no take is refused for one (D-901).
-        limits=None,
-        # A specialist's escalation takes the days of her role grant while it is in force, which
-        # Synchronisation's file holds and the trusted clock dates (D-270, D-278, D-1038).
-        time_limits=TimeLimitView(OwnerFile.of(parts.folder, Module.SYNCHRONISATION), parts.clock),
-    )
-
-
-def _synchronisation(parts: ComposedModule) -> Synchronisation:
-    adapters = SYNCHRONISATION_ADAPTERS
-    secrets = parts.secrets
-    # The founding and the exchange reach one cloud store, so the files that a founding writes
-    # are the ones that the exchange lists (D-263, D-583).
-    exchange = FoundedExchange(
-        ExchangeParts(
-            own=parts.own,
-            outbox=parts.outbox,
-            bus=parts.bus,
-            work=parts.work,
-            clock=parts.clock,
-            secrets=secrets,
-            services=parts.exchange,
-            outgoing=parts.folder / OUTGOING_FOLDER,
-            notices=parts.notices,
-            # The upload reads the card files through Media's view and writes a GPS photo's
-            # shared copy with Media's own function, so both modules make the same bytes
-            # (D-881, C14 of D-1066). It sends on a thread of its own (D-1059).
-            uploads=UploadParts(
-                media=_media_view(parts.folder), shared_copy_of=shared_copy_of, apart=parts.apart
-            ),
-        )
-    )
-    collaborators = Collaborators(
-        storage=parts.storage,
-        secrets=secrets,
-        clock=parts.clock,
-        settings=LocalSettings(adapters.interface_locale()),
-        outbox=parts.outbox,
-        bus=parts.bus,
-        assignments=AssignmentView(OwnerFile.of(parts.folder, Module.ANNOTATION)),
-        disk_lock=OsDiskLock(parts.folder),
-        exchange=exchange,
-        activity=PersonActivityNotBuilt(),
-        waiting=ThisComputersWaiting(parts.own, parts.outbox, parts.exchange.folders, secrets),
-    )
-    return Synchronisation(parts.own, collaborators)
-
-
-def _field_register(parts: ComposedModule) -> FieldRegister:
-    adapters = REGISTER_ADAPTERS
-    store = adapters.secret_store()
-    # The client app's second copy lives in the coordinators' folder of the store that the
-    # exchange reaches, which only coordinators open (D-354, D-677).
-    folder = adapters.coordinators_folder(
-        CoordinatorFiles(parts.exchange.cloud, parts.exchange.folders)
-    )
-    ports = RegisterPorts(
-        outbox=HandingOutbox(parts.outbox, parts.bus),
-        clock=parts.clock,
-        key=parts.key,
-        organisations=OrganisationView(OwnerFile.of(parts.folder, Module.SYNCHRONISATION)),
-        cards=CardView(OwnerFile.of(parts.folder, Module.MEDIA)),
-        confirmed_times=_media_view(parts.folder),
-        media=_media_view(parts.folder),
-        people=parts.people,
-        answers=AnswerView(OwnerFile.of(parts.folder, Module.ANNOTATION)),
-        photo_names=_media_view(parts.folder),
-        epicollect=adapters.epicollect(EpicollectParts(parts.own, store, folder), adapters.address),
-        secrets=store,
-        coordinators_folder=folder,
-    )
-    return FieldRegister(parts.own, ports)
-
-
-def _models(parts: ComposedModule) -> Models:
-    unbuilt = ModelsPartsNotBuilt()
-    ports = ModelsPorts(
-        outbox=HandingOutbox(parts.outbox, parts.bus),
-        clock=parts.clock,
-        key=parts.key,
-        organisations=OrganisationView(OwnerFile.of(parts.folder, Module.SYNCHRONISATION)),
-        source=MODELS_ADAPTERS.source(parts.folder / MODELS_FOLDER),
-        cloud=unbuilt,
-        room=_media_view(parts.folder),
-        cloud_files=unbuilt,
-        scopes=unbuilt,
-        runs=unbuilt,
-        values=unbuilt,
-        hardware=unbuilt,
-        people=parts.people,
-        datasets=unbuilt,
-    )
-    return Models(parts.own, ports)
-
-
-def _media(parts: ComposedModule) -> MediaService:
-    organisations = OrganisationView(OwnerFile.of(parts.folder, Module.SYNCHRONISATION))
-    register = OwnerFile.of(parts.folder, Module.FIELD_REGISTER)
-    store = MEDIA_ADAPTERS.media_store(parts.folder / MEDIA_STORE_FOLDER, recorded_paths(parts.own))
-    cloud = SignedInMediaCloud(parts.rclone, parts.exchange.folders)
-    ports = MediaPorts(
-        outbox=HandingOutbox(parts.outbox, parts.bus),
-        clock=parts.clock,
-        key=parts.key,
-        source=MEDIA_ADAPTERS.source_folder(),
-        store=store,
-        work=parts.work,
-        visits=MEDIA_ADAPTERS.card_visits(RegisterViews.over(register), organisations),
-        cloud=cloud,
-        organisations=organisations,
-        destination=SignedInBackupPlaces(parts.rclone, parts.exchange.folders, parts.folder),
-        # Models and the shell own a card's run and import task; Media reads their views (D-1057).
-        card_work=MEDIA_ADAPTERS.card_work(parts.folder),
-        # Annotation decides when a take counts and when its assignment ends, so Media reads
-        # both through Annotation's views, opened read-only (D-1057; UC-01 main.4).
-        assignments=AnnotationAssignments(
-            AssignmentView(OwnerFile.of(parts.folder, Module.ANNOTATION)),
-            BatchView(OwnerFile.of(parts.folder, Module.ANNOTATION)),
-        ),
-        changes=MediaPartsNotBuilt(),
-        # Synchronisation registers each computer's key with its person, so Media reads whose
-        # computer this is through its view, opened read-only (D-1057; UC-07 main.4).
-        computers=ComputerView(OwnerFile.of(parts.folder, Module.SYNCHRONISATION)),
-        people=parts.people,
-        cloud_holdings=SyncView(OwnerFile.of(parts.folder, Module.SYNCHRONISATION)),
-    )
-    # The check of the cloud store follows each completed exchange on a thread apart (UC-10 E20.1).
-    start = store_check_start(parts.own, ports, cloud, parts.apart, parts.notices)
-    parts.after_exchange.add(start)
-    return MediaService(parts.own, ports)
-
-
-def _desktop_shell(parts: ComposedModule) -> DesktopShell:
-    disk_lock: ShellDiskLockPort = ShellDiskLock(OsDiskLock(parts.folder))
-    readings: ShellReadings = ViewReadings(parts.people)
-    return DesktopShell(
-        parts.own,
-        parts.clock,
-        disk_lock,
-        readings,
-        people=parts.people,
-        pending_work=PendingWorkNotBuilt(parts.folder),
-        search=SearchNotBuilt(parts.folder),
-        releases=parts.releases,
-    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -521,25 +141,25 @@ WIRING: Final[Mapping[Module, ModuleWiring]] = MappingProxyType(
         Module.SYNCHRONISATION: ModuleWiring(
             open_synchronisation_file,
             SynchronisationSubscriber,
-            _synchronisation,
+            synchronisation_wiring,
             SYNCHRONISATION_ADAPTERS,
         ),
         Module.ANNOTATION: ModuleWiring(
-            open_annotation_file, AnnotationSubscriber, _annotation, ANNOTATION_ADAPTERS
+            open_annotation_file, AnnotationSubscriber, annotation_wiring, ANNOTATION_ADAPTERS
         ),
-        Module.MODELS: ModuleWiring(open_models_file, ModelsSubscriber, _models),
+        Module.MODELS: ModuleWiring(open_models_file, ModelsSubscriber, models_wiring),
         Module.FIELD_REGISTER: ModuleWiring(
             open_field_register_file,
             FieldRegisterSubscriber,
-            _field_register,
+            field_register_wiring,
             REGISTER_ADAPTERS,
         ),
-        Module.MEDIA: ModuleWiring(open_media_file, MediaSubscriber, _media, MEDIA_ADAPTERS),
+        Module.MEDIA: ModuleWiring(open_media_file, MediaSubscriber, media_wiring, MEDIA_ADAPTERS),
         Module.PUBLICATION: ModuleWiring(
             open_publication_file, PublicationSubscriber, publication_wiring
         ),
         Module.DESKTOP_SHELL: ModuleWiring(
-            open_desktop_shell_file, DesktopShellSubscriber, _desktop_shell
+            open_desktop_shell_file, DesktopShellSubscriber, desktop_shell_wiring
         ),
     },
 )
@@ -643,9 +263,6 @@ BEFORE_SYNCHRONISATION: Final = KernelPorts(
 
 The bus reads the exchange's history. The folder rule and the clock refuse, since no storage
 gives a folder or states the time (D-371). The running core composes its own ports instead."""
-
-OUTGOING_FOLDER: Final = "outgoing"
-"""The folder of PACHA's data folder where a packed record file waits until the store holds it."""
 
 _HAND_BACK_OVERDUE: Final = "hand_back_overdue_assignments"
 """The catalog's name of PACHA's hand-back, which the enforcement point reads (S1 of D-1061)."""

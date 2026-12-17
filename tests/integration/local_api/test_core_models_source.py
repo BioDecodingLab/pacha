@@ -21,7 +21,7 @@ import pytest
 from fastapi.testclient import TestClient
 from httpx2 import Response
 
-from pacha.local_api import core
+from pacha.local_api import models_parts
 from pacha.local_api.app import create_app
 from pacha.local_api.changes import ChangeFeed
 from pacha.local_api.core import Core, CoreThread, KernelPorts
@@ -146,7 +146,7 @@ def imports(module_files: ModuleFiles, monkeypatch: pytest.MonkeyPatch) -> Itera
             ADAPTERS,
             source=lambda root: ModelSource(root, table=(line, checkpoint), download=download),
         )
-        monkeypatch.setattr(core, "MODELS_ADAPTERS", local)
+        monkeypatch.setattr(models_parts, "MODELS_ADAPTERS", local)
 
         def free(room: int) -> None:
             # A real disk's room changes while other tests write, so the test sets the figure.

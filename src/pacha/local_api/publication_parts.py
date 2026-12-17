@@ -1,8 +1,8 @@
 """Compose the service of Publication and analysis from the parts that the start-up gives it.
 
-The core composes every module's service in ``core.py``. Publication's composition lives here, so
-the later tasks of the export can add the parts that only the export needs, such as DuckDB's files
-and the destination, without growing that file past Pylint's limit of 1,000 lines.
+Each module's service is composed in a file of its own beside ``core.py``. A later task of the
+export adds here the parts that only the export needs, such as DuckDB's files and the destination,
+and changes no other module's composition.
 """
 
 from pathlib import Path
@@ -21,8 +21,9 @@ from pacha.shared_kernel.views import OrganisationView, OwnerFile
 class PublicationParts(Protocol):
     """The parts of the start-up's composition that Publication's service reads.
 
-    The core's ``ComposedModule`` offers them; a protocol names them here, because this module
-    may not import ``core.py``, which imports this module.
+    The start-up's ``ComposedModule`` offers them. The protocol names the five parts that
+    Publication reads, so the builder's signature shows what the service needs and none of the
+    parts that only the other modules take.
     """
 
     @property
