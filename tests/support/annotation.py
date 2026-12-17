@@ -24,6 +24,7 @@ from pacha.annotation.subscriber import AnnotationSubscriber
 from pacha.annotation.tables import open_own_file
 from pacha.shared_kernel.bus import RecordBus
 from pacha.shared_kernel.dtos import (
+    AgreementScope,
     DoubtfulFieldView,
     HeightBand,
     MediaView,
@@ -214,6 +215,7 @@ class FakeReads:  # pylint: disable=too-many-instance-attributes  # One fake ser
 
     Attributes:
         covered: The sequences of each scope; a scope the test did not give reads the registries.
+        agreed: The sequences of each scope of agreement; a scope the test did not give has none.
         by_station: The sequences of each station.
         by_deployment: The sequences of each deployment.
         by_set: The sequences of each prioritised set.
@@ -226,6 +228,7 @@ class FakeReads:  # pylint: disable=too-many-instance-attributes  # One fake ser
     """
 
     covered: dict[PartitionScope, frozenset[SequenceId]] = field(default_factory=dict)
+    agreed: dict[AgreementScope, frozenset[SequenceId]] = field(default_factory=dict)
     by_station: dict[StationId, set[SequenceId]] = field(default_factory=dict)
     by_deployment: dict[DeploymentId, set[SequenceId]] = field(default_factory=dict)
     by_set: dict[PrioritisedSetId, set[SequenceId]] = field(default_factory=dict)
@@ -269,6 +272,17 @@ class FakeReads:  # pylint: disable=too-many-instance-attributes  # One fake ser
         for batch in scope.batches:
             found |= self.by_batch[batch]
         return frozenset(found)
+
+    def sequences_in(self, scope: AgreementScope) -> frozenset[SequenceId]:
+        """Give the sequences of a scope of agreement that the test arranged.
+
+        Args:
+            scope: The scope.
+
+        Returns:
+            Its sequences, none for a scope that the test did not give.
+        """
+        return self.agreed.get(scope, frozenset())
 
     def survey_code(self, survey: SurveyId) -> str:
         """Give the code of every survey.

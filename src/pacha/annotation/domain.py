@@ -4273,13 +4273,48 @@ class FieldOfASequence:
         """
         raise NotImplementedError
 
-    def open_for(self, coordinator: PersonId) -> "ShownField":
-        """Delegated step: carries out part of an operation on the data this object holds.
+    def was_shown_by(self, coordinator: PersonId) -> bool:
+        """Tell whether the coordinator already showed the answers of this field on purpose.
+
+        Steps that call it: open_field_answers 3, open_sequence_answers 3 and
+        open_field_disagreements 4, which skip such a field (A91).
+
+        Args:
+            coordinator: The coordinator.
+
+        Returns:
+            True when she is among the people who showed it.
+        """
+        return coordinator in self.shown_by
+
+    def open_for(
+        self, coordinator: PersonId, shown_at: dt.datetime, *, closes_answers: bool = False
+    ) -> "ShownField":
+        """Show the coordinator the answers of this field, which she asks for on purpose.
+
+        The design reads the trusted time inside this step. A domain class reads no clock, so the
+        service reads it once for the whole act and passes it here (D-371).
 
         Steps that call it: open_field_messages 3, open_field_answers 3, open_sequence_answers 3 and
         open_field_disagreements 4.
+
+        Args:
+            coordinator: The coordinator who shows the answers.
+            shown_at: The trusted time of the act.
+            closes_answers: Whether she shows the whole sequence, which closes her answers on it
+                (D-1018).
+
+        Returns:
+            The shown field.
+
+        Raises:
+            ValueError: When she already showed this field, because the act gives one shown field
+                to each field she opens and a second one would add no fact (C9 of D-1066).
         """
-        raise NotImplementedError
+        if self.was_shown_by(coordinator):
+            message = f"coordinator {coordinator} already showed the answers of field {self.id}"
+            raise ValueError(message)
+        return ShownField.create(self, coordinator, shown_at, closes_answers=closes_answers)
 
     def enter_review_queue(self, expert: PersonId, doubt: Doubt) -> list[Record]:
         """Delegated step: carries out part of an operation on the data this object holds.
@@ -5519,18 +5554,114 @@ class ShownField:
 
     For a coordinator who is also an expert, the field then leaves her review work (D-744); for one
     who still had to answer its sequence, her answers on that sequence close (D-1018).
+
+    Attributes:
+        shown_at: When she showed the answers; her own answer on the field after this time is not
+            blind.
+        id: The identifier of the shown field's record (D-580).
+        field_of_a_sequence: The field whose answers she showed (A91).
+        sequence: The field's sequence, which the record names so that a computer closes her
+            answers on it even before the field's own record arrives (D-1091).
+        person: The coordinator who showed them (A91). The record's author is the same person.
+        closes_answers: Whether she showed the answers of the whole sequence, so her answers on
+            it close (D-1018). Showing one field keeps her answers as they are (D-744).
     """
 
     shown_at: dt.datetime
+    id: RecordId
+    field_of_a_sequence: FieldOfASequenceId
+    sequence: SequenceId
+    person: PersonId
+    closes_answers: bool
+
+    record_type: ClassVar[str] = "ShownField"
+
+    def __init__(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # A shown field has these parts.
+        self,
+        identifier: RecordId,
+        field_of_a_sequence: FieldOfASequenceId,
+        sequence: SequenceId,
+        person: PersonId,
+        shown_at: dt.datetime,
+        *,
+        closes_answers: bool = False,
+    ) -> None:
+        """Start the shown field of one field and one coordinator.
+
+        Args:
+            identifier: The identifier of the record that carries it.
+            field_of_a_sequence: The field whose answers she showed.
+            sequence: The field's sequence.
+            person: The coordinator.
+            shown_at: The trusted time of the act, with its zone.
+            closes_answers: Whether the act shows the whole sequence.
+
+        Raises:
+            ValueError: When the time carries no zone, since a shown field is dated by the
+                trusted clock and a bare time could be any instant (D-371).
+        """
+        if shown_at.utcoffset() is None:
+            message = f"the shown field {identifier} is dated {shown_at}, which has no time zone"
+            raise ValueError(message)
+        self.id = identifier
+        self.field_of_a_sequence = field_of_a_sequence
+        self.sequence = sequence
+        self.person = person
+        self.shown_at = shown_at
+        self.closes_answers = closes_answers
 
     @classmethod
-    def create(cls, field: ObservationFieldId, person: PersonId, shown_at: dt.datetime) -> Self:
-        """Creates an object of this class with its mandatory attributes and links.
+    def create(
+        cls,
+        field: "FieldOfASequence",
+        person: PersonId,
+        shown_at: dt.datetime,
+        *,
+        closes_answers: bool = False,
+    ) -> Self:
+        """Create the shown field of a field of a sequence, with an identifier of its own.
+
+        The class diagram types the field as an observation field, and the sequence diagrams pass
+        the field of a sequence itself (``field=self``), so the step takes that object. An
+        observation field alone would name no sequence and no animal.
 
         Steps that call it: open_field_messages 3.2, open_field_answers 3.2, open_sequence_answers
         3.2 and open_field_disagreements 4.2.
+
+        Args:
+            field: The field of a sequence whose answers she shows.
+            person: The coordinator.
+            shown_at: The trusted time of the act, which the identifier takes as its time.
+            closes_answers: Whether the act shows the whole sequence.
+
+        Returns:
+            The shown field.
         """
-        raise NotImplementedError
+        return cls(
+            RecordId(new_record_id(shown_at)),
+            field.id,
+            field.sequence,
+            person,
+            shown_at,
+            closes_answers=closes_answers,
+        )
+
+    def body(self) -> dict[str, JsonValue]:
+        """Write the shown field as the body of its record.
+
+        The person stays out: the record's author is the coordinator, and a handler that read
+        another person from the body would let one coordinator take a field out of another's
+        review work (D-190).
+
+        Returns:
+            The shown field's fields as JSON values.
+        """
+        return {
+            "field_of_a_sequence": str(self.field_of_a_sequence),
+            "sequence": str(self.sequence),
+            "shown_at": _instant(self.shown_at),
+            "closes_answers": self.closes_answers,
+        }
 
 
 # pylint: disable-next=too-many-public-methods,abstract-method,too-many-instance-attributes  # The design gives each method and attribute. Its inherited bodies are skeletons.

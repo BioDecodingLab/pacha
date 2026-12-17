@@ -761,7 +761,14 @@ TABLES: Final = Tables(
         (
             'CREATE TABLE "shown_field" (\n'
             '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the ShownField\n'
-            '  "shown_at" TEXT NOT NULL -- DateTime\n'
+            '  "shown_at" TEXT NOT NULL, -- DateTime\n'
+            "  -- A91: FieldOfASequence, whose answers she showed\n"
+            '  "field_of_a_sequence" TEXT NOT NULL,\n'
+            '  "person" TEXT NOT NULL, -- A91: PersonId, the coordinator who showed them\n'
+            '  "sequence" TEXT NOT NULL, -- SequenceId: the field\'s sequence\n'
+            "  -- bool: she showed the whole sequence, so her answers close\n"
+            '  "closes_answers" INTEGER NOT NULL\n'
+            '    CHECK ("closes_answers" IN (0, 1))\n'
             ") STRICT"
         ),
         (
@@ -996,6 +1003,14 @@ TABLES: Final = Tables(
         (
             'CREATE INDEX "role_average_by_calibration_role"\n'
             '  ON "role_average" ("calibration", "role")'
+        ),
+        (
+            'CREATE INDEX "shown_field_by_field_of_a_sequence"\n'
+            '  ON "shown_field" ("field_of_a_sequence")'
+        ),
+        (
+            'CREATE INDEX "shown_field_by_sequence_person"\n'
+            '  ON "shown_field" ("sequence", "person")'
         ),
         ('CREATE INDEX "species_by_group"\n  ON "species" ("group")'),
         ('CREATE INDEX "species_by_taxonomic_group"\n  ON "species" ("taxonomic_group")'),

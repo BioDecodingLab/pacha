@@ -50,6 +50,14 @@ _AHEAD: Final = (
     "what the consensus rule puts ahead, which the second and third evidence levels take (D-530)"
 )
 
+# A coordinator shows the answers of a field on purpose, and the shown field then names the field
+# and the person (A91), because the class diagram gives the association class only its time. The
+# sequence and the mark of the whole sequence tell which of her answers close (D-744, D-1018).
+_SHOWN: Final = (
+    "D-744, D-782 and D-1018: a shown field links its field to the coordinator who showed it and "
+    "says whether she showed the whole sequence"
+)
+
 ADDITIONS: Final[tuple[Addition, ...]] = (
     Addition(
         "annotation_batch",
@@ -309,6 +317,19 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
             required("record", "TEXT", "RecordId: the first record that withdrew it"),
         ),
         key=("sequence",),
+    ),
+    Addition(
+        "shown_field",
+        _SHOWN,
+        (
+            required(
+                "field_of_a_sequence", "TEXT", "A91: FieldOfASequence, whose answers she showed"
+            ),
+            required("person", "TEXT", "A91: PersonId, the coordinator who showed them"),
+            required("sequence", "TEXT", "SequenceId: the field's sequence"),
+            flag("closes_answers", "bool: she showed the whole sequence, so her answers close"),
+        ),
+        indexes=(("field_of_a_sequence",), ("sequence", "person")),
     ),
     Addition(
         "unsaved_answer",

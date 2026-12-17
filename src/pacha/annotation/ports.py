@@ -9,7 +9,13 @@ from typing import Protocol
 
 from pacha.annotation.domain import LocalWork, SequenceFacts
 from pacha.shared_kernel import dtos
-from pacha.shared_kernel.dtos import PartitionRequest, PartitionScope, SequenceAnswer, UnsavedWork
+from pacha.shared_kernel.dtos import (
+    AgreementScope,
+    PartitionRequest,
+    PartitionScope,
+    SequenceAnswer,
+    UnsavedWork,
+)
 from pacha.shared_kernel.enumerations import BatchKind
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
@@ -204,6 +210,24 @@ class PartitionReads(Protocol):
 
         Returns:
             Every sequence of the level.
+        """
+
+    def sequences_in(self, scope: AgreementScope) -> frozenset[SequenceId]:
+        """List the sequences that a scope of agreement covers, bounded by its period.
+
+        The design reads them through Media's view with ``get_scope_sequences``, whose body is a
+        skeleton and which needs the surveys and the batches too, so the module asks for them
+        through this port as a partition does (D-1038, C12 of D-1066). The scope's levels are
+        alternatives: a sequence belongs when its survey, its deployment, one of its batches or
+        one of its people names it, and the period then bounds the day it was taken (UC-09 main.1).
+
+        Steps that call it: open_field_disagreements 2.
+
+        Args:
+            scope: The surveys, deployments, batches and people of the measure, and its period.
+
+        Returns:
+            Every sequence of the scope.
         """
 
     def survey_code(self, survey: SurveyId) -> str:
