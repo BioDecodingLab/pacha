@@ -54,7 +54,7 @@ _RULE_ROWS: Final = (
     "SELECT id, sensitive FROM species ORDER BY id",
 )
 # The rows that the scene writes by hand, since no merged task writes them from records.
-_SEEDED: Final = ("species_group", "threat_category_proposal")
+_SEEDED: Final = ("species_group",)
 
 
 def _rows(world: PartitionWorld) -> list[list[tuple[object, ...]]]:
@@ -90,7 +90,9 @@ def test_the_first_change_counts_at_arrival_and_another_computer_derives_its_row
         checked = write_and_check(world, signer, tmp_path / "files" / "rule.jsonl")
 
         world.arrive(first, rival)
-        fresh.arrive(scene.founding, scene.species_record, first, rival)
+        fresh.arrive(scene.founding)
+        fresh.arrive_in_one_file(scene.species_record, scene.proposal_record)
+        fresh.arrive(first, rival)
 
         assert waiting == [(1, 1)]
         assert checked.verdict is FileVerdict.ACCEPTED
@@ -129,6 +131,7 @@ def test_a_replay_after_an_earlier_change_lands_late_gives_another_computer_s_ro
         fresh.history.land(
             arrival(scene.founding, 1),
             arrival(scene.species_record, 2),
+            arrival(scene.proposal_record, 2),
             arrival(earlier, 5),
             arrival(taking, 10),
         )
@@ -161,6 +164,7 @@ def test_a_replay_gives_the_proposal_to_an_earlier_change_that_takes_it_in_too(
         fresh.history.land(
             arrival(scene.founding, 1),
             arrival(scene.species_record, 2),
+            arrival(scene.proposal_record, 2),
             arrival(earlier, 5),
             arrival(taking, 10),
         )
@@ -202,6 +206,7 @@ def test_a_replay_that_stops_counting_a_version_returns_its_proposal_and_its_spe
         fresh.history.land(
             arrival(scene.founding, 1),
             arrival(scene.species_record, 2),
+            arrival(scene.proposal_record, 2),
             arrival(value, 3),
             arrival(late, 5),
             not_counted,
@@ -234,6 +239,7 @@ def test_a_species_whose_value_arrives_after_the_version_takes_the_version_s_mar
         fresh.history.land(
             arrival(scene.founding, 1),
             arrival(scene.species_record, 2),
+            arrival(scene.proposal_record, 2),
             arrival(taking, 10),
             arrival(value, 12),
         )
@@ -269,12 +275,8 @@ def test_a_version_leaves_a_rejected_proposal_rejected(tmp_path: Path) -> None:
     with PartitionWorld.open(tmp_path) as world:
         scene = RuleScene.found(world)
         reason = "The national list was revised"
-        with world.own.transaction() as connection:
-            connection.execute(
-                "UPDATE threat_category_proposal SET state = 'Rejected', rejection_reason = ?"
-                " WHERE id = ?",
-                (reason, str(scene.proposal)),
-            )
+        world.service.reject_threat_category_proposal(scene.coordinator, scene.proposal, reason)
+        world.arrive(scene.written())
 
         scene.change()
 

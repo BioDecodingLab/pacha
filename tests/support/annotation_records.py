@@ -101,7 +101,11 @@ def _subscriber(rebuilt: OwnFile, live: PartitionWorld | None) -> Subscriber:
     if live is None:
         return AnnotationSubscriber(rebuilt).subscriber
     return AnnotationSubscriber(
-        rebuilt, limits=live.limits, experts=live.experts, coordinators=live.coordinators
+        rebuilt,
+        limits=live.limits,
+        experts=live.experts,
+        people=live.people,
+        coordinators=live.coordinators,
     ).subscriber
 
 

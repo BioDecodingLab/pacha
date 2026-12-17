@@ -156,6 +156,7 @@ from pacha.annotation.errors import (
     PersonAlreadyHoldsBatch,
     PersonHasNothingLeftInBatch,
     PersonMayNotHoldBatch,
+    ProposalNoLongerPending,
     RecipientCannotReceive,
     ReviewBatchNothingLeft,
     RuleChangedMeanwhile,
@@ -459,6 +460,9 @@ from pacha.shared_kernel.enumerations import (
     SequenceOrder,
     TakeResult,
     TaxonRank,
+    ThreatCategory,
+    ThreatCategoryProposalState,
+    ThreatList,
     TrackKind,
     TrackOrigin,
 )
@@ -9148,7 +9152,27 @@ class Annotation:
             ProposalNoLongerPending: A rule version took the proposal in, or another coordinator
                 rejected it, after the list showed it (UC-37 E2, I-75).
         """
-        raise NotImplementedError
+        a_proposal = self._find_threat_category_proposal(threat_category_proposal)
+        if a_proposal.get_state() is not ThreatCategoryProposalState.PENDING:
+            message = f"the proposal {threat_category_proposal} is {a_proposal.state.value} already"
+            raise ProposalNoLongerPending(message)
+        made_at = self._clock.now()
+        rejected_proposal = a_proposal.reject(reason)
+        # The rejection is a later record of the proposal's type that supersedes the proposal's
+        # own record, so the history keeps the proposal as the expert gave it (D-265, D-580).
+        # The rejection counts only once it arrives first (UC-37 V3.2, D-370).
+        self._outbox.append(
+            Record(
+                identifier=RecordId(new_record_id(made_at)),
+                type=rejected_proposal.record_type,
+                version=1,
+                author=coordinator,
+                key=self._key,
+                time=made_at,
+                superseded_record=RecordId(rejected_proposal.id),
+                body=rejected_proposal.body(),
+            )
+        )
 
     def release_batch(self, coordinator: PersonId, batch: BatchId) -> None:
         """Puts a batch back on the offer after it was held off.
@@ -14121,8 +14145,37 @@ class Annotation:
         """Basic query: returns stored data and changes nothing.
 
         Steps that call it: reject_threat_category_proposal 2.
+
+        Args:
+            proposal: The proposal she chose from the list.
+
+        Returns:
+            The proposal with the state that the arrived records give it on this computer, and
+            her own rejection that waits (pacha.annotation.proposal_states).
+
+        Raises:
+            UnknownIdentifierError: No proposal of that identifier shows on this computer.
         """
-        raise NotImplementedError
+        row = self._own.connection.execute(
+            "SELECT species, threat_list, category, state, rejection_reason, proposed_by"
+            " FROM threat_category_proposal WHERE id = ?",
+            (str(proposal),),
+        ).fetchone()
+        if row is None:
+            # The caller owns P2: she chose the proposal from the list, so the local API answers a
+            # missing one with 404.
+            message = f"the threat category proposal {proposal} is not on this computer"
+            raise UnknownIdentifierError(message)
+        species, threat_list, category, state, rejection_reason, proposed_by = row
+        return ThreatCategoryProposal(
+            id=proposal,
+            species=SpeciesId(UUID(str(species))),
+            threat_list=ThreatList(str(threat_list)),
+            category=ThreatCategory(str(category)),
+            state=ThreatCategoryProposalState(str(state)),
+            rejection_reason=None if rejection_reason is None else str(rejection_reason),
+            proposed_by=PersonId(UUID(str(proposed_by))),
+        )
 
     def _find_track(self, track: TrackId) -> Track:
         """Basic query: returns stored data and changes nothing.

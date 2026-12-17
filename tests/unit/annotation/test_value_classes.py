@@ -12,6 +12,7 @@ import uuid
 import pytest
 
 from pacha.annotation.domain import (
+    REJECTION_REASON,
     FieldValue,
     ObservationField,
     Species,
@@ -122,6 +123,18 @@ def test_the_body_of_a_proposal_names_its_species_its_list_its_category_and_its_
         "category": "Vulnerable",
         "proposed_by": str(_PERSON),
     }
+
+
+def test_a_rejection_gives_the_proposal_rejected_and_adds_only_her_reason_to_its_body() -> None:
+    proposal = _species().propose(_PERSON, ThreatList.IUCN, ThreatCategory.VULNERABLE, made_at=_NOW)
+
+    rejected = proposal.reject("Listed already")
+
+    assert (rejected.state, rejected.rejection_reason) == (
+        ThreatCategoryProposalState.REJECTED,
+        "Listed already",
+    )
+    assert rejected.body() == {**proposal.body(), REJECTION_REASON: "Listed already"}
 
 
 # The mark.

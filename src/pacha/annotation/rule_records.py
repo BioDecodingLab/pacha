@@ -24,13 +24,14 @@ from pydantic import BaseModel, ConfigDict, JsonValue, TypeAdapter, ValidationEr
 from pacha.annotation.consensus.rule import MILLIONTHS
 from pacha.annotation.defaults import RULE_PARAMETERS, RuleValues
 from pacha.annotation.domain import ConsensusRule, RuleSettings
+from pacha.annotation.proposal_states import accept
 from pacha.shared_kernel.dtos import (
     AcceptedRank,
     NumberFieldLimits,
     RestrictedFieldAgreement,
     SpeciesThreat,
 )
-from pacha.shared_kernel.enumerations import TaxonRank, ThreatCategory, ThreatCategoryProposalState
+from pacha.shared_kernel.enumerations import TaxonRank, ThreatCategory
 from pacha.shared_kernel.files import OwnFile, to_column
 from pacha.shared_kernel.identifiers import (
     ObservationFieldId,
@@ -95,18 +96,6 @@ _MARK_SENSITIVE: Final = (
     "  WHERE r.organisation_ruled = :organisation AND c.species = species.id AND c.sensitive = 1)"
     " WHERE id IN (SELECT v.id FROM field_value v JOIN observation_field o ON o.id = v.field"
     "  WHERE o.organisation = :organisation)"
-)
-# A proposal is accepted by the first version that takes it in, or rejected by the first
-# rejection, whichever arrives first, and never both (I-75). Its state is the stored form of what
-# those links derive (model: ThreatCategoryProposal.state).
-_ACCEPT: Final = (
-    "UPDATE threat_category_proposal SET accepted_in = ?, state = ? WHERE id = ? AND state = ?"
-)
-# A proposal accepted by a version that keeps no row returns to Pending. A replay leaves such an
-# acceptance behind, since it clears the versions and keeps the proposals (C52 of D-1079).
-_RETURN_TO_PENDING: Final = (
-    "UPDATE threat_category_proposal SET accepted_in = NULL, state = ?"
-    " WHERE accepted_in NOT IN (SELECT id FROM consensus_rule)"
 )
 
 
@@ -216,12 +205,11 @@ class ConsensusRuleHandler:
     reads every field of the organisation again under the new version (D-694,
     pacha.annotation.consensus.field_states.versioned_fields).
 
-    A replay clears the versions and keeps the proposals, since no handler writes them from
-    records yet. Every arrived version, counted or not, therefore derives the proposals'
-    acceptances again from the versions that keep a row. A replay derives the species again from
-    their values' records, and each takes the mark of the version in force at its arrival. A
-    version that stops counting in a replay finds its own record handed again, so every computer
-    derives the same rows from the same arrivals (C52 of D-1079, D-370).
+    A replay clears the versions, the proposals and the species, and derives them again from
+    their records in arrival order. Each version takes in only the proposals that are still
+    Pending at its arrival (pacha.annotation.proposal_states), and each species takes the mark of
+    the version in force at its arrival. So every computer derives the same rows from the same
+    arrivals, even when a version stops counting in a replay (C52 of D-1079, D-370).
     """
 
     def __init__(self, own: OwnFile) -> None:
@@ -233,26 +221,19 @@ class ConsensusRuleHandler:
         self._connection = own.connection
 
     def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
-        """Return proposals to Pending, then put a counted version in force.
-
-        A proposal returns to Pending when the version that accepted it keeps no row.
+        """Put a version in force once its record arrives and counts.
 
         Args:
             record: The version's record.
             arrival: The record's arrival key, or None while the record waits.
         """
-        if arrival is None:
+        if arrival is None or record.verdict is Verdict.NOT_COUNTED:
             return
         read = read_version(record)
         if read is None:
             return
         replaces, version = read
-        # Proposals return to Pending before any version takes in its own, so an acceptance by a
-        # version without a row never stops the version that now wins from taking in the same
-        # proposal, and a replay gives every computer the same rows (C52 of D-1079).
-        self._connection.execute(_RETURN_TO_PENDING, (ThreatCategoryProposalState.PENDING.value,))
-        if record.verdict is not Verdict.NOT_COUNTED:
-            self._put_in_force(version, replaces, arrival, RecordId(record.identifier))
+        self._put_in_force(version, replaces, arrival, RecordId(record.identifier))
 
     def _put_in_force(
         self,
@@ -292,18 +273,7 @@ class ConsensusRuleHandler:
         rows = _SettingRows(self._connection, version.id)
         rows.write(version.settings)
         rows.carry_from(replaced)
-        self._connection.executemany(
-            _ACCEPT,
-            [
-                (
-                    str(version.id),
-                    ThreatCategoryProposalState.ACCEPTED.value,
-                    str(proposal),
-                    ThreatCategoryProposalState.PENDING.value,
-                )
-                for proposal in sorted(version.settings.accepted_proposals, key=str)
-            ],
-        )
+        accept(self._connection, version.id, version.settings.accepted_proposals)
         mark_species(self._connection, version.organisation)
 
 

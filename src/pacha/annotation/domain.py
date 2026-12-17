@@ -9187,6 +9187,10 @@ class CloudStamp:
     """
 
 
+REJECTION_REASON: Final = "rejection_reason"
+"""The key that only the body of a proposal's rejection holds, beside the whole proposal."""
+
+
 @dataclass(frozen=True, kw_only=True)
 class ThreatCategoryProposal:
     """A threat category proposed for one species in the species table.
@@ -9195,7 +9199,9 @@ class ThreatCategoryProposal:
     sensitive species stays as it was until a coordinator accepts a category in UC-37 (D-946).
 
     The proposal is its own record. The state, the reason of a rejection and the rule version that
-    accepted it are derived from later records, so a new proposal is pending.
+    accepted it are derived from later records, so a new proposal is pending. A rejection is a
+    later record of the same type: it supersedes the proposal's record and carries the whole
+    proposal with her reason, so the expert's notice needs no other record (UC-37 V3).
 
     Attributes:
         id: The proposal's identifier, which is the identifier of its record.
@@ -9250,35 +9256,49 @@ class ThreatCategoryProposal:
         )
 
     def body(self) -> dict[str, JsonValue]:
-        """Write the proposal as the body of its record.
+        """Write the proposal, or its rejection, as the body of a record.
 
-        The state, the reason of a rejection and the rule that accepted the proposal are not in it,
-        since later records give them.
+        The state and the rule that accepted the proposal are not in it, since the arrivals of
+        later records decide them. Only a rejection's body holds the key ``rejection_reason``.
 
         Returns:
             The body of the record.
         """
-        return {
+        body: dict[str, JsonValue] = {
             "proposal": str(self.id),
             "species": str(self.species),
             "threat_list": self.threat_list.value,
             "category": self.category.value,
             "proposed_by": str(self.proposed_by),
         }
+        if self.rejection_reason is not None:
+            body[REJECTION_REASON] = self.rejection_reason
+        return body
 
     def get_state(self) -> ThreatCategoryProposalState:
-        """Derived query: computes its answer from stored data and changes nothing.
+        """Give the proposal's state on this computer.
+
+        The arrived records give the state, and so does her own rejection that waits (D-577).
 
         Steps that call it: reject_threat_category_proposal 3.
+
+        Returns:
+            Pending, Accepted or Rejected, as Annotation's file holds it.
         """
-        raise NotImplementedError
+        return self.state
 
     def reject(self, reason: str) -> "ThreatCategoryProposal":
-        """Basic command: changes one attribute or one link of this object.
+        """Give the proposal as her rejection leaves it, for the record that the rejection writes.
 
         Steps that call it: reject_threat_category_proposal 4.
+
+        Args:
+            reason: Why the coordinator rejects the category.
+
+        Returns:
+            The proposal, Rejected, with her reason.
         """
-        raise NotImplementedError
+        return replace(self, state=ThreatCategoryProposalState.REJECTED, rejection_reason=reason)
 
     def to_view(self) -> ThreatCategoryProposalView:
         """Delegated query: answers from the data this object holds, changing nothing.

@@ -175,7 +175,7 @@ from pacha.annotation.media_records import (
     withdraw_from_batches,
 )
 from pacha.annotation.merges import merged_fields
-from pacha.annotation.ports import BatchLimits, CoordinatorsInForce
+from pacha.annotation.ports import BatchLimits, CoordinatorsInForce, RolesOnArrival
 from pacha.annotation.queue_records import (
     PRIORITISED_SET,
     REVIEW_QUEUE_ENTRY,
@@ -1584,6 +1584,7 @@ class AnnotationSubscriber:
         *,
         limits: BatchLimits | None = None,
         experts: ExpertsInForce | None = None,
+        people: RolesOnArrival | None = None,
         coordinators: CoordinatorsInForce | None = None,
     ) -> None:
         """Read the checkpoint and make the handlers of ``HANDLERS`` over the module's file.
@@ -1595,27 +1596,42 @@ class AnnotationSubscriber:
             experts: Reads the experts on hand at an answer's arrival, for the consensus rule's
                 waiver of an absent expert; None when no reader is wired, and then no expert is
                 waived.
+            people: Reads the coordinators of the proposal's organisation at a rejection's
+                arrival, for the handler of the threat category proposals; None when no reader
+                is wired, and then no rejection counts at its arrival. A rejection counts only
+                from a coordinator of its proposal's organisation (UC-37 P1), so this reader
+                takes the organisation and stays apart from ``coordinators``.
             coordinators: Tells whether the author of a lift of the not-public mark was a
-                coordinator at its arrival; None when no reader is wired, and then no lift counts.
+                coordinator of her own organisation at its arrival; None when no reader is wired,
+                and then no lift counts. A lift asks only about its author (UC-11 V5), so this
+                reader takes no organisation.
         """
-        # The handler of the takes, the handler of the reassignments, which issues a take that
-        # waits for it, and the consensus rule read outside services, so they get their ports
-        # here and every other handler comes from the table as it is (C12 of D-1066).
+        # Five kinds of handler read outside services, so they get their ports here (C12 of D-1066):
+        # - the takes;
+        # - the reassignments, which issue a take that waits for them;
+        # - the consensus rule;
+        # - the threat category proposals;
+        # - the lifts of the not-public mark.
+        # Every other handler comes from the table as it is.
         factories: dict[str, HandlerFactory[OwnFile]] = {
             **HANDLERS,
             **judged_handlers(experts),
             BatchAssignment.record_type: partial(assignment_handler, limits=limits),
             REASSIGNMENT: partial(reassignment_handler, limits=limits),
+            ThreatCategoryProposal.record_type: partial(
+                ThreatCategoryProposalHandler, people=people
+            ),
             NOT_PUBLIC_MARK: partial(NotPublicMarkHandler, coordinators=coordinators),
         }
         self.subscriber: Final = Subscriber.over(Module.ANNOTATION, own, factories, REBUILT)
 
     @classmethod
     def reading_people(cls, people: PeopleView) -> Callable[[OwnFile], Self]:
-        """Give the maker of the subscriber whose rule reads the experts through the people view.
+        """Give the maker of the subscriber whose handlers read the people view.
 
-        The start holds the people view, so it wires the reader of the experts here and makes the
-        subscriber once the module's file is open (D-273, D-947).
+        The start holds the people view, so it wires the reader of the experts and of the
+        coordinators here and makes the subscriber once the module's file is open (D-273, D-947,
+        UC-37 P1).
 
         Args:
             people: The read-only view of Synchronisation and membership's people.
@@ -1626,6 +1642,7 @@ class AnnotationSubscriber:
         return partial(
             cls,
             experts=ExpertsInForceView(people),
+            people=people,
             coordinators=CoordinatorsInForceView(people),
         )
 

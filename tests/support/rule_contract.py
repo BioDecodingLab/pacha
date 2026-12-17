@@ -2,10 +2,10 @@
 
 The scene founds the organisation, so version 1 of the rule is in force, and gives it the parts
 that a version's settings name: an invented species, a species group and an expert's pending
-threat category proposal. The species comes as its value's record, which every computer and every
-replay derive again. No merged task writes groups or proposals from records yet, so the scene
-writes their rows. The binding of update_consensus_rule arranges each clause on the
-scene and reads the module's file.
+threat category proposal. The species and the proposal come as their records, which every computer
+and every replay derive again. No merged task writes groups from records yet, so the scene writes
+their rows. The bindings of update_consensus_rule and reject_threat_category_proposal arrange each
+clause on the scene and read the module's file.
 """
 
 import hashlib
@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Final, Self
 
 from pacha.annotation.defaults import DEFAULT_RULE, RULE_PARAMETERS, FieldRole
+from pacha.annotation.domain import REJECTION_REASON, ThreatCategoryProposal
 from pacha.annotation.field_reads import FieldReads
 from pacha.shared_kernel.dtos import (
     AcceptedRank,
@@ -26,17 +27,18 @@ from pacha.shared_kernel.dtos import (
     RuleParameters,
     SpeciesThreat,
 )
-from pacha.shared_kernel.enumerations import Role, TaxonRank, ThreatCategory
+from pacha.shared_kernel.enumerations import Role, TaxonRank, ThreatCategory, ThreatList
 from pacha.shared_kernel.files import database_digest, to_column
 from pacha.shared_kernel.identifiers import (
     ObservationFieldId,
     PersonId,
+    RecordId,
     RuleVersionNumber,
     SpeciesGroupId,
     SpeciesId,
     ThreatCategoryProposalId,
 )
-from pacha.shared_kernel.records import Record
+from pacha.shared_kernel.records import Record, new_record_id
 from tests.contracts.operations.contract import Call, Clause
 from tests.support.annotation import PartitionWorld, wording_of
 from tests.support.annotation_founding import founding_record
@@ -96,6 +98,36 @@ def species_value_record(
     return SpeciesId(value.id), record
 
 
+def proposal_record_of(world: PartitionWorld, species: SpeciesId) -> Record:
+    """Give an invented expert's record that the national list gives a species as Vulnerable.
+
+    Args:
+        world: The wired module.
+        species: The species that the proposal concerns.
+
+    Returns:
+        The proposal's record, which waits for the test to land it.
+    """
+    made_at = world.clock.now()
+    proposal = ThreatCategoryProposal(
+        id=ThreatCategoryProposalId(new_record_id(made_at)),
+        species=species,
+        threat_list=ThreatList.NATIONAL,
+        category=ThreatCategory.VULNERABLE,
+        proposed_by=PersonId(uuid.uuid4()),
+    )
+    return Record(
+        identifier=RecordId(proposal.id),
+        type=proposal.record_type,
+        version=1,
+        author=proposal.proposed_by,
+        key=world.key,
+        time=made_at,
+        superseded_record=None,
+        body=proposal.body(),
+    )
+
+
 def bare_parameters(**changes: object) -> RuleParameters:
     """Give the default values with no setting, changed as asked.
 
@@ -127,8 +159,8 @@ class RuleScene:
         species: An invented species of the founding's species field, not sensitive.
         species_record: The record of the species' value, which arrives after the founding.
         group: An invented species group of the organisation.
-        proposal: An expert's pending proposal that the national list gives the species as
-            Vulnerable.
+        proposal_record: The record of an expert's pending proposal that the national list gives
+            the species as Vulnerable, which arrives in the species record's file.
     """
 
     world: PartitionWorld
@@ -137,19 +169,26 @@ class RuleScene:
     species: SpeciesId
     species_record: Record
     group: SpeciesGroupId
-    proposal: ThreatCategoryProposalId
+    proposal_record: Record
+
+    @property
+    def proposal(self) -> ThreatCategoryProposalId:
+        """The expert's proposal, whose identifier is that of its record."""
+        return ThreatCategoryProposalId(self.proposal_record.identifier)
 
     @classmethod
-    def found(cls, world: PartitionWorld) -> Self:
+    def found(cls, world: PartitionWorld, *, coordinator: PersonId | None = None) -> Self:
         """Found the organisation and give it a species, a group and a pending proposal.
 
         Args:
             world: A fresh world.
+            coordinator: The founder, such as the person whom Synchronisation's real file holds;
+                None for an invented one.
 
         Returns:
             The scene, with the founding arrived.
         """
-        coordinator = PersonId(uuid.uuid4())
+        coordinator = PersonId(uuid.uuid4()) if coordinator is None else coordinator
         world.people.give(coordinator, Role.COORDINATOR)
         founding = founding_record(
             world.clock, organisation=world.people.organisation, founder=coordinator
@@ -158,7 +197,10 @@ class RuleScene:
         species, species_record = species_value_record(
             world, founding, coordinator, "Cuniculus inventus"
         )
-        world.arrive(species_record)
+        proposal_record = proposal_record_of(world, species)
+        # The species table gives the value and the proposal in one act, so one file carries
+        # them, as add_field_values writes them (UC-43 V2).
+        world.arrive_in_one_file(species_record, proposal_record)
         scene = cls(
             world,
             coordinator,
@@ -166,25 +208,26 @@ class RuleScene:
             species,
             species_record,
             SpeciesGroupId(uuid.uuid4()),
-            ThreatCategoryProposalId(uuid.uuid4()),
+            proposal_record,
         )
         with world.own.transaction() as connection:
             connection.execute(
                 "INSERT INTO species_group (id, name, organisation) VALUES (?, 'Roedores', ?)",
                 (str(scene.group), str(world.people.organisation)),
             )
-            connection.execute(
-                "INSERT INTO threat_category_proposal (id, threat_list, category, state,"
-                " rejection_reason, proposed_by, accepted_in, species)"
-                " VALUES (?, 'national', ?, 'Pending', NULL, ?, NULL, ?)",
-                (
-                    str(scene.proposal),
-                    ThreatCategory.VULNERABLE.value,
-                    str(uuid.uuid4()),
-                    str(scene.species),
-                ),
-            )
         return scene
+
+    def known_in(self, other: PartitionWorld) -> None:
+        """Make another computer's people view know the organisation and its coordinator.
+
+        Synchronisation's records give every computer the same people, and the handler of a
+        rejection reads her role there at its arrival (UC-37 P1).
+
+        Args:
+            other: A world of another computer, before any record arrives in it.
+        """
+        other.people.organisation = self.world.people.organisation
+        other.people.give(self.coordinator, Role.COORDINATOR)
 
     def add_species(
         self,
@@ -538,6 +581,127 @@ class UpdateRuleBinding:
             name = _COLUMN_OF[number]
             return bool(row[name] == getattr(given, name))
         return _setting_holds(scene, number, str(record.identifier))
+
+    def snapshot(self) -> bytes:
+        """Digest the module's file and the records that the outbox received."""
+        return self.scene.digest()
+
+
+_REASON: Final = "The national list gives the species as Near Threatened"
+
+
+@dataclass
+class RejectProposalBinding:
+    """The contract binding of reject_threat_category_proposal.
+
+    Attributes:
+        scene: The founded organisation, whose expert's proposal is Pending.
+    """
+
+    scene: RuleScene
+
+    @classmethod
+    @contextmanager
+    def open(cls, folder: Path) -> Iterator[Self]:
+        """Open a founded organisation whose expert's proposal has arrived.
+
+        Args:
+            folder: A folder of the test's own.
+
+        Yields:
+            The binding.
+        """
+        with PartitionWorld.open(folder) as world:
+            yield cls(RuleScene.found(world))
+
+    def arrange(self, clause: Clause) -> Call:
+        """Arrange her rejection, after another coordinator's for X1.
+
+        X1 lands another coordinator's rejection first, so the proposal is Rejected when she
+        rejects it (UC-37 E2). The other half of X1, a version that took the proposal in, has its
+        test in tests/unit/annotation/test_proposal_rejection.py.
+
+        Args:
+            clause: The clause to arrange.
+
+        Returns:
+            The service and the arguments of the call.
+        """
+        scene = self.scene
+        if clause.identifier == "X1":
+            other = PersonId(uuid.uuid4())
+            scene.world.people.give(other, Role.COORDINATOR)
+            scene.world.service.reject_threat_category_proposal(
+                other, scene.proposal, "The species is listed already"
+            )
+            scene.world.arrive(scene.written())
+        arguments = {
+            "coordinator": scene.coordinator,
+            "threat_category_proposal": scene.proposal,
+            "reason": _REASON,
+        }
+        return Call(scene.world.service, arguments)
+
+    def meets(self, precondition: Clause, call: Call) -> bool:
+        """Tell whether the coordinator and the proposal exist.
+
+        Args:
+            precondition: The precondition to read.
+            call: The arranged call.
+
+        Returns:
+            True when it holds.
+        """
+        world = self.scene.world
+        if precondition.identifier == "P1":
+            coordinator = call.arguments["coordinator"]
+            assert isinstance(coordinator, uuid.UUID)
+            reading = world.people.readings.get(PersonId(coordinator))
+            return reading is not None and Role.COORDINATOR in reading.roles_in_force
+        if precondition.identifier == "P2":
+            return bool(
+                world.rows(
+                    "SELECT 1 FROM threat_category_proposal WHERE id = ?",
+                    str(call.arguments["threat_category_proposal"]),
+                )
+            )
+        message = f"no binding reads the precondition {precondition.identifier}"
+        raise AssertionError(message)
+
+    def holds(self, clause: Clause, call: Call, result: object) -> bool:
+        """Tell whether the proposal is Rejected with her reason, before and after the arrival.
+
+        Her computer shows her rejection at once (D-577), and the record that the cloud store
+        stamps keeps it Rejected, signed by her, over the proposal's record (UC-37 V3.2). The
+        record carries the proposal's own body with her reason, so the expert's notice names the
+        proposal and its author (D-580).
+
+        Args:
+            clause: The postcondition to read.
+            call: The call that was made.
+            result: What the call returned, always None.
+
+        Returns:
+            True when the clause holds.
+        """
+        assert result is None
+        if clause.identifier != "Q1":
+            message = f"no binding reads the postcondition {clause.identifier}"
+            raise AssertionError(message)
+        scene = self.scene
+        state = "SELECT state, rejection_reason, accepted_in FROM threat_category_proposal"
+        waiting = scene.world.rows(state)
+        record = scene.written()
+        scene.world.arrive(record)
+        reason = call.arguments["reason"]
+        rejected = [("Rejected", reason, None)]
+        return (
+            waiting == rejected
+            and scene.world.rows(state) == rejected
+            and (record.type, record.author, record.superseded_record)
+            == ("ThreatCategoryProposal", scene.coordinator, scene.proposal_record.identifier)
+            and record.body == {**scene.proposal_record.body, REJECTION_REASON: reason}
+        )
 
     def snapshot(self) -> bytes:
         """Digest the module's file and the records that the outbox received."""

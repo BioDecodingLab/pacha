@@ -174,8 +174,10 @@ subscriber writes the grants that Annotation's consensus rule reads (D-947).
 def _subscribers(people: PeopleView) -> dict[Module, Callable[[Any], HoldsSubscriber]]:
     """Give the maker of each module's subscriber over its own file, in the order of ``WIRING``.
 
-    Annotation's consensus rule reads the experts on hand when each answer arrived, through the
-    people view that only the start holds, so its maker takes that view (D-273, D-947).
+    Annotation's consensus rule reads the experts on hand when each answer arrived. Annotation's
+    handlers of threat category proposals and of the not-public mark read the coordinators when a
+    rejection or a lift arrived. Only the start holds the people view that they read, so
+    Annotation's maker takes it (D-273, D-947, UC-37 P1, UC-11 V5).
 
     Args:
         people: The read-only view of Synchronisation and membership's people.
