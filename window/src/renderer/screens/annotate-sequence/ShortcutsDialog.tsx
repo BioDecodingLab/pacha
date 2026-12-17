@@ -13,7 +13,7 @@ import { type ReactNode, useRef } from 'react';
 import { ActionBar, ActionBarPlacement } from '../../components/ActionBar.tsx';
 import { Button, ButtonVariant } from '../../components/Button.tsx';
 import { Glyph } from '../../components/icons.tsx';
-import { shortcutRows } from './shortcuts.ts';
+import { SHORTCUT_ROWS } from './shortcuts.ts';
 import { SHORTCUT_TEXTS } from './texts.ts';
 
 import '../../components/dialog.css';
@@ -25,22 +25,16 @@ export interface ShortcutsDialogProps {
   readonly open: boolean;
   /** Called when the dialog asks to close: «Entendido», the cross or the Escape key. */
   readonly onOpenChange: (open: boolean) => void;
-  /** Whether the footer has the act «Duda», whose key the list then shows. */
-  readonly offersDoubt: boolean;
 }
 
 /**
  * Draws the dialog over a veil. When it closes, the focus goes back to the control that opened
  * it, as the design system's dialogs do (WCAG 2.2 criterion 2.4.3).
  *
- * @param props - Whether it is open, how it closes and whether the doubt's key shows.
+ * @param props - Whether it is open and how it closes.
  * @returns The dialog, drawn in a portal at the end of the page.
  */
-export function ShortcutsDialog({
-  open,
-  onOpenChange,
-  offersDoubt,
-}: ShortcutsDialogProps): ReactNode {
+export function ShortcutsDialog({ open, onOpenChange }: ShortcutsDialogProps): ReactNode {
   const opener = useRef<HTMLElement | null>(null);
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
@@ -71,7 +65,7 @@ export function ShortcutsDialog({
               </div>
             </div>
             <dl className="shortcuts-dialog__list">
-              {shortcutRows(offersDoubt).map((row) => (
+              {SHORTCUT_ROWS.map((row) => (
                 <div key={row.keys} className="shortcuts-dialog__row">
                   <dt className="shortcuts-dialog__keys">{row.keys}</dt>
                   <dd className="shortcuts-dialog__text">{row.text}</dd>

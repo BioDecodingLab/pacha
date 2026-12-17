@@ -148,6 +148,9 @@ function TracksCard({
     if (entry?.kind === 'not visible') {
       return ANSWER_TEXTS.notVisible;
     }
+    if (entry?.kind === 'doubt') {
+      return ANSWER_TEXTS.withDoubt;
+    }
     if (entry?.kind === 'values' && species !== undefined) {
       const choice = species.choices.find((candidate) => candidate.value === entry.values[0]);
       return choice === undefined ? ANSWER_TEXTS.noSpecies : choiceName(choice);
@@ -250,19 +253,21 @@ function YourAnswerCard({
   // after the list of tracks.
   const groups =
     species === undefined
-      ? [{ species: undefined, notVisible: false, tracks: animals }]
+      ? [{ species: undefined, notVisible: false, doubt: false, tracks: animals }]
       : speciesGroups(draft, animals, species);
   const shown = groups
     .map((group) => ({
       group,
-      asked: group.species !== undefined || group.notVisible,
+      asked: group.species !== undefined || group.notVisible || group.doubt,
       rows: answerRows(draft, group.tracks, fields),
     }))
     .filter(({ asked, rows }) => asked || rows.some((row) => row.lines.length > 0));
   // The hint under the boxes explains the count that a species' box shows, so it shows only while
   // such a box is there. Frame 490:948 draws it in the state «Con respuesta» and none in
   // «Personas» (D-1117).
-  const anySpecies = groups.some((group) => group.species !== undefined || group.notVisible);
+  const anySpecies = groups.some(
+    (group) => group.species !== undefined || group.notVisible || group.doubt,
+  );
   // The text sends her to the list, so it shows only while the list is there: an animal waits for
   // its species, and the species is not Done (UC-02 step 2).
   const askSpecies = species !== undefined && !speciesDone && animals.length > 0 && !anySpecies;
@@ -279,8 +284,8 @@ function YourAnswerCard({
       ) : null}
       {shown.map(({ group, asked, rows }) => {
         const title = groupTitle(group, species, speciesDone);
-        // She raises the count of a species that she named, never of «No se ve» or of animals
-        // without a species, which the core's raised counts leave out (UC-02 E5).
+        // She raises the count of a species that she named, never of «No se ve», of a doubt or of
+        // animals without a species, which the core's raised counts leave out (UC-02 E5).
         const raisable = asked && count !== undefined ? group.species : undefined;
         const total =
           raisable === undefined
@@ -290,7 +295,7 @@ function YourAnswerCard({
           total > group.tracks.length ? ANSWER_TEXTS.raisedCount : ANSWER_TEXTS.count;
         return (
           <YourGroup
-            key={group.species ?? (group.notVisible ? 'not-visible' : 'none')}
+            key={group.species ?? groupKey(group)}
             title={title}
             count={asked && count !== undefined ? countText(fieldName(count), total) : undefined}
             raise={
@@ -334,6 +339,14 @@ function YourAnswerCard({
   );
 }
 
+// The groups that name no species differ by what she answered, so each needs a key of its own.
+function groupKey(group: SpeciesGroup): string {
+  if (group.notVisible) {
+    return 'not-visible';
+  }
+  return group.doubt ? 'doubt' : 'none';
+}
+
 function groupTitle(
   group: SpeciesGroup,
   species: FieldToAnswer | undefined,
@@ -347,6 +360,9 @@ function groupTitle(
   }
   if (group.notVisible) {
     return ANSWER_TEXTS.notVisible;
+  }
+  if (group.doubt) {
+    return ANSWER_TEXTS.doubt;
   }
   const choice = species.choices.find((candidate) => candidate.value === group.species);
   return choice === undefined ? ANSWER_TEXTS.withoutSpecies : choiceName(choice);

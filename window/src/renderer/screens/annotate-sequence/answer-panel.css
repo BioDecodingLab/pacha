@@ -307,6 +307,141 @@
   color: var(--color-neutros-tinta-2);
 }
 
+/* The row that flags the species (frame 182:15693): a 12 px radius, a 16 px icon and the name
+   over its hint. It reads as a choice among the others, so it takes the look of a selected row
+   in «Estados/éxito tenue» and the leaf line, and the same row rests on the surface with the
+   card's line while no flag is set. The button covers the row, so the hint belongs to the target,
+   and the hint takes «Neutros/tinta 2», since «Neutros/tinta 3» never colours text (D-1106). */
+.answer-flag {
+  position: relative;
+  display: grid;
+  grid-template-columns: 16px 1fr;
+  column-gap: 10px;
+  row-gap: 1px;
+  align-items: center;
+  padding: 10px 12px;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: var(--radius-field);
+  color: var(--color-neutros-tinta);
+  background: var(--color-neutros-superficie);
+}
+
+.answer-flag[data-state='on'] {
+  border-color: var(--color-marca-hoja);
+  background: var(--color-estados-exito-tenue);
+}
+
+.answer-flag[data-mixed] {
+  border-style: dashed;
+  border-color: var(--color-marca-hoja);
+}
+
+.answer-flag:has(:focus-visible) {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: 2px;
+}
+
+.answer-flag__icon {
+  display: inline-flex;
+  grid-row: 1 / 3;
+  width: 16px;
+  height: 16px;
+  color: var(--color-marca-hoja-texto);
+}
+
+.answer-flag__button {
+  padding: 0;
+  border: 0;
+  color: inherit;
+  background: none;
+  font: var(--text-cuerpo-14-seminegrita);
+  text-align: start;
+  cursor: pointer;
+}
+
+.answer-flag__button::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-field);
+}
+
+.answer-flag__button:focus-visible {
+  outline: none;
+}
+
+.answer-flag__button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+/* The hint stays at full strength while the row waits for a selection: it is text beside the
+   disabled control, so it keeps the 4.5:1 that text needs (D-1106). */
+.answer-flag:has(:disabled) .answer-flag__icon {
+  opacity: 0.5;
+}
+
+.answer-flag__hint {
+  color: var(--color-neutros-tinta-2);
+  font: var(--text-etiqueta-12-regular);
+}
+
+/* The value of a coarser rank that she answered (frame 182:16238): the same leaf-green row as the
+   flag, which only shows what she answered and takes no click. */
+.answer-yours {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.answer-yours__row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 10px 12px;
+  border: 1px solid var(--color-marca-hoja);
+  border-radius: var(--radius-field);
+  color: var(--color-neutros-tinta);
+  background: var(--color-estados-exito-tenue);
+}
+
+.answer-yours__icon {
+  display: inline-flex;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--color-marca-hoja-texto);
+}
+
+.answer-yours__text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.answer-yours__name {
+  font: var(--text-cuerpo-14-seminegrita);
+}
+
+.answer-yours__detail {
+  color: var(--color-neutros-tinta-2);
+  font: var(--text-etiqueta-12-regular);
+}
+
+/* The note that says what a flag or a coarser answer does: the blue block of both frames, 13 px
+   in «Estados/información tinta 2» on «Estados/información suave 2». */
+.answer-info {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-field);
+  color: var(--color-estados-informacion-tinta-2);
+  background: var(--color-estados-informacion-suave-2);
+  font: var(--text-etiqueta-13-regular);
+}
+
 /* The number of a shortcut, 1 to 9, on the first values of the list. */
 .answer-row .answer-choice__lead {
   min-width: 22px;

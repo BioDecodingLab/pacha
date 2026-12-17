@@ -504,7 +504,7 @@ describe('the fixed footer shows the acts that its handlers give', () => {
     ).toEqual([`${TEXTS.blank}${FOOTER_KEYS.blank}`]);
   });
 
-  it('shows «Listo, siguiente» and «No hay animal» and no act that the screen does not give', async () => {
+  it('shows «Listo, siguiente», «Duda» and «No hay animal» and no act that the screen does not give', async () => {
     arrange(sequenceCore(CONTENTS));
     await screen.findByRole('img', { name: LINE_1 });
 
@@ -514,21 +514,31 @@ describe('the fixed footer shows the acts that its handlers give', () => {
       within(footer)
         .getAllByRole('button')
         .map((button) => button.textContent),
-    ).toEqual([`${TEXTS.done}${FOOTER_KEYS.done}`, `${TEXTS.blank}${FOOTER_KEYS.blank}`]);
+    ).toEqual([
+      `${TEXTS.done}${FOOTER_KEYS.done}`,
+      `${TEXTS.doubt}${FOOTER_KEYS.doubt}`,
+      `${TEXTS.blank}${FOOTER_KEYS.blank}`,
+    ]);
     expect(footer).toHaveTextContent('Falta: Especie, Cuántos, Qué hace, Sexo');
   });
 
-  it('shows her fields and each act, and the key D calls the doubt of the opening screen', async () => {
-    const onDoubt = vi.fn();
-    arrange(sequenceCore(CONTENTS), { onDoubt, onLater: vi.fn(), onHandBack: vi.fn() });
+  it('shows her fields and each act, and the key D flags the species of the selected animal', async () => {
+    arrange(sequenceCore(CONTENTS), { onLater: vi.fn(), onHandBack: vi.fn() });
     await screen.findByRole('img', { name: LINE_1 });
+    await screen.findByRole('region', { name: 'Especie' });
 
     focusTheCanvas();
     await userEvent.keyboard('d');
 
-    expect(onDoubt).toHaveBeenCalledTimes(1);
-    expect(await screen.findByText('Falta: Especie, Cuántos, Qué hace, Sexo')).toBeVisible();
-    expect(screen.getByRole('button', { name: /Duda/ })).toBeVisible();
+    expect(
+      screen.getByRole('button', { name: ANSWER_TEXTS.flagTitle, pressed: true }),
+    ).toBeVisible();
+    expect(
+      within(screen.getByRole('region', { name: ANSWER_TEXTS.yourTitle })).getByText(
+        ANSWER_TEXTS.doubt,
+      ),
+    ).toBeVisible();
+    expect(screen.getByRole('button', { name: /Duda/ })).toBeDisabled();
     expect(screen.getByRole('button', { name: /Luego/ })).toBeVisible();
     expect(screen.getByRole('button', { name: /Devolver el lote/ })).toBeVisible();
   });

@@ -36,16 +36,20 @@ export type TaxonRank = Schemas['TaxonRank'];
 type LocalisedText = Schemas['LocalisedText'];
 
 /**
- * What she marked on one animal for one field: values of the list, «No se ve», or a number.
+ * What she marked on one animal for one field: values of the list, «No se ve», a number, or a
+ * doubt.
  *
  * A single-valued field holds one value, and a field that takes several values holds each one
  * she marked. A value she leaves unmarked counts as not seen when PACHA saves the answer
- * (D-688).
+ * (D-688). A doubt is the flag of UC-02 V4: PACHA records the field as unknown, which is not a
+ * vote, and the core writes the ready text «No lo sé» as her doubt; the entry holds no words
+ * until the task that lets her write her own gives it a place (UC-02 V2, V4).
  */
 export type FieldDraft =
   | { readonly kind: 'values'; readonly values: readonly string[] }
   | { readonly kind: 'not visible' }
-  | { readonly kind: 'number'; readonly value: number };
+  | { readonly kind: 'number'; readonly value: number }
+  | { readonly kind: 'doubt' };
 
 /** What she marked on each animal: the draft of each field, by track and by field. */
 export type AnswerDraft = Readonly<Record<string, Readonly<Record<string, FieldDraft>>>>;
@@ -213,9 +217,8 @@ function withEntry(
  * she opens again shows what she marked.
  *
  * A field that takes time ranges along the track, such as the behaviour, comes from the
- * behaviour spans of the track. An answer that she flagged as unknown holds no value, so the
- * draft leaves it out until the flag has its own screen. A person or a vehicle takes no field, so
- * the draft holds nothing for it.
+ * behaviour spans of the track. An answer that she flagged as unknown holds no value and comes
+ * back as a doubt. A person or a vehicle takes no field, so the draft holds nothing for it.
  *
  * @param tracks - The tracks of the sequence, with her saved answers.
  * @param fields - The fields that she answers.
@@ -235,7 +238,9 @@ export function draftOfSavedAnswers(
       }
       if (answer.kind === 'not visible') {
         marked[field.field] = { kind: 'not visible' };
-      } else if (answer.kind === 'value' && answer.value !== null) {
+      } else if (answer.kind === 'unknown') {
+        marked[field.field] = { kind: 'doubt' };
+      } else if (answer.value !== null) {
         const earlier = marked[field.field];
         if (field.kind === 'number') {
           marked[field.field] = { kind: 'number', value: Number(answer.value) };
@@ -397,6 +402,95 @@ export function toggleNotVisible(
 }
 
 /**
+ * Lists the fields that she may flag with a doubt now: the species, while the batch asks it and
+ * it is not Done. A flag stands for a field she cannot answer (UC-02 V2), so a Done field has
+ * none to flag; the other fields come with the task of UC-02 V4.
+ *
+ * @param fields - The fields that she answers.
+ * @param statuses - The progress of each field on the sequence.
+ * @returns The fields that carry a flag, in the order of the batch.
+ */
+export function fieldsToFlag(
+  fields: readonly FieldToAnswer[],
+  statuses: readonly FieldStatus[],
+): readonly FieldToAnswer[] {
+  const species = speciesFieldOf(fields);
+  return species === undefined || isDone(statuses, species) ? [] : [species];
+}
+
+/**
+ * Says whether a doubt is marked on every selected animal, on some or on none.
+ *
+ * @param draft - What she marked.
+ * @param selected - The animals that her next choice applies to.
+ * @param field - The field.
+ * @returns on for every animal, mixed for some of them, off for none or for no selection.
+ */
+export function markOfDoubt(draft: AnswerDraft, selected: readonly string[], field: string): Mark {
+  return markOf(selected.map((track) => entryOf(draft, track, field)?.kind === 'doubt'));
+}
+
+/**
+ * Marks a doubt on every selected animal, which replaces the answer they had.
+ *
+ * @param draft - What she marked.
+ * @param selected - The animals that the flag applies to.
+ * @param field - The field.
+ * @returns The new draft.
+ */
+export function chooseDoubt(
+  draft: AnswerDraft,
+  selected: readonly string[],
+  field: FieldToAnswer,
+): AnswerDraft {
+  return withEntry(draft, selected, field.field, () => ({ kind: 'doubt' }));
+}
+
+/**
+ * Marks a doubt on every selected animal, or takes it away when every one of them has it.
+ *
+ * @param draft - What she marked.
+ * @param selected - The animals that the flag applies to.
+ * @param field - The field.
+ * @returns The new draft.
+ */
+export function toggleDoubt(
+  draft: AnswerDraft,
+  selected: readonly string[],
+  field: FieldToAnswer,
+): AnswerDraft {
+  return markOfDoubt(draft, selected, field.field) === 'on'
+    ? clearField(draft, selected, field)
+    : chooseDoubt(draft, selected, field);
+}
+
+/**
+ * Flags the fields that still have no answer on the selected animals, which is what the act
+ * «Duda» does: an answer she already gave stays, since only the field she cannot answer carries
+ * a flag (UC-02 V4 step 1).
+ *
+ * @param draft - What she marked.
+ * @param selected - The animals that the flag applies to.
+ * @param fields - The fields that carry a flag now.
+ * @returns The new draft, or the same draft when every selected animal has an answer in each of
+ *   the fields, so the caller can tell that the act changes nothing.
+ */
+export function flagUnanswered(
+  draft: AnswerDraft,
+  selected: readonly string[],
+  fields: readonly FieldToAnswer[],
+): AnswerDraft {
+  let flagged = draft;
+  for (const field of fields) {
+    const without = selected.filter((track) => entryOf(draft, track, field.field) === undefined);
+    if (without.length > 0) {
+      flagged = chooseDoubt(flagged, without, field);
+    }
+  }
+  return flagged;
+}
+
+/**
  * Sets a number on every selected animal, or takes the number away.
  *
  * @param draft - What she marked.
@@ -452,6 +546,8 @@ export interface SpeciesGroup {
   readonly species: string | undefined;
   /** Whether the group holds the animals marked «No se ve». */
   readonly notVisible: boolean;
+  /** Whether the group holds the animals whose species she flagged with a doubt. */
+  readonly doubt: boolean;
   /** The tracks of the group, in the order of the sequence. */
   readonly tracks: readonly TrackView[];
 }
@@ -464,28 +560,77 @@ export interface SpeciesGroup {
  * @param draft - What she marked.
  * @param tracks - The tracks of the sequence.
  * @param species - The field that holds the species.
- * @returns One group for each species answer, and one for the animals without an answer.
+ * @returns One group for each species answer, one for the animals marked «No se ve», one for
+ *   those flagged with a doubt, and one for the animals without an answer.
  */
 export function speciesGroups(
   draft: AnswerDraft,
   tracks: readonly TrackView[],
   species: FieldToAnswer,
 ): readonly SpeciesGroup[] {
-  const groups: { species: string | undefined; notVisible: boolean; tracks: TrackView[] }[] = [];
+  const groups: {
+    species: string | undefined;
+    notVisible: boolean;
+    doubt: boolean;
+    tracks: TrackView[];
+  }[] = [];
   for (const track of tracks) {
     const entry = entryOf(draft, track.track, species.field);
     const value = entry?.kind === 'values' ? entry.values[0] : undefined;
     const notVisible = entry?.kind === 'not visible';
+    const doubt = entry?.kind === 'doubt';
     const group = groups.find(
-      (candidate) => candidate.species === value && candidate.notVisible === notVisible,
+      (candidate) =>
+        candidate.species === value &&
+        candidate.notVisible === notVisible &&
+        candidate.doubt === doubt,
     );
     if (group === undefined) {
-      groups.push({ species: value, notVisible, tracks: [track] });
+      groups.push({ species: value, notVisible, doubt, tracks: [track] });
     } else {
       group.tracks.push(track);
     }
   }
   return groups;
+}
+
+/** A value of a coarser rank than the species, with the rank that makes it coarser. */
+export interface CoarserAnswer {
+  /** The value of the species list. */
+  readonly choice: ChoiceView;
+  /** Its rank: a genus, a family, an order or a class. */
+  readonly rank: Exclude<TaxonRank, 'species'>;
+}
+
+/**
+ * Lists the values of a coarser rank than the species that the selected animals hold. Her answer
+ * counts at that rank and at every rank above it (UC-02 V3, D-293).
+ *
+ * @param draft - What she marked.
+ * @param selected - The animals whose answers the card shows.
+ * @param species - The field that holds the species.
+ * @returns Each such value once, in the order of the selected animals.
+ */
+export function coarserAnswers(
+  draft: AnswerDraft,
+  selected: readonly string[],
+  species: FieldToAnswer,
+): readonly CoarserAnswer[] {
+  const found: CoarserAnswer[] = [];
+  for (const track of selected) {
+    const entry = entryOf(draft, track, species.field);
+    const value = entry?.kind === 'values' ? entry.values[0] : undefined;
+    const choice = species.choices.find((candidate) => candidate.value === value);
+    if (
+      choice?.rank !== null &&
+      choice?.rank !== undefined &&
+      choice.rank !== 'species' &&
+      !found.some((one) => one.choice === choice)
+    ) {
+      found.push({ choice, rank: choice.rank });
+    }
+  }
+  return found;
 }
 
 /** One answer of an animal in a field other than the species and the count. */
@@ -523,6 +668,9 @@ export function answerLines(
 function textOfEntry(entry: FieldDraft, field: FieldToAnswer): string {
   if (entry.kind === 'not visible') {
     return ANSWER_TEXTS.notVisible;
+  }
+  if (entry.kind === 'doubt') {
+    return ANSWER_TEXTS.doubt;
   }
   if (entry.kind === 'number') {
     return field.unit === null || field.unit === ''

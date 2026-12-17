@@ -6,15 +6,16 @@ import {
   errorsOf,
   listOfNames,
   MISSING_FIELD_RULE,
-  missingFieldNames,
+  missingFields,
   raisedLines,
   type RuleViolation,
   secondLookTexts,
   warningsOf,
 } from './answer-checks.ts';
+import { fieldName } from './answer-draft.ts';
 import { FIELD_IDS, FIELDS, required, SPECIES_CHOICES, TRACKS } from './fixtures.ts';
 
-const [SPECIES] = FIELDS;
+const SPECIES = required(FIELDS[0]);
 const TAPIR = required(SPECIES_CHOICES[0]);
 const [ONE, TWO] = TRACKS.map((track) => track.track);
 
@@ -52,38 +53,46 @@ describe('what the core says of her answer (UC-02 E5, E8)', () => {
       missing(FIELD_IDS.behaviour, TWO ?? null),
     ];
 
-    expect(missingFieldNames(violations, FIELDS)).toEqual(['Qué hace', 'Sexo']);
+    expect(missingFields(violations, FIELDS).map(fieldName)).toEqual(['Qué hace', 'Sexo']);
   });
 
   it('names no field for a violation of another rule or of a field that the batch does not list', () => {
     const violations = [COUNT_WARNING, missing('0190f2a4-7c3e-7d1a-9b2c-3d4e5f6002ff')];
 
-    expect(missingFieldNames(violations, FIELDS)).toEqual([]);
+    expect(missingFields(violations, FIELDS)).toEqual([]);
   });
 });
 
 describe('the notice that blocks the save (frame 305:39864)', () => {
-  it('follows the frame when one field is missing and the footer offers the doubt', () => {
-    expect(blockedNotice([missing(FIELD_IDS.behaviour)], FIELDS, true)).toBe(
-      'Falta responder «Qué hace». Elige un valor, «No se ve» o marca una duda: todavía no se guardó nada.',
+  it('follows the frame when the missing field is one that she can flag', () => {
+    expect(blockedNotice([missing(FIELD_IDS.species)], FIELDS, [SPECIES])).toBe(
+      'Falta responder «Especie». Elige un valor, «No se ve» o marca una duda: todavía no se guardó nada.',
     );
   });
 
-  it('offers no flag while the footer has no «Duda»', () => {
-    expect(blockedNotice([missing(FIELD_IDS.behaviour)], FIELDS, false)).toBe(
+  it('offers no flag for a field that she cannot flag', () => {
+    expect(blockedNotice([missing(FIELD_IDS.behaviour)], FIELDS, [SPECIES])).toBe(
       'Falta responder «Qué hace». Elige un valor o «No se ve»: todavía no se guardó nada.',
+    );
+  });
+
+  it('offers no flag when one of the missing fields cannot be flagged', () => {
+    const errors = [missing(FIELD_IDS.species), missing(FIELD_IDS.sex)];
+
+    expect(blockedNotice(errors, FIELDS, [SPECIES])).toBe(
+      'Falta responder «Especie» y «Sexo». Elige un valor o «No se ve»: todavía no se guardó nada.',
     );
   });
 
   it('lists several missing fields', () => {
     const errors = [missing(FIELD_IDS.sex), missing(FIELD_IDS.behaviour)];
 
-    expect(blockedNotice(errors, FIELDS, false)).toContain('Falta responder «Qué hace» y «Sexo».');
+    expect(blockedNotice(errors, FIELDS, [])).toContain('Falta responder «Qué hace» y «Sexo».');
   });
 
-  it('says «un campo» when the violation names no field that the batch lists', () => {
-    expect(blockedNotice([missing('unknown')], FIELDS, false)).toContain(
-      'Falta responder un campo.',
+  it('says «un campo», with no flag, when the violation names no field that the batch lists', () => {
+    expect(blockedNotice([missing('unknown')], FIELDS, [SPECIES])).toBe(
+      'Falta responder un campo. Elige un valor o «No se ve»: todavía no se guardó nada.',
     );
   });
 
@@ -95,7 +104,7 @@ describe('the notice that blocks the save (frame 305:39864)', () => {
       severity: 'Error',
     };
 
-    expect(blockedNotice([error], FIELDS, true)).toBe(
+    expect(blockedNotice([error], FIELDS, [SPECIES])).toBe(
       'Tu respuesta rompe una regla de PACHA: todavía no se guardó nada.',
     );
   });
@@ -108,7 +117,7 @@ describe('the notice that blocks the save (frame 305:39864)', () => {
       severity: 'Error',
     };
 
-    const text = blockedNotice([missing(FIELD_IDS.sex), other], FIELDS, false);
+    const text = blockedNotice([missing(FIELD_IDS.sex), other], FIELDS, []);
 
     expect(text).toContain('Falta responder «Sexo».');
     expect(text).toContain('Tu respuesta rompe una regla de PACHA');

@@ -220,6 +220,29 @@ describe('«Listo, siguiente» saves her answer (UC-02 step 3)', () => {
   );
 
   it(
+    'shows a flagged species as «Duda» in the dialog «Guardada», with its count from the tracks (UC-02 V2)',
+    async () => {
+      arrange();
+      await screen.findByRole('region', { name: 'Especie' });
+      await userEvent.click(screen.getByRole('button', { name: /^Duda/u }));
+
+      await userEvent.click(doneButton());
+
+      const saved = await dialog();
+      const rows = within(within(saved).getByRole('group', { name: SAVE_TEXTS.rowsLabel }));
+      expect(rows.getAllByRole('term').map((term) => term.textContent)).toEqual([
+        'Especie',
+        'Cuántos',
+      ]);
+      expect(rows.getAllByRole('definition').map((value) => value.textContent)).toEqual([
+        SAVE_TEXTS.doubt,
+        '1, de las pistas',
+      ]);
+    },
+    WALK,
+  );
+
+  it(
     'adds nothing to the time on screen for the time that the window stays hidden',
     async () => {
       const core = arrange();
