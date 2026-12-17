@@ -1,9 +1,9 @@
 """The adapter that serves the Desktop shell's disk-lock port with Synchronisation's disk lock.
 
 Both modules read the one lock of the disk that holds PACHA's data (D-959). A module never
-imports another module's adapter (C14 of D-1066), so the core's start joins the two through
-``ShellDiskLock``. The class keeps a file of its own, because ``core.py`` would otherwise go
-over Pylint's limit of 1,000 lines for one module.
+imports another module's adapter (C14 of D-1066), so the shell's composition in
+``desktop_shell_parts.py`` joins the two through ``ShellDiskLock``. The class took a file of its
+own when ``core.py`` neared Pylint's limit of 1,000 lines.
 """
 
 from pacha.shared_kernel.enumerations import DiskLockState

@@ -1,0 +1,46 @@
+"""Compose the service of Models and datasets from the parts that the start-up gives it.
+
+The composition of Models and datasets keeps a file of its own, as every module's does (C13 of
+D-1066; the arbiter's ruling of 17 December 2026 under D-1114). A task that wires the module
+changes this file alone, so ``core.py`` stays under Pylint's limit of 1,000 lines.
+"""
+
+from pacha.local_api.composed_module import ComposedModule
+from pacha.local_api.handing_outbox import HandingOutbox
+from pacha.local_api.media_parts import media_view
+from pacha.local_api.stand_ins import ModelsPartsNotBuilt
+from pacha.models.adapters import ADAPTERS as MODELS_ADAPTERS
+from pacha.models.local_models import MODELS_FOLDER
+from pacha.models.ports import ModelsPorts
+from pacha.models.service import Models
+from pacha.shared_kernel.files import Module
+from pacha.shared_kernel.views import OrganisationView, OwnerFile
+
+
+def models_wiring(parts: ComposedModule) -> Models:
+    """Make the service of Models and datasets from the start-up's parts.
+
+    Args:
+        parts: What the start-up gives every module's service.
+
+    Returns:
+        The service, with a stand-in for each part that a later task builds.
+    """
+    unbuilt = ModelsPartsNotBuilt()
+    ports = ModelsPorts(
+        outbox=HandingOutbox(parts.outbox, parts.bus),
+        clock=parts.clock,
+        key=parts.key,
+        organisations=OrganisationView(OwnerFile.of(parts.folder, Module.SYNCHRONISATION)),
+        source=MODELS_ADAPTERS.source(parts.folder / MODELS_FOLDER),
+        cloud=unbuilt,
+        room=media_view(parts.folder),
+        cloud_files=unbuilt,
+        scopes=unbuilt,
+        runs=unbuilt,
+        values=unbuilt,
+        hardware=unbuilt,
+        people=parts.people,
+        datasets=unbuilt,
+    )
+    return Models(parts.own, ports)

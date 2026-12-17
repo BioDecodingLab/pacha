@@ -10,7 +10,13 @@ from dataclasses import dataclass, field
 
 from pacha.annotation.domain import BatchAssignment
 from pacha.shared_kernel.dtos import ProposedBatch
-from pacha.shared_kernel.enumerations import AssignmentKind, BatchKind, FieldReaders, Role
+from pacha.shared_kernel.enumerations import (
+    AssignmentKind,
+    BatchKind,
+    FieldReaders,
+    ReviewReason,
+    Role,
+)
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
     BatchId,
@@ -128,6 +134,24 @@ class Scene:
             self.world.give_field_of_a_sequence(sequence, observation_field)
         proposed = proposed_review(tuple((sequence, observation_field) for sequence in held))
         return self._accept(BatchKind.REVIEW, held, (observation_field,), proposed)
+
+    def review_batch_over(
+        self,
+        doubts: tuple[tuple[SequenceId, ObservationFieldId], ...],
+        reason: ReviewReason,
+    ) -> Offer:
+        """Cut a review batch over fields that answers already sent to the experts.
+
+        Args:
+            doubts: The sequence and the field of each doubtful field, in order.
+            reason: Why the proposal shows each field as doubtful.
+
+        Returns:
+            The batch.
+        """
+        held = tuple(dict.fromkeys(sequence for sequence, _ in doubts))
+        asked = tuple(dict.fromkeys(observation_field for _, observation_field in doubts))
+        return self._accept(BatchKind.REVIEW, held, asked, proposed_review(doubts, reason=reason))
 
     def lock_level(self, offer: Offer, *, review: bool = False) -> PartitionLockId:
         """Lock the level of a batch's station, as a second coordinator who changes it does.

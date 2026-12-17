@@ -928,7 +928,7 @@ The following table lists what the code decides beyond the design ([D-1114](../d
 | A release that does not count | The batch shows its last counted version again, and goes back off the offer when the lost release had replaced that version, because only a held batch is released. A release that loses after a later version, or after a rival release of the same version, leaves the batch on the offer. |
 | Settings in force | `organisation_settings` holds the version that arrived last, keyed by its record; with no row, the organisation has the starting values of the conceptual model. The stored column `has_active_expert` stays 0 and is no source: the consensus rule applies the waiver of [D-273](../decisions.md#phase-2-requirements-september-to-november-2026) from the people view, as «How a field becomes Final» says. |
 | The organisation | The people view's `organisation_of` reads the person's row in Synchronisation's file ([D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). |
-| Scenarios | `tests/scenario_bindings/annotation/uc_07.py` runs E9 and V7. Two steps of V7 wait for `list_silent_assignments` and `get_last_answer` of task Q-A6, so V7 reports pending at them. |
+| Scenarios | `tests/scenario_bindings/annotation/uc_07.py` runs E9 and V7. Two steps of V7 read `list_silent_assignments` and `get_last_answer`, which task #460 binds, so V7 reports pending at them. |
 
 ## How a coordinator cancels, deletes, frees, changes or discards a batch
 
@@ -1019,7 +1019,7 @@ The following table lists what the code decides beyond the design ([D-1114](../d
 | PACHA's hand-back again | An offline computer writes none, since its clock exchanges end Unreachable. Every online computer writes its own hand-back after each completed exchange until the first hand-back arrives, so 12 computers online write at least 12 records, and only the first to arrive counts ([D-370](../decisions.md#records-and-trust)). |
 | A Complete assignment | Its hand-back's record changes nothing when it arrives. The refusal of UC-05 E1 comes from `get_hand_back_preview` of task Q-A7 (#162). |
 | Scenarios | `tests/scenario_bindings/annotation/uc_05.py` runs V4 up to its third Given, which waits for `record_answer` of task A6 (#86). UC-19 E5 waits for `get_escalation_outcome` of task Q-A4 (#87), and the other flows of UC-05 for `get_hand_back_preview`. |
-| Scenarios of UC-07 | V1, V2 and V5 stay pending. Their first When step calls `get_answer_summary` and `list_person_answers` of task Q-A6 (#161), and V1's also calls `get_last_answer` and `list_refused_people`; `open_field_answers` and `open_sequence_answers` are built. |
+| Scenarios of UC-07 | V1, V2 and V5 run through `reassign_assignment`, `cancel_assignment` and `discard_assignment_answers`, and wait at the step that tells a person (see the section on what a coordinator needs to assign batches). `open_field_answers` and `open_sequence_answers` have bodies, and the flows call them. |
 
 ## How the catalogue of individuals keeps its versions
 
@@ -1349,6 +1349,52 @@ An open annotation batch keeps the fields that its record named in `annotation_b
 | What stays as it was | The freeing changes no assignment and no batch state, since no task makes a batch Complete yet. The rows of `field_of_a_sequence` that name an ended field stay. |
 
 For example, an open batch of 100 sequences asks the species and «Largo de la cola», and the species is Final on 30 of the sequences. A coordinator retires «Largo de la cola», and the retirement arrives. The batch then asks the species only, frees the 30 sequences with the reason «complete», and holds the other 70, whose species is still to answer.
+
+## How a coordinator reads what she needs to assign batches
+
+The fifteen queries of [UC-07](../use-cases/UC-07.md) and of [UC-52](../use-cases/UC-52.md) V8 read Annotation's own file, and the people through the people view, and change nothing ([D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). Their rules sit in three modules: `pacha.annotation.distribution` holds the pure rules, `distribution_reads` the reads of assignments and answers, and `batch_needs` the answers that each open field still needs. The enforcement point checks who asks ([D-190](../decisions.md#phase-2-requirements-september-to-november-2026)), so each query checks only the identifiers beyond her. The following table says what each query reads:
+
+| Query | What it reads |
+|---|---|
+| `list_batches_to_distribute`, `get_batch_to_distribute` | The batch's summary, its needs, its silent assignments, its open fields and its hold off the offer. |
+| `list_batch_needs` | The answers still needed and the people that the batch may still take, by the rule's judgement of each open field. |
+| `list_assignable_people` | The active people who may take the batches' kind, with their roles, open load, specialties, access end and time limit. |
+| `list_refused_people`, `list_room_warnings`, `list_excluded_batches` | The people, the disks and the batches that the checks of `assign_batch` refuse. |
+| `list_batch_field_needs`, `list_finality_warnings` | The doubtful fields of a review batch, with their need and with the Final ones. |
+| `list_issued_assignments` | The assignments that are Issued and count. |
+| `list_silent_assignments`, `get_last_answer`, `list_batches_with_open_fields` | The notices of [UC-07](../use-cases/UC-07.md) V6 and V8, and the last answer of a person. |
+| `get_answer_summary`, `list_person_answers` | One person's answers beside the others', for the keep-or-discard choice and [UC-52](../use-cases/UC-52.md) V8. |
+
+The code decides the following points that the design leaves open. The planner may reopen each ([D-1114](../decisions.md#how-the-coding-runs)):
+
+| Point | What the code does |
+|---|---|
+| Who the view lists | `PeopleView.get_active_people` returns an `ActivePerson` for each active person, because the class diagram's `Person` holds no identifier and no roles. A specialist's access end and time limit come from her specialist grant in force. |
+| Nobody can take the batches | `list_assignable_people` raises `NobodyCanTakeBatches` only when no active person holds any role that the batches take, as X1 of the contract says. A selection of both kinds with people for each kind but nobody for both lists nobody. |
+| Open load | The load counts the assignments that are Issued or Being worked and count, of any kind. The contract's text rejects only Complete, which would count a Cancelled assignment as open. |
+| People a batch may still take | A field takes the people who answered it plus the further agreeing people that its vote needs, and the batch takes as many as its neediest field. `list_batch_needs` subtracts the people who fill a place, the holders and those whose assignment is Complete, and never goes below 0 ([D-541](../decisions.md#phase-2-requirements-september-to-november-2026), [D-901](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| A field with no row | A field that no answer gave a row counts as an ordinary species, as the first step of the use case says. A field with several rows gives a need for each row that is not Final. |
+| The rule's reading | The judgement waives no absent expert, since the service reads the people through `PeopleReads`, which holds no reading of the experts on hand at an arrival, and the subscriber builds that reader from the whole `PeopleView`. The stored column of a row serves the lists, and only `list_batch_needs` judges the answers again. |
+| The refusals | `list_refused_people` runs the checks of `assign_batch` in its order and places each person who passes, so the people named after her meet her place. It gives `AccessEnded` when the batch takes specialists and her specialist grant ended or was removed, which `PeopleReads.has_lost_specialist_access` reads, and `RoleMissing` for a person who never held the role ([UC-07](../use-cases/UC-07.md) E2). |
+| The room | A disk is known only on this computer, so `list_room_warnings` warns of the person whose computer this is and never of another. The `MediaView.free_room_of` method stays a skeleton ([D-593](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| Who changed a batch | The file keeps no author of a deletion or a cancellation, so `list_excluded_batches` gives `changed_by` only for a partition lock. It never gives `BatchChanged`, since no row tells a changed batch from a deleted one. |
+| Batches to distribute | The list holds the open batches with a field left, a locked batch included, which `list_excluded_batches` then reports. A batch with nothing left to answer is left out of the list, and `get_batch_to_distribute` still reads it. |
+| Minutes still needed | The minutes are the answers needed times the organisation's median time of one answer, which is the time of a sequence on a person's screen divided by the answers she gave on it ([D-414](../decisions.md#phase-2-requirements-september-to-november-2026)). A batch that asks two fields of a sequence therefore counts that sequence's time once, and no timed answer gives 0. |
+| The notice of V8 | The people are those whose assignment is Issued, Being worked or Complete. A batch is listed when no holder has a field left in the sequences that her assignment covers, and an open field with a row still needs answers. |
+| The notice of V6 | An assignment is silent from the notice's last day on: 14 days after its last answer, or after its issue when its person never answered. Only an assignment that counts and is Issued or Being worked is listed, oldest first. |
+| The summary | Her match is the share of her answers that equal the leading answer of the others, and the others' match compares each other answer with the leading answer of the rest. A review assignment compares only with the other experts. |
+| Keep or discard | A one-sided test at 5% with both shares pooled gives the suggestion ([D-549](../decisions.md#phase-2-requirements-september-to-november-2026), [D-967](../decisions.md#phase-2-requirements-september-to-november-2026)). PACHA cannot judge yet when even a person who matched nothing would not differ by more than chance. |
+| The answers listed | The list holds her answers that count now, those that differ from the leading answer first. A tie among the others gives no leading answer, and the answer does not differ. |
+| Answers that stay hidden | An answer on a field that is not Final stays out of the list while the coordinator holds the expert role ([D-744](../decisions.md#phase-2-requirements-september-to-november-2026)) or still has to answer the sequence in a batch she holds ([D-1018](../decisions.md#phase-2-requirements-september-to-november-2026)). Her own answers, a Final field and a field she showed on purpose stay in. |
+| Places of a review batch | A review batch takes experts and specialists only, so the people of a field are those who answered it as one of them. The annotators who answered before the field went to the experts fill no place ([D-545](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| Field needs and warnings | `list_batch_field_needs` lists every held field, a Final one included, and raises `ReviewBatchNothingLeft` when all are Final or `ValueError` when the batch holds none, which breaks P2. `list_finality_warnings` lists the Final fields, as the contract says, and checks only that the people named exist. |
+| Scenarios that pass | UC-07 V6, V8 and V9 and UC-52 V8 pass whole, and each answer reaches the file through `record_sequence_answers` and the bus, as an annotator's computer sends it. V9 arranges the hold off the offer with `hold_off`, since no merged task writes the record that a hand-back for a media problem leaves. |
+| Who is told | A person newly named finds her assignment through `get_open_assignment`, and a person whose assignment changed reads why through `get_assignment_notice`. The steps «PACHA tells ...» of main, V1, V2 and V5 read these two queries, since no contract gives the Desktop shell a reaction to the records of the act. |
+| Scenarios that wait for the media | UC-07 main, V1 and V2 run through the notice of each person and report pending at the step that moves the media of the batch. That step waits for `AssignmentMedia.prepare`, which no merged task makes the core run. |
+| Scenario that waits for the authors' notice | UC-07 V5 runs through the discard of the counts, the notice of Iker and the counts that stop being Final, and reports pending at the step that tells the other authors. That step waits for the audience of the shell's notice, `NoticeAudience.reopened_fields`, which only `NobodyKnown` answers until PACHA's start composes it ([D-943](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| Scenario V3 | UC-07 V3 arranges its review batch with the commands of the module. A version of the rule marks the bear and the tapir sensitive, annotators answer, the consensus rule queues the 21 fields as «Especie sensible» ([D-944](../decisions.md#phase-2-requirements-september-to-november-2026)), and the partition cuts the batch. |
+| Scenarios of other tasks | UC-07 V7 waits for task #460, V4 and E1 to E7 for task #245, and E8 for `list_media_shortfalls`, still a skeleton. |
+| Warning of V3 | The contract of `list_finality_warnings` returns the fields of the review batch that are Final. The step «PACHA warns, without blocking, that Petra alone cannot make those 8 fields Final» asks for the fields that still need two experts, so V3 reports pending there until the planner decides which reading it keeps ([D-1114](../decisions.md#how-the-coding-runs)). |
 
 ## How a query travels
 

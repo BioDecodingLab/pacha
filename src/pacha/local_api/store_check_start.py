@@ -2,8 +2,9 @@
 
 The core's clock runs an exchange every five minutes, and a coordinator's computer then checks
 the media files of the cloud store against the fingerprints that each import recorded. The check
-lives in Media (``pacha.media.store_check``); this module only composes its start, so that
-``pacha.local_api.core`` stays within Pylint's limit of 1,000 lines.
+lives in Media (``pacha.media.store_check``); this module only composes its start, which Media's
+composition in ``media_parts.py`` adds to the starts that follow each completed exchange. The
+start took a file of its own when ``core.py`` neared Pylint's limit of 1,000 lines.
 """
 
 from collections.abc import Callable

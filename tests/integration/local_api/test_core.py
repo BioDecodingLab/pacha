@@ -30,8 +30,8 @@ from pacha.local_api.core import (
     Core,
     CoreThread,
     KernelPorts,
-    ViewReadings,
 )
+from pacha.local_api.desktop_shell_parts import ViewReadings
 from pacha.local_api.launch_key import LaunchKey
 from pacha.local_api.no_record_file_read import NoRecordFileRead
 from pacha.local_api.no_trusted_time import NoTrustedTime
