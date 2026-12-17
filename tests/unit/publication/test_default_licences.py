@@ -42,6 +42,12 @@ class _Organisation:
     def default_licences(self) -> DefaultLicences:
         return self.licences
 
+    def allows_clip_sound(self) -> bool:
+        return False
+
+    def includes_people_media(self) -> bool:
+        return False
+
 
 def _service(in_force: DefaultLicences, outbox: _Outbox) -> Publication:
     ports = PublicationPorts(

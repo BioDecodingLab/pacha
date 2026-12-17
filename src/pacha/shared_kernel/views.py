@@ -2964,6 +2964,45 @@ class OrganisationView(ReadOnlyView):
             media_licence="" if media_licence is None else str(media_licence),
         )
 
+    def allows_clip_sound(self) -> bool:
+        """Tell whether the organisation lets a clip leave a package for publication with sound.
+
+        Steps that call it: export_package, when it decides which media files leave (D-1006).
+
+        Returns:
+            True when a coordinator's signed choice allows the sound; False until one does, which
+            is the state of every new organisation.
+
+        Raises:
+            UnknownIdentifierError: When this computer has founded or joined no organisation,
+                since the choice belongs to one.
+        """
+        return self._choice('SELECT "allows_clip_sound" FROM "organisation"')
+
+    def includes_people_media(self) -> bool:
+        """Tell whether the organisation lets the files of media showing people into a package.
+
+        Steps that call it: export_package, when it decides which media files leave (D-961).
+
+        Returns:
+            True when a coordinator's signed choice allows the files, in a package not for
+            publication; False until one does, which is the state of every new organisation.
+
+        Raises:
+            UnknownIdentifierError: When this computer has founded or joined no organisation,
+                since the choice belongs to one.
+        """
+        return self._choice('SELECT "includes_people_media" FROM "organisation"')
+
+    def _choice(self, query: str) -> bool:
+        """Read one of the organisation's yes-or-no choices from its row, off while it is unset."""
+        rows = self._owner_file.rows(query)
+        if not rows:
+            message = "this computer has founded or joined no organisation yet"
+            raise UnknownIdentifierError(message)
+        ((choice,),) = rows
+        return bool(choice)
+
 
 class OutboxView(ReadOnlyView):
     """A read-only view of the data that another module owns.

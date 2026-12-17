@@ -21,11 +21,13 @@ from pacha.publication.rows import (
     SequenceRow,
     StationRow,
 )
-from pacha.shared_kernel.dtos import Position
+from pacha.shared_kernel.dtos import ExportRequest, ExportScope, Position
 from pacha.shared_kernel.enumerations import (
     CaptureMethod,
     EvidenceLevel,
+    ExportPurpose,
     FileState,
+    MediaContent,
     MediaKind,
     SamplingDesign,
 )
@@ -163,3 +165,30 @@ def sources(
         ),
         observations=observations if observations is not None else (observation(),),
     )
+
+
+def request(**changes: object) -> ExportRequest:
+    """Make the request of an internal package of files, which keeps no exact place.
+
+    Args:
+        **changes: The fields of the request that the test is about, such as ``purpose``.
+
+    Returns:
+        The request.
+    """
+    fields: dict[str, object] = {
+        "scope": ExportScope(surveys=frozenset({SURVEY}), deployments=frozenset(), period=None),
+        "evidence_level": EvidenceLevel.FINAL_FIELDS,
+        "media_content": MediaContent.FILES,
+        "people_files": False,
+        "exact_places": False,
+        "password": None,
+        "title": "Highland survey 2025",
+        "data_licence": "CC BY 4.0",
+        "media_licence": "CC BY-NC 4.0",
+        "destination": "exports",
+        "purpose": ExportPurpose.INTERNAL,
+        "earlier_package": None,
+        "version": None,
+    }
+    return ExportRequest.model_validate(fields | changes)

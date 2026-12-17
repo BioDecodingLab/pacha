@@ -9,8 +9,10 @@ swaps each for its copy.
 """
 
 import json
+from collections.abc import Mapping
 from enum import StrEnum
 from importlib.resources import files
+from types import MappingProxyType
 from typing import Final, cast
 
 type Schema = dict[str, object]
@@ -33,6 +35,36 @@ GEOJSON_ADDRESS: Final = "http://json.schemastore.org/geojson.json"
 
 DESCRIPTOR_FILE: Final = "datapackage.json"
 """The name of the file that describes a package, as the Data Package standard fixes it."""
+
+MEDIA_TYPES: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".png": "image/png",
+        ".tif": "image/tiff",
+        ".tiff": "image/tiff",
+        ".bmp": "image/bmp",
+        ".webp": "image/webp",
+        ".heic": "image/heic",
+        ".heif": "image/heif",
+        ".3gp": "video/3gpp",
+        ".avi": "video/x-msvideo",
+        ".m2ts": "video/mp2t",
+        ".m4v": "video/x-m4v",
+        ".mkv": "video/x-matroska",
+        ".mov": "video/quicktime",
+        ".mp4": "video/mp4",
+        ".mts": "video/mp2t",
+        ".webm": "video/webm",
+        ".wmv": "video/x-ms-wmv",
+    }
+)
+"""The media type of each file that Media reads (D-1048), by extension in lower case.
+
+Camtrap DP requires a type for each file, and a writer falls back to the family of the medium's
+kind for an extension outside this table, which the standard's pattern accepts. The table is
+read-only, so the writer and the scan of a package read the same entries.
+"""
 
 
 class Table(StrEnum):

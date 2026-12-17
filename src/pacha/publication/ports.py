@@ -80,6 +80,24 @@ class Organisations(Protocol):
             Both licences, each an empty text while the organisation has set none.
         """
 
+    def allows_clip_sound(self) -> bool:
+        """Tell whether a clip may leave a package for publication with its sound (D-1006).
+
+        Steps that call it: export_package.
+
+        Returns:
+            Whether a coordinator's signed choice allows it; False while none does.
+        """
+
+    def includes_people_media(self) -> bool:
+        """Tell whether the files of media showing people may enter a package (D-961).
+
+        Steps that call it: export_package.
+
+        Returns:
+            Whether a coordinator's signed choice allows them; False while none does.
+        """
+
 
 @dataclass(frozen=True, kw_only=True)
 class PublicationPorts:

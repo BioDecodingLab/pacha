@@ -123,6 +123,14 @@ _MARKED: Final = """
 SELECT DISTINCT medium AS id FROM annotation.not_public_mark
 WHERE lifted = 0 AND list_contains(?::VARCHAR[], medium)
 """
+# A person answered a sequence when Annotation keeps an answer of hers in force for it. A package
+# for publication keeps the files of any other sequence out, since nobody has yet said whether a
+# person shows in them (UC-11 rules, D-883).
+_ANSWERED: Final = """
+SELECT DISTINCT o.sequence AS id FROM annotation.observation o
+JOIN annotation.answer a ON a.id = o.id
+WHERE a.state = ? AND list_contains(?::VARCHAR[], o.sequence)
+"""
 _TRACKS: Final = """
 SELECT t.id, t.sequence, t."number", t.kind, i.code AS individual
 FROM annotation.track t LEFT JOIN annotation.individual i ON i.id = t.individual
@@ -402,7 +410,12 @@ def _media(
     without_file = [FileState.IN_THE_RECYCLE_BIN.value, FileState.ERASED.value]
     rows = _named(connection, _MEDIA, _listed(deployments), *without_file)
     marked = {_uuid(row["id"]) for row in _named(connection, _MARKED, _listed(_medium_ids(rows)))}
-    media = [_medium(row, marked) for row in rows]
+    sequences = _listed(row["sequence"] for row in rows)
+    answered = {
+        _uuid(row["id"])
+        for row in _named(connection, _ANSWERED, AnswerState.CURRENT.value, sequences)
+    }
+    media = [_medium(row, marked, answered) for row in rows]
     if days is not None:
         media = [item for item in media if _in_period(item, deployments[item.deployment], days)]
     return sorted(media, key=lambda item: (item.timestamp, str(item.id)))
@@ -418,7 +431,7 @@ def _in_period(medium: MediumRow, deployment: DeploymentRow, days: Period) -> bo
     return first <= medium.timestamp <= last
 
 
-def _medium(row: _Row, marked: set[uuid.UUID]) -> MediumRow:
+def _medium(row: _Row, marked: set[uuid.UUID], answered: set[uuid.UUID]) -> MediumRow:
     identifier = _uuid(row["id"])
     return MediumRow(
         id=MediaId(identifier),
@@ -434,6 +447,7 @@ def _medium(row: _Row, marked: set[uuid.UUID]) -> MediumRow:
         store_path=str(row["store_path"]),
         time_unrecoverable=bool(row["time_unrecoverable"]),
         carries_gps=bool(row["carries_gps"]),
+        answered=_uuid(row["sequence"]) in answered,
     )
 
 

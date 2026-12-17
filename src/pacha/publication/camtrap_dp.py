@@ -2,15 +2,18 @@
 
 The tables follow Camtrap DP 1.0.2 (D-083, D-084, TC-5). Each row comes from the rows that
 ``pacha.publication.sources`` read, and each cell is text that the standard's schema accepts.
-The writer decides nothing about what leaves PACHA: it writes the rows it gets, and the tasks of
-the rules for what leaves hand it rows that already follow them. It copies no media file. A
-medium's row names the file by its name, which is the reference that a package carries (UC-11
-rules).
+The writer decides nothing about what leaves PACHA: it writes the rows it gets, and the rules for
+what leaves (``places`` and ``package``) hand it rows that already follow them. It copies no media
+file.
 
 The writer fills only the columns that PACHA has facts for, and leaves the others empty. Two stay
 empty by rule: ``setupBy`` in every package, because a package for publication names no person
 and a task adds the names to internal packages, and ``mediaID`` of an observation, because every
 observation sits at the level «event» with its sequence as the event (UC-11 main.2, V1).
+
+A medium's ``filePath`` is where the package holds the file, when ``pacha.publication.package``
+copied it, and the file's name otherwise, which is the reference that a package without the file
+carries.
 """
 
 import csv
@@ -31,7 +34,7 @@ from pacha.publication.rows import (
     ObservationTag,
     PackageSources,
 )
-from pacha.publication.standard import DESCRIPTOR_FILE, Table
+from pacha.publication.standard import DESCRIPTOR_FILE, MEDIA_TYPES, Table
 from pacha.shared_kernel.enumerations import MediaKind
 from pacha.shared_kernel.identifiers import DeploymentId
 
@@ -121,30 +124,6 @@ COLUMNS: Final[Mapping[Table, type[StrEnum]]] = {
     Table.OBSERVATIONS: ObservationsTableColumn,
 }
 
-# The media types of the files that Media reads (D-1048), by extension in lower case. Camtrap DP
-# requires a type for each file, and an extension outside this list falls back to the family of
-# the medium's kind, which the standard's pattern accepts.
-_MEDIA_TYPES: Final = {
-    ".jpg": "image/jpeg",
-    ".jpeg": "image/jpeg",
-    ".png": "image/png",
-    ".tif": "image/tiff",
-    ".tiff": "image/tiff",
-    ".bmp": "image/bmp",
-    ".webp": "image/webp",
-    ".heic": "image/heic",
-    ".heif": "image/heif",
-    ".3gp": "video/3gpp",
-    ".avi": "video/x-msvideo",
-    ".m2ts": "video/mp2t",
-    ".m4v": "video/x-m4v",
-    ".mkv": "video/x-matroska",
-    ".mov": "video/quicktime",
-    ".mp4": "video/mp4",
-    ".mts": "video/mp2t",
-    ".webm": "video/webm",
-    ".wmv": "video/x-ms-wmv",
-}
 _FAMILIES: Final = {MediaKind.STILL: "image/*", MediaKind.CLIP: "video/*"}
 
 
@@ -274,7 +253,7 @@ def _medium_cells(medium: MediumRow, deployment: DeploymentRow) -> dict[MediaCol
         MediaColumn.DEPLOYMENT_ID: deployment.code,
         MediaColumn.CAPTURE_METHOD: medium.capture_method.value,
         MediaColumn.TIMESTAMP: instant_text(medium.timestamp, deployment.utc_offset),
-        MediaColumn.FILE_PATH: medium.file_name,
+        MediaColumn.FILE_PATH: medium.package_path or medium.file_name,
         # A mark not public wins: no file of a marked medium is public (D-760, D-966).
         MediaColumn.FILE_PUBLIC: flag_text(medium.file_public and not medium.marked_not_public),
         MediaColumn.FILE_NAME: medium.file_name,
@@ -284,7 +263,7 @@ def _medium_cells(medium: MediumRow, deployment: DeploymentRow) -> dict[MediaCol
 
 def _media_type(medium: MediumRow) -> str:
     extension = PurePosixPath(medium.file_name).suffix.lower()
-    return _MEDIA_TYPES.get(extension, _FAMILIES[medium.kind])
+    return MEDIA_TYPES.get(extension, _FAMILIES[medium.kind])
 
 
 def _observation_cells(

@@ -17,13 +17,16 @@ import uuid
 from collections.abc import Iterator
 from pathlib import Path
 
+from pacha.publication.levels import NO_AUTOMATION
 from pacha.publication.ports import PublicationPorts
+from pacha.publication.rows import PackageSources
 from pacha.publication.service import Publication
-from pacha.shared_kernel.dtos import DefaultLicences
-from pacha.shared_kernel.enumerations import Role
+from pacha.publication.sources import read_packages
+from pacha.shared_kernel.dtos import DefaultLicences, ExportScope
+from pacha.shared_kernel.enumerations import EvidenceLevel, Role
 from pacha.shared_kernel.errors import UnknownIdentifierError
 from pacha.shared_kernel.files import Module, database_digest
-from pacha.shared_kernel.identifiers import PersonId
+from pacha.shared_kernel.identifiers import PersonId, SurveyId
 from pacha.shared_kernel.records import Record, Verdict
 from pacha.shared_kernel.values import PersonReading
 from pacha.shared_kernel.views import (
@@ -38,7 +41,7 @@ from tests.support.bus import arrival
 from tests.support.founding import SHARED, FoundingWorld, waiting_records
 from tests.support.module_files import ModuleFiles
 from tests.support.people import founded_world
-from tests.support.publication_season import Season, arrange_season
+from tests.support.publication_season import SEASON, Season, arrange_season
 
 
 @dataclasses.dataclass
@@ -178,6 +181,28 @@ class PublicationWorld:
         """
         modules = [Module.FIELD_REGISTER, Module.MEDIA, Module.ANNOTATION]
         return AnalysisFiles(self.files.folder, modules, extensions)
+
+    def season_package(self, extensions: Path) -> PackageSources:
+        """Read the one package that the season's survey reaches, as an export reads it.
+
+        Args:
+            extensions: The folder that holds DuckDB's sqlite extension.
+
+        Returns:
+            The rows of the package, which the season's survey gives under one sampling design.
+        """
+        scope = ExportScope(
+            surveys=frozenset({SurveyId(SEASON.survey)}), deployments=frozenset(), period=None
+        )
+        designs = self.deployments().sampling_designs_of(scope)
+        ((_, package),) = read_packages(
+            self.analysis_files(extensions),
+            scope,
+            designs,
+            level=EvidenceLevel.FINAL_FIELDS,
+            automated=NO_AUTOMATION,
+        ).items()
+        return package
 
     def deployments(self) -> DeploymentView:
         """Give the Field register's view of deployments, which an export reads."""
