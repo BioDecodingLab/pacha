@@ -286,10 +286,11 @@ class LockHeartbeats(Protocol):
 
 
 class PeopleReads(Protocol):
-    """Reads a person's standing and roles from Synchronisation and membership.
+    """Reads a person's standing, roles and display name from Synchronisation and membership.
 
     The read-only people view serves it, and its methods keep the signatures that the class
-    diagrams give ``PeopleView.get_person`` and ``PeopleView.organisation_of`` (D-1038, D-1057).
+    diagrams give ``PeopleView.get_person``, ``PeopleView.organisation_of`` and
+    ``PeopleView.display_name_of`` (D-1038, D-1057).
     ``person_of`` keeps the signature of ``ComputerView.person_of``, which the view reads.
     """
 
@@ -311,6 +312,19 @@ class PeopleReads(Protocol):
 
         Returns:
             Her organisation, whose settings Annotation keeps in its own file.
+        """
+
+    def display_name_of(self, person: PersonId) -> str:
+        """Give the name that PACHA shows beside a person's work.
+
+        Steps that call it: get_next_doubtful_field 4, get_answered_field 4,
+        get_escalation_outcome 3 and list_review_assignments 3.
+
+        Args:
+            person: The person.
+
+        Returns:
+            Her display name; empty while her person file has not arrived.
         """
 
     def person_of(self, key: ComputerKeyId) -> PersonId | None:
@@ -343,10 +357,10 @@ class TimeLimitReads(Protocol):
 
 
 class MediaReads(Protocol):
-    """Reads the size of a batch's media from Media.
+    """Reads a batch's media sizes, a sequence's media and where their files lie, from Media.
 
-    The read-only media view serves it, and its method keeps the signature that the class
-    diagrams give ``MediaView.total_size`` (D-1038, D-1057).
+    The read-only media view serves it, and each method keeps the signature that the class
+    diagrams give the method of ``MediaView`` with its name (D-1038, D-1057).
     """
 
     def media_order(self, sequence: SequenceId) -> tuple[MediaId, ...]:
@@ -382,6 +396,32 @@ class MediaReads(Protocol):
 
         Returns:
             Its media, first taken first.
+        """
+
+    def summaries(self, sequence: SequenceId) -> list[dtos.MediaSummary]:
+        """Give the media of a sequence in the camera's order, with why a medium cannot be shown.
+
+        Steps that call it: get_next_doubtful_field 4.1, get_adjacent_doubtful_field 4.1 and
+        get_next_blank 4.1.
+
+        Args:
+            sequence: The sequence.
+
+        Returns:
+            Its media, first taken first; a medium whose file is whole on this computer has no
+            status.
+        """
+
+    def holds_here(self, sequence: SequenceId) -> bool:
+        """Tell whether this computer's local store keeps the file of every medium of a sequence.
+
+        Steps that call it: get_next_doubtful_field 3, when local_media_only is set (UC-16 E4.1).
+
+        Args:
+            sequence: The sequence.
+
+        Returns:
+            True for a sequence with at least one medium whose every file lies in the store.
         """
 
     def local_size(self, batch: BatchId) -> int:

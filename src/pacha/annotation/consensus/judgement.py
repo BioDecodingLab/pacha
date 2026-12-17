@@ -31,6 +31,8 @@ them at the second and third evidence levels: Final fields with the fields an ex
 and every human answer.
 """
 
+# pylint: disable=too-many-lines  # The judgement keeps each case of the rule in one module, so a reader follows one derivation.
+
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, replace
 from enum import StrEnum
@@ -120,6 +122,19 @@ NO_HISTORY: Final = FieldHistory()
 
 
 @dataclass(frozen=True)
+class Mix:
+    """One mix of further agreeing answers that would make a field Final (UC-16 main.2).
+
+    Attributes:
+        experts: The further agreeing experts or specialists.
+        annotators: The further agreeing annotators beside them.
+    """
+
+    experts: int
+    annotators: int
+
+
+@dataclass(frozen=True)
 class FieldJudgement:  # pylint: disable=too-many-instance-attributes  # The derived attributes.
     """The state that the rule derives for one field of a sequence, with its derived attributes.
 
@@ -161,6 +176,8 @@ class FieldJudgement:  # pylint: disable=too-many-instance-attributes  # The der
             as `final_number` is read for a Final field (D-530). None means one of five cases: a
             tie among the numbers or between numbers and not visible, a leading not visible or
             unknown, a field with no vote, a Final field, or a field that takes no number.
+        mixes: The mixes of further agreeing experts and annotators that would each make the
+            field Final, which UC-16 shows beside the field; none for a Final field.
     """
 
     state: FieldState
@@ -180,6 +197,7 @@ class FieldJudgement:  # pylint: disable=too-many-instance-attributes  # The der
     more_experts: int = 0
     values_ahead: frozenset[FieldValueId] = frozenset()
     number_ahead: float | None = None
+    mixes: tuple[Mix, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -326,6 +344,33 @@ class Demand:
         wanted = min(experts.experts, 1) if beside else experts.experts
         return max(needed, wanted - standing.experts)
 
+    def mixes_for(self, standing: Standing, *, annotators: int, experts: int) -> tuple[Mix, ...]:
+        """List the mixes of further agreeing answers that would make a standing meet the demand.
+
+        Without experts in the demand, annotators alone or experts alone suffice, so there are
+        up to two mixes. A sensitive species' species field also needs its experts, so each mix
+        names the experts it adds and the annotators beside them, as ``still_for`` counts them:
+        «an expert's and an annotator's, or two from experts» (UC-16 main.2, D-741).
+
+        Args:
+            standing: The standing of the neediest contest of the field.
+            annotators: The annotators that an annotation batch takes; 0 while the field waits
+                for an expert, whose answer alone ends the hold (D-246).
+            experts: The experts that a review batch takes, at least one.
+
+        Returns:
+            The mixes, the fewest experts first; never empty.
+        """
+        if self.experts is None:
+            alone = Mix(experts=experts, annotators=0)
+            return (Mix(experts=0, annotators=annotators), alone) if annotators else (alone,)
+        demanded = self.experts
+        added = sorted({max(demanded.experts - standing.experts, 0), max(1 - standing.experts, 0)})
+        return tuple(
+            Mix(experts=each, annotators=self._answers_with(each, standing, demanded) - each)
+            for each in added
+        )
+
     def _annotators_short(self, lead: Points, people: int) -> int:
         return max(
             _answers_for(self.target - lead, self.per_annotator), self.minimum_people - people
@@ -374,11 +419,14 @@ class _Need:
         answers: The fewest further agreeing answers, whatever their roles.
         annotators: The further agreeing annotators that an annotation batch takes.
         experts: The further agreeing experts or specialists that a review batch takes.
+        mixes: The mixes of experts and annotators that each make the field Final, which the
+            review screen names without naming the value they would agree on (UC-16 main.2).
     """
 
     answers: int
     annotators: int
     experts: int
+    mixes: tuple[Mix, ...] = ()
 
 
 _NOTHING_NEEDED: Final = _Need(answers=0, annotators=0, experts=0)
@@ -746,6 +794,7 @@ def judge(
         more_experts=now.need.experts,
         values_ahead=now.values,
         number_ahead=now.number,
+        mixes=now.need.mixes,
     )
 
 
@@ -877,7 +926,9 @@ class _Case:
         # The field is not Final as it stands, so it needs at least one more answer and at least
         # one more expert. Three agreeing annotators beside a flag meet the rule, yet the field
         # waits for the expert who ends the hold (D-246).
-        return _Need(max(still, 1), annotators, max(experts, 1))
+        neediest = max(standings, key=demand.still_for)
+        mixes = demand.mixes_for(neediest, annotators=annotators, experts=max(experts, 1))
+        return _Need(max(still, 1), annotators, max(experts, 1), mixes)
 
 
 def _standing_final(

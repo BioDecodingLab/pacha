@@ -12,7 +12,7 @@ behind it. A body raises NotImplementedError until the task that builds the oper
 import datetime as dt
 import json
 import sqlite3
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, replace
 from types import MappingProxyType
@@ -21,7 +21,7 @@ from uuid import UUID
 
 from pydantic import JsonValue
 
-from pacha.annotation import domain
+from pacha.annotation import domain, reviewing
 from pacha.annotation.answering import (
     COUNT_COLUMN,
     SPECIES_COLUMN,
@@ -41,7 +41,9 @@ from pacha.annotation.answering import (
 from pacha.annotation.batch_acts import ActId, ActMark, BatchAct
 from pacha.annotation.batch_parts import parts_of
 from pacha.annotation.batch_reads import BatchActReads
+from pacha.annotation.consensus.field_states import FieldStates
 from pacha.annotation.consensus.ranges import describe, dropped_sensitive, range_violations
+from pacha.annotation.consensus.rule import Points
 from pacha.annotation.domain import (
     ANSWER_FLOOR_BYTES,
     PEOPLE_TERMS,
@@ -168,6 +170,8 @@ from pacha.annotation.ports import (
     PeopleReads,
     TimeLimitReads,
 )
+from pacha.annotation.review_reads import ReviewReads
+from pacha.annotation.reviewing import AnswerRow, HeldRow
 from pacha.annotation.rule_records import RuleReads
 from pacha.annotation.subscriber import find_field_of_a_sequence
 from pacha.annotation.versions import holds_wording
@@ -227,8 +231,10 @@ from pacha.shared_kernel.dtos import (
     ConversationView,
     DisagreeingSequence,
     Doubt,
+    DoubtfulField,
     DoubtfulFieldNeed,
     DoubtfulFieldView,
+    EscalatedField,
     EscalationCandidate,
     EscalationOutcome,
     EscalationRecord,
@@ -257,6 +263,7 @@ from pacha.shared_kernel.dtos import (
     GuidePart,
     HandBackPreview,
     HandBackResult,
+    HeightBand,
     HeldSequence,
     HeldSequences,
     HistoryEntry,
@@ -278,6 +285,7 @@ from pacha.shared_kernel.dtos import (
     LastAnswer,
     LeftOutGroup,
     LockConflict,
+    MediaReference,
     MediaView,
     MergeEntry,
     MergeRefusal,
@@ -293,6 +301,7 @@ from pacha.shared_kernel.dtos import (
     ObservationFieldView,
     OfferCounts,
     OpenFieldsNotice,
+    OverriddenProposal,
     PartitionProposal,
     PartitionRequest,
     PartitionScope,
@@ -300,10 +309,12 @@ from pacha.shared_kernel.dtos import (
     PeopleInSequence,
     Period,
     PersonOrVehicleAnswer,
+    PlaceSummary,
     PrioritisationScope,
     PrioritisedSetSummary,
     ProposalAcceptance,
     ProposalAdjustment,
+    ProposalView,
     ProposedBatch,
     RangeViolation,
     RankingCriterion,
@@ -448,6 +459,10 @@ DEFAULT_BATCH_SIZE: Final[Mapping[BatchKind, int]] = MappingProxyType(
 # has waited more than three days (UC-06 V5.1).
 REVIEW_REMINDER_FIELDS: Final = 50
 REVIEW_REMINDER_AGE: Final = dt.timedelta(days=3)
+_CLOSED_FOR_REVIEW: Final = frozenset(
+    {AssignmentState.REASSIGNED, AssignmentState.HANDED_BACK, AssignmentState.CANCELLED}
+)
+"""The states in which an assignment no longer holds work for its holder (UC-16 E8)."""
 _REVIEW_WAITS: Final = "review batches wait for the tasks that build the review queue"
 # The input whose values break a rule of the answer, as the local API names it to the window.
 _ANSWER_INPUT: Final = "answer"
@@ -2803,7 +2818,22 @@ class Annotation:
             position: the neighbour's place among the doubtful fields of the assignment.
             sequences_left: the sequences of the other doubtful fields of the assignment.
         """
-        raise NotImplementedError
+        reads = ReviewReads(self._own.connection)
+        reads.field_facts(field_of_a_sequence)
+        every = reads.held_rows(member)
+        held = next((row for row in every if row.field == field_of_a_sequence), None)
+        if held is None:
+            message = f"no open assignment of {member} holds field {field_of_a_sequence}"
+            raise UnknownIdentifierError(message)
+        of_assignment = [row for row in every if row.assignment == held.assignment]
+        taken = self._taken(of_assignment)
+        found = reviewing.neighbour(of_assignment, field_of_a_sequence, direction, taken)
+        if found is None:
+            message = f"field {field_of_a_sequence} has no {direction.value.lower()} doubtful field"
+            raise UnknownIdentifierError(message)
+        return self._under_review(
+            found, reviewing.in_batch_order(of_assignment, taken), of_assignment
+        )
 
     def get_adjusted_proposal(
         self, coordinator: PersonId, proposal: PartitionProposal, adjustment: ProposalAdjustment
@@ -2977,7 +3007,11 @@ class Annotation:
             may_escalate: the field is not Final and she holds the expert role; a specialist never
                 escalates (C51.state; UC-16 V13.1).
         """
-        raise NotImplementedError
+        a_field = self._find_field(field_of_a_sequence)
+        roles = self._need(self._people, "the people view").get_person(member).roles_in_force
+        return reviewing.answer_lock(
+            locked=a_field.has_locked_answer_by(member), state=a_field.state, roles=roles
+        )
 
     def get_answer_place(
         self, expert: PersonId, field_of_a_sequence: FieldOfASequenceId
@@ -3050,7 +3084,43 @@ class Annotation:
             conversation: the messages of the field that she may read (C55, A95).
             sequences_left: the sequences left under review after this one (A93, A94).
         """
-        raise NotImplementedError
+        reads = ReviewReads(self._own.connection)
+        outcome = self._outcome(member, field_of_a_sequence)
+        people = self._need(self._people, "the people view")
+        facts = reads.field_facts(field_of_a_sequence)
+        reading = FieldStates(self._own.connection).reading(field_of_a_sequence)
+        votes = {} if reading is None else reading.votes
+        earlier = tuple(
+            self._answer_view(reads, row, people.display_name_of(row.author), votes)
+            for row in reads.answers_on(field_of_a_sequence)
+            if row.author != member
+        )
+        proposals = tuple(
+            ProposalView(
+                model=ModelId(UUID(str(model))),
+                value=str(value),
+                probability=float(str(probability)),
+                detection_threshold=None,
+                untested=False,
+            )
+            for model, value, probability in reads.proposals_on(field_of_a_sequence)
+        )
+        conversation = tuple(
+            self._message_view(people, member, message)
+            for message in reads.messages_on(field_of_a_sequence, member)
+        )
+        left = reviewing.next_in_order(
+            reviewing.left_for_her(reads.held_rows(member), holds_here=None), ()
+        )
+        return AnsweredFieldView(
+            outcome=outcome,
+            proposals=proposals,
+            earlier_answers=earlier,
+            conversation=conversation,
+            sequences_left=tuple(
+                dict.fromkeys(row.sequence for row in left if row.sequence != facts.sequence)
+            ),
+        )
 
     def get_answers_to_move(
         self, coordinator: PersonId, field: ObservationFieldId, readers: FieldReaders | None
@@ -3636,7 +3706,39 @@ class Annotation:
             escalated_count: the fields of the escalation she issued, counted; with no named holder,
                 the fields that left her work.
         """
-        raise NotImplementedError
+        reads = ReviewReads(self._own.connection)
+        people = self._need(self._people, "the people view")
+        the_fields = {
+            each: self._find_field(each) for each in sorted(fields_of_a_sequence, key=str)
+        }
+        latest = reads.latest_escalation(member, the_fields)
+        holder = None if latest is None else latest[1]
+        reading = None if holder is None else people.get_person(holder)
+        escalated: list[EscalatedField] = []
+        refused: list[RefusedField] = []
+        for each, a_field in the_fields.items():
+            still_hers = a_field.held_by(member)
+            if not still_hers:
+                escalated.append(
+                    EscalatedField(
+                        field=each,
+                        waits_for=reviewing.waits_for(
+                            held_by_holder=holder is not None and a_field.held_by(holder),
+                            needs_another_expert=a_field.needs_another_expert,
+                        ),
+                    )
+                )
+            elif holder is not None and reading is not None:
+                reason = a_field.refusal_for(holder, reading)
+                if reason is not None:
+                    refused.append(RefusedField(field=each, reason=reason))
+        return EscalationOutcome(
+            assignment=None if latest is None else latest[0],
+            holder=None if holder is None else people.display_name_of(holder),
+            escalated=tuple(escalated),
+            refused=tuple(refused),
+            escalated_count=len(escalated),
+        )
 
     def get_experts_check_setting(self, coordinator: PersonId) -> ExpertsCheckSetting:
         """Returns when and how many sequences the experts check.
@@ -3792,7 +3894,7 @@ class Annotation:
             was_final_when_answered: the field met the consensus rule with only the answers that
                 arrived before hers (C51.state replayed; D-235).
         """
-        raise NotImplementedError
+        return self._outcome(member, field_of_a_sequence)
 
     def get_field_standing(self, member: PersonId, track: TrackId) -> FieldStanding:
         """Returns the state of the track's individual field.
@@ -4331,7 +4433,24 @@ class Annotation:
             overridden_proposals: the detector's proposals that the answers overrode, the highest
                 probability first (C113.classificationProbability; D-735).
         """
-        raise NotImplementedError
+        reads = ReviewReads(self._own.connection)
+        every = reads.held_rows(member)
+        asked = reads.blank_rows(every)
+        blanks = [row for row in every if row.field in asked and not row.answered]
+        if not blanks:
+            return None
+        first = min(blanks, key=lambda row: (row.lead, str(row.sequence), str(row.field)))
+        boxes = reads.detected_boxes(first.sequence)
+        return BlankUnderSweep(
+            field=first.field,
+            sequence=first.sequence,
+            media=tuple(self._need(self._media, "the media view").summaries(first.sequence)),
+            place=self._place_of(first.sequence),
+            overridden_proposals=tuple(
+                OverriddenProposal(media=box.media, box=box, probability=score)
+                for box, score in boxes
+            ),
+        )
 
     def get_next_doubtful_field(
         self, member: PersonId, assignment: AssignmentId | None, *, local_media_only: bool
@@ -4369,7 +4488,26 @@ class Annotation:
             AssignmentNoLongerOpen: The assignment passed is closed as Reassigned, Handed back or
                 Cancelled (UC-16 E8).
         """
-        raise NotImplementedError
+        reads = ReviewReads(self._own.connection)
+        if assignment is not None and reads.state_of(assignment) in _CLOSED_FOR_REVIEW:
+            message = f"assignment {assignment} was closed while {member} worked"
+            raise AssignmentNoLongerOpen(message)
+        every = reads.held_rows(member, assignment)
+        media = self._need(self._media, "the media view")
+        left = reviewing.left_for_her(
+            every, holds_here=media.holds_here if local_media_only else None
+        )
+        aside = [
+            field
+            for held in sorted({row.assignment for row in every}, key=str)
+            for field in self._need(self._work, "the unsaved work").open_work(held).set_aside_fields
+        ]
+        ordered = reviewing.next_in_order(left, aside)
+        if not ordered:
+            return None
+        first = ordered[0]
+        of_assignment = [row for row in every if row.assignment == first.assignment]
+        return self._under_review(first, ordered, of_assignment)
 
     def get_next_sequence(
         self, annotator: PersonId, assignment: AssignmentId
@@ -4661,7 +4799,15 @@ class Annotation:
                 (operations catalog, UC-16 V8.2).
             media_not_public: the media of the sequence with a mark not lifted (A60, C38.lifted).
         """
-        raise NotImplementedError
+        del member  # The local API's enforcement point checks that she is an expert (D-190, QA-5).
+        reads = ReviewReads(self._own.connection)
+        sequence = reads.field_facts(field_of_a_sequence).sequence
+        media = self._need(self._media, "the media view").summaries(sequence)
+        return PeopleAndVehicles(
+            people=reads.count_tracks(sequence, TrackKind.PERSON),
+            vehicles=reads.count_tracks(sequence, TrackKind.VEHICLE),
+            media_not_public=reads.not_public_media(each.medium for each in media),
+        )
 
     def get_people_in_sequence(self, annotator: PersonId, sequence: SequenceId) -> PeopleInSequence:
         """Returns how many people the tracks of the sequence show.
@@ -4847,7 +4993,10 @@ class Annotation:
             answered: the fields of the batch on which she has an answer (A93, A80, A11).
             escalated: the fields she escalated out of the batch (A93, A94, A25).
         """
-        raise NotImplementedError
+        reads = ReviewReads(self._own.connection)
+        reads.state_of(assignment)  # Refuses an assignment that the file does not hold (P2).
+        answered, escalated = reads.progress_of(assignment, member)
+        return ReviewProgress(assignment=assignment, answered=answered, escalated=escalated)
 
     def get_review_queue(
         self,
@@ -6077,7 +6226,11 @@ class Annotation:
             part: the observation field of the answer that breaks it (C43).
             severity: Error blocks the save; Warning asks for a second look (D-305).
         """
-        raise NotImplementedError
+        del member  # The local API's enforcement point checks the person who acts (D-190).
+        reads = ReviewReads(self._own.connection)
+        facts = reads.field_facts(field_of_a_sequence)
+        animals = reads.count_tracks(facts.sequence, TrackKind.ANIMAL)
+        return reviewing.broken_rules(answer, part=facts.observation_field, animals=animals)
 
     def list_calibrations(self, coordinator: PersonId) -> list[CalibrationEntry]:
         """Lists the calibrations of the organisation, newest first.
@@ -7063,7 +7216,19 @@ class Annotation:
             assigned_by: the display name of the person who issued it (A25, through the people
                 view).
         """
-        raise NotImplementedError
+        reads = ReviewReads(self._own.connection)
+        people = self._need(self._people, "the people view")
+        return [
+            ReviewAssignmentSummary(
+                assignment=each,
+                batch=batch,
+                field=field,
+                time_limit=reviewing.deadline_of(issued, limit),
+                assigned_by=people.display_name_of(issuer),
+            )
+            for each, issuer, issued, limit in reads.review_assignments(specialist)
+            for batch, field in [reads.review_summary(each)]
+        ]
 
     def list_room_warnings(
         self, coordinator: PersonId, namings: set[BatchNaming]
@@ -11641,6 +11806,150 @@ class Annotation:
         Steps that call it: change_batch 2 and list_excluded_batches 2.
         """
         raise NotImplementedError
+
+    def _taken(self, rows: Iterable[HeldRow]) -> dict[SequenceId, dt.datetime]:
+        """Give when each row's sequence was taken, which fixes the order of a review batch."""
+        facts = self._reads.facts_of({row.sequence for row in rows})
+        return {sequence: fact.captured_at for sequence, fact in facts.items()}
+
+    def _place_of(self, sequence: SequenceId) -> PlaceSummary:
+        """Give where and when a sequence was taken, as the review screen shows it (UC-16 main.2).
+
+        The station, the date, the time and the 500 m band of its height are all that an expert
+        sees of the place (QA-0, D-874). A station with no recorded altitude gives the band from
+        0 to 0 m, since the catalog's place has no empty band.
+        """
+        fact = self._reads.facts_of([sequence])[sequence]
+        return PlaceSummary(
+            station=fact.station_code,
+            date=fact.captured_at.date(),
+            time=fact.captured_at.time(),
+            height_band=self._reads.height_band_of(fact.deployment)
+            or HeightBand(from_metres=0, to_metres=0),
+        )
+
+    def _under_review(
+        self,
+        first: HeldRow,
+        pool: list[HeldRow],
+        of_assignment: list[HeldRow],
+    ) -> SequenceUnderReview:
+        """Build what the review screen shows of one doubtful field, blind (UC-16 main.2).
+
+        Nothing of the earlier answers, the proposals, the flag's doubt or the conversation
+        enters the result: the field shows only who flagged it and why it waits (D-735, D-749).
+
+        Args:
+            first: The field to show.
+            pool: The doubtful fields that make up «fields» and «sequences_left».
+            of_assignment: Every field of the assignment that holds the first one, for its place.
+        """
+        reads = ReviewReads(self._own.connection)
+        people = self._need(self._people, "the people view")
+        states = FieldStates(self._own.connection)
+        shown: list[DoubtfulField] = []
+        for row in reviewing.next_in_order(
+            (each for each in pool if each.sequence == first.sequence), ()
+        ):
+            facts = reads.field_facts(row.field)
+            flagger = reads.flagger_of(row.field)
+            reading = states.reading(row.field)
+            shown.append(
+                DoubtfulField(
+                    field=row.field,
+                    observation_field=facts.observation_field,
+                    animal=facts.track,
+                    state=facts.state,
+                    reasons=reads.reasons_of(row.field),
+                    flagged_by=None if flagger is None else people.display_name_of(flagger),
+                    answers_needed=()
+                    if reading is None
+                    else reviewing.answer_mixes(reading.judgement.mixes),
+                    held_back=None,
+                    not_blind=row.shown,
+                )
+            )
+        return SequenceUnderReview(
+            sequence=first.sequence,
+            assignment=first.assignment,
+            batch=first.batch,
+            media=tuple(self._need(self._media, "the media view").summaries(first.sequence)),
+            place=self._place_of(first.sequence),
+            fields=tuple(shown),
+            tracks=reads.tracks_of(first.sequence),
+            position=reviewing.position_of(of_assignment, first.field, self._taken(of_assignment)),
+            sequences_left=tuple(
+                dict.fromkeys(row.sequence for row in pool if row.sequence != first.sequence)
+            ),
+        )
+
+    def _outcome(self, member: PersonId, field: FieldOfASequenceId) -> FieldOutcome:
+        """Build how a field stands after her answer: her answer, the vote and what it still needs.
+
+        Raises:
+            UnknownIdentifierError: When the file holds no such field, or she has no answer on it,
+                because the caller broke P2 or P3.
+        """
+        reads = ReviewReads(self._own.connection)
+        facts = reads.field_facts(field)
+        people = self._need(self._people, "the people view")
+        hers = next((row for row in reads.answers_on(field) if row.author == member), None)
+        reading = FieldStates(self._own.connection).reading(field)
+        if hers is None or reading is None:
+            message = f"{member} has no answer on field {field}, or the rule in force is not known"
+            raise UnknownIdentifierError(message)
+        final_before = FieldStates(self._own.connection).final_before(field, hers.answer)
+        return FieldOutcome(
+            field=field,
+            answer=self._answer_view(reads, hers, people.display_name_of(member), reading.votes),
+            state=facts.state,
+            standing=reviewing.rule_standing(reading),
+            answers_needed=reviewing.answer_mixes(reading.judgement.mixes),
+            in_review_queue=facts.waiting,
+            waits_for_another_expert=facts.needs_another_expert,
+            was_final_when_answered=bool(final_before),
+        )
+
+    @staticmethod
+    def _answer_view(
+        reads: ReviewReads,
+        row: AnswerRow,
+        author: str,
+        votes: Mapping[ObservationId, Points],
+    ) -> AnswerView:
+        """Give one answer as the screen shows it once she has answered (UC-16 main.4)."""
+        return reviewing.answer_view(
+            row,
+            author=author,
+            tracks=reads.tracks_answered(row.answer),
+            doubt_text=reads.doubt_text_of(row.answer) if row.flagged else None,
+            points=votes.get(row.answer),
+            count=None if row.number is None else int(row.number),
+        )
+
+    @staticmethod
+    def _message_view(
+        people: PeopleReads, member: PersonId, found: tuple[object, ...]
+    ) -> MessageView:
+        """Give one message of the conversation as the screen shows it (UC-45, UC-16 main.4)."""
+        identifier, author, role, written, text, erased, addressed, points_to, instant = found
+        return MessageView(
+            message=MessageId(UUID(str(identifier))),
+            author=people.display_name_of(PersonId(UUID(str(author)))),
+            author_role=Role(str(role)),
+            written_at=dt.datetime.fromisoformat(str(written)),
+            field=None,
+            text=None if erased or text is None else str(text),
+            text_erased=bool(erased),
+            reference=None
+            if points_to is None
+            else MediaReference(
+                medium=MediaId(UUID(str(points_to))),
+                instant=None if instant is None else dt.timedelta(microseconds=int(str(instant))),
+            ),
+            addressed_to_me=addressed is not None and str(addressed) == str(member),
+            waiting_to_be_sent=False,
+        )
 
     def _find_field(self, field_of_a_sequence: FieldOfASequenceId) -> FieldOfASequence:
         """Read one field of a sequence by its identifier, with who holds, answered or locked it.

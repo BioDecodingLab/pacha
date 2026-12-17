@@ -298,13 +298,18 @@ class ReviewScene:  # pylint: disable=too-many-instance-attributes  # One scene 
         return Answer(kind=kind, value=None, rank=None, count=None, comment=comment, tracks=())
 
     def drawn(
-        self, kind: TrackKind = TrackKind.ANIMAL, *, track: TrackId | None = None
+        self,
+        kind: TrackKind = TrackKind.ANIMAL,
+        *,
+        track: TrackId | None = None,
+        media: tuple[MediaId, ...] | None = None,
     ) -> TrackEdit:
         """Give the edit of a track on which she placed one box on each medium.
 
         Args:
             kind: What the track shows.
             track: The track; the scene's own when None.
+            media: The media that take a box; the two media of the scene when None.
 
         Returns:
             The edit.
@@ -321,7 +326,7 @@ class ReviewScene:  # pylint: disable=too-many-instance-attributes  # One scene 
                     bbox_height=0.5,
                     origin=BoxOrigin.PLACED_BY_PERSON,
                 )
-                for medium in self.media
+                for medium in media or self.media
             ),
         )
 

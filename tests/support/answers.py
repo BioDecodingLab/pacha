@@ -8,7 +8,7 @@ whose Camtrap DP term is a person.
 
 import datetime as dt
 import uuid
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final, Self
 
@@ -140,23 +140,7 @@ class AnswerScene:  # pylint: disable=too-many-instance-attributes  # One scene 
                 )
         for asked in (self.listed, self.number):
             self.give_row(asked, self.track, self.sequence)
-        # Each later sequence fires a minute after the one before, so the camera's order is
-        # the order of the batch's sequences (UC-02 main.2).
-        for minute, sequence in enumerate(self.offer.sequences):
-            self.world.reads.facts[sequence] = SequenceFacts(
-                sequence=sequence,
-                survey=SurveyId(uuid.uuid4()),
-                station=StationId(uuid.uuid4()),
-                station_code="INV01",
-                deployment=DeploymentId(uuid.uuid4()),
-                camera=CameraId(uuid.uuid4()),
-                card="INV01_R1",
-                card_id=CardId(uuid.uuid4()),
-                captured_at=START + dt.timedelta(minutes=minute),
-                media=(),
-                withdrawn=False,
-                confidence=None,
-            )
+        give_facts(self.world, self.offer.sequences)
 
     def add_track(
         self,
@@ -243,29 +227,12 @@ class AnswerScene:  # pylint: disable=too-many-instance-attributes  # One scene 
         Returns:
             The proposal's identifier.
         """
-        proposal = str(uuid.uuid4())
-        with self.world.own.transaction() as connection:
-            connection.execute(
-                "INSERT INTO observation (id, classification_method, classification_timestamp,"
-                " arrived_at, number_value, sequence, field_of_a_sequence, named_individual)"
-                " VALUES (?, 'machine', ?, NULL, NULL, ?, ?, NULL)",
-                (
-                    proposal,
-                    START.isoformat(),
-                    str(self.sequence),
-                    self.row_of(on or self.listed, track=track),
-                ),
-            )
-            connection.execute(
-                "INSERT INTO proposal (id, classification_probability, model_category,"
-                " proposed_by, inference_run) VALUES (?, ?, NULL, ?, ?)",
-                (proposal, probability, str(model), str(uuid.uuid4())),
-            )
-            connection.execute(
-                "INSERT INTO observation_values (observation, field_value) VALUES (?, ?)",
-                (proposal, str(value)),
-            )
-        return proposal
+        return insert_proposal(
+            self.world,
+            self.sequence,
+            self.row_of(on or self.listed, track=track),
+            (value, probability, model),
+        )
 
     def row_of(self, observation_field: ObservationFieldId, *, track: TrackId | None = None) -> str:
         """Give the identifier of the field of the sequence for a track.
@@ -483,3 +450,67 @@ def written_at(made_at: dt.datetime, *, number: int) -> Answer:
         accepted_from=frozenset(),
         holds_people=False,
     )
+
+
+def give_facts(world: PartitionWorld, sequences: Sequence[SequenceId]) -> None:
+    """Describe each sequence as one invented station's, each a minute after the one before.
+
+    The camera's order is then the order of the sequences (UC-02 main.2).
+
+    Args:
+        world: The wired module.
+        sequences: The sequences in the order they were taken.
+    """
+    for minute, sequence in enumerate(sequences):
+        world.reads.facts[sequence] = SequenceFacts(
+            sequence=sequence,
+            survey=SurveyId(uuid.uuid4()),
+            station=StationId(uuid.uuid4()),
+            station_code="INV01",
+            deployment=DeploymentId(uuid.uuid4()),
+            camera=CameraId(uuid.uuid4()),
+            card="INV01_R1",
+            card_id=CardId(uuid.uuid4()),
+            captured_at=START + dt.timedelta(minutes=minute),
+            media=(),
+            withdrawn=False,
+            confidence=None,
+        )
+
+
+def insert_proposal(
+    world: PartitionWorld,
+    sequence: SequenceId,
+    row: str,
+    proposed: tuple[FieldValueId, float, ModelId],
+) -> str:
+    """Seed a model's proposal of a value on one row of a field of a sequence (A80).
+
+    Args:
+        world: The wired module.
+        sequence: The sequence.
+        row: The identifier of the row of the field, as the file keeps it.
+        proposed: The value the model proposes, how sure it is and the model.
+
+    Returns:
+        The proposal's identifier.
+    """
+    value, probability, model = proposed
+    proposal = str(uuid.uuid4())
+    with world.own.transaction() as connection:
+        connection.execute(
+            "INSERT INTO observation (id, classification_method, classification_timestamp,"
+            " arrived_at, number_value, sequence, field_of_a_sequence, named_individual)"
+            " VALUES (?, 'machine', ?, NULL, NULL, ?, ?, NULL)",
+            (proposal, START.isoformat(), str(sequence), row),
+        )
+        connection.execute(
+            "INSERT INTO proposal (id, classification_probability, model_category,"
+            " proposed_by, inference_run) VALUES (?, ?, NULL, ?, ?)",
+            (proposal, probability, str(model), str(uuid.uuid4())),
+        )
+        connection.execute(
+            "INSERT INTO observation_values (observation, field_value) VALUES (?, ?)",
+            (proposal, str(value)),
+        )
+    return proposal

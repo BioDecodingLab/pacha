@@ -513,6 +513,7 @@ A sequence is complete once every field its batch asks is Final ([D-269](../deci
 | Detector's vote | A box of the detector disputes a blank from the arrival of the observation it belongs to. No record writes a detected box yet, and none says that the detector ran and found nothing, so the boxes and the 1.39 points wait for Models and datasets. |
 | Sensitive species | The values of the field's list whose `species.sensitive` is set, as the version in force marks them ([D-696](../decisions.md#consensus-and-review)). The count, sex and life stage of a sensitive species' track need the sensitive target too ([D-727](../decisions.md#phase-2-requirements-september-to-november-2026)), which waits for a task that reads the track's species field. |
 | Answers still needed | For a sensitive species' species field, the fewer of the two mixes that [D-741](../decisions.md#consensus-and-review) allows, enough experts or one expert beside enough annotators, as [UC-16](../use-cases/UC-16.md) main.2 shows. Every other field counts the agreeing annotators, as before. |
+| Mixes of answers | The judgement also lists each mix of further experts and annotators that makes the field Final: annotators alone or experts alone, or for a sensitive species' species field the two mixes of [D-741](../decisions.md#consensus-and-review). A flagged field takes experts alone, since no annotator ends the hold ([D-246](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | Ranks | A coarser rank that counts at every rank above it waits for task A4-RANKS ([D-272](../decisions.md#consensus-and-review)). That task also keeps the values of each rank that is Final in `field_of_a_sequence_final_values` ([D-293](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | Where the values lie | The class diagram derives A84 and keeps no row of it. The planner's ruling of 26 November 2026 keeps the values in a table that only the rule's subscriber writes and that a replay rebuilds ([D-1114](../decisions.md#how-the-coding-runs)). |
 | Values of a field that stands Final | A field Final under the waiver or as a disputed blank keeps the values of the arrival that made it Final, as it keeps its kind and its number ([D-247](../decisions.md#phase-2-requirements-september-to-november-2026), [D-947](../decisions.md#phase-2-requirements-september-to-november-2026)). |
@@ -596,6 +597,51 @@ The code decides the following points that the design leaves open. The planner m
 | Signatures | `save_answer` and `raise_doubt` take the trusted time, and `refusal_for` takes the reading of the person named. `Answer.create` takes no time on screen for an expert. |
 | Unread holders | A field carries its `FieldHolders` only when the service read them for an act of an expert. A method that needs them refuses a field read without them. |
 | An escalation of nothing | The constructor of `Escalation` refuses an escalation that holds no field or has a time limit of zero or less ([C9 of D-1066](../decisions.md#rules-of-the-code)). |
+
+## How the review screen reads an expert's work
+
+Eleven queries of [UC-16](../use-cases/UC-16.md) read Annotation's own file ([D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)) and change nothing. The statements live in `annotation/review_reads.py` and the pure rules in `annotation/reviewing.py`. The review is blind: a result shows a field, why it waits and who flagged it, and nothing of the answers, proposals or conversation until she answers ([D-735](../decisions.md#phase-2-requirements-september-to-november-2026)). The following table gives what each query reads:
+
+| Query | What it reads |
+|---|---|
+| `get_next_doubtful_field` | The field that waits for her, with its sequence, media, place, tracks, place in the batch and the other sequences left (main.1, main.2). |
+| `get_adjacent_doubtful_field` | The field before or after another in the batch's own order, answered fields included (V11.1). |
+| `get_answer_lock` | Whether her answer is locked, and whether she may still comment or escalate (V12.1, [D-737](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| `get_field_outcome` | Her answer, how the vote stands, the answers still needed and whether the field was Final when she answered (main.4, E6). |
+| `get_answered_field` | The outcome, then the proposals, the earlier answers and the conversation that she may read (main.4). |
+| `get_escalation_outcome` | Who holds the escalation and what each field waits for, or why a field stayed with her (V13.2). |
+| `get_review_progress` | The fields of her review batch that she answered and those she escalated (V6.1). |
+| `get_next_blank` | The next disputed or audited blank, with the detector's boxes that the blank overrode (V7.1). |
+| `list_review_assignments` | A specialist's open review batches and escalations, each with its time limit (V9.1). |
+| `list_broken_consistency_rules` | The rules that her answer would break (E5.1). |
+| `get_people_and_vehicles` | The people and vehicles that the tracks of a sequence show, and its media that stay not public (V8.2). |
+
+The code decides the following points that the design leaves open. The planner may reopen each ([D-1114](../decisions.md#how-the-coding-runs)):
+
+| Point | Decision |
+|---|---|
+| Fields left for her | A row is left while a queue entry waits for it and she did not answer, flag or show it. A field she flagged or answered as an annotator is left for another expert (E2). |
+| Not blind | A field whose answers she showed as a coordinator leaves her work, so the offer of that field «not blind» to the only active expert is not built ([E9](../use-cases/UC-16.md), [D-744](../decisions.md#phase-2-requirements-september-to-november-2026)). `not_blind` is false in every result. |
+| Order | Escalated fields come first, then the smallest lead, then the identifiers. A field that she set aside comes last, in the order she set it aside (V5.2). |
+| Place in the batch | The place follows the camera's order of the sequences, escalated fields first, and never changes while she answers. The total counts every field the batch holds, since a flag's queue entry ends once an expert answers. |
+| No neighbour | `get_adjacent_doubtful_field` raises `UnknownIdentifierError` for a field that she does not hold or that has no neighbour, as the contract names no exception. |
+| Without the cloud store | With `local_media_only`, a sequence is left only when every medium's file lies in the local store (`MediaReads.holds_here`, E4). |
+| The place of a sequence | The result carries the station, the date, the time and the 500 m band ([D-874](../decisions.md#phase-2-requirements-september-to-november-2026)). A station with no altitude gives the band from 0 to 0 m, since the catalog has no empty band. |
+| Held back | `DoubtfulField.held_back` stays empty, since the design names no source for it. |
+| Answers still needed | `FieldJudgement.mixes` lists each mix of experts and annotators that makes the field Final, and the service reads them without the waiver of an absent expert, since it holds no reader of the experts in force. A Final field lists none. |
+| The vote's standing | `RuleStanding` lists each option with its points in millionths, the leader first. `retirement_threshold` is the lead that the rule asks, in millionths, and `agreeing_people` counts the people on the leader ([D-691](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| Final when she answered | The field is replayed with the answers that arrived before hers, in the order every computer shares ([D-694](../decisions.md#phase-2-requirements-september-to-november-2026), E6). |
+| Her answer | `AnswerView.rank` stays empty, since the file keeps no rank. An answer that kept no role shows as an annotator's. |
+| Proposals | `detection_threshold` stays empty and `untested` false, since Annotation's file keeps neither. |
+| The conversation | A message addressed to another person stays hidden from her unless she wrote it. `MessageView.field` stays empty and `waiting_to_be_sent` false. |
+| What an escalation waits for | The person named while she still holds the field, the coordinators' list while the field needs another expert, else the next review batch. A person who cannot receive a field leaves it with her, with the first reason of `refusal_for`. |
+| Progress | The count reads every holding of the batch, ended ones too, since her escalation ends the holding of a field. |
+| The blank sweep | A blank is a field with a waiting entry of «disputed blank» or «blank drawn for the audit». The least certain comes first, and its overridden boxes are the detector's boxes on the sequence, the surest first. |
+| Consistency rules | A count of zero is an Error and a count above the animal tracks of the sequence is a Warning ([D-305](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| Names | `PeopleView.display_name_of` gives each name, and it is empty while this computer holds no file of the person. |
+| Where the rules sit | The class diagram gives each step a method of `FieldOfASequence`. The code builds each result from rows in `review_reads.py` and `reviewing.py`, as `answering.py` does for UC-02. |
+
+The local API serves each query at its own address and admits experts and specialists ([D-190](../decisions.md#phase-2-requirements-september-to-november-2026), S1 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)).
 
 ## How a coordinator changes the consensus rule
 

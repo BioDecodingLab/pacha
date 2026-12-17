@@ -26,6 +26,7 @@ from pacha.shared_kernel.bus import RecordBus
 from pacha.shared_kernel.dtos import (
     DoubtfulFieldView,
     HeightBand,
+    MediaSummary,
     MediaView,
     PartitionRequest,
     PartitionScope,
@@ -42,6 +43,7 @@ from pacha.shared_kernel.enumerations import (
     FieldReaders,
     InterfaceLanguage,
     LevelOfMeasurement,
+    MediaFileStatus,
     MediaKind,
     PersonStatus,
     ReviewReason,
@@ -459,6 +461,7 @@ class FakePeople:
     readings: dict[PersonId, PersonReading] = field(default_factory=dict)
     organisation: OrganisationId = field(default_factory=lambda: OrganisationId(uuid.uuid4()))
     keys: dict[ComputerKeyId, PersonId] = field(default_factory=dict)
+    names: dict[PersonId, str] = field(default_factory=dict)
 
     def give(
         self, person: PersonId, *roles: Role, status: PersonStatus = PersonStatus.ACTIVE
@@ -475,6 +478,22 @@ class FakePeople:
         """
         self.readings[person] = PersonReading(status=status, roles_in_force=frozenset(roles))
         return person
+
+    def display_name_of(self, person: PersonId) -> str:
+        """Give the name that the test gave the person, or her identifier when it gave none.
+
+        Args:
+            person: The person.
+
+        Returns:
+            Her display name.
+
+        Raises:
+            UnknownIdentifierError: When the test did not give the person, as the real view
+                refuses an identifier that Synchronisation's file lacks.
+        """
+        self.get_person(person)
+        return self.names.get(person, str(person))
 
     def get_person(self, person: PersonId) -> PersonReading:
         """Give the reading of a person.
@@ -549,12 +568,16 @@ class FakeMedia:
         orders: The media of each sequence in the camera's order.
         local: The bytes of each batch's media that this computer holds.
         kinds: The kind of each medium that is no still; every other medium is a still.
+        statuses: Why each medium that the test marked cannot be shown; the others show.
+        here: The sequences whose media this computer holds.
     """
 
     sizes: dict[BatchId, int] = field(default_factory=dict)
     orders: dict[SequenceId, tuple[MediaId, ...]] = field(default_factory=dict)
     local: dict[BatchId, int] = field(default_factory=dict)
     kinds: dict[MediaId, MediaKind] = field(default_factory=dict)
+    statuses: dict[MediaId, MediaFileStatus] = field(default_factory=dict)
+    here: set[SequenceId] = field(default_factory=set)
 
     def media_order(self, sequence: SequenceId) -> tuple[MediaId, ...]:
         """Give the media of a sequence in the camera's order.
@@ -582,6 +605,37 @@ class FakeMedia:
     def local_size(self, batch: BatchId) -> int:
         """Give the bytes of the batch that the test says this computer holds."""
         return self.local.get(batch, 0)
+
+    def summaries(self, sequence: SequenceId) -> list[MediaSummary]:
+        """Give the media that the test gave the sequence, each with the status the test set.
+
+        Args:
+            sequence: The sequence.
+
+        Returns:
+            The media in the camera's order; a medium the test did not mark has no status.
+        """
+        return [
+            MediaSummary(
+                medium=medium,
+                kind=self.kinds.get(medium, MediaKind.STILL),
+                taken_at=MEDIA_TIME,
+                status=self.statuses.get(medium),
+                duration=None,
+            )
+            for medium in self.orders.get(sequence, ())
+        ]
+
+    def holds_here(self, sequence: SequenceId) -> bool:
+        """Tell whether the test put this sequence's media on this computer.
+
+        Args:
+            sequence: The sequence.
+
+        Returns:
+            False for a sequence the test sent to the cloud store alone or did not give.
+        """
+        return sequence in self.here
 
     def total_size(self, batch: BatchId) -> int:
         """Give the size of a batch's media.

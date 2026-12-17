@@ -710,6 +710,87 @@ def option_of(given: CountedAnswer) -> str:
     return given.kind.value
 
 
+@dataclass(frozen=True)
+class OptionVote:
+    """What the voting answers gave one option of a field, which the review screen shows.
+
+    Attributes:
+        option: The option's text, as ``option_of`` and ``value_option`` name it.
+        points: The points that the answers for this option add, in millionths.
+        people: The people who agree on it, an expert counting as two (D-691).
+    """
+
+    option: str
+    points: Points
+    people: int
+
+
+def option_votes(
+    votes: Sequence[CountedAnswer], rule: Rule, shape: FieldShape
+) -> tuple[OptionVote, ...]:
+    """Add what each option of a field received, the leading option first.
+
+    The sums use the weights that ``tally`` gives each answer: an animal answer's, or a blank's own
+    weight for the option of the blank. A field that takes several values counts each value
+    chosen as one option. Options that tie order by their people and then by their text, as
+    ``tally`` orders them, so the first option is the leader the vote finds (D-691, D-688).
+
+    Args:
+        votes: The current answers of the field.
+        rule: The rule in force.
+        shape: The observation field behind the field of the sequence.
+
+    Returns:
+        One entry for each option that a voting answer chose; none when nobody voted.
+    """
+    totals: dict[str, tuple[int, int]] = {}
+    blank = None if shape.blank_value is None else value_option(shape.blank_value)
+    for given in votes:
+        if not casts_vote(given):
+            continue
+        for option in _options_chosen(given, shape):
+            weigh = rule.blank if option == blank else rule
+            points, people = totals.get(option, (0, 0))
+            totals[option] = (
+                points + weigh.points_for(given.role),
+                people + PEOPLE_OF_ROLE.get(given.role, 0),
+            )
+    ranked = sorted(totals.items(), key=lambda each: (-each[1][0], -each[1][1], each[0]))
+    return tuple(OptionVote(option, Points(points), people) for option, (points, people) in ranked)
+
+
+def answer_points(
+    votes: Sequence[CountedAnswer], rule: Rule, shape: FieldShape
+) -> dict[ObservationId, Points]:
+    """Give what each voting answer adds to the vote, as ``option_votes`` adds it.
+
+    Args:
+        votes: The current answers of the field.
+        rule: The rule in force.
+        shape: The observation field behind the field of the sequence.
+
+    Returns:
+        The points of each answer that votes; an answer that gives no vote has no entry.
+    """
+    blank = None if shape.blank_value is None else value_option(shape.blank_value)
+    return {
+        given.answer: (
+            rule.blank if _options_chosen(given, shape) == (blank,) else rule
+        ).points_for(given.role)
+        for given in votes
+        if casts_vote(given)
+    }
+
+
+def _options_chosen(given: CountedAnswer, shape: FieldShape) -> tuple[str, ...]:
+    # A number field votes for the number; a field of several values votes for each value chosen.
+    if given.kind is AnswerKind.VALUE and given.number is not None:
+        return (format(given.number, "g"),)
+    if given.kind is AnswerKind.VALUE and shape.several_values:
+        return tuple(value_option(value) for value in sorted(given.values, key=str))
+    return (option_of(given),)
+
+
 def value_option(value: FieldValueId) -> str:
     """Name the option of an answer that chooses one value.
 

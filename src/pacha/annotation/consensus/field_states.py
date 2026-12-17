@@ -22,7 +22,8 @@ import datetime as dt
 import json
 import sqlite3
 import uuid
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any, Final
 
@@ -34,7 +35,14 @@ from pacha.annotation.consensus.rule import (
     FieldShape,
     ListedValue,
     NotCountedAnswer,
+    OptionVote,
+    Points,
     Rule,
+    answer_points,
+    arrival_order,
+    casts_vote,
+    current,
+    option_votes,
 )
 from pacha.annotation.defaults import RuleValues
 from pacha.shared_kernel.bus import RecordHandler, reaction_name
@@ -44,6 +52,7 @@ from pacha.shared_kernel.enumerations import (
     AssignmentKind,
     BoxKind,
     FieldKind,
+    FieldState,
     Role,
 )
 from pacha.shared_kernel.files import OwnFile, to_column
@@ -113,6 +122,23 @@ _DETECTED: Final = (
 )
 
 
+@dataclass(frozen=True)
+class FieldReading:
+    """One reading of a field: its judgement, what each option received and the lead asked.
+
+    Attributes:
+        judgement: The state and the attributes that the rule derives.
+        options: The options that the current voting answers chose, the leading one first.
+        target: The lead in points that the leading option needs over the next one.
+        votes: What each current answer that votes adds to the vote, by the answer.
+    """
+
+    judgement: FieldJudgement
+    options: tuple[OptionVote, ...]
+    target: Points
+    votes: Mapping[ObservationId, Points]
+
+
 class FieldStates:
     """Reads a field's answers and its rule from Annotation's file, and writes the field's state."""
 
@@ -157,6 +183,73 @@ class FieldStates:
             The judgement, or None when the file holds no such field or its organisation has no
             rule yet.
         """
+        reading = self.reading(field)
+        return None if reading is None else reading.judgement
+
+    def reading(self, field: FieldOfASequenceId) -> "FieldReading | None":
+        """Judge one field of a sequence and add what each option received, and write nothing.
+
+        The review screen reads it after an answer, to show how the vote stands (UC-16 main.4).
+
+        Args:
+            field: The identifier of the field of the sequence.
+
+        Returns:
+            The judgement, the options with their points and the lead that the rule asks, or None
+            when the file holds no such field or its organisation has no rule yet.
+        """
+        setup = self._setup(field)
+        if setup is None:
+            return None
+        rule, shape, answers, not_counted, detector = setup
+        kept, _ = current(answers, not_counted)
+        voting = [given for given in kept if casts_vote(given)]
+        return FieldReading(
+            judge(answers, shape, rule, not_counted, detector),
+            option_votes(voting, rule, shape),
+            rule.target,
+            answer_points(voting, rule, shape),
+        )
+
+    def final_before(self, field: FieldOfASequenceId, answer: ObservationId) -> bool | None:
+        """Tell whether a field met the rule with only the answers that arrived before one answer.
+
+        The review screen says «the field had become Final» when an expert answers a field that
+        the answers before hers already settled (UC-16 E6, D-235). The answer itself and every
+        later one stay out of the replay.
+
+        Args:
+            field: The identifier of the field of the sequence.
+            answer: The answer that marks the instant.
+
+        Returns:
+            True when the earlier answers made the field Final, False when they did not, and None
+            when the file holds no such field or answer, or its organisation has no rule yet.
+        """
+        setup = self._setup(field)
+        if setup is None:
+            return None
+        rule, shape, answers, not_counted, detector = setup
+        marked = next((given for given in answers if given.answer == answer), None)
+        if marked is None:
+            return None
+        before = [
+            given
+            for given in answers
+            if arrival_order(given.arrival) < arrival_order(marked.arrival)
+        ]
+        not_counted_before = [
+            given
+            for given in not_counted
+            if arrival_order(given.arrival) < arrival_order(marked.arrival)
+        ]
+        return judge(before, shape, rule, not_counted_before, detector).state is FieldState.FINAL
+
+    def _setup(
+        self, field: FieldOfASequenceId
+    ) -> tuple[Rule, FieldShape, list[CountedAnswer], list[NotCountedAnswer], Detector] | None:
+        # What judging one field reads: the rule in force, the field's shape, its answers and the
+        # detector's boxes. None when the file holds no such field or no rule yet.
         found = self._connection.execute(
             "SELECT o.kind, o.several_values, o.organisation, o.id, f.sequence"
             " FROM field_of_a_sequence f JOIN observation_field o ON o.id = f.field WHERE f.id = ?",
@@ -169,10 +262,11 @@ class FieldStates:
         rule = self._rule_of(organisation)
         if rule is None:
             return None
-        return judge(
-            self._answers(field, organisation),
-            self._shape(ObservationFieldId(uuid.UUID(str(observation_field))), kind, several),
+        shape = self._shape(ObservationFieldId(uuid.UUID(str(observation_field))), kind, several)
+        return (
             rule,
+            shape,
+            self._answers(field, organisation),
             self._not_counted(field),
             self._detector(str(sequence)),
         )
