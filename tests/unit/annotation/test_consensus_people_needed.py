@@ -16,15 +16,9 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
+from pacha.annotation.consensus.demand import Demand, ExpertsDemand
 from pacha.annotation.consensus.experts import ExpertsOnHand
-from pacha.annotation.consensus.judgement import (
-    Demand,
-    Detector,
-    DetectorFinding,
-    ExpertsDemand,
-    FieldJudgement,
-    judge,
-)
+from pacha.annotation.consensus.judgement import Detector, DetectorFinding, FieldJudgement, judge
 from pacha.annotation.consensus.rule import (
     PEOPLE_OF_AN_EXPERT,
     CountedAnswer,

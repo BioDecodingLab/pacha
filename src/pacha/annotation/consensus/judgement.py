@@ -18,8 +18,10 @@ expert counting as two. The following cases change what the rule demands:
   with the experts on hand when each answer arrived, and a field made Final under it stays Final
   until an expert answers it (D-947).
 
-The rule reads the answers and the detector's boxes in the arrival order that every computer
-shares (D-694, D-1091), so a field's state follows from what had arrived by each arrival.
+The rule reads the answers, the detector's boxes and the versions of the rule in the arrival
+order that every computer shares (D-694, D-1091), so a field's state follows from what had
+arrived by each arrival. Each arrival reads the version in force at it, and a version's own
+arrival reads every answer again under the new values (D-694, D-695, D-1095).
 
 Beside the state, the judgement counts the further people that the field takes if every next
 answer agrees with its leader: the annotators of an annotation batch and the experts of a review
@@ -36,10 +38,10 @@ from dataclasses import dataclass, replace
 from enum import StrEnum
 from typing import Final
 
+from pacha.annotation.consensus.demand import Demand, ExpertsDemand
 from pacha.annotation.consensus.experts import ExpertsOnHand
 from pacha.annotation.consensus.rule import (
     EXPERT_ROLES,
-    PEOPLE_OF_AN_EXPERT,
     CountedAnswer,
     FieldShape,
     NotCountedAnswer,
@@ -183,162 +185,34 @@ class FieldJudgement:  # pylint: disable=too-many-instance-attributes  # The der
 
 
 @dataclass(frozen=True)
-class ExpertsDemand:
-    """The experts that a sensitive species' species field needs among those who agree (D-741).
+class RuleVersion:
+    """One version of the consensus rule, as the fields of one observation field read it.
 
     Attributes:
-        experts: The agreeing experts that suffice alone; a specialist counts as one (D-786).
-        annotators_beside_one_expert: The agreeing annotators that suffice beside one expert.
+        rule: Its parameters, in points of the vote.
+        sensitive_values: The values of the field that it marks as sensitive species, which
+            ask the stricter rule (D-696, D-948).
     """
 
-    experts: int
-    annotators_beside_one_expert: int
-
-    def met_by(self, standing: Standing) -> bool:
-        """Tell whether the experts and annotators who agree on the leader suffice.
-
-        Args:
-            standing: The standing of the field's vote.
-
-        Returns:
-            True with enough agreeing experts, or with one beside enough agreeing annotators.
-        """
-        beside = self.annotators_beside_one_expert
-        return standing.experts >= self.experts or (
-            standing.experts >= 1 and standing.annotators >= beside
-        )
-
-    def waits_for_expert(self, standing: Standing) -> bool:
-        """Tell whether every mix of experts and annotators still needs one more expert.
-
-        One expert beside enough annotators suffices, so once an expert or a specialist agrees
-        on the leader, annotators can make the field Final beside her. The scenario of UC-16's
-        main flow gives the expert's margay «a second expert or a specialist who answers margay,
-        or two annotators who agree with her».
-
-        Args:
-            standing: The standing of the field's vote.
-
-        Returns:
-            True while fewer experts agree on the leader than the smaller mix needs.
-        """
-        return standing.experts < min(self.experts, 1)
+    rule: Rule
+    sensitive_values: frozenset[FieldValueId] = frozenset()
 
 
 @dataclass(frozen=True)
-class Demand:
-    """What the rule demands of a standing for its field to become Final.
+class RuleVersions:
+    """The versions of an organisation's rule that arrived, each in force from its arrival.
+
+    A version rules from its arrival until the next version's arrival (D-1095). Two coordinators'
+    changes over one version leave only the first that arrived (D-698), so the versions follow
+    each other in one line on every computer.
 
     Attributes:
-        target: The lead the leader needs.
-        minimum_people: The people who must agree on the leader, an expert counting as two.
-        per_annotator: What one more agreeing annotator adds to the lead.
-        per_expert: What one more agreeing expert or specialist adds to the lead.
-        experts: The experts a sensitive species' species field needs, or None.
+        first: The version in force before every later one, which the founding gives (D-1098).
+        later: Each later version with the key of its arrival, in any order.
     """
 
-    target: Points
-    minimum_people: int
-    per_annotator: Points
-    per_expert: Points
-    experts: ExpertsDemand | None = None
-
-    def met_by(self, standing: Standing) -> bool:
-        """Tell whether a standing meets the demand.
-
-        Args:
-            standing: The standing of one contest of the field.
-
-        Returns:
-            True at or above the target, with enough people and, where the demand names them,
-            enough experts.
-        """
-        enough = standing.lead >= self.target and standing.people >= self.minimum_people
-        return enough and (self.experts is None or self.experts.met_by(standing))
-
-    def still_for(self, standing: Standing) -> int:
-        """Count the further agreeing answers that would make a standing meet the demand.
-
-        Without experts in the demand, the count is of annotators, each at her starting
-        reliability. A sensitive species' species field cannot become Final on annotators
-        alone, so its count takes the fewer of the two mixes that D-741 allows: enough experts,
-        or one expert beside enough annotators. UC-16 main.2 shows the expert both: «an
-        expert's and an annotator's, or two from experts».
-
-        Args:
-            standing: The standing of one contest of the field.
-
-        Returns:
-            The fewest further agreeing answers; 0 when the standing meets the demand already.
-        """
-        if self.experts is None:
-            return self._annotators_short(standing.lead, standing.people)
-        experts = self.experts
-        mixes = {max(experts.experts - standing.experts, 0), max(1 - standing.experts, 0)}
-        return min(self._answers_with(added, standing, experts) for added in mixes)
-
-    def annotators_for(self, standing: Standing) -> int:
-        """Count the further agreeing annotators that an annotation batch takes for a standing.
-
-        Without experts in the demand, the annotators alone make the field Final. A sensitive
-        species' species field goes to the experts once as many annotators as the rule asks
-        beside one expert agree on its leader, whatever its lead, and takes no annotator until
-        an expert agrees (D-944). By the rule's defaults that is two annotators, as UC-07 step 3
-        says. Once an expert or a specialist agrees, annotators may make it Final beside her
-        (D-741).
-
-        Args:
-            standing: The standing of one contest of the field.
-
-        Returns:
-            The annotators; 0 when the standing needs only experts or nothing more.
-        """
-        experts = self.experts
-        if experts is None:
-            return self._annotators_short(standing.lead, standing.people)
-        if experts.waits_for_expert(standing):
-            return max(experts.annotators_beside_one_expert - standing.annotators, 0)
-        return self._answers_with(0, standing, experts)
-
-    def experts_for(self, standing: Standing) -> int:
-        """Count the further agreeing experts that would make a standing meet the demand.
-
-        A review batch takes experts and specialists, and a specialist's answer weighs as an
-        expert's (D-511, D-545). Each further expert adds her points to the lead and counts as
-        two agreeing people, as D-691 counts an expert and D-990 a specialist. A sensitive
-        species' species field also needs its experts among those who agree: one beside enough
-        annotators, or all that the rule asks (D-741).
-
-        Args:
-            standing: The standing of one contest of the field.
-
-        Returns:
-            The experts; 0 when the standing meets the demand already.
-        """
-        needed = max(
-            _answers_for(self.target - standing.lead, self.per_expert),
-            _answers_for(self.minimum_people - standing.people, PEOPLE_OF_AN_EXPERT),
-        )
-        if self.experts is None:
-            return needed
-        experts = self.experts
-        beside = standing.annotators >= experts.annotators_beside_one_expert
-        wanted = min(experts.experts, 1) if beside else experts.experts
-        return max(needed, wanted - standing.experts)
-
-    def _annotators_short(self, lead: Points, people: int) -> int:
-        return max(
-            _answers_for(self.target - lead, self.per_annotator), self.minimum_people - people
-        )
-
-    def _answers_with(self, added: int, standing: Standing, experts: ExpertsDemand) -> int:
-        # The added experts agree too, so at least one expert agrees in either mix.
-        lead = Points(standing.lead + added * self.per_expert)
-        people = standing.people + PEOPLE_OF_AN_EXPERT * added
-        beside = 0
-        if standing.experts + added < experts.experts:
-            beside = experts.annotators_beside_one_expert - standing.annotators
-        return added + max(self._annotators_short(lead, people), beside)
+    first: RuleVersion
+    later: tuple[tuple[ArrivalKey, RuleVersion], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -460,23 +334,51 @@ class _Arrived:
 
 
 _NOTHING_ARRIVED: Final = _Arrived((), boxed=False, expert_answered=False)
+
+
+@dataclass(frozen=True)
+class _Box:
+    """The arrival of one box of the detector on the field's sequence, which may dispute a blank.
+
+    The box has a type of its own, so no empty value stands for it in the course of a field (C7
+    of D-1066).
+    """
+
+
+_BOX: Final = _Box()
 NOTHING_DETECTED: Final = Detector()
 """No record of the detector on the sequence: no vote for a blank and no box."""
 
 
 @dataclass(frozen=True)
 class _Scales:
-    """What every reading of one field shares: its shape, the rule in force and the detector.
+    """What every reading of one field under one version shares.
 
     Attributes:
-        shape: The observation field behind the field of the sequence.
-        rule: The rule in force.
+        shape: The observation field behind the field of the sequence, with the sensitive
+            values of the version.
+        rule: The version's parameters.
         finding: Whether the detector ran on the sequence and found nothing.
     """
 
     shape: FieldShape
     rule: Rule
     finding: DetectorFinding
+
+    @classmethod
+    def under(cls, version: RuleVersion, shape: FieldShape, finding: DetectorFinding) -> "_Scales":
+        """Give the scales of one version for one field.
+
+        Args:
+            version: The version in force.
+            shape: The observation field behind the field of the sequence.
+            finding: Whether the detector ran on the sequence and found nothing.
+
+        Returns:
+            The scales, whose shape marks the species that this version marks sensitive.
+        """
+        marked = replace(shape, sensitive_values=version.sensitive_values)
+        return cls(marked, version.rule, finding)
 
     def weigh(self, arrived: _Arrived, waiver: _Waiver) -> _Weighing:
         """Weigh the current answers that had arrived by one arrival under one waiver.
@@ -569,37 +471,56 @@ class _Scales:
             sensitive=self.weigh(arrived, replace(waiver, sensitive=False)).final_kind is None,
         )
 
-    def walk(self, course: Sequence[tuple[ArrivalKey, _Arrived]]) -> tuple["_Step", ...]:
-        """Follow the field through its arrivals and give its reading and ground after each.
 
-        An expert's or a specialist's answer ends every ground, since her answer decides the
-        field afresh (D-246, D-947). A Final reading under the waiver starts a ground of the
-        waiver. Any other Final reading is the ground of a disputed blank, unless a ground of
-        the waiver already stands (UC-37 post). The field is Final after an arrival exactly
-        when a ground stands after it, since every Final reading starts or keeps one.
+@dataclass(frozen=True)
+class _Moment:
+    """One arrival of a field: its key, the version in force and what had arrived by then.
 
-        Args:
-            course: Each arrival's key and what had arrived by it, in arrival order.
+    Attributes:
+        key: The arrival's key: an answer's, a detector's box's or a version's.
+        scales: The scales of the version in force at the arrival.
+        arrived: What had arrived by then.
+    """
 
-        Returns:
-            One step per arrival, in arrival order.
-        """
-        ground: _Ground | None = None
-        steps: list[_Step] = []
-        for key, arrived in course:
-            if arrived.expert_answered:
-                ground = None
-            reading = self.weigh(arrived, arrived.waiver)
-            waived = self.waived_for(arrived, reading)
-            if waived != _NO_WAIVER:
-                ground = _Ground(reading, waived)
-            elif reading.final_kind is not None:
-                if ground is None or not ground.under_waiver:
-                    ground = _Ground(reading, _NO_WAIVER)
-            elif ground is not None:
-                ground = ground.after(reading)
-            steps.append(_Step(key, arrived, reading, ground))
-        return tuple(steps)
+    key: ArrivalKey
+    scales: _Scales
+    arrived: _Arrived
+
+
+def _walk(course: Sequence[_Moment]) -> tuple["_Step", ...]:
+    """Follow the field through its arrivals and give its reading and ground after each.
+
+    An expert's or a specialist's answer ends every ground, since her answer decides the field
+    afresh (D-246, D-947). A Final reading under the waiver starts a ground of the waiver. Any
+    other Final reading is the ground of a disputed blank, unless a ground of the waiver already
+    stands (UC-37 post). The field is Final after an arrival exactly when a ground stands after
+    it, since every Final reading starts or keeps one. A version's arrival ends no ground, so a
+    field made Final under the waiver stays Final under a stricter version until an expert
+    answers it (D-947).
+
+    Args:
+        course: Each arrival, in arrival order.
+
+    Returns:
+        One step per arrival, in arrival order.
+    """
+    ground: _Ground | None = None
+    steps: list[_Step] = []
+    for moment in course:
+        scales, arrived = moment.scales, moment.arrived
+        if arrived.expert_answered:
+            ground = None
+        reading = scales.weigh(arrived, arrived.waiver)
+        waived = scales.waived_for(arrived, reading)
+        if waived != _NO_WAIVER:
+            ground = _Ground(reading, waived)
+        elif reading.final_kind is not None:
+            if ground is None or not ground.under_waiver:
+                ground = _Ground(reading, _NO_WAIVER)
+        elif ground is not None:
+            ground = ground.after(reading)
+        steps.append(_Step(moment.key, arrived, reading, ground))
+    return tuple(steps)
 
 
 @dataclass(frozen=True)
@@ -609,7 +530,7 @@ class _Step:
     Attributes:
         key: The arrival's key.
         arrived: What had arrived by then.
-        reading: The reading under the arrival's waiver.
+        reading: The reading under the arrival's waiver and version.
         ground: The ground that keeps the field Final, or None while it is not Final.
     """
 
@@ -680,23 +601,26 @@ def _sent_to_experts(experts: ExpertsDemand | None, leader: Standing) -> bool:
 def judge(
     answers: Iterable[CountedAnswer],
     shape: FieldShape,
-    rule: Rule,
+    rule: Rule | RuleVersions,
     not_counted: Iterable[NotCountedAnswer] = (),
     detector: Detector = NOTHING_DETECTED,
 ) -> FieldJudgement:
     """Derive the state of one field of a sequence from its counted answers.
 
-    The rule reads the answers and the detector's boxes in their arrival order. The newest
-    reading decides the field, under the waiver of the newest answer's experts on hand (D-947).
-    When that reading is not Final, the field may still stand Final from an earlier arrival:
-    under the waiver, or as a blank that was Final when an animal answer or a box disputed it.
-    Such a field stays Final until an expert's or a specialist's answer arrives (D-247, D-947,
-    UC-37 post).
+    The rule reads the answers, the detector's boxes and the versions of the rule in their
+    arrival order. Each arrival reads every answer that had arrived under the version in force
+    at it, and a version's arrival reads them again under the new values (D-694, D-1095). The
+    newest reading decides the field, under the waiver of the newest answer's experts on hand
+    (D-947). When that reading is not Final, the field may still stand Final from an earlier
+    arrival: under the waiver, or as a blank that was Final when an animal answer or a box
+    disputed it. Such a field stays Final until an expert's or a specialist's answer arrives
+    (D-247, D-947, UC-37 post).
 
     Args:
         answers: The counted answers that arrived, superseded ones included.
         shape: The observation field behind the field of the sequence.
-        rule: The rule in force.
+        rule: The one version that rules every arrival, which marks the shape's sensitive values,
+            or every version with its arrival, each of which marks its own.
         not_counted: The answers that arrived and do not count, which give no vote and which
             their author's newer counted answer still supersedes.
         detector: What the detector gave the field's sequence.
@@ -704,13 +628,12 @@ def judge(
     Returns:
         The field's state and the attributes that come with it.
     """
-    scales = _Scales(shape, rule, detector.finding)
-    steps = scales.walk(_course(answers, detector.boxes))
+    scales, steps = _follow(answers, detector, shape, rule)
     history = _history(steps)
     last = steps[-1].arrived if steps else _NOTHING_ARRIVED
     kept, superseded = current(last.given, not_counted)
     now = scales.weigh(last, last.waiver)
-    sensitive = names_sensitive_species(kept, shape)
+    sensitive = names_sensitive_species(kept, scales.shape)
     nobody = _nobody_may_answer(last.given[-1].on_hand if last.given else None, last.given)
     if now.final_kind is not None:
         return FieldJudgement(
@@ -909,27 +832,57 @@ def _standing_final(
     )
 
 
+def _follow(
+    answers: Iterable[CountedAnswer],
+    detector: Detector,
+    shape: FieldShape,
+    rule: Rule | RuleVersions,
+) -> tuple[_Scales, tuple[_Step, ...]]:
+    # Each version marks its own sensitive species (D-696, D-948), so one version that rules
+    # every arrival marks the shape's own sensitive values. A version rules until the next
+    # version's arrival (D-1095), so the scales that the course ends with read the field as it
+    # stands after its last arrival.
+    versions = (
+        rule
+        if isinstance(rule, RuleVersions)
+        else RuleVersions(RuleVersion(rule, shape.sensitive_values))
+    )
+    scales, course = _course(answers, detector, shape, versions)
+    return scales, _walk(course)
+
+
 def _course(
-    answers: Iterable[CountedAnswer], boxes: Iterable[ArrivalKey]
-) -> list[tuple[ArrivalKey, _Arrived]]:
-    # Every computer orders the answers and the detector's boxes by their arrival keys, so every
-    # computer follows the field through the same arrivals (D-694, D-1091).
-    arrivals: list[tuple[ArrivalKey, CountedAnswer | None]] = [
+    answers: Iterable[CountedAnswer],
+    detector: Detector,
+    shape: FieldShape,
+    versions: RuleVersions,
+) -> tuple[_Scales, list[_Moment]]:
+    # Every computer orders the answers, the detector's boxes and the versions of the rule by
+    # their arrival keys, so every computer follows the field through the same arrivals (D-694,
+    # D-1091). A version's arrival reads the same answers again under its values.
+    arrivals: list[tuple[ArrivalKey, CountedAnswer | _Scales | _Box]] = [
         *((given.arrival, given) for given in answers),
-        *((box, None) for box in boxes),
+        *((box, _BOX) for box in detector.boxes),
+        *(
+            (key, _Scales.under(version, shape, detector.finding))
+            for key, version in versions.later
+        ),
     ]
     arrivals.sort(key=lambda arrival: arrival_order(arrival[0]))
-    course: list[tuple[ArrivalKey, _Arrived]] = []
-    given: tuple[CountedAnswer, ...] = ()
-    boxed = False
-    for key, answer in arrivals:
-        if answer is None:
-            boxed = True
+    scales = _Scales.under(versions.first, shape, detector.finding)
+    course: list[_Moment] = []
+    arrived = _NOTHING_ARRIVED
+    for key, item in arrivals:
+        if isinstance(item, _Scales):
+            scales = item
+            arrived = replace(arrived, expert_answered=False)
+        elif isinstance(item, _Box):
+            arrived = _Arrived(arrived.given, boxed=True, expert_answered=False)
         else:
-            given = (*given, answer)
-        expert = answer is not None and answer.role in EXPERT_ROLES
-        course.append((key, _Arrived(given, boxed, expert_answered=expert)))
-    return course
+            given = (*arrived.given, item)
+            arrived = _Arrived(given, arrived.boxed, expert_answered=item.role in EXPERT_ROLES)
+        course.append(_Moment(key, scales, arrived))
+    return scales, course
 
 
 def _detector_vote(rule: Rule, finding: DetectorFinding) -> Points:
@@ -960,12 +913,6 @@ def _final_kind(leader: str) -> FinalKind:
     if leader in {AnswerKind.NOT_VISIBLE.value, AnswerKind.UNKNOWN.value}:
         return FinalKind(leader)
     return FinalKind.VALUE
-
-
-def _answers_for(missing: int, per_answer: int) -> int:
-    # Integer division rounded up, so no floating point decides the count. The share is the
-    # points of one answer for a lead, or the people of one answer for a minimum of people.
-    return -(-max(0, missing) // per_answer)
 
 
 def _nobody_may_answer(on_hand: ExpertsOnHand | None, given: Iterable[CountedAnswer]) -> bool:

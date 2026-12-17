@@ -212,8 +212,9 @@ class ConsensusRuleHandler:
     The version replaced stops ruling at the same instant, and its span in force closes there
     (A204). A version that waits changes nothing. A version that the arrival check refused keeps
     no row, and so does a change over a version that no longer rules, which lost to an earlier
-    change (UC-37 E3.1, D-698). Judging every field again under the new version belongs to the
-    task that derives the fields under each version.
+    change (UC-37 E3.1, D-698). The subscriber composes this handler with the judge, which then
+    reads every field of the organisation again under the new version (D-694,
+    pacha.annotation.consensus.field_states.versioned_fields).
 
     A replay clears the versions and keeps the proposals, since no handler writes them from
     records yet. Every arrived version, counted or not, therefore derives the proposals'

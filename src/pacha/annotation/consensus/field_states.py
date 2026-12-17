@@ -13,9 +13,10 @@ Final field in ``field_of_a_sequence_final_values`` and the values ahead of each
 Final in ``field_of_a_sequence_values_ahead`` are a read model, and no record ever carries a
 state. The review queue follows each judgement, and the draw of the random check follows each
 sequence whose fields are all Final (pacha.annotation.consensus.review_queue). Beside the
-answers, the rule reads the sensitive species of the rule in force, the blank of «Tipo de
-observación», the detector's boxes on the sequence by their arrival and, through Synchronisation
-and membership's view, the experts on hand when each answer arrived (D-273, D-277, D-741).
+answers, the rule reads every version of the rule with its arrival and its sensitive species,
+the blank of «Tipo de observación», the detector's boxes on the sequence by their arrival and,
+through Synchronisation and membership's view, the experts on hand when each answer arrived
+(D-273, D-277, D-741, D-1095).
 """
 
 import datetime as dt
@@ -23,11 +24,18 @@ import json
 import sqlite3
 import uuid
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any, Final
 
 from pacha.annotation.consensus.experts import ExpertsInForce, ExpertsOnHand
-from pacha.annotation.consensus.judgement import Detector, FieldJudgement, judge
+from pacha.annotation.consensus.judgement import (
+    Detector,
+    FieldJudgement,
+    RuleVersion,
+    RuleVersions,
+    judge,
+)
 from pacha.annotation.consensus.review_queue import ReviewQueue
 from pacha.annotation.consensus.rule import (
     CountedAnswer,
@@ -35,8 +43,9 @@ from pacha.annotation.consensus.rule import (
     ListedValue,
     NotCountedAnswer,
     Rule,
+    arrival_order,
 )
-from pacha.annotation.defaults import RuleValues
+from pacha.annotation.defaults import RULE_PARAMETERS, RuleValues
 from pacha.shared_kernel.bus import RecordHandler, reaction_name
 from pacha.shared_kernel.enumerations import (
     AnswerKind,
@@ -71,17 +80,15 @@ specialist by name, so only the holder's grant tells her role. The task that rec
 answers adds that line; until then an escalated answer keeps no role and gives no vote.
 """
 
-# The parameters of the version in force, which FieldStates reads by their column names. A
-# version is in force while it is the one its organisation is ruled by (A204); the latest arrival
-# wins if two ever claim it, so every computer reads the same version.
-_RULE_IN_FORCE: Final = (
-    "SELECT ordinary_target, sensitive_target, annotator_starting_reliability,"
-    " expert_starting_reliability, minimum_agreeing_people, animal_answer_weight,"
-    " blank_answer_weight, blank_minimum_annotators, detector_blank_weight,"
-    " answers_before_experts, sensitive_species_experts, annotators_beside_one_expert,"
-    " individual_needs_expert, count_tolerance_share, blank_audit_share, random_check_share,"
-    " audit_line, box_match_overlap FROM consensus_rule WHERE organisation_ruled = ?"
-    " ORDER BY arrived_at DESC, id DESC LIMIT 1"
+# Every version of the organisation's rule with its arrival and its parameters. A version that
+# lost on arrival keeps no row (UC-37 E3.1), so each row ruled from its arrival until the next
+# row's arrival (D-1095). The parameters are the columns named as RuleValues names them, so the
+# statement and the defaults share one list.
+_VERSIONS: Final = (
+    "SELECT id, arrived_at,"  # noqa: S608  # nosec B608  # The fields of RuleValues.
+    " arrived_record, organisation_ruled IS NOT NULL, "
+    + ", ".join(RULE_PARAMETERS)
+    + " FROM consensus_rule WHERE organisation = ?"
 )
 # Only an answer that arrived and counts takes part in the vote (D-370, D-235).
 _COUNTED_ANSWERS: Final = (
@@ -96,11 +103,18 @@ _NOT_COUNTED_ANSWERS: Final = (
     " JOIN answer a ON a.id = o.id"
     " WHERE o.field_of_a_sequence = ? AND a.counted = 0 AND o.arrived_at IS NOT NULL"
 )
-# The species of the field's list that the rule in force marks sensitive, as Species.sensitive
-# derives it for the version in force (D-696, D-948).
+# The species of the field's list that the version in force marks sensitive, as Species.sensitive
+# derives it for that version (D-696, D-948, pacha.annotation.rule_records.mark_species).
 _SENSITIVE_VALUES: Final = (
     "SELECT v.id FROM field_value v JOIN species s ON s.id = v.id"
     " WHERE v.field = ? AND s.sensitive = 1"
+)
+# The species of the field's list that an earlier version marked sensitive. Each version marks
+# its own sensitive species in its settings (D-696, D-948), and Species.sensitive followed them
+# only while that version ruled, from its arrival until the next version's arrival (D-1095).
+_SENSITIVE_IN_VERSION: Final = (
+    "SELECT v.id FROM field_value v JOIN species_consensus_setting c ON c.species = v.id"
+    " WHERE v.field = ? AND c.consensus_rule = ? AND c.sensitive = 1"
 )
 # A box of the detector on the sequence disputes a blank, whether or not an annotator later
 # cleared its track, since the detection happened (UC-02 V6, D-277). It disputes from the arrival
@@ -114,7 +128,12 @@ _DETECTED: Final = (
 
 
 class FieldStates:
-    """Reads a field's answers and its rule from Annotation's file, and writes the field's state."""
+    """Reads a field's answers and its rule from Annotation's file, and writes the field's state.
+
+    One instance serves the handling of one record. It reads the shape and the versions of each
+    observation field once, so a version's arrival, which judges every field of the organisation
+    again, reads them once per observation field and not once per field of a sequence (QA-8).
+    """
 
     def __init__(
         self, connection: sqlite3.Connection, experts: ExpertsInForce | None = None
@@ -128,6 +147,8 @@ class FieldStates:
         """
         self._connection = connection
         self._experts = experts
+        self._readings: dict[ObservationFieldId, tuple[FieldShape, RuleVersions] | None] = {}
+        self._versions: dict[OrganisationId, list[_Version]] = {}
 
     def derive(self, field: FieldOfASequenceId) -> FieldJudgement | None:
         """Judge one field of a sequence again and write its state.
@@ -166,13 +187,16 @@ class FieldStates:
             return None
         kind, several, organisation_text, observation_field, sequence = found
         organisation = OrganisationId(uuid.UUID(str(organisation_text)))
-        rule = self._rule_of(organisation)
-        if rule is None:
+        reading = self._reading(
+            ObservationFieldId(uuid.UUID(str(observation_field))), kind, several, organisation
+        )
+        if reading is None:
             return None
+        shape, versions = reading
         return judge(
             self._answers(field, organisation),
-            self._shape(ObservationFieldId(uuid.UUID(str(observation_field))), kind, several),
-            rule,
+            shape,
+            versions,
             self._not_counted(field),
             self._detector(str(sequence)),
         )
@@ -198,24 +222,65 @@ class FieldStates:
         if found is None:
             return None
         kind, several, organisation_text = found
-        rule = self._rule_of(OrganisationId(uuid.UUID(str(organisation_text))))
-        if rule is None:
+        organisation = OrganisationId(uuid.UUID(str(organisation_text)))
+        reading = self._reading(observation_field, kind, several, organisation)
+        if reading is None:
             return None
-        return judge((), self._shape(observation_field, kind, several), rule)
+        shape, versions = reading
+        return judge((), shape, versions)
 
-    def _shape(
-        self, observation_field: ObservationFieldId, kind: object, several: object
-    ) -> FieldShape:
+    def _reading(
+        self,
+        observation_field: ObservationFieldId,
+        kind: object,
+        several: object,
+        organisation: OrganisationId,
+    ) -> tuple[FieldShape, RuleVersions] | None:
+        # The handler of the record wrote its rows before the judge runs, and the judge writes
+        # no field, value or version, so what this instance read stays true while it lives.
+        if observation_field not in self._readings:
+            versions = self._versions_of(organisation)
+            self._readings[observation_field] = (
+                None if not versions else self._read(observation_field, kind, several, versions)
+            )
+        return self._readings[observation_field]
+
+    def _read(
+        self,
+        observation_field: ObservationFieldId,
+        kind: object,
+        several: object,
+        versions: list["_Version"],
+    ) -> tuple[FieldShape, RuleVersions]:
         text = str(observation_field)
-        sensitive = self._connection.execute(_SENSITIVE_VALUES, (text,)).fetchall()
-        return FieldShape(
+        shape = FieldShape(
             FieldKind(str(kind)),
             bool(several),
             self._listed(observation_field),
-            sensitive_values=frozenset(_value_of(value) for (value,) in sensitive),
+            sensitive_values=self._sensitive(_SENSITIVE_VALUES, text),
             blank_value=self._value_termed(text, "blank"),
             animal_value=self._value_termed(text, "animal"),
         )
+        # Each version marks its own sensitive species (D-696, D-948) and rules from its arrival
+        # until the next version's arrival (D-1095). Species.sensitive holds the marks of the
+        # version that rules now, so an earlier version's marks come from its own settings.
+        read = [
+            RuleVersion(
+                version.rule,
+                shape.sensitive_values
+                if version.ruling
+                else self._sensitive(_SENSITIVE_IN_VERSION, text, version.identifier),
+            )
+            for version in versions
+        ]
+        later = tuple(
+            (version.arrival, each) for version, each in zip(versions[1:], read[1:], strict=True)
+        )
+        return shape, RuleVersions(read[0], later)
+
+    def _sensitive(self, statement: str, *values: str) -> frozenset[FieldValueId]:
+        rows = self._connection.execute(statement, values).fetchall()
+        return frozenset(_value_of(value) for (value,) in rows)
 
     def _value_termed(self, observation_field: str, term: str) -> FieldValueId | None:
         # The list's Camtrap DP terms name its blank and its animal (D-083), as the default
@@ -234,17 +299,15 @@ class FieldStates:
             boxes=frozenset(_arrival(arrived_at, observation) for arrived_at, observation in rows)
         )
 
-    def _rule_of(self, organisation: OrganisationId) -> Rule | None:
-        cursor = self._connection.execute(_RULE_IN_FORCE, (str(organisation),))
-        row = cursor.fetchone()
-        if row is None:
-            return None
-        # Each value travels with its column's name, so RuleValues refuses a missing or an
-        # unknown parameter whatever the order of the columns.
-        names = [column[0] for column in cursor.description]
-        named: dict[str, Any] = dict(zip(names, row, strict=True))
-        named["individual_needs_expert"] = bool(named["individual_needs_expert"])
-        return Rule.of(RuleValues(**named))
+    def _versions_of(self, organisation: OrganisationId) -> list["_Version"]:
+        if organisation not in self._versions:
+            rows = self._connection.execute(_VERSIONS, (str(organisation),)).fetchall()
+            versions = [_Version.of(row) for row in rows]
+            # Every computer orders the versions by their arrival keys, as it orders the answers
+            # (D-694, D-1091).
+            versions.sort(key=lambda version: arrival_order(version.arrival))
+            self._versions[organisation] = versions
+        return self._versions[organisation]
 
     def _listed(self, observation_field: ObservationFieldId) -> tuple[ListedValue, ...]:
         rows = self._connection.execute(
@@ -361,6 +424,44 @@ class FieldStates:
                 AnswerState.CURRENT.value,
                 str(field),
             ),
+        )
+
+
+@dataclass(frozen=True)
+class _Version:
+    """One row of ``consensus_rule``, as the judge reads it.
+
+    Attributes:
+        identifier: The version's identifier, which its settings name.
+        arrival: The arrival of its record, from which it ruled.
+        ruling: Whether it rules the organisation now.
+        rule: Its parameters, in points of the vote.
+    """
+
+    identifier: str
+    arrival: ArrivalKey
+    ruling: bool
+    rule: Rule
+
+    @classmethod
+    def of(cls, row: tuple[object, ...]) -> "_Version":
+        """Read one row of the statement ``_VERSIONS``.
+
+        Args:
+            row: The version, its arrival stamp and record, whether it rules now, and then its
+                parameters in the order of RULE_PARAMETERS.
+
+        Returns:
+            The version.
+        """
+        identifier, arrived_at, arrived_record, ruling, *parameters = row
+        named: dict[str, Any] = dict(zip(RULE_PARAMETERS, parameters, strict=True))
+        named["individual_needs_expert"] = bool(named["individual_needs_expert"])
+        return cls(
+            str(identifier),
+            _arrival(arrived_at, arrived_record),
+            bool(ruling),
+            Rule.of(RuleValues(**named)),
         )
 
 
@@ -609,6 +710,29 @@ def ended_fields(
         "SELECT id FROM field_of_a_sequence WHERE track = ? ORDER BY id", (str(removed),)
     ).fetchall()
     return [_field_of(field) for (field,) in rows]
+
+
+def versioned_fields(
+    connection: sqlite3.Connection, record: Record, arrival: ArrivalKey | None
+) -> list[FieldOfASequenceId]:
+    """Give every field of the organisation once a new version of its rule comes into force.
+
+    The version's arrival reads every answer again under the new values (D-694). A version that
+    waits, that does not count or that lost to an earlier change keeps no row, so it changes no
+    reading and names no field (UC-37 E3.1).
+
+    Args:
+        connection: The connection to Annotation's own file.
+        record: The version's record.
+        arrival: The record's arrival key, or None while the record waits.
+
+    Returns:
+        The fields of a sequence of the organisation, or nothing.
+    """
+    kept = connection.execute(
+        "SELECT 1 FROM consensus_rule WHERE id = ?", (str(record.identifier),)
+    ).fetchone()
+    return [] if kept is None else ruled_fields(connection, record, arrival)
 
 
 def ruled_fields(
