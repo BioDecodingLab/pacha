@@ -17,7 +17,7 @@ from hypothesis import strategies as st
 
 from pacha.annotation.subscriber import AnnotationSubscriber
 from pacha.annotation.tables import open_own_file
-from pacha.shared_kernel.bus import RecordBus
+from pacha.shared_kernel.bus import RecordBus, Subscriber
 from pacha.shared_kernel.files import OwnFile, database_digest
 from pacha.shared_kernel.identifiers import OrganisationId
 from pacha.shared_kernel.record_files import Ed25519Signer
@@ -56,8 +56,9 @@ def replayed_digest(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # A
         folder: A folder that does not exist yet, for the fresh file.
         records: The records, in arrival order; each arrives one minute after the one before.
         refused: The records whose arrival check does not count them.
-        live: The world whose seeded rows, batch limits and reader of the experts on hand the
-            fresh file takes; None starts from an empty file that knows no limit and no expert.
+        live: The world whose seeded rows, batch limits and readers of the experts and the
+            coordinators on hand the fresh file takes; None starts from an empty file that knows
+            no limit, no expert and no coordinator.
         landing: The positions of the records in the order this computer receives them, with
             a catch-up after each, as files that come late give it; None lands every record
             at once. A record that lands before the checkpoint replays the records after it.
@@ -75,9 +76,7 @@ def replayed_digest(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # A
             _copy_seeded_rows(live.own, rebuilt)
             _copy_proposals(live.own, rebuilt)
         bus = RecordBus(history, Waiting(history))
-        limits = None if live is None else live.limits
-        experts = None if live is None else live.experts
-        bus.subscribe(AnnotationSubscriber(rebuilt, limits=limits, experts=experts).subscriber)
+        bus.subscribe(_subscriber(rebuilt, live))
         minutes = _minutes(records, {record.identifier for record in one_file})
         arrivals = [
             arrival(
@@ -94,6 +93,16 @@ def replayed_digest(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # A
             bus.catch_up()
         bus.catch_up()
         return database_digest(rebuilt.connection)
+
+
+def _subscriber(rebuilt: OwnFile, live: PartitionWorld | None) -> Subscriber:
+    # The fresh file reads the limits, the experts and the coordinators of the live world, since
+    # they belong to the world's readers and no record gives them.
+    if live is None:
+        return AnnotationSubscriber(rebuilt).subscriber
+    return AnnotationSubscriber(
+        rebuilt, limits=live.limits, experts=live.experts, coordinators=live.coordinators
+    ).subscriber
 
 
 def _minutes(records: Sequence[Record], together: Collection[object]) -> list[int]:

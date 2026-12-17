@@ -14,7 +14,7 @@ and each writes with ``INSERT OR IGNORE`` or with an update that a second handin
 import json
 import sqlite3
 import uuid
-from typing import Final
+from typing import Final, Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, ValidationError
 
@@ -45,6 +45,16 @@ from pacha.shared_kernel.views import identifier_list
 
 CANCELLATION: Final = "Cancellation"
 DISCARD: Final = "Discard"
+
+EXCLUDE_PERSON_ANSWERS: Final = "exclude_person_answers"
+"""The word that the discard of a person's answers carries as its act (UC-36 V12.3).
+
+The Desktop shell reads it to tell this discard from the five that come with a batch or an
+assignment (pacha.desktop_shell.reactions), so the word never changes.
+"""
+
+ROLE_REMOVED_REASON: Final = "role removed"
+"""The reason that the discard of a person's answers keeps (UC-36 V12, Q4 of the contract)."""
 FREEING: Final = "Freeing"
 
 # The states of an assignment that hold its batch, whose person may still answer in it or has
@@ -156,7 +166,7 @@ class _DiscardBody(_Body):
     answers: tuple[ObservationId, ...]
     discarded_at: AwareDatetime
     reason: str
-    act: _ActBody | None = None
+    act: _ActBody | Literal["exclude_person_answers"] | None = None
 
 
 def _read[B: _Body](reading: type[B], record: Record) -> B | None:
@@ -643,7 +653,10 @@ class DiscardHandler(_ActHandler):
             arrival: The record's arrival key, or None while the record waits.
         """
         body = _read(_DiscardBody, record)
-        if body is None or not self._counts(record, arrival, body.act):
+        # The discard of a person's answers names its act by a word and joins no batch act, so
+        # it counts by its own arrival like a discard with no act (UC-36 V12).
+        mark = body.act if body is not None and isinstance(body.act, _ActBody) else None
+        if body is None or not self._counts(record, arrival, mark):
             return
         discard = str(record.identifier)
         self._connection.execute(

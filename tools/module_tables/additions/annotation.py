@@ -178,6 +178,15 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         "D-1091 and D-1095: the draw reads the version in force at an arrival",
         (required("arrived_record", "TEXT", "RecordId: the record of its arrival"),),
     ),
+    # The author's computer handles her escalation while its record waits, so that she holds
+    # nothing she handed on. A state that derives from what arrived reads only the escalations
+    # that arrived and counted, and every computer then ends with the same rows (C52 of D-1079).
+    Addition(
+        "escalation",
+        "C52 of D-1079 and D-1091: a field leaves an escalation, for the state of that "
+        "escalation, only when the later escalation that took it has arrived and counted",
+        (flag("arrived", "bool: its record arrived and counted; false while it waits"),),
+    ),
     # The draw of the random check and the blank sweep reads when each field of a
     # sequence last became Final and whether it is Final as blank (D-1085, D-1095).
     Addition(

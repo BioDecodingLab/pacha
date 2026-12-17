@@ -25,6 +25,7 @@ from pydantic import JsonValue
 from pacha.annotation.consensus.draw import draw
 from pacha.annotation.consensus.rule import MILLIONTHS, fixed_points
 from pacha.annotation.defaults import RULE_PARAMETERS, RuleValues
+from pacha.annotation.errors import FieldNoLongerHeld
 from pacha.annotation.field_rules import (
     GroupKey,
     RefusedRow,
@@ -440,6 +441,7 @@ _FRAME_INPUT: Final = "frame"
 # The inputs of hand_back_assignment whose values break a rule of the hand-back (UC-05 E3).
 _REASON_INPUT: Final = "reason"
 _NOTE_INPUT: Final = "note"
+_SEQUENCES_INPUT: Final = "sequences"
 _MICROSECOND: Final = dt.timedelta(microseconds=1)
 _NO_ORDER: Final = FrameOrder(())
 # The ready text of a flag whose annotator writes no doubt of her own (UC-02 V2.1, V4.1).
@@ -3018,17 +3020,36 @@ class NotPublicMark:
     def body(self) -> dict[str, JsonValue]:
         """Write the mark as the body of its record.
 
+        A lifted mark names the coordinator who lifted it, so the record of a lift holds the whole
+        mark plus ``lifted_by`` and supersedes the record that set the mark (D-966, D-580).
+
         Returns:
-            The medium and the answer that set the mark.
+            The medium and the answer that set the mark, and the coordinator when it is lifted.
         """
-        return {"medium": str(self.medium), "set_by": str(self.set_by)}
+        body: dict[str, JsonValue] = {"medium": str(self.medium), "set_by": str(self.set_by)}
+        if self.lifted_by is not None:
+            body["lifted_by"] = str(self.lifted_by)
+        return body
 
     def lift(self, lifted_by: PersonId) -> "NotPublicMark":
-        """Basic command: changes one attribute or one link of this object.
+        """Lift the mark, which names the coordinator who did.
 
         Steps that call it: lift_not_public_mark 6.
+
+        Args:
+            lifted_by: The coordinator who lifts the mark, by a signed record.
+
+        Returns:
+            The mark, lifted. The mark that set it keeps its own record in the history.
+
+        Raises:
+            ValueError: When the mark is lifted already, since a second lift would give the mark a
+                second coordinator.
         """
-        raise NotImplementedError
+        if self.lifted:
+            message = f"the mark {self.id} is lifted already, by {self.lifted_by}"
+            raise ValueError(message)
+        return replace(self, lifted=True, lifted_by=lifted_by)
 
     def get_medium(self) -> MediaId:
         """Basic query: returns stored data and changes nothing.
@@ -4548,12 +4569,29 @@ class FieldOfASequence:
             raise ValueError(message)
         return ShownField.create(self, coordinator, shown_at, closes_answers=closes_answers)
 
-    def enter_review_queue(self, expert: PersonId, doubt: Doubt) -> list[Record]:
-        """Delegated step: carries out part of an operation on the data this object holds.
+    def enter_review_queue(
+        self, expert: PersonId, doubt: Doubt, *, entered_at: dt.datetime
+    ) -> "tuple[ReviewQueueEntry, Message | None]":
+        """Send the field to the review queue, with the doubt as a message when she wrote one.
+
+        An expert's doubt from an analysis sends the field to the other experts, and her words
+        join the field's conversation (UC-21 V16, D-1014).
 
         Steps that call it: doubt_field 3.
+
+        Args:
+            expert: The expert who doubts the answer behind her figure.
+            doubt: Her doubt; the reason is the doubt from an analysis whatever it says, since the
+                record's type gives it.
+            entered_at: The trusted time of the act, which the service reads once (D-371).
+
+        Returns:
+            The queue entry, and the message that keeps her words, or None when she wrote none.
         """
-        raise NotImplementedError
+        entry = ReviewQueueEntry.create(self.id, expert, made_at=entered_at)
+        if doubt.text is None:
+            return entry, None
+        return entry, Message.create(self, expert, entered_at, Role.EXPERT, doubt.text)
 
     def summarise_need(self) -> FieldNeed:
         """Delegated step: carries out part of an operation on the data this object holds.
@@ -5731,24 +5769,71 @@ class Message:
         raise NotImplementedError
 
 
+@dataclass(frozen=True, kw_only=True)
 class ReviewQueueEntry:
     """One doubtful field waiting in the review queue, with the reason that sent it.
 
-    Example of a reason: a random check, «Comprobación al azar».
+    Example of a reason: a random check, «Comprobación al azar». An entry that an expert's doubt
+    from an analysis made is its own record. The record's arrival gives it its time, so the entry
+    keeps none before then (D-265, D-371).
+
+    Attributes:
+        id: The entry's identifier, which is its record's identifier when an expert raised it.
+        field_of_a_sequence: The field that waits (A104).
+        reason: Why the field waits.
+        entered_queue_at: The arrival time of the record that sent the field, or None before it
+            arrives.
+        waiting: Whether no review batch has yet got the answers that the reason needs.
+        raised_by: The expert who raised the doubt, or None for a reason that the rule derives.
     """
 
+    record_type: ClassVar[str] = "ReviewQueueEntry"
+
+    id: RecordId
+    field_of_a_sequence: FieldOfASequenceId
     reason: ReviewReason
-    entered_queue_at: dt.datetime
+    entered_queue_at: dt.datetime | None
     waiting: bool
     raised_by: PersonId | None
 
     @classmethod
-    def create(cls, field: ObservationFieldId, raised_by: PersonId) -> Self:
-        """Creates an object of this class with its mandatory attributes and links.
+    def create(
+        cls, field: FieldOfASequenceId, raised_by: PersonId, *, made_at: dt.datetime
+    ) -> Self:
+        """Create the entry that an expert's doubt from an analysis sends to the review queue.
 
         Steps that call it: doubt_field 3.2.
+
+        Args:
+            field: The field that she doubts.
+            raised_by: The expert who raised the doubt.
+            made_at: The trusted time of the act, which the identifier takes as its time.
+
+        Returns:
+            The entry, waiting, with no time of entering the queue until its record arrives.
         """
-        raise NotImplementedError
+        return cls(
+            id=RecordId(new_record_id(made_at)),
+            field_of_a_sequence=field,
+            reason=ReviewReason.DOUBTED_IN_AN_ANALYSIS,
+            entered_queue_at=None,
+            waiting=True,
+            raised_by=raised_by,
+        )
+
+    def body(self) -> dict[str, JsonValue]:
+        """Write the entry as the body of its record.
+
+        The reason and the time stay out, since the reason follows from the record's type and the
+        time from its arrival (C56 of the conceptual model).
+
+        Returns:
+            The field and the expert who raised the doubt.
+        """
+        return {
+            "field_of_a_sequence": str(self.field_of_a_sequence),
+            "raised_by": None if self.raised_by is None else str(self.raised_by),
+        }
 
     def line(self) -> DoubtfulFieldLine:
         """Delegated query: answers from the data this object holds, changing nothing.
@@ -5765,18 +5850,48 @@ class ReviewQueueEntry:
         raise NotImplementedError
 
 
+@dataclass(frozen=True, kw_only=True)
 class PrioritisedSet:
     """The sequences an expert releases, ranked for the model's learning.
 
     The rank follows how much the model would learn from a human answer. PACHA keeps the set until a
-    coordinator first cuts it into batches, and nothing of it afterwards.
+    coordinator first cuts it into batches, and nothing of it afterwards (D-868).
+
+    Attributes:
+        id: The set's identifier, which is its record's identifier (D-580).
+        released_at: The trusted time of the release (D-371).
+        sequences: The sequences, in the order released, so the last one has the last rank.
+        ranked_by: The model that ranked them, which a newer current model does not replace.
+        released_by: The expert who released the set.
     """
 
+    record_type: ClassVar[str] = "PrioritisedSet"
+
+    id: RecordId
     released_at: dt.datetime
-    size: int
-    sequences: set[SequenceId]
+    sequences: tuple[SequenceId, ...]
     ranked_by: ModelId
     released_by: PersonId
+
+    def __post_init__(self) -> None:
+        """Refuse a set with no sequence or with one sequence twice.
+
+        Raises:
+            InvalidInputError: When the set is empty, which breaks P2 of release_prioritised_set
+                (UC-20 E8), or names a sequence twice, which would give it two ranks. The
+                constructor keeps both rules true for every set (C9 of D-1066).
+        """
+        if not self.sequences:
+            message = "a prioritised set needs at least one sequence"
+            raise InvalidInputError(_SEQUENCES_INPUT, message)
+        if len(set(self.sequences)) != len(self.sequences):
+            message = "a prioritised set names a sequence twice, and a sequence has one rank"
+            raise InvalidInputError(_SEQUENCES_INPUT, message)
+
+    @property
+    def size(self) -> int:
+        """The number of sequences in the set, which is derived and never set (C57.size)."""
+        return len(self.sequences)
 
     @classmethod
     def create(
@@ -5786,11 +5901,44 @@ class PrioritisedSet:
         released_by: PersonId,
         released_at: dt.datetime,
     ) -> Self:
-        """Creates an object of this class with its mandatory attributes and links.
+        """Create the set that an expert releases, in the order she gives.
 
         Steps that call it: release_prioritised_set 3.
+
+        Args:
+            sequences: The sequences, best first.
+            ranked_by: The model that ranked them.
+            released_by: The expert who releases the set.
+            released_at: The trusted time of the act, which the identifier takes as its time.
+
+        Returns:
+            The set.
+
+        Raises:
+            InvalidInputError: When no sequence is given or one comes twice.
         """
-        raise NotImplementedError
+        return cls(
+            id=RecordId(new_record_id(released_at)),
+            released_at=released_at,
+            sequences=tuple(sequences),
+            ranked_by=ranked_by,
+            released_by=released_by,
+        )
+
+    def body(self) -> dict[str, JsonValue]:
+        """Write the set as the body of its record.
+
+        The order of the list is the rank, since the record keeps no number for each sequence.
+
+        Returns:
+            The sequences in rank order, the model, the expert and the moment of the release.
+        """
+        return {
+            "sequences": [str(sequence) for sequence in self.sequences],
+            "ranked_by": str(self.ranked_by),
+            "released_by": str(self.released_by),
+            "released_at": _instant(self.released_at),
+        }
 
     def summarise(self) -> PrioritisedSetSummary:
         """Delegated query: answers from the data this object holds, changing nothing.
@@ -6617,8 +6765,8 @@ class Escalation(Assignment):
 
     Attributes:
         escalated_fields: The fields of a sequence that the escalation was issued over (A94).
-        handed_on: The fields among them that its holder escalated on to someone else, which
-            leave the fields escalated to her (UC-19 main.2).
+        handed_on: The fields among them that its holder escalated on to someone else or gave
+            back, which leave the fields escalated to her (UC-19 main.2, E8).
     """
 
     escalated_fields: frozenset[FieldOfASequenceId]
@@ -6650,7 +6798,7 @@ class Escalation(Assignment):
             assigned_by: The expert who escalates them.
             issued_at: The trusted time of the escalation (D-371).
             escalated_fields: The fields of a sequence that she hands on, at least one.
-            handed_on: The fields among them that its holder escalated on.
+            handed_on: The fields among them that its holder escalated on or gave back.
             time_limit: A specialist's time limit, or None.
 
         Raises:
@@ -6689,7 +6837,8 @@ class Escalation(Assignment):
             field_of_a_sequence: The field.
 
         Returns:
-            True while the escalation names the field and its holder has not escalated it on.
+            True while the escalation names the field and its holder has neither escalated it on
+            nor given it back.
         """
         return field_of_a_sequence in self.escalated_fields - self.handed_on
 
@@ -6763,12 +6912,29 @@ class Escalation(Assignment):
             "completed_at": None if self.completed_at is None else _instant(self.completed_at),
         }
 
-    def give_back(self, field_of_a_sequence: FieldOfASequenceId, reason: str) -> "GiveBack":
-        """Delegated step: carries out part of an operation on the data this object holds.
+    def give_back(
+        self, field_of_a_sequence: FieldOfASequenceId, reason: str, *, given_back_at: dt.datetime
+    ) -> "GiveBack":
+        """Give one of the fields escalated to its holder back, with her reason.
 
         Steps that call it: give_back_field 3.
+
+        Args:
+            field_of_a_sequence: The field that she gives back.
+            reason: Her reason.
+            given_back_at: The trusted time of the act, which the service reads once (D-371).
+
+        Returns:
+            The give-back.
+
+        Raises:
+            FieldNoLongerHeld: When the escalation does not hold the field for her, because she
+                escalated it on or gave it back already (UC-19 E4).
         """
-        raise NotImplementedError
+        if not self.holds(field_of_a_sequence):
+            message = f"escalation {self.id} no longer holds field {field_of_a_sequence} for her"
+            raise FieldNoLongerHeld(message)
+        return GiveBack.create(self, field_of_a_sequence, given_back_at, reason)
 
     def record_for(self, a_field: FieldOfASequence) -> EscalationRecord:
         """Basic query: returns stored data and changes nothing.
@@ -7356,9 +7522,26 @@ class HeldField:
         )
 
 
+@dataclass(frozen=True, kw_only=True)
 class GiveBack:
-    """A specialist's return of one field escalated to her, with her reason."""
+    """A specialist's return of one field escalated to her, with her reason.
 
+    The give-back is its own record. It ends her hold on the field, so the field returns to the
+    review queue, and it counts no vote of hers (UC-19 E8, D-265, D-580).
+
+    Attributes:
+        id: The give-back's identifier, which is its record's identifier.
+        escalation: The escalation that held the field for her (A234).
+        field: The field of the sequence that she gives back (A235).
+        given_back_at: The trusted time of the act (D-371).
+        reason: Her reason, which the expert who escalated the field reads.
+    """
+
+    record_type: ClassVar[str] = "GiveBack"
+
+    id: RecordId
+    escalation: AssignmentId
+    field: FieldOfASequenceId
     given_back_at: dt.datetime
     reason: str
 
@@ -7370,11 +7553,42 @@ class GiveBack:
         given_back_at: dt.datetime,
         reason: str,
     ) -> Self:
-        """Creates an object of this class with its mandatory attributes and links.
+        """Create the give-back of one field of an escalation, with an identifier of its own.
 
         Steps that call it: give_back_field 3.2.
+
+        Args:
+            escalation: The escalation that holds the field for her.
+            field_of_a_sequence: The field that she gives back.
+            given_back_at: The trusted time of the act, which the identifier takes as its time.
+            reason: Her reason.
+
+        Returns:
+            The give-back.
         """
-        raise NotImplementedError
+        return cls(
+            id=RecordId(new_record_id(given_back_at)),
+            escalation=escalation.id,
+            field=field_of_a_sequence,
+            given_back_at=given_back_at,
+            reason=reason,
+        )
+
+    def body(self) -> dict[str, JsonValue]:
+        """Write the give-back as the body of its record.
+
+        The keys ``escalation``, ``field`` and ``reason`` are the ones that the Desktop shell reads
+        for the notice to the expert who escalated the field (UC-19 E8.2).
+
+        Returns:
+            The give-back's fields as JSON values.
+        """
+        return {
+            "escalation": str(self.escalation),
+            "field": str(self.field),
+            "given_back_at": _instant(self.given_back_at),
+            "reason": self.reason,
+        }
 
 
 @dataclass(frozen=True, kw_only=True)

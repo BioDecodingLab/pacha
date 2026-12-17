@@ -47,6 +47,24 @@ class FakeMedia:
         """
         return self.orders.get(sequence, ())
 
+    def sequence_of(self, medium: MediaId) -> SequenceId:
+        """Give the sequence whose media the test gave this medium.
+
+        Args:
+            medium: The medium.
+
+        Returns:
+            The sequence that lists it.
+
+        Raises:
+            LookupError: When no sequence of the test lists the medium.
+        """
+        for sequence, media in self.orders.items():
+            if medium in media:
+                return sequence
+        message = f"the test gave no sequence to medium {medium}"
+        raise LookupError(message)
+
     def get_media(self, a_sequence: SequenceId) -> list[MediaView]:
         """Give the media that the test gave the sequence, taken at one moment."""
         return [

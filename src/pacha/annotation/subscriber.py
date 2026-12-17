@@ -49,7 +49,7 @@ from functools import partial
 from types import MappingProxyType
 from typing import Final, Self
 
-from pacha.annotation.adapters import ExpertsInForceView
+from pacha.annotation.adapters import CoordinatorsInForceView, ExpertsInForceView
 from pacha.annotation.answer_records import (
     ANSWER,
     ANSWER_TABLES,
@@ -146,7 +146,9 @@ from pacha.annotation.domain import (
 from pacha.annotation.escalation_records import (
     ESCALATION,
     ESCALATION_CHANGE,
+    GIVE_BACK,
     EscalationHandler,
+    GiveBackHandler,
     NoFirstVersion,
 )
 from pacha.annotation.field_records import (
@@ -168,7 +170,13 @@ from pacha.annotation.media_records import (
     SequenceWithdrawalHandler,
     withdraw_from_batches,
 )
-from pacha.annotation.ports import BatchLimits
+from pacha.annotation.ports import BatchLimits, CoordinatorsInForce
+from pacha.annotation.queue_records import (
+    PRIORITISED_SET,
+    REVIEW_QUEUE_ENTRY,
+    PrioritisedSetHandler,
+    ReviewQueueEntryHandler,
+)
 from pacha.annotation.rule_records import RULE_SETTING_TABLES, ConsensusRuleHandler
 from pacha.annotation.shown_records import SHOWN_FIELD, SHOWN_TABLES, ShownFieldHandler
 from pacha.annotation.value_records import TaxonomicGroupHandler, ThreatCategoryProposalHandler
@@ -1431,6 +1439,12 @@ HANDLERS: Final[Mapping[str, HandlerFactory[OwnFile]]] = MappingProxyType(
         BatchAssignment.record_type: assignment_handler,
         ESCALATION: EscalationHandler,
         ESCALATION_CHANGE: escalation_change_handler,
+        # A specialist's give-back counts when it arrives while her escalation holds the field
+        # (UC-19 E8).
+        GIVE_BACK: GiveBackHandler,
+        # An expert's doubt from an analysis and a released prioritised set (UC-21 V16, UC-20).
+        REVIEW_QUEUE_ENTRY: ReviewQueueEntryHandler,
+        PRIORITISED_SET: PrioritisedSetHandler,
         # A coordinator's acts on batches count once they arrive as the earliest (UC-06 V2, V6,
         # V8, V9; D-370). The discard is judged with the rule, among the other handlers above.
         # A cancellation is either a batch's act or one assignment's closing (UC-07 V2), and its
@@ -1445,7 +1459,9 @@ HANDLERS: Final[Mapping[str, HandlerFactory[OwnFile]]] = MappingProxyType(
         # on a sequence she showed close (UC-52, UC-09 V3; D-744, D-1018).
         SHOWN_FIELD: ShownFieldHandler,
         BEHAVIOUR_SPAN: BehaviourSpanHandler,
-        NOT_PUBLIC_MARK: NotPublicMarkHandler,
+        # No reader of the coordinators is wired here, so no lift counts until AnnotationSubscriber
+        # hands the people view's reader to the handler (UC-11 V5, QA-5).
+        NOT_PUBLIC_MARK: partial(NotPublicMarkHandler, coordinators=None),
         # A coordinator's erasure of a message's text counts when the arrival check lets it
         # (UC-45 V7; D-957).
         MESSAGE_ERASURE: MessageErasureHandler,
@@ -1494,6 +1510,8 @@ REBUILT: Final[Mapping[str, DerivedRows]] = MappingProxyType(
                 "escalation_escalated_fields",
                 "batch_act",
                 "assignment_closing",
+                "give_back",
+                "prioritised_set",
                 "cancellation",
                 "hand_back",
                 "reassignment",
@@ -1540,6 +1558,7 @@ class AnnotationSubscriber:
         *,
         limits: BatchLimits | None = None,
         experts: ExpertsInForce | None = None,
+        coordinators: CoordinatorsInForce | None = None,
     ) -> None:
         """Read the checkpoint and make the handlers of ``HANDLERS`` over the module's file.
 
@@ -1550,6 +1569,8 @@ class AnnotationSubscriber:
             experts: Reads the experts on hand at an answer's arrival, for the consensus rule's
                 waiver of an absent expert; None when no reader is wired, and then no expert is
                 waived.
+            coordinators: Tells whether the author of a lift of the not-public mark was a
+                coordinator at its arrival; None when no reader is wired, and then no lift counts.
         """
         # The handler of the takes, the handler of the reassignments, which issues a take that
         # waits for it, and the consensus rule read outside services, so they get their ports
@@ -1559,6 +1580,7 @@ class AnnotationSubscriber:
             **judged_handlers(experts),
             BatchAssignment.record_type: partial(assignment_handler, limits=limits),
             REASSIGNMENT: partial(reassignment_handler, limits=limits),
+            NOT_PUBLIC_MARK: partial(NotPublicMarkHandler, coordinators=coordinators),
         }
         self.subscriber: Final = Subscriber.over(Module.ANNOTATION, own, factories, REBUILT)
 
@@ -1575,7 +1597,11 @@ class AnnotationSubscriber:
         Returns:
             The maker of the subscriber over the module's own file.
         """
-        return partial(cls, experts=ExpertsInForceView(people))
+        return partial(
+            cls,
+            experts=ExpertsInForceView(people),
+            coordinators=CoordinatorsInForceView(people),
+        )
 
     @property
     def checkpoint(self) -> ArrivalKey | None:

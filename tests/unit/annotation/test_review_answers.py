@@ -454,8 +454,9 @@ def test_an_answer_through_an_escalation_counts_on_arrival(scene: ReviewScene) -
         )
         == 2
     )
+    # Her answer to the only field of the escalation leaves no field to answer (UC-19 E8.2).
     assert scene.world.rows("SELECT state FROM assignment WHERE kind = 'escalation'") == [
-        ("Being worked",)
+        ("Complete",)
     ]
 
 

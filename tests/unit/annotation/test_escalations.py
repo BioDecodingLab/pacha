@@ -15,7 +15,6 @@ import pytest
 
 from pacha.annotation import errors
 from pacha.annotation.domain import Escalation, HeldField
-from pacha.annotation.escalation_records import EscalationHandler
 from pacha.annotation.subscriber import HeldFieldHandler
 from pacha.shared_kernel.dtos import Doubt, UnsavedWork
 from pacha.shared_kernel.enumerations import FieldReaders, PersonStatus, Role
@@ -616,7 +615,11 @@ def test_a_field_that_she_escalates_on_leaves_the_fields_escalated_to_her(
     escalation = _hers_only_by_escalation(scene, scene.fields[0])
     _escalate(scene, {scene.fields[0]}, scene.another_expert())
     (new,) = [r for r in _last_act(scene) if r.type == "Escalation"]
+    # Her computer holds nothing she handed on, and the state waits for the arrival of the record
+    # that took the field, as every other computer's does (C52 of D-1079).
+    assert _escalation_state(scene, escalation) == ("Issued", None)
 
+    scene.world.arrive(new)
     state, completed_at = _escalation_state(scene, escalation)
 
     assert state == "Complete"
@@ -647,6 +650,8 @@ def test_an_escalation_that_loses_one_of_two_fields_stays_open_for_the_other(
     escalation = _hers_only_by_escalation(scene, scene.fields[0], scene.fields[1])
 
     _escalate(scene, {scene.fields[0]}, scene.another_expert())
+    (first,) = [r for r in _last_act(scene) if r.type == "Escalation"]
+    scene.world.arrive(first)
 
     assert _escalation_state(scene, escalation) == ("Issued", None)
     with pytest.raises(errors.AssignmentNoLongerOpen):
@@ -657,6 +662,7 @@ def test_an_escalation_that_loses_one_of_two_fields_stays_open_for_the_other(
     scene.world.clock.advance(dt.timedelta(minutes=1))
     _escalate(scene, {scene.fields[1]}, scene.another_expert())
     (second,) = [r for r in _last_act(scene) if r.type == "Escalation"]
+    scene.world.arrive(second)
     assert _escalation_state(scene, escalation) == (
         "Complete",
         _issued_at(scene, str(second.identifier)),
@@ -671,6 +677,8 @@ def test_an_escalation_that_a_review_batch_hold_also_names_leaves_both_when_she_
     scene.world.clock.advance(dt.timedelta(minutes=1))
 
     _escalate(scene, {scene.fields[0]}, scene.another_expert())
+    (new,) = [r for r in _last_act(scene) if r.type == "Escalation"]
+    scene.world.arrive(new)
 
     assert _held(scene)[str(scene.fields[0])] == 0
     assert _escalation_state(scene, escalation)[0] == "Complete"
@@ -690,8 +698,7 @@ def test_the_field_leaves_the_escalation_in_whichever_order_the_records_arrive(
 
     _escalate(scene, {scene.fields[0]}, scene.another_expert())
     (new,) = [r for r in _last_act(scene) if r.type == "Escalation"]
-    if escalation_arrives_last:
-        scene.world.arrive(received)
+    scene.world.arrive(*((new, received) if escalation_arrives_last else (new,)))
 
     assert _escalation_state(scene, AssignmentId(received.identifier)) == (
         "Complete",
@@ -705,7 +712,8 @@ def test_a_refused_escalation_gives_the_field_back_to_the_escalation_it_took_it_
     escalation = _hers_only_by_escalation(scene, scene.fields[0])
     _escalate(scene, {scene.fields[0]}, scene.another_expert())
     (new,) = [r for r in _last_act(scene) if r.type == "Escalation"]
-    assert _escalation_state(scene, escalation)[0] == "Complete"
+    with pytest.raises(errors.AssignmentNoLongerOpen):
+        scene.world.service.record_answer(scene.expert, scene.field, scene.value_answer())
 
     scene.world.arrive(new, verdict=Verdict.NOT_COUNTED)
 
@@ -715,24 +723,21 @@ def test_a_refused_escalation_gives_the_field_back_to_the_escalation_it_took_it_
     assert row[3] == str(escalation)
 
 
-def test_a_reopened_escalation_goes_back_to_being_worked_when_she_had_opened_it(
-    scene: ReviewScene,
+@pytest.mark.parametrize("opened", [False, True])
+def test_an_escalation_that_waits_moves_no_state_of_the_escalation_it_takes_the_field_from(
+    scene: ReviewScene, *, opened: bool
 ) -> None:
+    """Her computer holds nothing she handed on; the state waits until her escalation counts."""
     escalation = _hers_only_by_escalation(scene, scene.fields[0])
-    scene.world.service.record_answer(scene.expert, scene.fields[0], scene.value_answer())
-    scene.world.clock.advance(dt.timedelta(minutes=1))
+    if opened:
+        scene.world.service.record_answer(scene.expert, scene.fields[0], scene.value_answer())
+        scene.world.clock.advance(dt.timedelta(minutes=1))
+    before = _escalation_state(scene, escalation)
+
     _escalate(scene, {scene.fields[0]}, scene.another_expert())
-    (new,) = [r for r in _last_act(scene) if r.type == "Escalation"]
-    assert _escalation_state(scene, escalation)[0] == "Complete"
 
-    # The handler alone, since the bus hands the opening that still waits again after an arrival,
-    # and that handing derives the state of the escalation too.
-    with scene.world.own.transaction():
-        EscalationHandler(scene.world.own).handle(
-            new.model_copy(update={"verdict": Verdict.NOT_COUNTED}), None
-        )
-
-    assert _escalation_state(scene, escalation) == ("Being worked", None)
+    assert _escalation_state(scene, escalation) == before
+    assert before[0] == ("Being worked" if opened else "Issued")
 
 
 def test_an_expert_who_holds_a_field_only_by_escalation_ends_no_holding_of_another_expert(

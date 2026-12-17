@@ -296,7 +296,7 @@ class OfferScene:
                 " 'Issued', ?, ?)",
                 (escalation, str(holder), str(expert)),
             )
-            connection.execute("INSERT INTO escalation (id) VALUES (?)", (escalation,))
+            connection.execute("INSERT INTO escalation (id, arrived) VALUES (?, 1)", (escalation,))
             connection.execute(
                 "INSERT INTO escalation_escalated_fields (escalation, field_of_a_sequence)"
                 " VALUES (?, ?)",

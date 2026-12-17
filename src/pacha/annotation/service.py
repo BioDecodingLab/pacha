@@ -41,6 +41,7 @@ from pacha.annotation.answering import (
 from pacha.annotation.batch_acts import ActId, ActMark, BatchAct
 from pacha.annotation.batch_parts import parts_of
 from pacha.annotation.batch_reads import BatchActReads
+from pacha.annotation.batch_records import EXCLUDE_PERSON_ANSWERS, ROLE_REMOVED_REASON
 from pacha.annotation.closing_records import REASSIGNED_KEY, ReassignmentMark
 from pacha.annotation.consensus.field_states import FieldStates
 from pacha.annotation.consensus.ranges import describe, dropped_sensitive, range_violations
@@ -69,6 +70,7 @@ from pacha.annotation.domain import (
     Merge,
     Message,
     NotPublicMark,
+    NotPublicMarkId,
     NumberField,
     NumberFieldSetting,
     ObservationField,
@@ -103,6 +105,7 @@ from pacha.annotation.domain import (
 from pacha.annotation.errors import (
     AddresseeCannotRead,
     AnswererLostRole,
+    AnswerHoldsPersonOrVehicle,
     AnswerLocked,
     AssignmentNoLongerOpen,
     AssignmentStillOpen,
@@ -496,6 +499,8 @@ _TRACK_INPUT: Final = "track"
 _HOLDER_INPUT: Final = "holder"
 # The input of cancel_assignment and discard_assignment_answers that names the fields to discard.
 _FIELDS_INPUT: Final = "discarded_fields"
+_ROLE_INPUT: Final = "role"
+_MEDIUM_INPUT: Final = "medium"
 TYPE_FIELD_NAME: Final = "Tipo de observación"
 """The Spanish name of PACHA's fixed field that says whether a track is an animal (D-802)."""
 # A restricted field is kept from the annotators: only the coordinators see it, or the coordinators
@@ -2468,7 +2473,15 @@ class Annotation:
                 store (UC-21 V16.1).
             doubt: The contract states no precondition on this argument.
         """
-        raise NotImplementedError
+        a_field = self._find_field(field_of_a_sequence)
+        made_at = self._clock.now()
+        entry, doubt_message = a_field.enter_review_queue(expert, doubt, entered_at=made_at)
+        records = [self._own_record(entry, expert, made_at)]
+        if doubt_message is not None:
+            records.append(self._own_record(doubt_message, expert, made_at))
+        # The entry and her words travel in one act, so that neither waits alone in the outbox
+        # (D-265).
+        self._outbox.append(*records)
 
     def end_batch(self, holder: PersonId, assignment: AssignmentId) -> None:
         """Ends the assignment when the holder closes her batch, which completes it.
@@ -2731,8 +2744,27 @@ class Annotation:
             coordinator: A person with this identifier exists in the organisation (UC-36 V12.3).
             person: A person with this identifier exists in the organisation (UC-36 V12.3).
             role: The contract states no precondition on this argument.
+
+        Raises:
+            shared_kernel.errors.InvalidInputError: The role is neither expert nor specialist, or
+                the person gave no counted answer in it, which breaks P3. Nothing is written.
         """
-        raise NotImplementedError
+        hers = self._find_counted_answers_in_role(person, role)
+        if role not in (Role.EXPERT, Role.SPECIALIST) or not hers:
+            message = (
+                "the person gave no counted answer in the role, or the role is neither expert nor "
+                "specialist, so no answer is excluded"
+            )
+            raise InvalidInputError(_ROLE_INPUT, message)
+        made_at = self._clock.now()
+        discard = domain.Discard.create(hers, made_at, ROLE_REMOVED_REASON)
+        record = self._own_record(discard, coordinator, made_at)
+        # The mark names the act, so that the Desktop shell tells this discard from the five that
+        # come with a batch or an assignment (UC-36 V12.4). A discard that names an act by this
+        # word is no batch act, and the discard handler judges it by its own arrival.
+        self._outbox.append(
+            record.model_copy(update={"body": {**record.body, "act": EXCLUDE_PERSON_ANSWERS}})
+        )
 
     def fill_stretch(
         self, annotator: PersonId, sequence: SequenceId, stretch: TrackStretch
@@ -5574,7 +5606,15 @@ class Annotation:
                 time limit passed, or the field became Final or stopped being doubtful (UC-19 E5,
                 UC-19 E7, UC-19 E10).
         """
-        raise NotImplementedError
+        # The reads follow messages 2 and 3 of the sequence diagram. A field that her escalation no
+        # longer holds writes nothing (UC-19 E4, X1).
+        her_escalation = self._find_escalation_holding(specialist, field_of_a_sequence)
+        if her_escalation is None:
+            message = f"person {specialist} holds no escalation of field {field_of_a_sequence}"
+            raise FieldNoLongerHeld(message)
+        made_at = self._clock.now()
+        given_back = her_escalation.give_back(field_of_a_sequence, reason, given_back_at=made_at)
+        self._outbox.append(self._own_record(given_back, specialist, made_at))
 
     def give_stretch(
         self,
@@ -5922,8 +5962,21 @@ class Annotation:
         Raises:
             AnswerHoldsPersonOrVehicle: A current answer for the medium's sequence holds a person or
                 a vehicle; PACHA names that answer and lifts nothing (UC-11 V5.2).
+            shared_kernel.errors.InvalidInputError: The medium holds no mark that is not lifted,
+                which breaks P3. Nothing is written.
         """
-        raise NotImplementedError
+        sequence = self._need(self._media, "the media view").sequence_of(medium)
+        marks = sorted(self._find_unlifted_marks(medium), key=lambda mark: str(mark.id))
+        if not marks:
+            message = "the medium holds no mark that is not lifted, so nothing is lifted"
+            raise InvalidInputError(_MEDIUM_INPUT, message)
+        self._refuse_while_an_answer_holds_people(sequence)
+        made_at = self._clock.now()
+        # Each lift is a new record that supersedes the record of the mark it lifts, so that the
+        # history keeps every mark as it was set (D-265, D-580).
+        self._outbox.append(
+            *(self._lift_record(mark.lift(coordinator), coordinator, made_at) for mark in marks)
+        )
 
     def list_answered_doubts(self, annotator: PersonId) -> list[FlaggedDoubt]:
         """Lists the annotator's flagged answers that now carry a reply.
@@ -8756,8 +8809,14 @@ class Annotation:
                 at least one (UC-20 main.3, UC-20 E8).
             ranked_by: A model with this identifier exists, read through the Models view (UC-20
                 main.3).
+
+        Raises:
+            shared_kernel.errors.InvalidInputError: The list holds no sequence or names one twice,
+                which breaks P2 (UC-20 E8). Nothing is written.
         """
-        raise NotImplementedError
+        made_at = self._clock.now()
+        new_set = PrioritisedSet.create(sequences, ranked_by, expert, made_at)
+        self._outbox.append(self._own_record(new_set, expert, made_at))
 
     def restrict_observation_field(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # The catalog fixes this operation's parameters (S1 of D-1061).
         self,
@@ -12406,11 +12465,34 @@ class Annotation:
     def _find_escalation_holding(
         self, specialist: PersonId, field_of_a_sequence: FieldOfASequenceId
     ) -> Escalation | None:
-        """Basic query: returns stored data and changes nothing.
+        """Read her escalation that is Issued or Being worked and still holds the field.
 
         Steps that call it: give_back_field 2.
+
+        Args:
+            specialist: The holder of the escalation.
+            field_of_a_sequence: The field.
+
+        Returns:
+            The earliest such escalation, or None when none of hers holds the field any more,
+            because it closed, she escalated the field on, or she gave it back.
         """
-        raise NotImplementedError
+        rows = self._own.connection.execute(
+            "SELECT a.id FROM assignment a JOIN escalation_escalated_fields e"
+            " ON e.escalation = a.id WHERE a.holder = ? AND e.field_of_a_sequence = ?"
+            " AND a.state IN (?, ?) ORDER BY a.issued_at, a.id",
+            (
+                str(specialist),
+                str(field_of_a_sequence),
+                AssignmentState.ISSUED.value,
+                AssignmentState.BEING_WORKED.value,
+            ),
+        ).fetchall()
+        for (identifier,) in rows:
+            found = self._find_escalation(AssignmentId(UUID(str(identifier))))
+            if found.holds(field_of_a_sequence):
+                return found
+        return None
 
     def _holds_private_data(self, draft: MessageDraft) -> bool:
         """Tell whether the draft's text holds coordinates, a phone number or an e-mail address.
@@ -12622,6 +12704,80 @@ class Annotation:
             self._own.connection, scope_sequences, field, taxon_rank, coordinator
         )
         return self._find_fields_by_id(set(found))
+
+    def _find_counted_answers_in_role(
+        self, person: PersonId, role: Role
+    ) -> frozenset[ObservationId]:
+        """Read the answers that the person gave in the role and that still count.
+
+        Steps that call it: exclude_person_answers 2. A discard names its answers by identifier
+        and reads nothing else of them, so this reads no more than the identifiers, where
+        ``_find_answers_in_role`` gives whole answers to the queries that need them.
+
+        Args:
+            person: The person who gave the answers.
+            role: The role she gave them in, which each answer keeps as its author's role.
+
+        Returns:
+            The identifiers of her counted answers in that role, deleted ones left out.
+        """
+        rows = self._own.connection.execute(
+            "SELECT a.id FROM answer a WHERE a.classified_by = ? AND a.author_role = ?"
+            " AND a.counted = 1 AND a.id NOT IN (SELECT removed FROM removal_record)",
+            (str(person), role.value),
+        ).fetchall()
+        return frozenset(ObservationId(UUID(str(row[0]))) for row in rows)
+
+    def _refuse_while_an_answer_holds_people(self, sequence: SequenceId) -> None:
+        # A current answer that holds a person or a vehicle keeps the mark, so a coordinator lifts
+        # it only after that answer changed (UC-11 V5.2, X1). An answer holds one when it names a
+        # value of a person or a vehicle, when it drew a box on a drawn track of one, or when it
+        # set a mark: a box of a person that record_answer places leaves its track an animal, and
+        # its mark is the trace that it shows a person (UC-16 V8.2). A track that the detector
+        # found holds nothing by itself, since a lift exists to override a program's proposal
+        # (D-966).
+        found = self._own.connection.execute(
+            "SELECT a.id FROM answer a JOIN observation o ON o.id = a.id"
+            " WHERE o.sequence = ? AND a.state = ? AND a.id NOT IN"
+            " (SELECT removed FROM removal_record) AND ("
+            # A value of a person or a vehicle.
+            " EXISTS (SELECT 1 FROM observation_values v JOIN field_value w"
+            " ON w.id = v.field_value"
+            " WHERE v.observation = a.id AND w.camtrap_term IN (SELECT value FROM json_each(?)))"
+            # A box that the answer drew on a track of a person or a vehicle.
+            " OR EXISTS (SELECT 1 FROM bounding_box b JOIN track t ON t.id = b.track"
+            " WHERE b.observation = a.id AND b.id NOT IN (SELECT removed FROM removal_record)"
+            " AND t.origin = ? AND t.kind IN (SELECT value FROM json_each(?)))"
+            # A mark that the answer set, which is how its box of a person leaves a trace.
+            " OR EXISTS (SELECT 1 FROM not_public_mark m WHERE m.set_by = a.id))"
+            " ORDER BY a.id LIMIT 1",
+            (
+                str(sequence),
+                AnswerState.CURRENT.value,
+                json.dumps(sorted(PEOPLE_TERMS)),
+                TrackOrigin.DRAWN.value,
+                json.dumps(sorted((TrackKind.PERSON.value, TrackKind.VEHICLE.value))),
+            ),
+        ).fetchone()
+        if found is not None:
+            message = f"answer {found[0]} still holds a person or a vehicle, so the mark stays"
+            raise AnswerHoldsPersonOrVehicle(message)
+
+    def _lift_record(
+        self, lifted: NotPublicMark, coordinator: PersonId, made_at: dt.datetime
+    ) -> Record:
+        # The lift is a new record of the mark's type that supersedes the record that set the
+        # mark, which stays as it was in the history (D-265, D-580, D-966).
+        return Record(
+            identifier=RecordId(new_record_id(made_at)),
+            type=lifted.record_type,
+            version=1,
+            author=coordinator,
+            key=self._key,
+            time=made_at,
+            superseded_record=RecordId(lifted.id),
+            body=lifted.body(),
+        )
 
     def _find_answers_in_role(self, person: PersonId, role: Role) -> set[domain.Answer]:
         """Basic query: returns stored data and changes nothing.
@@ -13805,12 +13961,30 @@ class Annotation:
         raise NotImplementedError
 
     def _find_unlifted_marks(self, medium: MediaId) -> set[NotPublicMark]:
-        """Basic query: returns stored data and changes nothing.
+        """Read each mark of the medium that no coordinator lifted.
 
         Steps that call it: lift_not_public_mark 5, get_people_in_sequence 5 and
         get_people_and_vehicles 7.
+
+        Args:
+            medium: The medium.
+
+        Returns:
+            Its marks that are not lifted; a mark that no answer set names no answer.
         """
-        raise NotImplementedError
+        rows = self._own.connection.execute(
+            "SELECT id, set_by FROM not_public_mark WHERE medium = ? AND lifted = 0", (str(medium),)
+        ).fetchall()
+        return {
+            NotPublicMark(
+                id=NotPublicMarkId(UUID(str(identifier))),
+                lifted=False,
+                medium=medium,
+                lifted_by=None,
+                set_by=ObservationId(UUID(str(set_by))),
+            )
+            for identifier, set_by in rows
+        }
 
     def _find_field_by_name(self, name: MultilingualText) -> ObservationField:
         """Basic query: returns stored data and changes nothing.
