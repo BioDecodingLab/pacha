@@ -15,6 +15,7 @@ import datetime as dt
 import hashlib
 import json
 import logging
+import os
 import shutil
 import sqlite3
 import stat
@@ -93,6 +94,19 @@ class _World:
     def organisation_folder(self) -> Path:
         """The folder «PACHA · name» that a founding makes in the place."""
         return Path(self.place) / folder_name_of(_NAME)
+
+
+@pytest.fixture
+def closed_folders() -> Iterator[None]:
+    """Make every new folder closed to everyone else on the drive, whatever the process's umask."""
+    # Once the founder's grant has arrived, the access check clears a drive folder's permission
+    # for everyone else and records it (UC-10 E10, D-812). The umask decides that permission for
+    # the founding's folders, so the test sets it and restores it, and shares no state (D-1119).
+    previous = os.umask(0o077)
+    try:
+        yield
+    finally:
+        os.umask(previous)
 
 
 @pytest.fixture
@@ -183,6 +197,7 @@ def _record_lines(folder: Path) -> list[str]:
     return [line for path in files for line in path.read_text(encoding="utf-8").splitlines()]
 
 
+@pytest.mark.usefixtures("closed_folders")
 def test_the_served_core_founds_on_a_network_drive_and_sends_the_founding(
     world: _World, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -209,6 +224,8 @@ def test_the_served_core_founds_on_a_network_drive_and_sends_the_founding(
     assert len(survey_lines) == 1
     assert str(key) in survey_lines[0]
     # The founding's records left the outbox once their file reached the drive (UC-10 main.2).
+    # The access check writes a record only when it runs after the founder's grant has arrived
+    # and finds a folder open to everyone else; the new folders open to no one else (D-812).
     assert [kind for _, kind in _outbox(world.data)] == ["SurveyForCoordinators"]
     # Neither rclone's file of sign-ins nor PACHA's own login of the drive reaches a log line or
     # a reply (QA-0, TC-9).
@@ -218,6 +235,7 @@ def test_the_served_core_founds_on_a_network_drive_and_sends_the_founding(
     assert PASSWORD not in seen
 
 
+@pytest.mark.usefixtures("closed_folders")
 def test_a_restarted_core_reaches_the_same_folder_without_a_new_sign_in(world: _World) -> None:
     replies: list[str] = []
     with served_core(_LAUNCH, world.data, world.outside) as core:
@@ -250,7 +268,9 @@ def test_a_restarted_core_reaches_the_same_folder_without_a_new_sign_in(world: _
     assert len(survey_lines) == 1
     assert str(key) in survey_lines[0]
     # The folder rule keeps the survey's record for coordinators out of the shared folder, and
-    # it waits until task S2-LIST lets a coordinator's computer send that folder (D-354).
+    # it waits until task S2-LIST lets a coordinator's computer send that folder (D-354). The
+    # later checks may run after the founder's grant has arrived, but the new folders open to no
+    # one else, so the access check adds no record (UC-10 E10, D-812).
     coordinators = (world.organisation_folder / COORDINATORS_FOLDER).as_posix().lstrip("/")
     assert _outbox(world.data) == [(coordinators, "SurveyForCoordinators")]
 

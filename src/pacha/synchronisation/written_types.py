@@ -33,6 +33,10 @@ WRITTEN_AS: Final[Mapping[str, tuple[str, ...]]] = MappingProxyType(
         # field, which the contracts write as an «Assignment». Only an expert issues an escalation,
         # so the issuing type keeps the writers of escalate_fields alone (UC-19, D-190).
         "EscalationChange": ("Assignment",),
+        # The access check runs at an exchange of a coordinator's computer, as the removal of a
+        # misplaced copy does, and no contract writes its record. The record therefore keeps the
+        # writers of that removal, so it counts only from a coordinator in force (D-190, D-877).
+        "FolderAccessRemoval": ("MisplacedCopyRemoval",),
         "HabitatForCoordinators": ("Habitat",),
         "KeptAnswerForCoordinators": ("KeptAnswer",),
         # Publication's record of the default licences changes the organisation (UC-11 V4).

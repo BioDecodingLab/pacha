@@ -13,6 +13,7 @@ import datetime as dt
 import json
 import sqlite3
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Final
 
@@ -99,6 +100,21 @@ WHERE "verdict" = :counts AND (
     SELECT "computer_key" FROM "computer_key" WHERE "person" = :person))
 )
 ORDER BY "arrived_at" DESC, "identifier" DESC LIMIT 1
+"""
+
+# The active people whom no grant ever names, each with the author of the first counted Person
+# record about her, by arrival, or NULL when none counts. A grant later withdrawn still shows
+# that a coordinator accepted her, and a record that does not count changes nothing (D-370).
+_UNGRANTED_PEOPLE: Final = """\
+SELECT "person"."id", (
+  SELECT "author" FROM "record"
+  WHERE "verdict" = :counts AND "type" = :person_type
+    AND json_extract("body", '$.person') = "person"."id"
+  ORDER BY "arrived_at", "identifier" LIMIT 1
+) FROM "person"
+WHERE "status" = :active
+AND NOT EXISTS (SELECT 1 FROM "role_grant" WHERE "role_grant"."person" = "person"."id")
+ORDER BY "person"."id"
 """
 
 
@@ -585,6 +601,44 @@ class MembershipRows:
         rows = self._connection.execute('SELECT "id" FROM "person" ORDER BY "id"').fetchall()
         found = (self.person(PersonId(_uuid(row[0]))) for row in rows)
         return [person for person in found if person is not None]
+
+    def awaiting_role(self, waiting_authors: Mapping[PersonId, PersonId]) -> list[PersonId]:
+        """List the active members who await a role and whom no coordinator invited (UC-44 E2).
+
+        Such a member signed up through the shared folder alone, so the first Person record about
+        her is her own, and no grant has named her since. A coordinator who records a person
+        writes that first record herself (UC-36 main-create). The counted records come first, by
+        arrival. This computer's records that still wait follow, since each arrives later, so a
+        person recorded here stays out of the report while her record waits (D-597). A member
+        with neither record awaits a role too, since nothing shows that a coordinator recorded
+        her.
+
+        Args:
+            waiting_authors: The author of the first Person record about each person among the
+                records that this computer made and that still wait, by the person.
+
+        Returns:
+            Each such member, in the order of her identifier.
+        """
+        rows = self._connection.execute(
+            _UNGRANTED_PEOPLE,
+            {
+                "active": to_column(PersonStatus.ACTIVE),
+                "counts": Verdict.COUNTS.value,
+                "person_type": records.PERSON,
+            },
+        ).fetchall()
+        awaiting: list[PersonId] = []
+        for column, counted_author in rows:
+            person = PersonId(_uuid(column))
+            first_author = (
+                waiting_authors.get(person, person)
+                if counted_author is None
+                else PersonId(_uuid(counted_author))
+            )
+            if first_author == person:
+                awaiting.append(person)
+        return awaiting
 
     def computer_keys_of(self, person: PersonId) -> list[ComputerKey]:
         """List the keys of every computer a person registered, revoked ones included.

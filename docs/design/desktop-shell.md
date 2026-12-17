@@ -192,6 +192,7 @@ The following table lists what each reaction reads from its record. The writer o
 | `BackupPlace` | `act`: `record_backup_place_lost`; `backup_place` | `ItemsRemaining` | Each coordinator but the author, when deployments need a copy. | The count of deployments. |
 | `FileDeletedForGood` | `model`, `space_freed` | `CopyRemoved` | The author. | The bytes freed. |
 | `MisplacedCopyRemoval` | `computer_key`, `folder`, `number`, `found_in` | `CopyRemoved` | Each coordinator, the author included; one notice per copy. | The four keys, as JSON. |
+| `FolderAccessRemoval` | `accesses`, each with `folder`, `audience`, `holder`, `account`, `granter`, `granted_by` and `granted_at`; `sharing_turned_off` | `FolderAccess` | Each coordinator but the author, whose computer told her at once. | The accesses, each marked removed, and the folders, as JSON. |
 
 The run reactions read the following keys. Models and datasets has no writer of these records yet, so its tasks build each body with them, and every record of one run carries the same `run`:
 

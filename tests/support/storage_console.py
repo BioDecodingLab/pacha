@@ -31,6 +31,7 @@ from pacha.synchronisation.adapters.rclone import RcloneStorageProvider
 from pacha.synchronisation.domain import SHARED_FOLDER, DriveFolder, folder_name_of
 from pacha.synchronisation.ports import (
     CloudStoreUnreachableError,
+    FolderAccess,
     FolderFound,
     SharedFolderReading,
     SharingLock,
@@ -72,6 +73,12 @@ class ConsoleScript:  # pylint: disable=too-many-instance-attributes  # One fiel
         sharing: What the storage says of «editors can share» on the organisation's folders.
         shared: The folders that the storage shares with each account, each a shared folder of
             the fake store with the person who shared it.
+        accesses: Who can open each folder, by its path, as the storage reports it.
+        kept: The accesses, by the storage's name, that the storage does not let PACHA remove.
+        editors_can_share: The folders, by path, whose «editors can share» is on.
+        read: The folders whose accesses PACHA read, by path, in the order it read them.
+        silent_on: The accesses, by the storage's identifier, and the folders, by path, on whose
+            removal or setting the storage falls silent.
     """
 
     accounts: dict[ClientId, StorageAccountId] = field(default_factory=dict)
@@ -94,6 +101,11 @@ class ConsoleScript:  # pylint: disable=too-many-instance-attributes  # One fiel
     )
     sharing: SharingLock = SharingLock.OFF
     shared: dict[StorageAccountId, list[SharedFolder]] = field(default_factory=dict)
+    accesses: dict[str, list[FolderAccess]] = field(default_factory=dict)
+    kept: set[str] = field(default_factory=set)
+    editors_can_share: set[str] = field(default_factory=set)
+    read: list[str] = field(default_factory=list)
+    silent_on: set[str] = field(default_factory=set)
 
 
 # pylint: disable-next=abstract-method  # The founding tests use none of the methods that wait.
@@ -193,6 +205,34 @@ class ScriptedStorage(RcloneStorageProvider):
         del organisation
         self._reach_storage()
         return self.script.sharing
+
+    def accesses_of(self, folder: str) -> list[FolderAccess]:
+        """Give the accesses that the script holds for the folder."""
+        self._reach_storage()
+        self.script.read.append(folder)
+        return list(self.script.accesses.get(folder, []))
+
+    def remove_access(self, folder: str, access: FolderAccess) -> bool:
+        """Remove the access from the script, unless the script keeps it or falls silent on it."""
+        self._reach_storage()
+        if access.access in self.script.silent_on:
+            message = "the storage service stopped answering"
+            raise CloudStoreUnreachableError(message)
+        if access.access in self.script.kept:
+            return False
+        self.script.accesses[folder].remove(access)
+        return True
+
+    def lock_sharing(self, folder: str) -> bool:
+        """Turn the folder's «editors can share» off in the script, if it was on."""
+        self._reach_storage()
+        if folder in self.script.silent_on:
+            message = "the storage service stopped answering"
+            raise CloudStoreUnreachableError(message)
+        if folder not in self.script.editors_can_share:
+            return False
+        self.script.editors_can_share.remove(folder)
+        return True
 
     def _reach_storage(self) -> None:
         if not self.script.storage_answers:

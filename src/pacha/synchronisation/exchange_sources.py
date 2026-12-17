@@ -27,6 +27,7 @@ from pacha.shared_kernel.identifiers import ComputerKeyId, OrganisationId, Perso
 from pacha.shared_kernel.record_files import RecordSigner
 from pacha.shared_kernel.services import RecordOutbox, TrustedClock
 from pacha.shared_kernel.work import BackgroundWork
+from pacha.synchronisation.access_check import AccessAlert, AccessCheck
 from pacha.synchronisation.act_check import MembershipCheck
 from pacha.synchronisation.arrival_check import rust_file_check
 from pacha.synchronisation.domain import COORDINATORS_FOLDER, SHARED_FOLDER
@@ -52,6 +53,7 @@ from pacha.synchronisation.ports import (
     SecretStore,
     SigningKeyMissingError,
     StampChecker,
+    StorageProviderPort,
     TimeCheck,
     TimeSourceError,
 )
@@ -404,6 +406,8 @@ class ExchangeServices:  # pylint: disable=too-many-instance-attributes  # One f
             that uploads no media.
         room: The reading of the store's room and items (D-890, D-891); None for a store that
             gives none, whose writes alone tell that it is full.
+        sharing: The storage that reports and removes the accesses of each folder (D-595);
+            None for a core that runs no access check.
     """
 
     cloud: CloudStore
@@ -415,6 +419,7 @@ class ExchangeServices:  # pylint: disable=too-many-instance-attributes  # One f
     hashes: ProviderHashes | None = None
     kept: OrganisationFolderStore | None = None
     room: StoreRoom | None = None
+    sharing: StorageProviderPort | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -535,6 +540,7 @@ class FoundedExchange(ExchangeRun):
             if parts.notices is None
             else FileFindings(parts.own, clock=parts.clock, notices=parts.notices),
             copies=self._copy_removal(computer),
+            access=self._access_check(computer),
         ).run(member, trigger, scope)
         if carries_media(scope, store.last_outcome(computer.key)):
             self._upload_media(member, computer)
@@ -585,6 +591,33 @@ class FoundedExchange(ExchangeRun):
             bus=parts.bus,
             maker=RecordMaker(parts.clock, computer.key),
             clock=parts.clock,
+        )
+
+    def _access_check(self, computer: ThisComputer) -> AccessCheck | None:
+        """Give the access check over the organisation's folders, when the core can run it.
+
+        The check needs the storage, the kept folder and the shell's notices, so a core that
+        lacks one of them checks no access (UC-10 E10). ``folders_in`` names the shared folder
+        and the coordinators' folder, the two that founding makes, so the check reads those two.
+        """
+        parts = self._parts
+        services = parts.services
+        root = None if services.kept is None else services.kept.last()
+        if services.sharing is None or parts.notices is None or root is None:
+            return None
+        return AccessCheck(
+            parts.own,
+            storage=services.sharing,
+            kinds=folder_kinds({k: f.folder for k, f in folders_in(root).items()}),
+            clock=parts.clock,
+            alert=AccessAlert(
+                notices=parts.notices,
+                maker=RecordMaker(parts.clock, computer.key),
+                outbox=parts.outbox,
+            ),
+            waiting=OwnWaitingRecords(
+                ExchangeStore(parts.own), parts.outbox, services.folders.written(), computer.key
+            ),
         )
 
     def _upload_media(self, member: PersonId, computer: ThisComputer) -> None:

@@ -25,6 +25,7 @@ from pacha.shared_kernel.values import ArrivalKey, Fingerprint
 from pacha.synchronisation import records
 from pacha.synchronisation.act_check import ActRefusal, ArrivedAct, MembershipCheck
 from tests.support.clock import START, FakeClock
+from tests.support.folder_access import removed_link
 from tests.support.records import signer_for_test
 
 _OLGA: Final = PersonId(uuid.UUID("7a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"))
@@ -318,6 +319,38 @@ def test_a_removal_of_a_misplaced_copy_by_any_other_role_counts_for_nothing(role
     reasons = _reasons(_removal_by_iker(role))
 
     assert reasons[-1] == "its author held no role that allows it when it arrived"
+
+
+def _access_removal_by_iker(role: Role) -> list[ArrivedAct]:
+    # Iker holds one role when his computer's access check records a link that it removed from
+    # the shared folder (UC-10 E10.2, D-877).
+    removal = records.FolderAccessRemovalBody(
+        accesses=(removed_link(FolderKind.SHARED_FOLDER),),
+        sharing_turned_off=(),
+    )
+    made = [
+        *_founded(),
+        (_STEPS["iker signs up"](), 1),
+        (_grant(_OLGA, _OLGA_KEY.key, _IKER, role), 2),
+        (
+            _record(
+                records.FOLDER_ACCESS_REMOVAL,
+                _IKER,
+                _IKER_KEY.key,
+                removal.model_dump(mode="json"),
+            ),
+            3,
+        ),
+    ]
+    return _arrivals(made)
+
+
+@pytest.mark.parametrize("role", sorted(Role))
+def test_a_record_of_removed_accesses_counts_only_from_a_coordinator(role: Role) -> None:
+    reasons = _reasons(_access_removal_by_iker(role))
+
+    refused = "its author held no role that allows it when it arrived"
+    assert reasons[-1] == (None if role is Role.COORDINATOR else refused)
 
 
 def _commitment_by_iker(role: Role) -> list[ArrivedAct]:

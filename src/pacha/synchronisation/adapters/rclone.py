@@ -7,6 +7,8 @@ for each start keeps other programs of the computer from driving it, as the laun
 them from the local API (S9 of D-1061).
 """
 
+# pylint: disable=too-many-lines  # The storage adapter serves every method of its port.
+
 import contextlib
 import hmac
 import os
@@ -48,6 +50,7 @@ from pacha.shared_kernel.identifiers import (
 )
 from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.values import SentFile
+from pacha.synchronisation.adapters.folder_access import DrivePermissions
 from pacha.synchronisation.adapters.folder_lookup import (
     drive_folder_reading,
     folder_in_place,
@@ -72,6 +75,7 @@ from pacha.synchronisation.ports import (
     CloudStore,
     CloudStoreError,
     CloudStoreUnreachableError,
+    FolderAccess,
     FolderFound,
     NetworkDrives,
     OrganisationFolderStore,
@@ -163,6 +167,9 @@ _WAITS_FOR_SIGN_IN: Final = (
     "the places and the service of a web storage wait for the sign-in of S19"
 )
 _WAITS_FOR_SHARING: Final = "the sharing setting of a web storage waits for task S20"
+_WAITS_FOR_ACCESS: Final = (
+    "no task reads or changes the accesses of a web storage through its own interface yet"
+)
 
 
 class RcloneControl:
@@ -629,6 +636,7 @@ class RcloneStorageProvider(StorageProviderPort):
         self._organisation_root = organisation_root
         self._kept = kept
         self._network = DrivePlaces(store, SystemNetworkDrives() if drives is None else drives)
+        self._permissions = DrivePermissions()
 
     def files_of_key(self, this_key: ComputerKeyId) -> list[SentFile]:
         """Waits for the task of synchronise, step 2.
@@ -930,6 +938,43 @@ class RcloneStorageProvider(StorageProviderPort):
         if self._network.holds(self._root()):
             return SharingLock.NOT_ALLOWED
         raise NotImplementedError(_WAITS_FOR_SHARING)
+
+    def accesses_of(self, folder: str) -> list[FolderAccess]:
+        """Read a network drive's own permissions of the folder (D-812).
+
+        ``DrivePermissions`` reports the permission for everyone else, the one access that a
+        drive's mode adds beyond the office's network account.
+
+        Raises:
+            CloudStoreError: For a folder on Google Drive or OneDrive, whose accesses no task
+                reads through the Drive API or Microsoft Graph yet, or when the drive does not
+                answer.
+        """
+        if not self._network.holds(folder):
+            raise CloudStoreError(_WAITS_FOR_ACCESS)
+        return self._permissions.accesses_of(folder)
+
+    def remove_access(self, folder: str, access: FolderAccess) -> bool:
+        """Clear a network drive's permission for everyone else through ``DrivePermissions``.
+
+        Raises:
+            CloudStoreError: For a folder on Google Drive or OneDrive, or when the drive does not
+                answer.
+        """
+        if not self._network.holds(folder):
+            raise CloudStoreError(_WAITS_FOR_ACCESS)
+        return self._permissions.remove(folder, access)
+
+    def lock_sharing(self, folder: str) -> bool:
+        """Leave a network drive's folder as it is, since a drive has no «editors can share».
+
+        Raises:
+            CloudStoreError: For a folder on Google Drive or OneDrive, whose setting no task
+                changes yet.
+        """
+        if not self._network.holds(folder):
+            raise CloudStoreError(_WAITS_FOR_ACCESS)
+        return False
 
     def size_to_receive(self, member: PersonId) -> DiskSpace:
         """Waits for the task of get_first_synchronisation_plan, step 3."""

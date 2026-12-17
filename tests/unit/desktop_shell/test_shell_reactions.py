@@ -9,6 +9,7 @@ D-1059; the use cases cited by each test).
 import uuid
 from collections.abc import Callable, Mapping
 from pathlib import Path
+from typing import Final
 
 import pytest
 
@@ -136,6 +137,30 @@ def _copy_removal_case() -> Case:
     return _removal(COORDINATOR_ONE), FakeAudience()
 
 
+_IKER: Final = "55555555-5555-4555-8555-555555555555"
+"""An annotator whose access to the coordinators' folder coordinator one's check removed."""
+
+_REMOVED_ACCESS = {
+    "folder": "CoordinatorsFolder",
+    "audience": "Account",
+    "holder": _IKER,
+    "account": None,
+    "granter": str(COORDINATOR_ONE),
+    "granted_by": None,
+    "granted_at": "2030-01-06T16:30:00Z",
+}
+
+
+def _access_removal(author: PersonId) -> Record:
+    made = act("FolderAccessRemoval", author)
+    body = {"accesses": [_REMOVED_ACCESS], "sharing_turned_off": ["SharedFolder"]}
+    return made.model_copy(update={"body": body})
+
+
+def _access_removal_case() -> Case:
+    return _access_removal(COORDINATOR_ONE), FakeAudience()
+
+
 _CASES: dict[str, Callable[[], Case]] = {
     "GiveBack": _give_back_case,
     "Discard": _exclusion_case,
@@ -146,6 +171,7 @@ _CASES: dict[str, Callable[[], Case]] = {
     "BackupPlace": _lost_place_case,
     "FileDeletedForGood": _freed_space_case,
     "MisplacedCopyRemoval": _copy_removal_case,
+    "FolderAccessRemoval": _access_removal_case,
 }
 
 
@@ -624,3 +650,20 @@ def test_a_removal_whose_body_names_no_copy_lists_nothing(
         _arrive(shell, FakeAudience(), _removal(COORDINATOR_ONE, change=change))
 
         assert not _told(shell)
+
+
+def test_an_access_removal_tells_each_coordinator_but_its_author_what_left(
+    tmp_path: Path,
+) -> None:
+    # Coordinator one's computer removed the access and told her at once; coordinator two's
+    # computer finds the access gone and hears of it only through the record (UC-10 E10.1).
+    with shell_in(tmp_path) as shell:
+        _arrive(shell, FakeAudience(), _access_removal(COORDINATOR_ONE))
+
+        text = (
+            '{"accesses":[{"account":null,"audience":"Account",'
+            '"folder":"CoordinatorsFolder","granted_at":"2030-01-06T16:30:00Z",'
+            f'"granted_by":null,"granter":"{COORDINATOR_ONE}","holder":"{_IKER}",'
+            '"removed":true}],"sharing_turned_off":["SharedFolder"]}'
+        )
+        assert _told(shell) == {_to(COORDINATOR_TWO, NoticeKind.FOLDER_ACCESS, text=text)}

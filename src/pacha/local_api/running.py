@@ -115,6 +115,11 @@ def running_parts(outside: OutsideServices, control: RcloneControl | None) -> Pa
         stopwatch = MonotonicStopwatch()
         clock = StoreClock(outside.time, stopwatch, SystemClock(), KeptClockError(own))
         store = SignedInStore(control, outside.drives)
+        # The core hands the storage adapter the kept folder at every start, so a person keeps
+        # her session after a restart without a new sign-in (D-361).
+        storage = RcloneStorageProvider(
+            store, (), organisation_root=kept.last(), drives=outside.drives, kept=kept
+        )
         exchange = ExchangeServices(
             cloud=store,
             folders=KeptFolders(kept),
@@ -133,11 +138,9 @@ def running_parts(outside: OutsideServices, control: RcloneControl | None) -> Pa
             # Windows too (D-891). Task S2-STORE-ITEMS gives a web storage its remote and a shared
             # drive its item limit.
             room=None if control is None else store,
-        )
-        # The core hands the storage adapter the kept folder at every start, so a person keeps
-        # her session after a restart without a new sign-in (D-361).
-        storage = RcloneStorageProvider(
-            store, (), organisation_root=kept.last(), drives=outside.drives, kept=kept
+            # The storage adapter reads who can open each folder, so the access check runs at
+            # every exchange of a coordinator's computer (UC-10 E10, D-595).
+            sharing=storage,
         )
         ports = KernelPorts(None, None, KeptFolderRule(kept), clock, NO_COMPUTER_KEY)
         keys = ThisComputersKey(own, secrets)
