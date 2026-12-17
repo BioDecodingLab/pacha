@@ -23,8 +23,12 @@ from pacha.synchronisation.store import MembershipRows
 from tests.acceptance.steps.scenario import Keyword
 from tests.scenario_bindings.synchronisation.uc_44_world import (
     CELIA,
+    FIRST_EXCHANGE,
     INVITEES,
     ORGANISATION,
+    RESTRICTED_FIELD,
+    THIRD_FOLDER,
+    WRITER,
     SignUpWorld,
     Steps,
     wait,
@@ -42,27 +46,13 @@ _ROLES: Final = {"annotator": Role.ANNOTATOR, "expert": Role.EXPERT}
 
 # What each pending step waits for. The board's tasks build each part; the scenario names it.
 _SCREEN: Final = "task WS3 (#256), the sign-up screen, whose text no operation of the core carries"
-_FIRST_EXCHANGE: Final = (
-    "task S-JOIN (#712), whose first exchange of the shared folder ends a computer's sign-up"
-)
 _GOOGLE: Final = (
     "Google's consent screen, which no fake plays; a check needs a Google test account"
     " (choice 6 of the test strategy)"
 )
-_WRITER: Final = (
-    "P3 of countersign_key_registration, which no merged code checks; task Q-S7-REFUSE (#749)"
-    " needs the same check for E15"
-)
 _ACCESS: Final = (
     "the third folder, which no merged code makes; the access check of task S8 (#851) covers the"
     " shared folder and the coordinators' folder alone"
-)
-_RESTRICTED: Final = (
-    "a world with Annotation's restricted fields, which V4 needs too (task Q-S7-JOIN, #748)"
-)
-_THIRD_FOLDER: Final = (
-    "task SW2 (#253), which keeps the folders of V8 under PACHA's own lock (D-880), as V7 needs"
-    " for the third folder"
 )
 
 
@@ -227,13 +217,13 @@ def _his_display_name_is_a_record(world: SignUpWorld, found: re.Match[str]) -> N
 @INVITED.step(Keyword.THEN, r"PACHA copies the shared folder alone")
 def _the_shared_folder_alone(world: SignUpWorld, found: re.Match[str]) -> None:
     del world
-    wait(found, _FIRST_EXCHANGE)
+    wait(found, FIRST_EXCHANGE)
 
 
 @INVITED.step(Keyword.THEN, r"Celia's computer, the first coordinator's computer to receive .*")
 def _celias_computer_checks_the_writer(world: SignUpWorld, found: re.Match[str]) -> None:
     del world
-    wait(found, _WRITER)
+    wait(found, WRITER)
 
 
 @INVITED.step(Keyword.THEN, r"Celia's computer stamps his key")
@@ -287,7 +277,7 @@ def _celia_recorded_her(world: SignUpWorld, found: re.Match[str]) -> None:
 @INVITED.step(Keyword.GIVEN, r"the organisation has opened one restricted field to .*")
 def _a_restricted_field(world: SignUpWorld, found: re.Match[str]) -> None:
     del world
-    wait(found, _RESTRICTED)
+    wait(found, RESTRICTED_FIELD)
 
 
 @INVITED.step(Keyword.GIVEN, r'(Noa|Ainhoa)\'s Windows laptop (?:at home )?has "(.+)" off')
@@ -327,7 +317,7 @@ def _her_record_and_key(world: SignUpWorld, found: re.Match[str]) -> None:
     assert result.computer_key in laptop.secrets.keys
     with laptop.own.transaction() as connection:
         assert result.computer_key in MembershipRows(connection).keys_of(world.people[name])
-    wait(found, _FIRST_EXCHANGE)
+    wait(found, FIRST_EXCHANGE)
 
 
 @INVITED.step(Keyword.WHEN, r"PACHA starts the next morning")
@@ -363,4 +353,4 @@ def _nothing_changed(world: SignUpWorld, found: re.Match[str]) -> None:
 @INVITED.step(Keyword.THEN, r"PACHA keeps the copy of the third folder under its own lock, .*")
 def _the_third_folder_under_its_own_lock(world: SignUpWorld, found: re.Match[str]) -> None:
     del world
-    wait(found, _THIRD_FOLDER)
+    wait(found, THIRD_FOLDER)

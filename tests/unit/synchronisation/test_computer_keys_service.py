@@ -18,6 +18,7 @@ from pacha.shared_kernel.identifiers import ComputerId, StorageAccountId
 from pacha.synchronisation import errors
 from pacha.synchronisation.domain import ComputerKey
 from pacha.synchronisation.exchange_sources import this_computer
+from pacha.synchronisation.ports import SecretStoreError
 from pacha.synchronisation.records import COMPUTER_KEY_REGISTRATION, FOUNDING_RECORD
 from tests.support.computers import (
     arrive,
@@ -219,6 +220,25 @@ def test_registering_under_a_login_that_holds_another_account_refuses(tmp_path: 
             assert second.snapshot() == before
 
 
+def test_registering_a_new_laptop_makes_her_account_the_account_of_its_login(
+    tmp_path: Path,
+) -> None:
+    for name in ("founder", "first", "second"):
+        (tmp_path / name).mkdir()
+    with (
+        founded_world(tmp_path / "founder") as (world, _founder),
+        joining_world(tmp_path / "first", world) as first,
+    ):
+        sign_up_lena(world, first)
+        with joining_world(tmp_path / "second", world) as second:
+            deliver(first, second)
+
+            second.service.register_computer_key(LENA_ACCOUNT, organisation_of(second), None)
+
+            # A later start on the new laptop asks for the folders shared with it (UC-44 V6.1).
+            assert second.secrets.login_account() == LENA_ACCOUNT
+
+
 def _refuse(key: ComputerKey) -> None:
     message = f"the secure store is locked and refuses key {key.computer_key}"
     raise OSError(message)
@@ -244,6 +264,34 @@ def test_a_secure_store_that_refuses_the_new_key_leaves_no_registration(
             mine = [r for r in waiting_of(second, COMPUTER_KEY_REGISTRATION) if r.author == lena]
             assert mine == []
             assert len(key_rows(second, lena)) == 1
+            # A login that kept her account would refuse another person's account (UC-44 E7).
+            assert second.secrets.login_account() is None
+
+
+def test_a_secure_store_that_refuses_her_account_leaves_no_registration(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in ("founder", "first", "second"):
+        (tmp_path / name).mkdir()
+    with (
+        founded_world(tmp_path / "founder") as (world, _founder),
+        joining_world(tmp_path / "first", world) as first,
+    ):
+        lena = sign_up_lena(world, first)
+        with joining_world(tmp_path / "second", world) as second:
+            deliver(first, second)
+
+            def refuse(_account: StorageAccountId) -> None:
+                message = "the secure store is set to refuse the account"
+                raise SecretStoreError(message)
+
+            monkeypatch.setattr(second.secrets, "keep_login_account", refuse)
+
+            with pytest.raises(SecretStoreError):
+                second.service.register_computer_key(LENA_ACCOUNT, organisation_of(second), None)
+
+            mine = [r for r in waiting_of(second, COMPUTER_KEY_REGISTRATION) if r.author == lena]
+            assert mine == []
 
 
 def test_a_repeated_founding_record_keeps_the_revocation_of_the_first_key(tmp_path: Path) -> None:

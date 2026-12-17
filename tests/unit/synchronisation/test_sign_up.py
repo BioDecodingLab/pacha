@@ -346,6 +346,18 @@ def test_a_login_that_already_uses_the_account_that_signs_up_is_not_refused(
         assert _has_display_name(guest, "Lena A.")
 
 
+def test_a_sign_up_makes_her_account_the_account_of_this_login(tmp_path: Path) -> None:
+    founder_folder, guest_folder = _guest(tmp_path)
+    with (
+        founded_world(founder_folder) as (founder, _),
+        joining_world(guest_folder, founder) as guest,
+    ):
+        guest.service.sign_up(_LENA, sign_up_request(_organisation(guest), display_name="Lena A."))
+
+        # A later start asks the storage for the folders shared with this account (UC-44 V6.1).
+        assert guest.secrets.login_account() == _LENA
+
+
 def test_a_store_that_does_not_answer_leaves_the_guest_with_no_record_and_no_key(
     tmp_path: Path,
 ) -> None:
@@ -377,6 +389,30 @@ def test_a_secure_store_that_refuses_the_key_leaves_the_guest_with_no_record(
             raise SecretStoreError(message)
 
         monkeypatch.setattr(guest.secrets, "store_key", refuse)
+        waiting = guest.outbox.records_for(SHARED)
+
+        with pytest.raises(SecretStoreError):
+            guest.service.sign_up(_LENA, sign_up_request(_organisation(guest)))
+
+        assert guest.outbox.records_for(SHARED) == waiting
+        # A login that kept the account of a failed sign-up would refuse her other accounts.
+        assert guest.secrets.login_account() is None
+
+
+def test_a_secure_store_that_refuses_her_account_leaves_the_guest_with_no_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    founder_folder, guest_folder = _guest(tmp_path)
+    with (
+        founded_world(founder_folder) as (founder, _),
+        joining_world(guest_folder, founder) as guest,
+    ):
+
+        def refuse(_account: StorageAccountId) -> None:
+            message = "the secure store is set to refuse the account"
+            raise SecretStoreError(message)
+
+        monkeypatch.setattr(guest.secrets, "keep_login_account", refuse)
         waiting = guest.outbox.records_for(SHARED)
 
         with pytest.raises(SecretStoreError):
