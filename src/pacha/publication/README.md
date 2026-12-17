@@ -25,3 +25,8 @@ Media and Annotation. `scope.py` decides which deployments each package holds
 and how a period cuts them, `observations.py` makes the observations from the
 values that each Final field took, and `rows.py` holds the frozen rows that
 these three exchange.
+`camtrap_dp.py`, `descriptor.py`, `metadata.py` and `cell_text.py` write one
+Camtrap DP package from those rows. `standard.py` reads the copy of Camtrap DP
+1.0.2 in `camtrap_dp_1_0_2/`, `checks.py` validates a package against it without
+the network, and `staging.py` builds each package in a folder of the data folder
+before anything reaches the destination.

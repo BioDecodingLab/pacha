@@ -18,6 +18,15 @@ requires-python = ">=3.12,<3.13"
 # 16 November 2025 fell within the twelve months on 10 November 2026, and ADR-0015 watches keyring.
 # ONNX Runtime runs the models in the worker, and the installer carries no PyTorch (C49 of D-1075);
 # its release 1.32.0 dates from 13 November 2026.
+# frictionless validates each Camtrap DP package against the standard before it leaves the
+# computer, and jsonschema with referencing check the package's descriptor against the standard's
+# profile, which refers to two other profiles by address (QA-7, D-1050). The releases 5.21.0 of
+# frictionless, of 15 October 2026, and 4.26.0 of jsonschema, of 7 January 2026, fall within the
+# twelve months that D-1051 asks for. Six packages fall outside them on 17 December 2026, and
+# none has a newer release: referencing 0.37.0 of 13 October 2025 and, from frictionless, isodate
+# 0.7.2 of 8 October 2024, jsonschema-specifications 2025.9.1 of 8 September 2025, rfc3986 2.0.0
+# of 10 January 2022, shellingham 1.5.4 of 23 October 2023 and text-unidecode 1.3 of
+# 30 August 2019.
 # uvicorn serves the local API on the socket that the core binds, and websockets carries its
 # WebSocket (D-1050); their releases of 25 September and 30 October 2026 fall within the twelve
 # months. uvicorn brings h11 0.16.0, whose last release dates from 24 April 2025.
@@ -26,6 +35,8 @@ dependencies = [
   "cryptography>=50.0.2",
   "duckdb>=2.0.0",
   "fastapi>=0.162.5",
+  "frictionless>=5.21.0",
+  "jsonschema>=4.26.0",
   "keyring>=25.7.0",
   "onnxruntime>=1.32.0",
   "pacha-loops",
@@ -33,6 +44,7 @@ dependencies = [
   "pillow>=13.0.0",
   "pi-heif>=1.4.0",
   "pydantic>=2.14.3",
+  "referencing>=0.37.0",
   "requests>=2.34.2",
   "rfc3161-client>=1.0.9",
   "uvicorn>=0.54.0",

@@ -29,6 +29,14 @@ SHIPPED_LICENCES=(
   # says only «BSD», and its licence file holds the BSD-3-Clause text (TC-2).
   "Apache-2.0 AND Apache-2.0 WITH LLVM-exception AND BSD-2-Clause AND BSD-3-Clause AND BSL-1.0 AND ISC AND MIT AND Zlib"
   "BSD"
+  # frictionless brings typer, and typer brings shellingham, whose metadata names the ISC
+  # licence. The ISC licence is permissive and approved by the OSI, so it ships beside
+  # Apache-2.0 code (TC-2).
+  "ISC License (ISCL)"
+  # frictionless also brings chardet, which guesses a table's encoding and whose 7.x series is
+  # under the zero-clause BSD licence. That licence is permissive, approved by the OSI and asks
+  # for nothing, so it ships beside Apache-2.0 code (TC-2).
+  "0BSD"
 )
 
 # The LGPL lets a program under any licence ship a library that it loads as a file of its own,
@@ -38,6 +46,15 @@ SHIPPED_LICENCES=(
 # (D-1048): its metadata names the LGPL of libheif and libde265, which it bundles as libraries.
 LGPL_PACKAGES=(pi-heif)
 LGPL_LICENCE="GNU Lesser General Public License v3 (LGPLv3)"
+
+# text-unidecode comes with python-slugify, which frictionless needs to validate Camtrap DP
+# packages (D-1050, QA-7). It offers its code under the Artistic License or the GPL, at the user's
+# choice, and its last release dates from 2019. PACHA takes the Artistic License, an OSI-approved
+# licence that lets the package ship beside Apache-2.0 code (TC-2; the planner's decision of
+# 3 December 2026). pip-licenses reads the three names that the package's metadata gives, so the
+# checks admit those names for this package alone.
+CHOICE_PACKAGES=(text-unidecode) # Dual-licensed Artistic or GPL; PACHA takes the Artistic License (TC-2).
+CHOICE_LICENCES=("Artistic License" "GNU General Public License (GPL)" "GNU General Public License v2 or later (GPLv2+)")
 
 # The two exact GNU names keep out the AGPL, which the fragment «GPL» would admit.
 TOOL_LICENCES=("${SHIPPED_LICENCES[@]}" "$LGPL_LICENCE" "LGPL-2.1-or-later" "GPL-2.0-or-later")
