@@ -20,3 +20,8 @@ domain classes, the ports, the exceptions and the tables of the module's own
 SQLite file.
 `records.py` adds the type and the body of each record that the module
 writes, such as the licence record of `set_default_licences`.
+`sources.py` reads what an export needs from the files of the Field register,
+Media and Annotation. `scope.py` decides which deployments each package holds
+and how a period cuts them, `observations.py` makes the observations from the
+values that each Final field took, and `rows.py` holds the frozen rows that
+these three exchange.
