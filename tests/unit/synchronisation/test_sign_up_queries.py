@@ -7,6 +7,7 @@ tests/support; the shared folders are founding files that the core's own writer 
 """
 
 import uuid
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -21,6 +22,7 @@ from pacha.shared_kernel.values import Fingerprint
 from pacha.synchronisation import service
 from pacha.synchronisation.adapters.disk_lock import OsDiskLock
 from pacha.synchronisation.domain import SHARED_FOLDER, JoinCode, JoinCodeContent
+from pacha.synchronisation.ports import PersonFiles
 from pacha.synchronisation.records import (
     COMPUTER_KEY_REGISTRATION,
     COUNTERSIGNATURE,
@@ -45,6 +47,9 @@ from tests.support.people import (
     joining_world,
     key_of,
     organisation_of,
+    set_inactive,
+    sign_up_request,
+    storage_of,
     waiting_of,
 )
 from tests.support.sign_up_queries import (
@@ -215,6 +220,111 @@ def test_prefill_takes_the_name_a_coordinator_recorded_for_the_account(tmp_path:
         )
         assert unknown == empty
         assert no_account == empty
+
+
+def test_prefill_on_a_joining_computer_takes_the_name_from_her_person_file(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "office").mkdir()
+    (tmp_path / "laptop").mkdir()
+    with founded_world(tmp_path / "office") as (world, founder):
+        world.service.create_person(founder, IRIS)
+        # The laptop holds the coordinator's records, which carry no full name (D-770).
+        with joining_world(tmp_path / "laptop", world) as laptop:
+            prefill = laptop.service.get_sign_up_prefill(IRIS_ACCOUNT, organisation_of(laptop))
+
+    assert prefill.suggested_full_name == IRIS.full_name
+    assert prefill.recorded_by_coordinator
+
+
+def test_prefill_on_a_joining_computer_suggests_no_name_when_her_person_file_holds_a_blank_one(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "office").mkdir()
+    (tmp_path / "laptop").mkdir()
+    with founded_world(tmp_path / "office") as (world, founder):
+        iris = add_person(world, founder, IRIS)
+        # Any member can write the shared folder, so her file may hold a blank name.
+        blank = PersonFiles(person=iris, full_name=" ", display_name=None, contact=IRIS.contact)
+        storage_of(world).write_person_file(blank)
+        with joining_world(tmp_path / "laptop", world) as laptop:
+            prefill = laptop.service.get_sign_up_prefill(IRIS_ACCOUNT, organisation_of(laptop))
+
+    assert prefill.suggested_full_name is None
+    assert prefill.recorded_by_coordinator
+
+
+def test_prefill_keeps_the_name_her_row_holds_when_her_person_file_names_another(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "office").mkdir()
+    (tmp_path / "laptop").mkdir()
+    with founded_world(tmp_path / "office") as (world, founder):
+        iris = add_person(world, founder, IRIS)
+        with joining_world(tmp_path / "laptop", world) as laptop:
+            organisation = organisation_of(laptop)
+            laptop.service.sign_up(IRIS_ACCOUNT, sign_up_request(organisation))
+            # A coordinator's computer may write her person file again (D-770).
+            renamed = PersonFiles(
+                person=iris,
+                full_name="Iris Calderon Vega",
+                display_name="Iris C.",
+                contact=IRIS.contact,
+            )
+            storage_of(world).write_person_file(renamed)
+
+            prefill = laptop.service.get_sign_up_prefill(IRIS_ACCOUNT, organisation)
+
+    assert prefill.suggested_full_name == IRIS.full_name
+
+
+def test_prefill_names_nobody_for_an_anonymised_person_whose_file_waits_for_its_erasure(
+    tmp_path: Path,
+) -> None:
+    with founded_world(tmp_path) as (world, founder):
+        iris = add_person(world, founder, IRIS)
+        set_inactive(world, founder, iris)
+        world.service.anonymise_person(founder, iris)
+        # Her person file goes once the record of the act arrives, so its fingerprint still
+        # matches her account here.
+
+        prefill = world.service.get_sign_up_prefill(IRIS_ACCOUNT, organisation_of(world))
+
+    assert prefill == SignUpPrefill(
+        suggested_full_name=None, recorded_by_coordinator=False, commitment_text=""
+    )
+
+
+def _anonymise(world: FoundingWorld, coordinator: PersonId, person: PersonId) -> None:
+    """Set a person inactive, then anonymise her, as a coordinator does (UC-36)."""
+    set_inactive(world, coordinator, person)
+    world.service.anonymise_person(coordinator, person)
+
+
+def _delete(world: FoundingWorld, coordinator: PersonId, person: PersonId) -> None:
+    """Delete a person as a coordinator does (UC-36 main-delete)."""
+    world.service.delete_person(coordinator, person)
+
+
+@pytest.mark.parametrize(
+    "erase", [pytest.param(_anonymise, id="anonymised"), pytest.param(_delete, id="deleted")]
+)
+def test_prefill_on_a_joining_computer_takes_her_new_record_past_the_file_of_her_old_one(
+    tmp_path: Path, erase: Callable[[FoundingWorld, PersonId, PersonId], None]
+) -> None:
+    (tmp_path / "office").mkdir()
+    (tmp_path / "laptop").mkdir()
+    with founded_world(tmp_path / "office") as (world, founder):
+        old = add_person(world, founder, IRIS)
+        erase(world, founder, old)
+        # The coordinator records her again before her old file goes (D-770). add_person moved
+        # the clock on, so her old file sorts first and the lookup meets it first.
+        world.service.create_person(founder, IRIS)
+        with joining_world(tmp_path / "laptop", world) as laptop:
+            prefill = laptop.service.get_sign_up_prefill(IRIS_ACCOUNT, organisation_of(laptop))
+
+    assert prefill.suggested_full_name == IRIS.full_name
+    assert prefill.recorded_by_coordinator
 
 
 @pytest.mark.parametrize("query", ["get_sign_up_prefill", "get_sign_up_result"])

@@ -720,6 +720,20 @@ class Organisation:
         )
 
 
+def _refuse_blank_full_name(full_name: str) -> None:
+    """Refuse an empty full name or one of spaces; a first name and a surname are enough (D-811).
+
+    Args:
+        full_name: The full name that a person starts with or takes.
+
+    Raises:
+        ValueError: When the full name is blank.
+    """
+    if not full_name.strip():
+        message = "a person needs a full name (D-811)"
+        raise ValueError(message)
+
+
 # pylint: disable-next=too-many-instance-attributes,too-many-public-methods  # The conceptual model gives the class its attributes and its steps.
 class Person:
     """A person of the organisation who works with PACHA, in any role.
@@ -769,9 +783,8 @@ class Person:
         Raises:
             ValueError: When the full name is blank.
         """
-        if full_name is not None and not full_name.strip():
-            message = "a person needs a full name (D-811)"
-            raise ValueError(message)
+        if full_name is not None:
+            _refuse_blank_full_name(full_name)
         self.id = identifier
         self.full_name = full_name
         self.contact = contact
@@ -1130,6 +1143,21 @@ class Person:
             The removal.
         """
         return PersonRemoval(self.id, self.organisation.id)
+
+    def take_full_name(self, full_name: str) -> None:
+        """Take the full name of her person file, which her records never carry (D-770).
+
+        A computer that holds only her records reads her name from the file that matched her
+        account, so the sign-up form fills in what the coordinator recorded (UC-44 main.3).
+
+        Args:
+            full_name: The full name that her person file holds.
+
+        Raises:
+            ValueError: When the full name is blank (D-811).
+        """
+        _refuse_blank_full_name(full_name)
+        self.full_name = full_name
 
     def adopt(self, display_name: str, language: InterfaceLanguage) -> "Person":
         """Take the display name she wrote and the language she chose at sign-up.

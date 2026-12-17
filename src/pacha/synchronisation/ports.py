@@ -8,7 +8,7 @@ holds every adapter.
 """
 
 import datetime as dt
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import PurePath
@@ -208,6 +208,22 @@ class PersonFiles:
     full_name: str
     display_name: str | None
     contact: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class PersonFileMatch:
+    """The person whose shared person file hides a storage account, with the name that file holds.
+
+    The records carry no full name (D-770), so a computer that holds only a person's records
+    learns the name that the coordinator recorded from her person file (UC-44 main.3).
+
+    Attributes:
+        person: The person whom the file names.
+        full_name: The full name that the file holds; None when the file holds no usable name.
+    """
+
+    person: PersonId
+    full_name: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -518,14 +534,18 @@ class StorageProviderPort(Protocol):
                 of the organisation.
         """
 
-    def person_of_account(self, storage_account: StorageAccountId) -> PersonId | None:
-        """Finds the person whose shared person file holds the fingerprint of the account.
+    def people_of_account(self, storage_account: StorageAccountId) -> Iterator[PersonFileMatch]:
+        """Yields each person whose shared person file holds the fingerprint of the account.
 
         Steps that call it: sign_up 2 (a recorded person matches by the fingerprint of her
         contact, D-770).
 
-        Returns:
-            The person's identifier, or None when no file matches or the folder holds none.
+        Two files match one account when an anonymised or deleted person returns as a new person
+        before her old file goes, which waits for the record of the act (D-770). The files come one
+        at a time, so a caller that stops at the person it takes reads no further file.
+
+        Yields:
+            Each matching person, with the full name of her file, in the order of the file names.
 
         Raises:
             CloudStoreError: When the store did not answer, or the adapter knows no folder of the

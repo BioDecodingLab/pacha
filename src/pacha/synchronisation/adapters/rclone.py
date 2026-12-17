@@ -20,7 +20,7 @@ import subprocess  # nosec B404  # PACHA runs its own rclone binary, with no she
 import tempfile
 import threading
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from json import dumps, loads
 from pathlib import Path
@@ -80,6 +80,7 @@ from pacha.synchronisation.ports import (
     FolderFound,
     NetworkDrives,
     OrganisationFolderStore,
+    PersonFileMatch,
     PersonFiles,
     SharedFolderReading,
     SharingLock,
@@ -131,13 +132,13 @@ def _shared_file(files: PersonFiles) -> dict[str, object]:
     }
 
 
-def _person_matching(content: bytes, storage_account: StorageAccountId) -> PersonId | None:
+def _person_matching(content: bytes, storage_account: StorageAccountId) -> PersonFileMatch | None:
     """Tell whom a shared person file names when its fingerprint hides the account, else None.
 
     Any member can write the shared folder, so a file that is not what the founding writes gives
     no match instead of stopping the sign-up of everyone who comes after it. The computation uses
     PACHA's own cost and only the file's salt, since a file that named its own memory could make
-    every sign-up spend it (D-991).
+    every sign-up spend it (D-991). A blank or missing full name leaves the match unnamed (D-811).
     """
     try:
         fields = loads(content.decode())
@@ -149,7 +150,9 @@ def _person_matching(content: bytes, storage_account: StorageAccountId) -> Perso
         person = PersonId(UUID(fields["person"]))
     except (KeyError, TypeError, ValueError):
         return None
-    return person if hmac.compare_digest(guess.digest, digest) else None
+    written = fields.get("full_name")
+    full_name = written if isinstance(written, str) and written.strip() else None
+    return PersonFileMatch(person, full_name) if hmac.compare_digest(guess.digest, digest) else None
 
 
 _HOST: Final = "127.0.0.1"
@@ -686,17 +689,18 @@ class RcloneStorageProvider(StorageProviderPort):
             _json_bytes({"person": str(person), "contact": contact}),
         )
 
-    def person_of_account(self, storage_account: StorageAccountId) -> PersonId | None:
-        """Find the person whose shared file holds the fingerprint of the account.
+    def people_of_account(self, storage_account: StorageAccountId) -> Iterator[PersonFileMatch]:
+        """Yield each person whose shared file holds the fingerprint of the account.
 
         Each file costs one slow Argon2id computation, so the cost grows with the people of the
-        organisation, a few dozen; the fingerprint is slow on purpose (D-991).
+        organisation, a few dozen; the fingerprint is slow on purpose (D-991). The adapter reads
+        the next file only when the caller asks for the next match.
 
         Args:
             storage_account: The storage account that signs up.
 
-        Returns:
-            The first matching person in the order of the file names, or None.
+        Yields:
+            Each matching person in the order of the file names, with her file's name.
 
         Raises:
             CloudStoreError: When the store did not answer, or no organisation folder is known.
@@ -705,8 +709,7 @@ class RcloneStorageProvider(StorageProviderPort):
         for stored in self._store.list_files(shared):
             person = _person_matching(self._store.read_file(stored.path), storage_account)
             if person is not None:
-                return person
-        return None
+                yield person
 
     def _root(self) -> str:
         """Give the organisation's folder, or fail where this adapter has not learned it."""
