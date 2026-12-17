@@ -22,8 +22,10 @@ import {
   BATCH,
   contentOfDataAddress,
   countAboveTracks,
+  endingCore,
   FIELD_IDS,
   fileOf,
+  FINISHED_BATCH,
   FIRST_PHOTO,
   HeldCore,
   MEDIA,
@@ -200,9 +202,120 @@ export const Erased: Story = {
   },
 };
 
-/** She has answered every sequence of her batch; the end question comes with UC-02 V12. */
+/**
+ * She has answered every sequence of her batch and closed the question with «Revisar mis
+ * respuestas», so the canvas offers the question again with «Terminar el lote» (UC-02 V12). The
+ * Figma has no frame for this state, which the docs page records.
+ */
 export const NothingLeft: Story = {
-  args: { api: sequenceCore(CONTENTS, null) },
+  args: { api: endingCore(CONTENTS), batch: FINISHED_BATCH },
+  play: async ({ canvasElement }) => {
+    const question = await within(document.body).findByRole('dialog', {
+      name: '¿Quieres terminar el lote?',
+    });
+    await userEvent.click(within(question).getByRole('button', { name: 'Revisar mis respuestas' }));
+    await expect(
+      await within(canvasElement).findByRole('button', { name: 'Terminar el lote' }),
+    ).toHaveFocus();
+  },
+};
+
+/**
+ * Every sequence has an answer, so the canvas asks «¿Quieres terminar el lote?» with her 37
+ * answered, 2 flagged and 1 blank, as frame 183:17881 draws it (UC-02 V12 step 1). The focus is
+ * on «Revisar mis respuestas», so Enter does not end the batch.
+ */
+export const EndQuestion: Story = {
+  args: { api: endingCore(CONTENTS), batch: FINISHED_BATCH },
+  play: async () => {
+    const question = await within(document.body).findByRole('dialog', {
+      name: '¿Quieres terminar el lote?',
+    });
+    await expect(within(question).getAllByRole('listitem')).toHaveLength(3);
+    await expect(
+      within(question).getByRole('button', { name: 'Revisar mis respuestas' }),
+    ).toHaveFocus();
+  },
+};
+
+/** The core cannot give her counts, so the question says so and offers to read them again. */
+export const EndReadFailed: Story = {
+  args: {
+    api: endingCore(CONTENTS).answer('/annotation/get_answer_counts', {
+      outcome: CallOutcome.CoreUnavailable,
+    }),
+    batch: FINISHED_BATCH,
+  },
+  play: async () => {
+    const question = await within(document.body).findByRole('dialog', {
+      name: '¿Quieres terminar el lote?',
+    });
+    await expect(question).toHaveTextContent('PACHA no pudo contar tus respuestas.');
+    await expect(
+      within(question).getByRole('button', { name: 'Volver a intentarlo' }),
+    ).toBeVisible();
+  },
+};
+
+/**
+ * She presses «Terminar el lote» while the connection is down, so PACHA ends nothing and keeps her
+ * assignment open (UC-02 V12 step 3, D-370). The Figma has no frame for the refusal.
+ */
+export const EndNeedsConnection: Story = {
+  args: {
+    api: endingCore(CONTENTS).answer('/annotation/end_batch', {
+      outcome: CallOutcome.Refused,
+      refusal: { status: 503, body: { exception: 'CloudStoreUnavailable' } },
+    }),
+    batch: FINISHED_BATCH,
+  },
+  play: async () => {
+    const question = await within(document.body).findByRole('dialog', {
+      name: '¿Quieres terminar el lote?',
+    });
+    await userEvent.click(within(question).getByRole('button', { name: 'Terminar el lote' }));
+    await expect(await within(question).findByRole('alert')).toHaveTextContent(
+      'Terminar el lote necesita conexión. PACHA no terminó nada y tu asignación sigue abierta.',
+    );
+  },
+};
+
+/**
+ * Every sequence has an answer, and the question waits for a person, as in the window: the journey
+ * of the keyboard alone starts here, since a story's play function does not run before it.
+ */
+export const ReadyToEnd: Story = {
+  args: {
+    api: endingCore(CONTENTS),
+    batch: FINISHED_BATCH,
+    onTakeAnother: fn(),
+    onHome: fn(),
+  },
+};
+
+/**
+ * She ended the batch, and «Lote terminado» shows the assignment Complete and the 1,8 GB freed, as
+ * frame 512:91681 draws it (UC-02 V12 step 3). The story gives both handlers to show the frame's
+ * two buttons; the window gives only «Tomar otro lote» until the home exists.
+ */
+export const BatchEnded: Story = {
+  args: {
+    api: endingCore(CONTENTS),
+    batch: FINISHED_BATCH,
+    onTakeAnother: fn(),
+    onHome: fn(),
+  },
+  play: async () => {
+    const question = await within(document.body).findByRole('dialog', {
+      name: '¿Quieres terminar el lote?',
+    });
+    await userEvent.click(within(question).getByRole('button', { name: 'Terminar el lote' }));
+    const ended = await within(document.body).findByRole('dialog', {
+      name: '¡Terminaste tu lote!',
+    });
+    await expect(ended).toHaveTextContent('quedó Completada');
+    await expect(within(ended).getByRole('button', { name: 'Tomar otro lote' })).toHaveFocus();
+  },
 };
 
 /** The core does not answer yet, and the canvas offers to read again. */

@@ -161,7 +161,7 @@ export const SHORTCUT_TEXTS = {
   understood: 'Entendido',
   close: 'Cerrar el diálogo',
   keys: {
-    done: 'Listo, siguiente: guarda tu respuesta y muestra la próxima secuencia',
+    done: 'Listo, siguiente; cuando todas tienen respuesta, PACHA pregunta si terminas el lote',
     blank: 'No hay animal: la secuencia queda vacía',
     doubt: 'Duda: marca con tu duda los campos que aún no tienen respuesta',
     magnifier: 'Lupa: agranda el detalle bajo el puntero, solo en fotos',

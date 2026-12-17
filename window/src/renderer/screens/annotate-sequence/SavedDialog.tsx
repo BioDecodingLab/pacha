@@ -5,8 +5,9 @@
  * The dialog shows only what the core holds, never how others answered. Every way to leave it,
  * the button, the cross and Escape, shows the next sequence, since her answer is saved and
  * nothing is left to do on this sequence. The frame sets «Con tecla» of its button to false, so
- * the dialog has no letter key (D-1117). The frame's chip «Si era la última del lote» waits for
- * the end question of UC-02 V12.
+ * the dialog has no letter key (D-1117). The frame's chip «Si era la última del lote» stays out:
+ * for her last sequence the dialog says «No te falta ninguna.», and its button then leads to the
+ * end question of UC-02 V12, which the canvas asks once no sequence is left.
  */
 
 import { Dialog } from 'radix-ui';

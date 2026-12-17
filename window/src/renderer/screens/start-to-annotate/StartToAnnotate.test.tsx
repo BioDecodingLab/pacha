@@ -6,6 +6,7 @@ import { CurrentPersonProvider } from '../../api/current-person.tsx';
 import { ApplicationFrame } from '../../shell/ApplicationFrame.tsx';
 import { screenId } from '../../shell/navigation.ts';
 import { ROUTES, RouteTable, ScreenGroup } from '../../shell/routes.tsx';
+import { endingCore } from '../annotate-sequence/fixtures.ts';
 import { TEXTS } from '../annotate-sequence/texts.ts';
 import {
   ANNOTATOR,
@@ -103,6 +104,16 @@ function coreWithOpenBatch(): StartCore {
   );
 }
 
+// She takes the recommended batch and presses «Empezar a anotar», which opens the canvas.
+async function start(core: StartCore): Promise<ReturnType<typeof userEvent.setup>> {
+  const user = showRow(core, true);
+  await screen.findByRole('radiogroup', { name: 'Lotes que puedes tomar' });
+  await user.click(screen.getByRole('button', { name: 'Tomar este lote' }));
+  await screen.findByRole('heading', { level: 1, name: `El lote ${RECOMMENDED.code} es tuyo` });
+  await user.click(await screen.findByRole('button', { name: 'Empezar a anotar' }));
+  return user;
+}
+
 describe('batchOf', () => {
   it('gives the code and the size that the canvas shows in the top bar', () => {
     expect(batchOf({ ...OPEN, code: 'RIV25-1003-5b02', sequence_count: 120 })).toStrictEqual({
@@ -128,14 +139,6 @@ describe('batchOf', () => {
 });
 
 describe('«Empezar a anotar» opens the canvas on her new assignment (UC-01 main.4)', () => {
-  async function start(core: StartCore): Promise<void> {
-    const user = showRow(core, true);
-    await screen.findByRole('radiogroup', { name: 'Lotes que puedes tomar' });
-    await user.click(screen.getByRole('button', { name: 'Tomar este lote' }));
-    await screen.findByRole('heading', { level: 1, name: `El lote ${RECOMMENDED.code} es tuyo` });
-    await user.click(await screen.findByRole('button', { name: 'Empezar a anotar' }));
-  }
-
   it('shows the canvas in the place of the page, without a second address', async () => {
     const core = new StartCore(PLAIN_CONTENTS);
 
@@ -199,6 +202,26 @@ describe('«Empezar a anotar» opens the canvas on her new assignment (UC-01 mai
     await start(core);
 
     expect(canvas()).toBeInTheDocument();
+  });
+});
+
+describe('«Tomar otro lote» brings her back to the choice of a batch (UC-02 V12 step 3)', () => {
+  it('shows «Elige tu próximo lote» again once she ended the batch', async () => {
+    const core = new StartCore(PLAIN_CONTENTS, undefined, 0, endingCore(PLAIN_CONTENTS));
+    const user = await start(core);
+    const question = await screen.findByRole('dialog', { name: '¿Quieres terminar el lote?' });
+
+    await user.click(within(question).getByRole('button', { name: 'Terminar el lote' }));
+    const ended = await screen.findByRole('dialog', { name: '¡Terminaste tu lote!' });
+    await user.click(within(ended).getByRole('button', { name: 'Tomar otro lote' }));
+
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Elige tu próximo lote' }),
+    ).toBeVisible();
+    expect(screen.queryByRole('region', { name: TEXTS.screenLabel })).toBeNull();
+    expect(
+      core.canvas.calls.find((call) => call.path === '/annotation/end_batch')?.input,
+    ).toStrictEqual({ holder: ANNOTATOR, assignment: ASSIGNMENT_ID });
   });
 });
 

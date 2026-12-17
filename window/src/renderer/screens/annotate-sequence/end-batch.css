@@ -1,0 +1,74 @@
+/*
+ * The question «¿Quieres terminar el lote?» of Figma frame 183:17881 and «Lote terminado» of
+ * frame 512:91681 (D-1117). Both frames are 520 px wide with a 20 px radius and 14 px between
+ * their rows, which differs from the 560 px, 24 px dialog of the design system, so the card is
+ * drawn here. The veil comes from the design system, since the Figma draws no veil.
+ */
+
+/* The button that asks the question again sits inside the empty state's column. */
+.end-ask {
+  display: contents;
+}
+
+.end-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: min(520px, 100%);
+  padding: 28px;
+  border-radius: 20px;
+  color: var(--color-neutros-tinta);
+  background: var(--color-neutros-superficie);
+  box-shadow: var(--shadow-sombra-emergente);
+}
+
+/* The icon is bare, 36 px, in the leaf green that the text buttons also use. */
+.end-dialog__icon {
+  display: inline-flex;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  color: var(--color-marca-hoja-texto);
+}
+
+.end-dialog__title {
+  margin: 0;
+  font: var(--text-titulo-24-extranegrita);
+  line-height: 1.2;
+}
+
+.end-dialog__text {
+  margin: 0;
+  font: var(--text-cuerpo-14-regular);
+  line-height: 1.2;
+  color: var(--color-neutros-tinta-2);
+}
+
+.end-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.end-count {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 14px;
+  border-radius: var(--radius-field);
+  background: var(--color-neutros-fondo);
+}
+
+.end-count__number {
+  font: var(--text-titulo-22-extranegrita);
+  line-height: 1.2;
+}
+
+.end-count__label {
+  font: var(--text-etiqueta-12-regular);
+  line-height: 1.2;
+  color: var(--color-neutros-tinta-2);
+}

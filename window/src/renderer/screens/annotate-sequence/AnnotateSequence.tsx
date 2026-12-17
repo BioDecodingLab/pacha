@@ -7,7 +7,8 @@
  * The screen calls get_next_sequence for the sequence, count_sequences_left for the progress and
  * get_medium for each medium it shows. Every tool changes only her view. «Listo, siguiente» and
  * «No hay animal» save her answer with record_sequence_answers and then show the next sequence
- * (UC-02 steps 3 and 4); the other acts of the footer come from the screen that opens it.
+ * (UC-02 steps 3 and 4); the other acts of the footer come from the screen that opens it. When
+ * get_next_sequence gives none, the canvas asks whether she ends the batch (UC-02 V12).
  */
 
 import { Select, Tooltip } from 'radix-ui';
@@ -24,6 +25,7 @@ import { type Loaded, useLoaded } from '../surveys/loading.ts';
 import { MediaStage } from './MediaStage.tsx';
 import { AnswerArea } from './AnswerArea.tsx';
 import { failure } from './failure.ts';
+import { NothingLeft } from './NothingLeft.tsx';
 import { FOOTER_KEYS, type SequenceActions } from './SequenceFooter.tsx';
 import { ShortcutsDialog } from './ShortcutsDialog.tsx';
 import {
@@ -62,6 +64,16 @@ export interface AnnotateSequenceProps extends Omit<SequenceActions, 'onDone' | 
   readonly assignment: string;
   /** The batch, when the opening screen knows it; the paws need its size. */
   readonly batch?: BatchOfAssignment | undefined;
+  /**
+   * Takes her to the choice of her next batch once she ended hers; the button «Tomar otro lote»
+   * of «Lote terminado» shows only when the opening screen gives this.
+   */
+  readonly onTakeAnother?: (() => void) | undefined;
+  /**
+   * Takes her to the home once she ended her batch; the button «Volver al inicio» shows only when
+   * the opening screen gives this, which waits for the home (task W3-LINKS).
+   */
+  readonly onHome?: (() => void) | undefined;
 }
 
 /** The speeds of a clip, as the select of frame 462:939 offers them. */
@@ -143,8 +155,11 @@ export function AnnotateSequence(props: AnnotateSequenceProps): ReactNode {
         <SequenceArea
           sequence={sequence}
           annotator={annotator}
+          assignment={assignment}
           scope={scope}
           onRetry={askAgain}
+          onTakeAnother={props.onTakeAnother}
+          onHome={props.onHome}
           noticeRef={setNoticeSlot}
         />
       </div>
@@ -239,14 +254,20 @@ function BatchPaws({ size, left }: { readonly size: number; readonly left: numbe
 function SequenceArea({
   sequence,
   annotator,
+  assignment,
   scope,
   onRetry,
+  onTakeAnother,
+  onHome,
   noticeRef,
 }: {
   readonly sequence: Loaded<SequenceToAnswer | null>;
   readonly annotator: string;
+  readonly assignment: string;
   readonly scope: RefObject<HTMLElement | null>;
   readonly onRetry: () => void;
+  readonly onTakeAnother: (() => void) | undefined;
+  readonly onHome: (() => void) | undefined;
   readonly noticeRef: (slot: HTMLElement | null) => void;
 }): ReactNode {
   if (sequence.kind === 'loading') {
@@ -276,11 +297,12 @@ function SequenceArea({
   }
   if (sequence.value === null) {
     return (
-      <div className="annotate__state">
-        <EmptyState icon={<Glyph name="check-circle" />} title={TEXTS.nothingLeft} headingLevel={2}>
-          {null}
-        </EmptyState>
-      </div>
+      <NothingLeft
+        annotator={annotator}
+        assignment={assignment}
+        onTakeAnother={onTakeAnother}
+        onHome={onHome}
+      />
     );
   }
   return (

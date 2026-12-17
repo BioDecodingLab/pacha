@@ -4,6 +4,7 @@
  * shapes (D-1082, C23 of D-1066).
  */
 
+import type { components } from '../../../shared/api/schema.ts';
 import { FakeLocalApi } from '../../api/fake-local-api.ts';
 import {
   CallOutcome,
@@ -500,6 +501,111 @@ export function savingCore(
     })
     .answer('/annotation/count_sequences_left', { outcome: CallOutcome.Done, answer: 106 })
     .afterSave('/annotation/count_sequences_left', { outcome: CallOutcome.Done, answer: 105 });
+  for (const view of SEQUENCE.media) {
+    const content = contents[view.medium];
+    if (content !== undefined) {
+      core.file(view.medium, { outcome: CallOutcome.Done, answer: fileOf(view, content) });
+    }
+  }
+  return core;
+}
+
+/** The batch of the end question, with the 40 sequences that frame 183:17881 counts. */
+export const FINISHED_BATCH = { code: 'KUY26-0516-5b02', size: 40 } as const;
+
+/** Her counts as frame 183:17881 draws them: 37 answered, 2 flagged and 1 blank. */
+export const ANSWER_COUNTS: components['schemas']['AnswerCounts'] = {
+  answered: 37,
+  flagged: 2,
+  blank: 1,
+};
+
+/** The media that leave her computer when the batch ends: 1,8 GB, as frame 512:91681 says. */
+export const FREED_BYTES = 1_800_000_000;
+
+/** Her assignment while she still holds it, with nothing left to answer. */
+export const OPEN_ASSIGNMENT: components['schemas']['AssignmentSummary'] = {
+  assignment: ASSIGNMENT,
+  batch: '0190f2a4-7c3e-7d1a-9b2c-3d4e5f600003',
+  code: FINISHED_BATCH.code,
+  kind: 'annotation',
+  state: 'Being worked',
+  sequences_left: 0,
+  media_size: 2_400_000_000,
+  holder: ANNOTATOR,
+  sequence_count: FINISHED_BATCH.size,
+};
+
+/** Her assignment once she ended the batch. */
+export const COMPLETE_ASSIGNMENT: components['schemas']['AssignmentSummary'] = {
+  ...OPEN_ASSIGNMENT,
+  state: 'Complete',
+};
+
+/**
+ * A fake core that answers as the core does once the batch has ended: after a successful
+ * end_batch, get_assignment gives the Complete assignment, and a test sets another result for the
+ * reads after the end with `afterEnd`.
+ */
+export class EndingCore extends AnnotationCore {
+  #ended = false;
+  readonly #afterEnd = new Map<OperationPath, unknown>();
+
+  /**
+   * Sets the result that every call to one operation receives once end_batch has succeeded.
+   *
+   * @param path - The operation's address.
+   * @param result - The result that each call receives after a successful end.
+   * @returns The fake.
+   */
+  afterEnd<P extends OperationPath>(path: P, result: OperationResult<P>): this {
+    this.#afterEnd.set(path, result);
+    return this;
+  }
+
+  /**
+   * Gives the result that the test set, or the one for after the end once the end succeeded.
+   *
+   * @param path - The operation's address.
+   * @param input - The operation's input.
+   * @returns The result of the call.
+   */
+  override async call<P extends OperationPath>(
+    path: P,
+    input: OperationInput<P>,
+  ): Promise<OperationResult<P>> {
+    const later = this.#ended ? this.#afterEnd.get(path) : undefined;
+    if (later !== undefined) {
+      this.answer(path, later as OperationResult<P>);
+    }
+    const result = await super.call(path, input);
+    if (path === '/annotation/end_batch' && result.outcome === CallOutcome.Done) {
+      this.#ended = true;
+    }
+    return result;
+  }
+}
+
+/**
+ * Makes the fake core of a batch in which she answered every sequence: get_next_sequence gives
+ * none, her counts are those of frame 183:17881 and the end succeeds.
+ *
+ * @param contents - The file of each medium, in URL-safe base64.
+ * @returns The fake core.
+ */
+export function endingCore(contents: Readonly<Record<string, string>> = {}): EndingCore {
+  const core = new EndingCore()
+    .answer('/annotation/get_next_sequence', { outcome: CallOutcome.Done, answer: null })
+    .answer('/annotation/count_sequences_left', { outcome: CallOutcome.Done, answer: 0 })
+    .answer('/annotation/list_fields_to_answer', { outcome: CallOutcome.Done, answer: [...FIELDS] })
+    .answer('/annotation/get_answer_counts', { outcome: CallOutcome.Done, answer: ANSWER_COUNTS })
+    .answer('/annotation/get_assignment', { outcome: CallOutcome.Done, answer: OPEN_ASSIGNMENT })
+    .answer('/annotation/get_space_freed', { outcome: CallOutcome.Done, answer: FREED_BYTES })
+    .answer('/annotation/end_batch', { outcome: CallOutcome.Done, answer: undefined })
+    .afterEnd('/annotation/get_assignment', {
+      outcome: CallOutcome.Done,
+      answer: COMPLETE_ASSIGNMENT,
+    });
   for (const view of SEQUENCE.media) {
     const content = contents[view.medium];
     if (content !== undefined) {

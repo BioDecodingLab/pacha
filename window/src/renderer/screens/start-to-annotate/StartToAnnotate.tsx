@@ -6,7 +6,8 @@
  * the batch that she already holds, both give the assignment to this screen. The window keeps no
  * address for the canvas, so the canvas lives under the row «Anotar» (Figma frame 395:689 draws
  * its trail as «Anotar › Lote … › Secuencia …»). A person who leaves and returns to the row
- * meets the dialog of E1 again, which leads back to her batch.
+ * meets the dialog of E1 again, which leads back to her batch. When she ends her batch, «Tomar
+ * otro lote» brings her back to «Elige tu próximo lote» (UC-02 V12).
  */
 
 import { type ReactNode, useEffect, useRef, useState } from 'react';
@@ -39,13 +40,14 @@ export function batchOf(assignment: Assignment): BatchOfAssignment | undefined {
 interface CanvasProps {
   readonly annotator: PersonId;
   readonly assignment: Assignment;
+  readonly onTakeAnother: () => void;
 }
 
 // The canvas takes the focus when it replaces the page, because the button that the person
 // pressed leaves with the page and the focus would fall to the top of the window. Her letter keys
 // then work at once, and her next Tab reaches the first control (WCAG 2.2, criterion 2.4.3).
 // The wrapper draws no box, so the canvas keeps the height that the frame gives it.
-function Canvas({ annotator, assignment }: CanvasProps): ReactNode {
+function Canvas({ annotator, assignment, onTakeAnother }: CanvasProps): ReactNode {
   const wrapper = useRef<HTMLDivElement>(null);
   useEffect(() => {
     wrapper.current?.querySelector<HTMLElement>(`[aria-label="${TEXTS.screenLabel}"]`)?.focus();
@@ -56,6 +58,7 @@ function Canvas({ annotator, assignment }: CanvasProps): ReactNode {
         annotator={annotator}
         assignment={assignment.assignment}
         batch={batchOf(assignment)}
+        onTakeAnother={onTakeAnother}
       />
     </div>
   );
@@ -71,7 +74,17 @@ export function StartToAnnotate(props: StartToAnnotateProps): ReactNode {
   const person = useCurrentPerson();
   const [started, setStarted] = useState<Assignment | undefined>(undefined);
   if (started !== undefined && person !== undefined) {
-    return <Canvas annotator={person} assignment={started} />;
+    // «Tomar otro lote», on the dialog that follows the end of the batch, goes back to the choice
+    // of a batch. «Volver al inicio» waits for the home, which no screen has built (task W3-LINKS).
+    return (
+      <Canvas
+        annotator={person}
+        assignment={started}
+        onTakeAnother={() => {
+          setStarted(undefined);
+        }}
+      />
+    );
   }
   return <TakeABatch {...props} onStart={setStarted} />;
 }
