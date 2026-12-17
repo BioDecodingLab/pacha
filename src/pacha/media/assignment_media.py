@@ -31,14 +31,13 @@ from pacha.media.card_files import MediaDigests
 from pacha.media.ports import Computers, MediaPorts
 from pacha.media.records import media_recorded_by
 from pacha.media.rules import MINIMUM_FREE_BYTES
-from pacha.media.store_ports import CardsInStore
+from pacha.media.store_ports import MediaInStore
 from pacha.media.store_rules import Finding, StoreProblem
 from pacha.media.tables import CardMediumRow, MediaRow, TakenBatchRow
 from pacha.shared_kernel.enumerations import FileState, FolderKind, PersonStatus, TaskKind
 from pacha.shared_kernel.files import OwnRows, to_column
 from pacha.shared_kernel.identifiers import (
     BatchId,
-    CardId,
     ComputerKeyId,
     MediaId,
     PersonId,
@@ -116,15 +115,12 @@ class WantedMedium:
 
     Attributes:
         id: The medium.
-        card: The card that the medium came from, whose record of a whole upload tells whether
-            a missing or altered file is a problem (UC-10 E20.1).
         size_bytes: The size of its original, which the room counts.
         fingerprints: The SHA-256 of its original and, for a photo with GPS, of the copy without
             GPS that a member receives (D-354, D-584).
     """
 
     id: MediaId
-    card: CardId
     size_bytes: int
     fingerprints: frozenset[Fingerprint]
 
@@ -236,7 +232,6 @@ def media_of(sequences: set[SequenceId]) -> list[WantedMedium]:
         rows = (
             CardMediumRow.select(
                 CardMediumRow.id,
-                CardMediumRow.card,
                 MediaRow.size_bytes,
                 MediaRow.fingerprint,
                 CardMediumRow.shared_copy_fingerprint,
@@ -249,7 +244,7 @@ def media_of(sequences: set[SequenceId]) -> list[WantedMedium]:
             .tuples()
         )
         # Peewee's stubs type a query of tuples as no iterable, so the cast states the columns.
-        columns = cast("Iterable[tuple[str, str, int, str, str | None]]", rows)
+        columns = cast("Iterable[tuple[str, int, str, str | None]]", rows)
         found.extend(_wanted(*row) for row in columns)
     return sorted(found, key=lambda medium: str(medium.id))
 
@@ -285,14 +280,14 @@ class AssignmentMedia:
     run, and a second run with nothing new changes nothing (QA-9).
     """
 
-    def __init__(self, own: OwnRows, ports: MediaPorts, in_store: CardsInStore) -> None:
+    def __init__(self, own: OwnRows, ports: MediaPorts, in_store: MediaInStore) -> None:
         """Keep the module's file and the ports that reach Annotation and both stores.
 
         Args:
             own: The module's own file.
             ports: Media's ports.
-            in_store: The cards that the importing computer recorded as whole in the cloud store,
-                so a download marks no medium of a card that still uploads (UC-10 E20.1).
+            in_store: The media that the importing computer recorded as lying in the cloud store,
+                so a download marks no medium that still uploads (UC-10 E20.1).
         """
         self._own = own
         self._ports = ports
@@ -388,8 +383,8 @@ class AssignmentMedia:
 
         A computer that receives a medium finds, as a coordinator's check does, that the cloud
         store lost it or holds another file, so no batch offers the medium until a coordinator
-        restores it. Only a card that the importing computer recorded as whole in the store has
-        such a medium: while the card still uploads, its file is on its way and the download
+        restores it. Only a medium that the importing computer recorded as lying in the store has
+        such a file: while the medium still uploads, its file is on its way and the download
         marks nothing, so the next download looks again (UC-10 E20.1).
 
         A download that matches verifies the medium again by itself, but only when a download set
@@ -400,7 +395,7 @@ class AssignmentMedia:
         so a restore made before the download does not end the mark, and the check stays the
         mark's owner (SC9 in docs/design/media.md).
         """
-        if problem is not None and medium.card not in self._in_store.recorded({medium.card}):
+        if problem is not None and medium.id not in self._in_store.recorded({medium.id}):
             return
         key = str(medium.id)
         with self._own.transaction():
@@ -440,16 +435,12 @@ def _chunks(sequences: set[SequenceId]) -> Iterator[list[str]]:
         yield texts[start : start + _CHUNK]
 
 
-def _wanted(
-    identifier: str, card: str, size: int, fingerprint: str, shared: str | None
-) -> WantedMedium:
+def _wanted(identifier: str, size: int, fingerprint: str, shared: str | None) -> WantedMedium:
     """Read one medium that an assignment needs from the columns of its joined row."""
     fingerprints = {Fingerprint(fingerprint)}
     if shared is not None:
         fingerprints.add(Fingerprint(shared))
-    return WantedMedium(
-        MediaId(_uuid(identifier)), CardId(_uuid(card)), size, frozenset(fingerprints)
-    )
+    return WantedMedium(MediaId(_uuid(identifier)), size, frozenset(fingerprints))
 
 
 def _uuid(text: str) -> uuid.UUID:

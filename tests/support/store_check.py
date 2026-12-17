@@ -14,6 +14,7 @@ from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 
 from pacha.media import records, restore_rows
+from pacha.media.covered_media import CARD_UPLOAD, CoveredMedia
 from pacha.media.local_copy import brought_medium
 from pacha.media.ports import CloudStore
 from pacha.media.restores import restore_parts
@@ -22,9 +23,11 @@ from pacha.media.store_check import StoreCheck, StoreReport
 from pacha.media.tables import MediaRow, StoreFindingRow
 from pacha.shared_kernel.enumerations import FileState, FolderKind, Role
 from pacha.shared_kernel.files import Module, to_column
-from pacha.shared_kernel.identifiers import CardId, MediaId, SequenceId
+from pacha.shared_kernel.identifiers import ComputerKeyId, MediaId, SequenceId
+from pacha.shared_kernel.records import Record, make_record
 from pacha.shared_kernel.views import OwnerFile, SequenceView
 from tests.support.annotation import FakePeople
+from tests.support.bus import arrival
 from tests.support.media import FakeComputers
 from tests.support.media_world import KEY, MediaWorld
 
@@ -36,18 +39,64 @@ COORDINATORS = FolderKind.COORDINATORS_FOLDER
 
 
 @dataclass
-class FakeCardsInStore:
-    """Serves CardsInStore from the cards that a test says the importing computer recorded.
+class FakeMediaInStore:
+    """Serves MediaInStore from the media that a test says the importing computer recorded.
 
     Attributes:
-        cards: The cards that have the record.
+        media: The media that have the record.
     """
 
-    cards: set[CardId] = field(default_factory=set)
+    media: set[MediaId] = field(default_factory=set)
 
-    def recorded(self, cards: Collection[CardId]) -> frozenset[CardId]:
-        """Name the given cards that the test recorded as whole."""
-        return frozenset(set(cards) & self.cards)
+    def recorded(self, media: Collection[MediaId]) -> frozenset[MediaId]:
+        """Name the given media that the test recorded as lying in the store."""
+        return frozenset(set(media) & self.media)
+
+
+def card_upload(world: MediaWorld, card: str, key: ComputerKeyId | None = None) -> Record:
+    """Make the CardUpload record of a card, after the media that the computer imported of it.
+
+    The clock moves first, because a record covers only the media that its computer recorded
+    before it, and the order of two records of one computer is the order of their identifiers
+    (SC14 in docs/design/media.md).
+
+    Args:
+        world: Media's world, whose computer signs the record.
+        card: The card's identifier.
+        key: The key that signs the record; the world's own by default.
+
+    Returns:
+        The record, which no outbox holds yet.
+    """
+    world.shell.later()
+    return make_record(
+        world.shell.clock,
+        record_type=CARD_UPLOAD,
+        version=1,
+        author=world.coordinator,
+        key=world.ports.key if key is None else key,
+        body={"card": card},
+    )
+
+
+def record_card_uploads(world: MediaWorld) -> list[Record]:
+    """Make the CardUpload record of each imported card arrive in Media's file.
+
+    Args:
+        world: Media's world, whose computer imported the cards.
+
+    Returns:
+        The records, one for each card.
+    """
+    history = world.outbox.waiting.history
+    made: list[Record] = []
+    for card in world.cards():
+        record = card_upload(world, card.id)
+        world.outbox.append(record)
+        history.land(arrival(record, len(history.arrivals) + 1))
+        made.append(record)
+    world.outbox.bus.catch_up()
+    return made
 
 
 @dataclass
@@ -57,14 +106,14 @@ class StoreScene:
     Attributes:
         world: Media in a folder of its own, whose card is imported.
         files: The bytes of each imported file, by its name on the card.
-        in_store: The cards recorded as whole in the store.
+        in_store: The media that a CardUpload record covers, as Media's file holds them.
         computers: Synchronisation's people of the computers' keys, as the world's fake holds them.
         people: The people view, as the world's fake holds it.
     """
 
     world: MediaWorld
     files: dict[str, bytes]
-    in_store: FakeCardsInStore
+    in_store: CoveredMedia
     computers: FakeComputers
     people: FakePeople
 
@@ -77,7 +126,7 @@ class StoreScene:
         computers.people[KEY] = world.coordinator
         people.give(world.coordinator, Role.COORDINATOR)
         files = {PurePosixPath(path).name: content for path, content in world.store.copies.items()}
-        return cls(world, files, FakeCardsInStore(), computers, people)
+        return cls(world, files, CoveredMedia(world.own), computers, people)
 
     def hold_roles(self, *roles: Role) -> None:
         """Give the computer's person the roles that she holds now."""
@@ -119,8 +168,13 @@ class StoreScene:
                 store.restore_file(medium.id, data, part.folder)
 
     def record_whole(self) -> None:
-        """Record every imported card as whole in the store, as its importing computer would."""
-        self.in_store.cards = {CardId(uuid.UUID(row.id)) for row in self.world.cards()}
+        """Make each imported card's CardUpload record arrive, as its importing computer sends it.
+
+        The world signs every import with its own key, so each record covers every medium of its
+        card. The clock moves first, because a record covers only the media that its computer
+        recorded before it (SC14 in docs/design/media.md).
+        """
+        record_card_uploads(self.world)
 
     def bring_photo(self, content: bytes = b"a reference photo of a puma") -> MediaId:
         """Record a reference photo that an expert brought, after its file reached the store.

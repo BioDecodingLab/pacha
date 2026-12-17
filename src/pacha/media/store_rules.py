@@ -8,14 +8,14 @@ function over values, so a test checks it without a file or a store. The runner 
 
 from collections.abc import Mapping, Sequence
 from collections.abc import Set as AbstractSet
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from typing import Final
 
 from pacha.media.restores import restore_parts
 from pacha.media.store_ports import StoredFile
 from pacha.shared_kernel.enumerations import FileState, FolderKind
-from pacha.shared_kernel.identifiers import CardId, MediaId
+from pacha.shared_kernel.identifiers import MediaId
 from pacha.shared_kernel.values import Fingerprint
 
 
@@ -70,15 +70,15 @@ class Checked:
     Attributes:
         medium: The medium's columns that the rules need; its state is the one that the records
             gave, never the check's own mark.
-        card: The card that the medium came from, whose record of a whole upload opens the check;
-            None for a reference photo that an expert brought, whose file reaches the shared
-            folder before its record does, so the record opens the check itself (MA15).
         marked: Whether an earlier run of the check marked the medium unverified.
+        store_path: The path of the medium's copy under the media folder of each cloud folder,
+            as the upload of D-227 writes it; None for a brought photo, which the store keeps at
+            the name of its identifier.
     """
 
     medium: StoreMedium
-    card: CardId | None
     marked: bool
+    store_path: str | None = None
 
 
 @dataclass(frozen=True, slots=True, order=True)
@@ -124,7 +124,7 @@ class Judgement:
 def judge(
     checked: Sequence[Checked],
     listed: Mapping[FolderKind, Sequence[StoredFile]],
-    whole: AbstractSet[CardId],
+    held: AbstractSet[MediaId],
 ) -> Judgement:
     """Compare the media of the import records with the files that the store lists.
 
@@ -133,8 +133,9 @@ def judge(
     1. A medium marked «borrado» whose file lies in a listed folder came back, so the file is a
        finding of the check, which deletes it (UC-10 E20.1, D-956).
     2. A medium that was never in the store, or that left it on purpose, is not missing: only a
-       medium that the import sent, in a card that the importing computer recorded as whole, is
-       read (UC-10 E20.1). A brought photo has no card, and its record follows its file (MA15).
+       medium in ``held`` is read (UC-10 E20.1). A card's medium enters ``held`` once the
+       importing computer recorded it as lying in the store, and a brought photo once its record
+       arrived, which follows its file (MA15). A file still on its way is no missing file.
     3. A medium whose expected file is absent from a listed folder is missing, and one whose file
        has another SHA-256 than the import recorded is altered (D-584). A folder that this
        computer did not list is not read.
@@ -142,19 +143,32 @@ def judge(
        is planted, wherever it lies and whatever its name (UC-10 E24).
     5. A medium that an earlier run marked and that has no problem now is cleared.
 
+    A file names its medium by its own name, as a restore writes it, or by the path that the
+    upload gave it (SC13 in docs/design/media.md). When both lie in one folder, the file at the
+    medium's own name counts, since a restore writes it after the upload wrote the other.
+
     Args:
         checked: Every medium that Media holds, a card's or a brought photo, as its records left
             it.
         listed: The files of each folder that this computer reached.
-        whole: The cards that the importing computer recorded as whole in the store.
+        held: The media whose files the store must hold: the card media that a CardUpload
+            covers and the reference photos that experts brought. The caller reads them before
+            it lists the store, so a medium that a record covers meanwhile waits for the next
+            run, since the listing never saw its file (UC-10 E20.1).
 
     Returns:
         The findings and the media to verify again.
     """
+    paths = {item.store_path: item.medium.id for item in checked if item.store_path is not None}
+    listed = {
+        folder: [replace(found, medium=found.medium or paths.get(found.name)) for found in files]
+        for folder, files in listed.items()
+    }
     in_folder: dict[tuple[FolderKind, MediaId], StoredFile] = {
         (folder, found.medium): found
         for folder, files in listed.items()
-        for found in files
+        # The file at the medium's own name comes last, so it replaces the one at its path.
+        for found in sorted(files, key=lambda stored: stored.name == str(stored.medium))
         if found.medium is not None
     }
     findings: list[Finding] = []
@@ -168,7 +182,7 @@ def judge(
                 for folder in listed
                 if (folder, medium.id) in in_folder
             )
-        elif (item.card is None or item.card in whole) and medium.file_state in IN_THE_STORE:
+        elif medium.id in held and medium.file_state in IN_THE_STORE:
             problem = _problem_of(medium, listed, in_folder)
             if problem is not None:
                 findings.append(problem)

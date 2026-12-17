@@ -2,10 +2,11 @@
 
 Greta's computer runs a real Media over an invented card of three photos and a second card of three
 photos, whose files lie in a fake of the cloud store as an import's upload leaves them (D-584). The
-check runs through ``StoreCheck`` over Media's own file. The importing computer's record that a
-card's media are in the store has no writer yet, so the Given step arranges it through the check's
-port (UC-10 V3, step 2). Task M10-REC writes the record, and task M10-RUN gives the port its adapter
-and runs the check after each exchange. Every step's text is the feature file's.
+check runs through ``StoreCheck`` over Media's own file. The Given step makes the importing
+computer's CardUpload record arrive, as its next record file brings it (UC-10 V3, step 2), and
+Media's subscriber derives from it which media the store must hold. The core starts the check after
+each exchange (task M10-RUN); the scenario starts it by hand. Every step's text is the feature
+file's.
 
 A step whose effect another task builds reports pending where the scenario reaches it (D-1114).
 Both flows reach the following one, after the check marked or reported what it found:

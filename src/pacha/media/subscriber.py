@@ -12,6 +12,7 @@ from typing import Final
 
 import peewee
 
+from pacha.media.covered_media import CARD_UPLOAD, CardUploadHandler
 from pacha.media.reactions import (
     HOLDS,
     REFERENCE_DISTANCE,
@@ -30,7 +31,13 @@ from pacha.media.records import (
     RemovalHandler,
     RowHandler,
 )
-from pacha.media.tables import BroughtPhotoRow, HeldSequenceRow, RowRecordRow, TakenBatchRow
+from pacha.media.tables import (
+    BroughtPhotoRow,
+    CoveredMediumRow,
+    HeldSequenceRow,
+    RowRecordRow,
+    TakenBatchRow,
+)
 from pacha.shared_kernel.bus import EVERY_ROW, DerivedRows, HandlerFactory, Subscriber
 from pacha.shared_kernel.files import Module, OwnRows
 from pacha.shared_kernel.values import ArrivalKey
@@ -47,7 +54,8 @@ from pacha.shared_kernel.values import ArrivalKey
 # Annotation's answers and batches note which sequences no move, regrouping or clock correction
 # may split, and their takes name the computer that prepares an assignment's media. The Field
 # register's reference distance sets a medium's distance, and Annotation's reference photo names
-# a brought photo (pacha.media.reactions).
+# a brought photo (pacha.media.reactions). Synchronisation's CardUpload covers the media that its
+# computer imported of a card, so the check of the cloud store looks for them (SC14).
 HANDLERS: Final[Mapping[str, HandlerFactory[OwnRows]]] = MappingProxyType(
     {
         **dict.fromkeys(TABLES_OF, RowHandler),
@@ -57,6 +65,7 @@ HANDLERS: Final[Mapping[str, HandlerFactory[OwnRows]]] = MappingProxyType(
         TAKE: TakeHandler,
         REFERENCE_DISTANCE: ReferenceDistanceHandler,
         REFERENCE_PHOTO: BroughtPhotoHandler,
+        CARD_UPLOAD: CardUploadHandler,
     }
 )
 
@@ -69,6 +78,7 @@ HANDLERS: Final[Mapping[str, HandlerFactory[OwnRows]]] = MappingProxyType(
 _DERIVED: Final[tuple[type[peewee.Model], ...]] = (
     *itertools.chain.from_iterable(TABLES_OF.values()),
     BroughtPhotoRow,
+    CoveredMediumRow,
     HeldSequenceRow,
     RowRecordRow,
     TakenBatchRow,

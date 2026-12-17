@@ -41,6 +41,20 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
             optional("camera_model", "TEXT", "Optional[str]: the model its file names"),
         ),
     ),
+    # A CardUpload record says that the media its computer imported of a card lie in the
+    # store (UC-10 V3.2), and the check looks for a medium only once such a record covers
+    # it (UC-10 E20.1). Each computer derives the rows from the records, in arrival order,
+    # so every computer covers the same media (SC14 in docs/design/media.md).
+    Addition(
+        "covered_medium",
+        "covered medium (UC-10 E20.1)",
+        (
+            required("id", "TEXT", "MediaId: the medium the store must hold"),
+            required("card", "TEXT", "CardId: the card the CardUpload names"),
+            required("upload", "TEXT", "RecordId: the first CardUpload that covers it"),
+        ),
+        key=("id",),
+    ),
     # Nothing of a cancelled card may reach the cloud store (D-574), so no record can
     # carry the cancel. This computer alone notes the card discarded whole and its removed
     # copies, which the archive's result shows (UC-14 V10.2; MQ12).

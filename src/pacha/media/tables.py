@@ -122,6 +122,13 @@ TABLES: Final = Tables(
             ") STRICT"
         ),
         (
+            'CREATE TABLE "covered_medium" (\n'
+            '  "id" TEXT NOT NULL PRIMARY KEY, -- MediaId: the medium the store must hold\n'
+            '  "card" TEXT NOT NULL, -- CardId: the card the CardUpload names\n'
+            '  "upload" TEXT NOT NULL -- RecordId: the first CardUpload that covers it\n'
+            ") STRICT"
+        ),
+        (
             'CREATE TABLE "discarded_import" (\n'
             "  -- CardId: the card that the cancel discarded\n"
             '  "card" TEXT NOT NULL PRIMARY KEY,\n'
@@ -429,6 +436,19 @@ class CardMediumRow(peewee.Model):
         table_name = "card_medium"
 
 
+class CoveredMediumRow(peewee.Model):
+    """One row of the table covered_medium, which keeps one covered medium (UC-10 E20.1)."""
+
+    id = peewee.TextField(primary_key=True)
+    card = peewee.TextField()
+    upload = peewee.TextField()
+
+    class Meta:
+        """The table that the model maps."""
+
+        table_name = "covered_medium"
+
+
 class DiscardedImportRow(peewee.Model):
     """One row of the table discarded_import, which keeps one cancelled card (UC-14 V10.2)."""
 
@@ -653,6 +673,7 @@ ROWS: Final[tuple[type[peewee.Model], ...]] = (
     CardRow,
     CardFailureRow,
     CardMediumRow,
+    CoveredMediumRow,
     DiscardedImportRow,
     FolderMappingRow,
     FolderNamePatternRow,

@@ -7,20 +7,26 @@ the outbox holds (UC-10 E20, E24; D-584, D-956).
 """
 
 import datetime as dt
+import logging
+import threading
+import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from contextlib import closing
 from pathlib import Path
 
 import pytest
 from pydantic import JsonValue
 
+from pacha.local_api.core_thread import ThreadsApart
 from pacha.media import records, restore_rows, store_marks
-from pacha.media.store_check import StoreCheck
+from pacha.media.store_check import STORE_CHECK_WORK, StoreCheck
 from pacha.media.store_ports import StoredFile, StoreListing
 from pacha.media.store_rules import StoreProblem
 from pacha.shared_kernel.enumerations import FileState, FolderKind, Role
 from pacha.shared_kernel.files import to_column
 from pacha.shared_kernel.identifiers import SequenceId
+from pacha.shared_kernel.work import ThreadApart
 from tests.support.bus import arrival
 from tests.support.media_world import FakeOutbox
 from tests.support.restores import GPS_PHOTO, RestoreScene, restore_scene_in
@@ -38,11 +44,16 @@ def restore(tmp_path: Path) -> Iterator[RestoreScene]:
 
 
 @pytest.fixture
-def scene(restore: RestoreScene) -> StoreScene:
+def unrecorded(restore: RestoreScene) -> StoreScene:
     made = StoreScene.over(restore.world)
     made.upload()
-    made.record_whole()
     return made
+
+
+@pytest.fixture
+def scene(unrecorded: StoreScene) -> StoreScene:
+    unrecorded.record_whole()
+    return unrecorded
 
 
 def _records_made(scene: StoreScene) -> int:
@@ -137,16 +148,15 @@ def test_a_second_run_with_nothing_new_changes_nothing(scene: StoreScene) -> Non
 
 
 def test_no_file_is_missing_before_the_importing_computer_recorded_its_card(
-    scene: StoreScene,
+    unrecorded: StoreScene,
 ) -> None:
-    scene.in_store.cards.clear()
-    scene.remove(PLAIN)
-    scene.spoil(GPS_PHOTO, SHARED)
+    unrecorded.remove(PLAIN)
+    unrecorded.spoil(GPS_PHOTO, SHARED)
 
-    scene.run()
+    unrecorded.run()
 
-    assert {scene.state(name) for name in scene.files} == {AVAILABLE}
-    assert scene.findings() == []
+    assert {unrecorded.state(name) for name in unrecorded.files} == {AVAILABLE}
+    assert unrecorded.findings() == []
 
 
 def test_a_file_that_no_import_names_is_planted_and_stays_where_it_is(scene: StoreScene) -> None:
@@ -164,15 +174,14 @@ def test_a_file_that_no_import_names_is_planted_and_stays_where_it_is(scene: Sto
     assert _records_made(scene) == before
 
 
-def test_a_brought_photo_is_neither_planted_nor_missing(scene: StoreScene) -> None:
-    scene.bring_photo()
-    scene.in_store.cards = set()
+def test_a_brought_photo_is_neither_planted_nor_missing(unrecorded: StoreScene) -> None:
+    unrecorded.bring_photo()
 
-    report = scene.run()
+    report = unrecorded.run()
 
     assert report is not None
     assert report.judgement.findings == ()
-    assert scene.findings() == []
+    assert unrecorded.findings() == []
 
 
 def test_a_brought_photo_whose_file_is_altered_is_marked_until_its_file_matches_again(
@@ -220,13 +229,14 @@ def test_the_record_of_a_marked_brought_photo_handed_again_leaves_the_mark(
     assert scene.findings() == [(StoreProblem.ALTERED.value, str(medium))]
 
 
-def test_a_planted_file_is_reported_even_before_its_card_is_recorded(scene: StoreScene) -> None:
-    scene.in_store.cards.clear()
-    scene.plant("puma.jpg", COORDINATORS)
+def test_a_planted_file_is_reported_even_before_its_card_is_recorded(
+    unrecorded: StoreScene,
+) -> None:
+    unrecorded.plant("puma.jpg", COORDINATORS)
 
-    scene.run()
+    unrecorded.run()
 
-    assert scene.findings() == [("Planted", "puma.jpg")]
+    assert unrecorded.findings() == [("Planted", "puma.jpg")]
 
 
 def test_a_planted_file_that_leaves_ends_its_finding(scene: StoreScene) -> None:
@@ -317,6 +327,127 @@ def test_a_store_that_does_not_answer_leaves_every_mark_as_it_was(scene: StoreSc
 
     assert report is None
     assert (scene.findings(), scene.state(PLAIN)) == marked
+
+
+def test_a_store_that_does_not_answer_ends_the_check_apart_with_no_log_line_and_no_change(
+    scene: StoreScene, caplog: pytest.LogCaptureFixture
+) -> None:
+    scene.spoil(PLAIN)
+    scene.plant()
+    scene.run()
+    kept = (scene.findings(), scene.state(PLAIN))
+    assert kept == (
+        [("Altered", str(scene.medium(PLAIN))), ("Planted", "puma.jpg")],
+        UNVERIFIED,
+    )
+    scene.world.cloud.answers = False
+
+    with caplog.at_level(logging.WARNING), closing(ThreadsApart()) as apart:
+        started = scene.check.start(apart)
+        deadline = time.monotonic() + 60
+        while apart.runs(STORE_CHECK_WORK):
+            apart.run_waiting()
+            assert time.monotonic() < deadline, "the check did not end"
+            threading.Event().wait(0.01)
+
+    # A silent store is no failure: the next exchange asks again, and the mark and the finding of
+    # the earlier run stay until a listing says otherwise (QA-9).
+    assert started
+    assert caplog.records == []
+    assert (scene.findings(), scene.state(PLAIN)) == kept
+
+
+class _HandsBack:
+    """Lists the store where the check starts and keeps each step it hands back for later.
+
+    Attributes:
+        steps: The steps that the core's thread would run, in the order handed back.
+    """
+
+    stopping = False
+
+    def __init__(self) -> None:
+        self.steps: list[Callable[[], None]] = []
+
+    def runs(self, name: str) -> bool:
+        del name  # This fake lists no running work, since it runs each work where it starts.
+        return False
+
+    def run_apart(self, name: str, work: Callable[[ThreadApart], None]) -> bool:
+        del name  # The same reason: the fake runs the work at once, whatever its name.
+        work(self)
+        return True
+
+    def hand_back(self, step: Callable[[], None]) -> None:
+        self.steps.append(step)
+
+
+def test_the_check_apart_only_lists_the_store_and_hands_back_every_write(
+    scene: StoreScene,
+) -> None:
+    scene.spoil(PLAIN)
+    apart = _HandsBack()
+
+    started = scene.check.start(apart)
+
+    # Only the core's thread writes Media's file, so the thread apart changes nothing (D-1057).
+    assert started
+    assert scene.findings() == []
+    assert scene.state(PLAIN) == AVAILABLE
+    for step in apart.steps:
+        step()
+    assert scene.state(PLAIN) == UNVERIFIED
+    assert [problem for problem, _ in scene.findings()] == ["Altered"]
+
+
+def test_a_card_upload_that_arrives_while_the_store_is_listed_waits_for_the_next_run(
+    unrecorded: StoreScene,
+) -> None:
+    medium = unrecorded.medium(PLAIN)
+    original = unrecorded.world.cloud.restored[medium, SHARED]
+    unrecorded.remove(PLAIN)
+    apart = _HandsBack()
+
+    # The importing computer still uploads the file when the store is listed, and its CardUpload
+    # follows the upload, so the listing cannot have seen the file (UC-10 E20.1).
+    assert unrecorded.check.start(apart)
+    unrecorded.world.cloud.restored[medium, SHARED] = original
+    unrecorded.record_whole()
+    for step in apart.steps:
+        step()
+
+    assert unrecorded.findings() == []
+    assert unrecorded.state(PLAIN) is AVAILABLE
+    unrecorded.remove(PLAIN)
+    unrecorded.run()
+    assert unrecorded.findings() == [(StoreProblem.MISSING.value, str(medium))]
+
+
+def test_a_brought_photo_whose_record_arrives_while_the_store_is_listed_is_not_missing(
+    unrecorded: StoreScene,
+) -> None:
+    apart = _HandsBack()
+
+    # An expert's photo reaches the store and its record arrives after the listing began (MA15).
+    assert unrecorded.check.start(apart)
+    medium = unrecorded.bring_photo()
+    for step in apart.steps:
+        step()
+
+    assert unrecorded.findings() == []
+    assert unrecorded.brought_row(medium).file_state == AVAILABLE.value
+
+
+def test_a_computer_whose_person_is_no_coordinator_starts_no_check(scene: StoreScene) -> None:
+    scene.hold_roles(Role.ANNOTATOR)
+    scene.spoil(PLAIN)
+    apart = _HandsBack()
+
+    started = scene.check.start(apart)
+
+    assert not started
+    assert not apart.steps
+    assert scene.state(PLAIN) is AVAILABLE
 
 
 def test_a_computer_whose_person_is_no_coordinator_checks_nothing(scene: StoreScene) -> None:

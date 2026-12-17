@@ -38,6 +38,7 @@ from pacha.field_register.subscriber import FieldRegisterSubscriber
 from pacha.field_register.tables import open_own_file as open_field_register_file
 from pacha.local_api.core_thread import CoreThread, ThreadsApart
 from pacha.local_api.enforcement import CloudNeeded, EnforcementPoint, LoggedRefusals
+from pacha.local_api.exchange_starts import ExchangeStarts
 from pacha.local_api.handing_outbox import HandingOutbox
 from pacha.local_api.key_in_force import (
     FixedKey,
@@ -64,6 +65,7 @@ from pacha.local_api.stand_ins import (
     not_built,
 )
 from pacha.local_api.started_bin import erase_due, started_bin
+from pacha.local_api.store_check_start import store_check_start
 from pacha.local_api.synchronisation_in_force import SynchronisationInForce
 from pacha.media.adapters import ADAPTERS as MEDIA_ADAPTERS
 from pacha.media.adapters import (
@@ -192,6 +194,9 @@ class ComposedModule:  # pylint: disable=too-many-instance-attributes  # One fie
         apart: The threads of long work, whose writes return to the core's thread (D-1059).
         rclone: Names each path of the store as rclone reaches it; None when no rclone runs.
         notices: The Desktop shell's notices about the cloud store (UC-10 E3.2, E27.1).
+        after_exchange: Where the module's wiring adds the start of its work once an exchange
+            completed; every module of one composition shares the registry, which the core reads
+            when the composition is done.
     """
 
     module: Module
@@ -212,6 +217,7 @@ class ComposedModule:  # pylint: disable=too-many-instance-attributes  # One fie
     apart: ThreadsApart
     rclone: RcloneNames | None
     notices: StoreNotices | None = None
+    after_exchange: ExchangeStarts = field(default_factory=ExchangeStarts)
 
 
 def _media_view(folder: Path) -> MediaView:
@@ -438,6 +444,7 @@ def _media(parts: ComposedModule) -> MediaService:
     organisations = OrganisationView(OwnerFile.of(parts.folder, Module.SYNCHRONISATION))
     register = OwnerFile.of(parts.folder, Module.FIELD_REGISTER)
     store = MEDIA_ADAPTERS.media_store(parts.folder / MEDIA_STORE_FOLDER, recorded_paths(parts.own))
+    cloud = SignedInMediaCloud(parts.rclone, parts.exchange.folders)
     ports = MediaPorts(
         outbox=HandingOutbox(parts.outbox, parts.bus),
         clock=parts.clock,
@@ -446,7 +453,7 @@ def _media(parts: ComposedModule) -> MediaService:
         store=store,
         work=parts.work,
         visits=MEDIA_ADAPTERS.card_visits(RegisterViews.over(register), organisations),
-        cloud=SignedInMediaCloud(parts.rclone, parts.exchange.folders),
+        cloud=cloud,
         organisations=organisations,
         destination=SignedInBackupPlaces(parts.rclone, parts.exchange.folders, parts.folder),
         # Models and the shell own a card's run and import task; Media reads their views (D-1057).
@@ -464,6 +471,8 @@ def _media(parts: ComposedModule) -> MediaService:
         people=parts.people,
         cloud_holdings=SyncView(OwnerFile.of(parts.folder, Module.SYNCHRONISATION)),
     )
+    # The check of the cloud store follows each completed exchange on a thread apart (UC-10 E20.1).
+    parts.after_exchange.add(store_check_start(parts.own, ports, cloud, parts.apart))
     return MediaService(parts.own, ports)
 
 
@@ -713,6 +722,7 @@ class _Shared:  # pylint: disable=too-many-instance-attributes  # One field per 
         signed = self.signed
         others = clock_of_others(key, signed.ports.clock)
         made: dict[Module, object] = {}
+        after = ExchangeStarts()
         for module, wiring in WIRING.items():
             made[module] = wiring.service(
                 ComposedModule(
@@ -734,9 +744,10 @@ class _Shared:  # pylint: disable=too-many-instance-attributes  # One field per 
                     self.apart,
                     signed.rclone,
                     ShellStoreNotices(self.files[Module.DESKTOP_SHELL], signed.ports.clock),
+                    after,
                 )
             )
-        return Composed(key, MappingProxyType(made))
+        return Composed(key, MappingProxyType(made), after.made())
 
 
 @dataclass(frozen=True, slots=True)
@@ -747,10 +758,12 @@ class Composed:
         key: This computer's key, None before it founded or joined an organisation, or why the
             secure store did not give it.
         services: The service of each module.
+        after_exchange: The starts that follow a completed exchange, as the modules added them.
     """
 
     key: KeyRead
     services: Mapping[Module, object]
+    after_exchange: tuple[Callable[[], object], ...] = ()
 
 
 def _fixed_parts(ports: KernelPorts, exchange: ExchangeServices) -> PartsOf:
@@ -954,6 +967,19 @@ class Core:
             # The next completed exchange tries again, so a refusal here is no failure.
             return
         cast("Annotation", services[Module.ANNOTATION]).hand_back_overdue_assignments(now)
+
+    def start_after_exchange(self) -> None:
+        """Start the work that each module owes after an exchange that completed.
+
+        The clock's tick calls it, so Media's check of the cloud store follows each exchange of a
+        coordinator's computer (UC-10 E20.1). Each start runs its work apart.
+        """
+        # A founding that made the key, or a secure store that answers again, leaves the composition
+        # without it, and the composition holds the starts, so the call refreshes it first (D-580,
+        # D-885).
+        self._services_in_force()
+        for start in self._composed.after_exchange:
+            start()
 
     def _services_in_force(self) -> Mapping[Module, object]:
         key = key_in_force(self._shared.signed.keys, self._composed.key)
