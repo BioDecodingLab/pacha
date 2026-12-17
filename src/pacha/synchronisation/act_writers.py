@@ -181,6 +181,7 @@ RECORD_WRITERS: Final[Mapping[str, tuple[str, ...]]] = MappingProxyType(
             "disconnect_computer",
             "revoke_computer_key",
         ),
+        "ConfidentialityCommitment": ("write_confidentiality_commitment",),
         "ConsensusRule": ("update_consensus_rule",),
         "Contributor": (
             "create_survey",

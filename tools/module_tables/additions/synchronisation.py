@@ -43,6 +43,23 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
             required("measured_at", "TEXT", "DateTime (D-371): the check's time"),
         ),
     ),
+    # Each ConfidentialityCommitment record gives one row, so a waiting row marks the founding
+    # checklist's step beside the rows that give the text in their arrival order (D-694,
+    # D-813). A refused record keeps its row, marked refused, so that handing it again as
+    # waiting gives no mark back (D-370, C52 of D-1079).
+    Addition(
+        "confidentiality_commitment",
+        "the planner's ruling of 3 December 2026 under D-1114: get_sign_up_prefill returns "
+        "the text of the latest commitment record in the record series (D-959)",
+        (
+            required("record", "TEXT", "RecordId: the record that carries the text"),
+            required("organisation", "TEXT", "OrganisationId: whose members accept it"),
+            required("text", "TEXT", "str: the text as the coordinator wrote it"),
+            optional("arrived_at", "TEXT", "Optional[DateTime] (D-371): empty while it waits"),
+            flag("refused", "bool: the arrival check refused the record (D-370)"),
+        ),
+        key=("record",),
+    ),
     Addition(
         "exchange_log",
         _EXCHANGE,

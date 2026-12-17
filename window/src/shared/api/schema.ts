@@ -13424,6 +13424,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/synchronisation/write_confidentiality_commitment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Saves the text of the confidentiality commitment that each member accepts at sign-up.
+         * @description Describe the input for the OpenAPI document; the route's own handler answers.
+         */
+        post: operations["write_confidentiality_commitment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -37185,6 +37205,16 @@ export interface components {
          * @enum {string}
          */
         WithheldItem: "DisagreeingSequences" | "ConfusedPairs" | "ValueLines";
+        /** WriteConfidentialityCommitmentInput */
+        WriteConfidentialityCommitmentInput: {
+            /**
+             * Coordinator
+             * Format: uuid
+             */
+            coordinator: string;
+            /** Text */
+            text: string;
+        };
         /** WriteMessageInput */
         WriteMessageInput: {
             /**
@@ -92155,6 +92185,91 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UpdatePersonRefusal"];
+                };
+            };
+            /** @description The input is not valid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InputRefusal"];
+                };
+            };
+            /** @description The result broke its type. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoreFault"];
+                };
+            };
+            /** @description No task built it yet. */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotBuiltRefusal"];
+                };
+            };
+            /** @description The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+            /** @description The command needs the cloud store, which refuses writes or is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudNeededRefusal"];
+                };
+            };
+        };
+    };
+    write_confidentiality_commitment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WriteConfidentialityCommitmentInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The act is outside a role. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoleRefusal"];
+                };
+            };
+            /** @description The input names nothing. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnknownIdentifierRefusal"];
                 };
             };
             /** @description The input is not valid. */

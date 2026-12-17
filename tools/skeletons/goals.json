@@ -95,6 +95,7 @@
  "The annotator draws, moves or confirms a box on a frame; a box with no track starts a new animal.": "The annotator draws, moves or confirms the box.",
  "The annotator's sequence leaves her batch because every one of its media is in the recycle bin or erased, as a sequence withdrawn from annotation does.": "",
  "The author or a coordinator deletes a version generated wrongly that no training run, evaluation or package uses.": "The version was generated wrongly, and its author or a coordinator deletes it.",
+ "The coordinator accepts the text by saving it, so the act writes no separate acceptance.": "The coordinator accepts the text by saving it, so the act writes no separate acceptance.",
  "The coordinator changes one or more acceptance targets; PACHA creates a new, signed version of each, which replaces the one in force.": "",
  "The coordinator confirms the visit changes of a later import or of the daily check: answers she accepted, visits she deleted, and the deployments PACHA rebuilt from the visits that remain.": "The changes come from a later import or from the daily check: the answers the coordinator accepted and the visits she deleted.",
  "The coordinator copies the media of deployments or cards to a backup place, or verifies the copies already there, or brings the place up to date, and records a verified copy of each medium.": "The request names deployments or cards. A run may instead check the copies already on the place, or bring the place up to date.",

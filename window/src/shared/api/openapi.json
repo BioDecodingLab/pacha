@@ -52856,6 +52856,26 @@
         "title": "WithheldItem",
         "type": "string"
       },
+      "WriteConfidentialityCommitmentInput": {
+        "additionalProperties": false,
+        "properties": {
+          "coordinator": {
+            "format": "uuid",
+            "title": "Coordinator",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "coordinator",
+          "text"
+        ],
+        "title": "WriteConfidentialityCommitmentInput",
+        "type": "object"
+      },
       "WriteMessageInput": {
         "additionalProperties": false,
         "properties": {
@@ -117637,6 +117657,101 @@
           }
         },
         "summary": "Changes a person's roles, specialties or status.",
+        "tags": [
+          "synchronisation"
+        ]
+      }
+    },
+    "/synchronisation/write_confidentiality_commitment": {
+      "post": {
+        "description": "Describe the input for the OpenAPI document; the route's own handler answers.",
+        "operationId": "write_confidentiality_commitment",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WriteConfidentialityCommitmentInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoleRefusal"
+                }
+              }
+            },
+            "description": "The act is outside a role."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnknownIdentifierRefusal"
+                }
+              }
+            },
+            "description": "The input names nothing."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InputRefusal"
+                }
+              }
+            },
+            "description": "The input is not valid."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoreFault"
+                }
+              }
+            },
+            "description": "The result broke its type."
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotBuiltRefusal"
+                }
+              }
+            },
+            "description": "No task built it yet."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableRefusal"
+                }
+              }
+            },
+            "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudNeededRefusal"
+                }
+              }
+            },
+            "description": "The command needs the cloud store, which refuses writes or is full."
+          }
+        },
+        "summary": "Saves the text of the confidentiality commitment that each member accepts at sign-up.",
         "tags": [
           "synchronisation"
         ]

@@ -21,7 +21,14 @@ from pacha.shared_kernel.files import Module, OwnFile
 from pacha.shared_kernel.frozen import FrozenModel
 from pacha.shared_kernel.records import Record, Verdict
 from pacha.shared_kernel.values import ArrivalKey, Fingerprint
-from pacha.synchronisation import card_changes, licences, records, transfer_restarts, weights
+from pacha.synchronisation import (
+    card_changes,
+    commitments,
+    licences,
+    records,
+    transfer_restarts,
+    weights,
+)
 from pacha.synchronisation.store import MembershipRows
 
 
@@ -213,6 +220,9 @@ HANDLERS: Final[Mapping[str, AnyHandlerFactory[OwnFile]]] = MappingProxyType(
         # Publication's licence record sets the organisation's default licences, since only
         # this module writes the organisation (pacha.synchronisation.licences, D-1057).
         **licences.HANDLERS,
+        # The commitment that each member accepts at sign-up keeps one row per record, and the
+        # latest that arrived gives its text (pacha.synchronisation.commitments, D-959).
+        **commitments.HANDLERS,
     }
 )
 
@@ -242,6 +252,7 @@ _DERIVED_TABLES: Final = (
     "person_removal",
     "blanking_act",
     "model_weights",
+    "confidentiality_commitment",
 )
 REBUILT: Final[Mapping[str, DerivedRows]] = MappingProxyType(
     dict.fromkeys(_DERIVED_TABLES, EVERY_ROW)

@@ -92,6 +92,7 @@ from pacha.shared_kernel.services import RecordOutbox, TrustedClock
 from pacha.synchronisation import domain, errors, guide
 from pacha.synchronisation.activity import PersonActivity
 from pacha.synchronisation.assignments import OpenAssignments
+from pacha.synchronisation.commitments import CommitmentRows, ConfidentialityCommitment
 from pacha.synchronisation.domain import (
     BundleHash,
     ComputerKey,
@@ -288,7 +289,7 @@ class _Leftover:
 
 # pylint: disable-next=too-many-public-methods  # The design gives each method.
 class Synchronisation:
-    """Runs the 62 operations of the catalog that Synchronisation and membership owns.
+    """Runs the 63 operations of the catalog that Synchronisation and membership owns.
 
     Each public method is one operation of the operations catalog, with the catalog's signature and
     the design contract in its docstring; the local API gives each operation an address of its own
@@ -1147,7 +1148,10 @@ class Synchronisation:
             if founding is None:
                 message = f"organisation {organisation_name!r} has no founding record in this store"
                 raise LookupError(message)
-            invited = rows.person_count() > 1
+            checklist = guide.founding_checklist(
+                committed=CommitmentRows(connection).any_written(organisation.id),
+                invited=rows.person_count() > 1,
+            )
             join_code = self._join_code_or_none(rows, founding)
         # The storage and the disk come first, because the recovery code leaves memory once it is
         # taken: a failure after it would burn the only chance to read it (UC-10 E30, D-1004).
@@ -1162,7 +1166,7 @@ class Synchronisation:
             join_code=join_code,
             sharing_lock=str(sharing_lock),
             disk_lock=disk_lock,
-            checklist=guide.founding_checklist(invited=invited),
+            checklist=checklist,
         )
 
     def get_join_code(self, coordinator: PersonId) -> str:
@@ -1567,7 +1571,7 @@ class Synchronisation:
         return SignUpPrefill(
             suggested_full_name=None if a_person is None else a_person.full_name,
             recorded_by_coordinator=a_person is not None,
-            commitment_text=self._commitment_text(),
+            commitment_text=self._commitment_text(organisation),
         )
 
     def get_sign_up_result(
@@ -2549,6 +2553,44 @@ class Synchronisation:
         # She wrote what she sees now, so her next change to this person is not «meanwhile».
         self._note_read(coordinator, person)
 
+    def write_confidentiality_commitment(self, coordinator: PersonId, text: str) -> None:
+        """Saves the text of the confidentiality commitment that each member accepts at sign-up.
+
+        The coordinator accepts the text by saving it, so the act writes no separate acceptance.
+        Use-case steps: UC-46 main.4.
+
+        Postconditions:
+            Q1: A record ConfidentialityCommitment in the shared folder carries the text, because a
+                person who signs up reads that folder before she has a role (UC-44 main.3; D-959,
+                D-992).
+            Q2: get_sign_up_prefill returns the text of the latest such record in the record series,
+                so the new text counts once its record arrives; a person who accepted an earlier
+                text is not asked again (UC-44 main.3; D-694, D-959).
+            Q3: The checklist step WriteConfidentialityCommitment shows marked, since a commitment
+                exists (UC-46 main.4; D-813).
+
+        Arrival:
+            The text becomes the one that members accept at sign-up once its record arrives and
+            counts, until a later such record arrives (UC-44 main.3; D-370, D-694).
+
+        Records:
+            ConfidentialityCommitment (D-959, D-992, D-580).
+
+        Args:
+            coordinator: The person holds the coordinator role in force (UC-46 main.4, D-992,
+                D-190).
+            text: The text holds at least one character that is not white space, such as a letter
+                (UC-46 main.4, D-959).
+
+        Raises:
+            shared_kernel.errors.InvalidInputError: The text holds nothing but white space, which
+                P2 leaves to the form (UC-46 main.4); the local API answers 422.
+        """
+        commitment = ConfidentialityCommitment(self._find_organisation().id, text)
+        # She writes the text on her own computer and accepts it by writing it, so her own key
+        # signs the one record of the act (UC-46 main.4, D-992).
+        self._send([commitment.record_of(self._maker_of(coordinator), coordinator)])
+
     def _note_read(self, coordinator: PersonId, person: PersonId) -> RecordVersion:
         """Remember the version of a person that a coordinator sees, and give it.
 
@@ -3194,18 +3236,23 @@ class Synchronisation:
             raise UnknownIdentifierError(message)
         return named
 
-    @staticmethod
-    def _commitment_text() -> str:
+    def _commitment_text(self, organisation: OrganisationId) -> str:
         """Give the text of the confidentiality commitment that the organisation wrote (D-959).
 
-        Steps that call it: get_sign_up_prefill 3, the design's view of the commitment.
+        Steps that call it: get_sign_up_prefill 3.
 
-        No operation of the catalog writes the commitment: the founding checklist names the step
-        «WriteConfidentialityCommitment» (UC-46 main.4) and no record carries its text. The text
-        stays empty until task S-COMMIT adds the operation that writes it, and the docs page
-        lists the gap.
+        The design reads the text through ``OrganisationView``. This module owns the file, so the
+        step runs the view's statement on its own connection, and both give the same text.
+
+        Args:
+            organisation: The organisation whose commitment it is.
+
+        Returns:
+            The text of the latest ConfidentialityCommitment record that arrived and counts;
+            empty while none did (D-694).
         """
-        return ""
+        with self._own.transaction() as connection:
+            return CommitmentRows(connection).text_of(organisation)
 
     def _storage_facts(
         self, storage: StorageKind, account_kind: AccountKind | None

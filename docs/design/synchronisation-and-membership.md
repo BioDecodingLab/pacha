@@ -6,7 +6,7 @@
 
 Synchronisation and membership, module BC2, owns the organisation, its people and their keys, and the record files that carry every act between computers. The module is an event-sourced domain model with CQRS ([D-1050](../decisions.md#technology-of-the-modules)). Its record-file check is a Rust loop, so each rule exists once ([D-1046](../decisions.md#technology-of-the-modules)). Each computer reads time from the cloud store and never from its own clock ([D-371](../decisions.md#records-and-trust)), and every computer applies records in the order of their stamps ([D-694](../decisions.md#phase-2-requirements-september-to-november-2026)). Six notaries, in the order of [D-371](../decisions.md#records-and-trust), stamp the record files, and the release carries the trust root of each ([D-599](../decisions.md#phase-2-requirements-september-to-november-2026)). [D-1056](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) makes a saved record the event, and [D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) gives the module its own SQLite file. [D-1092](../decisions.md#design-points-fixed-before-the-code) fixes the fingerprint of a record, and [D-1093](../decisions.md#design-points-fixed-before-the-code) adds one adapter for each old record-file format.
 
-This page holds the module's 46 design classes, its services and stores with the adapter and fake of each outside service, the path of one command and one query, the arrival check that refuses files and records, the query that tells the window who uses PACHA, how model weights travel between computers, and its 62 operations by use case. Founding an organisation writes four records that name the founder by identifier and carry her display name, and none carries her full name or contact ([D-770](../decisions.md#phase-2-requirements-september-to-november-2026), [D-933](../decisions.md#phase-2-requirements-september-to-november-2026)). The module's handlers write their rows on every computer. Recording a person, changing her roles and signing her up write `Person`, `RoleGrant` and `ComputerKeyRegistration` records, each naming a person by identifier ([D-265](../decisions.md#records-and-trust), [D-580](../decisions.md#records-and-trust)). The founding screens read tables of storage facts, advice and guide steps that the module keeps, and a join code that carries the client and the fingerprint of the founding record ([D-772](../decisions.md#phase-2-requirements-september-to-november-2026), [D-812](../decisions.md#phase-2-requirements-september-to-november-2026)). A card's files go up once its import finishes, and each upload is checked against the hash that the storage reports ([D-574](../decisions.md#phase-2-requirements-september-to-november-2026), [D-584](../decisions.md#phase-2-requirements-september-to-november-2026)). Once every medium of the card is up, the importing computer writes a `CardUpload` record, which its next record file carries (UC-10 V3.2).
+This page holds the module's 46 design classes, its services and stores with the adapter and fake of each outside service, the path of one command and one query, the arrival check that refuses files and records, the query that tells the window who uses PACHA, how model weights travel between computers, how a coordinator writes the confidentiality commitment, and its 63 operations by use case. Founding an organisation writes four records that name the founder by identifier and carry her display name, and none carries her full name or contact ([D-770](../decisions.md#phase-2-requirements-september-to-november-2026), [D-933](../decisions.md#phase-2-requirements-september-to-november-2026)). The module's handlers write their rows on every computer. Recording a person, changing her roles and signing her up write `Person`, `RoleGrant` and `ComputerKeyRegistration` records, each naming a person by identifier ([D-265](../decisions.md#records-and-trust), [D-580](../decisions.md#records-and-trust)). The founding screens read tables of storage facts, advice and guide steps that the module keeps, and a join code that carries the client and the fingerprint of the founding record ([D-772](../decisions.md#phase-2-requirements-september-to-november-2026), [D-812](../decisions.md#phase-2-requirements-september-to-november-2026)). A card's files go up once its import finishes, and each upload is checked against the hash that the storage reports ([D-574](../decisions.md#phase-2-requirements-september-to-november-2026), [D-584](../decisions.md#phase-2-requirements-september-to-november-2026)). Once every medium of the card is up, the importing computer writes a `CardUpload` record, which its next record file carries (UC-10 V3.2).
 
 ## Background
 
@@ -566,6 +566,28 @@ The following points stay open for the planner:
 - `ComputerKey.create` makes a new `ComputerId` for each key, so one computer holds a different identifier in each organisation.
 - `replace_storage_client` never checks the coordinator's role; the arrival check of every computer judges it ([D-190](../decisions.md#phase-2-requirements-september-to-november-2026)).
 
+## How a coordinator writes the confidentiality commitment
+
+The command `write_confidentiality_commitment(coordinator, text)` saves the text of the commitment that each member accepts at sign-up ([D-959](../decisions.md#phase-2-requirements-september-to-november-2026)). The founder writes the text as the first step of the founding checklist, and she accepts it by saving it, so the act writes no separate acceptance (UC-46 main.4, [D-992](../decisions.md#phase-2-requirements-september-to-november-2026)). The planner decided the operation on 3 December 2026 under [D-1114](../decisions.md#how-the-coding-runs), and the decision stays reopenable. The following table gives its points:
+
+| Point | Rule | Where the code holds it |
+|---|---|---|
+| P1 | The caller holds the coordinator role in force, which the one enforcement point checks ([D-190](../decisions.md#phase-2-requirements-september-to-november-2026)). | The row `write_confidentiality_commitment` of `ROLE_MATRIX`, which the arrival check of every computer also reads. |
+| P2 | The text holds a character that is not white space. A blank text answers 422 and writes no record. | `ConfidentialityCommitment` in `commitments.py`, whose constructor refuses a blank text; the record's body refuses one on reading too. |
+| Q1 | One `ConfidentialityCommitment` record carries the organisation and the text. The record goes to the shared folder, which a person reads before she has a role. | The folder rule files every type outside `FOLDER_TABLE` in the shared folder. |
+| Q2 | `get_sign_up_prefill` returns the text of the latest such record in the arrival order ([D-694](../decisions.md#phase-2-requirements-september-to-november-2026)). A person who accepted an earlier text is not asked again. | The statement `COMMITMENT_TEXT` of `shared_kernel/views.py`, which the service and `OrganisationView.commitment_text` share. |
+| Q3 | The checklist step `WriteConfidentialityCommitment` shows marked once a commitment exists ([D-813](../decisions.md#phase-2-requirements-september-to-november-2026)). | `guide.founding_checklist`, which `get_founding_summary` calls. |
+
+The table `confidentiality_commitment` keeps one row per record, so a waiting row marks the step beside the rows that give the text, and those rows sort by their arrival keys ([D-694](../decisions.md#phase-2-requirements-september-to-november-2026)). The handler of `commitments.py` keeps the row while the record waits, stamps it when the record arrives and counts, and marks it refused when the arrival check refuses it. A record handed as waiting after its arrival leaves its row as it is, so either order of the two handings gives the same rows ([C52 of D-1079](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The following table gives each state:
+
+| Record | Row | Effect |
+|---|---|---|
+| Waits in the outbox | Kept without an arrival stamp. | The checklist marks its step at once, and the text of sign-up stays as it was. |
+| Arrived and counts | Takes the later notary stamp of its file. | The latest such row gives the text of sign-up on every computer. |
+| Refused by the arrival check | Kept with its stamp and marked refused. | Its text reaches no member, and the row marks no step ([D-370](../decisions.md#records-and-trust)). |
+
+The order of arrival decides which text counts ([D-694](../decisions.md#phase-2-requirements-september-to-november-2026)). For example, the founder saves text A on her laptop at 09:00:00, and a second coordinator saves text B on the office computer at 09:00:05. Both computers are online, and the office computer's record file takes its notary stamp at 09:00:40, the laptop's at 09:00:55. Every computer then gives text A at sign-up, because A arrived last. The subscriber rebuilds the table from the records, so a replay after a late file gives the same text.
+
 ## How recording a person and signing up work
 
 Three commands give an organisation its people: `create_person` and `update_person` (UC-36) run on a coordinator's computer, and `sign_up` (UC-44) runs on the computer of the person who signs up. Each command reads the module's rows, makes its records with the key of this computer, appends them to the outbox and hands them to the module's handlers, which write the rows. The commands also keep a name that no record carries: the full name and the contact stay in the person's files and in her row on the computer that typed them ([D-770](../decisions.md#phase-2-requirements-september-to-november-2026)).
@@ -629,7 +651,7 @@ Ten queries feed the screens of UC-44. Each reads the module's own file or the c
 |---|---|---|
 | Organisations to join | `list_organisations_found`, `list_organisations_offered`, `get_organisation_in_folder` | Valid signature and, for a pasted code, a matching fingerprint. The offer shows each valid folder once, even two that name one organisation, and leaves out this store's own organisation. |
 | Why a folder stays closed | `list_folders_failing_check`, `list_folders_with_founding_record` | A matching code with a failed signature (E5), or any founding record (E12). |
-| The form | `get_sign_up_prefill` | The full name a coordinator recorded for the account. |
+| The form | `get_sign_up_prefill` | The full name a coordinator recorded for the account, and the commitment text of the latest record that arrived and counts. |
 | The result and the key | `get_sign_up_result`, `get_computer_key_state` | Roles in force now; a refusal wins over a countersignature, and the founder's first key counts without one. |
 | Warnings at a start | `get_disk_lock_advice`, `get_display_name_conflict` | The lock that the system offers; a clash only with an earlier member. |
 
@@ -644,7 +666,6 @@ The following points are the code's own, each reopenable under [D-1114](../decis
 | Lock of Linux | `DiskLockAdvice` gains `Luks`, and `DiskLockPort.offered_lock` names the lock: «Cifrado de dispositivo» on Windows Home, BitLocker on other editions. | The catalog lists three values, while the contract names LUKS for Linux ([D-959](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | Earlier member | The other member with the lower identifier, a UUID version 7, counted the name first. | A person whom a coordinator recorded early and who takes the name later keeps her early identifier, so the record series may count her after the other member. Task Q-S7-NAMES replaces this order with the order of the record series ([D-933](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | Founder's first key | `get_computer_key_state` reads it as countersigned. Before the chain of trust holds it, the store's founding row names it. | The founding record that the organisation trusts carries the key, so no countersignature names it ([D-954](../decisions.md#records-and-trust)). The contract counts a key as countersigned only when a countersignature names it. |
-| Commitment text | Empty. | No operation writes the commitment that the founding checklist names (UC-46 main.4). Task S-COMMIT adds that operation. |
 
 The adapter answers `folder_at` for a network drive. `folders_shared_with` waits for the sign-in of Google Drive and OneDrive, and tests script it in `ScriptedStorage`. The scenarios of UC-44 wait for a world of several computers, and the following tasks bind them:
 
@@ -751,7 +772,7 @@ Annotation's view gives each person's open load, and the port `PersonActivity` n
 
 ## How the window learns who uses PACHA on this computer
 
-Of the catalog's 671 operations, 642 name the person who acts, so the window must know her before it acts. The query `get_signed_in_person()` tells the window, at each start of PACHA (UC-50 V3.1). The query takes no person, since the window does not know her yet; the 28 other operations without a person act before sign-up, for a computer or for the Clock. The planner fixed its form on 26 November 2026 under [D-1114](../decisions.md#how-the-coding-runs).
+Of the catalog's 672 operations, 643 name the person who acts, so the window must know her before it acts. The query `get_signed_in_person()` tells the window, at each start of PACHA (UC-50 V3.1). The query takes no person, since the window does not know her yet; the 28 other operations without a person act before sign-up, for a computer or for the Clock. The planner fixed its form on 26 November 2026 under [D-1114](../decisions.md#how-the-coding-runs).
 
 The query answers None before a founding or a sign-up. Otherwise it finds the person in the following steps:
 
@@ -801,7 +822,7 @@ For example, a practitioner imports an 81 MB detector on her laptop. Once its `M
 
 ## Operations by use case
 
-The module has 62 operations: 19 commands and 43 queries. The following table counts them by use case, and an operation that serves two use cases appears under both:
+The module has 63 operations: 20 commands and 43 queries. The following table counts them by use case, and an operation that serves two use cases appears under both:
 
 | Use case | Operations | Commands | Queries | Commands named |
 |---|---|---|---|---|
@@ -813,11 +834,11 @@ The module has 62 operations: 19 commands and 43 queries. The following table co
 | UC-36 Manage people | 20 | 7 | 13 | `anonymise_person`, `change_language`, `create_person` and 4 more |
 | UC-42 Report on assignments | 1 | 0 | 1 | none |
 | UC-44 Sign up | 15 | 5 | 10 | `change_display_name`, `countersign_key_registration`, `register_computer_key` and 2 more |
-| UC-46 Found the organisation | 14 | 2 | 12 | `found_organisation`, `replace_storage_client` |
+| UC-46 Found the organisation | 15 | 3 | 12 | `found_organisation`, `replace_storage_client`, `write_confidentiality_commitment` |
 | UC-50 Follow background work | 2 | 0 | 2 | none |
 | UC-51 Consult pending work | 1 | 0 | 1 | none |
 
-Use case UC-36 holds 20 of the 62 operations, the most of any use case of the module.
+Use case UC-36 holds 20 of the 63 operations, the most of any use case of the module.
 
 The command `remove_misplaced_copy` serves UC-10 E17 step 3 and E22 step 1. The command is a skeleton, and its address answers 501 until task S3-REMOVE (#651) writes its body. Its record `MisplacedCopyRemoval` names the copy's file as the file's first line does, and the folder that the copy was removed from. The command's first parameter names the coordinator, as in `pack_bundles`, so its contract's role precondition gives the role matrix a row that admits a coordinator alone. The arrival check therefore counts a `MisplacedCopyRemoval` record only when its author holds the coordinator role in force ([D-190](../decisions.md#phase-2-requirements-september-to-november-2026), [D-970](../decisions.md#phase-2-requirements-september-to-november-2026)).
 
