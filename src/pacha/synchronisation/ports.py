@@ -752,6 +752,15 @@ class StorageProviderPort(Protocol):
         Steps that call it: get_first_synchronisation_plan 3.
         """
 
+    def time_to_receive(self, member: PersonId) -> dt.timedelta:
+        """Gives the time that a first exchange takes to download what the person may read.
+
+        The design's result of get_first_synchronisation_plan asks the storage for this time at
+        the speed PACHA measured (UC-10 V2.1).
+
+        Steps that call it: get_first_synchronisation_plan 3.
+        """
+
 
 class SecretStore(Protocol):
     """Hides the secret store behind a protocol, so a test plugs in a fake.

@@ -10,15 +10,18 @@ folder, so tests run in parallel (D-1119).
 
 import datetime as dt
 import hashlib
+import shutil
+import sqlite3
 import uuid
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final
 
 from pydantic import JsonValue
 
+from pacha.field_register.records import COORDINATOR_RECORD_TYPES as REGISTER_COORDINATOR_TYPES
 from pacha.shared_kernel.bus import Arrival, RecordBus, Subscriber
 from pacha.shared_kernel.dtos import SharedFolder
 from pacha.shared_kernel.enumerations import (
@@ -399,6 +402,7 @@ class Computer:  # pylint: disable=too-many-instance-attributes  # A test reache
         collector: What its bus handed to the module's subscriber, by arrival.
         history: The arrived records, as the bus reads them.
         waiting_records: The records made here that have not arrived, as the bus reads them.
+        secrets: The secure store of its service, which keeps the keys that it makes.
     """
 
     name: str
@@ -417,6 +421,7 @@ class Computer:  # pylint: disable=too-many-instance-attributes  # A test reache
     waiting_records: OwnWaitingRecords
     clock: TrustedClock = field(repr=False)
     author: PersonId = PERSON
+    secrets: FakeComputerKeyStore = field(default_factory=FakeComputerKeyStore, repr=False)
 
     @property
     def key(self) -> ComputerKeyId:
@@ -578,6 +583,7 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
         notices: StoreNotices | None = None,
         kinds: Mapping[str, FolderKind] | None = None,
         sharing: StorageProviderPort | None = None,
+        backup: Path | None = None,
     ) -> Computer:
         """Add a computer with its own folder, key, files and exchange.
 
@@ -601,12 +607,17 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
                 misplaced copies that it finds; None removes none.
             sharing: The storage that the access check reads, with ``kinds`` and ``notices``;
                 None runs no access check (UC-10 E10).
+            backup: A folder that ``back_up`` wrote, whose files the computer opens as a restore
+                leaves them (UC-10 E12); None gives new files.
 
         Returns:
             The computer.
         """
         folder = self.root / name
-        folder.mkdir(parents=True)
+        if backup is None:
+            folder.mkdir(parents=True)
+        else:
+            shutil.copytree(backup, folder)
         clock = self.clock if clock is None else clock
         plan = Plan() if plan is None else plan
         signer = signer_for_test() if signer is None else signer
@@ -616,10 +627,12 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
         rule: FolderRule = OneFolder(plan.written()[0])
         if kinds is not None:
             # A computer that knows the folder kinds files the coordinators' records as the
-            # running core does, once it writes the coordinators' folder (D-354).
+            # running core does, once it writes the coordinators' folder, the Field register's
+            # positions included (D-354).
             folders = {kinds[f.folder]: f for f in plan.written() if f.folder in kinds}
             kind = FolderKind.COORDINATORS_FOLDER
-            table = dict.fromkeys(COORDINATOR_RECORD_TYPES, kind) if kind in folders else {}
+            types = COORDINATOR_RECORD_TYPES | REGISTER_COORDINATOR_TYPES
+            table = dict.fromkeys(types, kind) if kind in folders else {}
             rule = TypeFolderRule(folders, table)
         outbox = self.stack.enter_context(RecordOutbox(folder / OUTBOX_FILE, rule))
         store = ExchangeStore(own)
@@ -636,6 +649,7 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
                 Subscriber(Module.SYNCHRONISATION, own, {"Answer": collector}, rebuilt={})
             )
         work = RecordingWork()
+        secrets = FakeComputerKeyStore()
         notary = NotaryList(self.notaries, self.stopwatch)
         outgoing = Outgoing(
             computer=this,
@@ -716,7 +730,7 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
                 own,
                 Collaborators(
                     storage=RcloneStorageProvider(self.cloud, ()),
-                    secrets=FakeComputerKeyStore(),
+                    secrets=secrets,
                     clock=clock,
                     settings=LocalSettings(FakeInterfaceLocale("en_US")),
                     outbox=outbox,
@@ -733,9 +747,36 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
             waiting_records=waiting,
             clock=clock,
             author=author,
+            secrets=secrets,
         )
         self.computers[name] = made
         return made
+
+
+def back_up(computer: Computer, folder: Path) -> Path:
+    """Copy a computer's files into a new folder, as a backup program copies the disk.
+
+    SQLite's backup copies each file with what its write-ahead log holds, so the copy reads as the
+    computer's files read at that instant.
+
+    Args:
+        computer: The computer.
+        folder: A folder that does not exist yet.
+
+    Returns:
+        The folder, which ``World.computer`` opens through its ``backup`` argument.
+    """
+    folder.mkdir(parents=True)
+    for database in computer.folder.glob("*.sqlite3"):
+        with (
+            closing(sqlite3.connect(database)) as source,
+            closing(sqlite3.connect(folder / database.name)) as copy,
+        ):
+            source.backup(copy)
+    for local in (computer.folder / "outgoing").glob("*"):
+        (folder / "outgoing").mkdir(exist_ok=True)
+        shutil.copy2(local, folder / "outgoing" / local.name)
+    return folder
 
 
 def waiting_file(name: str, fingerprint: str) -> ReceivedFile:

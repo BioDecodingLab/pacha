@@ -336,16 +336,18 @@ class FoundedBatch:
     behaviours: tuple[ObservationFieldId, dict[str, FieldValueId]]
 
     @classmethod
-    def found(cls, world: PartitionWorld) -> Self:
+    def found(cls, world: PartitionWorld, founding: Record | None = None) -> Self:
         """Found the organisation, cut the batch and seed its track and fields of the sequence.
 
         Args:
             world: A fresh world.
+            founding: The founding record that arrives, such as one that another computer of a
+                test sent; None makes one at the clock's instant.
 
         Returns:
             The batch, on offer, with no take yet.
         """
-        founding = founding_record(world.clock)
+        founding = founding_record(world.clock) if founding is None else founding
         world.arrive(founding)
         kinds, behaviours = (
             _founded(world, founding.identifier, role)

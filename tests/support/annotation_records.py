@@ -72,7 +72,7 @@ def replayed_digest(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # A
     refused_ids = {record.identifier for record in refused}
     with open_own_file(folder) as rebuilt:
         if live is not None:
-            _copy_seeded_rows(live.own, rebuilt)
+            copy_seeded_rows(live.own, rebuilt)
             _copy_proposals(live.own, rebuilt)
         bus = RecordBus(history, Waiting(history))
         limits = None if live is None else live.limits
@@ -111,7 +111,13 @@ def _minutes(records: Sequence[Record], together: Collection[object]) -> list[in
     return minutes
 
 
-def _copy_seeded_rows(source: OwnFile, target: OwnFile) -> None:
+def copy_seeded_rows(source: OwnFile, target: OwnFile) -> None:
+    """Copy the rows that no record gives from one Annotation file into another.
+
+    Args:
+        source: The file of a world that seeded the rows.
+        target: A fresh file, which a replay or another computer then fills from records.
+    """
     for table in SEEDED_TABLES:
         select = f"SELECT * FROM {table}"  # noqa: S608  # SEEDED_TABLES names the table.
         rows = source.connection.execute(select).fetchall()

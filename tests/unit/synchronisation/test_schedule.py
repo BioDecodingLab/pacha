@@ -97,7 +97,7 @@ def test_the_timer_starts_a_clock_exchange_every_five_minutes() -> None:
         (ExchangeOutcome.COMPLETED, SynchronisationTrigger.CLOCK),
         (ExchangeOutcome.REFUSED, SynchronisationTrigger.CLOCK),
         (ExchangeOutcome.FULL, SynchronisationTrigger.CLOCK),
-        (ExchangeOutcome.STOPPED, SynchronisationTrigger.CLOCK),
+        (ExchangeOutcome.STOPPED, SynchronisationTrigger.CONNECTION_RETURNED),
         (ExchangeOutcome.UNREACHABLE, SynchronisationTrigger.CONNECTION_RETURNED),
     ],
 )

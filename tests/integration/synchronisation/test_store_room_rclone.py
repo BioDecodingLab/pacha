@@ -7,18 +7,15 @@ store whose room reading and writes disagree. The local API runs over a real cor
 Synchronisation file holds the store's state.
 """
 
-import dataclasses
 import json
 import shutil
 import sqlite3
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
 
 import pytest
 
-from pacha.local_api.app import Calls
-from pacha.local_api.operations import Operation, OperationInput, catalog_operations
+from pacha.local_api.operations import catalog_operations
 from pacha.shared_kernel.enumerations import (
     NoticeKind,
     PersonStatus,
@@ -31,7 +28,7 @@ from pacha.synchronisation.adapters.rclone import RcloneControl, RcloneStore
 from pacha.synchronisation.adapters.store_room import RcloneRoom
 from pacha.synchronisation.exchange_store import ExchangeOutcome
 from pacha.synchronisation.ports import CloudStoreFullError, CloudStoreRefusedError
-from tests.support.catalog_calls import CALLERS, HEADERS, Api, Caller, body_of, opened_api
+from tests.support.catalog_calls import opened_api, post_as, spied
 from tests.support.clock import FakeClock
 from tests.support.exchange_world import (
     PERSON,
@@ -48,9 +45,6 @@ from tests.support.store_room import (
     make_coordinator,
     writes_of,
 )
-
-if TYPE_CHECKING:
-    from fastapi import FastAPI
 
 REQUEST = SynchronisationTrigger.REQUEST
 
@@ -203,44 +197,6 @@ def _full_store(folder: Path) -> None:
         )
 
 
-def _caller(role: Role) -> Caller:
-    return next(caller for caller in CALLERS if caller.role is role)
-
-
-class SpyingCalls:
-    """Runs each call on the core with the operation's method behind a spy (C12 of D-1066).
-
-    The local API shares its routes between the applications of a process, so the spy wraps the
-    method where the route hands each call to the core, and the core's enforcement point still
-    decides whether the method runs.
-
-    Attributes:
-        ran: The name of each operation whose method ran.
-    """
-
-    def __init__(self, calls: Calls) -> None:
-        """Pass each call on to the core's calls."""
-        self._calls = calls
-        self.ran: list[str] = []
-
-    async def run(self, operation: Operation, checked: OperationInput) -> object:
-        """Run the call with a method that notes its run first."""
-        method = operation.method
-
-        def spy(*arguments: object, **named: object) -> object:
-            self.ran.append(operation.name)
-            return method(*arguments, **named)
-
-        return await self._calls.run(dataclasses.replace(operation, method=spy), checked)
-
-
-def _spied(api: Api) -> SpyingCalls:
-    state = cast("FastAPI", api.client.app).state
-    spying = SpyingCalls(state.calls)
-    state.calls = spying
-    return spying
-
-
 _SPECIALTY: dict[str, object] = {
     "roles_to_grant": [],
     "roles_to_remove": [],
@@ -249,15 +205,6 @@ _SPECIALTY: dict[str, object] = {
 }
 _ROLE_REMOVAL = {**_SPECIALTY, "specialty": None, "roles_to_remove": [Role.ANNOTATOR.value]}
 _ACCESS_END = {**_SPECIALTY, "specialty": None, "status": PersonStatus.INACTIVE.value}
-
-
-def _post(api: Api, operation: Operation, role: Role, changes: object) -> tuple[int, str]:
-    body = body_of(operation, _caller(role))
-    if changes is not None:
-        body["changes"] = changes
-    path = f"/{operation.module.value}/{operation.name}"
-    response = api.client.post(path, json=body, headers=HEADERS)
-    return response.status_code, response.text
 
 
 @pytest.mark.parametrize(
@@ -270,9 +217,9 @@ def test_a_command_outside_the_reserve_answers_507_and_never_runs(
     found = next(op for op in catalog_operations() if op.name == operation)
     with opened_api(tmp_path, FakeClock()) as api:
         _full_store(api.folder)
-        calls = _spied(api)
+        calls = spied(api)
 
-        status, text = _post(api, found, Role.COORDINATOR, changes)
+        status, text = post_as(api, found, Role.COORDINATOR, changes)
 
         assert status == 507
         assert json.loads(text) == {"exception": "CloudNeeded", "store": "Full"}
@@ -294,9 +241,9 @@ def test_a_query_and_an_act_of_the_reserve_reach_their_module_while_the_store_is
     found = next(op for op in catalog_operations() if op.name == operation)
     with opened_api(tmp_path, FakeClock()) as api:
         _full_store(api.folder)
-        calls = _spied(api)
+        calls = spied(api)
 
-        status, _ = _post(api, found, role, changes)
+        status, _ = post_as(api, found, role, changes)
 
         assert status != 507
         assert calls.ran == [operation]

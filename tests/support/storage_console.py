@@ -6,6 +6,7 @@ the person files stay with the real adapter over the fake cloud store, so a test
 organisation still sees the folders that PACHA makes (C12 of D-1066, D-1119).
 """
 
+import datetime as dt
 from dataclasses import dataclass, field
 from typing import Final
 
@@ -13,16 +14,18 @@ from pacha.shared_kernel.dtos import (
     AccessReach,
     ClientCheck,
     ConnectionState,
+    DiskSpace,
     ExistingOrganisation,
     SharedFolder,
     StorageAccess,
     StorageClient,
     StoragePlace,
 )
-from pacha.shared_kernel.enumerations import ClientProblem, PlaceKind, StorageKind
+from pacha.shared_kernel.enumerations import ClientProblem, PlaceKind, StorageKind, StorageUnit
 from pacha.shared_kernel.identifiers import (
     ClientId,
     OrganisationId,
+    PersonId,
     StorageAccountId,
     StoragePlaceId,
 )
@@ -79,6 +82,7 @@ class ConsoleScript:  # pylint: disable=too-many-instance-attributes  # One fiel
         read: The folders whose accesses PACHA read, by path, in the order it read them.
         silent_on: The accesses, by the storage's identifier, and the folders, by path, on whose
             removal or setting the storage falls silent.
+        to_receive: What a first exchange would download, with the time it would take.
     """
 
     accounts: dict[ClientId, StorageAccountId] = field(default_factory=dict)
@@ -106,6 +110,10 @@ class ConsoleScript:  # pylint: disable=too-many-instance-attributes  # One fiel
     editors_can_share: set[str] = field(default_factory=set)
     read: list[str] = field(default_factory=list)
     silent_on: set[str] = field(default_factory=set)
+    to_receive: tuple[DiskSpace, dt.timedelta] = (
+        DiskSpace(amount=1.4, unit=StorageUnit.GIGABYTE),
+        dt.timedelta(minutes=3),
+    )
 
 
 # pylint: disable-next=abstract-method  # The founding tests use none of the methods that wait.
@@ -233,6 +241,18 @@ class ScriptedStorage(RcloneStorageProvider):
             return False
         self.script.editors_can_share.remove(folder)
         return True
+
+    def size_to_receive(self, member: PersonId) -> DiskSpace:
+        """Give the volume that the script holds for a first exchange."""
+        del member
+        self._reach_storage()
+        return self.script.to_receive[0]
+
+    def time_to_receive(self, member: PersonId) -> dt.timedelta:
+        """Give the time that the script holds for a first exchange."""
+        del member
+        self._reach_storage()
+        return self.script.to_receive[1]
 
     def _reach_storage(self) -> None:
         if not self.script.storage_answers:

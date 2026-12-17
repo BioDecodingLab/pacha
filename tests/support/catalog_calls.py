@@ -14,18 +14,18 @@ from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Final
+from typing import TYPE_CHECKING, Final, cast
 from uuid import UUID
 
 import keyring
 import pytest
 from fastapi.testclient import TestClient
 
-from pacha.local_api.app import create_app
+from pacha.local_api.app import Calls, create_app
 from pacha.local_api.changes import ChangeFeed
 from pacha.local_api.core import BEFORE_SYNCHRONISATION, Core, CoreThread
 from pacha.local_api.launch_key import LaunchKey
-from pacha.local_api.operations import Operation, catalog_operations
+from pacha.local_api.operations import Operation, OperationInput, catalog_operations
 from pacha.shared_kernel.enumerations import Role, RoleGrantState
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import PersonId
@@ -34,6 +34,9 @@ from tests.support.module_files import ModuleFiles
 from tests.support.role_grants import grant_row
 from tests.support.synchronisation import InMemoryKeyring
 from tools.role_matrix.expected import EXPECTED_FILE, read_expected
+
+if TYPE_CHECKING:
+    from fastapi import FastAPI
 
 THE_KEY: Final = "a-key-made-by-the-window-at-launch-0123456789"
 HEADERS: Final = {"Authorization": f"Bearer {THE_KEY}"}
@@ -224,3 +227,63 @@ def cases(*, admitted: bool) -> list[object]:
         for caller in CALLERS
         if EXPECTED[operation.name].callers.admits(caller.role) is admitted
     ]
+
+
+def caller_of(role: Role) -> Caller:
+    """Give the invented caller who holds the role."""
+    return next(caller for caller in CALLERS if caller.role is role)
+
+
+class SpyingCalls:
+    """Runs each call on the core with the operation's method behind a spy (C12 of D-1066).
+
+    The local API shares its routes between the applications of a process, so the spy wraps the
+    method where the route hands each call to the core, and the core's enforcement point still
+    decides whether the method runs.
+
+    Attributes:
+        ran: The name of each operation whose method ran.
+    """
+
+    def __init__(self, calls: Calls) -> None:
+        """Pass each call on to the core's calls."""
+        self._calls = calls
+        self.ran: list[str] = []
+
+    async def run(self, operation: Operation, checked: OperationInput) -> object:
+        """Run the call with a method that notes its run first."""
+        method = operation.method
+
+        def spy(*arguments: object, **named: object) -> object:
+            self.ran.append(operation.name)
+            return method(*arguments, **named)
+
+        return await self._calls.run(dataclasses.replace(operation, method=spy), checked)
+
+
+def spied(api: Api) -> SpyingCalls:
+    """Put a spy between the local API's routes and its core, and give the spy."""
+    state = cast("FastAPI", api.client.app).state
+    spying = SpyingCalls(state.calls)
+    state.calls = spying
+    return spying
+
+
+def post_as(api: Api, operation: Operation, role: Role, changes: object) -> tuple[int, str]:
+    """Call one operation as the caller of the role, and give the answer.
+
+    Args:
+        api: The opened local API.
+        operation: The operation to call.
+        role: The role of the caller.
+        changes: The changes that the call carries; None keeps the body that ``body_of`` gives.
+
+    Returns:
+        The status code and the text of the answer.
+    """
+    body = body_of(operation, caller_of(role))
+    if changes is not None:
+        body["changes"] = changes
+    path = f"/{operation.module.value}/{operation.name}"
+    response = api.client.post(path, json=body, headers=HEADERS)
+    return response.status_code, response.text

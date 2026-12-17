@@ -35,6 +35,7 @@ _WAITING: Final = {
     "main": "PeopleView, PendingWorkView and the views that count the week's work",
     "V1": "a review batch of 62 doubtful fields in the shell's world, which no task arranges yet",
     "V3": "PeopleView and SearchView",
+    "E1": "the steps of a computer that works offline, which no binding holds yet",
     "V5": "PeopleView, whose awaiting_role no handler writes yet",
     "V6": (
         "a Field register beside the shell's file, the erasure of the bin after 30 days and "

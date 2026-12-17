@@ -10,6 +10,7 @@ them from the local API (S9 of D-1061).
 # pylint: disable=too-many-lines  # The storage adapter serves every method of its port.
 
 import contextlib
+import datetime as dt
 import hmac
 import os
 import queue
@@ -977,7 +978,11 @@ class RcloneStorageProvider(StorageProviderPort):
         return False
 
     def size_to_receive(self, member: PersonId) -> DiskSpace:
-        """Waits for the task of get_first_synchronisation_plan, step 3."""
+        """Waits for the task that sums the bundles and record files that a person may read."""
+        raise NotImplementedError
+
+    def time_to_receive(self, member: PersonId) -> dt.timedelta:
+        """Waits for the task that measures the speed of the store's downloads (UC-10 V2.1)."""
         raise NotImplementedError
 
 

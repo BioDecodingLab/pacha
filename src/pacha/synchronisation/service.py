@@ -74,6 +74,7 @@ from pacha.shared_kernel.enumerations import (
     SynchronisationScope,
     SynchronisationTrigger,
 )
+from pacha.shared_kernel.enumerations import ExchangeOutcome as ShownOutcome
 from pacha.shared_kernel.errors import UnknownIdentifierError
 from pacha.shared_kernel.files import OwnFile
 from pacha.shared_kernel.identifiers import (
@@ -114,8 +115,16 @@ from pacha.synchronisation.domain import (
     folder_name_of,
     read_join_code,
 )
-from pacha.synchronisation.errors import ComputerLoginInUse
+from pacha.synchronisation.errors import ComputerLoginInUse, KeyFilesNotRemembered
+from pacha.synchronisation.exchange_reports import (
+    ExchangeReads,
+    LoggedExchange,
+    offline_for,
+    reminder_due,
+    shown_outcome,
+)
 from pacha.synchronisation.exchange_sources import ExchangeRun
+from pacha.synchronisation.exchange_store import ExchangeOutcome, ExchangeStore
 from pacha.synchronisation.key_trust import (
     founder_key,
     refused,
@@ -313,6 +322,11 @@ class Synchronisation:
         # that another coordinator changed her since (UC-36 E8). The core keeps it in memory,
         # since a read that no change follows leaves nothing to record.
         self._versions_read: dict[tuple[PersonId, PersonId], RecordVersion] = {}
+        # Whether the last exchange found a file of this computer's key that it does not remember
+        # sending. The refused call must leave the module's file as it was, so the core keeps the
+        # refusal in memory until an exchange runs, and the first exchange after a start finds
+        # the file again (UC-10 E12, D-581).
+        self._new_key_needed = False
 
     def anonymise_person(self, coordinator: PersonId, person: PersonId) -> None:
         """Anonymises a person: her name and contact go, her answers stay.
@@ -1024,7 +1038,39 @@ class Synchronisation:
             files_missing: the record files missing from a computer's series, by computer key,
                 folder and number (UC-10 E14.1; D-581).
         """
-        raise NotImplementedError
+        del member  # The report is this computer's, which the person reads (UC-10 main.2).
+        # An exchange that could not reach the store, stopped halfway or met a refusing or full
+        # store leaves no new report, and get_exchange_status says why (B1; UC-10 E1 to E3).
+        with self._own.transaction() as connection:
+            reads = ExchangeReads(connection)
+            last = reads.last_completed()
+            if last is None:
+                message = "no exchange has completed on this computer"
+                raise UnknownIdentifierError(message)
+            not_counted = reads.refused_in(last)
+            media_sent = reads.media_sent_in(last)
+        # The files of kept bytes open as an attached schema, which SQLite cannot attach inside a
+        # transaction, so the missing files are read once the block above has closed.
+        missing = ExchangeStore(self._own).missing_files()
+        # The fields that changed come from Annotation's view and the media that wait or did not
+        # fit from Media's view, which keep skeleton bodies, so the report leaves them empty. No
+        # part of PACHA downloads media during an exchange yet, so none came down (D-1038,
+        # D-1057); the task that receives a batch's photos (UC-10 E7) will count them.
+        return ExchangeReport(
+            synchronised_at=last.finished_at,
+            records_sent=last.sent_records,
+            records_received=last.received_records,
+            media_sent=media_sent,
+            media_received=0,
+            fields_changed=(),
+            media_waiting=(),
+            records_not_counted=not_counted,
+            media_not_fitted=(),
+            files_missing=tuple(
+                RecordFileRef(computer_key=key, folder=folder, number=number)
+                for key, folder, number in missing
+            ),
+        )
 
     def get_exchange_status(self, member: PersonId) -> ExchangeStatus:
         """Returns whether this computer can exchange changes now and what blocks it.
@@ -1042,7 +1088,25 @@ class Synchronisation:
                 none did.
             records_waiting: the records in the outbox (S9).
         """
-        raise NotImplementedError
+        del member  # The status is this computer's, which the person reads (UC-10 E1.1).
+        with self._own.transaction() as connection:
+            reads = ExchangeReads(connection)
+            last = reads.last()
+            succeeded = reads.last_success()
+        if self._new_key_needed:
+            # The refused exchange left the log as it was, so the status names the refusal from
+            # the core's memory and asks the person for a new key (UC-10 E12.1, D-581).
+            outcome = ShownOutcome.NEW_KEY_NEEDED
+        elif last is None:
+            message = "no exchange has ended on this computer"
+            raise UnknownIdentifierError(message)
+        else:
+            outcome = shown_outcome(last.outcome)
+        return ExchangeStatus(
+            outcome=outcome,
+            last_exchange_succeeded_at=succeeded,
+            records_waiting=self._collaborators.outbox.size(),
+        )
 
     def get_first_synchronisation_plan(self, member: PersonId) -> FirstSynchronisationPlan:
         """Returns what the first synchronisation on this computer will download.
@@ -1065,7 +1129,16 @@ class Synchronisation:
                 megabytes or gigabytes.
             time_to_receive: the time that download takes at the speed PACHA measured.
         """
-        raise NotImplementedError
+        key = self._key_here_of(member)
+        if key is None:
+            message = f"this computer holds no key of person {member}"
+            raise UnknownIdentifierError(message)
+        storage = self._collaborators.storage
+        return FirstSynchronisationPlan(
+            computer_key=key,
+            volume_to_receive=storage.size_to_receive(member),
+            time_to_receive=storage.time_to_receive(member),
+        )
 
     def get_folder_check(
         self, founder: StorageAccess, place: StoragePlaceId, organisation_name: str
@@ -1222,7 +1295,20 @@ class Synchronisation:
             figures_may_be_out_of_date: true while the computer works offline, since counts that
                 depend on other people may be out of date (UC-51 E1.1).
         """
-        raise NotImplementedError
+        del member  # The computer's exchanges answer for the person who uses it (UC-51 E1.1).
+        with self._own.transaction() as connection:
+            reads = ExchangeReads(connection)
+            last = self._find_last_exchange(reads)
+            succeeded = reads.last_success()
+        if succeeded is None:
+            message = "no exchange has completed on this computer"
+            raise UnknownIdentifierError(message)
+        # Only an exchange that completed received everyone's records, so any other last
+        # outcome leaves the counts of other people's work as they stood then (UC-51 E1.1).
+        return SynchronisationState(
+            last_synchronised_at=succeeded,
+            figures_may_be_out_of_date=last.outcome is not ExchangeOutcome.COMPLETED,
+        )
 
     def get_last_synchronisation_time(self, this_computer: ComputerKeyId) -> dt.datetime | None:
         """Returns when this computer last synchronised, if it ever did.
@@ -1236,7 +1322,10 @@ class Synchronisation:
             Each field of the result and the data it comes from:
             time: the end time of the last exchange that succeeded, empty if none did.
         """
-        raise NotImplementedError
+        # A computer restored from a backup logs under its old key and then under its new one,
+        # and the key passed names the computer as it stands now (UC-42 E2.1, UC-10 E12).
+        with self._own.transaction() as connection:
+            return ExchangeReads(connection).last_success(this_computer)
 
     def get_latest_security_act(self, member: PersonId, person: PersonId) -> SecurityActRecord:
         """Returns the last act that changed the person's access.
@@ -1309,7 +1398,15 @@ class Synchronisation:
             reminder_due: true after an hour offline: the line that reminds her once that her
                 answers count only when they arrive (UC-02 E3.1).
         """
-        raise NotImplementedError
+        del member  # The outbox is this computer's, which the person uses (UC-02 E3.1).
+        with self._own.transaction() as connection:
+            reached = ExchangeReads(connection).last_reached()
+        offline = offline_for(self._collaborators.clock.now(), reached)
+        return OutboxSummary(
+            answers_waiting=self._collaborators.outbox.size(),
+            offline_for=offline,
+            reminder_due=reminder_due(offline),
+        )
 
     def get_people_listing(
         self, coordinator: PersonId, role: Role | None, status: PersonStatus | None
@@ -1981,7 +2078,11 @@ class Synchronisation:
             reason: KeyRevoked, ActNotAllowed or Unreadable (UC-10 E18, E23).
             arrived_at: the arrival time of the file (D-370).
         """
-        raise NotImplementedError
+        # The enforcement point of the local API admits only a coordinator in force, as the role
+        # matrix gives it, so the service itself checks no role (D-190).
+        del coordinator
+        with self._own.transaction() as connection:
+            return ExchangeReads(connection).refused_acts()
 
     def list_role_permissions(self, coordinator: PersonId) -> list[RolePermissions]:
         """Lists what each role may do and which folders it holds.
@@ -2461,7 +2562,12 @@ class Synchronisation:
             KeyFilesNotRemembered: The cloud store holds a record file of this computer's key that
                 this computer does not remember sending (UC-10 E12).
         """
-        self._collaborators.exchange.run(member, trigger, scope)
+        try:
+            self._collaborators.exchange.run(member, trigger, scope)
+        except KeyFilesNotRemembered:
+            self._new_key_needed = True
+            raise
+        self._new_key_needed = False
 
     def update_person(
         self, coordinator: PersonId, person: PersonId, changes: PersonChanges
@@ -2709,6 +2815,19 @@ class Synchronisation:
         elif (made_here := waiting.revocation_of(key.computer_key)) is not None:
             revocation = KeyRevocation(self._name_of(made_here.author), None)
         return key.describe(this_computer, last, revocation)
+
+    @staticmethod
+    def _find_last_exchange(reads: ExchangeReads) -> LoggedExchange:
+        """Give the exchange that started last, as the exchange log keeps it.
+
+        Raises:
+            UnknownIdentifierError: No exchange has ended on this computer.
+        """
+        last = reads.last()
+        if last is None:
+            message = "no exchange has ended on this computer"
+            raise UnknownIdentifierError(message)
+        return last
 
     def _key_here_of(self, person: PersonId) -> ComputerKeyId | None:
         """Give the person's key that this computer's secure store holds, or None.

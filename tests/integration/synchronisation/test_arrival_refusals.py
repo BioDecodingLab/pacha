@@ -207,6 +207,32 @@ def test_a_reused_identifier_reaches_the_coordinators_notices_and_the_first_copy
     ]
 
 
+def test_a_reused_identifier_that_arrives_alone_reaches_the_coordinators_notices(
+    tmp_path: Path,
+) -> None:
+    with _organisation(tmp_path) as org:
+        shell = _shell_on(org.world, org.olga, {org.olga.author})
+        (answer,) = org.iker.append(1)
+        org.iker.synchronise(REQUEST)
+        org.world.advance()
+        org.olga.synchronise(REQUEST)
+        reuse = org.reader.record("Answer", n=99).model_copy(
+            update={"identifier": answer.identifier}
+        )
+        org.reader.outbox.append(reuse)
+        org.world.advance()
+        org.reader.synchronise(REQUEST)
+        org.world.advance()
+
+        # This exchange keeps the copy and adds no record, since the counted one arrived before.
+        org.olga.synchronise(REQUEST)
+
+        kinds = [kind for _person, kind, _text, _record in _notices(shell)]
+
+    # The copy still joins the arrival order, so the shell hears of it (UC-10 E17.2, D-583).
+    assert kinds == [NoticeKind.REUSED_IDENTIFIER.value]
+
+
 def test_a_record_of_a_type_that_no_version_writes_is_kept_as_unreadable(tmp_path: Path) -> None:
     with _organisation(tmp_path) as org:
         odd = put(org.iker, "InventedType", {"value": 1})
