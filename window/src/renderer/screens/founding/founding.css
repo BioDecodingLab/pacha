@@ -431,6 +431,49 @@
   color: var(--color-estados-exito-tinta);
 }
 
+/* The Figma draws the checklist as plain rows. A step that opens a dialog is a button that keeps
+   the row's look and adds the underline and the green of the other links of the card, so that
+   the eye and a screen reader tell it from a row that only informs; its height reaches the 24 px
+   that WCAG 2.2 asks of a target, and a negative margin of 4 px keeps the row as high as the
+   frame's, 16 px, so the list keeps its rhythm (D-1106, D-1117). */
+.founding__item-action {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  min-height: 24px;
+  margin-block: -4px;
+  padding: 0;
+  border: 0;
+  font: inherit;
+  text-align: start;
+  color: var(--color-marca-bosque-texto);
+  background: transparent;
+  cursor: pointer;
+}
+
+.founding__item-action .founding__item-label {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.founding__item-action:focus-visible {
+  outline: 2px solid var(--color-marca-bosque-texto);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* The commitment's field: the form's field look, with six lines for a text of several. No Figma
+   frame draws a field of several lines, so it keeps the line, the radius and the focus line of
+   frame 72:510 (D-1117). */
+.commitment__box {
+  align-items: flex-start;
+}
+
+.commitment__input {
+  width: 100%;
+  resize: vertical;
+}
+
 /* The window's own glyphs fill their box, so each place gives them the Figma's size. */
 .founding__folder-tick svg,
 .founding__folder-icon svg {

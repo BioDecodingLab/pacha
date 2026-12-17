@@ -4,7 +4,8 @@
  * 1024 and 640 px wide (UC-46, D-402, D-403, D-1119).
  *
  * The stories «Journey…» run the screens against a fake core. The keyboard path reaches the ready
- * organisation without a cloud storage, and one journey per exception of UC-46 runs its steps.
+ * organisation without a cloud storage, writes the confidentiality commitment from the checklist,
+ * and one journey per exception of UC-46 runs its steps.
  */
 
 import AxeBuilder from '@axe-core/playwright';
@@ -46,6 +47,84 @@ const CASE_CARDS = [
   'access-blocked',
   'summary-unread',
 ] as const;
+
+// The states of the commitment's dialog and of the checklist after it. The stories type and click
+// in their play functions, which Playwright does not wait for, so each state names the sign that
+// its play function ended (UC-46 main.4).
+const SAVE_BUTTON = 'Guardar el compromiso';
+// Chromium reads the hidden state as a word of its own, so the name holds a space before the comma,
+// as the name of each stage in the brand panel does.
+const STEP_DONE = /Escribir el compromiso de confidencialidad\s*,\s*hecho/u;
+const COMMITMENT_STATES: readonly (readonly [string, (page: Page) => Promise<void>])[] = [
+  [
+    'commitment',
+    async (page) => {
+      await expect(
+        page.getByRole('dialog', { name: 'Escribir el compromiso de confidencialidad' }),
+      ).toBeVisible();
+      await expect(page.getByRole('button', { name: SAVE_BUTTON })).toBeDisabled();
+    },
+  ],
+  [
+    'commitment-written',
+    async (page) => {
+      await expect(page.getByRole('button', { name: SAVE_BUTTON })).toBeEnabled();
+    },
+  ],
+  [
+    'commitment-saving',
+    async (page) => {
+      await expect(page.getByRole('button', { name: SAVE_BUTTON })).toHaveAttribute(
+        'aria-busy',
+        'true',
+      );
+    },
+  ],
+  [
+    'commitment-refused',
+    async (page) => {
+      await expect(page.getByRole('alert')).toContainText(
+        'Solo una coordinadora puede escribir el compromiso.',
+      );
+    },
+  ],
+  [
+    'commitment-dark',
+    async (page) => {
+      await expect(page.getByRole('button', { name: SAVE_BUTTON })).toBeDisabled();
+    },
+  ],
+  [
+    'ready-commitment-saved',
+    async (page) => {
+      await expect(page.getByRole('button', { name: STEP_DONE })).toBeVisible();
+    },
+  ],
+];
+
+for (const [card, ready] of COMMITMENT_STATES) {
+  for (const width of WIDTHS) {
+    test(`the state «${card}» has no WCAG 2.2 AA violation at ${String(width)} px`, async ({
+      page,
+      origin,
+      storyIds,
+    }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await openStory(
+        page,
+        origin,
+        storyIds,
+        `${STORY}--${card}`,
+        card.endsWith('-dark') ? 'oscuro' : 'claro',
+      );
+      await ready(page);
+
+      const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+
+      expect(results.violations).toEqual([]);
+    });
+  }
+}
 
 for (const card of [...FIGMA_CARDS, ...CASE_CARDS, 'start-dark', 'ready-dark']) {
   for (const width of WIDTHS) {
@@ -158,6 +237,22 @@ test('the keyboard alone founds the organisation, with no violation on any card'
 
   await expect(page.getByRole('heading', { name: 'Tu organización está lista' })).toBeFocused();
   await expect(page.getByText('pacha-union-2f9c-81ad-77e0')).toBeVisible();
+  await expectNoViolation(page);
+
+  // The checklist's first step opens the dialog of the commitment, and saving marks the step
+  // (UC-46 main.4). Radix focuses the field, and the focus returns to the step when the dialog
+  // closes.
+  await tabTo(page, 'Escribir el compromiso de confidencialidad, pendiente');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('textbox', { name: 'Texto del compromiso' })).toBeFocused();
+  await expect(page.getByRole('button', { name: SAVE_BUTTON })).toBeDisabled();
+  await expectNoViolation(page);
+  await page.keyboard.type('Me comprometo a no compartir la ubicación de las cámaras.');
+  await tabTo(page, SAVE_BUTTON);
+  await page.keyboard.press('Enter');
+
+  await expect(page.getByRole('button', { name: STEP_DONE })).toBeFocused();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
   await expectNoViolation(page);
 });
 
@@ -389,6 +484,30 @@ test.describe('visual baselines', () => {
         });
       });
     }
+  }
+
+  for (const [card, ready] of COMMITMENT_STATES) {
+    test(`the state «${card}» matches its baseline at 1440 px`, async ({
+      page,
+      origin,
+      storyIds,
+    }) => {
+      await page.setViewportSize({ width: 1440, height: 960 });
+      await openStory(
+        page,
+        origin,
+        storyIds,
+        `${STORY}--${card}`,
+        card.endsWith('-dark') ? 'oscuro' : 'claro',
+      );
+      await ready(page);
+
+      await expect(page).toHaveScreenshot(`founding-${card}-1440.png`, {
+        animations: 'disabled',
+        fullPage: true,
+        maxDiffPixelRatio: 0.001,
+      });
+    });
   }
 
   for (const card of CASE_CARDS) {

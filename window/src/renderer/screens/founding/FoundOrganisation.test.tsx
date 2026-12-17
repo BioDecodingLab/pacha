@@ -2,6 +2,7 @@ import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent, { type UserEvent } from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
+import { CurrentPersonProvider, type PersonId } from '../../api/current-person.tsx';
 import type { RecordedCall } from '../../api/fake-local-api.ts';
 import { LocalApiProvider } from '../../api/LocalApiContext.tsx';
 import {
@@ -15,8 +16,10 @@ import type { ShellList } from '../../../shared/api/shell-lists.ts';
 import {
   ACCOUNT,
   AUDIENCES,
+  COMMITMENT,
   DRIVE_REACH,
   foundingApi,
+  FOUNDER,
   MICROSOFT_ACCOUNT,
   NETWORK_FOLDER,
   oneDriveApi,
@@ -32,19 +35,26 @@ interface RecordingApi extends LocalApi {
   readonly calls: readonly RecordedCall[];
 }
 
-function arrange(api: RecordingApi = foundingApi()): {
+function arrange(
+  api: RecordingApi = foundingApi(),
+  person?: PersonId,
+): {
   readonly api: RecordingApi;
   readonly user: UserEvent;
   readonly onDone: () => void;
+  readonly onFounded: () => void;
 } {
   const onDone = vi.fn<() => void>();
+  const onFounded = vi.fn<() => void>();
   render(
     <LocalApiProvider api={api}>
-      <FoundOrganisation onDone={onDone} />
+      <CurrentPersonProvider person={person}>
+        <FoundOrganisation onDone={onDone} onFounded={onFounded} />
+      </CurrentPersonProvider>
     </LocalApiProvider>,
   );
   // No timer runs between two keys, which halves a walk, since the screen reads no typing speed.
-  return { api, user: userEvent.setup({ delay: null }), onDone };
+  return { api, user: userEvent.setup({ delay: null }), onDone, onFounded };
 }
 
 function paths(api: RecordingApi): readonly string[] {
@@ -247,6 +257,56 @@ describe('FoundOrganisation, main flow', WALK, () => {
 
     await user.click(screen.getByRole('button', { name: 'Ir al inicio' }));
     expect(onDone).toHaveBeenCalledOnce();
+  });
+
+  it('tells the window that the organisation exists only once the core wrote it', async () => {
+    const { user, onFounded } = arrange();
+
+    await reachTheForm(user);
+    await fillTheForm(user);
+    expect(onFounded).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Fundar la organización' }));
+
+    await screen.findByRole('heading', { name: 'Tu organización está lista' });
+    expect(onFounded).toHaveBeenCalledOnce();
+  });
+
+  it('tells the window that the organisation exists before the summary arrives, so that the founder is known when the card opens', async () => {
+    const api = new HeldApi('/synchronisation/get_founding_summary');
+    const { user, onFounded } = arrange(api);
+
+    await reachTheForm(user);
+    await fillTheForm(user);
+    await user.click(screen.getByRole('button', { name: 'Fundar la organización' }));
+
+    await waitFor(() => {
+      expect(count(api, '/synchronisation/get_founding_summary')).toBe(1);
+    });
+    expect(onFounded).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('heading', { name: 'Tu organización está lista' })).toBeNull();
+    act(() => {
+      api.release(0);
+    });
+    await screen.findByRole('heading', { name: 'Tu organización está lista' });
+  });
+
+  it('writes the commitment for the person that the window names, and marks the step without reading the summary again', async () => {
+    const { api, user } = arrange(foundingApi(), FOUNDER);
+
+    await foundOnTheSharedDrive(user);
+    const first = 'Escribir el compromiso de confidencialidad';
+    await user.click(screen.getByRole('button', { name: `${first}, pendiente` }));
+    await user.type(screen.getByRole('textbox', { name: 'Texto del compromiso' }), COMMITMENT);
+    await user.click(screen.getByRole('button', { name: 'Guardar el compromiso' }));
+
+    expect(await screen.findByRole('button', { name: `${first}, hecho` })).toHaveFocus();
+    expect(inputOf(api, '/synchronisation/write_confidentiality_commitment')).toEqual({
+      coordinator: FOUNDER,
+      text: COMMITMENT,
+    });
+    // The core shows the recovery code once, so a second read would hide it (D-1004).
+    expect(count(api, '/synchronisation/get_founding_summary')).toBe(1);
+    expect(screen.getByText(SUMMARY.recovery_code)).toBeVisible();
   });
 
   it('tells the founder what her personal Google account means before she signs in (D-781)', async () => {
@@ -1162,6 +1222,21 @@ describe('FoundOrganisation, E4: a write is refused or the connection drops', WA
     expect(paths(api)).not.toContain('/synchronisation/get_connection_state');
   });
 
+  it('never tells the window that the organisation exists after a refused write', async () => {
+    const api = foundingApi().answer('/synchronisation/found_organisation', {
+      outcome: CallOutcome.Refused,
+      refusal: { status: 503, body: { exception: 'CloudStoreUnavailable' } },
+    });
+    const { user, onFounded } = arrange(api);
+
+    await reachTheForm(user);
+    await fillTheForm(user);
+    await user.click(screen.getByRole('button', { name: 'Fundar la organización' }));
+    await screen.findByRole('alert');
+
+    expect(onFounded).not.toHaveBeenCalled();
+  });
+
   it('words another refusal of the founding as a refusal that saved nothing', async () => {
     const api = foundingApi().answer('/synchronisation/found_organisation', {
       outcome: CallOutcome.Refused,
@@ -1237,7 +1312,7 @@ describe('FoundOrganisation, a summary that the core could not read', WALK, () =
       outcome: CallOutcome.Refused,
       refusal: { status: 503, body: { exception: 'CloudStoreUnavailable' } },
     });
-    const { user } = arrange(api);
+    const { user, onFounded } = arrange(api);
     await reachTheForm(user);
     await fillTheForm(user);
     await user.click(screen.getByRole('button', { name: 'Fundar la organización' }));
@@ -1245,6 +1320,9 @@ describe('FoundOrganisation, a summary that the core could not read', WALK, () =
     expect(
       await screen.findByRole('heading', { name: 'Tu organización está fundada' }),
     ).toHaveFocus();
+    // The organisation exists although its summary failed, so the window already learns who the
+    // founder is, once.
+    expect(onFounded).toHaveBeenCalledOnce();
     expect(screen.getByRole('alert')).toHaveTextContent(
       'PACHA no pudo leer el resumen. Vuelve a intentarlo en unos segundos.',
     );
@@ -1271,6 +1349,7 @@ describe('FoundOrganisation, a summary that the core could not read', WALK, () =
     expect(count(api, '/synchronisation/get_founding_summary')).toBe(3);
     expect(count(api, '/synchronisation/get_folder_check')).toBe(1);
     expect(count(api, '/synchronisation/found_organisation')).toBe(1);
+    expect(onFounded).toHaveBeenCalledOnce();
     expect(
       api.calls
         .filter((call) => call.path === '/synchronisation/get_founding_summary')

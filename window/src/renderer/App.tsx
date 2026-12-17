@@ -4,8 +4,9 @@
  * the client outside the frame.
  *
  * The window asks the core who uses PACHA when it opens, and every screen acts for her. A
- * founding that ends makes the window ask again, so the person who just founded the
- * organisation finds her screens at once (UC-46, UC-50 V3.1).
+ * founding makes the window ask again when the core wrote the organisation, so the founder can
+ * save the confidentiality commitment from the ready card, and once more when it ends, so she
+ * finds her screens at once (UC-46, UC-50 V3.1).
  */
 
 import { type ReactNode, useEffect, useState } from 'react';
@@ -101,15 +102,16 @@ function Screens({ api, onHeavyWorkChange }: ScreensProps): ReactNode {
     window.location.hash = '';
   };
   if (founding) {
-    // The founding made a person where there was none, so the window asks who she is before it
-    // opens the start screen.
+    // The founding made a person where there was none, so the window asks who she is as soon as
+    // the organisation exists, for the acts of the ready card, and again before it opens the
+    // start screen, in case the first answer failed.
     const endFounding = (): void => {
       refreshSignIn();
       openStart();
     };
     return (
       <LocalApiProvider api={api}>
-        <FoundOrganisation onDone={endFounding} />
+        <FoundOrganisation onDone={endFounding} onFounded={refreshSignIn} />
       </LocalApiProvider>
     );
   }
