@@ -61,6 +61,7 @@ from pacha.shared_kernel.identifiers import (
 )
 from pacha.shared_kernel.records import new_record_id
 from tests.acceptance.steps.scenario import Keyword, Step
+from tests.scenario_bindings.annotation.uc_06_review import ReviewSteps
 from tests.support.annotation import PartitionWorld, station_scope
 from tests.support.clock import START
 from tests.support.partition_data import (
@@ -79,7 +80,7 @@ from tests.support.partition_data import (
 )
 
 _REGISTRY: Final[list[tuple[Keyword, re.Pattern[str], Callable[..., None]]]] = []
-_MINE: Final = frozenset({"main", "V1", "V4", "E1", "E2", "E3", "E4", "E6"})
+_MINE: Final = frozenset({"main", "V1", "V4", "V5", "E1", "E2", "E3", "E4", "E6"})
 _WAITING: Final = (
     "its steps wait for the commands that change a batch, the review queue and the annotators' "
     "side of a batch, which other tasks build"
@@ -181,6 +182,11 @@ class PartitionScenario:  # pylint: disable=too-many-instance-attributes,too-man
     before_move: PartitionProposal = field(init=False)
     waiting: PartitionProposal = field(init=False)
     moved: tuple[SequenceId, ...] = ()
+    review: ReviewSteps = field(init=False)
+
+    def __post_init__(self) -> None:
+        """Make the steps of V5, which read the review queue, over this world."""
+        self.review = ReviewSteps(self)
 
     def given(self, step: Step) -> None:
         """Arrange the state that a Given step states."""
@@ -211,6 +217,8 @@ class PartitionScenario:  # pylint: disable=too-many-instance-attributes,too-man
     def _run(self, keyword: Keyword, step: Step) -> None:
         if step.flow not in _MINE:
             pytest.skip(f"pending: UC-06 flow {step.flow}: {_WAITING}")
+        if step.flow == "V5" and self.review.run(keyword, step):
+            return
         for registered, pattern, method in _REGISTRY:
             found = pattern.fullmatch(step.text)
             if registered is keyword and found is not None:

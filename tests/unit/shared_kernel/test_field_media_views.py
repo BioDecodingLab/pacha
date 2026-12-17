@@ -7,21 +7,32 @@ deployment that an import reads, with the visits' answers on the camera's clock 
 """
 
 import datetime as dt
+import itertools
 import uuid
 from typing import Final
 
 import pytest
 
 from pacha.media.adapters import MEDIA_STORE_FOLDER
-from pacha.shared_kernel.dtos import CardVisit
-from pacha.shared_kernel.enumerations import DeploymentState, EndCause, VisitAction
+from pacha.shared_kernel.dtos import CardVisit, MediaSummary
+from pacha.shared_kernel.enumerations import (
+    DeploymentState,
+    EndCause,
+    FileState,
+    MediaFileStatus,
+    MediaKind,
+    VisitAction,
+)
 from pacha.shared_kernel.errors import UnknownIdentifierError
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import (
     CameraId,
     CardId,
     DeploymentId,
+    MediaId,
     OrganisationId,
+    PersonId,
+    SequenceId,
     StationId,
     VisitId,
 )
@@ -32,9 +43,11 @@ from pacha.shared_kernel.views import (
     DeploymentView,
     MediaView,
     OrganisationView,
+    PeopleView,
     Visit,
     VisitView,
 )
+from tests.support.clock import FakeClock
 from tests.support.media_world import deployment_view
 from tests.support.module_files import ModuleFiles
 
@@ -371,3 +384,187 @@ def test_a_visit_that_the_register_lacks_answers_an_unknown_identifier(
 
     with pytest.raises(UnknownIdentifierError, match=str(unknown)):
         getattr(view, read)(unknown)
+
+
+# The media of a sequence, as the review screen reads them from Media's file and local store
+# (UC-16 main.1, E4; D-956, D-968).
+
+SEQUENCE: Final = SequenceId(uuid.UUID("0190f2a4-7c3e-7d1a-9b2c-3d4e5f600020"))
+OTHER_SEQUENCE: Final = SequenceId(uuid.UUID("0190f2a4-7c3e-7d1a-9b2c-3d4e5f600021"))
+TAKEN: Final = dt.datetime(2029, 3, 5, 21, 14, 3, tzinfo=dt.UTC)
+_FALLING = itertools.count(10**9, -1)
+
+
+def _keep_medium(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One medium has these parts.
+    files: ModuleFiles,
+    sequence: SequenceId,
+    name: str,
+    state: FileState,
+    *,
+    taken: dt.datetime = TAKEN,
+    in_store: bool = True,
+    kind: MediaKind = MediaKind.STILL,
+    duration: int | None = None,
+) -> MediaId:
+    """Record one medium of a sequence in Media's file and, when asked, its file in the store."""
+    # The identifiers fall as media are kept, so the first medium kept has the largest one and an
+    # order by identifier alone puts the media in reverse.
+    medium = MediaId(uuid.UUID(int=next(_FALLING)))
+    # Each medium has its own file, so a file in the store never stands for another medium's.
+    store_path = f"ST07_R1/{medium}-{name}"
+    files.arrange(Module.MEDIA, "media", {"id": str(medium), "kind": kind, "file_state": state})
+    files.arrange(
+        Module.MEDIA,
+        "card_medium",
+        {
+            "id": str(medium),
+            "file_name": name,
+            "timestamp": taken,
+            "sequence": str(sequence),
+            "store_path": store_path,
+            "duration": duration,
+        },
+    )
+    if in_store:
+        target = files.folder / MEDIA_STORE_FOLDER / store_path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b"\xff\xd8")
+    return medium
+
+
+def test_each_file_state_gives_its_status_and_a_file_outside_the_store_is_not_on_this_computer(
+    module_files: ModuleFiles,
+) -> None:
+    # The mark of a lost, damaged, binned or erased file decides whatever the store holds, so
+    # each of those files lies in the store here, and the whole one that the store lacks reads
+    # «not on this computer».
+    marks = {
+        FileState.AVAILABLE: None,
+        FileState.UNVERIFIED: None,
+        FileState.UNREADABLE: MediaFileStatus.DAMAGED,
+        FileState.LOST: MediaFileStatus.MISSING,
+        FileState.IN_THE_RECYCLE_BIN: MediaFileStatus.IN_RECYCLE_BIN,
+        FileState.ERASED: MediaFileStatus.ERASED,
+    }
+    media = {
+        state: _keep_medium(module_files, SEQUENCE, f"{place}.JPG", state)
+        for place, state in enumerate(marks)
+    }
+    absent = _keep_medium(module_files, SEQUENCE, "9.JPG", FileState.AVAILABLE, in_store=False)
+
+    shown = _media_view(module_files).summaries(SEQUENCE)
+
+    assert {each.medium: each.status for each in shown} == {
+        **{medium: marks[state] for state, medium in media.items()},
+        absent: MediaFileStatus.NOT_ON_THIS_COMPUTER,
+    }
+
+
+def test_the_media_of_a_sequence_come_in_the_camera_s_order_with_their_kind_and_length(
+    module_files: ModuleFiles,
+) -> None:
+    # The files are written in an order that differs from the order of their times and names, and
+    # two of them share a moment, so only the camera's order sorts them (UC-16 main.1).
+    later = _keep_medium(
+        module_files, SEQUENCE, "c.JPG", FileState.AVAILABLE, taken=TAKEN + dt.timedelta(seconds=2)
+    )
+    clip = _keep_medium(
+        module_files,
+        SEQUENCE,
+        "a.MP4",
+        FileState.AVAILABLE,
+        taken=TAKEN - dt.timedelta(seconds=9),
+        kind=MediaKind.CLIP,
+        duration=12_500_000,
+    )
+    first = _keep_medium(module_files, SEQUENCE, "a.JPG", FileState.AVAILABLE)
+    second = _keep_medium(module_files, SEQUENCE, "b.JPG", FileState.AVAILABLE)
+    _keep_medium(module_files, OTHER_SEQUENCE, "z.JPG", FileState.AVAILABLE)
+
+    shown = _media_view(module_files).summaries(SEQUENCE)
+
+    assert shown == [
+        MediaSummary(
+            medium=clip,
+            kind=MediaKind.CLIP,
+            taken_at=TAKEN - dt.timedelta(seconds=9),
+            status=None,
+            duration=dt.timedelta(seconds=12.5),
+        ),
+        MediaSummary(
+            medium=first, kind=MediaKind.STILL, taken_at=TAKEN, status=None, duration=None
+        ),
+        MediaSummary(
+            medium=second, kind=MediaKind.STILL, taken_at=TAKEN, status=None, duration=None
+        ),
+        MediaSummary(
+            medium=later,
+            kind=MediaKind.STILL,
+            taken_at=TAKEN + dt.timedelta(seconds=2),
+            status=None,
+            duration=None,
+        ),
+    ]
+
+
+def test_a_sequence_that_media_s_file_lacks_has_no_media(module_files: ModuleFiles) -> None:
+    _keep_medium(module_files, OTHER_SEQUENCE, "z.JPG", FileState.AVAILABLE)
+
+    assert _media_view(module_files).summaries(SEQUENCE) == []
+
+
+def test_a_sequence_lies_here_only_when_every_file_of_it_lies_in_the_store(
+    module_files: ModuleFiles,
+) -> None:
+    whole, part, none = (SequenceId(uuid.uuid4()) for _ in range(3))
+    for name in ("a.JPG", "b.JPG"):
+        _keep_medium(module_files, whole, name, FileState.AVAILABLE)
+    _keep_medium(module_files, part, "a.JPG", FileState.AVAILABLE)
+    _keep_medium(module_files, part, "b.JPG", FileState.AVAILABLE, in_store=False)
+    _keep_medium(module_files, none, "a.JPG", FileState.AVAILABLE, in_store=False)
+    view = _media_view(module_files)
+
+    here = {
+        name: view.holds_here(sequence)
+        for name, sequence in (("whole", whole), ("part", part), ("none", none))
+    }
+
+    assert here == {"whole": True, "part": False, "none": False}
+
+
+def test_a_sequence_with_no_medium_does_not_lie_here(module_files: ModuleFiles) -> None:
+    _keep_medium(module_files, OTHER_SEQUENCE, "z.JPG", FileState.AVAILABLE)
+
+    assert _media_view(module_files).holds_here(SEQUENCE) is False
+
+
+# The name that PACHA shows beside a person's work (UC-16 main.4, D-810).
+
+NAMED: Final = PersonId(uuid.UUID("0190f2a4-7c3e-7d1a-9b2c-3d4e5f600030"))
+UNNAMED: Final = PersonId(uuid.UUID("0190f2a4-7c3e-7d1a-9b2c-3d4e5f600031"))
+STRANGER: Final = PersonId(uuid.UUID("0190f2a4-7c3e-7d1a-9b2c-3d4e5f600032"))
+
+
+def _people_view(files: ModuleFiles) -> PeopleView:
+    files.arrange(
+        Module.SYNCHRONISATION,
+        "person",
+        {"id": str(NAMED), "display_name": "Freya"},
+        {"id": str(UNNAMED), "display_name": None},
+    )
+    return PeopleView(files.owner_file(Module.SYNCHRONISATION), FakeClock())
+
+
+def test_a_person_shows_her_display_name_and_nothing_while_her_file_has_none(
+    module_files: ModuleFiles,
+) -> None:
+    view = _people_view(module_files)
+
+    assert (view.display_name_of(NAMED), view.display_name_of(UNNAMED)) == ("Freya", "")
+
+
+def test_an_unknown_person_has_no_display_name(module_files: ModuleFiles) -> None:
+    view = _people_view(module_files)
+
+    with pytest.raises(UnknownIdentifierError):
+        view.display_name_of(STRANGER)

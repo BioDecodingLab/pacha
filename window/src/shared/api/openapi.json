@@ -39011,7 +39011,7 @@
       },
       "PlaceSummary": {
         "additionalProperties": false,
-        "description": "Holds the place summary, a part of the sequence under review.",
+        "description": "Holds the place summary, a part of the sequence under review.\n\nThe height band stays empty when the station has no altitude (D-874), as it does in\nSequencePlace and StationPlace.",
         "properties": {
           "date": {
             "format": "date",
@@ -39019,7 +39019,14 @@
             "type": "string"
           },
           "height_band": {
-            "$ref": "#/components/schemas/HeightBand"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HeightBand"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "station": {
             "title": "Station",

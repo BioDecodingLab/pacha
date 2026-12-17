@@ -144,3 +144,12 @@ def test_a_version_that_marks_a_species_sensitive_reopens_its_final_field() -> N
     judgement = judge(answers, UNMARKED, RuleVersions(unmarked, ((_key(10), FIRST),)))
 
     assert (judgement.state, judgement.names_sensitive_species) == (FieldState.OPEN, True)
+
+
+def test_the_newest_version_is_the_one_that_arrived_last_whatever_the_order_given() -> None:
+    second = _version(dataclasses.replace(DEFAULT_RULE, minimum_agreeing_people=4))
+    third = _version(dataclasses.replace(DEFAULT_RULE, minimum_agreeing_people=5))
+
+    versions = RuleVersions(FIRST, ((_key(20), third), (_key(10), second)))
+
+    assert (versions.newest(), RuleVersions(FIRST).newest()) == (third, FIRST)

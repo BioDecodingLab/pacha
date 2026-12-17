@@ -13,7 +13,14 @@ from typing import Self
 
 from pacha.annotation.domain import Escalation
 from pacha.shared_kernel.dtos import Answer, BoxSummary, TrackEdit
-from pacha.shared_kernel.enumerations import AnswerKind, BoxOrigin, FieldReaders, Role, TrackKind
+from pacha.shared_kernel.enumerations import (
+    AnswerKind,
+    BoxOrigin,
+    FieldReaders,
+    Role,
+    TaxonRank,
+    TrackKind,
+)
 from pacha.shared_kernel.files import to_column
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
@@ -28,7 +35,7 @@ from pacha.shared_kernel.identifiers import (
 )
 from pacha.shared_kernel.records import Record, new_record_id
 from tests.support.annotation import KEY, PartitionWorld, wording_of
-from tests.support.answers import START
+from tests.support.answers import START, insert_row
 from tests.support.take import Offer, Scene
 
 
@@ -166,21 +173,28 @@ class ReviewScene:  # pylint: disable=too-many-instance-attributes  # One scene 
         Returns:
             The new row.
         """
-        track, row = TrackId(uuid.uuid4()), FieldOfASequenceId(uuid.uuid4())
+        track = TrackId(uuid.uuid4())
         with self.world.own.transaction() as connection:
             connection.execute(
                 "INSERT INTO track (id, number, kind, origin, sequence, individual)"
                 " VALUES (?, 2, 'animal', 'drawn', ?, NULL)",
                 (str(track), str(self.sequence)),
             )
-            connection.execute(
-                "INSERT INTO field_of_a_sequence (id, state, lead, answers_still_needed,"
-                " needs_another_expert, final_under_waiver, names_sensitive_species,"
-                " disputed_blank, sequence, shown_by, field, track)"
-                " VALUES (?, 'Open', 0.0, 1, 0, 0, 0, 0, ?, '[]', ?, ?)",
-                (str(row), str(self.sequence), str(self.observation_field), str(track)),
-            )
-        return row
+        return self.add_row(self.observation_field, track)
+
+    def add_row(
+        self, observation_field: ObservationFieldId, track: TrackId | None
+    ) -> FieldOfASequenceId:
+        """Add the row of a field of the first sequence, Open and waiting for one answer.
+
+        Args:
+            observation_field: The observation field.
+            track: The track that the row labels, or None for a field asked once per sequence.
+
+        Returns:
+            The new row.
+        """
+        return insert_row(self.world, self.sequence, observation_field, track)
 
     def another_expert(self, *roles: Role) -> PersonId:
         """Make another active person who holds these roles, an expert when none is given.
@@ -265,11 +279,18 @@ class ReviewScene:  # pylint: disable=too-many-instance-attributes  # One scene 
             )
 
     def value_answer(
-        self, *, comment: str | None = None, tracks: tuple[TrackEdit, ...] = ()
+        self,
+        *,
+        value: FieldValueId | None = None,
+        rank: TaxonRank | None = None,
+        comment: str | None = None,
+        tracks: tuple[TrackEdit, ...] = (),
     ) -> Answer:
-        """Give her answer that chooses the first plain value.
+        """Give her answer that chooses a value of the list field.
 
         Args:
+            value: The value she chooses; the first plain value when None.
+            rank: The rank at which she names it, or None.
             comment: Her comment, or None.
             tracks: The boxes she fixed or drew.
 
@@ -278,8 +299,8 @@ class ReviewScene:  # pylint: disable=too-many-instance-attributes  # One scene 
         """
         return Answer(
             kind=AnswerKind.VALUE,
-            value=str(self.values[0]),
-            rank=None,
+            value=str(value or self.values[0]),
+            rank=rank,
             count=None,
             comment=comment,
             tracks=tracks,
@@ -298,13 +319,18 @@ class ReviewScene:  # pylint: disable=too-many-instance-attributes  # One scene 
         return Answer(kind=kind, value=None, rank=None, count=None, comment=comment, tracks=())
 
     def drawn(
-        self, kind: TrackKind = TrackKind.ANIMAL, *, track: TrackId | None = None
+        self,
+        kind: TrackKind = TrackKind.ANIMAL,
+        *,
+        track: TrackId | None = None,
+        media: tuple[MediaId, ...] | None = None,
     ) -> TrackEdit:
         """Give the edit of a track on which she placed one box on each medium.
 
         Args:
             kind: What the track shows.
             track: The track; the scene's own when None.
+            media: The media that take a box; the two media of the scene when None.
 
         Returns:
             The edit.
@@ -321,7 +347,7 @@ class ReviewScene:  # pylint: disable=too-many-instance-attributes  # One scene 
                     bbox_height=0.5,
                     origin=BoxOrigin.PLACED_BY_PERSON,
                 )
-                for medium in self.media
+                for medium in media or self.media
             ),
         )
 

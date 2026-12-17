@@ -33,6 +33,7 @@ _REGISTRY: Final[list[tuple[Keyword, re.Pattern[str], Callable[..., None]]]] = [
 # The flows that wait, each with the views that its steps read and no merged task fills.
 _WAITING: Final = {
     "main": "PeopleView, PendingWorkView and the views that count the week's work",
+    "V1": "a review batch of 62 doubtful fields in the shell's world, which no task arranges yet",
     "V3": "PeopleView and SearchView",
     "V5": "PeopleView, whose awaiting_role no handler writes yet",
     "V6": (

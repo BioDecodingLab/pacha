@@ -71,6 +71,7 @@ from pacha.shared_kernel.identifiers import (
 )
 from pacha.shared_kernel.records import Record
 from tests.acceptance.steps.scenario import PENDING, Step
+from tests.scenario_bindings.annotation.uc_02_complete import SEQUENCES, CompleteSteps
 from tests.support.annotation import PartitionWorld, wording_of
 from tests.support.annotation_founding import founding_record
 from tests.support.answers import START, AnswerScene, given_value, unseen
@@ -79,7 +80,7 @@ _BAND: Final = HeightBand(from_metres=3500, to_metres=4000)
 """The invented 500 m band of station KUY03's altitude, which the main flow shows (UC-02 main.2)."""
 # The dictionary gives the ready doubt in English; the screen and the record carry its Spanish.
 _READY_TEXTS: Final = {"I don't know": READY_DOUBT}
-_MINE: Final = frozenset({"main", "V2", "V3", "V11", "V20", "E5", "E8", "E12"})
+_MINE: Final = frozenset({"main", "V2", "V3", "V11", "V19", "V20", "E5", "E8", "E12"})
 """The flows whose steps this binding performs; every other flow reports pending."""
 # The reason each other flow waits; a flow absent here waits for the task of its own operations.
 _WAITING: Final = {
@@ -112,7 +113,7 @@ _CONNECT_TIME: Final = dt.datetime(2030, 1, 8, 12, 0, tzinfo=dt.UTC)
 _AN_HOUR: Final = dt.timedelta(hours=1)
 # The batch of the main flow holds the answered sequence and the 105 left after it (UC-02 main.4),
 # and V11's batch holds the clip and one sequence after it (UC-02 V11.1).
-_SEQUENCES: Final = {"main": 106, "V11": 2}
+_SEQUENCES: Final = {"main": 106, "V11": 2, "V19": SEQUENCES}
 _DEFINITION: Final = "Se desplaza paso a paso, sin prisa"
 """The invented one-line definition of the behaviour «Camina» (UC-02 main.2)."""
 # The extra fields that a background names, with the Camtrap DP column each fills (D-083).
@@ -152,6 +153,11 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
     refused: bool = False
     preview: CommentPreview | None = None
     landed: set[object] = field(default_factory=set)
+    complete: CompleteSteps = field(init=False)
+
+    def __post_init__(self) -> None:
+        """Make the steps of V19, over this world."""
+        self.complete = CompleteSteps(self)
 
     @classmethod
     @contextmanager
@@ -169,6 +175,11 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
 
     @property
     def _scene(self) -> AnswerScene:
+        return self.scene_now
+
+    @property
+    def scene_now(self) -> AnswerScene:
+        """Nora's batch, once the background identifies her."""
         if self.scene is None:
             message = "the background identifies Nora before any other step"
             raise AssertionError(message)
@@ -177,6 +188,10 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
     @property
     def _service(self) -> Annotation:
         return self.world.service
+
+    def land_what_was_written(self) -> None:
+        """Let every record that the service wrote since the last arrival arrive, in order."""
+        self._land_what_was_written()
 
     def _land_what_was_written(self) -> None:
         # The cloud store receives the batch, the take and the answers in the order written.
@@ -214,6 +229,8 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
             step: The step to arrange.
         """
         _refuse_other_flows(step)
+        if self.complete.given(step):
+            return
         text = step.text
         arrange: dict[str, Callable[[Step], None]] = {
             "an organisation with the default consensus rule": self._found,
@@ -442,6 +459,8 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
             step: The step to perform.
         """
         _refuse_other_flows(step)
+        if self.complete.when(step):
+            return
         text = step.text
         acts: dict[str, Callable[[Step], None]] = {
             "Nora flags the species and writes no doubt": self._flag,
@@ -618,6 +637,9 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
             pytest.skip.Exception: The step reads a rule that a later task builds.
         """
         _refuse_other_flows(step)
+        completed = self.complete.then(step)
+        if completed is not None:
+            return completed
         holds: dict[str, Callable[[Step], bool]] = {
             'the doubt of the flag reads "I don\'t know"': self._ready_doubt,
             "PACHA counts 1 from the track": self._count,

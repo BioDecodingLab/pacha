@@ -13,6 +13,19 @@ from pacha.annotation.consensus.rule import PEOPLE_OF_AN_EXPERT, Points, Standin
 
 
 @dataclass(frozen=True)
+class Mix:
+    """One mix of further agreeing answers that would make a field Final (UC-16 main.2).
+
+    Attributes:
+        experts: The further agreeing experts or specialists.
+        annotators: The further agreeing annotators beside them.
+    """
+
+    experts: int
+    annotators: int
+
+
+@dataclass(frozen=True)
 class ExpertsDemand:
     """The experts that a sensitive species' species field needs among those who agree (D-741).
 
@@ -155,6 +168,33 @@ class Demand:
         beside = standing.annotators >= experts.annotators_beside_one_expert
         wanted = min(experts.experts, 1) if beside else experts.experts
         return max(needed, wanted - standing.experts)
+
+    def mixes_for(self, standing: Standing, *, annotators: int, experts: int) -> tuple[Mix, ...]:
+        """List the mixes of further agreeing answers that would make a standing meet the demand.
+
+        Without experts in the demand, annotators alone or experts alone suffice, so there are
+        up to two mixes. A sensitive species' species field also needs its experts, so each mix
+        names the experts it adds and the annotators beside them, as ``still_for`` counts them:
+        «an expert's and an annotator's, or two from experts» (UC-16 main.2, D-741).
+
+        Args:
+            standing: The standing of the neediest contest of the field.
+            annotators: The annotators that an annotation batch takes; 0 while the field waits
+                for an expert, whose answer alone ends the hold (D-246).
+            experts: The experts that a review batch takes, at least one.
+
+        Returns:
+            The mixes, the fewest experts first; never empty.
+        """
+        if self.experts is None:
+            alone = Mix(experts=experts, annotators=0)
+            return (Mix(experts=0, annotators=annotators), alone) if annotators else (alone,)
+        demanded = self.experts
+        added = sorted({max(demanded.experts - standing.experts, 0), max(1 - standing.experts, 0)})
+        return tuple(
+            Mix(experts=each, annotators=self._answers_with(each, standing, demanded) - each)
+            for each in added
+        )
 
     def _annotators_short(self, lead: Points, people: int) -> int:
         return max(

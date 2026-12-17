@@ -15,8 +15,10 @@ The following steps report pending, each at the step that names work no merged t
   store (VerdictView.get_verdict, still a skeleton) and a reaction that drops the take's rows.
 - The refusal while the cloud store does not answer, which the boundary of the local API and the
   outbox of Synchronisation and membership own (UC-01 E6, D-370).
-- The whole of V1, which raises the target of the consensus rule through update_consensus_rule
-  and which task Q-A4 names with the review queue.
+- V1's step that states the lead of 4.04 points. The scenario gives each person a reliability of
+  her own, and the rule counts each answer at its role's starting reliability until a calibration
+  learns the person's (D-695, D-940), so the steps before it arrange the four review batches
+  (tests/scenario_bindings/annotation/offer_review.py) and the flow pends there.
 """
 
 import hashlib

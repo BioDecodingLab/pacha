@@ -38,13 +38,14 @@ from dataclasses import dataclass, replace
 from enum import StrEnum
 from typing import Final
 
-from pacha.annotation.consensus.demand import Demand, ExpertsDemand
+from pacha.annotation.consensus.demand import Demand, ExpertsDemand, Mix
 from pacha.annotation.consensus.experts import ExpertsOnHand
 from pacha.annotation.consensus.rule import (
     EXPERT_ROLES,
     CountedAnswer,
     FieldShape,
     NotCountedAnswer,
+    OptionVote,
     Points,
     Rule,
     Standing,
@@ -52,6 +53,7 @@ from pacha.annotation.consensus.rule import (
     casts_vote,
     contest_of,
     current,
+    deciding_options,
     value_option,
 )
 from pacha.shared_kernel.enumerations import AnswerKind, FieldKind, FieldState, FinalKind, Role
@@ -103,9 +105,9 @@ class FieldHistory:
         final_since: The arrival at which the field last became Final, or None while it is
             not Final. The draw of the random check reads it (D-1085).
         flag: The latest spell in which a flag made the field wait for an expert, or None. The
-            field waits while a flag holds it Open (D-246), and while it stays Final under the
-            waiver of the flag's expert, until an expert's or a specialist's answer arrives
-            (D-251, D-273).
+            field waits while a flag stands and the field is not Final, even after an expert
+            answered it (UC-06 V5), and while it stays Final under the waiver of the flag's
+            expert, until an expert's or a specialist's answer arrives (D-251, D-273).
         sensitive: The latest spell in which a sensitive species' species made the field wait
             for the experts, or None. The field waits once the annotators who agree on it sent
             it to them (D-944), and while it stays Final under the waiver of the experts
@@ -163,6 +165,11 @@ class FieldJudgement:  # pylint: disable=too-many-instance-attributes  # The der
             as `final_number` is read for a Final field (D-530). None means one of five cases: a
             tie among the numbers or between numbers and not visible, a leading not visible or
             unknown, a field with no vote, a Final field, or a field that takes no number.
+        mixes: The mixes of further agreeing experts and annotators that would each make the
+            field Final, which UC-16 shows beside the field; none for a Final field.
+        options: What each option of the contest that holds the field's lead back received, the
+            leading option first, which UC-16 shows after an answer (main.4). The vote that
+            decides the field adds them, so the screen never sums the points again (D-1046).
     """
 
     state: FieldState
@@ -182,6 +189,8 @@ class FieldJudgement:  # pylint: disable=too-many-instance-attributes  # The der
     more_experts: int = 0
     values_ahead: frozenset[FieldValueId] = frozenset()
     number_ahead: float | None = None
+    mixes: tuple[Mix, ...] = ()
+    options: tuple[OptionVote, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -213,6 +222,16 @@ class RuleVersions:
 
     first: RuleVersion
     later: tuple[tuple[ArrivalKey, RuleVersion], ...] = ()
+
+    def newest(self) -> RuleVersion:
+        """Give the version in force after the last arrival, which the screens that read a vote use.
+
+        Returns:
+            The later version with the latest arrival, or the first version when none arrived.
+        """
+        if not self.later:
+            return self.first
+        return max(self.later, key=lambda arrival: arrival_order(arrival[0]))[1]
 
 
 @dataclass(frozen=True)
@@ -248,11 +267,14 @@ class _Need:
         answers: The fewest further agreeing answers, whatever their roles.
         annotators: The further agreeing annotators that an annotation batch takes.
         experts: The further agreeing experts or specialists that a review batch takes.
+        mixes: The mixes of experts and annotators that each make the field Final, which the
+            review screen names without naming the value they would agree on (UC-16 main.2).
     """
 
     answers: int
     annotators: int
     experts: int
+    mixes: tuple[Mix, ...] = ()
 
 
 _NOTHING_NEEDED: Final = _Need(answers=0, annotators=0, experts=0)
@@ -274,8 +296,9 @@ class _Weighing:  # pylint: disable=too-many-instance-attributes  # Each part a 
     final_blank: bool
     disputed: bool
     values: frozenset[FieldValueId] = frozenset()
-    flag_holds: bool = False
+    flag_stands: bool = False
     sent_to_experts: bool = False
+    options: tuple[OptionVote, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -412,6 +435,7 @@ class _Scales:
                 # Each standing names the values of its leading option, so together they hold
                 # the one value, or each value found present (A84, D-688).
                 values=frozenset(value for standing in standings for value in standing.values),
+                options=deciding_options(standings),
             )
         # Only experts' unknown answers vote for unknown, so a leading unknown waits for an
         # expert (D-914). A sensitive species waits only while no expert agrees on the leader,
@@ -431,8 +455,9 @@ class _Scales:
             final_blank=False,
             disputed=case.disputed,
             values=values,
-            flag_holds=case.flag and not waiver.flag,
+            flag_stands=case.flagged and not waiver.flag,
             sent_to_experts=_sent_to_experts(demand.experts, standings[0]),
+            options=deciding_options(standings),
         )
 
     def only_under_waiver(self, arrived: _Arrived, reading: _Weighing) -> bool:
@@ -558,11 +583,14 @@ def _history(steps: Sequence[_Step]) -> FieldHistory:
 
 
 def _waits_for_flag(step: _Step) -> bool:
-    # A Final field needs no expert any more, unless it became Final only because the flag's
-    # expert was waived: it then waits for the first expert, still Final (D-731, D-251, D-273).
+    # A field that is not Final stays in the queue while a flag stands, even after an expert
+    # answered it, since it leaves only when it becomes Final or when the answers that made it
+    # doubtful are discarded (UC-06 V5, UC-16 postcondition). A Final field needs no expert any
+    # more, unless it became Final only because the flag's expert was waived: it then waits for
+    # the first expert, still Final (D-731, D-251, D-273).
     if step.ground is not None:
         return step.waived.flag
-    return step.reading.flag_holds
+    return step.reading.flag_stands
 
 
 def _waits_for_sensitive(step: _Step) -> bool:
@@ -648,6 +676,7 @@ def judge(
             final_values=now.values,
             final_blank=now.final_blank,
             history=history,
+            options=now.options,
         )
     stood = steps[-1].ground if steps else None
     if stood is not None:
@@ -669,6 +698,8 @@ def judge(
         more_experts=now.need.experts,
         values_ahead=now.values,
         number_ahead=now.number,
+        mixes=now.need.mixes,
+        options=now.options,
     )
 
 
@@ -693,6 +724,9 @@ class _Case:
         blank_leads: The blank leads the vote.
         disputed: Someone answered blank, and an animal answer or a detection disputes it.
         flag: A flag or an annotator's unknown waits for an expert's answer.
+        flagged: A flag or an annotator's unknown stands among the current answers, whether or not
+            an expert has answered since. The field's queue entry waits while it stands and the
+            field is not Final (UC-06 V5).
         hold: The field waits for an expert's answer before it may become Final.
         strict: A species field where a current answer names a sensitive species (D-948).
     """
@@ -700,6 +734,7 @@ class _Case:
     blank_leads: bool
     disputed: bool
     flag: bool
+    flagged: bool
     hold: bool
     strict: bool
 
@@ -735,11 +770,13 @@ class _Case:
         # An expert's or a specialist's own answer, with no doubt on it, ends the hold of a
         # flag and of a disputed blank; the rule then decides as usual (D-246).
         answered = any(given.role in EXPERT_ROLES and not given.flagged for given in kept)
-        flag = not answered and any(_flags(given) for given in kept)
+        flagged = any(_flags(given) for given in kept)
+        flag = not answered and flagged
         return cls(
             blank_leads=blank_leads,
             disputed=disputed,
             flag=flag,
+            flagged=flagged,
             hold=(flag and not waiver.flag) or (disputed and blank_leads and not answered),
             strict=shape.kind is FieldKind.SPECIES and names_sensitive_species(kept, shape),
         )
@@ -800,7 +837,9 @@ class _Case:
         # The field is not Final as it stands, so it needs at least one more answer and at least
         # one more expert. Three agreeing annotators beside a flag meet the rule, yet the field
         # waits for the expert who ends the hold (D-246).
-        return _Need(max(still, 1), annotators, max(experts, 1))
+        neediest = max(standings, key=demand.still_for)
+        mixes = demand.mixes_for(neediest, annotators=annotators, experts=max(experts, 1))
+        return _Need(max(still, 1), annotators, max(experts, 1), mixes)
 
 
 def _standing_final(
@@ -829,6 +868,7 @@ def _standing_final(
         disputed_blank=disputed,
         final_values=weighing.values,
         final_blank=weighing.final_blank,
+        options=now.options,
     )
 
 
