@@ -56,6 +56,8 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final
 
+from pacha.annotation.batch_fields import FieldHistory
+from pacha.annotation.batch_recount import AskedFieldRows, CompleteSequences
 from pacha.annotation.defaults import DEFAULT_FIELDS
 from pacha.annotation.domain import (
     FieldValue,
@@ -69,19 +71,19 @@ from pacha.annotation.field_rules import holds_name, is_given, names_of
 from pacha.annotation.rule_records import mark_species
 from pacha.annotation.versions import CatalogueVersion, chain_of, normal_wording
 from pacha.shared_kernel.enumerations import (
-    BatchState,
     FieldKind,
     TaxonRank,
     ThreatCategoryProposalState,
 )
 from pacha.shared_kernel.files import OwnFile, to_column
-from pacha.shared_kernel.identifiers import OrganisationId, RecordId
+from pacha.shared_kernel.identifiers import ObservationFieldId, OrganisationId, RecordId
 from pacha.shared_kernel.records import Record, Verdict
 from pacha.shared_kernel.values import ArrivalKey, Interval, MultilingualText
 
 # The fields that PACHA gives, by the Camtrap DP column that only they carry. A version never
 # changes that column, so it names the field whatever name the field's row shows (D-1098).
 _GIVEN_BY_COLUMN: Final = {default.camtrap_column: default for default in DEFAULT_FIELDS}
+_COLUMN_OF_ROLE: Final = {default.role: default.camtrap_column for default in DEFAULT_FIELDS}
 OBSERVATION_FIELD: Final = ObservationField.record_type
 FIELD_VALUE: Final = FieldValue.record_type
 SPECIES: Final = Species.record_type
@@ -123,13 +125,6 @@ _INSERT_SPECIES: Final = (
     "INSERT INTO species (id, scientific_name, rank, feeding_guild, sensitive,"
     ' identified_individually, taxonomic_group, "group") VALUES (?, ?, ?, ?, 0, 0, ?, NULL)'
     " ON CONFLICT (id) DO NOTHING"
-)
-# An open annotation batch asks a field through a row that the batch's own record gave. The
-# retirement of the field takes the row away, and the batch then judges its sequences again
-# (UC-43 Update step 4, D-904).
-_LEAVE_OPEN_BATCHES: Final = (
-    "DELETE FROM annotation_batch_asked_fields WHERE observation_field = ?"
-    " AND annotation_batch IN (SELECT id FROM batch WHERE state = ?)"
 )
 # A proposal row shows once its species row does. The state, the reason of a rejection and the rule
 # version that accepted it belong to later records, so a row that exists stays as it is (D-946).
@@ -193,6 +188,15 @@ def _is_removed(head: tuple[CatalogueVersion, dict[str, object]] | None) -> bool
 
 def _uuid(body: Mapping[str, object], name: str) -> uuid.UUID:
     return uuid.UUID(str(body[name]))
+
+
+def _depends_on(body: Mapping[str, object]) -> frozenset[ObservationFieldId]:
+    # A deletion's body names no dependency, and a version's body lists the fields it depends on.
+    named = body.get("depends_on", [])
+    if not isinstance(named, list):
+        message = f"a field's record lists the fields it depends on, not {named!r}"
+        raise TypeError(message)
+    return frozenset(ObservationFieldId(uuid.UUID(str(each))) for each in named)
 
 
 def _json(value: object) -> str:
@@ -747,18 +751,50 @@ class FieldRows:
         body = chain[-1][1]
         return REMOVED in body or bool(body["retired"])
 
-    def leave_open_batches(self, field: uuid.UUID) -> None:
-        """Take a retired or deleted field out of the open annotation batches that ask it.
+    def history(self, field: uuid.UUID) -> FieldHistory:
+        """Give what the versions of a field that arrived say about its end and its dependencies.
 
-        A field whose retirement or deletion did not arrive stays where it is, and a batch that
-        is not open keeps the field that its answers were given to (UC-43 Update step 4, Delete
-        step 2).
+        Only the versions that arrived count, since a version that waits is on its author's
+        computer alone and every other computer would judge a batch without it (D-370). A field
+        that PACHA gave names its dependencies in the founding's defaults until a version changes
+        them, so a change of the given field's dependencies still knows what it replaced.
 
         Args:
-            field: The field.
+            field: The observation field.
+
+        Returns:
+            Whether it ended, the fields it depended on first, those it depends on now and every
+            field that any version named.
         """
-        if self.has_ended(field):
-            self._connection.execute(_LEAVE_OPEN_BATCHES, (str(field), BatchState.OPEN.value))
+        chain = self.chain(field, arrived_only=True)
+        first = self._given_dependencies(field) if is_given(field) else frozenset()
+        ever = set(first)
+        for number, (_version, body) in enumerate(chain):
+            named = _depends_on(body)
+            if number == 0 and not is_given(field):
+                first = named
+            ever |= named
+        now = _depends_on(chain[-1][1]) if chain else first
+        ended = bool(chain) and (REMOVED in chain[-1][1] or bool(chain[-1][1]["retired"]))
+        return FieldHistory(ended=ended, first=first, now=now, ever=frozenset(ever))
+
+    def _given_dependencies(self, field: uuid.UUID) -> frozenset[ObservationFieldId]:
+        # The fields that PACHA gave an organisation depend on each other as the defaults say, and
+        # each is found by the Camtrap DP column that only it carries (D-1098, D-805).
+        row = self._connection.execute(
+            "SELECT camtrap_column, organisation FROM observation_field WHERE id = ?", (str(field),)
+        ).fetchone()
+        if row is None or row[0] not in _GIVEN_BY_COLUMN:
+            return frozenset()
+        columns = [_COLUMN_OF_ROLE[role] for role in _GIVEN_BY_COLUMN[str(row[0])].depends_on]
+        return frozenset(
+            ObservationFieldId(uuid.UUID(str(found[0])))
+            for column in columns
+            for found in self._connection.execute(
+                "SELECT id FROM observation_field WHERE camtrap_column = ? AND organisation = ?",
+                (column, str(row[1])),
+            )
+        )
 
     def _shown(self, field: uuid.UUID) -> bool:
         row = self._connection.execute(
@@ -940,6 +976,7 @@ class ObservationFieldHandler:
         Args:
             own: The module's own file.
         """
+        self._connection = own.connection
         self._rows = FieldRows(own.connection)
 
     def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
@@ -978,10 +1015,15 @@ class ObservationFieldHandler:
             touched.update(self._rows.judge_waiting_creations())
         for each in sorted(touched, key=str):
             self._rows.show_field(each)
-        # A retirement takes effect for the batches when it arrives, and only the versions that
-        # arrived tell whether the field is retired, so a waiting record changes nothing here. A
-        # second handing finds the rows gone (C52 of D-1079).
-        self._rows.leave_open_batches(field)
+        # A retirement, a deletion or a change of dependencies takes effect for the open batches
+        # when its record arrives, and only the versions that arrived count, so a waiting record
+        # changes no batch (D-370). Every open batch reads its fields again, since a field that
+        # it neither recorded nor asks can still change what a recorded field leads to, and each
+        # batch whose rows changed judges its sequences again. The batches ask the same fields and
+        # free the same sequences whichever record came first, and a second handing changes
+        # nothing (C52 of D-1079).
+        for batch in AskedFieldRows(self._connection, self._rows.history).follow_open_batches():
+            CompleteSequences(self._connection).judge_batch(batch, arrival)
 
 
 class FieldValueHandler:

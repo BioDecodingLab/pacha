@@ -62,13 +62,23 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
     Addition(
         "annotation_batch",
         "D-265 and D-580: a change of a batch is a new record that supersedes the last "
-        "one, so the batch keeps the record of its version in force for the next change",
+        "one, so the batch keeps the record of its version in force for the next change; "
+        "D-904 and D-805: it also keeps the fields that its first record asks, so the fields "
+        "it asks now follow from those and from the versions of the fields, in any order; "
+        "D-370 and C52 of D-1079: it says whether its record arrived, since a batch whose record "
+        "waits is on its author's computer alone and frees no sequence there",
         (
             optional(
                 "record",
                 "TEXT",
                 "Optional[RecordId]: the batch's last version",
             ),
+            required(
+                "recorded_fields",
+                "TEXT",
+                "frozenset[ObservationFieldId]: the fields the batch's first record asks",
+            ),
+            flag("arrived", "bool: its first record arrived; false while it waits"),
         ),
     ),
     Addition(
@@ -146,6 +156,13 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
             flag("counts", "bool: 1 when the act was the earliest on each batch it names"),
             required("batches", "TEXT", "JSON list of BatchId: the batches the act names"),
         ),
+    ),
+    Addition(
+        "batch_membership",
+        "D-370 and C52 of D-1079: a membership whose record waits is on its author's computer "
+        "alone, so its sequence leaves the batch as complete only once the record arrived, at "
+        "the stamp that every computer gives",
+        (flag("arrived", "bool: its record arrived; false while it waits"),),
     ),
     Addition(
         "catalogue_version",

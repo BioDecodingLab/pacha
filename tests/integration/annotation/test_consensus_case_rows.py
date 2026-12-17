@@ -271,7 +271,7 @@ def test_a_detection_that_arrives_after_a_final_blank_leaves_it_final_and_disput
 # The reaction and the order of the records.
 
 
-def test_the_judge_names_its_rule_its_queue_and_its_reader_of_the_experts(
+def test_the_judge_names_its_rule_its_queue_its_freeing_and_its_reader_of_the_experts(
     scene: VoteScene, experts: FakeExperts
 ) -> None:
     judged = FieldJudge.over(AnswerHandler, answered_field, scene.world.own, experts=experts)
@@ -280,6 +280,7 @@ def test_the_judge_names_its_rule_its_queue_and_its_reader_of_the_experts(
     assert judged.reaction.endswith(
         " judged by pacha.annotation.consensus.field_states.FieldJudge"
         " queued by pacha.annotation.consensus.review_queue.ReviewQueue"
+        " freeing by pacha.annotation.batch_recount.CompleteSequences"
         " with pacha.annotation.consensus.judgement.judge over answered_field"
         " with tests.support.consensus.FakeExperts"
     )

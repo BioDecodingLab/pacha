@@ -27,7 +27,12 @@ TABLES: Final = Tables(
             '    CHECK ("held_off_offer" IN (0, 1)), -- bool\n'
             '  "priority" INTEGER, -- Optional[int]\n'
             '  "sequences" TEXT NOT NULL, -- set[SequenceId]\n'
-            '  "record" TEXT -- Optional[RecordId]: the batch\'s last version\n'
+            '  "record" TEXT, -- Optional[RecordId]: the batch\'s last version\n'
+            "  -- frozenset[ObservationFieldId]: the fields the batch's first record asks\n"
+            '  "recorded_fields" TEXT NOT NULL,\n'
+            "  -- bool: its first record arrived; false while it waits\n"
+            '  "arrived" INTEGER NOT NULL\n'
+            '    CHECK ("arrived" IN (0, 1))\n'
             ") STRICT"
         ),
         (
@@ -193,7 +198,10 @@ TABLES: Final = Tables(
             '  "freed_because" TEXT, -- Optional[MembershipEnd]\n'
             '  "sequence" TEXT NOT NULL, -- SequenceId\n'
             '  "batch" TEXT NOT NULL, -- A231: AnnotationBatch\n'
-            '  "freeing" TEXT -- A233: Freeing\n'
+            '  "freeing" TEXT, -- A233: Freeing\n'
+            "  -- bool: its record arrived; false while it waits\n"
+            '  "arrived" INTEGER NOT NULL\n'
+            '    CHECK ("arrived" IN (0, 1))\n'
             ") STRICT"
         ),
         (
