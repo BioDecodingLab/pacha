@@ -19,6 +19,15 @@ module shows from what they keep:
   stamp. No handler therefore waits for another record of its act: each rebuilds the field's
   rows from every version the file keeps.
 
+- A value's creation counts only when no other value of the field that arrived and counts holds
+  one of its names first, whatever the capitals and in any language, and, for a species, only when
+  no other species holds its scientific name (UC-43 E1.1, I-72). The judgement follows the one
+  of a field's creation: it happens once, when the record arrives, from the records that arrived
+  before it, and a creation that only waits is judged again at each handing. A creation that waits
+  also reads its author's deletions and renames that wait, which her reads already apply (D-577).
+  The records of one file share one arrival, so each creation of that file is judged again when
+  a deletion or a rename of the file is kept, and one that lost counts once its names are free,
+  whichever record came first (UC-43 Update step 4, D-370).
 - A species is the first record of its value and holds the taxon, which no later version
   changes. A later version of the value is a FieldValue record, and the value's row follows the
   version in force whichever type it has.
@@ -37,6 +46,7 @@ depend only on what the file keeps, so a second handing leaves the same rows (C5
 """
 
 # pylint: disable=duplicate-code  # The catalogue and the fields keep their versions in tables of one shape.
+# pylint: disable=too-many-lines  # The three handlers share FieldRows, which rebuilds every row.
 
 import datetime as dt
 import json
@@ -52,12 +62,18 @@ from pacha.annotation.domain import (
     NumberFieldSetting,
     ObservationField,
     Species,
+    ThreatCategoryProposal,
     wording_from_json,
 )
 from pacha.annotation.field_rules import holds_name, is_given, names_of
 from pacha.annotation.rule_records import mark_species
-from pacha.annotation.versions import CatalogueVersion, chain_of
-from pacha.shared_kernel.enumerations import BatchState, FieldKind, TaxonRank
+from pacha.annotation.versions import CatalogueVersion, chain_of, normal_wording
+from pacha.shared_kernel.enumerations import (
+    BatchState,
+    FieldKind,
+    TaxonRank,
+    ThreatCategoryProposalState,
+)
 from pacha.shared_kernel.files import OwnFile, to_column
 from pacha.shared_kernel.identifiers import OrganisationId, RecordId
 from pacha.shared_kernel.records import Record, Verdict
@@ -72,6 +88,7 @@ SPECIES: Final = Species.record_type
 VALUE_TYPES: Final = (FIELD_VALUE, SPECIES)
 """The record types whose versions make a value: its first record may be a species."""
 NUMBER_FIELD_SETTING: Final = NumberFieldSetting.record_type
+PROPOSAL: Final = ThreatCategoryProposal.record_type
 REMOVED: Final = "removed"
 """The key that only the body of a deletion holds, as ``RemovalRecord.body`` writes it."""
 
@@ -114,6 +131,18 @@ _LEAVE_OPEN_BATCHES: Final = (
     "DELETE FROM annotation_batch_asked_fields WHERE observation_field = ?"
     " AND annotation_batch IN (SELECT id FROM batch WHERE state = ?)"
 )
+# A proposal row shows once its species row does. The state, the reason of a rejection and the rule
+# version that accepted it belong to later records, so a row that exists stays as it is (D-946).
+_SHOW_PROPOSAL: Final = (
+    "INSERT INTO threat_category_proposal (id, threat_list, category, state, rejection_reason,"
+    " proposed_by, accepted_in, species) SELECT ?, ?, ?, ?, NULL, ?, NULL, id FROM species"
+    " WHERE id = ? ON CONFLICT (id) DO NOTHING"
+)
+_PROPOSALS_OF_FIELD: Final = (
+    "SELECT entity, body FROM field_version WHERE record_type = ?"
+    " AND json_extract(body, '$.species') IN (SELECT s.id FROM species s"
+    " JOIN field_value v ON v.id = s.id WHERE v.field = ?) ORDER BY entity"
+)
 # An answer that counts and names the field or the value. The arrival check sets ``counted`` when
 # an answer's record arrives, so an answer that waits in its author's outbox stays out, and every
 # computer judges a deletion alike (UC-43 E3.1, D-370, D-1091). The deletion of a value reads the
@@ -137,6 +166,13 @@ _VERSIONS_OF: Final = (
 _CREATED_FIELDS: Final = (
     "SELECT DISTINCT entity FROM field_version WHERE record_type = ? AND number = 1 AND entity != ?"
 )
+# The creations of a field's values that share one arrival, in the order that the bus hands the
+# records of a file, so that each is judged against the ones before it (D-1091). Version 1 marks
+# a creation, as for the fields above.
+_VALUE_CREATIONS_OF_AN_ARRIVAL: Final = (
+    "SELECT id, entity, body FROM field_version WHERE record_type IN (?, ?) AND number = 1"
+    " AND json_extract(body, '$.field') = ? AND arrived_stamp IS ? ORDER BY id"
+)
 _VERSIONS_OF_FIELD: Final = (
     "SELECT entity, id, number, supersedes, arrived_stamp, counts, body FROM field_version"
     " WHERE record_type IN ({types}) AND json_extract(body, '$.field') = ?"
@@ -148,6 +184,11 @@ def _is_creation(record: Record) -> bool:
     # PACHA gave replaces nothing either, since no record made the field, but its body says
     # version 2 (D-580). Only the body's number tells the two apart.
     return record.superseded_record is None and int(str(record.body.get("version", 1))) == 1
+
+
+def _is_removed(head: tuple[CatalogueVersion, dict[str, object]] | None) -> bool:
+    # A deletion is a version whose body holds the key of the thing it removes (UC-43 Delete).
+    return head is not None and REMOVED in head[1]
 
 
 def _uuid(body: Mapping[str, object], name: str) -> uuid.UUID:
@@ -231,7 +272,7 @@ class FieldRows:
 
     def keep_version(
         self, record: Record, arrival: ArrivalKey | None, entity: uuid.UUID, *, counts: bool
-    ) -> None:
+    ) -> bool:
         """Keep one version's row, unless its record arrived and was judged already.
 
         Args:
@@ -239,14 +280,18 @@ class FieldRows:
             arrival: The record's arrival key, or None while it waits.
             entity: The field, value or setting that it versions.
             counts: The judgement of its arrival.
+
+        Returns:
+            True when the row was written, False when the record had arrived and been judged.
         """
         kept = self._connection.execute(
             "SELECT arrived_stamp FROM field_version WHERE id = ?", (str(record.identifier),)
         ).fetchone()
         if kept is not None and kept[0] is not None:
-            # An arrival is judged once, against what arrived before it; a second handing
-            # meets later arrivals and must not judge it again (C52 of D-1079).
-            return
+            # An arrival is judged once, against what arrived before it and the versions of its
+            # own file; a second handing meets later arrivals and must not judge it again, nor
+            # the creations of its file that its deletion or rename freed (C52 of D-1079).
+            return False
         superseded = record.superseded_record
         self._connection.execute(
             _KEEP_VERSION,
@@ -261,6 +306,7 @@ class FieldRows:
                 int(counts),
             ),
         )
+        return True
 
     def is_overtaken(self, record: Record, entity: uuid.UUID) -> bool:
         """Tell whether a version that arrives lost, to a rival or through the version it replaces.
@@ -360,7 +406,12 @@ class FieldRows:
         return _chain_of_rows(rows, arrived_only=arrived_only, waiting_deletion=waiting_deletion)
 
     def heads(
-        self, record_types: tuple[str, ...], field: uuid.UUID, *, waiting_deletion: bool = False
+        self,
+        record_types: tuple[str, ...],
+        field: uuid.UUID,
+        *,
+        arrived_only: bool = False,
+        waiting_deletion: bool = False,
     ) -> dict[uuid.UUID, tuple[CatalogueVersion, dict[str, object]] | None]:
         """Give the version in force of every value or setting of a field, in one read.
 
@@ -368,6 +419,8 @@ class FieldRows:
             record_types: The types of the entities' records: a value's versions are FieldValue
                 records, and its first record may be a Species; a setting's are its own type.
             field: The field that holds them.
+            arrived_only: Keep only the versions whose record arrived, which every computer holds
+                alike (D-370, D-1091).
             waiting_deletion: Keep a deletion that still waits as an entity's version in force.
 
         Returns:
@@ -381,7 +434,9 @@ class FieldRows:
             grouped.setdefault(uuid.UUID(str(entity)), []).append(tuple(columns))
         heads: dict[uuid.UUID, tuple[CatalogueVersion, dict[str, object]] | None] = {}
         for entity, rows in sorted(grouped.items(), key=lambda item: str(item[0])):
-            chain = _chain_of_rows(rows, arrived_only=False, waiting_deletion=waiting_deletion)
+            chain = _chain_of_rows(
+                rows, arrived_only=arrived_only, waiting_deletion=waiting_deletion
+            )
             heads[entity] = chain[-1] if chain else None
         return heads
 
@@ -435,6 +490,117 @@ class FieldRows:
             for other in self._others(field)
         )
 
+    def is_value_taken(
+        self,
+        field: uuid.UUID,
+        value: uuid.UUID,
+        wording: MultilingualText,
+        scientific: str | None,
+        *,
+        waiting: bool = False,
+    ) -> bool:
+        """Tell whether a value that arrived and counts holds one of the names of a new value.
+
+        An arrival is judged by what every computer holds: the values whose creation arrived and
+        counts, each under the name that its arrived versions leave, and the starting values that
+        PACHA gave, under the name of their default when no version of them arrived. A value that
+        only waits, or whose rename only waits, exists on one computer alone (D-370, D-1091). A
+        value whose deletion arrived and counts holds no name any more (UC-43 Delete).
+
+        A creation that waits is its author's act on her own computer, where her reads already hide
+        the value that her deletion removes and show the name that her rename gives. Her earlier
+        acts reach the cloud before the creation, so its judgement reads them too and stays in
+        step with what she sees (D-577, D-1091).
+
+        Args:
+            field: The field that holds the value.
+            value: The value whose creation is judged.
+            wording: Its name with its translations.
+            scientific: The scientific name of a species, or None for any other value. An empty
+                one is no name, so it holds none.
+            waiting: Whether the creation still waits in its author's outbox.
+
+        Returns:
+            True when another value of the field holds one of its names in any language, retired
+            ones included (I-72), or when another species holds the scientific name (UC-43 E1).
+        """
+        heads = self._judged_heads(field, waiting=waiting)
+        names = names_of(wording)
+        if any(holds_name(other, names) for other in self._arrived_names(field, value, heads)):
+            return True
+        # No command writes a species without its scientific name, yet the arrival judges any record
+        # that passes its check, and an empty text is no name to hold (UC-43 E1).
+        compared = normal_wording(scientific or "")
+        if not compared:
+            return False
+        return any(
+            normal_wording(str(written)) == compared
+            for written in self._arrived_scientific_names(field, value, heads)
+        )
+
+    def _judged_heads(
+        self, field: uuid.UUID, *, waiting: bool
+    ) -> dict[uuid.UUID, tuple[CatalogueVersion, dict[str, object]] | None]:
+        # The version in force of each value that a creation is judged against. A creation that
+        # waits also reads the deletions and renames that wait here, since only its author's
+        # computer holds them and her earlier acts reach the cloud first (D-1091). A value whose own
+        # creation still waits holds no name against it, because a creation that waits may yet
+        # lose to a rival and only the arrivals decide between two (D-370).
+        arrived = self.heads(VALUE_TYPES, field, arrived_only=True)
+        if not waiting:
+            return arrived
+        own = self.heads(VALUE_TYPES, field, waiting_deletion=True)
+        return {
+            entity: head if arrived.get(entity) is not None or is_given(entity) else None
+            for entity, head in own.items()
+        }
+
+    def _arrived_names(
+        self,
+        field: uuid.UUID,
+        value: uuid.UUID,
+        heads: dict[uuid.UUID, tuple[CatalogueVersion, dict[str, object]] | None],
+    ) -> list[MultilingualText]:
+        names = [
+            wording_from_json(head[1]["name"])
+            for entity, head in heads.items()
+            if entity != value and head is not None and not _is_removed(head)
+        ]
+        row = self._connection.execute(
+            "SELECT camtrap_column FROM observation_field WHERE id = ?", (str(field),)
+        ).fetchone()
+        if row is None or row[0] is None:
+            return names
+        # A starting value with no arrived version holds the name that the founding gave it. Its
+        # row may show a rename that only waits here, which the other computers have not seen.
+        default = _GIVEN_BY_COLUMN[str(row[0])].values
+        for identifier, position in self._connection.execute(
+            "SELECT id, position FROM field_value WHERE field = ?", (str(field),)
+        ).fetchall():
+            entity = uuid.UUID(str(identifier))
+            if entity != value and is_given(entity) and heads.get(entity) is None:
+                names.append(default[int(position)].name)
+        return names
+
+    def _arrived_scientific_names(
+        self,
+        field: uuid.UUID,
+        value: uuid.UUID,
+        heads: dict[uuid.UUID, tuple[CatalogueVersion, dict[str, object]] | None],
+    ) -> list[object]:
+        # The scientific name belongs to the species' first record, which no version changes, so
+        # a deletion of the species is the only way that the name goes (UC-43 Delete).
+        return [
+            written
+            for entity, written in self._connection.execute(
+                "SELECT entity, json_extract(body, '$.scientific_name') FROM field_version"
+                " WHERE record_type = ? AND arrived_stamp IS NOT NULL AND counts = 1"
+                " AND json_extract(body, '$.field') = ? AND entity != ?",
+                (SPECIES, str(field), str(value)),
+            ).fetchall()
+            if not _is_removed(heads.get(uuid.UUID(str(entity))))
+        ]
+
     def judge_waiting_creations(self) -> list[uuid.UUID]:
         """Hide each waiting creation that an arrived creation took the name or place of.
 
@@ -460,6 +626,43 @@ class FieldRows:
             )
             fields.append(field)
         return sorted(fields, key=str)
+
+    def count_creations_with_freed_names(
+        self, field: uuid.UUID, arrival: ArrivalKey | None
+    ) -> None:
+        """Count each value's creation of one act whose names are free, after a version frees them.
+
+        A creation is judged when it is handed, and the records of one act reach the handler in
+        any order, so a creation handed before the deletion or the rename that frees its name
+        met the name still held. All the records of one file share one arrival, and D-370 judges
+        a record against the state at that arrival, so the creation counts as if its file's
+        deletions and renames had come first. A creation that counts stays as it is, since a
+        deletion or a rename only frees names, and a creation of an earlier file keeps its own
+        judgement (D-370, D-1091).
+
+        Args:
+            field: The field that holds the values.
+            arrival: The arrival of the deletion or rename just kept, which the creations to
+                judge share, or None when it waits and those creations wait too.
+        """
+        creations = self._connection.execute(
+            _VALUE_CREATIONS_OF_AN_ARRIVAL,
+            (*VALUE_TYPES, str(field), None if arrival is None else to_column(arrival.stamp)),
+        ).fetchall()
+        for record, entity, body in creations:
+            written = json.loads(str(body))
+            scientific = written.get("scientific_name")
+            taken = self.is_value_taken(
+                field,
+                uuid.UUID(str(entity)),
+                wording_from_json(written["name"]),
+                None if scientific is None else str(scientific),
+                waiting=arrival is None,
+            )
+            if not taken:
+                self._connection.execute(
+                    "UPDATE field_version SET counts = 1 WHERE id = ?", (str(record),)
+                )
 
     def show_field(self, field: uuid.UUID) -> None:
         """Rebuild the rows of one field: itself, its dependencies, its number, settings and values.
@@ -590,6 +793,11 @@ class FieldRows:
         ).fetchall():
             value = uuid.UUID(str(found))
             if not keeps(value):
+                # A proposal belongs to its species and goes with it, whether the species lost
+                # its name or a deletion took it (UC-43 E1.1, Delete).
+                self._connection.execute(
+                    "DELETE FROM threat_category_proposal WHERE species = ?", (str(value),)
+                )
                 self._connection.execute("DELETE FROM species WHERE id = ?", (str(value),))
                 self._connection.execute(
                     "DELETE FROM field_value_replacing_values"
@@ -680,6 +888,43 @@ class FieldRows:
         ).fetchone()
         if owner is not None:
             mark_species(self._connection, OrganisationId(uuid.UUID(str(owner[0]))))
+        self._show_proposals(field)
+
+    def _show_proposals(self, field: uuid.UUID) -> None:
+        # A proposal lives only by its record and by the species that it concerns. A species whose
+        # creation lost has no row, so its proposals show nothing (UC-43 E1.1).
+        for entity, written in self._connection.execute(
+            _PROPOSALS_OF_FIELD, (PROPOSAL, str(field))
+        ).fetchall():
+            self.show_proposal(uuid.UUID(str(entity)), json.loads(str(written)))
+
+    def show_proposal(self, proposal: uuid.UUID, body: Mapping[str, object]) -> None:
+        """Show a pending proposal once its species shows, and take the row away until then.
+
+        The table is no rebuilt table, so a proposal row outlives a clearing of the species rows.
+        A row that an earlier handing showed for a species that lost its name goes here, so that a
+        replay gives the rows of a fresh file (C52 of D-1079).
+
+        Args:
+            proposal: The proposal's identifier.
+            body: The body of the proposal's record.
+        """
+        self._connection.execute(
+            "DELETE FROM threat_category_proposal AS p WHERE p.id = ?"
+            " AND NOT EXISTS (SELECT 1 FROM species AS s WHERE s.id = p.species)",
+            (str(proposal),),
+        )
+        self._connection.execute(
+            _SHOW_PROPOSAL,
+            (
+                str(proposal),
+                _text(body, "threat_list"),
+                _text(body, "category"),
+                ThreatCategoryProposalState.PENDING.value,
+                _text(body, "proposed_by"),
+                _text(body, "species"),
+            ),
+        )
 
 
 def _text(body: Mapping[str, object], name: str) -> str:
@@ -757,16 +1002,40 @@ class FieldValueHandler:
             record: The version's record; its verdict is None while it waits.
             arrival: The record's arrival key, or None while it waits.
         """
-        value = _uuid(record.body, "value")
+        body = record.body
+        value = _uuid(body, "value")
+        field = _uuid(body, "field")
         if record.verdict is Verdict.NOT_COUNTED:
             self._rows.forget_version(record.identifier)
+        elif _is_creation(record):
+            # A creation that waits counts for its author, who sees her own act at once
+            # (D-577). Each handing judges it again against what arrived, so a rival that
+            # arrived first takes its name (UC-43 E1.1, D-370). A waiting creation also reads
+            # her own deletions and renames that wait, so a name that her reads show free is
+            # free for it too (D-1091).
+            scientific = body.get("scientific_name")
+            lost = self._rows.is_value_taken(
+                field,
+                value,
+                wording_from_json(body["name"]),
+                None if scientific is None else str(scientific),
+                waiting=arrival is None,
+            )
+            self._rows.keep_version(record, arrival, value, counts=not lost)
         else:
             lost = arrival is not None and (
                 self._rows.is_overtaken(record, value)
                 or self._rows.is_beaten_by_answer(record, value)
             )
-            self._rows.keep_version(record, arrival, value, counts=not lost)
-        self._rows.show_field(_uuid(record.body, "field"))
+            if self._rows.keep_version(record, arrival, value, counts=not lost):
+                # The records of one act reach this handler in any order, so a creation
+                # handed before the deletion or the rename of its own act met the name still
+                # held. All the records of one file share one arrival, and D-370 judges a
+                # record against the state at that arrival, so this version frees its names
+                # for the creations that share its arrival, whichever record came first
+                # (UC-43 Update step 4, D-1091).
+                self._rows.count_creations_with_freed_names(field, arrival)
+        self._rows.show_field(field)
 
 
 class NumberFieldSettingHandler:
@@ -796,6 +1065,6 @@ class NumberFieldSettingHandler:
         self._rows.show_field(_uuid(record.body, "field"))
 
 
-FIELD_TABLES: Final = ("field_version", "number_field_setting", "species")
+FIELD_TABLES: Final = ("field_version", "number_field_setting", "species", "taxonomic_group")
 """The tables that only these handlers write, every row of each; the field and value tables that
 the founding also writes keep their place in the subscriber's own list."""

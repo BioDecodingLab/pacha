@@ -26,8 +26,11 @@ from pacha.annotation.consensus.draw import draw
 from pacha.annotation.consensus.rule import MILLIONTHS, fixed_points
 from pacha.annotation.defaults import RULE_PARAMETERS, RuleValues
 from pacha.annotation.field_rules import (
+    GroupKey,
+    RefusedRow,
     TextPurpose,
     definition_of,
+    finest_group,
     is_given,
     rank_of,
     reworded,
@@ -421,6 +424,9 @@ WORKING_STATES: Final = frozenset({AssignmentState.ISSUED, AssignmentState.BEING
 PEOPLE_TERMS: Final = frozenset({"human", "vehicle"})
 # The input whose values break a rule of the answer, as the local API names it to the window.
 _ANSWER_INPUT: Final = "answer"
+# A caller that gives no groups adds species that join none, since only a table's import writes
+# groups (D-768), so ``add_values`` takes this empty map for its default.
+_NO_GROUPS: Final[Mapping[GroupKey, TaxonomicGroupId]] = MappingProxyType({})
 # The input of get_adjusted_proposal whose adjustment breaks a rule of the proposal.
 _ADJUSTMENT_INPUT: Final = "adjustment"
 # The input of the acceptance and of the answer-ordering commands whose values break a rule.
@@ -3227,14 +3233,20 @@ class ObservationField:
         }
 
     def add_values(
-        self, rows: list[ValueDraft], *, added_at: dt.datetime, first_position: int = 0
+        self,
+        rows: list[ValueDraft],
+        *,
+        added_at: dt.datetime,
+        first_position: int = 0,
+        groups: Mapping[GroupKey, TaxonomicGroupId] = _NO_GROUPS,
     ) -> "list[FieldValue]":
         """Create one value of this field for each row of the draft, in the order of the rows.
 
         The species field takes a Species for each row, with the scientific name that the row
-        gives and the rank that the name shows (UC-43 V2, Q2, Q6, Q7). The class, the order and
-        the family of a row join no group yet, since the groups enter with the table's import
-        (D-768).
+        gives and the rank that the name shows (UC-43 V2, Q2, Q6, Q7). The species joins the group
+        of its family, else of its order, else of its class, when ``groups`` holds that group. A
+        caller that gives no groups adds species that join none, since the groups enter with a
+        table's import (D-768).
 
         Steps that call it: create_observation_field 8, add_field_values 8, update_observation_field
         7, split_value 4 and merge_values 4.
@@ -3243,16 +3255,24 @@ class ObservationField:
             rows: The rows the actor gave; a row that names no text is left out.
             added_at: The trusted time at which the values enter the field (D-371).
             first_position: The place of the first new value in the field's list, from 0.
+            groups: The identifier of each group of the organisation's list, by its rank and its
+                compared name (``field_rules.GroupName.key``); empty for no group.
 
         Returns:
             The new values, in the order of the rows.
         """
         return [
-            self._new_value(row, first_position + place, added_at)
+            self._new_value(row, first_position + place, added_at, groups)
             for place, row in enumerate(row for row in rows if row.name.strip())
         ]
 
-    def _new_value(self, row: ValueDraft, position: int, added_at: dt.datetime) -> "FieldValue":
+    def _new_value(
+        self,
+        row: ValueDraft,
+        position: int,
+        added_at: dt.datetime,
+        groups: Mapping[GroupKey, TaxonomicGroupId],
+    ) -> "FieldValue":
         # A row of the species field becomes a Species, and a row of any other list a FieldValue.
         name = wording_of(row.name, row.original_language, row.name_translations)
         definition = definition_of(row.original_language, row.definitions)
@@ -3261,6 +3281,7 @@ class ObservationField:
                 self, name, definition, row.camtrap_term, added_at, position=position
             )
         scientific_name = " ".join((row.scientific_name or "").split())
+        group = finest_group(row)
         return Species.create(
             self,
             name,
@@ -3269,7 +3290,7 @@ class ObservationField:
             scientific_name,
             rank_of(scientific_name),
             row.feeding_guild,
-            None,
+            None if group is None else groups.get(group.key),
             added_at,
             position=position,
         )
@@ -3458,12 +3479,29 @@ class ObservationField:
         """
         raise NotImplementedError
 
-    def mark_shown_first(self, values: set[FieldValueId]) -> "list[FieldValue]":
-        """Delegated step: carries out part of an operation on the data this object holds.
+    def mark_shown_first(
+        self, values: set[FieldValueId], *, made_at: dt.datetime
+    ) -> "list[FieldValue]":
+        """Make the next version of each value whose mark changes, so the marked ones come first.
+
+        A value that the set names is shown first, and every other value of the field is not. A
+        value that already has the mark it should have gets no version, since a version that
+        changes nothing would make the history longer for no reason (UC-43 V4).
 
         Steps that call it: mark_values_shown_first 3.
+
+        Args:
+            values: The values that annotators see first.
+            made_at: The trusted time of the act, which starts each new identifier (D-580).
+
+        Returns:
+            The new versions, in the order of the field's list.
         """
-        raise NotImplementedError
+        return [
+            value.show_first(shown=value.id in values, made_at=made_at)
+            for value in self.values
+            if value.shown_first != (value.id in values)
+        ]
 
     def count_answers(self) -> int:
         """Derived query: computes its answer from stored data and changes nothing.
@@ -3678,15 +3716,34 @@ class FieldValue:
         Returns:
             The next version.
         """
-        return FieldValue(
-            id=self.id,
-            field=self.field,
+        return self._next(
             name=self.name if name is None else name,
             definition=self.definition if definition is None else definition,
             shown_first=self.shown_first,
+            retired=self.retired or retired,
+            made_at=made_at,
+        )
+
+    def _next(  # pylint: disable=too-many-arguments  # The four attributes that a version changes, and its time.
+        self,
+        *,
+        name: MultilingualText,
+        definition: MultilingualText | None,
+        shown_first: bool,
+        retired: bool,
+        made_at: dt.datetime,
+    ) -> "FieldValue":
+        # The version is a FieldValue even when this value is a Species: the taxon belongs to the
+        # first record, and no change alters it (UC-43 main-update.1).
+        return FieldValue(
+            id=self.id,
+            field=self.field,
+            name=name,
+            definition=definition,
+            shown_first=shown_first,
             camtrap_term=self.camtrap_term,
             added_at=self.added_at,
-            retired=self.retired or retired,
+            retired=retired,
             position=self.position,
             **_following(self.id, self.version, self.record, made_at),
         )
@@ -3719,12 +3776,25 @@ class FieldValue:
         """
         raise NotImplementedError
 
-    def show_first(self, *, shown: bool) -> "FieldValue":
-        """Basic command: changes one attribute or one link of this object.
+    def show_first(self, *, shown: bool, made_at: dt.datetime) -> "FieldValue":
+        """Make the next version of the value, which annotators see first or no longer first.
 
         Steps that call it: mark_values_shown_first 3.1.
+
+        Args:
+            shown: Whether annotators see the value before the other values.
+            made_at: The trusted time of the act, which starts the new identifier (D-580).
+
+        Returns:
+            The next version, which keeps the name, the definition and the retirement.
         """
-        raise NotImplementedError
+        return self._next(
+            name=self.name,
+            definition=self.definition,
+            shown_first=shown,
+            retired=self.retired,
+            made_at=made_at,
+        )
 
     def get_retired(self) -> bool:
         """Basic query: returns stored data and changes nothing.
@@ -7829,15 +7899,28 @@ class FieldReliability(Reliability):
         raise NotImplementedError
 
 
+@dataclass(frozen=True, kw_only=True)
 class ValueImport:
     """The last import of a list or a table into a field.
 
-    The import keeps the values that it added, the names refused as already in use and the threat
-    categories proposed to the coordinators (D-1057).
+    The import keeps the values that it added, the names refused as already in use, the rows
+    refused for a missing cell and the threat categories proposed to the coordinators. The person
+    who gave the table reads the import right after the command. The refused rows exist only on
+    the computer that read the table, so no record carries the import (UC-43 V2.2, E1.2).
+
+    Attributes:
+        added_values: The values that the table added.
+        refused_names: The names of the rows refused because a value, a field or a species already
+            holds a name, which get_value_import_result shows as «already in use» (UC-43 E1.2).
+        incomplete_rows: The rows refused because they lack their name or, for the species field,
+            their scientific name, each with its reason. The class diagram has no attribute for
+            them, and the task of get_value_import_result decides how the screen names them.
+        proposals: The threat categories proposed for the species that the table added.
     """
 
     added_values: frozenset[FieldValueId]
     refused_names: frozenset[str]
+    incomplete_rows: tuple[RefusedRow, ...]
     proposals: frozenset[ThreatCategoryProposalId]
 
     def summarise(self) -> ValueImportResult:
@@ -7950,12 +8033,23 @@ class Species(FieldValue):
         proposed_by: PersonId,
         list: ThreatList,  # noqa: A002  # pylint: disable=redefined-builtin  # The class diagram fixes this method's parameters.
         category: ThreatCategory,
+        *,
+        made_at: dt.datetime,
     ) -> "ThreatCategoryProposal":
-        """Delegated step: carries out part of an operation on the data this object holds.
+        """Propose a threat category for this species, which the table that listed it gave.
 
         Steps that call it: add_field_values 9.
+
+        Args:
+            proposed_by: The person who gave the table.
+            list: The IUCN list or the national list.
+            category: The category that the list gives the species.
+            made_at: The trusted time of the act, which starts the new identifier (D-580).
+
+        Returns:
+            The pending proposal (D-946).
         """
-        raise NotImplementedError
+        return ThreatCategoryProposal.create(self, proposed_by, list, category, made_at=made_at)
 
     def add_individual(
         self, code: str | None, description: str | None, characteristics: set[CharacteristicId]
@@ -8233,31 +8327,84 @@ class CloudStamp:
     """
 
 
+@dataclass(frozen=True, kw_only=True)
 class ThreatCategoryProposal:
     """A threat category proposed for one species in the species table.
 
-    A coordinator accepts or rejects the proposal.
+    A coordinator accepts or rejects the proposal. An expert's table only proposes: the list of
+    sensitive species stays as it was until a coordinator accepts a category in UC-37 (D-946).
+
+    The proposal is its own record. The state, the reason of a rejection and the rule version that
+    accepted it are derived from later records, so a new proposal is pending.
+
+    Attributes:
+        id: The proposal's identifier, which is the identifier of its record.
+        species: The species it concerns (A69).
+        threat_list: The IUCN list or the national list.
+        category: The category that the list gives the species.
+        state: Pending, accepted or rejected; a new proposal is pending.
+        rejection_reason: Why a coordinator rejected it, or None.
+        proposed_by: The person who gave the table (A70).
     """
 
+    record_type: ClassVar[str] = "ThreatCategoryProposal"
+
+    id: ThreatCategoryProposalId
+    species: SpeciesId
     threat_list: ThreatList
     category: ThreatCategory
-    state: ThreatCategoryProposalState
-    rejection_reason: str | None
+    state: ThreatCategoryProposalState = ThreatCategoryProposalState.PENDING
+    rejection_reason: str | None = None
     proposed_by: PersonId
 
     @classmethod
     def create(
         cls,
-        species: Species,
+        species: "Species",
         proposed_by: PersonId,
         list: ThreatList,  # noqa: A002  # pylint: disable=redefined-builtin  # The class diagram fixes this method's parameters.
         category: ThreatCategory,
+        *,
+        made_at: dt.datetime,
     ) -> Self:
-        """Creates an object of this class with its mandatory attributes and links.
+        """Create a pending proposal of a threat category for a species.
 
         Steps that call it: add_field_values 9.1.
+
+        Args:
+            species: The species that the table lists.
+            proposed_by: The person who gave the table.
+            list: The IUCN list or the national list.
+            category: The category that the list gives the species.
+            made_at: The trusted time of the act, which starts the new identifier (D-580).
+
+        Returns:
+            The proposal, whose record is the proposal itself.
         """
-        raise NotImplementedError
+        return cls(
+            id=ThreatCategoryProposalId(new_record_id(made_at)),
+            species=SpeciesId(species.id),
+            threat_list=list,
+            category=category,
+            proposed_by=proposed_by,
+        )
+
+    def body(self) -> dict[str, JsonValue]:
+        """Write the proposal as the body of its record.
+
+        The state, the reason of a rejection and the rule that accepted the proposal are not in it,
+        since later records give them.
+
+        Returns:
+            The body of the record.
+        """
+        return {
+            "proposal": str(self.id),
+            "species": str(self.species),
+            "threat_list": self.threat_list.value,
+            "category": self.category.value,
+            "proposed_by": str(self.proposed_by),
+        }
 
     def get_state(self) -> ThreatCategoryProposalState:
         """Derived query: computes its answer from stored data and changes nothing.
@@ -8296,24 +8443,65 @@ class CalibrationPrepared:
         raise NotImplementedError
 
 
+@dataclass(frozen=True, kw_only=True)
 class TaxonomicGroup:
     """A class, order or family of the organisation's species list.
 
     Examples: Mammalia, Carnivora and Felidae. Experts and specialists take their specialties from
-    these groups.
+    these groups (D-768).
+
+    The group is its own record: the table that names it gives it, and no later act changes it.
+
+    Attributes:
+        id: The group's identifier, which is the identifier of its record.
+        name: The name as the table writes it.
+        rank: Class, order or family.
+        organisation: The organisation whose species list holds it (A197).
     """
 
+    record_type: ClassVar[str] = "TaxonomicGroup"
+
+    id: TaxonomicGroupId
     name: str
     rank: TaxonRank
     organisation: OrganisationId
 
     @classmethod
-    def create(cls, name: str, rank: TaxonRank, organisation: OrganisationId) -> Self:
-        """Creates an object of this class with its mandatory attributes and links.
+    def create(
+        cls, name: str, rank: TaxonRank, organisation: OrganisationId, *, made_at: dt.datetime
+    ) -> Self:
+        """Create a group that the organisation's species list lacked.
 
         Steps that call it: add_field_values 7.
+
+        Args:
+            name: The name of the class, the order or the family.
+            rank: Which of the three it is.
+            organisation: The organisation whose list takes it.
+            made_at: The trusted time of the act, which starts the new identifier (D-580).
+
+        Returns:
+            The group, whose record is the group itself.
         """
-        raise NotImplementedError
+        return cls(
+            id=TaxonomicGroupId(new_record_id(made_at)),
+            name=" ".join(name.split()),
+            rank=rank,
+            organisation=organisation,
+        )
+
+    def body(self) -> dict[str, JsonValue]:
+        """Write the group as the body of its record.
+
+        Returns:
+            The body of the record.
+        """
+        return {
+            "group": str(self.id),
+            "name": self.name,
+            "rank": self.rank.value,
+            "organisation": str(self.organisation),
+        }
 
 
 class GroupConsensusSetting:

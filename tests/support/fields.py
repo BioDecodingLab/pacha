@@ -17,15 +17,23 @@ from typing import Final, Protocol, Self
 
 from pydantic import JsonValue
 
-from pacha.annotation.domain import NumberField, NumberFieldSetting, ObservationField
+from pacha.annotation.domain import (
+    NumberField,
+    NumberFieldSetting,
+    ObservationField,
+    TaxonomicGroup,
+    ThreatCategoryProposal,
+)
 from pacha.annotation.field_reads import FieldReads
 from pacha.annotation.field_records import (
     FIELD_VALUE,
+    SPECIES,
     FieldValueHandler,
     NumberFieldSettingHandler,
     ObservationFieldHandler,
 )
 from pacha.annotation.field_rules import is_given, level_for
+from pacha.annotation.value_records import TaxonomicGroupHandler, ThreatCategoryProposalHandler
 from pacha.shared_kernel.dtos import LocalisedText, NumberRange, ObservationFieldDraft, ValueDraft
 from pacha.shared_kernel.enumerations import AnswerGranularity, FieldKind, InterfaceLanguage, Role
 from pacha.shared_kernel.identifiers import ComputerKeyId, ObservationFieldId, PersonId, RecordId
@@ -317,11 +325,20 @@ class FieldScene:
         """
         handlers: dict[
             str,
-            type[ObservationFieldHandler | FieldValueHandler | NumberFieldSettingHandler],
+            type[
+                ObservationFieldHandler
+                | FieldValueHandler
+                | NumberFieldSettingHandler
+                | TaxonomicGroupHandler
+                | ThreatCategoryProposalHandler
+            ],
         ] = {
             ObservationField.record_type: ObservationFieldHandler,
             FIELD_VALUE: FieldValueHandler,
+            SPECIES: FieldValueHandler,
             NumberFieldSetting.record_type: NumberFieldSettingHandler,
+            TaxonomicGroup.record_type: TaxonomicGroupHandler,
+            ThreatCategoryProposal.record_type: ThreatCategoryProposalHandler,
         }
         with self.world.own.transaction():
             for arrived in self.world.history.arrivals.values():

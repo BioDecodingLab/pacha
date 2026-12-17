@@ -20,12 +20,13 @@ from typing import Any, Final
 from pacha.annotation.domain import FieldValue, NumberField, ObservationField, wording_from_json
 from pacha.annotation.field_records import REMOVED, VALUE_TYPES, FieldRows
 from pacha.annotation.field_rules import SpeciesName, holds_name, names_of
-from pacha.annotation.versions import CatalogueVersion
+from pacha.annotation.versions import CatalogueVersion, normal_wording
 from pacha.shared_kernel.enumerations import (
     AnswerGranularity,
     FieldKind,
     FieldReaders,
     LevelOfMeasurement,
+    TaxonRank,
 )
 from pacha.shared_kernel.identifiers import (
     FieldValueId,
@@ -33,6 +34,7 @@ from pacha.shared_kernel.identifiers import (
     ObservationFieldId,
     OrganisationId,
     RecordId,
+    TaxonomicGroupId,
 )
 from pacha.shared_kernel.values import MultilingualText
 
@@ -187,6 +189,54 @@ class FieldReads:
             ).fetchall()
             if not self._rows.is_deleted(uuid.UUID(str(identifier)), waiting=True)
         )
+
+    def field_names(
+        self, *, excluding: ObservationFieldId | None = None
+    ) -> tuple[MultilingualText, ...]:
+        """Give the name of each field of the organisation, retired ones too.
+
+        A field whose deletion counts holds no name any more, even while the deletion waits here
+        (UC-43 Delete).
+
+        Args:
+            excluding: A field that holds its own name without clashing, such as the field that
+                takes a table of values; None for no field.
+
+        Returns:
+            The names, in the order of the identifiers (UC-43 E1).
+        """
+        return tuple(
+            wording_from_json(json.loads(str(name)))
+            for identifier, name in self._connection.execute(
+                "SELECT id, name FROM observation_field ORDER BY id"
+            ).fetchall()
+            if str(identifier) != str(excluding)
+            and not self._rows.is_deleted(uuid.UUID(str(identifier)), waiting=True)
+        )
+
+    def listed_groups(
+        self, organisation: OrganisationId
+    ) -> dict[tuple[TaxonRank, str], TaxonomicGroupId]:
+        """Give the class, order and family groups that the organisation's species list holds.
+
+        Args:
+            organisation: The organisation whose list is read.
+
+        Returns:
+            The identifier of each group by its rank and its compared name. Two groups that one
+            name gave on two computers at once keep the one that came first by identifier, so
+            every computer picks the same (D-768).
+        """
+        listed: dict[tuple[TaxonRank, str], TaxonomicGroupId] = {}
+        for identifier, name, rank in self._connection.execute(
+            "SELECT id, name, rank FROM taxonomic_group WHERE organisation = ? ORDER BY id",
+            (str(organisation),),
+        ):
+            listed.setdefault(
+                (TaxonRank(str(rank)), normal_wording(str(name))),
+                TaxonomicGroupId(uuid.UUID(str(identifier))),
+            )
+        return listed
 
     def find_individual(self) -> ObservationField | None:
         """Find the organisation's individual field, which an organisation has at most once (I-50).
