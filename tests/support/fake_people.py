@@ -1,8 +1,11 @@
 """Fakes the people view for the tests of Annotation (UC-07, UC-01).
 
 The fake answers what the module asks of Synchronisation and membership through its read-only
-view (D-1038): the status and the roles of a person, her organisation and key, and the people
-who are active with their specialties, the end of their access and their time limits.
+view (D-1038):
+
+- the status and the roles of a person, her organisation and her key;
+- the people of an organisation who held a role when a record arrived;
+- the active people, with their specialties, the end of their access and their time limits.
 """
 
 import datetime as dt
@@ -17,7 +20,7 @@ from pacha.shared_kernel.identifiers import (
     PersonId,
     TaxonomicGroupId,
 )
-from pacha.shared_kernel.values import ActivePerson, PersonReading
+from pacha.shared_kernel.values import ActivePerson, ArrivalKey, PersonReading
 
 
 @dataclass
@@ -105,6 +108,14 @@ class FakePeople:  # pylint: disable=too-many-instance-attributes  # One table f
         """
         self.get_person(person)  # A person the test did not give fails, as the view would.
         return self.organisation
+
+    def with_role_on_arrival(
+        self, organisation: OrganisationId, role: Role, arrival: ArrivalKey
+    ) -> frozenset[PersonId]:
+        """Give the people of this world's organisation whom the test gave the role."""
+        del arrival  # The fake keeps the roles that hold now, with no history of grants.
+        given = self.readings.items() if organisation == self.organisation else ()
+        return frozenset(person for person, reading in given if role in reading.roles_in_force)
 
     def person_of(self, key: ComputerKeyId) -> PersonId | None:
         """Give the person whom the test gave the key, or None for a key it did not give.

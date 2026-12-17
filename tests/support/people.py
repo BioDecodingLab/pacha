@@ -12,6 +12,7 @@ import json
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
 from typing import Final
 
@@ -46,6 +47,7 @@ from pacha.shared_kernel.identifiers import (
 )
 from pacha.shared_kernel.records import Record, Verdict, encode_record, fingerprint_of, make_record
 from pacha.synchronisation.domain import ComputerKey, folder_name_of
+from pacha.synchronisation.exchange_store import ExchangeStore, ReadRecord
 from pacha.synchronisation.ports import PersonFiles, StorageProviderPort
 from pacha.synchronisation.records import (
     BLANKING_ACT,
@@ -55,6 +57,7 @@ from pacha.synchronisation.records import (
     RecordMaker,
 )
 from pacha.synchronisation.store import MembershipRows
+from tests.support.exchange_world import EveryActCounts, waiting_file
 from tests.support.founding import (
     DETAILS,
     PLACE,
@@ -475,6 +478,31 @@ def arrive_record(world: FoundingWorld, record: Record) -> None:
         record: The record, with its verdict.
     """
     keep_arrived(world.own, record)
+
+
+def land_waiting(world: FoundingWorld, stamp: dt.datetime) -> None:
+    """Keep every record that waits on a computer as arrived and counted at one stamp.
+
+    The exchange keeps a record that arrived earlier at its first arrival (D-601, D-1091), so a
+    test may land again after a new act.
+
+    Args:
+        world: The computer whose waiting records arrive in one file.
+        stamp: The file's later notary stamp, such as 11:30 on 7 January 2030.
+    """
+    records = world.outbox.records_for(SHARED)
+    name = stamp.strftime("%H%M%S")
+    store = ExchangeStore(world.own)
+    # The arrival check reads the key that signed each record's file (UC-10 E15). The computer
+    # wrote every record here, so its first record's key signs the file.
+    store.settle(
+        replace(waiting_file(name, hashlib.sha256(name.encode()).hexdigest()), key=records[0].key),
+        [ReadRecord.read(encode_record(record)) for record in records],
+        stamp,
+    )
+    # A kept record counts only once the arrival check judges it at the end of its turn (D-370).
+    # The stand-in check counts every act, as a check of the founder's own acts does.
+    store.judge_acts(EveryActCounts(), {})
 
 
 def keep_arrived(own: OwnFile, record: Record, *, arrived_at: dt.datetime | None = None) -> None:

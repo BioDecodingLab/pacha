@@ -670,7 +670,11 @@ class PartitionWorld:  # pylint: disable=too-many-instance-attributes  # One mod
         (D-370).
         """
         subscriber = AnnotationSubscriber(
-            self.own, limits=self.limits, experts=self.experts, coordinators=self.coordinators
+            self.own,
+            limits=self.limits,
+            experts=self.experts,
+            people=self.people,
+            coordinators=self.coordinators,
         )
         self.bus.subscribe(subscriber.subscriber)
         self.service = self.wired(self.media)

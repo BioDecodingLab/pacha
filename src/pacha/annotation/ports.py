@@ -16,7 +16,7 @@ from pacha.shared_kernel.dtos import (
     SequenceAnswer,
     UnsavedWork,
 )
-from pacha.shared_kernel.enumerations import BatchKind
+from pacha.shared_kernel.enumerations import BatchKind, Role
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
     BatchId,
@@ -395,6 +395,29 @@ class TimeLimitReads(Protocol):
 
         Returns:
             The days of her specialist grant, or None when she is no specialist with a limit.
+        """
+
+
+class RolesOnArrival(Protocol):
+    """Reads who held a role in an organisation when a record arrived.
+
+    The read-only people view serves it, and its method keeps the signature of
+    ``PeopleView.with_role_on_arrival`` (D-1038, D-1057). Example: the handler of a threat category
+    proposal counts a rejection only when its author was a coordinator at its arrival (UC-37 P1).
+    """
+
+    def with_role_on_arrival(
+        self, organisation: OrganisationId, role: Role, arrival: ArrivalKey
+    ) -> frozenset[PersonId]:
+        """Give the people of an organisation whose grant of a role counted at an arrival.
+
+        Args:
+            organisation: The organisation.
+            role: The role, such as coordinator.
+            arrival: The record's arrival key (D-1091).
+
+        Returns:
+            The people who held the role then.
         """
 
 

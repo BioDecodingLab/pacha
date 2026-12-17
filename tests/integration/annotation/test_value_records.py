@@ -27,6 +27,7 @@ from pacha.shared_kernel.identifiers import (
     ObservationFieldId,
     OrganisationId,
     PersonId,
+    ThreatCategoryProposalId,
 )
 from pacha.shared_kernel.records import Record, Verdict
 from tests.support.annotation_founding import founding_record
@@ -834,11 +835,11 @@ def test_a_proposal_that_a_coordinator_judged_keeps_its_state_when_its_record_is
             scene, _SPECIES, species_table(species_row("Puma", "Puma concolor", iucn="VU"))
         )
         scene.world.arrive(*records)
-        # No task builds the rejection yet, so the test writes the state that it will leave.
-        with scene.world.own.transaction() as connection:
-            connection.execute(
-                "UPDATE threat_category_proposal SET state = 'Rejected', rejection_reason = 'no'"
-            )
+        (proposal,) = (each for each in records if each.type == "ThreatCategoryProposal")
+        scene.world.service.reject_threat_category_proposal(
+            COORDINATOR, ThreatCategoryProposalId(proposal.identifier), "no"
+        )
+        scene.world.arrive(*scene.acts_from(len(scene.world.outbox.appended) - 1))
 
         scene.hand_again()
 

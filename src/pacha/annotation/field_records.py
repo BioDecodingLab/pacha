@@ -76,7 +76,12 @@ from pacha.shared_kernel.enumerations import (
     ThreatCategoryProposalState,
 )
 from pacha.shared_kernel.files import OwnFile, to_column
-from pacha.shared_kernel.identifiers import ObservationFieldId, OrganisationId, RecordId
+from pacha.shared_kernel.identifiers import (
+    ObservationFieldId,
+    OrganisationId,
+    RecordId,
+    ThreatCategoryProposalId,
+)
 from pacha.shared_kernel.records import Record, Verdict
 from pacha.shared_kernel.values import ArrivalKey, Interval, MultilingualText
 
@@ -127,14 +132,18 @@ _INSERT_SPECIES: Final = (
     " ON CONFLICT (id) DO NOTHING"
 )
 # A proposal row shows once its species row does. The state, the reason of a rejection and the rule
-# version that accepted it belong to later records, so a row that exists stays as it is (D-946).
+# version that accepted it belong to later records, so the insert leaves a row that exists as it
+# is (D-946), and pacha.annotation.proposal_states derives them.
 _SHOW_PROPOSAL: Final = (
     "INSERT INTO threat_category_proposal (id, threat_list, category, state, rejection_reason,"
     " proposed_by, accepted_in, species) SELECT ?, ?, ?, ?, NULL, ?, NULL, id FROM species"
     " WHERE id = ? ON CONFLICT (id) DO NOTHING"
 )
+# Only a proposal's own record, which supersedes nothing, shows its row. A rejection carries the
+# whole proposal too, yet it changes only a row that shows, so a proposal whose record does not
+# count stays away (D-370).
 _PROPOSALS_OF_FIELD: Final = (
-    "SELECT entity, body FROM field_version WHERE record_type = ?"
+    "SELECT entity, body FROM field_version WHERE record_type = ? AND supersedes IS NULL"
     " AND json_extract(body, '$.species') IN (SELECT s.id FROM species s"
     " JOIN field_value v ON v.id = s.id WHERE v.field = ?) ORDER BY entity"
 )
@@ -932,18 +941,21 @@ class FieldRows:
         for entity, written in self._connection.execute(
             _PROPOSALS_OF_FIELD, (PROPOSAL, str(field))
         ).fetchall():
-            self.show_proposal(uuid.UUID(str(entity)), json.loads(str(written)))
+            self.show_proposal(
+                ThreatCategoryProposalId(uuid.UUID(str(entity))), json.loads(str(written))
+            )
 
-    def show_proposal(self, proposal: uuid.UUID, body: Mapping[str, object]) -> None:
-        """Show a pending proposal once its species shows, and take the row away until then.
+    def show_proposal(self, proposal: ThreatCategoryProposalId, body: Mapping[str, object]) -> None:
+        """Show a proposal once its species shows, and take the row away until then.
 
-        The table is no rebuilt table, so a proposal row outlives a clearing of the species rows.
         A row that an earlier handing showed for a species that lost its name goes here, so that a
-        replay gives the rows of a fresh file (C52 of D-1079).
+        replay gives the rows of a fresh file (C52 of D-1079). A rejection counts only once the
+        proposal's own record and its species show (pacha.annotation.proposal_states), so a
+        row that this method inserts has no counted rejection yet and starts Pending.
 
         Args:
             proposal: The proposal's identifier.
-            body: The body of the proposal's record.
+            body: The body of the proposal's own record.
         """
         self._connection.execute(
             "DELETE FROM threat_category_proposal AS p WHERE p.id = ?"
@@ -1107,6 +1119,13 @@ class NumberFieldSettingHandler:
         self._rows.show_field(_uuid(record.body, "field"))
 
 
-FIELD_TABLES: Final = ("field_version", "number_field_setting", "species", "taxonomic_group")
-"""The tables that only these handlers write, every row of each; the field and value tables that
-the founding also writes keep their place in the subscriber's own list."""
+FIELD_TABLES: Final = (
+    "field_version",
+    "number_field_setting",
+    "species",
+    "taxonomic_group",
+    "threat_category_proposal",
+)
+"""The tables that only the handlers of records write, every row of each; a version of the rule
+takes in proposals too. The field and value tables that the founding also writes keep their place
+in the subscriber's own list."""
