@@ -1,10 +1,11 @@
 """The stand-ins that serve each part of a service that a later task builds.
 
 A stand-in refuses every call with NotImplementedError, which the local API answers as an
-operation that its task has not built (501, D-1114). Each one waits for the task that builds an
-adapter (C12 of D-1066) or reads another module's data through its owner's view (D-1038), and
-that task replaces it with one line in ``core.py``. Media's stand-in lives in
-``media_stand_ins.py``.
+operation that its task has not built (501, D-1114). Each stand-in waits for the task that
+builds an adapter (C12 of D-1066) or reads another module's data through its owner's view
+(D-1038). That task replaces the stand-in with one line in the file that hands the stand-in out:
+a module's ``<module>_parts.py``, or ``shell_releases.py`` for the folder of releases. Media's
+stand-in lives in ``media_stand_ins.py``.
 """
 
 from collections.abc import Callable, Sequence
@@ -337,7 +338,8 @@ class PersonActivityNotBuilt:
     Media's BackupView and MediaView and Models and datasets' ModelView keep their skeleton
     bodies, and the Field register has no view of the entries a person imported. Each call
     therefore refuses, so get_person, get_person_removal and get_anonymisation_warning answer
-    501 until the tasks of those views replace this stand-in in ``core.py`` (D-1038).
+    501 until the tasks of those views replace this stand-in in ``synchronisation_parts.py``
+    (D-1038).
     """
 
     def backups_holding_person_files(self, person: PersonId) -> list[BackupHeld]:

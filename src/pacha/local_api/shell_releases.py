@@ -4,7 +4,7 @@ The shell reads the folder of releases and checks each version record through po
 key's check is built: it holds the public half that the repository names (C50 of D-1075). The
 folder's adapter over the cloud store that PACHA already reads is not (D-1074), so its stand-in
 refuses each call, and the local API answers that the operation is not built (501, D-1114). The
-parts keep a file of their own, because ``core.py`` is near Pylint's limit of 1,000 lines.
+parts took a file of their own when ``core.py`` neared Pylint's limit of 1,000 lines.
 """
 
 from contextlib import ExitStack

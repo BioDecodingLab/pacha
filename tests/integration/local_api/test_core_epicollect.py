@@ -23,7 +23,7 @@ from httpx2 import Response
 
 from pacha.field_register.adapters import ADAPTERS
 from pacha.field_register.client_apps import CLIENT_APP_FILE, ClientApp, KeyringClientApp
-from pacha.local_api import core
+from pacha.local_api import core, field_register_parts
 from pacha.local_api.app import create_app
 from pacha.local_api.changes import ChangeFeed
 from pacha.local_api.core import Core, CoreThread, KernelPorts
@@ -125,7 +125,7 @@ def connected(
         server.project.entries = [raw_entry(e) for e in SEASON]
         # The core reaches the local server in place of Epicollect5's own address.
         local = dataclasses.replace(ADAPTERS, address=server.address, secret_store=secure_store)
-        monkeypatch.setattr(core, "REGISTER_ADAPTERS", local)
+        monkeypatch.setattr(field_register_parts, "REGISTER_ADAPTERS", local)
         with (
             CoreThread(lambda: Core.open(folder, ports, feed, exchange)) as running,
             TestClient(create_app(LaunchKey(THE_KEY), running, feed)) as client,
