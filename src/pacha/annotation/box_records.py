@@ -29,11 +29,13 @@ of the same act writes or deletes:
 """
 
 import json
+import uuid
 from typing import Final
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from pacha.annotation.domain import BoundingBox, FieldOfASequence, Track
+from pacha.annotation.shown_records import set_locks_of_the_sequence, shown_by_text
 from pacha.shared_kernel.bus import DerivedRows
 from pacha.shared_kernel.enumerations import (
     AssignmentState,
@@ -46,6 +48,7 @@ from pacha.shared_kernel.enumerations import (
 from pacha.shared_kernel.files import OwnFile, to_column
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
+    FieldOfASequenceId,
     MediaId,
     ObservationFieldId,
     ObservationId,
@@ -210,15 +213,20 @@ class FieldOfASequenceHandler:
             "INSERT OR IGNORE INTO field_of_a_sequence (id, state, final_kind, final_number,"
             " lead, answers_still_needed, needs_another_expert, final_under_waiver,"
             " names_sensitive_species, disputed_blank, sequence, shown_by, field, track)"
-            " VALUES (?, ?, NULL, NULL, 0.0, 0, 0, 0, 0, 0, ?, '[]', ?, ?)",
+            " VALUES (?, ?, NULL, NULL, 0.0, 0, 0, 0, 0, 0, ?, ?, ?, ?)",
             (
                 str(record.identifier),
                 FieldState.UNANNOTATED.value,
                 to_column(body.sequence),
+                # A coordinator may have shown the field before its own record arrived (D-1091).
+                shown_by_text(self._connection, FieldOfASequenceId(record.identifier)),
                 to_column(body.field),
                 None if body.track is None else to_column(body.track),
             ),
         )
+        # A new field of the sequence is one more that a person must have shown before she showed
+        # the whole sequence (C52 of D-1079).
+        set_locks_of_the_sequence(self._connection, body.sequence)
 
 
 class BoundingBoxHandler:
@@ -347,23 +355,36 @@ def handle_track_removal(own: OwnFile, record: Record, arrival: ArrivalKey | Non
         # A body without its assignment cannot be judged, so it changes no row (D-370).
         return True
     removed = str(body.removed)
-    row = own.connection.execute("SELECT origin FROM track WHERE id = ?", (removed,)).fetchone()
+    row = own.connection.execute(
+        "SELECT origin, sequence FROM track WHERE id = ?", (removed,)
+    ).fetchone()
     if row is None or row[0] != TrackOrigin.DRAWN.value:
         return True
+    _judge_track_removal(own, record, arrival, body)
+    # The removal hides the track's field, or shows it again, so the sequence has one field fewer
+    # or more to show before a person showed the whole sequence (C52 of D-1079).
+    set_locks_of_the_sequence(own.connection, SequenceId(uuid.UUID(str(row[1]))))
+    return True
+
+
+def _judge_track_removal(
+    own: OwnFile, record: Record, arrival: ArrivalKey | None, body: _TrackRemovalBody
+) -> None:
+    """Keep the removal's row while it waits or counts, and delete it when it does not count."""
+    removed = str(body.removed)
     if arrival is None:
         _keep(own, record, removed, kept=True)
-        return True
+        return
     # The assignment's row judges the removal, as it judges her boxes, because the records of
     # one act arrive in any order (D-1091).
     if not _counts(own, record, str(body.assignment)):
         _keep(own, record, removed, kept=False)
-        return True
+        return
     own.connection.execute(
         "INSERT INTO removal_record (id, removed, arrived_at) VALUES (?, ?, ?)"
         " ON CONFLICT (id) DO UPDATE SET arrived_at = excluded.arrived_at",
         (str(record.identifier), removed, to_column(arrival.stamp)),
     )
-    return True
 
 
 def _keep(own: OwnFile, record: Record, removed: str, *, kept: bool) -> None:

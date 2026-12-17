@@ -43,6 +43,7 @@ from pacha.annotation.batch_parts import parts_of
 from pacha.annotation.batch_reads import BatchActReads
 from pacha.annotation.closing_records import REASSIGNED_KEY, ReassignmentMark
 from pacha.annotation.consensus.ranges import describe, dropped_sensitive, range_violations
+from pacha.annotation.disagreement_reads import disagreeing_fields
 from pacha.annotation.domain import (
     ANSWER_FLOOR_BYTES,
     PEOPLE_TERMS,
@@ -7707,8 +7708,15 @@ class Annotation:
                 UC-07 V1.1, UC-47 main.1).
             fields_of_a_sequence: Every field named exists in Annotation's store (UC-52 main.3,
                 UC-52 V5.1, UC-07 V1.1, UC-07 V2.1, UC-07 V5.1, UC-47 main.1).
+
+        Raises:
+            shared_kernel.errors.UnknownIdentifierError: A field named does not exist, against
+                P2, so the local API answers 404; nothing is written.
         """
-        raise NotImplementedError
+        # The fields are read first, so one unknown identifier breaks P2 and refuses the whole act
+        # before any record is written.
+        todo = self._not_yet_shown(coordinator, self._find_fields_by_id(fields_of_a_sequence))
+        self._show(coordinator, todo, closes_answers=False)
 
     def open_field_disagreements(
         self,
@@ -7748,7 +7756,9 @@ class Annotation:
             field: An observation field with this identifier exists (UC-09 V3.2).
             taxon_rank: The contract states no precondition on this argument.
         """
-        raise NotImplementedError
+        sequences = sorted(self._reads.sequences_in(scope), key=str)
+        disagreeing = self._find_disagreeing_fields(sequences, field, taxon_rank, coordinator)
+        self._show(coordinator, disagreeing, closes_answers=False)
 
     def open_field_messages(
         self, coordinator: PersonId, sequence: SequenceId, field: ObservationFieldId
@@ -7842,7 +7852,8 @@ class Annotation:
             sequence: A sequence with this identifier exists, read through the Media view (UC-52
                 main.4a, UC-07 V1.1, UC-07 V2.1, UC-07 V5.1, UC-52 V8.2a).
         """
-        raise NotImplementedError
+        todo = self._not_yet_shown(coordinator, self._find_fields(sequence))
+        self._show(coordinator, todo, closes_answers=True)
 
     def place_box(self, annotator: PersonId, sequence: SequenceId, placement: BoxPlacement) -> None:
         """Creates a placed bounding box on a frame of the sequence.
@@ -10680,6 +10691,28 @@ class Annotation:
             body=ended.body(),
         )
 
+    def _not_yet_shown(
+        self, coordinator: PersonId, fields: Collection[FieldOfASequence]
+    ) -> list[FieldOfASequence]:
+        # The contracts define todo as the fields whose shownBy (A91) leaves the coordinator out,
+        # so a field that she opened before gets no second shown field: it would add no fact.
+        return [each for each in fields if not each.was_shown_by(coordinator)]
+
+    def _show(
+        self, coordinator: PersonId, todo: Collection[FieldOfASequence], *, closes_answers: bool
+    ) -> None:
+        # Each field of todo gets one shown field, and the act writes them in one call, so a
+        # computer never holds half of it. One time, read once, dates all of them (D-371). The
+        # order of the records follows the fields' identifiers, so one act gives one file.
+        if not todo:
+            return
+        shown_at = self._clock.now()
+        shown = [
+            each.open_for(coordinator, shown_at, closes_answers=closes_answers)
+            for each in sorted(todo, key=lambda each: str(each.id))
+        ]
+        self._outbox.append(*(self._own_record(each, coordinator, shown_at) for each in shown))
+
     def _change_record(
         self, a_assignment: BatchAssignment | Escalation, author: PersonId, made_at: dt.datetime
     ) -> Record:
@@ -11964,11 +11997,26 @@ class Annotation:
         taxon_rank: TaxonRank | None,
         coordinator: PersonId,
     ) -> set[FieldOfASequence]:
-        """Derived query: computes its answer from stored data and changes nothing.
+        """Find the fields of one observation field where people disagree and she has not shown.
+
+        Two people disagree when the current answers of annotation batches that count differ on
+        the field, at the asked rank for a species (UC-09 V3.3).
 
         Steps that call it: open_field_disagreements 3.
+
+        Args:
+            scope_sequences: The sequences of the scope.
+            field: The observation field.
+            taxon_rank: The rank at which two species answers agree; None means the species.
+            coordinator: The coordinator who asks.
+
+        Returns:
+            The fields of a sequence, one for each sequence and animal.
         """
-        raise NotImplementedError
+        found = disagreeing_fields(
+            self._own.connection, scope_sequences, field, taxon_rank, coordinator
+        )
+        return self._find_fields_by_id(set(found))
 
     def _find_answers_in_role(self, person: PersonId, role: Role) -> set[domain.Answer]:
         """Basic query: returns stored data and changes nothing.

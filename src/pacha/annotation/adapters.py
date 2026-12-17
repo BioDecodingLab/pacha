@@ -16,6 +16,7 @@ D-1066). The following adapters exist:
   absent expert (D-273, D-947).
 """
 
+import datetime as dt
 import shutil
 from collections.abc import Collection
 from dataclasses import dataclass
@@ -27,6 +28,7 @@ from uuid import UUID
 from pacha.annotation.consensus.experts import ExpertsOnHand
 from pacha.annotation.domain import LocalWork, MediumFacts, SequenceFacts
 from pacha.shared_kernel.dtos import (
+    AgreementScope,
     HeightBand,
     PartitionRequest,
     PartitionScope,
@@ -64,6 +66,12 @@ from pacha.shared_kernel.views import (
 _IDENTIFIED: Final = (
     "SELECT DISTINCT sequence FROM track WHERE individual IS NOT NULL"
     " AND sequence IN (SELECT value FROM json_each(?))"
+)
+# A person answered a sequence when one of her answers on it is current and counts (D-241).
+_ANSWERED_BY: Final = (
+    "SELECT DISTINCT o.sequence FROM observation o JOIN answer a ON a.id = o.id"
+    " WHERE a.counted = 1 AND a.state = 'Current'"
+    " AND a.classified_by IN (SELECT value FROM json_each(?))"
 )
 # Each kept answer or field work takes the place after the highest place of its table, so the
 # places give the order in which a person set her work aside, and a sequence or field that she sets
@@ -222,6 +230,33 @@ class PartitionViews:
         deployments = self._deployments_of(scope)
         return frozenset(self._views.sequences.of_deployments(deployments))
 
+    def sequences_in(self, scope: AgreementScope) -> frozenset[SequenceId]:
+        """List the sequences that a scope of agreement covers, bounded by its period.
+
+        A survey covers the sequences of its deployments, a deployment its own, a batch the
+        sequences it holds now, and a person the sequences where she has a current answer that
+        counts. The levels join as alternatives. The period then keeps the sequences whose day,
+        by the calendar of the deployment's place, falls inside it, both ends included (UC-09
+        main.1). A deleted deployment covers nothing, since its media stop counting (D-390).
+
+        Args:
+            scope: The surveys, deployments, batches and people, and the period.
+
+        Returns:
+            Every sequence of the scope.
+        """
+        deployments = set(scope.deployments)
+        for survey in scope.surveys:
+            deployments |= self._views.surveys.get_deployments(survey)
+        covered = set(
+            self._views.sequences.of_deployments(self._views.deployments.live_among(deployments))
+        )
+        covered |= self._held_by(scope.batches)
+        covered |= self._answered_by(scope.people)
+        if scope.period_start is None and scope.period_end is None:
+            return frozenset(covered)
+        return frozenset(self._taken_within(covered, scope.period_start, scope.period_end))
+
     def survey_code(self, survey: SurveyId) -> str:
         """Give the code that starts the readable code of the survey's batches (D-348).
 
@@ -337,6 +372,27 @@ class PartitionViews:
             rows = self._own.connection.execute(HELD_SEQUENCES, (str(batch), str(batch)))
             held |= {SequenceId(UUID(str(sequence))) for (sequence,) in rows}
         return held
+
+    def _answered_by(self, people: Collection[PersonId]) -> set[SequenceId]:
+        """Give the sequences where one of the people has a current answer that counts."""
+        rows = self._own.connection.execute(_ANSWERED_BY, (identifier_list(people),))
+        return {SequenceId(UUID(str(sequence))) for (sequence,) in rows}
+
+    def _taken_within(
+        self, sequences: set[SequenceId], start: dt.date | None, end: dt.date | None
+    ) -> set[SequenceId]:
+        """Keep the sequences taken from the first day to the last, by their place's calendar."""
+        readings = self._views.sequences.readings_of(sequences)
+        places = self._views.deployments.readings_of({r.deployment for r in readings.values()})
+        kept: set[SequenceId] = set()
+        for sequence, reading in readings.items():
+            # The day is the place's calendar day, as a survey's days are (D-609).
+            day = (
+                reading.captured_at.astimezone(dt.UTC) + places[reading.deployment].utc_offset
+            ).date()
+            if (start is None or start <= day) and (end is None or day <= end):
+                kept.add(sequence)
+        return kept
 
     def _identified(self, sequences: set[SequenceId]) -> set[SequenceId]:
         """Give the sequences among those that hold a track identified as an individual."""

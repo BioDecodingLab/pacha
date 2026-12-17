@@ -25,6 +25,7 @@ from typing import Final
 from pydantic import AwareDatetime, BaseModel, ConfigDict, ValidationError
 
 from pacha.annotation.domain import Answer, BehaviourSpan, Message, NotPublicMark
+from pacha.annotation.shown_records import answer_is_not_blind, answers_are_closed
 from pacha.shared_kernel.bus import RecordHandler
 from pacha.shared_kernel.enumerations import (
     AnswerKind,
@@ -291,7 +292,7 @@ class AnswerHandler:
             " time_estimated, author_role, not_counted_reason, counted_later_at, counted,"
             " accepted_proposal, reply_opened_at, locked, not_blind, blanked, state,"
             " classified_by, picked_views, assignment, accepted_from)"
-            " VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, NULL, 0, ?, NULL, 0, 0, 0, ?, ?, '[]', ?, ?)",
+            " VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, NULL, 0, ?, NULL, ?, ?, 0, ?, ?, '[]', ?, ?)",
             (
                 answer,
                 body.answer_kind.value,
@@ -300,6 +301,17 @@ class AnswerHandler:
                 body.time_taken,
                 int(body.time_estimated),
                 int(bool(body.accepted_from or body.accepted_proposals)),
+                # A coordinator may have shown the field, or the whole sequence, before her answer
+                # arrived. The answer then starts not blind, or closed (D-744, D-1018).
+                int(answers_are_closed(self._connection, body.classified_by, body.sequence)),
+                int(
+                    answer_is_not_blind(
+                        self._connection,
+                        body.classified_by,
+                        body.field_of_a_sequence,
+                        body.classification_timestamp,
+                    )
+                ),
                 AnswerState.CURRENT.value,
                 to_column(body.classified_by),
                 to_column(body.assignment),

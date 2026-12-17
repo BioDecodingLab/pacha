@@ -829,7 +829,7 @@ The following table lists what the code decides beyond the design ([D-1114](../d
 | PACHA's hand-back again | An offline computer writes none, since its clock exchanges end Unreachable. Every online computer writes its own hand-back after each completed exchange until the first hand-back arrives, so 12 computers online write at least 12 records, and only the first to arrive counts ([D-370](../decisions.md#records-and-trust)). |
 | A Complete assignment | Its hand-back's record changes nothing when it arrives. The refusal of UC-05 E1 comes from `get_hand_back_preview` of task Q-A7 (#162). |
 | Scenarios | `tests/scenario_bindings/annotation/uc_05.py` runs V4 up to its third Given, which waits for `record_answer` of task A6 (#86). UC-19 E5 waits for `get_escalation_outcome` of task Q-A4 (#87), and the other flows of UC-05 for `get_hand_back_preview`. |
-| Scenarios of UC-07 | V1, V2 and V5 stay pending. Their first When step calls `get_answer_summary` and `list_person_answers` of task Q-A6 (#161) and `open_field_answers` and `open_sequence_answers` of task A11 (#159), and V1's also calls `get_last_answer` and `list_refused_people` of Q-A6. |
+| Scenarios of UC-07 | V1, V2 and V5 stay pending. Their first When step calls `get_answer_summary` and `list_person_answers` of task Q-A6 (#161), and V1's also calls `get_last_answer` and `list_refused_people`; `open_field_answers` and `open_sequence_answers` are built. |
 
 ## How the catalogue of individuals keeps its versions
 
@@ -867,6 +867,46 @@ The code decides the following points that the design leaves open. The planner m
 | Signatures of the catalogue: identifiers | `Individual.create` and `Characteristic.create` take a `SpeciesId` where the class diagram passes `Species`, since `Species` keeps its skeleton. `ReferencePhoto.create` takes an `IndividualId` in place of `Individual`, because a frozen `Individual` holds its photos, so a photo keeps only its individual's identifier. |
 | Signatures of the catalogue: photos | `ReferencePhoto.create` takes the `file` she gave in place of `medium`, which `kept_photo` derives from the photo's identifier (row «Kept photo»). `Individual.mark_best_photo` takes `leaving`, the media that the same act removes, so the act makes no version of a photo it removes. |
 | Signatures of the catalogue: values | `Individual.has_changed_since` takes the version number that `IndividualChange` carries in place of a `RecordId` (row «Version number»). `Individual.add_photos` takes a `tuple` and `remove_photos` a `frozenset` where the class diagram has `list` and `set`, as `IndividualChange` holds them. |
+
+## How a coordinator shows the answers of a field on purpose
+
+The commands `open_field_answers`, `open_sequence_answers` and `open_field_disagreements` of [UC-52](../use-cases/UC-52.md) and [UC-09](../use-cases/UC-09.md) V3 are built. Each writes one `ShownField` record for every field that the coordinator opens and has not opened before, and writes them all in one outbox call ([D-265](../decisions.md#records-and-trust)). A field she opens is what the review partition and the draw of the random checks will read to leave the field out of her work ([D-744](../decisions.md#phase-2-requirements-september-to-november-2026), [D-782](../decisions.md#phase-2-requirements-september-to-november-2026)). A sequence she opens also closes her answers on it ([D-1018](../decisions.md#phase-2-requirements-september-to-november-2026)). The following table gives what each command shows:
+
+| Command | Fields it shows | Mark `closes_answers` |
+|---|---|---|
+| `open_field_answers` | The fields that she names. | False |
+| `open_sequence_answers` | Every field of the sequence, except the fields of a track that a removal ended. | True |
+| `open_field_disagreements` | The fields of one observation field, on the sequences of her scope, where people disagree. | False |
+
+`ShownFieldHandler` derives the following rows. Each one comes out the same in any arrival order of the records, and after a record that arrives refused ([C52 of D-1079](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)):
+
+| Row or column | Derived from | Rule |
+|---|---|---|
+| `shown_field` | Each `ShownField` record whose verdict is not NotCounted. | One row for each record: the field, the person (the record's author), the sequence, the time and the mark. A record that does not count takes its row back. |
+| `field_of_a_sequence.shown_by` | The `shown_field` rows of the field. | The distinct people of the rows. The field's own record, when it arrives later, starts with the same set. |
+| `answer.not_blind` | Each answer and the `shown_field` rows of its author on the field. | An answer given strictly after its author's `shown_at` is not blind, and an answer given before stays blind. Another person's answer is never marked. |
+| `answer.locked` | Her answers, the `shown_field` rows of the sequence and its fields not ended by a removal. | Every answer of hers on the sequence is locked once a row of hers has `closes_answers`, or once she showed each of those fields. A field that arrives later, or a removal that ends a track, changes which fields she still has to show. |
+
+The code decides the following points that the design leaves open. The planner may reopen each ([D-1114](../decisions.md#how-the-coding-runs)):
+
+| Point | Decision |
+|---|---|
+| The field that `create` takes | The sequence diagrams pass `field=self`, the field of a sequence, although the class diagram types the argument as an observation field. `ShownField.create` takes the field of a sequence. |
+| The time | `FieldOfASequence.open_for` takes the trusted time, which the service reads once for the whole act, because a domain class reads no clock ([D-371](../decisions.md#records-and-trust)). |
+| The person | The record's author is the coordinator, and the body names no person. A record therefore cannot show a field for another coordinator ([D-190](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| The sequence | The body names the field's sequence, so a computer closes her answers even before the field's own record arrives ([D-1091](../decisions.md#design-points-fixed-before-the-code)). |
+| The columns of `shown_field` | The class diagram gives the table only `shown_at`, so an addition gives it the field, the person, the sequence and `closes_answers`. |
+| A sequence opened field by field | When she opened every field of the sequence one by one, her answers on it close at the last field, as the contract says they close once the shown fields exist. `open_sequence_answers` then finds `todo` empty and writes nothing. |
+| A record that does not count | The handler takes back its row and her entry in `shown_by`, and sets the two marks of her answers again from the rows that remain. It keeps only the lock of an opened reply ([D-717](../decisions.md#phase-2-requirements-september-to-november-2026)), so the task that writes the lock of an expert's answer ([D-737](../decisions.md#phase-2-requirements-september-to-november-2026)) adds that cause to the update. |
+| The scope of a disagreement | The design reads the scope through `MediaView.get_scope_sequences`, whose body stays a skeleton, so `PartitionReads.sequences_in` reads it. A survey, a deployment, a batch or a person names a sequence, and the levels join as alternatives, except that a deleted deployment covers nothing ([D-390](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| The period of a scope | The period keeps the days from its first to its last, both included, by the calendar of the deployment's place ([D-609](../decisions.md#phase-2-requirements-september-to-november-2026)). A period with only one end leaves the other end open. |
+| When people disagree | Two people disagree on a field when their current answers of annotation batches that arrived and count differ ([UC-09](../use-cases/UC-09.md)). An answer of unknown is no answer, and «not visible» is a position of its own. |
+| Fields of several values | A field of several values disagrees when one value is chosen by some people and not by others, because each value votes on its own ([D-688](../decisions.md#phase-2-requirements-september-to-november-2026)). Ana and Bea answer {Caminando, Olfateando} and Cal answers {Caminando}: they disagree. |
+| The rank | At the genus, the genus of a species is the first word of its scientific name. At a family, an order or a class, two species agree when they share the taxonomic group of that rank, which each species row carries. |
+| A species without a group of the rank | A species whose group has another rank or none stands for itself at that rank, and so does one whose group row has not arrived, since the records of one act arrive in any order ([D-1091](../decisions.md#design-points-fixed-before-the-code)). The command refuses no rank, as its contract has no exception: the precondition P4 of `get_agreement_figures` holds that refusal ([UC-09](../use-cases/UC-09.md) E2), and its own task builds it. |
+| One group for each species | A196 gives a species one group for each rank, but the species row keeps one `taxonomic_group`. A rank other than the rank of that group finds no group, so two felids whose rows keep their family differ at the order, until the species table keeps one group for each rank. |
+| Who may show | The commands check no role, since their contracts name no exception. The arrival check judges the author's right, so the record of a person without the coordinator role does not count ([D-190](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| Readers still to come | Nothing reads `shown_by` yet. The review partition, the exclusion of a field from her random checks, the calibration and the coordinators' list «necesita otro experto o un especialista» read it in their own tasks ([D-941](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 
 ## How a partition proposes and reports its batches
 

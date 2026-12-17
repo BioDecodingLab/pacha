@@ -4,7 +4,7 @@ The records come from the other modules and from the other computers alike. The 
 shared kernel hands each record of a type in ``HANDLERS`` to its handler, first when the record
 joins the outbox and again when it arrives (pacha.shared_kernel.bus).
 
-The handlers of this file derive eight kinds of rows from records:
+The handlers of this file derive nine kinds of rows from records:
 
 - The rows of a partition: the lock, the batches, their memberships and held fields, and the
   removal that ends a lock (UC-06).
@@ -24,6 +24,8 @@ The handlers of this file derive eight kinds of rows from records:
 - The state of each field of a sequence, which the consensus rule derives again after an answer,
   a flag, a rule version or the field's own record, through
   pacha.annotation.consensus.field_states (D-235, D-694).
+- The fields whose answers a coordinator showed on purpose, and the answers that this closes or
+  marks not blind, through pacha.annotation.shown_records (UC-52, UC-09 V3; D-744, D-1018).
 
 Each handler writes with ``INSERT OR IGNORE`` or ``INSERT OR REPLACE`` on an identifier that the
 record gives. Each handler therefore leaves the same rows after a second handing (C52 of
@@ -159,6 +161,7 @@ from pacha.annotation.media_records import (
 )
 from pacha.annotation.ports import BatchLimits
 from pacha.annotation.rule_records import RULE_SETTING_TABLES, ConsensusRuleHandler
+from pacha.annotation.shown_records import SHOWN_FIELD, SHOWN_TABLES, ShownFieldHandler
 from pacha.shared_kernel.bus import EVERY_ROW, DerivedRows, HandlerFactory, Subscriber
 from pacha.shared_kernel.enumerations import (
     AssignmentKind,
@@ -1428,6 +1431,9 @@ HANDLERS: Final[Mapping[str, HandlerFactory[OwnFile]]] = MappingProxyType(
         # (UC-05 E2.1; D-370).
         HAND_BACK: HandBackHandler,
         OrganisationSettings.record_type: OrganisationSettingsHandler,
+        # A coordinator's field whose answers she showed leaves her review work, and her answers
+        # on a sequence she showed close (UC-52, UC-09 V3; D-744, D-1018).
+        SHOWN_FIELD: ShownFieldHandler,
         BEHAVIOUR_SPAN: BehaviourSpanHandler,
         NOT_PUBLIC_MARK: NotPublicMarkHandler,
         INDIVIDUAL: IndividualHandler,
@@ -1491,6 +1497,7 @@ REBUILT: Final[Mapping[str, DerivedRows]] = MappingProxyType(
                 *RULE_SETTING_TABLES,
                 *ANSWER_TABLES,
                 *MEDIA_TABLES,
+                *SHOWN_TABLES,
             ),
             EVERY_ROW,
         ),
