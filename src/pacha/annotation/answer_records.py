@@ -327,11 +327,12 @@ class AnswerHandler:
     def _assignment_open(self, assignment: AssignmentId) -> bool:
         row = self._connection.execute(
             "SELECT a.state, b.state FROM assignment a"
-            " JOIN batch_assignment t ON t.id = a.id JOIN batch b ON b.id = t.batch"
+            " LEFT JOIN batch_assignment t ON t.id = a.id LEFT JOIN batch b ON b.id = t.batch"
             " WHERE a.id = ?",
             (to_column(assignment),),
         ).fetchone()
-        # A take that lost on arrival has no rows, so its answers count for no assignment.
+        # A take that lost on arrival has no rows, so its answers count for no assignment. An
+        # escalation has no batch, so only its own state decides (UC-16 V13, UC-19 E5).
         return (
             row is not None and row[0] in _ANSWER_COUNTS_IN and row[1] != BatchState.CANCELLED.value
         )

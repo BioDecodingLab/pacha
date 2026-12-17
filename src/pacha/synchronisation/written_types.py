@@ -29,6 +29,10 @@ WRITTEN_AS: Final[Mapping[str, tuple[str, ...]]] = MappingProxyType(
         "DeploymentForCoordinators": ("Deployment",),
         "DiscardedCard": ("Card",),
         "EpicollectEntryForCoordinators": ("EpicollectEntry",),
+        # The holder of an escalation, a specialist too, opens it by answering or setting aside a
+        # field, which the contracts write as an «Assignment». Only an expert issues an escalation,
+        # so the issuing type keeps the writers of escalate_fields alone (UC-19, D-190).
+        "EscalationChange": ("Assignment",),
         "HabitatForCoordinators": ("Habitat",),
         "KeptAnswerForCoordinators": ("KeptAnswer",),
         # Publication's record of the default licences changes the organisation (UC-11 V4).

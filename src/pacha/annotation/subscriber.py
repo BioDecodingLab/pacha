@@ -126,6 +126,12 @@ from pacha.annotation.domain import (
     RemovalRecord,
     scope_from_json,
 )
+from pacha.annotation.escalation_records import (
+    ESCALATION,
+    ESCALATION_CHANGE,
+    EscalationHandler,
+    NoFirstVersion,
+)
 from pacha.annotation.field_records import (
     FIELD_TABLES,
     FIELD_VALUE,
@@ -509,10 +515,11 @@ class AnnotationBatchHandler:
 def refresh_coordinators_only(connection: sqlite3.Connection, batch: RecordId) -> None:
     """Offer a review batch to coordinators only when a field it holds is kept to them.
 
-    The rule of D-1021 reads the batch's held fields, so each handler that adds or removes a
-    held field, or the batch itself, calls this after its write. The result then does not
-    depend on which of the batch's records the bus hands over first. A batch with no row in
-    ``review_batch`` keeps its flag, since an annotation batch reads its asked fields instead.
+    The rule of D-1021 reads the batch's held fields, so each handler that adds, ends or removes a
+    held field, or the batch itself, calls this after its write. The result then does not depend
+    on which of the batch's records the bus hands over first. A holding whose period ended holds
+    nothing, so it does not count. A batch with no row in ``review_batch`` keeps its flag, since
+    an annotation batch reads its asked fields instead.
 
     Args:
         connection: The connection to Annotation's own file.
@@ -523,7 +530,7 @@ def refresh_coordinators_only(connection: sqlite3.Connection, batch: RecordId) -
         " SELECT 1 FROM held_field h"
         " JOIN field_of_a_sequence f ON f.id = h.field_of_a_sequence"
         " JOIN observation_field o ON o.id = f.field"
-        " WHERE h.review_batch = batch.id AND o.readers = ?)"
+        " WHERE h.review_batch = batch.id AND h.held = 1 AND o.readers = ?)"
         " WHERE id = ? AND id IN (SELECT id FROM review_batch)",
         (FieldReaders.COORDINATORS_ONLY.value, str(batch)),
     )
@@ -615,7 +622,11 @@ class ReviewBatchHandler:
 
 
 class HeldFieldHandler:
-    """Derives the holding of one doubtful field by one review batch (UC-06 V5)."""
+    """Derives the holding of one doubtful field by one review batch (UC-06 V5).
+
+    A later version of a holding supersedes the first record and ends the period, so the review
+    batch stops holding the field and the field leaves the batch (UC-19 main.2).
+    """
 
     def __init__(self, own: OwnFile) -> None:
         """Keep the module's own file, which the subscriber's transaction has open.
@@ -638,6 +649,9 @@ class HeldFieldHandler:
         """
         body = record.body
         batch = RecordId(_uuid(body, "review_batch"))
+        if record.superseded_record is not None:
+            self._end(record, batch)
+            return
         if record.verdict is Verdict.NOT_COUNTED or withheld_by_act(
             self._connection, record, arrival
         ):
@@ -660,6 +674,43 @@ class HeldFieldHandler:
         )
         # A review batch never holds a field of a withdrawn sequence either (D-537).
         withdraw_from_batches(self._connection, SequenceId(_uuid(body, "sequence")))
+        refresh_coordinators_only(self._connection, batch)
+
+    def _end(self, record: Record, batch: RecordId) -> None:
+        # The version holds the whole holding with its period ended, so it writes the row itself
+        # when it arrives before the first record, and the first record's insert then leaves the
+        # ended row as it is, in any arrival order (C52 of D-1079).
+        body = record.body
+        if record.verdict is Verdict.NOT_COUNTED:
+            # The author's computer ended the holding while the version waited, so a version that
+            # does not count returns the holding as its first record gave it, as on a computer
+            # that received the refused version first (D-370). Only the row that this version
+            # ended returns, since another version may have ended it.
+            period = body["period"]
+            if isinstance(period, dict):
+                self._connection.execute(
+                    "UPDATE held_field SET period = ?, held = 1 WHERE id = ? AND period = ?",
+                    (
+                        _json({**period, "end": None}),
+                        str(record.superseded_record),
+                        _json(period),
+                    ),
+                )
+                refresh_coordinators_only(self._connection, batch)
+            return
+        held = find_field_of_a_sequence(
+            self._connection,
+            SequenceId(_uuid(body, "sequence")),
+            ObservationFieldId(_uuid(body, "field")),
+        )
+        if held is None:
+            return
+        self._connection.execute(
+            "INSERT INTO held_field (id, period, held, review_batch, field_of_a_sequence)"
+            " VALUES (?, ?, 0, ?, ?)"
+            " ON CONFLICT (id) DO UPDATE SET period = excluded.period, held = 0",
+            (str(record.superseded_record), _json(body["period"]), str(batch), str(held)),
+        )
         refresh_coordinators_only(self._connection, batch)
 
 
@@ -1071,6 +1122,18 @@ class BatchAssignmentHandler:
         self._connection.execute("DELETE FROM assignment WHERE id = ?", (str(take),))
 
 
+def escalation_change_handler(own: OwnFile) -> AssignmentRecordHandler:
+    """Make the handler of the records that open an escalation, which supersede its issuing record.
+
+    Args:
+        own: The module's own file.
+
+    Returns:
+        The handler.
+    """
+    return AssignmentRecordHandler(own, NoFirstVersion())
+
+
 def assignment_handler(own: OwnFile, limits: BatchLimits | None = None) -> AssignmentRecordHandler:
     """Make the handler of a batch assignment's records: its take and its changes.
 
@@ -1194,6 +1257,8 @@ HANDLERS: Final[Mapping[str, HandlerFactory[OwnFile]]] = MappingProxyType(
         # (D-235, D-694, D-1085).
         **judged_handlers(None),
         BatchAssignment.record_type: assignment_handler,
+        ESCALATION: EscalationHandler,
+        ESCALATION_CHANGE: escalation_change_handler,
         # A coordinator's acts on batches count once they arrive as the earliest (UC-06 V2, V6,
         # V8, V9; D-370). The discard is judged with the rule, among the other handlers above.
         # A cancellation is either a batch's act or one assignment's closing (UC-07 V2), and its
@@ -1247,6 +1312,8 @@ REBUILT: Final[Mapping[str, DerivedRows]] = MappingProxyType(
                 "field_value",
                 "assignment",
                 "batch_assignment",
+                "escalation",
+                "escalation_escalated_fields",
                 "batch_act",
                 "assignment_closing",
                 "cancellation",

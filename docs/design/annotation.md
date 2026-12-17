@@ -348,7 +348,7 @@ The code decides the following points that the design leaves open. The planner m
 
 | Point | Decision |
 |---|---|
-| Outside reads | `PeopleReads`, `MediaReads`, `LocalStore` and `BatchLimits` are protocols with the signatures of `PeopleView.get_person`, `MediaView.total_size` and `LocalStore.free_bytes`. Each is optional in `Annotation`, and an operation that needs a part without an adapter raises `NotImplementedError` naming it. |
+| Outside reads | `PeopleReads`, `MediaReads`, `TimeLimitReads`, `LocalStore` and `BatchLimits` are protocols with the signatures of `PeopleView.get_person`, `MediaView.total_size`, `TimeLimitView.get_escalation_days` and `LocalStore.free_bytes`. Each is optional in `Annotation`, and an operation that needs a part without an adapter raises `NotImplementedError` naming it. |
 | Person reading | `PersonReading` gets `status` and `roles_in_force`, the two fields that UC-01 E4 decides on. |
 | Roles at a take | `PeopleView.get_person` reads the roles of the grants in the state Granted, as `roles_in_force` does, and raises `UnknownIdentifierError` for a person that the file lacks. The kernel's `role_grant_at` gives that state at the trusted time, so a specialist's role ends at her end date ([D-278](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | Sequences of a batch | `BatchView.sequences_of` lists the sequences that a batch holds; the class diagrams lack it, and the planner added it on 18 November 2026. The take's own read of the batch runs the same statement, `HELD_SEQUENCES`, so the take and its media size agree on the sequences. `BatchView.sequences_ever_in` also lists the sequences that left the batch, so Media removes every file that a take brought (MA4 of the Media page). |
@@ -545,6 +545,57 @@ The following table gives the points that the code decides beyond the design ([D
 | Fields of an ended track | The draw leaves out the rows of a track that a counted removal ended, as `find_fields` and the standings that pick the next sequence do. Nobody answers those rows, so they lose their drawn entries, and a waiting removal leaves them in the draw until it arrives ([D-1091](../decisions.md#design-points-fixed-before-the-code)). |
 | A track that ends last | Each removal's arrival, which `removal_record` keeps in `arrived_at` (an added column: the update rebuilds Annotation's file, S2 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)), draws the sequence again. The draw still hashes the last Final stamp, and the fields enter the queue at the latest removal's arrival when it comes later: fields Final at 10:05 and removals at 10:20 and 10:25 draw with 10:05 and enter at 10:25 ([D-1085](../decisions.md#design-points-fixed-before-the-code)). |
 | Reasons left to other tasks | Disagreement, a disputed blank, the audit's disagreement, an individual to confirm and an expert's doubt from an analysis come with the tasks that build them. The rule rewrites only the entries of its four reasons, so an expert's doubt from an analysis, the one entry that names who raised it (`raised_by`), stays as her record gave it. |
+
+## How an expert answers, escalates and sets aside a doubtful field
+
+The commands `record_answer`, `escalate_fields` and `set_aside_field` of [UC-16](../use-cases/UC-16.md) and [UC-19](../use-cases/UC-19.md) are built. An expert or specialist holds a doubtful field through a review batch or through an escalation, and every act is a record ([D-235](../decisions.md#phase-2-requirements-september-to-november-2026)). The following table gives the records of each command:
+
+| Command | Records of the act | Rows derived |
+|---|---|---|
+| `record_answer` | One `Answer`; one `BoundingBox` per box she fixed or drew; one `NotPublicMark` per medium that shows a person or a vehicle; the assignment's opening, the first time she works it (an `EscalationChange` for an escalation) | `observation`, `answer`, `observation_values`, `bounding_box`, `not_public_mark`, `assignment` |
+| `escalate_fields` | One `Escalation` when she names a person; one `Message` per field handed on; a version of the `HeldField` record that ends each holding in her review batch | `assignment`, `escalation`, `escalation_escalated_fields`, `message`, `held_field` |
+| `set_aside_field` | The assignment's opening, the first time (an `EscalationChange` for an escalation); her work goes to `LocalWorkStore` only ([UC-16 V5.2](../use-cases/UC-16.md)) | `assignment` |
+
+The service checks in the order of each sequence diagram, and each refusal writes nothing. The following table gives the checks:
+
+| Command | Check | Exception | Rule |
+|---|---|---|---|
+| `record_answer` | She is active and holds the expert role, or the specialist role on a field that is not Final. | `AnswererLostRole` | UC-16 E7, V9 |
+| `record_answer` | One of the assignments of hers that hold the field is open, when any holds it. | `AssignmentNoLongerOpen` | UC-16 E8 |
+| `record_answer` | She has no locked answer of her own on the field. | `AnswerLocked` | UC-16 V12, [D-737](../decisions.md#phase-2-requirements-september-to-november-2026) |
+| `escalate_fields` | The person named can receive at least one of the fields that she holds. | `RecipientCannotReceive` | UC-19 E1, E6 |
+| `escalate_fields` | She holds at least one of the fields through an open assignment. | `FieldNoLongerHeld` | UC-19 E4 |
+| `set_aside_field` | An open assignment of hers holds the field. | `AssignmentNoLongerOpen` | UC-16 E8 |
+
+An answer through an escalation counts as one through a review batch: it counts when its record reaches the cloud store while its assignment is open ([D-370](../decisions.md#records-and-trust)). `EscalationHandler` writes the rows of an escalation while the verdict of its record still waits, and takes them back when the verdict is NotCounted. A later version of a held-field record ends the holding and writes the ended row itself when it arrives first, so any arrival order gives the same rows ([C52 of D-1079](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). When that version is NotCounted, the holding returns to its open period, and a review batch kept to coordinators is kept again.
+
+The code decides the following points that the design leaves open. The planner may reopen each ([D-1114](../decisions.md#how-the-coding-runs)):
+
+| Point | Decision |
+|---|---|
+| Who holds a field | An assignment of hers holds a field while its review batch holds a doubt on its sequence and field, which covers the row of each animal, or when it is an escalation that names it. A closed assignment still names its field, so the checks tell a closed hold from none. |
+| A cancelled review batch | A review batch that a coordinator cancelled holds no field for her, even before the records that close her assignments arrive ([UC-19 E4](../use-cases/UC-19.md)). |
+| A field that she escalates on | The field leaves the fields escalated to her at the first later escalation of hers that names it ([UC-19 main.2](../use-cases/UC-19.md)), so any arrival order gives the same rows. Her escalation becomes Complete at the moment its last field left, and it reopens when the escalation that took a field does not count. |
+| A field that comes back to her | A field that returns to her through a second escalation ([UC-19 E3](../use-cases/UC-19.md)) and goes on again left the first escalation when she first escalated it on, so the first escalation keeps its completion moment. |
+| A closed escalation | An escalation that she handed back, or that a coordinator reassigned or cancelled, stays closed when her escalation of its field arrives or does not count, since only an Issued, Being worked or Complete escalation derives its state from its fields. |
+| A field escalated on to nobody | No record ends her hold, since the contract writes only the escalation, the messages and the ended holdings. The field stays hers until a task decides how its end is recorded. |
+| A hand-back that waits behind a completion | On the computer where she escalates a field on, the received escalation becomes Complete while the record of her new escalation still waits, so a hand-back of the received escalation that arrives later finds it Complete and changes nothing. A computer that handles the hand-back first keeps the received escalation Handed back, so the two files differ until a replay ([C52 of D-1079](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)), and a foundation task must decide how the bus treats the effects of waiting records. |
+| The opening of an escalation | The holder of an escalation, a specialist too, opens it with an `EscalationChange` record, which `written_types.py` maps to the contracts' «Assignment» ([C13 of D-1066](../decisions.md#rules-of-the-code)). The arrival check therefore counts a specialist's opening and still refuses a specialist's `Escalation`, which only an expert writes ([D-190](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| The assignment of an answer | The answer comes through the earliest open assignment of hers that holds the field, by its issue time. |
+| A Final field that no assignment holds | `record_answer` raises `NotImplementedError`: an answer names its assignment, except the correction of a Final field, which comes through none (I-19). No task builds that path yet, so a task of [UC-18](../use-cases/UC-18.md) must own it. |
+| A Complete assignment | `AssignmentNoLongerOpen` follows exception X3, so it names only Reassigned, Handed back and Cancelled. A Complete assignment still takes her answer, which counts as one more vote ([UC-19 E7](../use-cases/UC-19.md)). |
+| Consistency rules | The command checks none (P5): the screen asks `list_broken_consistency_rules` before it saves, as the annotator's screen asks `list_rule_violations`. |
+| Value, count and rank | A list field takes `value` and a number field takes `count`, never both. A `rank` must be the rank of the species value. |
+| Boxes | Her boxes lie on the track of the field's answer. An edit of another track, a box that the detector proposed or a medium outside the sequence is refused, and a box she placed or PACHA filled keeps that kind. |
+| Not-public marks | A medium gets a mark when she draws a box of a person or a vehicle on it, or when her value is a person on the field's track ([D-966](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| Who receives | The first reason that applies refuses the person named: inactive, no expert or specialist role, a field kept from her roles ([D-955](../decisions.md#privacy-and-storage)), a flag of hers, an answer of hers. |
+| Fields left in place | `escalate_fields` hands on only the fields that she holds and the person named can receive, and leaves the others in her batch ([UC-19 V2](../use-cases/UC-19.md)). |
+| Time limit | `TimeLimitView.get_escalation_days` gives the days of the person's latest specialist grant in force at the trusted time, so a grant that ended or was removed gives none. It gives none too when that grant names no days, and an expert's escalation carries none ([D-270](../decisions.md#phase-2-requirements-september-to-november-2026), [D-278](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| The end of a holding | The version supersedes the holding's record and never ends before its start. Only a field that she holds in a review batch has a holding to end, and `end_hold` takes her own, never another expert's. |
+| A batch kept to coordinators | A review batch whose holdings of a field kept to coordinators have all ended is offered to everyone ([D-1021](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| Signatures | `save_answer` and `raise_doubt` take the trusted time, and `refusal_for` takes the reading of the person named. `Answer.create` takes no time on screen for an expert. |
+| Unread holders | A field carries its `FieldHolders` only when the service read them for an act of an expert. A method that needs them refuses a field read without them. |
+| An escalation of nothing | The constructor of `Escalation` refuses an escalation that holds no field or has a time limit of zero or less ([C9 of D-1066](../decisions.md#rules-of-the-code)). |
 
 ## How a coordinator changes the consensus rule
 

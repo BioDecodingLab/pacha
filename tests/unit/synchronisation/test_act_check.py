@@ -16,6 +16,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 from pydantic import JsonValue
 
+from pacha.annotation.domain import BatchAssignment, Escalation
 from pacha.shared_kernel.bus import Arrival
 from pacha.shared_kernel.enumerations import FolderKind, PersonStatus, RefusedActReason, Role
 from pacha.shared_kernel.identifiers import ComputerKeyId, PersonId
@@ -448,3 +449,28 @@ def test_the_holder_that_the_chain_of_trust_names_wins_over_the_keys_own_registr
     # The countersignature that made her key trusted names her, so a registration of the key
     # under Iker, even before her own records, is no act of his (D-954).
     assert reasons[-2:] == ["the key that signed it is registered to another person", None]
+
+
+@pytest.mark.parametrize(
+    ("role", "kind", "reason"),
+    [
+        (Role.SPECIALIST, Escalation.change_record_type, None),
+        (Role.EXPERT, Escalation.change_record_type, None),
+        (Role.SPECIALIST, BatchAssignment.change_record_type, None),
+        (Role.EXPERT, Escalation.record_type, None),
+        (Role.SPECIALIST, Escalation.record_type, _NO_ROLE),
+    ],
+)
+def test_a_specialist_opens_what_she_received_but_issues_no_escalation(
+    role: Role, kind: str, reason: str | None
+) -> None:
+    made = [
+        *_founded(),
+        (_STEPS["iker signs up"](), 1),
+        (_grant(_OLGA, _OLGA_KEY.key, _IKER, role), 2),
+        (_record(kind, _IKER, _IKER_KEY.key, {"n": 1}), 5),
+    ]
+
+    # The holder of an escalation opens it by answering or setting aside a field, which the
+    # contracts write as an «Assignment» that an expert or a specialist may write (UC-19, D-190).
+    assert _reasons(_arrivals(made))[-1] == reason
