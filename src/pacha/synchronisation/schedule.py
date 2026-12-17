@@ -221,6 +221,9 @@ URGENT_ACTS: Final[Mapping[str, UrgentAct]] = MappingProxyType(
         "ComputerKeyRevocation": UrgentAct("revoking a computer's key", "UC-10 E3, D-891"),
         "BlankingAct": UrgentAct("blanking an answer", "UC-10 E3, D-891"),
         "MessageErasure": UrgentAct("erasing a message's text", "UC-10 E3, D-957"),
+        "MisplacedCopyRemoval": UrgentAct(
+            "removing a misplaced copy of a record file", "UC-10 E22.1, D-970"
+        ),
         "OrganisationSettings": UrgentAct(
             "a change to the organisation's settings",
             "UC-10 V1, CE-6, D-372, UC-07 V7, UC-47 V4 and V6",
@@ -276,9 +279,8 @@ would reach no handler. Annotation therefore writes the record under the batch's
 Every configuration change is urgent (UC-10 V1, D-372): a change to the organisation's settings,
 the consensus rule, the observation fields, the threat categories or the sensitive species (CE-6,
 D-946). An expert's proposal of a threat category changes none of them, so
-``ThreatCategoryProposal`` has no row. The removal of a misplaced copy (UC-10 E22, D-970) and
-«Borrar el archivo» on a medium (D-956) are urgent too; the tasks that build them add their
-record types here."""
+``ThreatCategoryProposal`` has no row. «Borrar el archivo» on a medium (D-956) is urgent too; the
+task that builds it adds its record type here."""
 
 
 class UrgentActs(ActListener):

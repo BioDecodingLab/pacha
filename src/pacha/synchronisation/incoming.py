@@ -68,7 +68,9 @@ from pacha.synchronisation.stamps import arrival_of, forged_stamps
 _EDITED: Final = "a record of the file no longer matches the fingerprint that its author signed"
 _FORGED_STAMP: Final = "a stamp of the file does not verify against its notary's certificate"
 _OTHER_ORGANISATION: Final = "the file's first line names another organisation"
-_OTHER_FOLDER: Final = "the file's first line names another folder than the one that holds it"
+# The reason of a misplaced copy, which a coordinator's computer removes when the copy lies in a
+# folder with wider readers than its own (UC-10 E22.1, D-970).
+OTHER_FOLDER: Final = "the file's first line names another folder than the one that holds it"
 _REPEATED: Final = "the file is a copy of a file that this computer applied already"
 _STAMPS_CHANGED: Final = (
     "the file is a copy of an applied file whose stamps were removed or changed"
@@ -79,7 +81,7 @@ _NO_STAMPS: Final = "the file waits for the stamps of two notaries"
 _NO_KEY: Final = "this computer holds no registration of the file's key yet"
 # The coordinators hear of a file rejected for one of these reasons as a misplaced file, with the
 # folder that its first line names, and of any other rejected file by its reason (UC-10 E22).
-MISPLACEMENT_REASONS: Final = frozenset({_OTHER_ORGANISATION, _OTHER_FOLDER})
+MISPLACEMENT_REASONS: Final = frozenset({_OTHER_ORGANISATION, OTHER_FOLDER})
 
 
 @dataclass(frozen=True, slots=True)
@@ -153,8 +155,12 @@ class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per
         records = 0
         try:
             listed = self._listing()
-            new = sorted(listed.keys() - self._store.known_paths())
-            for path in new:
+            # A misplaced copy that left the store leaves no row behind, so a computer that took
+            # it keeps nothing of it, and a copy put back at the same path is judged anew
+            # (UC-10 E22.1, D-970). The arrival check kept none of its lines.
+            seen = self._store.known_paths()
+            self._store.forget_rejected(sorted(seen - listed.keys()), OTHER_FOLDER)
+            for path in sorted(listed.keys() - seen):
                 judged = self._admit(path, self._cloud.read_file(path), None)
                 files += 1
                 records += judged
@@ -522,7 +528,7 @@ def _earlier(arrival: dt.datetime | None, applied: ReceivedFile) -> bool:
 
 def _misplacement(path: str, folder: str) -> str | None:
     # The first line names the folder by the same text that the path starts with (D-582).
-    return None if folder_of_path(path) == folder else _OTHER_FOLDER
+    return None if folder_of_path(path) == folder else OTHER_FOLDER
 
 
 def _unreadable(error: ValueError) -> str:

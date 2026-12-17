@@ -24,7 +24,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationErro
 
 from pacha.desktop_shell.audience import NoticeAudience
 from pacha.shared_kernel.bus import RecordHandler
-from pacha.shared_kernel.enumerations import NoticeKind
+from pacha.shared_kernel.enumerations import FolderKind, NoticeKind
 from pacha.shared_kernel.files import OwnFile, to_column
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
@@ -36,7 +36,7 @@ from pacha.shared_kernel.identifiers import (
     PersonId,
     SequenceId,
 )
-from pacha.shared_kernel.records import Record, Verdict
+from pacha.shared_kernel.records import KeyFingerprint, Record, Verdict
 from pacha.shared_kernel.values import ArrivalKey
 
 # Every computer names a notice alike, from the record, the person and what the notice names, so
@@ -114,6 +114,22 @@ class FreedSpaceBody(Reading):
 
     model: ModelId
     space_freed: int = Field(ge=0)
+
+
+class CopyRemovalBody(Reading):
+    """The keys of a MisplacedCopyRemoval that the coordinators' notice names (UC-10 E22.1).
+
+    Attributes:
+        computer_key: The key of the series that the removed file belongs to.
+        folder: The folder that the file's first line names, where the file belongs.
+        number: The file's place in that key's series in that folder.
+        found_in: The folder that the copy was removed from.
+    """
+
+    computer_key: KeyFingerprint
+    folder: str = Field(min_length=1)
+    number: int = Field(ge=1)
+    found_in: FolderKind
 
 
 class ModelTimingBody(Reading):
@@ -551,6 +567,46 @@ class FreedSpaceNotice:
         )
 
 
+class CopyRemovedNotice:
+    """Tells every coordinator which misplaced copy PACHA removed and from where (UC-10 E22.1).
+
+    The first coordinator's computer that finds a copy of a file in a folder with wider readers
+    removes it and writes the record (D-970). Two such computers may remove one copy at once, so
+    the notice takes its identifier from the copy: each coordinator hears of it once. The author
+    hears too, since her computer removed the copy while she did something else. Only
+    coordinators read the record's folder (D-354).
+    """
+
+    def __init__(self, own: OwnFile, audience: NoticeAudience) -> None:
+        """Write the notices into the shell's file, and ask the audience for the coordinators.
+
+        Args:
+            own: The shell's own file.
+            audience: Who the coordinators are.
+        """
+        self._board = NoticeBoard(own)
+        self._audience = audience
+
+    def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
+        """List one notice for each coordinator at the record's arrival, once per copy.
+
+        Args:
+            record: A MisplacedCopyRemoval record.
+            arrival: The record's arrival key, or None while the record waits.
+        """
+        body = read_body(CopyRemovalBody, record)
+        if arrival is None or not counted(record, arrival) or body is None:
+            return
+        copy = f"{body.computer_key}|{body.folder}|{body.number}|{body.found_in.value}"
+        text = json.dumps(
+            body.model_dump(mode="json"), sort_keys=True, separators=(",", ":"), ensure_ascii=False
+        )
+        for coordinator in sorted(self._audience.coordinators(arrival)):
+            self._board.tell(
+                record, arrival, coordinator, NoticeKind.COPY_REMOVED, text=text, subject=copy
+            )
+
+
 # Every computer names a timing alike from its record, so a replay keeps one event (D-1091).
 _TIMINGS: Final = uuid.UUID("7a0d5e2c-91b4-4f63-8c27-3e6b1f4d9a58")
 
@@ -621,6 +677,7 @@ REACTIONS: Final[Mapping[str, tuple[ReactionMaker, ...]]] = MappingProxyType(
         "CardMedium": (MediumInRepairNotice,),
         "BackupPlace": (BackupPlaceLostNotice,),
         "FileDeletedForGood": (FreedSpaceNotice,),
+        "MisplacedCopyRemoval": (CopyRemovedNotice,),
         "ModelTiming": (ModelTimingLog,),
     }
 )

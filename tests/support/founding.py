@@ -23,12 +23,14 @@ from pacha.shared_kernel.dtos import (
     AssignmentSummary,
     BackupHeld,
     FoundingDetails,
+    RecordFileRef,
     SharedFolder,
     StorageAccess,
     StorageClient,
 )
 from pacha.shared_kernel.enumerations import (
     ClientAudience,
+    FolderKind,
     StorageKind,
     SynchronisationScope,
     SynchronisationTrigger,
@@ -87,6 +89,18 @@ class NoExchange:
             AssertionError: Always.
         """
         del member, trigger, scope  # No exchange runs.
+        message = "this test composes no exchange; tests/support/exchange_world.py composes one"
+        raise AssertionError(message)
+
+    def remove_misplaced_copy(
+        self, coordinator: PersonId, misplaced_copy: RecordFileRef, found_in: FolderKind
+    ) -> None:
+        """Fail, since the test composed no exchange, which holds the cloud store.
+
+        Raises:
+            AssertionError: Always.
+        """
+        del coordinator, misplaced_copy, found_in  # No copy is removed.
         message = "this test composes no exchange; tests/support/exchange_world.py composes one"
         raise AssertionError(message)
 

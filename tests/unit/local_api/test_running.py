@@ -47,6 +47,15 @@ def test_a_record_for_coordinators_goes_to_their_folder_and_any_other_to_the_sha
     assert rule.folder_of(sample_record(record_type="Answer")) == _SHARED
 
 
+def test_the_removal_of_a_misplaced_copy_goes_to_the_coordinators_folder() -> None:
+    # The removal names a file of the coordinators' folder, which only coordinators read (D-970).
+    rule = KeptFolderRule(FakeOrganisationFolders(root=_ROOT))
+
+    removal = sample_record(record_type="MisplacedCopyRemoval")
+
+    assert rule.folder_of(removal) == _COORDINATORS
+
+
 def test_the_rule_reads_the_folder_that_a_founding_kept_while_the_core_ran() -> None:
     kept = FakeOrganisationFolders()
     rule = KeptFolderRule(kept)

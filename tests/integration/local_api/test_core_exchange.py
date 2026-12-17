@@ -15,7 +15,7 @@ import shutil
 import sqlite3
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import closing, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -30,19 +30,29 @@ from pacha.local_api.app import create_app
 from pacha.local_api.changes import ChangeFeed
 from pacha.local_api.core import Core, CoreThread, KernelPorts
 from pacha.local_api.launch_key import LaunchKey
+from pacha.local_api.running import KeptFolderRule
 from pacha.media.adapters import MEDIA_STORE_FOLDER
 from pacha.shared_kernel.dtos import SharedFolder
-from pacha.shared_kernel.enumerations import FileState
+from pacha.shared_kernel.enumerations import FileState, FolderKind
 from pacha.shared_kernel.files import Module, own_file_path
-from pacha.shared_kernel.identifiers import OrganisationId
+from pacha.shared_kernel.identifiers import ComputerKeyId, OrganisationId
 from pacha.shared_kernel.records import Record
-from pacha.shared_kernel.services import OUTBOX_FILE, MarkedTime, OneFolder
+from pacha.shared_kernel.services import OUTBOX_FILE, FolderRule, MarkedTime, OneFolder
 from pacha.synchronisation.adapters.provider_hashes import RcloneHashes
 from pacha.synchronisation.adapters.rclone import RcloneControl, RcloneDaemon, RcloneStore
-from pacha.synchronisation.domain import SHARED_FOLDER, folder_name_of
-from pacha.synchronisation.exchange_sources import ExchangeServices, FolderList
+from pacha.synchronisation.domain import COORDINATORS_FOLDER, SHARED_FOLDER, folder_name_of
+from pacha.synchronisation.exchange_sources import (
+    ExchangeServices,
+    FolderList,
+    KeptFolders,
+    folders_in,
+)
+from pacha.synchronisation.exchange_store import ExchangeStore, ReceivedFile
+from pacha.synchronisation.exchange_store import FileState as ReceivedState
+from pacha.synchronisation.incoming import OTHER_FOLDER
 from pacha.synchronisation.ports import TimeSourceError
-from pacha.synchronisation.records import PERSON
+from pacha.synchronisation.records import MISPLACED_COPY_REMOVAL, PERSON
+from pacha.synchronisation.tables import open_own_file
 from tests.support.annotation import KEY
 from tests.support.core_founding import found_on_network_drive, world_services
 from tests.support.exchange_world import Computer, World, world_in
@@ -57,9 +67,8 @@ _LAUNCH: Final = "a-key-made-by-the-window-at-launch-for-the-exchange"
 _HEADERS: Final = {"Authorization": f"Bearer {_LAUNCH}"}
 _NAME: Final = "Invented Camera Group"
 _PLACE: Final = "Shared drive"
-_SHARED: Final = SharedFolder(
-    folder=f"{_PLACE}/{folder_name_of(_NAME)}/{SHARED_FOLDER}", shared_by="the founder"
-)
+_ROOT: Final = f"{_PLACE}/{folder_name_of(_NAME)}"
+_SHARED: Final = SharedFolder(folder=f"{_ROOT}/{SHARED_FOLDER}", shared_by="the founder")
 
 
 @pytest.fixture(scope="module")
@@ -155,19 +164,18 @@ def _founded(
     monkeypatch: pytest.MonkeyPatch,
     *,
     uploads: bool = False,
+    kept_folder: bool = False,
 ) -> Iterator[_Founded]:
     # The node's keyring refuses every key, so the founder's key goes to a store of the test's own.
     monkeypatch.setattr(keyring, "get_keyring", InMemoryKeyring)
     remote = tmp_path / "store"
     remote.mkdir()
-    cloud = RcloneStore(control, str(remote))
     data = tmp_path / "pacha"
     feed = ChangeFeed()
-    with world_in(tmp_path / "other", cloud) as world:
-        services = world_services(world, cloud, _SHARED)
-        if uploads:
-            services = _with_uploads(services, control, remote)
-        ports = KernelPorts(None, None, OneFolder(_SHARED), world.clock, KEY)
+    with world_in(tmp_path / "other", RcloneStore(control, str(remote))) as world:
+        services, ports = _core_parts(
+            world, control, remote, uploads=uploads, kept_folder=kept_folder
+        )
         opened: list[Core] = []
 
         def open_core() -> Core:
@@ -181,15 +189,36 @@ def _founded(
             yield _Founded(client, data, world, _found(client, data), remote, opened)
 
 
+def _core_parts(
+    world: World, control: RcloneControl, remote: Path, *, uploads: bool, kept_folder: bool
+) -> tuple[ExchangeServices, KernelPorts]:
+    """Give the core the parts of its exchanges and the kernel's ports that a test asks for."""
+    services = world_services(world, world.cloud, _SHARED)
+    rule: FolderRule = OneFolder(_SHARED)
+    if uploads:
+        services = _with_uploads(services, control, remote)
+    if kept_folder:
+        services, rule = _with_kept_folder(services)
+    return services, KernelPorts(None, None, rule, world.clock, KEY)
+
+
 def _with_uploads(
     services: ExchangeServices, control: RcloneControl, remote: Path
 ) -> ExchangeServices:
     """Give the exchange the store's hashes and the kept folder, as the running core does."""
     # The running core checks each medium with its store's hashes and sends it into the kept
     # organisation's folder (D-584, D-227).
-    root = f"{_PLACE}/{folder_name_of(_NAME)}"
     hashes = RcloneHashes(control, str(remote))
-    return dataclasses.replace(services, hashes=hashes, kept=_KeptRoot(root))
+    return dataclasses.replace(services, hashes=hashes, kept=_KeptRoot(_ROOT))
+
+
+def _with_kept_folder(services: ExchangeServices) -> tuple[ExchangeServices, FolderRule]:
+    """Give the exchange the folder plan and the folder rule that the running core composes."""
+    # The running core reads the kind of each folder from the kept folder, exchanges the shared
+    # folder alone until task S2-LIST, and files a record that only coordinators read into the
+    # coordinators' folder (D-354, D-970).
+    kept = _KeptRoot(_ROOT)
+    return dataclasses.replace(services, folders=KeptFolders(kept), kept=kept), KeptFolderRule(kept)
 
 
 def test_the_core_sends_the_founding_and_hands_on_what_another_computer_sent(
@@ -258,7 +287,7 @@ def test_the_founding_stays_when_a_record_lands_before_the_checkpoint(
     assert _rows("synchronisation", data, "SELECT id FROM organisation") == [(str(organisation),)]
 
 
-def _post(client: TestClient, operation: str, body: dict[str, str]) -> None:
+def _post(client: TestClient, operation: str, body: "Mapping[str, JsonValue]") -> None:
     response = client.post(f"/synchronisation/{operation}", json=body, headers=_HEADERS)
     assert response.status_code == 204, response.text
 
@@ -388,3 +417,87 @@ def _waits_for(condition: Callable[[], bool], seconds: float = 60) -> bool:
             return False
         pause.wait(0.05)
     return True
+
+
+def _copy_into_shared(founded: _Founded) -> tuple["dict[str, JsonValue]", Path]:
+    """Let another computer write a file of the coordinators' folder, then copy it on the disk.
+
+    Returns:
+        The file that the copy's first line names, as the local API reads it, and the copy.
+    """
+    folders = folders_in(_ROOT)
+    olga = founded.world.computer(
+        "olga",
+        plan=FolderList((folders[FolderKind.COORDINATORS_FOLDER],)),
+        organisation=_organisation(founded.data),
+        author=person_of("olga"),
+    )
+    olga.append(1)
+    olga.synchronise()
+    coordinators = founded.remote / _ROOT / COORDINATORS_FOLDER
+    (original,) = coordinators.rglob("*.jsonl")
+    copy = founded.remote / _ROOT / SHARED_FOLDER / original.relative_to(coordinators)
+    copy.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(original, copy)
+    founded.world.advance()
+    named = folders[FolderKind.COORDINATORS_FOLDER].folder
+    return {"computer_key": olga.key, "folder": named, "number": 1}, copy
+
+
+def _waiting_removals(founded: _Founded) -> list[str]:
+    """List the folder of each removal record that waits in the founder's outbox."""
+    rows = _rows("outbox", founded.data, "SELECT folder, line FROM outbox_records")
+    return [folder for folder, line in rows if MISPLACED_COPY_REMOVAL in line]
+
+
+def test_a_coordinators_core_removes_a_copy_of_the_coordinators_folder_from_the_shared_folder(
+    control: RcloneControl, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with _founded(control, tmp_path, monkeypatch, kept_folder=True) as founded:
+        founded.synchronise()
+        _, copy = _copy_into_shared(founded)
+
+        founded.synchronise()
+
+        waiting = _waiting_removals(founded)
+        shared = _sent_types(founded.remote / _ROOT / SHARED_FOLDER)
+    # The founder coordinates, so her core removes the copy. Its record waits for the folder that
+    # only coordinators read, which the core does not exchange yet (UC-10 E22.1, D-970).
+    assert not copy.exists()
+    assert waiting == [folders_in(_ROOT)[FolderKind.COORDINATORS_FOLDER].folder]
+    assert MISPLACED_COPY_REMOVAL not in shared
+
+
+def test_the_command_of_the_core_removes_a_copy_that_an_exchange_could_not_remove(
+    control: RcloneControl, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with _founded(control, tmp_path, monkeypatch, kept_folder=True) as founded:
+        founded.synchronise()
+        misplaced, copy = _copy_into_shared(founded)
+        # An exchange that finds the copy removes it at once, so only a copy whose deletion the
+        # store refused keeps the row that the arrival check noted (UC-10 E22).
+        found = ReceivedFile(
+            path=copy.relative_to(founded.remote).as_posix(),
+            key=ComputerKeyId(str(misplaced["computer_key"])),
+            folder=str(misplaced["folder"]),
+            number=1,
+            fingerprint=None,
+            state=ReceivedState.REJECTED,
+            reason=OTHER_FOLDER,
+            arrived_at=None,
+            seen_at=founded.world.clock.now(),
+            content=None,
+        )
+        with open_own_file(founded.data) as own:
+            ExchangeStore(own).note_file(found)
+        body: dict[str, JsonValue] = {
+            "coordinator": founded.founder,
+            "misplaced_copy": misplaced,
+            "found_in": FolderKind.SHARED_FOLDER.value,
+        }
+
+        _post(founded.client, "remove_misplaced_copy", body)
+
+        waiting = _waiting_removals(founded)
+    assert not copy.exists()
+    assert waiting == [str(misplaced["folder"])]

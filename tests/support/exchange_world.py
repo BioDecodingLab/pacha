@@ -22,6 +22,7 @@ from pydantic import JsonValue
 from pacha.shared_kernel.bus import Arrival, RecordBus, Subscriber
 from pacha.shared_kernel.dtos import SharedFolder
 from pacha.shared_kernel.enumerations import (
+    FolderKind,
     SynchronisationScope,
     SynchronisationTrigger,
     TaskKind,
@@ -30,7 +31,14 @@ from pacha.shared_kernel.files import Module, OwnFile, database_digest
 from pacha.shared_kernel.identifiers import ComputerKeyId, OrganisationId, PersonId, TaskId
 from pacha.shared_kernel.record_files import Ed25519Signer, RecordSigner
 from pacha.shared_kernel.records import Record, encode_record, make_record
-from pacha.shared_kernel.services import OUTBOX_FILE, OneFolder, RecordOutbox, TrustedClock
+from pacha.shared_kernel.services import (
+    OUTBOX_FILE,
+    FolderRule,
+    OneFolder,
+    RecordOutbox,
+    TrustedClock,
+    TypeFolderRule,
+)
 from pacha.shared_kernel.values import ArrivalKey, Fingerprint
 from pacha.shared_kernel.work import BackgroundWork, HardwareUse, Progress, TaskProgress
 from pacha.synchronisation.act_check import ActCheck, ActRefusal, ArrivedAct
@@ -51,12 +59,14 @@ from pacha.synchronisation.exchange_store import (
 from pacha.synchronisation.file_findings import FileFindings
 from pacha.synchronisation.incoming import Incoming
 from pacha.synchronisation.key_trust import ChainHolders
+from pacha.synchronisation.misplaced_copies import CopyRemoval
 from pacha.synchronisation.outgoing import Outgoing
 from pacha.synchronisation.ports import (
     CloudStore,
     CloudStoreUnreachableError,
     StampChecker,
 )
+from pacha.synchronisation.records import COORDINATOR_RECORD_TYPES, RecordMaker
 from pacha.synchronisation.room_ports import StoreNotices, StoreRoom
 from pacha.synchronisation.room_watch import RoomWatch
 from pacha.synchronisation.service import Collaborators, Synchronisation
@@ -564,6 +574,7 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
         author: PersonId = PERSON,
         room: RoomWatchParts | None = None,
         notices: StoreNotices | None = None,
+        kinds: Mapping[str, FolderKind] | None = None,
     ) -> Computer:
         """Add a computer with its own folder, key, files and exchange.
 
@@ -583,6 +594,8 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
             room: The room reading that the exchange watches; None sends every record.
             notices: Where the exchange tells the computer's coordinator of the files that
                 fail the arrival check; None tells no one.
+            kinds: The kind of each folder by its text, which lets the computer remove the
+                misplaced copies that it finds; None removes none.
 
         Returns:
             The computer.
@@ -595,7 +608,14 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
         if register:
             self.registry.add(signer)
         own = self.stack.enter_context(open_own_file(folder))
-        rule = OneFolder(plan.written()[0])
+        rule: FolderRule = OneFolder(plan.written()[0])
+        if kinds is not None:
+            # A computer that knows the folder kinds files the coordinators' records as the
+            # running core does, once it writes the coordinators' folder (D-354).
+            folders = {kinds[f.folder]: f for f in plan.written() if f.folder in kinds}
+            kind = FolderKind.COORDINATORS_FOLDER
+            table = dict.fromkeys(COORDINATOR_RECORD_TYPES, kind) if kind in folders else {}
+            rule = TypeFolderRule(folders, table)
         outbox = self.stack.enter_context(RecordOutbox(folder / OUTBOX_FILE, rule))
         store = ExchangeStore(own)
         history = ArrivalHistory(own)
@@ -654,6 +674,17 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
             if room is None
             else RoomWatch(own, room=room.room, folders=plan, clock=clock, notices=room.notices),
             findings=None if notices is None else FileFindings(own, clock=clock, notices=notices),
+            copies=None
+            if kinds is None
+            else CopyRemoval(
+                own=own,
+                cloud=self.cloud,
+                kinds=kinds,
+                outbox=outbox,
+                bus=bus,
+                maker=RecordMaker(clock, key),
+                clock=clock,
+            ),
         )
         made = Computer(
             name=name,
