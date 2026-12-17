@@ -412,6 +412,10 @@ ANSWER_FLOOR_BYTES: Final = 500 * 1024**2
 _CLOSED_STATES: Final = frozenset(
     {AssignmentState.HANDED_BACK, AssignmentState.REASSIGNED, AssignmentState.CANCELLED}
 )
+# The states in which an assignment still has work to do: the only ones that a closing ends, whether
+# a hand-back, a cancellation or a reassignment, and the only ones that a time limit can overrun
+# (UC-05 E2.1, UC-07 V1, V2, D-511).
+WORKING_STATES: Final = frozenset({AssignmentState.ISSUED, AssignmentState.BEING_WORKED})
 # The Camtrap DP terms of the values that show a person or a vehicle. An answer that names one
 # marks the media of its track not public, counted or not (D-966).
 PEOPLE_TERMS: Final = frozenset({"human", "vehicle"})
@@ -1286,6 +1290,22 @@ class AssignmentCancellation:
     discard: "Discard | None"
 
 
+@dataclass(frozen=True, slots=True)
+class AssignmentReassignment:
+    """What a coordinator's replacement of a person makes: a closing, a new assignment, a discard.
+
+    Attributes:
+        closing: The reassignment that closes the replaced person's assignment.
+        assignment: The new assignment, issued to the person named, which the closing names as its
+            replacement.
+        discard: The discard of the answers she names, or None when she keeps every answer.
+    """
+
+    closing: "Reassignment"
+    assignment: "BatchAssignment"
+    discard: "Discard | None"
+
+
 # pylint: disable-next=too-many-public-methods,too-many-instance-attributes  # The design gives each method and attribute.
 class Batch:
     """A set of sequences or doubtful fields, prepared for distribution.
@@ -1648,13 +1668,34 @@ class Batch:
         )
 
     def issue(
-        self, new_holder: PersonId, coordinator: PersonId, issued_at: dt.datetime
+        self,
+        new_holder: PersonId,
+        coordinator: PersonId,
+        issued_at: dt.datetime,
+        *,
+        identifier: AssignmentId,
     ) -> "BatchAssignment":
-        """Delegated step: carries out part of an operation on the data this object holds.
+        """Issue the assignment that replaces the one of a person whom the coordinator replaces.
+
+        The new assignment is made as ``assign`` makes it, and the batch holds it at once (A7). It
+        carries no time limit, since the contract of reassign_assignment gives none.
 
         Steps that call it: reassign_assignment 8.2.
+
+        Args:
+            new_holder: The person who takes over.
+            coordinator: The coordinator who replaces her predecessor.
+            issued_at: The trusted time of the act.
+            identifier: The identifier of the new assignment's record.
+
+        Returns:
+            The new assignment, Issued.
         """
-        raise NotImplementedError
+        new_assignment = self.assign(
+            new_holder, coordinator, None, identifier=identifier, issued_at=issued_at
+        )
+        self.add_assignment(new_assignment)
+        return new_assignment
 
     def cancel(  # pylint: disable=too-many-arguments  # The batch reads no clock and no rows, so the service passes what it needs.
         self,
@@ -5934,49 +5975,78 @@ class BatchAssignment(Assignment):
         Returns:
             True when the assignment is Issued or Being worked and its limit lies before now.
         """
-        working = self.state in {AssignmentState.ISSUED, AssignmentState.BEING_WORKED}
+        working = self.state in WORKING_STATES
         return working and self.time_limit is not None and self.issued_at + self.time_limit < now
 
-    def may_pass_to(self, reading: PersonReading) -> bool:
-        """Derived query: computes its answer from stored data and changes nothing.
+    def refuse_unless_open(self) -> None:
+        """Refuse an act of a coordinator on an assignment that no longer works.
 
-        Steps that call it: reassign_assignment 4.
+        An assignment that is closed or Complete, or whose batch a coordinator cancelled, has
+        nothing left to close or to replace (P4 of cancel_assignment, P5 of reassign_assignment).
+        ``cancel`` and ``reassign`` call it, and reassign_assignment calls it before its checks, so
+        that the cause of a refusal is the closed assignment, not the person named.
+
+        Raises:
+            ValueError: When the assignment is not Issued or Being worked, or its batch is
+                cancelled.
         """
-        raise NotImplementedError
+        if self.state not in WORKING_STATES or self.batch_cancelled:
+            message = (
+                f"assignment {self.id} is {self.state.value}"
+                f"{', and its batch is cancelled' if self.batch_cancelled else ''}"
+                ", and only an open one is closed or replaced"
+            )
+            raise ValueError(message)
 
-    def already_held_by(self, new_holder: PersonId) -> bool:
-        """Derived query: computes its answer from stored data and changes nothing.
-
-        Steps that call it: reassign_assignment 5.
-        """
-        raise NotImplementedError
-
-    def has_nothing_left_for(self, new_holder: PersonId) -> bool:
-        """Derived query: computes its answer from stored data and changes nothing.
-
-        Steps that call it: reassign_assignment 6.
-        """
-        raise NotImplementedError
-
-    def would_exceed_people(self, new_holder: PersonId) -> bool:
-        """Derived query: computes its answer from stored data and changes nothing.
-
-        Steps that call it: reassign_assignment 7.
-        """
-        raise NotImplementedError
-
-    def reassign(
+    def reassign(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # The service passes the clock and the rows (D-371).
         self,
+        a_batch: "Batch",
         new_holder: PersonId,
         coordinator: PersonId,
         reason: str,
-        discarded_fields: set[ObservationFieldId],
-    ) -> list[Record]:
-        """Delegated step: carries out part of an operation on the data this object holds.
+        *,
+        reassigned_at: dt.datetime,
+        identifier: AssignmentId,
+        answers: Collection[ObservationId] | None,
+    ) -> AssignmentReassignment:
+        """Close the assignment as reassigned, issue its replacement and discard the answers named.
+
+        The assignment holds its closing (A201) and its answers (s13.4.1), and its batch issues the
+        new assignment (A7), so the assignment makes the reassignment and the discard and asks the
+        batch for the replacement. The answers she does not name keep counting for the person who
+        gave them (UC-07 V1).
 
         Steps that call it: reassign_assignment 8.
+
+        Args:
+            a_batch: The batch of this assignment, as the service read it.
+            new_holder: The person who takes over.
+            coordinator: The coordinator who replaces her predecessor.
+            reason: The coordinator's reason, which the reassignment and the discard carry.
+            reassigned_at: The trusted time of the act.
+            identifier: The identifier of the new assignment's record.
+            answers: The answers on the fields she discards, which the caller read; None when she
+                discards no field, which writes no discard. An empty collection still writes one,
+                since she named fields (Q11 of reassign_assignment).
+
+        Returns:
+            The reassignment, the new assignment and, when she named fields, the discard.
+
+        Raises:
+            ValueError: When the assignment is not Issued or Being worked, or its batch is
+                cancelled (P5 of reassign_assignment).
         """
-        raise NotImplementedError
+        self.refuse_unless_open()
+        new_assignment = a_batch.issue(
+            new_holder, coordinator, reassigned_at, identifier=identifier
+        )
+        closing = Reassignment.create(self.id, reassigned_at, reason, new_assignment)
+        discard = (
+            None
+            if answers is None
+            else self.discard_answers(reason, discarded_at=reassigned_at, answers=answers)
+        )
+        return AssignmentReassignment(closing, new_assignment, discard)
 
     def close_as_cancelled(self, reason: str, closed_at: dt.datetime) -> "Cancellation":
         """Close the assignment as cancelled, which an assignment does once and only while open.
@@ -5997,7 +6067,7 @@ class BatchAssignment(Assignment):
         Raises:
             ValueError: When the assignment is neither Issued nor Being worked.
         """
-        if self.state not in {AssignmentState.ISSUED, AssignmentState.BEING_WORKED}:
+        if self.state not in WORKING_STATES:
             message = f"assignment {self.id} is {self.state}, and only an open one is cancelled"
             raise ValueError(message)
         return Cancellation.create(self.id, closed_at, reason)
@@ -6030,13 +6100,7 @@ class BatchAssignment(Assignment):
             ValueError: When the assignment is not Issued or Being worked, or its batch is
                 cancelled (P4 of cancel_assignment).
         """
-        if not self.is_open():
-            message = (
-                f"assignment {self.id} is {self.state.value}"
-                f"{', and its batch is cancelled' if self.batch_cancelled else ''}"
-                ", and only an open one is cancelled"
-            )
-            raise ValueError(message)
+        self.refuse_unless_open()
         closing = self.close_as_cancelled(reason, cancelled_at)
         discard = (
             None
@@ -6435,6 +6499,34 @@ class Reassignment(AssignmentClosing):
     """
 
     reason: str
+    id: RecordId
+    assignment: AssignmentId
+    replacement: AssignmentId
+
+    record_type: ClassVar[str] = "Reassignment"
+
+    def __init__(  # pylint: disable=too-many-arguments  # A reassignment has these parts.
+        self,
+        identifier: RecordId,
+        assignment: AssignmentId,
+        closed_at: dt.datetime,
+        reason: str,
+        replacement: AssignmentId,
+    ) -> None:
+        """Start the reassignment of one assignment.
+
+        Args:
+            identifier: The identifier of the reassignment's record.
+            assignment: The assignment it closes (A201).
+            closed_at: When the coordinator closed it.
+            reason: Her reason.
+            replacement: The assignment that replaces the closed one (A202).
+        """
+        self.id = identifier
+        self.assignment = assignment
+        self.closed_at = closed_at
+        self.reason = reason
+        self.replacement = replacement
 
     @classmethod
     def create(
@@ -6444,11 +6536,38 @@ class Reassignment(AssignmentClosing):
         reason: str,
         replacement: BatchAssignment,
     ) -> Self:
-        """Creates an object of this class with its mandatory attributes and links.
+        """Create the reassignment of one assignment, with an identifier of its own.
+
+        The class diagram passes the replacement as an object (A202). The reassignment names it by
+        its identifier, since a record names nothing else.
 
         Steps that call it: reassign_assignment 8.3.
+
+        Args:
+            assignment: The assignment that the reassignment closes (A201).
+            closed_at: The trusted time of the act, which the identifier takes as its time.
+            reason: The coordinator's reason.
+            replacement: The new assignment that takes the place of the closed one.
+
+        Returns:
+            The reassignment.
         """
-        raise NotImplementedError
+        return cls(
+            RecordId(new_record_id(closed_at)), assignment, closed_at, reason, replacement.id
+        )
+
+    def body(self) -> dict[str, JsonValue]:
+        """Write the reassignment as the body of its record.
+
+        Returns:
+            The reassignment's fields as JSON values.
+        """
+        return {
+            "assignment": str(self.assignment),
+            "closed_at": _instant(self.closed_at),
+            "reason": self.reason,
+            "replacement": str(self.replacement),
+        }
 
 
 class Cancellation(AssignmentClosing):

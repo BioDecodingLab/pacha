@@ -64,7 +64,6 @@ from pacha.annotation.batch_records import (
     FREEING,
     BatchRecordHandler,
     Coverage,
-    DiscardHandler,
     FreeingHandler,
     discarded_fields,
     ends_a_batch,
@@ -95,8 +94,14 @@ from pacha.annotation.catalogue import (
 )
 from pacha.annotation.closing_records import (
     HAND_BACK,
+    REASSIGNED_KEY,
+    REASSIGNMENT,
     CancellationRecordHandler,
+    DiscardRecordHandler,
     HandBackHandler,
+    ReassignmentHandler,
+    ReassignmentJudge,
+    ReplacementTie,
 )
 from pacha.annotation.consensus.experts import ExpertsInForce
 from pacha.annotation.consensus.field_states import (
@@ -955,6 +960,10 @@ class FoundingRecordHandler:
             self._connection.execute("DELETE FROM observation_field WHERE id = ?", (field,))
 
 
+# The key of the column of covered sequences under which a take keeps its record's body while it
+# waits for the reassignment that issues it (UC-07 V1.2).
+_WAITING_KEY: Final = "waiting"
+
 # The states in which an assignment holds its place in the batch's limit: its holder works the
 # batch or finished it. An assignment that ended otherwise gives its place back (UC-05).
 _HOLDING: Final = (
@@ -992,6 +1001,25 @@ class BatchAssignmentHandler:
     batch before its arrival, and it becomes Complete at its own stamp when nothing is left for
     its person to answer (UC-06 V8.2). The freeing narrows the takes that arrived before it, so a
     replay in arrival order rebuilds the same rows (C52 of D-1079).
+
+    The assignment that a reassignment issues carries a mark, and it counts only once the
+    reassignment that it names counted and names it as its replacement (UC-07 V1.2). A mark on a
+    person's own take therefore gains her nothing, and a new assignment whose reassignment the
+    arrival check refused never counts. A new assignment that arrives before its reassignment
+    waits, kept in its row of covered sequences with its record's body, and the reassignment issues
+    it where the reassignment itself arrived. The replaced assignment is closed by then, so its
+    place in the batch's limit is free for the new one, whichever record of the act this computer
+    handles first (D-370, D-545). On its author's computer the new assignment loses its row of
+    the assignment and keeps only the row of covered sequences while it waits.
+
+    A reassignment that does not count drops the new assignment that waits for it, so that no
+    computer keeps a row that a rebuild lacks (UC-07 V1.2; C52 of D-1079). It does not count when
+    another closing arrived first or the arrival check refused it. A refused reassignment that
+    arrives before the new assignment finds nothing to drop, and the take then waits for good. Its
+    row of covered sequences keeps the take on every computer and in a rebuild, and no reader of
+    the assignments sees it. The bus never hands that reassignment again over the rows that it
+    built, since it clears the file before it replays (``catch_up``), so no computer reaches the
+    state in which a second handing would drop the waiting take.
     """
 
     def __init__(self, own: OwnFile, limits: BatchLimits | None = None) -> None:
@@ -1004,6 +1032,7 @@ class BatchAssignmentHandler:
         """
         self._connection = own.connection
         self._limits = limits
+        self._reassignments = ReassignmentJudge(own.connection)
 
     def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
         """Keep, move forward or forget the rows of one take.
@@ -1018,6 +1047,111 @@ class BatchAssignmentHandler:
             return
         body = record.body
         batch = BatchId(_uuid(body, "batch"))
+        counts_at = arrival
+        if arrival is not None and REASSIGNED_KEY in body:
+            counts_at = self._position_of_replacement(record, identifier, batch, arrival)
+            if counts_at is None:
+                return
+        self._judge_and_keep(body, identifier, batch, counts_at)
+
+    def issue(
+        self, replacement: AssignmentId, *, issued_by: PersonId, batch: BatchId, at: ArrivalKey
+    ) -> None:
+        """Issue the new assignment that waited, if the reassignment's author issued it.
+
+        The reassignment counted, so the new assignment counts by the rules of a take, at the
+        reassignment's arrival. One that the reassignment's author did not issue, or that names
+        another batch, loses its rows. An assignment that is not waiting, because its record has
+        not arrived or counted already, stays as it is (UC-07 V1.2; D-370).
+
+        Args:
+            replacement: The new assignment, as the reassignment names it.
+            issued_by: The author of the reassignment.
+            batch: The batch of the assignment that the reassignment closed.
+            at: The reassignment's arrival.
+        """
+        waiting = self._waiting_body(replacement)
+        if waiting is None:
+            return
+        if waiting["assigned_by"] != str(issued_by) or waiting["batch"] != str(batch):
+            self._forget(replacement)
+            return
+        self._judge_and_keep(waiting, replacement, batch, at)
+
+    def drop(self, replacement: AssignmentId, *, reassignment: RecordId) -> None:
+        """Forget the new assignment that waits for a reassignment that did not count.
+
+        Only an assignment whose mark names that reassignment goes, so a reassignment that did not
+        count cannot take away the waiting assignment of another act. An assignment that is not
+        waiting, because its record has not arrived or counted already, stays as it is, and so a
+        second handing of a reassignment that counted changes nothing (UC-07 V1.2; C52 of D-1079).
+
+        Args:
+            replacement: The new assignment, as the reassignment names it.
+            reassignment: The identifier of the reassignment's record.
+        """
+        waiting = self._waiting_body(replacement)
+        if waiting is None:
+            return
+        mark = ReassignmentJudge.mark_in(waiting)
+        if mark is not None and mark.reassignment == reassignment:
+            self._forget(replacement)
+
+    def _waiting_body(self, take: AssignmentId) -> dict[str, object] | None:
+        row = self._connection.execute(
+            "SELECT covered_sequences FROM batch_assignment WHERE id = ?", (str(take),)
+        ).fetchone()
+        waiting = None if row is None else json.loads(str(row[0])).get(_WAITING_KEY)
+        return waiting if isinstance(waiting, dict) else None
+
+    def _position_of_replacement(
+        self, record: Record, take: AssignmentId, batch: BatchId, arrival: ArrivalKey
+    ) -> ArrivalKey | None:
+        # The new assignment counts where its reassignment sits, at the arrival's stamp, which the
+        # records of one act share, so every computer judges it at one position. A mark that the
+        # reassignment does not bear out, or a take that its author did not issue herself, loses
+        # its rows; one whose reassignment has not counted waits for it (UC-07 V1.2).
+        mark = ReassignmentJudge.mark_of(record)
+        if mark is None or record.body.get("assigned_by") != str(record.author):
+            self._forget(take)
+            return None
+        tie = self._reassignments.tie(take, batch, mark)
+        if tie is ReplacementTie.REFUSED:
+            self._forget(take)
+            return None
+        if tie is ReplacementTie.WAITS:
+            self._wait_for_reassignment(record, take, batch)
+            return None
+        return ArrivalKey(arrival.stamp, mark.reassignment)
+
+    def _wait_for_reassignment(self, record: Record, take: AssignmentId, batch: BatchId) -> None:
+        # Only the row of covered sequences is kept, beside the record's body, so no reader that
+        # starts from the assignment's row sees the take: it fills no place and shows to nobody
+        # until its reassignment counts (UC-07 V1.2). The author's computer holds the take's rows
+        # from the moment she acts, as for a take that waits for its arrival, and loses the
+        # assignment's row here. If her reassignment then never counts, her file holds what every
+        # other computer and a rebuild hold, and the person named may be named again (D-370).
+        column = _json(
+            {
+                "arrival": None,
+                "sequences": sorted(str(text) for text in _list(record.body["covered_sequences"])),
+                _WAITING_KEY: record.body,
+            }
+        )
+        self._connection.execute(
+            "INSERT INTO batch_assignment (id, covered_sequences, batch) VALUES (?, ?, ?)"
+            " ON CONFLICT (id) DO UPDATE SET covered_sequences = excluded.covered_sequences",
+            (str(take), column, str(batch)),
+        )
+        self._connection.execute("DELETE FROM assignment WHERE id = ?", (str(take),))
+
+    def _judge_and_keep(
+        self,
+        body: Mapping[str, object],
+        identifier: AssignmentId,
+        batch: BatchId,
+        arrival: ArrivalKey | None,
+    ) -> None:
         if arrival is not None and self._judged_at(identifier, arrival):
             # A take keeps the verdict and the coverage that its own arrival gave it, whatever
             # arrived after it: a later cancellation or freeing changed its rows itself, and
@@ -1142,6 +1276,19 @@ def escalation_change_handler(own: OwnFile) -> AssignmentRecordHandler:
     return AssignmentRecordHandler(own, NoFirstVersion())
 
 
+def reassignment_handler(own: OwnFile, limits: BatchLimits | None = None) -> ReassignmentHandler:
+    """Make the handler of a reassignment's record, which issues the new assignment that waits.
+
+    Args:
+        own: The module's own file.
+        limits: How many people may hold a batch, or None when no adapter gives it.
+
+    Returns:
+        The handler.
+    """
+    return ReassignmentHandler(own, BatchAssignmentHandler(own, limits))
+
+
 def assignment_handler(own: OwnFile, limits: BatchLimits | None = None) -> AssignmentRecordHandler:
     """Make the handler of a batch assignment's records: its take and its changes.
 
@@ -1229,7 +1376,8 @@ JUDGED: Final[Mapping[str, tuple[HandlerFactory[OwnFile], TouchedFields]]] = Map
         MESSAGE: (MessageHandler, flagged_field),
         FIELD_OF_A_SEQUENCE: (FieldOfASequenceHandler, recorded_field),
         RemovalRecord.record_type: (RemovalHandler, ended_fields),
-        DISCARD: (DiscardHandler, discarded_fields),
+        # A discard that a reassignment issued counts with the act's closing (UC-07 V1.2).
+        DISCARD: (DiscardRecordHandler, discarded_fields),
     }
 )
 
@@ -1327,6 +1475,7 @@ REBUILT: Final[Mapping[str, DerivedRows]] = MappingProxyType(
                 "assignment_closing",
                 "cancellation",
                 "hand_back",
+                "reassignment",
                 "freeing",
                 "discard",
                 "discard_discarded_answers",
@@ -1379,13 +1528,14 @@ class AnnotationSubscriber:
                 waiver of an absent expert; None when no reader is wired, and then no expert is
                 waived.
         """
-        # The handler of the takes and the consensus rule read outside services, so they get
-        # their ports here and every other handler comes from the table as it is (C12 of
-        # D-1066).
+        # The handler of the takes, the handler of the reassignments, which issues a take that
+        # waits for it, and the consensus rule read outside services, so they get their ports
+        # here and every other handler comes from the table as it is (C12 of D-1066).
         factories: dict[str, HandlerFactory[OwnFile]] = {
             **HANDLERS,
             **judged_handlers(experts),
             BatchAssignment.record_type: partial(assignment_handler, limits=limits),
+            REASSIGNMENT: partial(reassignment_handler, limits=limits),
         }
         self.subscriber: Final = Subscriber.over(Module.ANNOTATION, own, factories, REBUILT)
 
