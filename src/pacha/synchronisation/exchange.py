@@ -159,9 +159,13 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         progress: TaskProgress | None = None
         outcome = ExchangeOutcome.COMPLETED
         reason: str | None = None
+        reached = False
         try:
             self._outgoing.remembers()
             self._refuse_unremembered_files()
+            # The store listed this computer's files, so a connection lost from here on stops the
+            # exchange halfway rather than leaving the store unreached (UC-10 E2.1).
+            reached = True
             progress = self._work.start(TaskKind.SYNCHRONISATION, member, None)
             self._drop_stored_records(tally)
             if self._room is not None:
@@ -180,8 +184,11 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
             )
             tally.received = _sum(tally.received, self._incoming.judge_again(repaired.altered))
         except CloudStoreError as error:
-            outcome, reason = _outcome_of(error), str(error)
-        if tally.received.records:
+            outcome, reason = _outcome_of(error, reached=reached), str(error)
+        # A file judged here may change the arrival order without a new record: a copy that
+        # reuses an identifier joins it, and an earlier copy vacates the place of a later one.
+        # Every subscriber must hear of both (UC-10 E17.2, C52 of D-1079).
+        if tally.received.files or tally.received.records:
             outcome, reason = self._apply(outcome, reason)
         # The removal follows the records of this exchange, since a role granted or removed in
         # them decides whether this computer's person may remove a copy (D-190). It runs even
@@ -274,7 +281,8 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         try:
             self._send(SynchronisationTrigger.URGENT_ACT, started, tally)
         except CloudStoreError as error:
-            return _outcome_of(error), str(error)
+            # The removal itself reached the store, so a lost connection stops the send halfway.
+            return _outcome_of(error, reached=True), str(error)
         return ended
 
     def _drop_stored_records(self, tally: _Tally) -> None:
@@ -418,11 +426,11 @@ def _every_file(records: Sequence[Record]) -> bool:
     return True
 
 
-def _outcome_of(error: CloudStoreError) -> ExchangeOutcome:
+def _outcome_of(error: CloudStoreError, *, reached: bool) -> ExchangeOutcome:
     if isinstance(error, CloudStoreFullError):
         return ExchangeOutcome.FULL
     if isinstance(error, CloudStoreRefusedError):
         return ExchangeOutcome.REFUSED
-    if isinstance(error, CloudStoreUnreachableError):
+    if isinstance(error, CloudStoreUnreachableError) and not reached:
         return ExchangeOutcome.UNREACHABLE
     return ExchangeOutcome.STOPPED

@@ -19,6 +19,7 @@ import pytest
 from pydantic import JsonValue
 
 from pacha.shared_kernel.dtos import RecordFileRef
+from pacha.shared_kernel.enumerations import ExchangeOutcome as ShownOutcome
 from pacha.shared_kernel.enumerations import (
     FolderKind,
     NoticeKind,
@@ -484,6 +485,23 @@ def test_a_refused_send_of_the_removal_ends_the_exchange_as_the_store_refused_it
         assert scene.path not in scene.world.store.files
         assert waiting == {MISPLACED_COPY_REMOVAL}
         assert scene.lena.store.last_outcome(scene.lena.key) is ExchangeOutcome.FULL
+
+
+def test_a_connection_lost_while_the_removal_goes_up_stops_the_exchange_halfway(
+    tmp_path: Path,
+) -> None:
+    with copy_found(tmp_path) as scene:
+        grant_role(scene.lena.own, PERSON, Role.COORDINATOR)
+        # Lena's outbox is empty, so the record of the removal is the exchange's first write.
+        scene.world.store.cut_next_write = True
+        scene.world.advance()
+
+        scene.lena.synchronise(REQUEST)
+
+        shown = scene.lena.service.get_exchange_status(PERSON).outcome
+        assert scene.path not in scene.world.store.files
+        # The removal reached the store before the send broke off (UC-10 E2.1).
+        assert shown is ShownOutcome.STOPPED_HALFWAY
 
 
 def _full() -> Exception:

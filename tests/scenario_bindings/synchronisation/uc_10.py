@@ -9,7 +9,7 @@ A step whose effect another task builds reports pending where the scenario reach
 tests decide when a task is done (D-1114). Each step waits for the following tasks:
 
 - V1, the notice to the coordinators about a rejected file: task S3-FILES.
-- V3, the list of the media still waiting: tasks S7 and Q-S.
+- V3, the list of the media still waiting: Media's view MediaView.waiting, still a skeleton.
 - V3, the check that no photo is missing before the card's media record: task M10.
 - V3, the videos of the card and the record that its media are in the store: task S7.
 
@@ -23,7 +23,7 @@ from collections.abc import Callable, Iterator, Mapping
 from contextlib import AbstractContextManager, ExitStack, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Final, NoReturn
+from typing import TYPE_CHECKING, Final, NoReturn
 
 import pytest
 
@@ -33,9 +33,19 @@ from pacha.synchronisation.exchange_store import FileState
 from pacha.synchronisation.file_parts import last_line_of
 from pacha.synchronisation.schedule import ExchangeTimer
 from tests.acceptance.steps.scenario import Step
-from tests.scenario_bindings.synchronisation import uc_10_access, uc_10_store, uc_10_update
+from tests.scenario_bindings.synchronisation import (
+    uc_10_access,
+    uc_10_refusals,
+    uc_10_status,
+    uc_10_store,
+    uc_10_tamper,
+    uc_10_update,
+)
 from tests.scenario_bindings.synchronisation.uc_10_access import ACCESS_FLOWS, AccessEpisode
+from tests.scenario_bindings.synchronisation.uc_10_refusals import REFUSAL_FLOWS
+from tests.scenario_bindings.synchronisation.uc_10_status import STATUS_FLOWS
 from tests.scenario_bindings.synchronisation.uc_10_store import STORE_FLOWS, StoreEpisode
+from tests.scenario_bindings.synchronisation.uc_10_tamper import TAMPER_FLOWS
 from tests.scenario_bindings.synchronisation.uc_10_update import UPDATE_FLOWS, UpdateEpisode
 from tests.support.clock import START
 from tests.support.exchange_world import SHARED, Computer, HalfWritingStore, World, world_in
@@ -46,7 +56,22 @@ from tests.support.synchronisation import (
     FakeStopwatch,
 )
 
-_FLOWS: Final = frozenset({"V1", "V3"}) | UPDATE_FLOWS | STORE_FLOWS | ACCESS_FLOWS
+if TYPE_CHECKING:
+    from pacha.shared_kernel.files import OwnFile
+    from pacha.shared_kernel.records import Record
+    from tests.support.catalog_calls import Api, SpyingCalls
+    from tests.support.desktop_shell import ShellSetup
+    from tests.support.store_room import FakeRoom
+
+_FLOWS: Final = (
+    frozenset({"V1", "V3"})
+    | UPDATE_FLOWS
+    | STORE_FLOWS
+    | STATUS_FLOWS
+    | REFUSAL_FLOWS
+    | TAMPER_FLOWS
+    | ACCESS_FLOWS
+)
 _DAY: Final = START.replace(hour=0, minute=0)
 # Seven seconds after the world's clock, so a time read from the servers differs from it.
 _RIDGE_TIME: Final = dt.datetime(2030, 1, 7, 10, 20, 7, tzinfo=dt.UTC)
@@ -66,11 +91,22 @@ _FLOWS_WAITING: Final = {
         "the steps of a coordinator's new laptop, which no binding holds yet; its commands "
         "register_computer_key and revoke_computer_key exist"
     ),
+    "main": (
+        "Annotation's FieldView.changed_by, still a skeleton, which step 25 reads for the species "
+        "that became Final"
+    ),
+    "V2": (
+        "pack_bundles of task S11 (#181), still a skeleton, whose bundles the first exchange "
+        "receives"
+    ),
+    "E11": "the coordinator's witness of a file stamped late, task S2-WITNESS (#347)",
+    "E19": (
+        "task S-KEPT-NOTICES (#858), which writes the notice ClockOff that reminds Olga that her "
+        "clock is off"
+    ),
 }
 _NOTICE_TASK: Final = "task S3-FILES, which tells the coordinators about a rejected file"
-_WAITING_MEDIA_TASKS: Final = (
-    "tasks S7 and Q-S, which upload media and list the media still waiting"
-)
+_WAITING_MEDIA_TASKS: Final = "Media's view MediaView.waiting, still a skeleton"
 _MISSING_MEDIA_TASK: Final = "task M10, which checks the media in the store"
 _MEDIA_RECORD_TASK: Final = "task S7, which uploads media and records a card's media in the store"
 
@@ -113,6 +149,16 @@ class Uc10World:  # pylint: disable=too-many-instance-attributes  # One scenario
         self.update: UpdateEpisode | None = None
         self.store: StoreEpisode | None = None
         self.access: AccessEpisode | None = None
+        self.sent: dict[str, list[Record]] = {}
+        self.sent_paths: tuple[str, ...] = ()
+        self.originals: dict[str, bytes] = {}
+        self.shell: ShellSetup
+        self.room: FakeRoom
+        self.backup: Path
+        self.annotation: OwnFile
+        self.fields: list[tuple[object, ...]] = []
+        self.api: tuple[Api, SpyingCalls]
+        self.answers: list[tuple[int, str]] = []
 
     def close(self) -> None:
         """Close every episode's files."""
@@ -193,11 +239,7 @@ class Uc10World:  # pylint: disable=too-many-instance-attributes  # One scenario
 
     def _only_built_flows(self, step: Step) -> None:
         if step.flow not in _FLOWS:
-            waits = _FLOWS_WAITING.get(
-                step.flow,
-                "the tasks that build its notices and queries "
-                "(S3-FILES, S3-REMOVE, S3-ACTS and Q-S)",
-            )
+            waits = _FLOWS_WAITING.get(step.flow, "a binding of its steps")
             pytest.skip(f"pending: UC-10 flow {step.flow} waits for {waits}")
 
     def _dispatch(
@@ -370,6 +412,11 @@ class Uc10World:  # pylint: disable=too-many-instance-attributes  # One scenario
     def _the_media_record_waits_for_the_last_video(self, step: Step) -> bool:
         return _pending(step, _MEDIA_RECORD_TASK)
 
+    def _the_coordinators_are_told(self, step: Step) -> bool:
+        # Flows of two bindings share the step's text, so the flow names the binding.
+        shared = uc_10_refusals.SHARED_THEN if step.flow in REFUSAL_FLOWS else uc_10_store.THEN
+        return shared[step.text](self, step)
+
     # Reading helpers -------------------------------------------------------------------
 
     def _store(self) -> HalfWritingStore:
@@ -403,6 +450,9 @@ class Uc10World:  # pylint: disable=too-many-instance-attributes  # One scenario
         **uc_10_update.GIVEN,
         **uc_10_store.GIVEN,
         **uc_10_access.GIVEN,
+        **uc_10_status.GIVEN,
+        **uc_10_refusals.GIVEN,
+        **uc_10_tamper.GIVEN,
     }
     _WHEN: Final[Mapping[str, Callable[["Uc10World", Step], bool]]] = {
         "the clock reaches 10:00, 10:05 and 10:10": _the_clock_reaches_ten_oclock_to_ten_ten,
@@ -418,6 +468,9 @@ class Uc10World:  # pylint: disable=too-many-instance-attributes  # One scenario
         **uc_10_update.WHEN,
         **uc_10_store.WHEN,
         **uc_10_access.WHEN,
+        **uc_10_status.WHEN,
+        **uc_10_refusals.WHEN,
+        **uc_10_tamper.WHEN,
     }
     _THEN: Final[Mapping[str, Callable[["Uc10World", Step], bool]]] = {
         "Iker's computer receives at 10:00, at 10:05 and at 10:10": _iker_receives_at_each_tick,
@@ -446,6 +499,10 @@ class Uc10World:  # pylint: disable=too-many-instance-attributes  # One scenario
         **uc_10_update.THEN,
         **uc_10_store.THEN,
         **uc_10_access.THEN,
+        **uc_10_status.THEN,
+        **uc_10_refusals.THEN,
+        **uc_10_tamper.THEN,
+        "PACHA tells the coordinators": _the_coordinators_are_told,
     }
 
 

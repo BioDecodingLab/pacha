@@ -75,6 +75,7 @@ _WAITING: Final = {
     "main-retrieve": "Annotation's view of every assignment a person held, Complete ones too",
     "V1": "a withdrawal that the window makes before any call (task SW1)",
     "V3": "cancelling HPC sign-ins before a share (UC-33 V6, D-990)",
+    "V4": "the steps of a stolen laptop's revocation, which no binding holds yet",
     "V6": "a second organisation on the same computer (D-776)",
     "V11": "a sign-up on a network drive that waits for a role (UC-44 E3)",
     "E1": "the arrival check of two invitations of one account (CE-7, D-896)",
@@ -84,6 +85,7 @@ _WAITING: Final = {
     "E7": "its flow's task, SW1",
     "E9": "its flow's task, SW1",
     "E11": "its flow's task, SW1",
+    "E12": "the steps of a revocation while the store is full, which no binding holds yet",
 }
 
 

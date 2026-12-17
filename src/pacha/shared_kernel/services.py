@@ -323,6 +323,18 @@ class RecordOutbox:
             ).fetchall()
         return [bytes(row[0]) for row in rows]
 
+    def size(self) -> int:
+        """Count the records that wait in the outbox, for every folder.
+
+        Steps that call it: get_exchange_status 3 and get_outbox_summary 2.
+
+        Returns:
+            The number of waiting records, including those that a written file carries until
+            that file reaches the cloud store.
+        """
+        with self._transaction() as connection:
+            return int(connection.execute("SELECT COUNT(*) FROM outbox_records").fetchone()[0])
+
     def remove(self, records: list[Record]) -> None:
         """Remove sent records and their marks from the outbox; a record no longer held is skipped.
 

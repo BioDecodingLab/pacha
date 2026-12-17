@@ -104,21 +104,29 @@ class ExchangeTimer:
         return True
 
 
+# A module that fails to apply its records stops an exchange too, so the clock exchange after it
+# also sends at once: one send early at most (UC-10 E2.1, CE-4).
+_CONNECTION_LOST: Final = frozenset({ExchangeOutcome.UNREACHABLE, ExchangeOutcome.STOPPED})
+
+
 def clock_trigger(last: ExchangeOutcome | None) -> SynchronisationTrigger:
     """Name the trigger of an exchange that the clock starts.
 
     While the cloud store cannot be reached, PACHA makes no other attempt, and the next clock
     exchange is the first to find the connection back. That exchange therefore sends what waits
     at once (UC-10 V1 step 2, CE-4). For example, after a send at 10:00 and an outage at 10:05,
-    the exchange of 10:10 sends, although only ten minutes have passed.
+    the exchange of 10:10 sends, although only ten minutes have passed. An exchange that lost its
+    connection after the store listed this computer's files ends stopped (UC-10 E2.1), so the
+    clock exchange after it sends at once too.
 
     Args:
         last: How this computer's last exchange ended, or None before its first.
 
     Returns:
-        ConnectionReturned after an exchange that could not reach the store, and Clock otherwise.
+        ConnectionReturned after an exchange that could not reach the store or stopped halfway,
+        and Clock otherwise.
     """
-    if last is ExchangeOutcome.UNREACHABLE:
+    if last in _CONNECTION_LOST:
         return SynchronisationTrigger.CONNECTION_RETURNED
     return SynchronisationTrigger.CLOCK
 

@@ -304,8 +304,8 @@ class CoreThread:
         # exchange log keeps each outcome of the cloud store (D-590, C15 of D-1066). The timer
         # counts a failed clock exchange, so the next one starts five minutes later. An urgent act
         # whose exchange failed is owed no more, so its records leave with the clock's next send
-        # (D-583). A clock exchange that meets UC-10 E12 thus tells the person nothing until task
-        # Q-S (#65) gives get_exchange_status the outcome NewKeyNeeded for the screen of #493.
+        # (D-583). A clock exchange that meets UC-10 E12 thus tells the person only through
+        # get_exchange_status, whose outcome NewKeyNeeded the screen of #493 reads.
         try:
             return start()
         # pylint: disable-next=broad-exception-caught  # The log names every failure.
