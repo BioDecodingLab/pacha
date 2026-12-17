@@ -324,6 +324,24 @@ class PeopleReads(Protocol):
         """
 
 
+class TimeLimitReads(Protocol):
+    """Reads the time limit that a specialist's role grant gives for an escalation.
+
+    The read-only time-limit view serves it, and its method keeps the signature that the class
+    diagram gives ``TimeLimitView.get_escalation_days`` (D-1038, D-1057).
+    """
+
+    def get_escalation_days(self, holder: PersonId | None) -> int | None:
+        """Give the days that the person named has to answer an escalation.
+
+        Args:
+            holder: The person who receives the escalation, or None when nobody does.
+
+        Returns:
+            The days of her specialist grant, or None when she is no specialist with a limit.
+        """
+
+
 class MediaReads(Protocol):
     """Reads the size of a batch's media from Media.
 

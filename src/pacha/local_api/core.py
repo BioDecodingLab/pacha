@@ -115,6 +115,7 @@ from pacha.shared_kernel.views import (
     PeopleView,
     StoreRoomView,
     SyncView,
+    TimeLimitView,
 )
 from pacha.shared_kernel.work import BackgroundWork
 from pacha.synchronisation.adapters import ADAPTERS as SYNCHRONISATION_ADAPTERS
@@ -340,6 +341,9 @@ def _annotation(parts: ComposedModule) -> Annotation:
         # The consensus rule gives a batch's limit, and the tasks that derive the state of a
         # field serve it. Until then no limit is known, so no take is refused for one (D-901).
         limits=None,
+        # A specialist's escalation takes the days of her role grant while it is in force, which
+        # Synchronisation's file holds and the trusted clock dates (D-270, D-278, D-1038).
+        time_limits=TimeLimitView(OwnerFile.of(parts.folder, Module.SYNCHRONISATION), parts.clock),
     )
 
 

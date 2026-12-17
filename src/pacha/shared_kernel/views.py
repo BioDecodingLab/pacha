@@ -22,8 +22,9 @@ import json
 import shutil
 import sqlite3
 import unicodedata
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
+from functools import cache
 from pathlib import Path
 from typing import Final, cast
 from uuid import UUID
@@ -3195,20 +3196,10 @@ class PeopleView(ReadOnlyView):
             (to_column(person),),
         )
         held: set[Role] = set()
-        now: dt.datetime | None = None
+        # The clock states one time for the whole reading, so it is asked at most once.
+        now = cache(self._clock.now)
         for role, validity_column, removed_column in rows:
-            validity = _instants_of(str(validity_column))
-            removed_at = None if removed_column is None else _instant_of(removed_column)
-            if validity.end is not None and removed_at is None:
-                now = self._clock.now() if now is None else now
-                at = now
-            else:
-                # An open or a removed grant keeps its state after its start and its removal.
-                # Both instants came from the trusted clock before their records reached this
-                # file, so the view reads the grant at the later of the two, and a person whose
-                # grants stay open needs no time source (D-371).
-                at = validity.start if removed_at is None else max(validity.start, removed_at)
-            if role_grant_at(validity, removed_at, at).in_force:
+            if _in_force(validity_column, removed_column, now):
                 held.add(Role(str(role)))
         return held
 
@@ -3782,14 +3773,53 @@ class TimeLimitView(ReadOnlyView):
 
     The following modules read TimeLimitView: Annotation. Each method reads the owner's SQLite file,
     opened read-only, and never writes it (D-1038, D-1057).
+
+    A specialist's grant gives days only while it is in force at the trusted time, as it gives her
+    the role (D-278).
     """
 
-    def get_escalation_days(self, holder: PersonId | None) -> int:
-        """Reads data that another module offers through this read-only view.
+    def __init__(self, owner_file: OwnerFile, clock: TrustedClock) -> None:
+        """Keep Synchronisation's file and the clock that dates a reading of a dated grant.
+
+        Args:
+            owner_file: The file of Synchronisation and membership, which owns the grants.
+            clock: The time that PACHA trusts, which the core already holds (D-371).
+        """
+        super().__init__(owner_file)
+        self._clock = clock
+
+    def get_escalation_days(self, holder: PersonId | None) -> int | None:
+        """Read the days that a specialist's role grant gives her to answer an escalation.
+
+        Only a specialist's grant carries a time limit for escalations (D-270). An expert, and a
+        person who is named to nobody, receive an escalation with no limit.
 
         Steps that call it: escalate_fields 6.
+
+        Args:
+            holder: The person who receives the escalation, or None when nobody does.
+
+        Returns:
+            The days of her latest specialist grant that is in force at the trusted time, or None
+            when she holds no such grant or that grant names no days.
+
+        Raises:
+            TimeSourceError: When she holds a specialist grant with an end date and the clock states
+                no time; the error is the clock's own, and the local API answers 503.
         """
-        raise NotImplementedError
+        if holder is None:
+            return None
+        rows = self._owner_file.rows(
+            'SELECT "escalation_days", "validity", "removed_at" FROM "role_grant"'
+            ' WHERE "person" = ? AND "role" = ? ORDER BY "id" DESC',
+            (to_column(holder), Role.SPECIALIST.value),
+        )
+        # The clock states one time for the whole reading, so it is asked at most once.
+        now = cache(self._clock.now)
+        for days, validity_column, removed_column in rows:
+            if _in_force(validity_column, removed_column, now):
+                return None if days is None else int(str(days))
+        return None
 
 
 class VerdictView(ReadOnlyView):
@@ -4065,6 +4095,33 @@ def _sequence_readings(
             first.items()
         )
     }
+
+
+def _in_force(
+    validity_column: object, removed_column: object, now: Callable[[], dt.datetime]
+) -> bool:
+    """Tell whether a grant counts at the trusted time, reading the clock only when it must.
+
+    Args:
+        validity_column: The grant's first and last instants, as the column keeps them.
+        removed_column: The instant of the grant's removal, or None.
+        now: Gives the trusted time, which only a grant with an end date that no removal ended
+            asks for.
+
+    Returns:
+        True when ``role_grant_at`` finds the grant in force.
+    """
+    validity = _instants_of(str(validity_column))
+    removed_at = None if removed_column is None else _instant_of(removed_column)
+    if validity.end is not None and removed_at is None:
+        at = now()
+    else:
+        # An open or a removed grant keeps its state after its start and its removal. Both
+        # instants came from the trusted clock before their records reached this file, so the
+        # view reads the grant at the later of the two, and a person whose grants stay open needs
+        # no time source (D-371).
+        at = validity.start if removed_at is None else max(validity.start, removed_at)
+    return role_grant_at(validity, removed_at, at).in_force
 
 
 def _instants_of(column: str) -> Interval[dt.datetime]:

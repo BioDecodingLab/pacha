@@ -346,6 +346,7 @@ class FakeWork(LocalWorkStore):
         sizes: The batch size that each coordinator used last, by kind.
         kept: The annotator, sequence and partial answer of each sequence set aside, in order.
         cleared: The annotator and sequence of each clearing of the tracks from her work, in order.
+        field_work: The member, field and work of each field set aside, in order.
         guides_closed: The people who closed the guide on this computer.
     """
 
@@ -353,6 +354,7 @@ class FakeWork(LocalWorkStore):
     sizes: dict[tuple[PersonId, BatchKind], int] = field(default_factory=dict)
     kept: list[tuple[PersonId, SequenceId, SequenceAnswer]] = field(default_factory=list)
     cleared: list[tuple[PersonId, SequenceId]] = field(default_factory=list)
+    field_work: list[tuple[PersonId, FieldOfASequenceId, UnsavedWork]] = field(default_factory=list)
     guides_closed: set[PersonId] = field(default_factory=set)
 
     def mark_guide_closed(self, person: PersonId) -> None:
@@ -418,8 +420,14 @@ class FakeWork(LocalWorkStore):
     def keep_work(
         self, member: PersonId, field_of_a_sequence: FieldOfASequenceId, work: UnsavedWork
     ) -> None:
-        """Fail: no partition command calls it."""
-        raise NotImplementedError
+        """Remember the work that a member set aside on a field (UC-16 V5.2).
+
+        Args:
+            member: The expert or specialist.
+            field_of_a_sequence: The field she set aside.
+            work: What she had done on it.
+        """
+        self.field_work.append((member, field_of_a_sequence, work))
 
     def open_work(self, assignment: AssignmentId) -> LocalWork:
         """Give the answers kept so far, each sequence at the place it was last set aside.
@@ -431,7 +439,11 @@ class FakeWork(LocalWorkStore):
         for _, sequence, answer in self.kept:
             answers.pop(sequence, None)
             answers[sequence] = answer
-        return LocalWork(answers=answers, fields={})
+        fields: dict[FieldOfASequenceId, UnsavedWork] = {}
+        for _, field_of_a_sequence, work in self.field_work:
+            fields.pop(field_of_a_sequence, None)
+            fields[field_of_a_sequence] = work
+        return LocalWork(answers=answers, fields=fields)
 
 
 @dataclass
@@ -504,6 +516,28 @@ class FakePeople:
             The person, or None.
         """
         return self.keys.get(key)
+
+
+@dataclass
+class FakeTimeLimits:
+    """Fakes the time-limit view: the days that each specialist has to answer an escalation.
+
+    Attributes:
+        days: The days of each person whose specialist grant the test gave; an expert has none.
+    """
+
+    days: dict[PersonId, int] = field(default_factory=dict)
+
+    def get_escalation_days(self, holder: PersonId | None) -> int | None:
+        """Give the days that the person has to answer an escalation.
+
+        Args:
+            holder: The person named, or None when nobody is.
+
+        Returns:
+            The days that the test gave her, or None.
+        """
+        return None if holder is None else self.days.get(holder)
 
 
 @dataclass
@@ -680,6 +714,7 @@ class PartitionWorld:  # pylint: disable=too-many-instance-attributes  # One mod
         media: The fake media view.
         store: The fake disk.
         limits: The fake limits of people for each batch.
+        time_limits: The fake days of a specialist's escalations.
         experts: Reads the experts on hand for the consensus rule's waiver, or None to waive
             nothing, as a module without that reader does.
         minutes: The minute of the next arrival after the fake clock's start.
@@ -700,6 +735,7 @@ class PartitionWorld:  # pylint: disable=too-many-instance-attributes  # One mod
     media: FakeMedia = field(default_factory=FakeMedia)
     store: FakeStore = field(default_factory=FakeStore)
     limits: FakeLimits = field(default_factory=FakeLimits)
+    time_limits: FakeTimeLimits = field(default_factory=FakeTimeLimits)
     experts: ExpertsInForce | None = None
     minutes: int = 0
     service: Annotation = field(init=False)
@@ -739,6 +775,7 @@ class PartitionWorld:  # pylint: disable=too-many-instance-attributes  # One mod
             media=media,
             store=self.store,
             limits=self.limits,
+            time_limits=self.time_limits,
         )
 
     @classmethod

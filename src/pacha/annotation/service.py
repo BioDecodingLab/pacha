@@ -58,7 +58,9 @@ from pacha.annotation.domain import (
     Characteristic,
     ConsensusRule,
     Escalation,
+    FieldHolders,
     FieldOfASequence,
+    HeldField,
     Individual,
     Merge,
     Message,
@@ -94,6 +96,8 @@ from pacha.annotation.domain import (
     room_check,
 )
 from pacha.annotation.errors import (
+    AnswererLostRole,
+    AnswerLocked,
     AssignmentNoLongerOpen,
     AssignmentStillOpen,
     BatchNoLongerOnOffer,
@@ -101,6 +105,7 @@ from pacha.annotation.errors import (
     CharacteristicAlreadyListed,
     FieldChangedMeanwhile,
     FieldNoLongerAsked,
+    FieldNoLongerHeld,
     FieldWithoutAnswer,
     FrameAlreadyBoxed,
     HolderMayNotTake,
@@ -120,11 +125,13 @@ from pacha.annotation.errors import (
     PersonAlreadyHoldsBatch,
     PersonHasNothingLeftInBatch,
     PersonMayNotHoldBatch,
+    RecipientCannotReceive,
     RuleChangedMeanwhile,
     SensitiveSpeciesStaysSensitive,
     SequenceNoLongerInBatch,
     TooManyPeopleForBatch,
 )
+from pacha.annotation.escalation_records import fields_handed_on, held_fields
 from pacha.annotation.field_changes import FieldChange
 from pacha.annotation.field_reads import FieldReads
 from pacha.annotation.field_rules import (
@@ -158,6 +165,7 @@ from pacha.annotation.ports import (
     Outbox,
     PartitionReads,
     PeopleReads,
+    TimeLimitReads,
 )
 from pacha.annotation.rule_records import RuleReads
 from pacha.annotation.subscriber import find_field_of_a_sequence
@@ -244,6 +252,7 @@ from pacha.shared_kernel.dtos import (
     FieldToAnswer,
     FinalityWarning,
     FlaggedDoubt,
+    FrameRef,
     GuidePart,
     HandBackPreview,
     HandBackResult,
@@ -334,6 +343,7 @@ from pacha.shared_kernel.dtos import (
     ThreatCategoryProposalView,
     TrackAgreement,
     TrackAnswer,
+    TrackEdit,
     TrackProposalView,
     TrackStretch,
     TrackView,
@@ -752,6 +762,7 @@ class Annotation:
         media: MediaReads | None = None,
         store: LocalStore | None = None,
         limits: BatchLimits | None = None,
+        time_limits: TimeLimitReads | None = None,
     ) -> None:
         """Wire the service to the module's file and to the outside services it uses.
 
@@ -778,6 +789,8 @@ class Annotation:
             media: The size of a batch's media, read through the media view.
             store: The free space of this computer's disk.
             limits: How many people may hold a batch at once.
+            time_limits: The days that a specialist's role grant gives her to answer an
+                escalation.
         """
         self._own = own
         self._outbox = outbox
@@ -790,6 +803,7 @@ class Annotation:
         self._media = media
         self._store = store
         self._limits = limits
+        self._time_limits = time_limits
         # The record of the field's version that each person read last, so that
         # update_observation_field can tell that someone else saved the field since (UC-43 E4).
         # The contract gives the operation no argument that carries the version, so the service
@@ -2486,7 +2500,95 @@ class Annotation:
                 (UC-19 E1, UC-19 E2, UC-19 E6).
             FieldNoLongerHeld: She holds none of the fields (UC-19 E4).
         """
-        raise NotImplementedError
+        # The reads follow messages 2 to 4 of the sequence diagram, and each refusal writes
+        # nothing. A field that the person named cannot receive stays where it is, and the
+        # act hands on only the fields she holds and the person named can receive (UC-19 V2).
+        receivable = self._fields_to_hand_on(member, fields_of_a_sequence, holder)
+        made_at = self._clock.now()
+        records: list[Record] = []
+        new_escalation: Escalation | None = None
+        if holder is not None:
+            new_escalation = self._new_escalation(holder, member, receivable, made_at)
+            records.append(self._own_record(new_escalation, member, made_at))
+        for a_field in receivable:
+            records.append(
+                self._own_record(
+                    a_field.raise_doubt(member, doubt, new_escalation, written_at=made_at),
+                    member,
+                    made_at,
+                )
+            )
+            # Only a field that she holds in a review batch leaves that batch (F5 of the sequence
+            # diagram). A field that was escalated to her leaves her escalation when the record of
+            # the new escalation arrives, since the escalation's state is derived and no record
+            # ends it (UC-19 main.2, D-235).
+            if a_field.in_review_batch_of(member):
+                records.append(
+                    self._ended_holding_record(a_field.end_hold(member, made_at), member, made_at)
+                )
+        # The doubt travels with the escalation, in one act, so that nothing of it waits alone in
+        # the outbox (UC-19 E9, D-370).
+        self._outbox.append(*records)
+
+    def _fields_to_hand_on(
+        self,
+        member: PersonId,
+        fields_of_a_sequence: set[FieldOfASequenceId],
+        holder: PersonId | None,
+    ) -> list[FieldOfASequence]:
+        """Pick the fields that she holds and that the person named can receive.
+
+        The checks follow the lanes of fragment F2 of the sequence diagram of escalate_fields, and
+        each refusal writes nothing.
+
+        Args:
+            member: The expert who escalates.
+            fields_of_a_sequence: The fields she names.
+            holder: The person named, or None when she names nobody.
+
+        Returns:
+            The fields to hand on, in the order of their identifiers.
+
+        Raises:
+            RecipientCannotReceive: The person named can receive none of the fields, or none of the
+                fields that she holds (UC-19 E1, UC-19 E2, UC-19 E6).
+            FieldNoLongerHeld: She holds none of the fields (UC-19 E4).
+        """
+        the_fields = sorted(self._find_fields_by_id(fields_of_a_sequence), key=lambda f: str(f.id))
+        refused: set[FieldOfASequenceId] = set()
+        if holder is not None:
+            reading = self._need(self._people, "the people view").get_person(holder)
+            refused = {
+                a_field.id
+                for a_field in the_fields
+                if a_field.refusal_for(holder, reading) is not None
+            }
+            if len(refused) == len(the_fields):
+                message = f"person {holder} cannot receive any of the fields"
+                raise RecipientCannotReceive(message)
+        mine = [a_field for a_field in the_fields if a_field.held_by(member)]
+        if not mine:
+            message = f"person {member} holds none of the fields any more"
+            raise FieldNoLongerHeld(message)
+        receivable = [a_field for a_field in mine if a_field.id not in refused]
+        if not receivable:
+            # She holds fields, but the person named can receive only the ones she does not hold.
+            message = f"person {holder} cannot receive any of the fields that {member} holds"
+            raise RecipientCannotReceive(message)
+        return receivable
+
+    def _new_escalation(
+        self,
+        holder: PersonId,
+        member: PersonId,
+        receivable: list[FieldOfASequence],
+        made_at: dt.datetime,
+    ) -> Escalation:
+        # A specialist's escalation carries the days that her role grant gives her, and an expert's
+        # carries none (D-270).
+        days = self._need(self._time_limits, "the time-limit view").get_escalation_days(holder)
+        limit = None if days is None else dt.timedelta(days=days)
+        return Escalation.create(holder, member, made_at, set(receivable), limit)
 
     def exclude_person_answers(self, coordinator: PersonId, person: PersonId, role: Role) -> None:
         """Excludes from the consensus rule the answers that the person gave in the role she loses.
@@ -7998,8 +8100,59 @@ class Annotation:
                 (UC-16 E8, UC-07 V1, UC-07 V2, UC-05 V4, UC-19 E5).
             AnswerLocked: She already answered this field and saw the earlier answers, so her answer
                 is locked (UC-18 E5, UC-16 V12).
+            NotImplementedError: She holds the field through no assignment, which is the correction
+                of a Final field (I-19); the task of UC-18 builds how that record arrives.
         """
-        raise NotImplementedError
+        # The reads follow messages 2 to 7 of the sequence diagram, and the checks follow the lanes
+        # of its fragment F1. Each refusal writes nothing. A broken P2 raises UnknownIdentifierError
+        # for a field that the file lacks, and a broken P3 raises InvalidInputError or
+        # UnknownIdentifierError for a part of the answer that names nothing; the local API answers
+        # both as refusals. P5 stays with the screen, which asks list_broken_consistency_rules
+        # before it saves, as the screen of an annotator asks list_rule_violations.
+        reading = self._need(self._people, "the people view").get_person(member)
+        a_field = self._find_field(field_of_a_sequence)
+        if not a_field.can_be_answered_by(reading):
+            message = f"person {member} may no longer answer field {field_of_a_sequence}"
+            raise AnswererLostRole(message)
+        holding = self._find_assignments_holding_field(member, field_of_a_sequence)
+        her_open = self._open_one_of(holding, field_of_a_sequence)
+        if her_open is None and holding:
+            message = f"the assignment that held field {field_of_a_sequence} for {member} closed"
+            raise AssignmentNoLongerOpen(message)
+        if a_field.has_locked_answer_by(member):
+            message = f"person {member} already answered field {field_of_a_sequence} and saw more"
+            raise AnswerLocked(message)
+        if her_open is None:
+            # A field that she holds through no assignment is a Final field that she corrects, and
+            # the correction comes with the task of UC-18, which decides how it arrives (I-19).
+            message = "the correction of a Final field, which comes through no assignment, waits"
+            raise NotImplementedError(message)
+        self._refuse_parts_that_name_nothing(a_field, answer)
+        made_at = self._clock.now()
+        new_answer = a_field.save_answer(member, answer, her_open, made_at=made_at)
+        records = [self._own_record(new_answer, member, made_at)]
+        for edit in answer.tracks:
+            for placed in edit.boxes:
+                box = new_answer.draw_box(
+                    placed.media,
+                    Box(
+                        bbox_x=placed.bbox_x,
+                        bbox_y=placed.bbox_y,
+                        bbox_width=placed.bbox_width,
+                        bbox_height=placed.bbox_height,
+                    ),
+                    _KIND_OF_ORIGIN[placed.origin],
+                    made_at=made_at,
+                )
+                records.append(self._box_record(box, member, made_at))
+        records.extend(
+            self._own_record(new_answer.mark_not_public(medium), member, made_at)
+            for medium in self._media_of_people(a_field, new_answer, answer)
+        )
+        if her_open.opened_at is None:
+            her_open.open(made_at)
+            records.append(self._change_record(her_open, member, made_at))
+        self._outbox.append(*records)
 
     def record_individual_answer(
         self, member: PersonId, track: TrackId, answer: IndividualAnswer
@@ -8434,7 +8587,22 @@ class Annotation:
             AssignmentNoLongerOpen: The review batch or the escalation that held the field for her
                 was closed while she worked (UC-16 E8).
         """
-        raise NotImplementedError
+        a_field = self._find_field(field_of_a_sequence)
+        self._refuse_unknown_parts(a_field.sequence, work.tracks)
+        her_open = self._open_one_of(
+            self._find_assignments_holding_field(member, field_of_a_sequence), field_of_a_sequence
+        )
+        if her_open is None:
+            message = f"no open assignment of {member} holds field {field_of_a_sequence}"
+            raise AssignmentNoLongerOpen(message)
+        if her_open.opened_at is None:
+            made_at = self._clock.now()
+            her_open.open(made_at)
+            self._outbox.append(self._change_record(her_open, member, made_at))
+        # Her boxes and her chosen value stay on this computer only, so the field comes back at
+        # the end of her review batch as she left it, still blind, and nothing of it counts as an
+        # answer (UC-16 V5.2).
+        self._work.keep_work(member, field_of_a_sequence, work)
 
     def set_aside_sequence(
         self,
@@ -10382,14 +10550,88 @@ class Annotation:
         ).fetchall()
         return [MediaId(UUID(str(row[0]))) for row in rows]
 
-    def _change_record(
-        self, a_assignment: BatchAssignment, author: PersonId, made_at: dt.datetime
+    def _refuse_parts_that_name_nothing(
+        self, a_field: FieldOfASequence, answer: dtos.Answer
+    ) -> None:
+        # P3 of record_answer: every track, box and rank that the answer names exists. The value
+        # is read when the answer is made, which refuses a value that the field does not list.
+        self._refuse_unknown_parts(a_field.sequence, answer.tracks)
+        for edit in answer.tracks:
+            if edit.track not in (None, a_field.track):
+                # A box of her answer lies on her answer's track, so another animal's box belongs
+                # to her answer on that animal (UC-16 V1.1).
+                message = f"a box of track {edit.track} cannot belong to an answer on another track"
+                raise InvalidInputError(_ANSWER_INPUT, message)
+            for placed in edit.boxes:
+                if placed.origin not in _KIND_OF_ORIGIN:
+                    message = "a detector's box is no box that she fixed or drew"
+                    raise InvalidInputError(_ANSWER_INPUT, message)
+        if answer.rank is None or answer.kind is not AnswerKind.VALUE:
+            return
+        named = self._own.connection.execute(
+            "SELECT rank FROM species WHERE id = ?", (answer.value,)
+        ).fetchone()
+        if named is None or str(named[0]) != answer.rank.value:
+            message = f"the value {answer.value} is not a value of the rank {answer.rank.value}"
+            raise InvalidInputError(_ANSWER_INPUT, message)
+
+    def _refuse_unknown_parts(self, sequence: SequenceId, edits: tuple[TrackEdit, ...]) -> None:
+        # The tracks and the boxes that unsaved work or an answer names belong to the sequence of
+        # the field (P3 of record_answer and of set_aside_field).
+        known = {
+            str(row[0])
+            for row in self._own.connection.execute(
+                "SELECT id FROM track WHERE sequence = ?", (str(sequence),)
+            )
+        }
+        order = self._frame_order(sequence)
+        for edit in edits:
+            if edit.track is not None and str(edit.track) not in known:
+                message = f"track {edit.track} is no track of sequence {sequence}"
+                raise UnknownIdentifierError(message)
+            for placed in edit.boxes:
+                order.key(FrameRef(medium=placed.media, instant=None))
+
+    def _media_of_people(
+        self, a_field: FieldOfASequence, new_answer: domain.Answer, answer: dtos.Answer
+    ) -> list[MediaId]:
+        # Every medium that shows a person or a vehicle leaves the published packages. Her answer
+        # shows one when she names a value of a person on the field's track, or when she draws a
+        # box of a person or a vehicle (UC-16 V8.2, D-966).
+        shown = {
+            placed.media
+            for edit in answer.tracks
+            if edit.kind in (TrackKind.PERSON, TrackKind.VEHICLE)
+            for placed in edit.boxes
+        }
+        if new_answer.holds_people and a_field.track is not None:
+            shown.update(self._media_of_track(a_field.track))
+        return sorted(shown, key=str)
+
+    def _ended_holding_record(
+        self, ended: HeldField, author: PersonId, made_at: dt.datetime
     ) -> Record:
-        # A change of an assignment is a new record that supersedes the take, so the take's
-        # record stays as it was, and the history keeps both (D-265, D-580).
+        # The end of a holding is a new version that supersedes the holding's record, so the
+        # history keeps the whole holding and its end (D-265, D-580).
+        return Record(
+            identifier=ended.id,
+            type=HeldField.record_type,
+            version=1,
+            author=author,
+            key=self._key,
+            time=made_at,
+            superseded_record=ended.supersedes,
+            body=ended.body(),
+        )
+
+    def _change_record(
+        self, a_assignment: BatchAssignment | Escalation, author: PersonId, made_at: dt.datetime
+    ) -> Record:
+        # A change of an assignment is a new record that supersedes the take or the escalation, so
+        # that record stays as it was, and the history keeps both (D-265, D-580).
         return Record(
             identifier=RecordId(new_record_id(made_at)),
-            type=BatchAssignment.record_type,
+            type=a_assignment.change_record_type,
             version=1,
             author=author,
             key=self._key,
@@ -11390,39 +11632,236 @@ class Annotation:
         raise NotImplementedError
 
     def _find_field(self, field_of_a_sequence: FieldOfASequenceId) -> FieldOfASequence:
-        """Basic query: returns stored data and changes nothing.
+        """Read one field of a sequence by its identifier, with who holds, answered or locked it.
 
         Steps that call it: record_answer 3, doubt_field 2, get_answered_field 2, get_field_outcome
         2, get_adjacent_doubtful_field 2, get_answer_lock 2, list_broken_consistency_rules 2,
         get_answer_place 2 and 5 more.
+
+        Args:
+            field_of_a_sequence: The field's identifier.
+
+        Returns:
+            The field, which carries the readers of its observation field and the people who
+            answered, flagged, locked or hold it.
+
+        Raises:
+            UnknownIdentifierError: When the file holds no such field, because the caller broke P2.
         """
-        raise NotImplementedError
+        row = self._own.connection.execute(
+            "SELECT sequence, field, track FROM field_of_a_sequence WHERE id = ?",
+            (str(field_of_a_sequence),),
+        ).fetchone()
+        if row is None:
+            message = f"no field of a sequence {field_of_a_sequence} exists"
+            raise UnknownIdentifierError(message)
+        found = self._find_field_of(
+            SequenceId(UUID(str(row[0]))),
+            ObservationFieldId(UUID(str(row[1]))),
+            None if row[2] is None else TrackId(UUID(str(row[2]))),
+        )
+        return self._with_holders(found)
+
+    def _with_holders(self, a_field: FieldOfASequence) -> FieldOfASequence:
+        # The acts of an expert read who answered the field, who holds it and who may read it, so
+        # the service fills those parts when it reads the field for such an act (UC-16, UC-19).
+        connection = self._own.connection
+        working = (AssignmentState.ISSUED.value, AssignmentState.BEING_WORKED.value)
+        readers = connection.execute(
+            "SELECT readers FROM observation_field WHERE id = ?", (str(a_field.field),)
+        ).fetchone()
+        # An answer that a coordinator discarded counts as no answer (D-521).
+        answers = connection.execute(
+            "SELECT a.classified_by, a.flagged, a.locked FROM answer a"
+            " JOIN observation o ON o.id = a.id WHERE o.field_of_a_sequence = ?"
+            " AND a.id NOT IN (SELECT answer FROM discard_discarded_answers)",
+            (str(a_field.id),),
+        ).fetchall()
+        # A doubt names a sequence and a field, and the review batch's holding names one row of
+        # that field, so the holding covers every row of it, one for each animal (UC-16 V4). A
+        # cancelled batch holds nothing, although its assignments close with their own records
+        # (UC-19 E4).
+        holds = connection.execute(
+            "SELECT a.holder, h.id, h.period, h.review_batch FROM held_field h"
+            " JOIN batch_assignment b ON b.batch = h.review_batch"
+            " JOIN batch bt ON bt.id = b.batch"
+            " JOIN assignment a ON a.id = b.id"
+            " WHERE h.field_of_a_sequence IN (SELECT id FROM field_of_a_sequence"
+            " WHERE sequence = ? AND field = ?) AND h.held = 1 AND a.state IN (?, ?)"
+            " AND bt.state <> ? ORDER BY a.holder",
+            (str(a_field.sequence), str(a_field.field), *working, BatchState.CANCELLED.value),
+        ).fetchall()
+        # An escalation holds a field until its holder escalates the field on (UC-19 main.2).
+        escalated = held_fields(connection, field=str(a_field.id))
+
+        def person(text: object) -> PersonId:
+            return PersonId(UUID(str(text)))
+
+        return replace(
+            a_field,
+            holders=FieldHolders(
+                readers=FieldReaders.EVERY_MEMBER
+                if readers is None
+                else FieldReaders(str(readers[0])),
+                answerers=frozenset(person(each[0]) for each in answers),
+                flaggers=frozenset(person(each[0]) for each in answers if each[1]),
+                locked_by=frozenset(person(each[0]) for each in answers if each[2]),
+                review_holds=tuple(
+                    (
+                        person(who),
+                        HeldField(
+                            RecordId(UUID(str(first))),
+                            BatchId(UUID(str(batch))),
+                            a_field.sequence,
+                            a_field.field,
+                            _holding_period(str(period)),
+                        ),
+                    )
+                    for who, first, period, batch in holds
+                ),
+                escalated_to=frozenset(
+                    person(holder) for _, _, holder, state in escalated if state in working
+                ),
+            ),
+        )
 
     def _find_assignments_holding_field(
         self, member: PersonId, field_of_a_sequence: FieldOfASequenceId
-    ) -> set[Assignment]:
-        """Basic query: returns stored data and changes nothing.
+    ) -> set[BatchAssignment | Escalation]:
+        """Read her assignments that hold the field, closed ones too.
+
+        An assignment holds a field when its review batch holds a doubt on that sequence and
+        field now, or when it is an escalation of that field. A closed assignment still names the
+        field, which tells her act that her hold closed (UC-16 E8).
 
         Steps that call it: record_answer 5 and set_aside_field 2.
-        """
-        raise NotImplementedError
 
-    def _open_one_of(self, assignments: set[Assignment]) -> Assignment | None:
-        """Derived query: computes its answer from stored data and changes nothing.
+        Args:
+            member: The expert or specialist.
+            field_of_a_sequence: The field.
+
+        Returns:
+            Her review assignments and escalations that hold the field, in any state.
+        """
+        rows = self._own.connection.execute(
+            "SELECT a.id, a.kind FROM assignment a WHERE a.holder = ? AND ("
+            " EXISTS (SELECT 1 FROM batch_assignment b JOIN held_field h"
+            "  ON h.review_batch = b.batch JOIN field_of_a_sequence held"
+            "  ON held.id = h.field_of_a_sequence JOIN field_of_a_sequence asked"
+            "  ON asked.sequence = held.sequence AND asked.field = held.field"
+            "  WHERE b.id = a.id AND h.held = 1 AND asked.id = ?)"
+            " OR EXISTS (SELECT 1 FROM escalation_escalated_fields e"
+            "  WHERE e.escalation = a.id AND e.field_of_a_sequence = ?))",
+            (str(member), str(field_of_a_sequence), str(field_of_a_sequence)),
+        ).fetchall()
+        found: set[BatchAssignment | Escalation] = set()
+        for identifier, kind in rows:
+            assignment = AssignmentId(UUID(str(identifier)))
+            if AssignmentKind(str(kind)) is AssignmentKind.ESCALATION:
+                found.add(self._find_escalation(assignment))
+            else:
+                found.add(self._find_assignment(assignment))
+        return found
+
+    def _find_escalation(self, assignment: AssignmentId) -> Escalation:
+        """Read an escalation with the fields it was issued over and the ones handed on.
+
+        Steps that call it: record_answer 5 and set_aside_field 2, through
+        ``_find_assignments_holding_field``.
+
+        Args:
+            assignment: The escalation's identifier.
+
+        Returns:
+            The escalation, with its state, the moments it was opened and completed, and the
+            fields that its holder escalated on.
+
+        Raises:
+            UnknownIdentifierError: When the file holds no escalation of that identifier.
+        """
+        connection = self._own.connection
+        row = connection.execute(
+            "SELECT a.holder, a.assigned_by, a.issued_at, a.time_limit, a.opened_at,"
+            " a.completed_at, a.state FROM assignment a JOIN escalation e ON e.id = a.id"
+            " WHERE a.id = ?",
+            (str(assignment),),
+        ).fetchone()
+        if row is None:
+            message = f"no escalation {assignment} exists"
+            raise UnknownIdentifierError(message)
+        found = Escalation(
+            assignment,
+            PersonId(UUID(str(row[0]))),
+            PersonId(UUID(str(row[1]))),
+            dt.datetime.fromisoformat(str(row[2])),
+            escalated_fields=frozenset(
+                FieldOfASequenceId(UUID(str(each[0])))
+                for each in connection.execute(
+                    "SELECT field_of_a_sequence FROM escalation_escalated_fields"
+                    " WHERE escalation = ?",
+                    (str(assignment),),
+                )
+            ),
+            handed_on=frozenset(
+                FieldOfASequenceId(UUID(each))
+                for each in fields_handed_on(connection, str(assignment))
+            ),
+            time_limit=None if row[3] is None else dt.timedelta(microseconds=int(row[3])),
+        )
+        found.opened_at = None if row[4] is None else dt.datetime.fromisoformat(str(row[4]))
+        found.completed_at = None if row[5] is None else dt.datetime.fromisoformat(str(row[5]))
+        found.state = AssignmentState(str(row[6]))
+        return found
+
+    def _open_one_of(
+        self,
+        assignments: set[BatchAssignment | Escalation],
+        field_of_a_sequence: FieldOfASequenceId,
+    ) -> BatchAssignment | Escalation | None:
+        """Pick the assignment through which she works the field, the earliest one still open.
+
+        An assignment is open until a closing ends it: Complete still counts, since an answer that
+        arrives after it counts too (UC-19 E7), as ``Assignment.is_open`` decides. An escalation
+        whose holder escalated the field on is no longer a way to work it (UC-19 main.2).
 
         Steps that call it: record_answer 7 and set_aside_field 3.
+
+        Args:
+            assignments: Her assignments that hold the field.
+            field_of_a_sequence: The field she works.
+
+        Returns:
+            The earliest that is not closed, or None when each one closed or handed the field on.
         """
-        raise NotImplementedError
+        working = sorted(
+            (
+                each
+                for each in assignments
+                if each.is_open()
+                and (not isinstance(each, Escalation) or each.holds(field_of_a_sequence))
+            ),
+            key=lambda each: (each.issued_at, str(each.id)),
+        )
+        return working[0] if working else None
 
     def _find_fields_by_id(
         self, fields_of_a_sequence: set[FieldOfASequenceId]
     ) -> set[FieldOfASequence]:
-        """Basic query: returns stored data and changes nothing.
+        """Read each field of a sequence that the identifiers name.
 
         Steps that call it: escalate_fields 2, open_field_answers 2 and list_escalation_candidates
         2.
+
+        Args:
+            fields_of_a_sequence: The identifiers.
+
+        Returns:
+            The fields, each with who holds, answered or locked it.
+
+        Raises:
+            UnknownIdentifierError: When the file lacks one of them, because the caller broke P2.
         """
-        raise NotImplementedError
+        return {self._find_field(identifier) for identifier in fields_of_a_sequence}
 
     def _find_escalation_holding(
         self, specialist: PersonId, field_of_a_sequence: FieldOfASequenceId
@@ -12972,6 +13411,30 @@ _BOX_ORIGINS: Final = MappingProxyType(
         BoxKind.FILLED.value: BoxOrigin.FILLED_BY_PACHA,
     }
 )
+
+
+# The origin that the window names for a box that she fixed or drew gives the kind that the file
+# keeps. The detector's own box is no box of hers, so it has no entry (UC-16 V1.1).
+_KIND_OF_ORIGIN: Final = MappingProxyType(
+    {BoxOrigin.PLACED_BY_PERSON: BoxKind.PLACED, BoxOrigin.FILLED_BY_PACHA: BoxKind.FILLED}
+)
+
+
+def _holding_period(column: str) -> Interval[dt.datetime]:
+    """Read a period of instants from the text that a column keeps.
+
+    Args:
+        column: The JSON text of ``interval_to_json``, which the column of a held field keeps.
+
+    Returns:
+        The period, open while its end is null.
+    """
+    kept = json.loads(column)
+    end = kept["end"]
+    return Interval(
+        dt.datetime.fromisoformat(kept["start"]),
+        None if end is None else dt.datetime.fromisoformat(end),
+    )
 
 
 def _box_view(row: tuple[object, ...]) -> BoxView:

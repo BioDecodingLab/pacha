@@ -35,6 +35,7 @@ from pacha.annotation.field_rules import (
     wording_of,
 )
 from pacha.annotation.frames import FrameOrder
+from pacha.shared_kernel import dtos
 from pacha.shared_kernel.dtos import (
     AcceptedRank,
     AnimalToIdentify,
@@ -1913,16 +1914,16 @@ class Answer(Observation):
         *,
         field_answers: tuple[FieldAnswer, ...],
         comment: str | None,
-        time_taken: dt.timedelta,
+        time_taken: dt.timedelta | None,
     ) -> Self:
-        """Create an annotator's answer to one field of a sequence from what she gave for it.
+        """Create a person's answer to one field of a sequence from what she gave for it.
 
         A field that takes several values, such as the behaviour, receives one field answer for
         each value, and the answer names them all (UC-02 main.3, D-688).
 
-        Steps that call it: record_sequence_answers 8.2; record_answer, record_individual_answer,
-        place_box and give_stretch reach it through their own tasks. accept_proposals writes its
-        answers through ``accepting``.
+        Steps that call it: record_sequence_answers 8.2 and record_answer 8.2;
+        record_individual_answer, place_box and give_stretch reach it through their own tasks.
+        accept_proposals writes its answers through ``accepting``.
 
         Args:
             field_of_a_sequence: The field of the sequence that she answers, for its track.
@@ -1932,7 +1933,8 @@ class Answer(Observation):
             field_answers: What she gave for the field: one value, not visible or a flag, or
                 several values where the field allows them.
             comment: Her comment on the whole answer, or None.
-            time_taken: How long the sequence was on her screen.
+            time_taken: How long the sequence was on her screen, or None for an expert's answer,
+                whose contract keeps no time.
 
         Returns:
             The answer.
@@ -3679,6 +3681,34 @@ class BehaviourSpan:
         raise NotImplementedError
 
 
+@dataclass(frozen=True, slots=True)
+class FieldHolders:
+    """Who may answer one field of a sequence, and who answered, flagged, locked or holds it.
+
+    A service reads these for the acts of an expert, since her checks depend on the people around
+    the field (UC-16 E8, UC-19 E1, E4, E6).
+
+    Attributes:
+        readers: Who may read and answer the observation field (D-955), which a recipient of an
+            escalation must be among.
+        answerers: The people who answered the field, whose answers no coordinator discarded.
+        flaggers: The people among them whose answer flags the field.
+        locked_by: The people among them whose answer is locked, since she saw the earlier
+            answers (D-737).
+        review_holds: Each person who holds the field in a review batch of her open assignment,
+            with the holding of the batch.
+        escalated_to: The people who hold the field through an open escalation whose holder has
+            not escalated it on.
+    """
+
+    readers: FieldReaders
+    answerers: frozenset[PersonId]
+    flaggers: frozenset[PersonId]
+    locked_by: frozenset[PersonId]
+    review_holds: "tuple[tuple[PersonId, HeldField], ...]"
+    escalated_to: frozenset[PersonId]
+
+
 @dataclass(frozen=True, kw_only=True)
 # pylint: disable-next=too-many-public-methods,too-many-instance-attributes  # The design gives each method; the answer's rules read the field's kind and values.
 class FieldOfASequence:
@@ -3701,6 +3731,9 @@ class FieldOfASequence:
         people_values: The values whose Camtrap DP term is a person or a vehicle (D-966).
         proposals: The proposals that models made on this field (A80), which only accept_proposals
             reads; a service fills them when it reads the field for that act.
+        holders: Who may answer the field and who answered, flagged, locked or holds it, which a
+            service fills when it reads the field for the acts of an expert (UC-16, UC-19); None
+            while nobody read them, so a method that needs them refuses to guess.
     """
 
     state: FieldState
@@ -3722,6 +3755,15 @@ class FieldOfASequence:
     values: frozenset[FieldValueId]
     people_values: frozenset[FieldValueId]
     proposals: "tuple[Proposal, ...]" = ()
+    holders: "FieldHolders | None" = None
+
+    def _read_holders(self) -> "FieldHolders":
+        # An unread field says «nobody holds or answered it» only by accident, so the methods that
+        # need the holders refuse a field that nobody read them for (C7 of D-1066).
+        if self.holders is None:
+            message = f"field {self.id} was read without who answered or holds it"
+            raise ValueError(message)
+        return self.holders
 
     def read_values(
         self, field_answers: tuple[FieldAnswer, ...]
@@ -3835,55 +3877,238 @@ class FieldOfASequence:
         return set(self.proposals) if agreed else set()
 
     def can_be_answered_by(self, reading: PersonReading) -> bool:
-        """Derived query: computes its answer from stored data and changes nothing.
+        """Tell whether a person with this reading may still answer the field.
+
+        An active expert answers any field. An active specialist answers only a field that is not
+        Final, since a specialist never corrects a Final field (UC-16 V9, UC-18 E6). Her reading
+        holds the roles in force now, so a person whose role or access ended answers nothing (UC-16
+        E7).
 
         Steps that call it: record_answer 4.
+
+        Args:
+            reading: Her status and the roles she holds in force now.
+
+        Returns:
+            True when she may answer.
         """
-        raise NotImplementedError
+        if reading.status is not PersonStatus.ACTIVE:
+            return False
+        roles = reading.roles_in_force
+        return Role.EXPERT in roles or (
+            Role.SPECIALIST in roles and self.state is not FieldState.FINAL
+        )
 
     def has_locked_answer_by(self, member: PersonId) -> bool:
-        """Derived query: computes its answer from stored data and changes nothing.
+        """Tell whether she answered the field and saw the earlier answers, so her answer is locked.
+
+        A changed answer would count the evidence of the earlier answers twice (UC-16 V12, D-737).
 
         Steps that call it: record_answer 6.
-        """
-        raise NotImplementedError
 
-    def save_answer(self, member: PersonId, answer: Answer, her_open: Assignment | None) -> Answer:
-        """Delegated step: carries out part of an operation on the data this object holds.
+        Args:
+            member: The person who answers.
+
+        Returns:
+            True when an answer of hers on this field is locked.
+
+        Raises:
+            ValueError: When the field was read without its holders, which the service fills for
+                the acts of an expert.
+        """
+        return member in self._read_holders().locked_by
+
+    def save_answer(
+        self,
+        member: PersonId,
+        answer: dtos.Answer,
+        her_open: Assignment | None,
+        *,
+        made_at: dt.datetime,
+    ) -> Answer:
+        """Create her answer on this field from what she gave, for the assignment she works.
+
+        The answer is a value, not visible or unknown. A list field reads the value that she
+        chose, and a number field reads the count. The field never takes both (UC-16 main.3, V2,
+        V3).
 
         Steps that call it: record_answer 8.
+
+        Args:
+            member: The expert or specialist who answers.
+            answer: What she gave for the field.
+            her_open: The open assignment through which she holds the field.
+            made_at: The trusted time of the answer (D-371).
+
+        Returns:
+            The answer, which counts at her weight once its record arrives.
+
+        Raises:
+            InvalidInputError: When a value, or a count, is missing, or the field takes the
+                other, or the answer names no assignment. The screen offers no such answer, so the
+                caller broke P3.
+            UnknownIdentifierError: When the value is none of the field's values, which breaks P3.
         """
-        raise NotImplementedError
+        if her_open is None:
+            message = f"an answer on field {self.id} comes through no assignment"
+            raise InvalidInputError(_ANSWER_INPUT, message)
+        given = FieldAnswer(
+            field=self.field,
+            kind=answer.kind,
+            value=self._given_value(answer),
+            doubt=None,
+            origin=AnswerOrigin.CHOSEN_BY_ANNOTATOR,
+            model=None,
+        )
+        return Answer.create(
+            self,
+            member,
+            her_open.id,
+            made_at,
+            field_answers=(given,),
+            comment=answer.comment,
+            time_taken=None,
+        )
+
+    def _given_value(self, answer: dtos.Answer) -> str | None:
+        # A list field takes the value that she chose and a number field takes the count, so a
+        # value on a number field or a count on a list field says the screen asked the wrong
+        # question (UC-16 main.3).
+        if answer.kind is not AnswerKind.VALUE:
+            return None
+        number = self.kind is FieldKind.NUMBER
+        given = answer.count if number else answer.value
+        wrong = answer.value if number else answer.count
+        if given is None or wrong is not None:
+            asked = "a count" if number else "a value"
+            message = f"field {self.id} takes {asked} and no other part of an answer"
+            raise InvalidInputError(_ANSWER_INPUT, message)
+        return str(given)
 
     def held_by(self, member: PersonId) -> bool:
-        """Derived query: computes its answer from stored data and changes nothing.
+        """Tell whether she holds the field now, in a review batch or by an escalation.
+
+        An assignment that was closed holds nothing, and neither does a review batch that stopped
+        holding the field (UC-19 E4).
 
         Steps that call it: escalate_fields 3.
+
+        Args:
+            member: The expert who may escalate it.
+
+        Returns:
+            True when she holds it through an open assignment.
+
+        Raises:
+            ValueError: When the field was read without its holders, which the service fills for
+                the acts of an expert.
         """
-        raise NotImplementedError
+        return member in self._read_holders().escalated_to or self.in_review_batch_of(member)
 
-    def refusal_for(self, holder: PersonId | None) -> RefusalReason | None:
-        """Derived query: computes its answer from stored data and changes nothing.
+    def in_review_batch_of(self, member: PersonId) -> bool:
+        """Tell whether the review batch of her open assignment holds the field.
 
-        Steps that call it: escalate_fields 4 and list_refused_fields 3.
-        """
-        raise NotImplementedError
-
-    def raise_doubt(
-        self, member: PersonId, doubt: Doubt, new_escalation: "Escalation"
-    ) -> "Message":
-        """Delegated step: carries out part of an operation on the data this object holds.
-
-        Steps that call it: escalate_fields 9.
-        """
-        raise NotImplementedError
-
-    def end_hold(self, member: PersonId, ended_at: dt.datetime) -> "HeldField":
-        """Basic command: changes one attribute or one link of this object.
+        A field that was escalated to her is held through no review batch, and she may hold it
+        through both (UC-19 main.2).
 
         Steps that call it: escalate_fields 11.
+
+        Args:
+            member: The expert who may escalate it.
+
+        Returns:
+            True when one of her open assignments holds the field in its review batch.
+
+        Raises:
+            ValueError: When the field was read without its holders, which the service fills for
+                the acts of an expert.
         """
-        raise NotImplementedError
+        return any(person == member for person, _ in self._read_holders().review_holds)
+
+    def refusal_for(self, holder: PersonId, reading: PersonReading) -> RefusalReason | None:
+        """Give the reason why a person cannot receive the field, or None when she can.
+
+        The reasons come in this order: she is inactive, she lacks the expert and specialist roles,
+        her roles may not read the field, she flagged it, she answered it (UC-19 E1, E6, D-955).
+
+        Steps that call it: escalate_fields 4 and list_refused_fields 3.
+
+        Args:
+            holder: The person who would receive it.
+            reading: Her status and the roles she holds in force now.
+
+        Returns:
+            The first reason that applies, or None.
+
+        Raises:
+            ValueError: When the field was read without its holders, which the service fills for
+                the acts of an expert.
+        """
+        roles = reading.roles_in_force
+        holders = self._read_holders()
+        reasons = (
+            (reading.status is not PersonStatus.ACTIVE, RefusalReason.PERSON_INACTIVE),
+            (
+                Role.EXPERT not in roles and Role.SPECIALIST not in roles,
+                RefusalReason.ROLE_MISSING,
+            ),
+            (not may_answer(holders.readers, roles), RefusalReason.FIELD_NOT_VISIBLE),
+            (holder in holders.flaggers, RefusalReason.ALREADY_FLAGGED),
+            (holder in holders.answerers, RefusalReason.ALREADY_ANSWERED),
+        )
+        return next((reason for applies, reason in reasons if applies), None)
+
+    def raise_doubt(
+        self,
+        member: PersonId,
+        doubt: Doubt,
+        new_escalation: "Escalation | None",
+        *,
+        written_at: dt.datetime,
+    ) -> "Message":
+        """Write her doubt into this field's conversation, as an expert.
+
+        The message explains the escalation to the person who receives it. It keeps her words as
+        she gave them, or no text when she gave none (UC-19 main.1).
+
+        Steps that call it: escalate_fields 9.
+
+        Args:
+            member: The expert who escalates.
+            doubt: Her doubt, whose reason an escalation leaves empty.
+            new_escalation: The escalation that the message explains, or None when she names
+                nobody.
+            written_at: The trusted time of the writing (D-371).
+
+        Returns:
+            The message.
+        """
+        return Message.create(
+            self, member, written_at, Role.EXPERT, doubt.text, escalation=new_escalation
+        )
+
+    def end_hold(self, member: PersonId, ended_at: dt.datetime) -> "HeldField":
+        """End the holding of this field by her review batch, so the field leaves her batch.
+
+        Steps that call it: escalate_fields 11.
+
+        Args:
+            member: The expert who holds the field in a review batch.
+            ended_at: The trusted time of the act.
+
+        Returns:
+            The holding with its period ended.
+
+        Raises:
+            LookupError: When she holds the field in no review batch, which breaks the guard of
+                step 11.
+            ValueError: When the field was read without its holders.
+        """
+        for person, holding in self._read_holders().review_holds:
+            if person == member:
+                return holding.ended(ended_at)
+        message = f"person {member} holds field {self.id} in no review batch"
+        raise LookupError(message)
 
     def reading_barrier_for(self, draft: MessageDraft) -> NotReadableBecause:
         """Derived query: computes its answer from stored data and changes nothing.
@@ -5178,6 +5403,9 @@ class BatchAssignment(Assignment):
     batch_cancelled: bool
 
     record_type: ClassVar[str] = "BatchAssignment"
+    # A change supersedes the take and keeps its type, which the arrival check judges by the
+    # operations that write it: a take, an end and the first answer all admit their authors.
+    change_record_type: ClassVar[str] = "BatchAssignment"
 
     def __init__(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # An assignment has these parts.
         self,
@@ -5825,29 +6053,161 @@ class BatchAssignment(Assignment):
         raise NotImplementedError
 
 
-# pylint: disable-next=abstract-method  # Its inherited bodies are skeletons.
+# pylint: disable-next=abstract-method,too-many-instance-attributes  # Its inherited bodies are skeletons, and the fields it holds are an eleventh attribute.
 class Escalation(Assignment):
     """Fields of a sequence an expert hands to another expert or a specialist.
 
     The expert's doubt becomes a message in each field's conversation.
 
     A kind of Assignment, which it can replace everywhere (C11 of D-1066).
+
+    Attributes:
+        escalated_fields: The fields of a sequence that the escalation was issued over (A94).
+        handed_on: The fields among them that its holder escalated on to someone else, which
+            leave the fields escalated to her (UC-19 main.2).
     """
+
+    escalated_fields: frozenset[FieldOfASequenceId]
+    handed_on: frozenset[FieldOfASequenceId]
+
+    record_type: ClassVar[str] = "Escalation"
+    # The issuing of an escalation is an act of an expert alone (D-190), but its holder, who may be
+    # a specialist, opens it by answering or setting aside a field, which the contracts of
+    # record_answer and set_aside_field write as an «Assignment». The opening therefore has a type
+    # of its own, which the arrival check judges as that contract type (C13 of D-1066).
+    change_record_type: ClassVar[str] = "EscalationChange"
+
+    def __init__(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # An escalation has these parts.
+        self,
+        identifier: AssignmentId,
+        holder: PersonId,
+        assigned_by: PersonId,
+        issued_at: dt.datetime,
+        *,
+        escalated_fields: frozenset[FieldOfASequenceId],
+        handed_on: frozenset[FieldOfASequenceId] = frozenset(),
+        time_limit: dt.timedelta | None = None,
+    ) -> None:
+        """Start an escalation that is Issued, holds some fields and is not opened.
+
+        Args:
+            identifier: The escalation's identifier, which is its record's identifier (D-580).
+            holder: The expert or specialist who works the fields.
+            assigned_by: The expert who escalates them.
+            issued_at: The trusted time of the escalation (D-371).
+            escalated_fields: The fields of a sequence that she hands on, at least one.
+            handed_on: The fields among them that its holder escalated on.
+            time_limit: A specialist's time limit, or None.
+
+        Raises:
+            ValueError: When no field is held, a field handed on was never held, or the time
+                limit is not positive. An escalation of nothing gives its holder nothing to
+                answer, so its constructor refuses it (C9 of D-1066).
+        """
+        if not escalated_fields:
+            message = f"escalation {identifier} holds no field, and an escalation gives work"
+            raise ValueError(message)
+        if not handed_on <= escalated_fields:
+            message = f"escalation {identifier} hands on a field that it never held"
+            raise ValueError(message)
+        if time_limit is not None and time_limit <= dt.timedelta(0):
+            message = (
+                f"escalation {identifier} has a time limit of {time_limit}, not a positive one"
+            )
+            raise ValueError(message)
+        self.id = identifier
+        self.holder = holder
+        self.assigned_by = assigned_by
+        self.issued_at = issued_at
+        self.opened_at = None
+        self.time_limit = time_limit
+        self.kind = AssignmentKind.ESCALATION
+        self.last_answer_at = None
+        self.completed_at = None
+        self.state = AssignmentState.ISSUED
+        self.escalated_fields = escalated_fields
+        self.handed_on = handed_on
+
+    def holds(self, field_of_a_sequence: FieldOfASequenceId) -> bool:
+        """Tell whether the field is still one of the fields escalated to its holder.
+
+        Args:
+            field_of_a_sequence: The field.
+
+        Returns:
+            True while the escalation names the field and its holder has not escalated it on.
+        """
+        return field_of_a_sequence in self.escalated_fields - self.handed_on
 
     @classmethod
     def create(
         cls,
-        holder: PersonId | None,
+        holder: PersonId,
         assigned_by: PersonId,
         issued_at: dt.datetime,
-        escalated_fields: set[FieldOfASequence],
+        escalated_fields: "set[FieldOfASequence]",
         time_limit: dt.timedelta | None,
     ) -> Self:
-        """Creates an object of this class with its mandatory attributes and links.
+        """Create an escalation that names the person as its holder and the expert as its source.
 
         Steps that call it: escalate_fields 7.
+
+        Args:
+            holder: The expert or specialist who receives the fields.
+            assigned_by: The expert who escalates them.
+            issued_at: The trusted time of the escalation.
+            escalated_fields: The fields that she hands on.
+            time_limit: A specialist's time limit, or None.
+
+        Returns:
+            The escalation, Issued and not opened.
+
+        Raises:
+            ValueError: When no field is held, or the time limit is not positive.
         """
-        raise NotImplementedError
+        return cls(
+            AssignmentId(new_record_id(issued_at)),
+            holder,
+            assigned_by,
+            issued_at,
+            escalated_fields=frozenset(a_field.id for a_field in escalated_fields),
+            time_limit=time_limit,
+        )
+
+    def body(self) -> dict[str, JsonValue]:
+        """Write the escalation as the body of its record.
+
+        The kind and the state stay out, because both are derived and never set (D-235). The
+        record's author is the expert who escalates.
+
+        Returns:
+            The escalation's fields as JSON values.
+        """
+        return {
+            "holder": str(self.holder),
+            "assigned_by": str(self.assigned_by),
+            "issued_at": _instant(self.issued_at),
+            "time_limit": None
+            if self.time_limit is None
+            else self.time_limit // dt.timedelta(microseconds=1),
+            "escalated_fields": [*sorted(str(each) for each in self.escalated_fields)],
+        }
+
+    def change_body(self) -> dict[str, JsonValue]:
+        """Write a change of the escalation as the body of the record that supersedes it.
+
+        The body holds the whole escalation, as the first record's body does, with the identifier
+        of the assignment and the moments it was opened and completed (D-580).
+
+        Returns:
+            The escalation's fields as JSON values.
+        """
+        return {
+            **self.body(),
+            "assignment": str(self.id),
+            "opened_at": None if self.opened_at is None else _instant(self.opened_at),
+            "completed_at": None if self.completed_at is None else _instant(self.completed_at),
+        }
 
     def give_back(self, field_of_a_sequence: FieldOfASequenceId, reason: str) -> "GiveBack":
         """Delegated step: carries out part of an operation on the data this object holds.
@@ -6238,13 +6598,15 @@ class HeldField:
 
     record_type: ClassVar[str] = "HeldField"
 
-    def __init__(  # pylint: disable=too-many-arguments  # A holding has these parts.
+    def __init__(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # A holding has these parts.
         self,
         identifier: RecordId,
         review_batch: BatchId,
         sequence: SequenceId,
         field: ObservationFieldId,
         period: Interval[dt.datetime],
+        *,
+        supersedes: RecordId | None = None,
     ) -> None:
         """Start a holding of one doubtful field by one review batch.
 
@@ -6254,6 +6616,8 @@ class HeldField:
             sequence: The sequence whose field is doubtful.
             field: The observation field that is doubtful in that sequence.
             period: When the batch holds the field; the end stays open.
+            supersedes: The record of the holding that this version ends, or None for the first
+                version of a holding.
         """
         self.id = identifier
         self.review_batch = review_batch
@@ -6261,6 +6625,7 @@ class HeldField:
         self.field = field
         self.period = period
         self.held = period.end is None
+        self.supersedes = supersedes
 
     @classmethod
     def create(
@@ -6301,6 +6666,31 @@ class HeldField:
             "field": str(self.field),
             "period": interval_to_json(self.period),
         }
+
+    def ended(self, ended_at: dt.datetime) -> "HeldField":
+        """End the holding: the review batch stops holding the field, so it leaves the batch.
+
+        The holding is its own record, so the end is a new version that supersedes the holding's
+        record and keeps the earlier one in the history (D-265, D-580). The end never comes before
+        the start, since a trusted time that went back would otherwise write a period that ends
+        before it begins (D-371).
+
+        Steps that call it: escalate_fields 11.
+
+        Args:
+            ended_at: The trusted time of the act that ends it.
+
+        Returns:
+            The holding with its period ended.
+        """
+        return HeldField(
+            RecordId(new_record_id(ended_at)),
+            self.review_batch,
+            self.sequence,
+            self.field,
+            Interval(self.period.start, max(self.period.start, ended_at)),
+            supersedes=self.id,
+        )
 
 
 class GiveBack:

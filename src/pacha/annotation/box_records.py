@@ -142,8 +142,8 @@ def _counts(own: OwnFile, record: Record, assignment: str | None) -> bool:
     if record.verdict is Verdict.NOT_COUNTED or assignment is None:
         return False
     row = own.connection.execute(
-        "SELECT a.state, b.state FROM assignment a JOIN batch_assignment t ON t.id = a.id"
-        " JOIN batch b ON b.id = t.batch WHERE a.id = ?",
+        "SELECT a.state, b.state FROM assignment a LEFT JOIN batch_assignment t ON t.id = a.id"
+        " LEFT JOIN batch b ON b.id = t.batch WHERE a.id = ?",
         (assignment,),
     ).fetchone()
     return row is not None and row[0] in _OPEN_STATES and row[1] != BatchState.CANCELLED.value
