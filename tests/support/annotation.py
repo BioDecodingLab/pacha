@@ -33,7 +33,6 @@ from pacha.shared_kernel.dtos import (
     AgreementScope,
     DoubtfulFieldView,
     HeightBand,
-    MediaView,
     PartitionRequest,
     PartitionScope,
     Period,
@@ -49,7 +48,6 @@ from pacha.shared_kernel.enumerations import (
     FieldReaders,
     InterfaceLanguage,
     LevelOfMeasurement,
-    MediaKind,
     PersonStatus,
     ReviewReason,
     Role,
@@ -64,7 +62,6 @@ from pacha.shared_kernel.identifiers import (
     ComputerKeyId,
     DeploymentId,
     FieldOfASequenceId,
-    MediaId,
     MessageId,
     ObservationFieldId,
     OrganisationId,
@@ -79,6 +76,7 @@ from pacha.shared_kernel.identifiers import (
 from pacha.shared_kernel.records import Record, Verdict, new_record_id
 from pacha.shared_kernel.services import OneFolder, RecordOutbox
 from pacha.shared_kernel.values import MultilingualText, PersonReading
+from tests.support.annotation_media import FakeMedia
 from tests.support.bus import History, Waiting, arrival
 from tests.support.clock import FakeClock
 
@@ -206,10 +204,6 @@ def proposed_review(
         blind=False,
         priority=None,
     )
-
-
-MEDIA_TIME: Final = dt.datetime(2030, 1, 7, 9, 30, tzinfo=dt.UTC)
-"""The invented time of every medium that the fake media view gives."""
 
 
 @dataclass
@@ -480,6 +474,7 @@ class FakePeople:
     readings: dict[PersonId, PersonReading] = field(default_factory=dict)
     organisation: OrganisationId = field(default_factory=lambda: OrganisationId(uuid.uuid4()))
     keys: dict[ComputerKeyId, PersonId] = field(default_factory=dict)
+    names: dict[PersonId, str] = field(default_factory=dict)
 
     def give(
         self, person: PersonId, *roles: Role, status: PersonStatus = PersonStatus.ACTIVE
@@ -496,6 +491,22 @@ class FakePeople:
         """
         self.readings[person] = PersonReading(status=status, roles_in_force=frozenset(roles))
         return person
+
+    def display_name_of(self, person: PersonId) -> str:
+        """Give the name that the test gave the person, or her identifier when it gave none.
+
+        Args:
+            person: The person.
+
+        Returns:
+            Her display name.
+
+        Raises:
+            UnknownIdentifierError: When the test did not give the person, as the real view
+                refuses an identifier that Synchronisation's file lacks.
+        """
+        self.get_person(person)
+        return self.names.get(person, str(person))
 
     def get_person(self, person: PersonId) -> PersonReading:
         """Give the reading of a person.
@@ -559,61 +570,6 @@ class FakeTimeLimits:
             The days that the test gave her, or None.
         """
         return None if holder is None else self.days.get(holder)
-
-
-@dataclass
-class FakeMedia:
-    """Fakes the media view: the total size of each batch's media.
-
-    Attributes:
-        sizes: The size in bytes of each batch; a batch the test did not give has none.
-        orders: The media of each sequence in the camera's order.
-        local: The bytes of each batch's media that this computer holds.
-        kinds: The kind of each medium that is no still; every other medium is a still.
-    """
-
-    sizes: dict[BatchId, int] = field(default_factory=dict)
-    orders: dict[SequenceId, tuple[MediaId, ...]] = field(default_factory=dict)
-    local: dict[BatchId, int] = field(default_factory=dict)
-    kinds: dict[MediaId, MediaKind] = field(default_factory=dict)
-
-    def media_order(self, sequence: SequenceId) -> tuple[MediaId, ...]:
-        """Give the media of a sequence in the camera's order.
-
-        Args:
-            sequence: The sequence.
-
-        Returns:
-            The media that the test gave, or none.
-        """
-        return self.orders.get(sequence, ())
-
-    def get_media(self, a_sequence: SequenceId) -> list[MediaView]:
-        """Give the media that the test gave the sequence, taken at one moment."""
-        return [
-            MediaView(
-                medium=medium,
-                kind=self.kinds.get(medium, MediaKind.STILL),
-                taken_at=MEDIA_TIME,
-                state=None,
-            )
-            for medium in self.orders.get(a_sequence, ())
-        ]
-
-    def local_size(self, batch: BatchId) -> int:
-        """Give the bytes of the batch that the test says this computer holds."""
-        return self.local.get(batch, 0)
-
-    def total_size(self, batch: BatchId) -> int:
-        """Give the size of a batch's media.
-
-        Args:
-            batch: The batch.
-
-        Returns:
-            The size in bytes.
-        """
-        return self.sizes.get(batch, 0)
 
 
 @dataclass

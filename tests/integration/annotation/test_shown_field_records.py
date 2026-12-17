@@ -15,7 +15,8 @@ import pytest
 
 from pacha.annotation.box_records import FieldOfASequenceHandler, handle_track_removal
 from pacha.annotation.domain import FieldOfASequence, RemovalRecord
-from pacha.annotation.shown_records import ShownFieldHandler
+from pacha.annotation.shown_records import ShownFieldHandler, set_locks
+from pacha.shared_kernel.enumerations import AssignmentKind
 from pacha.shared_kernel.files import database_digest
 from pacha.shared_kernel.identifiers import (
     FieldOfASequenceId,
@@ -614,3 +615,26 @@ def test_a_field_that_arrives_leaves_the_lock_of_someone_who_showed_nothing_on_i
     )
 
     assert scene.answer_flags(scene.first) == [(1, 0), (1, 0)]
+
+
+def test_setting_the_locks_again_keeps_an_experts_saved_answer_locked(scene: ShownScene) -> None:
+    # A coordinator who is also an expert shows a field, and her review answer must not open
+    # again when the shown fields close none of her answers (D-737, D-1018).
+    expert = scene.votes.annotator(AssignmentKind.REVIEW)
+    scene.votes.answer(expert)
+    scene.votes.arrive_written()
+
+    with scene.world.own.transaction() as connection:
+        set_locks(connection, expert.person, scene.sequence)
+        set_locks(connection, scene.first.person, scene.sequence)
+
+    locks = {
+        voter.person: {
+            each[0]
+            for each in scene.world.rows(
+                "SELECT locked FROM answer WHERE classified_by = ?", str(voter.person)
+            )
+        }
+        for voter in (expert, scene.first)
+    }
+    assert locks == {expert.person: {1}, scene.first.person: {0}}

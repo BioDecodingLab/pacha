@@ -2,7 +2,7 @@
 
 A field enters the queue for one of the following reasons, each a case of the rule (C56):
 
-- «flag»: a flag holds the field for an expert's answer (D-246), or the field became Final
+- «flag»: a flag stands among the field's current answers (D-246), or the field became Final
   because the flag's expert was waived (D-251, D-273);
 - «sensitive species»: as many annotators as the rule asks beside one expert agree on a
   sensitive species' species, so the field goes to the experts (D-944, D-741), or the species
@@ -14,9 +14,12 @@ A field enters the queue for one of the following reasons, each a case of the ru
 
 Queues stay derived, so no record carries an entry (D-265). Every computer derives the entries
 from the arrival order that every computer shares (D-1091), and a replay rebuilds the same rows
-(C52 of D-1079). An entry of a flag or a sensitive species stops waiting when its field becomes
-Final (D-731). A field made Final under the waiver is the exception: its entry waits, still
-Final, until an expert's or a specialist's answer arrives (D-251, D-273).
+(C52 of D-1079). A flag's entry keeps waiting after an expert answers a field that stays Open.
+It stops when the field becomes Final or when the flagged answer no longer stands, because its
+author replaced it or a coordinator discarded it (UC-06 V5, D-731). A sensitive species' entry
+stops waiting when its field becomes Final (D-731). A field made Final under the waiver is the
+exception: its entry waits, still Final, until an expert's or a specialist's answer arrives
+(D-251, D-273).
 
 The draw runs each time every field of a sequence is Final, at the record that made the last
 field Final (D-1085). The draw reads the fields as every read of the sequence does, so the rows

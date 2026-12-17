@@ -30,6 +30,7 @@ from pacha.shared_kernel.identifiers import BatchId, PersonId
 from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.views import AssignmentView, OwnerFile
 from tests.acceptance.steps.scenario import PENDING, Step
+from tests.scenario_bindings.annotation.offer_review import ReviewOfferSteps
 from tests.support.annotation import PartitionWorld
 from tests.support.offer_scene import OfferScene
 from tests.support.take import Offer
@@ -50,7 +51,6 @@ _OUTAGE_WAIT: Final = (
     f"{PENDING} the refusal while the cloud store does not answer belongs to the local API and"
     " the outbox of Synchronisation and membership, which no merged task builds (UC-01 E6, D-370)"
 )
-_V1_WAIT: Final = f"{PENDING} UC-01 V1 waits for the review queue of task Q-A4 (#87)"
 _FILTERS: Final = {
     "the day batches only": BatchFilter.DAY,
     "all the batches again": BatchFilter.ALL,
@@ -86,6 +86,7 @@ class OfferSteps:  # pylint: disable=too-many-instance-attributes  # One scenari
         counts: The last offer counts that a When asked for.
         flow: The flow of the scenario, which tells whether a take reaches the cloud store.
         asked_review: Whether the last list asked for was the list of review batches.
+        review: The steps of V1, which arrange the review batches, once a step needs them.
     """
 
     offers: OfferScene
@@ -100,6 +101,7 @@ class OfferSteps:  # pylint: disable=too-many-instance-attributes  # One scenari
     counts: OfferCounts | None = None
     flow: str = ""
     asked_review: bool = False
+    review: ReviewOfferSteps | None = None
 
     @property
     def _world(self) -> PartitionWorld:
@@ -117,7 +119,9 @@ class OfferSteps:  # pylint: disable=too-many-instance-attributes  # One scenari
             True when this module arranged it; False leaves it to the world.
         """
         if step.flow == "V1":
-            pytest.skip(_V1_WAIT)
+            if self.review is None:
+                self.review = ReviewOfferSteps(self.offers, self.batches)
+            return self.review.given(step)
         table: list[tuple[str, Handler]] = [
             (r"Nadia holds the annotator role and has no unfinished assignment", self._nadia),
             (

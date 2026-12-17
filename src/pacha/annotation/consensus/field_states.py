@@ -23,7 +23,7 @@ import datetime as dt
 import json
 import sqlite3
 import uuid
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any, Final
@@ -42,10 +42,15 @@ from pacha.annotation.consensus.rule import (
     FieldShape,
     ListedValue,
     NotCountedAnswer,
+    Points,
     Rule,
+    answer_points,
     arrival_order,
+    casts_vote,
+    current,
 )
 from pacha.annotation.defaults import RULE_PARAMETERS, RuleValues
+from pacha.annotation.shown_records import lock_work_answer
 from pacha.shared_kernel.bus import RecordHandler, reaction_name
 from pacha.shared_kernel.enumerations import (
     AnswerKind,
@@ -53,6 +58,7 @@ from pacha.shared_kernel.enumerations import (
     AssignmentKind,
     BoxKind,
     FieldKind,
+    FieldState,
     Role,
 )
 from pacha.shared_kernel.files import OwnFile, to_column
@@ -127,6 +133,41 @@ _DETECTED: Final = (
 )
 
 
+@dataclass(frozen=True)
+class FieldReading:
+    """One reading of a field: its judgement and the lead asked.
+
+    Attributes:
+        judgement: The state and the attributes that the rule derives, with what each option
+            received.
+        target: The lead in points that the leading option needs over the next one.
+        votes: What each current answer that votes adds to the vote, by the answer.
+    """
+
+    judgement: FieldJudgement
+    target: Points
+    votes: Mapping[ObservationId, Points]
+
+
+@dataclass(frozen=True)
+class _Setup:
+    """What judging one field reads: the parts that the file holds for it.
+
+    Attributes:
+        shape: The observation field behind the field of the sequence.
+        versions: Every version of the organisation's rule, with its arrival.
+        answers: The counted answers that arrived, in arrival order.
+        not_counted: The answers that arrived and do not count.
+        detector: What the detector gave the field's sequence.
+    """
+
+    shape: FieldShape
+    versions: RuleVersions
+    answers: tuple[CountedAnswer, ...]
+    not_counted: tuple[NotCountedAnswer, ...]
+    detector: Detector
+
+
 class FieldStates:
     """Reads a field's answers and its rule from Annotation's file, and writes the field's state.
 
@@ -178,6 +219,96 @@ class FieldStates:
             The judgement, or None when the file holds no such field or its organisation has no
             rule yet.
         """
+        reading = self.reading(field)
+        return None if reading is None else reading.judgement
+
+    def reading(self, field: FieldOfASequenceId) -> "FieldReading | None":
+        """Judge one field of a sequence and add the lead asked and each answer's points.
+
+        The review screen reads it after an answer, to show how the vote stands (UC-16 main.4).
+
+        Args:
+            field: The identifier of the field of the sequence.
+
+        Returns:
+            The judgement, whose options hold what each option received, the lead that the rule
+            asks and the points of each answer, or None when the file holds no such field or its
+            organisation has no rule yet.
+        """
+        setup = self._setup(field)
+        if setup is None:
+            return None
+        shape, versions = setup.shape, setup.versions
+        # The points of an answer are what the version in force now gives it (D-1095). The shape
+        # already marks the species that this version marks sensitive, since Species.sensitive
+        # follows the version that rules now (D-696, D-948).
+        rule = versions.newest().rule
+        kept, _ = current(setup.answers, setup.not_counted)
+        voting = [given for given in kept if casts_vote(given)]
+        return FieldReading(
+            judge(setup.answers, shape, versions, setup.not_counted, setup.detector),
+            rule.target,
+            answer_points(voting, rule, shape),
+        )
+
+    def final_before(self, field: FieldOfASequenceId, answer: ObservationId) -> bool | None:
+        """Tell whether a field met the rule with only the answers that arrived before one answer.
+
+        The review screen says «the field had become Final» when an expert answers a field that
+        the answers before hers already settled (UC-16 E6, D-235). The answer itself and every
+        later one stay out of the replay. An answer whose record still waits has no place in the
+        arrival order yet, and every answer that arrived came before it, so the replay then
+        keeps them all.
+
+        Args:
+            field: The identifier of the field of the sequence.
+            answer: The answer that marks the instant.
+
+        Returns:
+            True when the earlier answers made the field Final, False when they did not, and None
+            when the file holds no such field or answer, or its organisation has no rule yet.
+        """
+        setup = self._setup(field)
+        if setup is None:
+            return None
+        arrivals = {each.answer: each.arrival for each in setup.answers}
+        arrivals.update({each.answer: each.arrival for each in setup.not_counted})
+        instant: tuple[dt.datetime, int] | None = None
+        if answer in arrivals:
+            instant = arrival_order(arrivals[answer])
+        elif not self._waits(field, answer):
+            return None
+
+        def earlier(key: ArrivalKey) -> bool:
+            return instant is None or arrival_order(key) < instant
+
+        before = [given for given in setup.answers if earlier(given.arrival)]
+        # The replay keeps the versions that had arrived too, since each arrival reads the version
+        # in force at it (D-1095). The detector's boxes stay whole: a box that arrived later only
+        # disputes a blank that was Final before it, and the blank stays Final (D-247).
+        versions = setup.versions
+        in_force = RuleVersions(
+            versions.first,
+            tuple((key, each) for key, each in versions.later if earlier(key)),
+        )
+        # An answer that does not count gives no vote and only marks older answers of its author
+        # as superseded, which the state never reads, so the replay leaves them out.
+        judged = judge(before, setup.shape, in_force, (), setup.detector)
+        return judged.state is FieldState.FINAL
+
+    def _waits(self, field: FieldOfASequenceId, answer: ObservationId) -> bool:
+        # An answer's row exists from its first handing, with no arrival until its record's file
+        # is stamped (D-1091).
+        found = self._connection.execute(
+            "SELECT 1 FROM observation WHERE id = ? AND field_of_a_sequence = ?"
+            " AND arrived_at IS NULL",
+            (str(answer), str(field)),
+        ).fetchone()
+        return found is not None
+
+    def _setup(self, field: FieldOfASequenceId) -> "_Setup | None":
+        # What judging one field reads: its shape, the versions of the rule, its answers and the
+        # detector's boxes. None when the file holds no such field or no rule yet.
         found = self._connection.execute(
             "SELECT o.kind, o.several_values, o.organisation, o.id, f.sequence"
             " FROM field_of_a_sequence f JOIN observation_field o ON o.id = f.field WHERE f.id = ?",
@@ -193,11 +324,11 @@ class FieldStates:
         if reading is None:
             return None
         shape, versions = reading
-        return judge(
-            self._answers(field, organisation),
+        return _Setup(
             shape,
             versions,
-            self._not_counted(field),
+            tuple(self._answers(field, organisation)),
+            tuple(self._not_counted(field)),
             self._detector(str(sequence)),
         )
 
@@ -559,11 +690,13 @@ class FieldJudge:
 
 
 class RoleAtArrival:
-    """Hands an answer to its handler, then keeps the role in which its author answered (D-914).
+    """Hands an answer to its handler, locks work that locks, and keeps the author's role (D-914).
 
-    At its arrival the answer keeps the role of its assignment's kind, once, so a later grant or
-    removal of a role changes none of its weight. The step runs before the judge derives the
-    field's state, so the query of the touched field only reads.
+    An answer made through a review or an escalation assignment locks at once, at the first
+    handing on the author's computer, since she sees the earlier answers when she saves it
+    (D-737). At its arrival the answer keeps the role of its assignment's kind, once, so a later
+    grant or removal of a role changes none of its weight. The step runs before the judge derives
+    the field's state, so the query of the touched field only reads.
     """
 
     def __init__(self, inner: RecordHandler, own: OwnFile) -> None:
@@ -596,13 +729,16 @@ class RoleAtArrival:
         return f"{reaction_name(self._inner)} with {kind.__module__}.{kind.__qualname__}"
 
     def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
-        """Derive the answer's rows, then keep its author's role once the answer arrives.
+        """Derive the answer's rows, lock review work, then keep the role once the answer arrives.
 
         Args:
             record: The answer's record.
             arrival: The record's arrival key, or None while the record waits.
         """
         self._inner.handle(record, arrival)
+        # The lock needs no arrival: a waiting answer already shows its author the earlier ones,
+        # and its file may wait a day in the outbox (QA-2, D-737).
+        lock_work_answer(self._connection, ObservationId(record.identifier))
         if arrival is None:
             return
         answer = str(record.identifier)
