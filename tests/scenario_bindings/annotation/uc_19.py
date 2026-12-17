@@ -3,12 +3,11 @@
 Flow E8 starts from an escalation that an expert issued to a specialist, so its Given steps land
 that escalation and its When steps call ``give_back_field`` and ``record_answer``. The world wires
 the Desktop shell beside Annotation, so the step that tells the expert reads her notice through
-``list_notices``. The Then steps that read an escalation's state name ``get_escalation_outcome``,
-which task Q-A4 (#87) builds, and the harness reports the flow pending until that task merges
-(tests/acceptance/steps/scenario.py). Each of those steps calls the query, as its row requires,
-and reads the state from the rows, so the flow passes once the query has a body.
+``list_notices``. The Then steps that read an escalation's state call ``get_escalation_outcome``,
+as their rows require, and read the state from the rows of the module's file.
 
-The other flows of UC-19 call queries that no task has built, and the harness reports them pending.
+Every other flow reports pending, with its reason, until a later task binds its steps, so a flow
+whose operations have bodies does not fail for a step that no task has written yet.
 """
 
 import re
@@ -18,10 +17,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final, NoReturn, Self
 
+import pytest
+
 from pacha.annotation.escalation_records import held_fields
 from pacha.shared_kernel.enumerations import NoticeKind, Role
 from pacha.shared_kernel.identifiers import AssignmentId, FieldOfASequenceId, PersonId
-from tests.acceptance.steps.scenario import Step
+from tests.acceptance.steps.scenario import PENDING, Step
 from tests.support.annotation import PartitionWorld
 from tests.support.give_backs import LIMIT
 from tests.support.review_answers import ReviewScene
@@ -39,6 +40,9 @@ _GIVES_BACK: Final = re.compile(
     r'(?: "(?P<reason>[^"]+)")?'
 )
 _ANSWERS: Final = re.compile(r'"(?P<holder>\w+)" answers the second field')
+_MINE: Final = frozenset({"E8"})
+"""The flows whose steps this binding performs; binding another flow's steps adds it here."""
+_STEPS_WAIT: Final = "its steps wait for the task that binds the other flows of UC-19"
 _ONLY_FIELD: Final = 'that species is the only field of the assignment of "Wanda"'
 _READS: Final = {
     "PACHA returns the field to the review queue at once, for the coordinators' next review batch",
@@ -98,6 +102,7 @@ class EscalationWorld:
         Args:
             step: The step to arrange.
         """
+        _refuse_other_flows(step)
         text = step.text
         if (one := _ESCALATED_ONE.fullmatch(text)) is not None:
             self._escalate(one["sender"], one["holder"], self.scene.fields[:1])
@@ -131,6 +136,7 @@ class EscalationWorld:
         Args:
             step: The step to perform.
         """
+        _refuse_other_flows(step)
         text = step.text
         if (gives := _GIVES_BACK.fullmatch(text)) is not None:
             field_given = self.scene.fields[0 if self.escalations_fields() == 1 else 1]
@@ -167,6 +173,7 @@ class EscalationWorld:
         Returns:
             True when it holds.
         """
+        _refuse_other_flows(step)
         text = step.text
         if text == 'PACHA tells "Henrik"':
             return self._told_henrik()
@@ -215,6 +222,16 @@ class EscalationWorld:
 
     def _unknown(self, step: Step) -> NoReturn:
         unknown_step("UC-19", step)
+
+
+def _refuse_other_flows(step: Step) -> None:
+    """Report a flow pending, with its reason, unless this binding performs its steps.
+
+    Raises:
+        pytest.skip.Exception: The flow is not one of this binding's.
+    """
+    if step.flow not in _MINE:
+        pytest.skip(f"{PENDING} UC-19 flow {step.flow}: {_STEPS_WAIT}")
 
 
 open_world = EscalationWorld.open

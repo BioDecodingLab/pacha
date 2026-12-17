@@ -1943,12 +1943,16 @@ class OverriddenProposal(FrozenModel):
 
 
 class PlaceSummary(FrozenModel):
-    """Holds the place summary, a part of the sequence under review."""
+    """Holds the place summary, a part of the sequence under review.
+
+    The height band stays empty when the station has no altitude (D-874), as it does in
+    SequencePlace and StationPlace.
+    """
 
     station: str
     date: dt.date
     time: dt.time
-    height_band: HeightBand
+    height_band: HeightBand | None
 
 
 class BlankUnderSweep(FrozenModel):

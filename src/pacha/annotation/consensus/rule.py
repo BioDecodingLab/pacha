@@ -331,6 +331,23 @@ class _Ballot:
 
 
 @dataclass(frozen=True)
+class OptionVote:
+    """What the voting answers gave one option of a contest, which the review screen shows.
+
+    Attributes:
+        option: The option's text, as ``option_of`` and ``value_option`` name it. An option of a
+            number field is named by its count, such as «3», and the group of counts that agree
+            by the count they agreed on (D-693).
+        points: The points that the answers for this option add, in millionths.
+        people: The people who agree on it, an expert counting as two (D-691).
+    """
+
+    option: str
+    points: Points
+    people: int
+
+
+@dataclass(frozen=True)
 class Standing:
     """How one contest stands after the votes: the leader, its lead and its people.
 
@@ -343,6 +360,8 @@ class Standing:
         number: For a number field, the number that the leading option gives; else None.
         values: The values of the list that the leading option names, which a Final field keeps
             (A84). Not visible, unknown, absent and a number name none.
+        options: What each option of the contest received, the leading option first. The Rust
+            vote adds them, so the review screen shows the sums that decide the field (D-1046).
     """
 
     option: str
@@ -351,6 +370,7 @@ class Standing:
     experts: int = 0
     number: float | None = None
     values: frozenset[FieldValueId] = frozenset()
+    options: tuple[OptionVote, ...] = ()
 
     @property
     def annotators(self) -> int:
@@ -375,7 +395,7 @@ def tally(ballots: Sequence[_Ballot]) -> Standing:
         ballots: The ballots, one per answer.
 
     Returns:
-        The standing of the contest.
+        The standing of the contest, with the options the vote ranked.
     """
     options = sorted({ballot.option for ballot in ballots})
     if not options:
@@ -390,13 +410,29 @@ def tally(ballots: Sequence[_Ballot]) -> Standing:
     leader = ranked[0]
     runner_up = points[ranked[1]] if count > 1 else 0
     numbers = [b.number for b in ballots if b.option == options[leader] and b.number is not None]
+    # The screen names a count by its number. The vote keeps the options' own texts as its keys,
+    # since two counts must stay two options, and only the options it hands on take the count's
+    # name (D-693).
+    named = {b.option: _count_text(b.number) for b in ballots if b.number is not None}
     return Standing(
         option=options[leader],
         lead=Points(points[leader] - runner_up),
         people=people[leader],
         experts=experts[leader],
         number=numbers[0] if numbers else None,
+        options=tuple(
+            OptionVote(
+                named.get(options[place], options[place]), Points(points[place]), people[place]
+            )
+            for place in ranked
+        ),
     )
+
+
+def _count_text(number: float) -> str:
+    # A count is a whole number of animals that the file keeps as a decimal. The screen shows it
+    # as the answer's own count, ``AnswerView.count``, which is the whole number.
+    return str(int(number))
 
 
 def weighted_median(numbers: Sequence[tuple[float, Points]]) -> float:
@@ -708,6 +744,45 @@ def option_of(given: CountedAnswer) -> str:
     if given.kind is AnswerKind.VALUE:
         return _value_text(given.values)
     return given.kind.value
+
+
+def deciding_options(standings: Sequence[Standing]) -> tuple[OptionVote, ...]:
+    """Pick the options of the contest that holds a field's lead back, the leading option first.
+
+    The judge takes the smallest lead among a field's contests, so the contest that gives that
+    lead is the one whose options explain it; the first of two equal leads wins. A field of one
+    value per answer has a single contest, whose options are the ones the vote ranked (D-691).
+    A field that takes several values has one contest of present against absent for each value
+    (D-688), and the shown options are those of the value that leads by least.
+
+    Args:
+        standings: The standings of the field's contests, which the contest gave.
+
+    Returns:
+        The options of the contest with the smallest lead; none when nobody voted.
+    """
+    return min(standings, key=lambda standing: standing.lead).options
+
+
+def answer_points(
+    votes: Sequence[CountedAnswer], rule: Rule, shape: FieldShape
+) -> dict[ObservationId, Points]:
+    """Give what each voting answer adds to its option, the points that a ballot of it carries.
+
+    Args:
+        votes: The current answers of the field.
+        rule: The rule in force.
+        shape: The observation field behind the field of the sequence.
+
+    Returns:
+        The points of each answer that votes; an answer that gives no vote has no entry.
+    """
+    blank = None if shape.blank_value is None else value_option(shape.blank_value)
+    return {
+        given.answer: _ballot(given, rule, option_of(given), blank=option_of(given) == blank).points
+        for given in votes
+        if casts_vote(given)
+    }
 
 
 def value_option(value: FieldValueId) -> str:

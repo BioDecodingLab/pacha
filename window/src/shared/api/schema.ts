@@ -31047,6 +31047,9 @@ export interface components {
         /**
          * PlaceSummary
          * @description Holds the place summary, a part of the sequence under review.
+         *
+         *     The height band stays empty when the station has no altitude (D-874), as it does in
+         *     SequencePlace and StationPlace.
          */
         PlaceSummary: {
             /**
@@ -31054,7 +31057,7 @@ export interface components {
              * Format: date
              */
             date: string;
-            height_band: components["schemas"]["HeightBand"];
+            height_band: components["schemas"]["HeightBand"] | null;
             /** Station */
             station: string;
             /**

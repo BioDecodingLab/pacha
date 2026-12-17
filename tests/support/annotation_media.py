@@ -1,0 +1,110 @@
+"""The fake media view of the Annotation tests: sizes, order, kind and status of each medium.
+
+The fake serves the reads of the partition, the offer and the review screen from what a test
+gives it, as Media's view does from its own file (C12 of D-1066).
+"""
+
+import datetime as dt
+from dataclasses import dataclass, field
+from typing import Final
+
+from pacha.shared_kernel.dtos import MediaSummary, MediaView
+from pacha.shared_kernel.enumerations import MediaFileStatus, MediaKind
+from pacha.shared_kernel.identifiers import BatchId, MediaId, SequenceId
+
+MEDIA_TIME: Final = dt.datetime(2030, 1, 7, 9, 30, tzinfo=dt.UTC)
+"""The invented time of every medium that the fake media view gives."""
+
+
+@dataclass
+class FakeMedia:
+    """Fakes the media view: the total size of each batch's media.
+
+    Attributes:
+        sizes: The size in bytes of each batch; a batch the test did not give has none.
+        orders: The media of each sequence in the camera's order.
+        local: The bytes of each batch's media that this computer holds.
+        kinds: The kind of each medium that is no still; every other medium is a still.
+        statuses: Why each medium that the test marked cannot be shown; the others show.
+        here: The sequences whose media this computer holds.
+    """
+
+    sizes: dict[BatchId, int] = field(default_factory=dict)
+    orders: dict[SequenceId, tuple[MediaId, ...]] = field(default_factory=dict)
+    local: dict[BatchId, int] = field(default_factory=dict)
+    kinds: dict[MediaId, MediaKind] = field(default_factory=dict)
+    statuses: dict[MediaId, MediaFileStatus] = field(default_factory=dict)
+    here: set[SequenceId] = field(default_factory=set)
+
+    def media_order(self, sequence: SequenceId) -> tuple[MediaId, ...]:
+        """Give the media of a sequence in the camera's order.
+
+        Args:
+            sequence: The sequence.
+
+        Returns:
+            The media that the test gave, or none.
+        """
+        return self.orders.get(sequence, ())
+
+    def sequence_of(self, medium: MediaId) -> SequenceId:
+        """Give the sequence whose media the test gave this medium.
+
+        Args:
+            medium: The medium.
+
+        Returns:
+            The sequence that lists it.
+
+        Raises:
+            LookupError: When no sequence of the test lists the medium.
+        """
+        for sequence, media in self.orders.items():
+            if medium in media:
+                return sequence
+        message = f"the test gave no sequence to medium {medium}"
+        raise LookupError(message)
+
+    def get_media(self, a_sequence: SequenceId) -> list[MediaView]:
+        """Give the media that the test gave the sequence, taken at one moment."""
+        return [
+            MediaView(
+                medium=medium,
+                kind=self.kinds.get(medium, MediaKind.STILL),
+                taken_at=MEDIA_TIME,
+                state=None,
+            )
+            for medium in self.orders.get(a_sequence, ())
+        ]
+
+    def local_size(self, batch: BatchId) -> int:
+        """Give the bytes of the batch that the test says this computer holds."""
+        return self.local.get(batch, 0)
+
+    def summaries(self, sequence: SequenceId) -> list[MediaSummary]:
+        """Give the media that the test gave the sequence, each with the status the test set."""
+        return [
+            MediaSummary(
+                medium=medium,
+                kind=self.kinds.get(medium, MediaKind.STILL),
+                taken_at=MEDIA_TIME,
+                status=self.statuses.get(medium),
+                duration=None,
+            )
+            for medium in self.orders.get(sequence, ())
+        ]
+
+    def holds_here(self, sequence: SequenceId) -> bool:
+        """Tell whether the test put this sequence's media on this computer."""
+        return sequence in self.here
+
+    def total_size(self, batch: BatchId) -> int:
+        """Give the size of a batch's media.
+
+        Args:
+            batch: The batch.
+
+        Returns:
+            The size in bytes.
+        """
+        return self.sizes.get(batch, 0)

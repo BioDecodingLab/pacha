@@ -29,6 +29,8 @@ The following table defines each technical term this page relies on, with one ex
 | profile | The JSON Schema that a descriptor must satisfy; a descriptor names its profile by address in its `profile` key. | The check reads Camtrap DP's `camtrap-dp-profile.json` and reports a descriptor without `created`. |
 | table schema | The JSON file that lists the columns of a table, in order, with their types and rules. | `media-table-schema.json` lists the 11 columns of `media.csv`. |
 | staging folder | The folder of the data folder where an export builds and checks its packages before anything reaches the destination. | `Staging` gives each export a folder there and deletes it when the export ends. |
+| protected station | A station where an answer or a program's guess named a sensitive species, and which stays protected ([D-949](../decisions.md#privacy-and-storage)). | A station whose first puma sighting made it protected keeps its code hidden in every package for publication. |
+| GPS block | The part of a photo's tags that holds the place where a camera or a phone took it. | `stage_files` cuts the tags, and the GPS block with them, from each still that leaves. |
 
 ## Design classes
 
@@ -224,7 +226,7 @@ The reads leave out the splits of a deployment, the median box of an observation
 
 ## What an export writes into a staging folder
 
-A package holds three tables and one descriptor: `deployments.csv`, `media.csv`, `observations.csv` and `datapackage.json`. `write_package` in `publication/camtrap_dp.py` writes them from the rows of `read_packages` and from the package's metadata: the title, the contributors, the two licences, the evidence level and the sampling design. A package for publication adds its version number, and the earlier package's identifier as `IsNewVersionOf` (UC-11 V2, Q2 to Q7 of the contract). `classifiedBy` names the method, such as «PACHA, regla de consenso v7», and `setupBy` stays empty. The writer copies no media file: a medium's row names its file. `Staging` in `publication/staging.py` gives each export a folder of its own under the staging folder that it is given, and the export builds and checks its packages there, so nothing reaches the destination before the checks pass. `Staging` deletes that folder when the export ends, and logs a file that the system refuses to delete.
+A package holds three tables and one descriptor: `deployments.csv`, `media.csv`, `observations.csv` and `datapackage.json`. `write_package` in `publication/camtrap_dp.py` writes them from the rows of `read_packages` and from the package's metadata: the title, the contributors, the two licences, the evidence level and the sampling design. A package for publication adds its version number, and the earlier package's identifier as `IsNewVersionOf` (UC-11 V2, Q2 to Q7 of the contract). `classifiedBy` names the method, such as «PACHA, regla de consenso v7», and `setupBy` stays empty. The writer copies no media file: a medium's row names the file, or the path of the copy that `stage_files` made. `Staging` in `publication/staging.py` gives each export a folder of its own under the staging folder that it is given, and the export builds and checks its packages there, so nothing reaches the destination before the checks pass. `Staging` deletes that folder when the export ends, and logs a file that the system refuses to delete.
 
 Validation runs without the network. Camtrap DP names its schemas by web address, and PACHA fetches no schema while it runs ([C17 of D-1066](../decisions.md#rules-of-the-code)), so the copy of Camtrap DP 1.0.2 in `publication/camtrap_dp_1_0_2/` travels with PACHA, and its README names the source and the licence of each file. `validate_package` in `publication/checks.py` checks the descriptor against the copied profile with `jsonschema`, each resource of the descriptor against the entry that the writer declares, and each table against its copied schema with `frictionless`, the validator that [D-1050](../decisions.md#technology-of-the-modules) names. The check registers the copies under the addresses that the standard uses. A package leaves only with zero problems. Each problem names the file, the row, the column and the deployment, so a camera tilt of 120 degrees fails as «deployments.csv, row 3 (deployment ST09_R1), cameraTilt» (UC-11 E3, QA-7).
 
@@ -232,12 +234,53 @@ The design leaves the following points open, and the code decides them. The plan
 
 | Point | Decision of the code |
 |---|---|
-| The place of a deployment | The table writes the station's generalised place, or its exact place when the package carries exact places. The rules for what leaves round the place and give its uncertainty, which the writer records as given. |
+| The place of a deployment | The table writes the station's generalised place, or its exact place when the package carries exact places. `protect` rounds the place and `places_of` gives its uncertainty (see the section on what a package keeps out). |
 | A tilt, a heading and a delay | Each is a whole number, rounded to the nearest and with half going to the even neighbour, because Camtrap DP's columns are integers. A value outside the standard's range fails the validation. |
 | A contributor's role | The role is one of Camtrap DP's five when its name matches, ignoring case and separators, and «contributor» otherwise. |
 | A licence's name | «CC0», «CC BY 4.0» and «CC BY-NC 4.0» become «CC0-1.0», «CC-BY-4.0» and «CC-BY-NC-4.0», as the Data Package standard names them. Any other text keeps its words in the title and takes a name of letters, digits, «-», «.» and «_», such as «Internal-use-only». |
-| A file's `filePublic` | The column is true only when Media allows the file and no mark not public holds. |
+| A file's `filePublic` | The column is true only for a file that the package carries, when no mark not public holds. A package for publication marks every file that leaves public, and an internal package keeps the mark that Media gave it. |
 | A media type | The type comes from the file's extension, and an unknown extension gives «image/*» or «video/*» by the medium's kind. |
 | The tags of an observation | Each tag is a «name:value» pair, with a pipe between two pairs, and a pipe inside a text becomes a slash. |
 | A deployment's comments | The comments say «parcial» when a period cut the deployment, and name each other design whose package holds it ([D-764](../decisions.md#phase-2-requirements-september-to-november-2026), [D-766](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | A deployment that still runs | The deployment has no end, which Camtrap DP requires, so the validation names it. |
+
+## What a package keeps out: exact places, protected stations and people
+
+A package without the exact places holds each station at 0.1 degree, about 11 km, and records an uncertainty of 11,000 m ([D-952](../decisions.md#phase-2-requirements-september-to-november-2026)). `protect` in `publication/places.py` rounds the station's exact position, half away from zero, and drops the exact position from the rows. Only an internal package that a coordinator locks with the exact places keeps it ([D-951](../decisions.md#phase-2-requirements-september-to-november-2026)).
+
+A package for publication also hides each protected station ([D-949](../decisions.md#privacy-and-storage)): the location name goes out empty, and the station's random code replaces its code in every text of every row, whichever station the row belongs to. The following table lists the texts that lose the code:
+
+| Table of the package | Texts that lose the code |
+|---|---|
+| Deployments | The deployment's code and feature type, the camera's identifier, make and model, and the station's code and name. |
+| Media | The file's name. |
+| Observations | The scientific name, life stage, sex, behaviour, individual, comments and tags. |
+
+An observation of an open station that says «the same tapir as at ST01» therefore says «the same tapir as at X7Q2». The descriptor is no row, so the task that writes it must replace the code in its title and description too. A protected station with no random code stops the export, because nothing could take its code out.
+
+`plan_files` in `publication/package.py` decides which files leave, and `stage_files` copies them under `media/<medium id>` in the package's folder. The first rule that applies keeps a file out, so the preview can count the files by that reason:
+
+| Reason | The file stays out when |
+|---|---|
+| `NoFile` | The file's state is neither available nor unverified, or no still reader opens the file. |
+| `PersonOrVehicle` | A mark not public holds, unless the package is internal, the coordinator chose the files of media showing people and the organisation allows them ([D-961](../decisions.md#phase-2-requirements-september-to-november-2026), [D-1005](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| `ProtectedStation` | The package is for publication and the station is protected. |
+| `NoPersonAnswer` | The package is for publication and no answer in force holds the medium's sequence ([D-883](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| `ClipSound` | The package is for publication, the file is a clip and the organisation has not signed the choice that allows its sound, which is off by default ([D-1006](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| `CarriesGps` | The file holds GPS data and is a clip or a still that PACHA cannot cut, or a still keeps a GPS position after the cut ([D-355](../decisions.md#privacy-and-storage)). |
+
+A request for references only takes no file. A JPEG or HEIC still leaves without its tags, which `gps.py` cuts out of the bytes: a JPEG loses its tag segments and keeps every pixel, and a HEIC photo keeps its length with an empty EXIF item, because PACHA ships no HEIC encoder. A still that has no cut leaves with its other tags, and only when it holds no GPS position: a PNG, a TIFF, a BMP, a WebP, or a HEIC whose boxes the reader cannot follow to one EXIF item inside the file. A row whose file stays out has no copy and is not public, and a file that the store lacks becomes a reference, which `stage_files` lists for the preview.
+
+`scan_for_exact_coordinates` in `publication/checks.py` runs on the written package. It reads every cell, every text and number of the descriptor and the GPS block of every still. Every file of `media/` is a still unless `media.csv` lists it as a clip, and a file elsewhere is one when its suffix names a still. Media reads every video format that FFmpeg reads ([D-1048](../decisions.md#technology-of-the-modules)), so a clip may end in «.mpg», in «.ts» or in nothing, and the writer gives it a media type that starts with «video/».
+
+A number is an exact coordinate when it has three decimals or more, lies off the grid of 0.1 degree and copies the exact latitude or longitude of one of the package's stations, rounded or cut at its own decimals. A still with a GPS block is a finding whatever the places are. Each problem names the file, the row and the column, never the coordinate, and the export raises `ExactCoordinateFound` when the scan returns any ([D-355](../decisions.md#privacy-and-storage)).
+
+The design leaves the following points open, and the code decides them. The planner may reopen each ([D-1114](../decisions.md#how-the-coding-runs)):
+
+| Point | Decision of the code |
+|---|---|
+| The place that is rounded | The exact position, and the place at 1 km only when the station has no exact position, so a rounded place never carries the error of an earlier rounding. |
+| A person who answered a sequence | An answer in force holds the sequence. An answer that a newer answer replaced does not count. |
+| A clip's copy | A clip leaves whole or not at all, until the task that writes the clip's copy cuts its sound. |
+| Where the organisation's two choices live | Synchronisation and membership keeps them in its organisation table, and `OrganisationView` reads them, off while a coordinator has signed none. |
+| What the scan cannot find | A coordinate of a place that is no station of the package, a place written in degrees, minutes and seconds, a place at about 1 km, which has two decimals, such as «-0.45, -78.14», and a number with no digit before its point, such as «-.4512». A GPS position inside a HEIC photo's XMP packet is found, and that file stays out. |

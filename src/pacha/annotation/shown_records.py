@@ -33,8 +33,9 @@ from typing import Final
 from pydantic import AwareDatetime, BaseModel, ConfigDict, ValidationError
 
 from pacha.annotation.domain import ShownField
+from pacha.shared_kernel.enumerations import AssignmentKind
 from pacha.shared_kernel.files import OwnFile, to_column
-from pacha.shared_kernel.identifiers import FieldOfASequenceId, PersonId, SequenceId
+from pacha.shared_kernel.identifiers import FieldOfASequenceId, ObservationId, PersonId, SequenceId
 from pacha.shared_kernel.records import Record, Verdict
 from pacha.shared_kernel.values import ArrivalKey
 
@@ -42,6 +43,25 @@ SHOWN_FIELD: Final = ShownField.record_type
 
 SHOWN_TABLES: Final = ("shown_field",)
 """The tables that only this handler writes, which a replay clears and rebuilds."""
+
+LOCKING_WORK: Final = (AssignmentKind.REVIEW, AssignmentKind.ESCALATION)
+"""The kinds of work whose answers lock when they are saved (D-737).
+
+Only experts and specialists hold review and escalation assignments, so the kind of the
+assignment tells the answer's lock without a role.
+"""
+
+_LOCKING_KINDS: Final = tuple(kind.value for kind in LOCKING_WORK)
+# One placeholder for each kind of LOCKING_WORK, so SQLite refuses a statement that lost one.
+_LOCK_WORK_ANSWER: Final = (
+    "UPDATE answer SET locked = 1 WHERE id = ?"
+    " AND assignment IN (SELECT id FROM assignment WHERE kind IN (?, ?))"
+)
+_SET_LOCKS: Final = (
+    "UPDATE answer SET locked = CASE WHEN ? = 1"
+    " OR assignment IN (SELECT id FROM assignment WHERE kind IN (?, ?)) THEN 1 ELSE 0 END"
+    " WHERE classified_by = ? AND id IN (SELECT id FROM observation WHERE sequence = ?)"
+)
 
 
 class _ShownFieldBody(BaseModel):
@@ -162,25 +182,37 @@ def answer_is_not_blind(
     )
 
 
+def lock_work_answer(connection: sqlite3.Connection, answer: ObservationId) -> None:
+    """Lock an answer that her review or escalation assignment gave, once it is saved (D-737).
+
+    She sees the earlier answers as soon as she saves it, so a changed answer would count their
+    evidence twice. The lock needs no arrival, since the author's computer handles the record
+    before its file is stamped, and a second answer there would break the rule (UC-16 main.4).
+    An answer of any other kind of work stays as it is.
+
+    Args:
+        connection: The connection to Annotation's own file.
+        answer: The answer's identifier.
+    """
+    connection.execute(_LOCK_WORK_ANSWER, (str(answer), *_LOCKING_KINDS))
+
+
 def set_locks(connection: sqlite3.Connection, person: PersonId, sequence: SequenceId) -> None:
     """Set the lock of her answers on the sequence from the rows that exist now.
 
     The lock is a function of rows alone, so a handler that changes one of them calls this and
     every computer ends with the same locks, whichever records it handled first (C52 of D-1079).
-    The lock of an expert's or a specialist's answer when it is saved (D-737) is no cause here,
-    since no handler writes it yet. The task that writes it must keep it in this update, or a
-    coordinator who is also an expert would see her expert answer open again when the rows say so.
+    Two causes close her answers, as ``answers_are_closed`` says. An answer of review or
+    escalation work stays locked as well, so a coordinator who is also an expert never sees her
+    expert answer open again when the rows say so (D-737).
 
     Args:
         connection: The connection to Annotation's own file.
         person: The person whose answers the call sets.
         sequence: The sequence of those answers.
     """
-    connection.execute(
-        "UPDATE answer SET locked = ? WHERE classified_by = ? AND id IN"
-        " (SELECT id FROM observation WHERE sequence = ?)",
-        (int(answers_are_closed(connection, person, sequence)), str(person), str(sequence)),
-    )
+    closed = int(answers_are_closed(connection, person, sequence))
+    connection.execute(_SET_LOCKS, (closed, *_LOCKING_KINDS, str(person), str(sequence)))
 
 
 def set_locks_of_the_sequence(connection: sqlite3.Connection, sequence: SequenceId) -> None:

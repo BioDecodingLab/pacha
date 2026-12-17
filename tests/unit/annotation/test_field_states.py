@@ -29,7 +29,7 @@ from pacha.shared_kernel.values import ArrivalKey
 from tests.support.annotation import KEY, PartitionWorld
 from tests.support.answers import AnswerScene
 from tests.support.clock import START
-from tests.support.consensus import FoundedBatch, VoteScene
+from tests.support.consensus import FoundedBatch, Voter, VoteScene
 
 
 @pytest.fixture
@@ -210,6 +210,50 @@ def test_a_review_assignment_gives_her_answer_an_experts_weight(scene: VoteScene
 
     assert scene.answer_states(expert) == [("Current", "expert")]
     assert scene.state() == ("Final", 4.862393, 0, None)
+
+
+def _locks(scene: VoteScene, voter: Voter) -> set[object]:
+    # Each answer of the sequence, the list field's and the count's, takes the lock of its author.
+    rows = scene.world.rows("SELECT locked FROM answer WHERE classified_by = ?", str(voter.person))
+    return {each[0] for each in rows}
+
+
+@pytest.mark.parametrize("kind", [AssignmentKind.REVIEW, AssignmentKind.ESCALATION])
+def test_an_answer_of_review_work_locks_when_it_is_saved_and_an_annotators_stays_open(
+    scene: VoteScene, kind: AssignmentKind
+) -> None:
+    # She sees the earlier answers as soon as she saves, and her record may wait a day in the
+    # outbox, so nothing here has arrived (D-737, UC-16 main.4, QA-2).
+    expert = scene.annotator(kind)
+    scene.answer(scene.first)
+    scene.answer(expert)
+
+    assert (_locks(scene, scene.first), _locks(scene, expert)) == ({0}, {1})
+
+
+def test_an_answer_of_review_work_stays_locked_when_its_record_arrives(scene: VoteScene) -> None:
+    expert = scene.annotator(AssignmentKind.REVIEW)
+    scene.answer(scene.first)
+    scene.answer(expert)
+
+    scene.arrive_written()
+
+    assert (_locks(scene, scene.first), _locks(scene, expert)) == ({0}, {1})
+
+
+def test_an_answer_that_arrives_without_a_first_handing_locks_when_it_arrives(
+    scene: VoteScene,
+) -> None:
+    # Another computer receives the record at its arrival and never saw it waiting (D-1091).
+    expert = scene.annotator(AssignmentKind.REVIEW)
+    scene.answer(expert)
+    written = scene.unarrived()
+    with scene.world.own.transaction() as connection:
+        connection.execute("UPDATE answer SET locked = 0")
+
+    scene.arrive(written)
+
+    assert _locks(scene, expert) == {1}
 
 
 def test_a_flag_holds_the_field_open_until_an_expert_answers(scene: VoteScene) -> None:

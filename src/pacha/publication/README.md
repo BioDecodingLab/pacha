@@ -31,3 +31,7 @@ Camtrap DP package from those rows. `standard.py` reads the copy of Camtrap DP
 1.0.2 in `camtrap_dp_1_0_2/`, `checks.py` validates a package against it without
 the network, and `staging.py` builds each package in a folder of the data folder
 before anything reaches the destination.
+`places.py` rounds each station's place and hides a protected station,
+`package.py` decides which media files leave and copies them, and `gps.py` cuts
+the tags, the GPS block among them, out of a still, so that no package carries
+an exact place, a protected name or a person.

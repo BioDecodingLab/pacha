@@ -63,6 +63,7 @@ OBSERVATION_TYPE: Final = FieldShape(
     FieldKind.LIST_OF_VALUES, several_values=False, blank_value=BLANK, animal_value=ANIMAL
 )
 EXPERT: Final = 900
+AUTHOR: Final = 901
 SPECIALIST: Final = 901
 ON_HAND: Final = ExpertsOnHand(frozenset({PersonId(uuid.UUID(int=EXPERT))}), frozenset())
 NOBODY: Final = ExpertsOnHand(frozenset(), frozenset())
@@ -422,6 +423,33 @@ def test_a_flag_holds_the_field_for_an_expert_until_her_answer_arrives() -> None
     assert answered.history.flag == Spell(flagged.arrival, holds=False)
     assert answered.state is FieldState.FINAL
     assert answered.history.final_since == expert.arrival
+
+
+def test_a_flagged_field_stays_waiting_after_an_expert_answers_until_it_becomes_final() -> None:
+    # UC-06 V5: a field leaves the queue when it becomes Final or when the answers that made it
+    # doubtful are discarded, so one expert's agreement that leaves it Open ends no wait.
+    flagged = vote(DEER, flagged=True, on_hand=ON_HAND)
+    expert = vote(DEER, role=Role.EXPERT, author=EXPERT, on_hand=ON_HAND)
+    annotator = vote(DEER, on_hand=ON_HAND)
+
+    answered = judge([flagged, expert], SPECIES, RULE)
+    final = judge([flagged, expert, annotator], SPECIES, RULE)
+
+    assert answered.state is FieldState.OPEN
+    assert answered.history.flag == Spell(flagged.arrival, holds=True)
+    assert final.state is FieldState.FINAL
+    assert final.history.flag == Spell(flagged.arrival, holds=False)
+
+
+def test_a_flag_no_longer_waits_once_its_author_answers_again_without_a_doubt() -> None:
+    # The flag stands only while it is her current answer, so her newer answer ends it (D-241).
+    flagged = vote(DEER, flagged=True, author=AUTHOR, on_hand=ON_HAND)
+    again = vote(DEER, author=AUTHOR, on_hand=ON_HAND)
+
+    judged = judge([flagged, again], SPECIES, RULE)
+
+    assert judged.state is FieldState.OPEN
+    assert judged.history.flag == Spell(flagged.arrival, holds=False)
 
 
 def test_a_waived_flag_holds_nothing_while_its_field_is_open() -> None:

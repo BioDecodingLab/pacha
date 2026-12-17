@@ -10,8 +10,8 @@ of the export decides:
 - The second sequence holds a genus at the rank at which it became Final, and a count that is
   still open.
 - The third sequence holds a person, and its medium carries the mark not public.
-- The fourth sequence lies at the protected station and holds no Final field, and its medium
-  carries a mark that a coordinator lifted.
+- The fourth sequence lies at the protected station and holds no Final field and no answer, and
+  its medium carries a mark that a coordinator lifted. The other three hold an answer in force.
 """
 
 import datetime as dt
@@ -21,6 +21,7 @@ from typing import Final
 
 from pacha.shared_kernel.dtos import Position
 from pacha.shared_kernel.enumerations import (
+    AnswerState,
     CaptureMethod,
     FeatureType,
     FieldReaders,
@@ -363,6 +364,7 @@ def _answers(files: ModuleFiles) -> None:
     _tracks(files)
     _final_fields(files)
     _marks(files)
+    _people_answers(files)
 
 
 def _tracks(files: ModuleFiles) -> None:
@@ -450,3 +452,12 @@ def _marks(files: ModuleFiles) -> None:
             "medium": SEASON.media[SEASON.silent][0],
         },
     )
+
+
+def _people_answers(files: ModuleFiles) -> None:
+    """Write an answer in force for each sequence but the silent one, which nobody answered."""
+    for number, sequence in ((8001, SEASON.tapir), (8002, SEASON.genus), (8003, SEASON.person)):
+        files.arrange(Module.ANNOTATION, "observation", {"id": _id(number), "sequence": sequence})
+        files.arrange(
+            Module.ANNOTATION, "answer", {"id": _id(number), "state": AnswerState.CURRENT}
+        )

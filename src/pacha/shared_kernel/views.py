@@ -93,6 +93,7 @@ from pacha.shared_kernel.enumerations import (
     IndividualState,
     InferenceRunState,
     InterfaceLanguage,
+    MediaFileStatus,
     MediaKind,
     PersonStatus,
     Role,
@@ -177,6 +178,13 @@ from pacha.shared_kernel.values import (
     most_carried,
 )
 
+_STATUS_OF_STATE: Final = {
+    FileState.LOST: MediaFileStatus.MISSING,
+    FileState.UNREADABLE: MediaFileStatus.DAMAGED,
+    FileState.IN_THE_RECYCLE_BIN: MediaFileStatus.IN_RECYCLE_BIN,
+    FileState.ERASED: MediaFileStatus.ERASED,
+}
+"""Why a medium cannot be shown, for each file state that a mark of the file names."""
 _BYTES_PER_MEGABYTE: Final = 1_000_000
 """The bytes in a megabyte, the unit that Models and datasets gives the size of weights in."""
 
@@ -2269,12 +2277,62 @@ class MediaView(ReadOnlyView):
         raise NotImplementedError
 
     def summaries(self, sequence: SequenceId) -> list[MediaSummary]:
-        """Reads data that another module offers through this read-only view.
+        """Give the media of a sequence in the camera's order, each with why it cannot be shown.
+
+        A medium shows no status while its file is whole and lies in this computer's local store.
+        A medium whose file is lost, damaged, in the recycle bin or erased gives that status
+        whatever the store holds, because the coordinator's mark decides first (D-956, D-968). A
+        file that the record keeps and the store lacks reads «not on this computer».
 
         Steps that call it: get_next_blank 4.1, get_adjacent_doubtful_field 4.1 and
         get_next_doubtful_field 4.1.
+
+        Args:
+            sequence: The sequence.
+
+        Returns:
+            Its media, first taken first; empty for a sequence that Media's file lacks.
         """
-        raise NotImplementedError
+        rows = self._owner_file.rows(
+            'SELECT c."id", m."kind", c."timestamp", m."file_state", c."store_path", c."duration"'
+            ' FROM "card_medium" c JOIN "media" m ON m."id" = c."id" WHERE c."sequence" = ?'
+            ' ORDER BY c."timestamp", c."file_name", c."id"',
+            (str(sequence),),
+        )
+        return [
+            MediaSummary(
+                medium=MediaId(UUID(str(medium))),
+                kind=MediaKind(str(kind)),
+                taken_at=dt.datetime.fromisoformat(str(taken_at)),
+                status=self._status_of(FileState(str(state)), str(path)),
+                duration=None if length is None else dt.timedelta(microseconds=int(str(length))),
+            )
+            for medium, kind, taken_at, state, path, length in rows
+        ]
+
+    def holds_here(self, sequence: SequenceId) -> bool:
+        """Tell whether the local store keeps the file of every medium of a sequence.
+
+        Steps that call it: get_next_doubtful_field 3, when the person works without the cloud
+        store (UC-16 E4.1).
+
+        Args:
+            sequence: The sequence.
+
+        Returns:
+            True for a sequence with at least one medium whose every file lies in the store.
+        """
+        paths = self._owner_file.rows(
+            'SELECT "store_path" FROM "card_medium" WHERE "sequence" = ?', (str(sequence),)
+        )
+        return bool(paths) and all(self._file_lies_here(str(path)) for (path,) in paths)
+
+    def _status_of(self, state: FileState, store_path: str) -> MediaFileStatus | None:
+        """Give why a medium cannot be shown on this computer, or None when it can."""
+        marked = _STATUS_OF_STATE.get(state)
+        if marked is not None:
+            return marked
+        return None if self._file_lies_here(store_path) else MediaFileStatus.NOT_ON_THIS_COMPUTER
 
     def rankable(self, sequences: list[SequenceId]) -> set[SequenceId]:
         """Reads data that another module offers through this read-only view.
@@ -2922,6 +2980,45 @@ class OrganisationView(ReadOnlyView):
             media_licence="" if media_licence is None else str(media_licence),
         )
 
+    def allows_clip_sound(self) -> bool:
+        """Tell whether the organisation lets a clip leave a package for publication with sound.
+
+        Steps that call it: export_package, when it decides which media files leave (D-1006).
+
+        Returns:
+            True when a coordinator's signed choice allows the sound; False until one does, which
+            is the state of every new organisation.
+
+        Raises:
+            UnknownIdentifierError: When this computer has founded or joined no organisation,
+                since the choice belongs to one.
+        """
+        return self._choice('SELECT "allows_clip_sound" FROM "organisation"')
+
+    def includes_people_media(self) -> bool:
+        """Tell whether the organisation lets the files of media showing people into a package.
+
+        Steps that call it: export_package, when it decides which media files leave (D-961).
+
+        Returns:
+            True when a coordinator's signed choice allows the files, in a package not for
+            publication; False until one does, which is the state of every new organisation.
+
+        Raises:
+            UnknownIdentifierError: When this computer has founded or joined no organisation,
+                since the choice belongs to one.
+        """
+        return self._choice('SELECT "includes_people_media" FROM "organisation"')
+
+    def _choice(self, query: str) -> bool:
+        """Read one of the organisation's yes-or-no choices from its row, off while it is unset."""
+        rows = self._owner_file.rows(query)
+        if not rows:
+            message = "this computer has founded or joined no organisation yet"
+            raise UnknownIdentifierError(message)
+        ((choice,),) = rows
+        return bool(choice)
+
 
 class OutboxView(ReadOnlyView):
     """A read-only view of the data that another module owns.
@@ -3251,11 +3348,31 @@ class PeopleView(ReadOnlyView):
         raise NotImplementedError
 
     def display_name_of(self, person: PersonId) -> str:
-        """Reads data that another module offers through this read-only view.
+        """Read the name that PACHA shows beside a person's work.
 
-        Steps that call it: get_evaluation_deletion 3 and list_inference_runs 3.4.
+        Steps that call it: get_evaluation_deletion 3, list_inference_runs 3.4,
+        get_next_doubtful_field 4, get_answered_field 4, get_escalation_outcome 3 and
+        list_review_assignments 3.
+
+        Args:
+            person: The person.
+
+        Returns:
+            Her display name, which D-810 asks every person file to carry; empty while this
+            computer holds no file of hers.
+
+        Raises:
+            UnknownIdentifierError: When Synchronisation's file holds no such person, because the
+                caller broke the precondition that she exists.
         """
-        raise NotImplementedError
+        rows = self._owner_file.rows(
+            'SELECT "display_name" FROM "person" WHERE "id" = ?', (to_column(person),)
+        )
+        if not rows:
+            message = f"no person {person} exists in this organisation"
+            raise UnknownIdentifierError(message)
+        ((name,),) = rows
+        return "" if name is None else str(name)
 
     def anonymised_or_erased_since(self, last_run_at: dt.datetime) -> set[Person]:
         """Reads data that another module offers through this read-only view.

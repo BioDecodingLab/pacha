@@ -162,6 +162,28 @@ def test_a_field_made_final_under_the_waiver_waits_until_the_first_expert_answer
     assert _queue(scene) == {(*entry, 0)}
 
 
+def test_a_flagged_field_that_an_expert_answered_waits_until_it_becomes_final(
+    scene: VoteScene,
+) -> None:
+    # UC-06 V5: a field stays in the queue until it becomes Final, so a second expert and a review
+    # batch cut from the queue still find it. The draws are off, since a random check that took the
+    # field once it is Final would add a second row to the queue (D-1085).
+    _set_shares(scene, random_check=0.0, blank_audit=0.0)
+    expert = scene.annotator(AssignmentKind.REVIEW)
+    scene.flag(scene.annotator())
+    _answer(scene, [expert])
+    listed = str(scene.answers.listed)
+    flagged = _arrival_of_flag(scene)
+
+    open_after_her = {row for row in _queue(scene) if row[0] == listed}
+    _answer(scene, [scene.first])
+    final_after_agreement = {row for row in _queue(scene) if row[0] == listed}
+
+    entry = (listed, ReviewReason.FLAG.value, flagged)
+    assert open_after_her == {(*entry, 1)}
+    assert final_after_agreement == {(*entry, 0)}
+
+
 def test_a_field_made_final_under_the_waiver_waits_while_no_expert_answers(
     unstaffed: tuple[VoteScene, FakeExperts],
 ) -> None:
