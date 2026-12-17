@@ -9,7 +9,7 @@ handlers of ``pacha.annotation.field_records`` carry them out.
 import dataclasses
 import enum
 import uuid
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from typing import Final, overload
 
 from pacha.annotation.versions import normal_wording
@@ -525,6 +525,26 @@ def _problem_of_change(
         ),
     ]
     return next((reason for broken, reason in rules if broken), None)
+
+
+def name_dependents(dependents: Sequence[str], field: str) -> str:
+    """Name the fields that depend on a field, with a verb that agrees with their number.
+
+    The refusals of a retirement and of a deletion name the same dependents (UC-43 E11). An error
+    message is a text that a person reads, so it is grammatical for one dependent and for several
+    (D-1063).
+
+    Args:
+        dependents: The names of the fields that depend on it, at least one.
+        field: The name of the field that they depend on.
+
+    Returns:
+        «Lleva cría» depends on «Largo de la cola» for one dependent, and «A», «B» depend on «X»
+        for several.
+    """
+    named = ", ".join(f"«{each}»" for each in dependents)
+    verb = "depends" if len(dependents) == 1 else "depend"
+    return f"{named} {verb} on «{field}»"
 
 
 def dependency_circle(

@@ -133,6 +133,7 @@ from pacha.annotation.errors import (
 )
 from pacha.annotation.escalation_records import fields_handed_on, held_fields
 from pacha.annotation.field_changes import FieldChange
+from pacha.annotation.field_deletions import refuse_deleting_field, refuse_deleting_value
 from pacha.annotation.field_reads import FieldReads
 from pacha.annotation.field_rules import (
     level_for,
@@ -2127,7 +2128,9 @@ class Annotation:
     ) -> None:
         """Deletes a value of a field that no answer uses.
 
-        Use-case steps: UC-43 main-delete.1, UC-43 E2.2.
+        A call that comes round the screen is refused as an invalid input: the field is one of
+        PACHA's two fixed fields, or the value does not belong to the field. Use-case steps:
+        UC-43 main-delete.1, UC-43 E2.2.
 
         Preconditions:
             P4: The field is not one of PACHA's two fixed fields, "Cuántos" and "Tipo de
@@ -2157,7 +2160,11 @@ class Annotation:
         Raises:
             FieldOrValueInUse: An answer uses the value (UC-43 E3, D-370).
         """
-        raise NotImplementedError
+        a_field = self._find_observation_field(field)
+        refuse_deleting_value(a_field, value)
+        now = self._clock.now()
+        deletion = a_field.remove_value(value, made_at=now)
+        self._outbox.append(self._version_record(deletion, member, now))
 
     def delete_individual(self, expert: PersonId, individual: IndividualId) -> None:
         """Deletes an individual that no sighting and no answer that still counts names.
@@ -2201,7 +2208,8 @@ class Annotation:
     def delete_observation_field(self, member: PersonId, field: ObservationFieldId) -> None:
         """Deletes an observation field that no answer uses.
 
-        Use-case steps: UC-43 main-delete.1, UC-43 E2.2.
+        A call that comes round the screen is refused as an invalid input when the field is one of
+        PACHA's two fixed fields. Use-case steps: UC-43 main-delete.1, UC-43 E2.2.
 
         Preconditions:
             P3: The field is not one of PACHA's two fixed fields, "Cuántos" and "Tipo de
@@ -2233,7 +2241,10 @@ class Annotation:
             FieldOrValueInUse: An answer uses the field (UC-43 E3, D-370).
             FieldHasCurrentDependents: Other current fields depend on the field (UC-43 E11).
         """
-        raise NotImplementedError
+        a_field = self._find_observation_field(field)
+        refuse_deleting_field(a_field, FieldReads(self._own.connection))
+        now = self._clock.now()
+        self._outbox.append(self._version_record(a_field.destroy(made_at=now), member, now))
 
     def discard_assignment_answers(
         self,

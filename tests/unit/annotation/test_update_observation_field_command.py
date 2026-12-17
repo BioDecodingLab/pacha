@@ -640,7 +640,10 @@ def test_a_field_that_a_current_field_depends_on_is_not_retired(tmp_path: Path) 
         scene.create(draft("Lleva cría", depends_on=frozenset({sex})))
         acts = _refused(scene)
 
-        with pytest.raises(FieldHasCurrentDependents, match="«Lleva cría»"):
+        with pytest.raises(
+            FieldHasCurrentDependents,
+            match="«Lleva cría» depends on «Sexo»; retire each dependent field first",
+        ):
             _save(scene, sex, change(retired=True))
 
         assert _refused(scene) == acts

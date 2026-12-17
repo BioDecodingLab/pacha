@@ -25,6 +25,12 @@ module shows from what they keep:
 - A retired field leaves the open annotation batches that ask it once its retirement arrives and
   counts, since the batch rows of other computers cannot follow a version that only waits here
   (UC-43 Update step 4, D-370).
+- A deletion is a version whose body names what it removes. Once it arrives and counts, the
+  field or value has no row, and a deleted field takes its values with it (UC-43 Delete). It
+  counts unless an answer that arrived before it and still counts names the field or value
+  (UC-43 E3.1, D-370). A deletion that only waits takes no row away: the consensus rule reads
+  these rows when an answer arrives, and every computer must read the same rows then. The
+  module's reads (``FieldReads``) hide what the author's waiting deletion removes instead.
 
 Each handler then rebuilds the rows of the field from the versions that count. The rebuilt rows
 depend only on what the file keeps, so a second handing leaves the same rows (C52 of D-1079).
@@ -36,7 +42,7 @@ import datetime as dt
 import json
 import sqlite3
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final
 
@@ -66,6 +72,8 @@ SPECIES: Final = Species.record_type
 VALUE_TYPES: Final = (FIELD_VALUE, SPECIES)
 """The record types whose versions make a value: its first record may be a species."""
 NUMBER_FIELD_SETTING: Final = NumberFieldSetting.record_type
+REMOVED: Final = "removed"
+"""The key that only the body of a deletion holds, as ``RemovalRecord.body`` writes it."""
 
 _KEEP_VERSION: Final = (
     "INSERT OR REPLACE INTO field_version"
@@ -105,6 +113,20 @@ _INSERT_SPECIES: Final = (
 _LEAVE_OPEN_BATCHES: Final = (
     "DELETE FROM annotation_batch_asked_fields WHERE observation_field = ?"
     " AND annotation_batch IN (SELECT id FROM batch WHERE state = ?)"
+)
+# An answer that counts and names the field or the value. The arrival check sets ``counted`` when
+# an answer's record arrives, so an answer that waits in its author's outbox stays out, and every
+# computer judges a deletion alike (UC-43 E3.1, D-370, D-1091). The deletion of a value reads the
+# values that an answer chose, and the deletion of a field reads the fields that an answer was
+# given to, whichever value it chose.
+_ANSWERED_FIELD: Final = (
+    "SELECT 1 FROM observation o JOIN answer a ON a.id = o.id"
+    " JOIN field_of_a_sequence f ON f.id = o.field_of_a_sequence"
+    " WHERE f.field = ? AND a.counted = 1 LIMIT 1"
+)
+_ANSWERED_VALUE: Final = (
+    "SELECT 1 FROM observation_values v JOIN answer a ON a.id = v.observation"
+    " WHERE v.field_value = ? AND a.counted = 1 LIMIT 1"
 )
 _VERSIONS_OF: Final = (
     "SELECT id, number, supersedes, arrived_stamp, counts, body FROM field_version WHERE entity = ?"
@@ -152,7 +174,7 @@ def _number(body: Mapping[str, object], name: str) -> float:
 
 
 def _chain_of_rows(
-    rows: Sequence[Sequence[object]], *, arrived_only: bool
+    rows: Sequence[Sequence[object]], *, arrived_only: bool, waiting_deletion: bool
 ) -> list[tuple[CatalogueVersion, dict[str, object]]]:
     # One reader turns the rows of both queries into a chain, so one entity and every value of a
     # field follow the same rule for which version counts (D-370). A row holds id, number,
@@ -176,7 +198,12 @@ def _chain_of_rows(
                 counts=bool(counts),
             )
         )
-    return [(version, bodies[version.record]) for version in chain_of(versions)]
+    chain = [(version, bodies[version.record]) for version in chain_of(versions)]
+    if not waiting_deletion and chain and REMOVED in chain[-1][1] and chain[-1][0].arrival is None:
+        # The rows follow the arrival of a deletion, so the author's computer and every other
+        # one hold the same rows when an answer arrives for the rule to judge (D-370, D-1091).
+        chain.pop()
+    return chain
 
 
 @dataclass(frozen=True, slots=True)
@@ -268,6 +295,40 @@ class FieldRows:
         ).fetchone()
         return lost is not None
 
+    def is_beaten_by_answer(self, record: Record, entity: uuid.UUID) -> bool:
+        """Tell whether a deletion that arrives lost to an answer that arrived before it.
+
+        An answer that names the field or the value keeps it, so the deletion stays in the
+        history, marked not counted, and its author makes the retirement instead (UC-43 E3,
+        E3.1, D-370).
+
+        Args:
+            record: The version's record.
+            entity: The field or value that it versions.
+
+        Returns:
+            True when the record is a deletion and an answer that arrived and counts names the
+            entity. A version that is no deletion never loses to an answer.
+        """
+        if REMOVED not in record.body:
+            return False
+        statement = _ANSWERED_FIELD if record.type == OBSERVATION_FIELD else _ANSWERED_VALUE
+        return self._connection.execute(statement, (str(entity),)).fetchone() is not None
+
+    def is_deleted(self, entity: uuid.UUID, *, waiting: bool = False) -> bool:
+        """Tell whether the version in force of a field or value is its deletion.
+
+        Args:
+            entity: The field or value.
+            waiting: Count a deletion that still waits, as the author's computer does when it
+                reads the field; the rows follow only a deletion that arrived.
+
+        Returns:
+            True when the deletion that counts is the last version of the entity.
+        """
+        chain = self.chain(entity, waiting_deletion=waiting)
+        return bool(chain) and REMOVED in chain[-1][1]
+
     def forget_version(self, record: RecordId) -> None:
         """Delete the row of a version whose record does not count.
 
@@ -277,7 +338,7 @@ class FieldRows:
         self._connection.execute("DELETE FROM field_version WHERE id = ?", (str(record),))
 
     def chain(
-        self, entity: uuid.UUID, *, arrived_only: bool = False
+        self, entity: uuid.UUID, *, arrived_only: bool = False, waiting_deletion: bool = False
     ) -> list[tuple[CatalogueVersion, dict[str, object]]]:
         """Give the versions of a field, value or setting that count, oldest first, with bodies.
 
@@ -289,15 +350,17 @@ class FieldRows:
             arrived_only: Keep only the versions whose record arrived, which is what every
                 computer holds alike; a version that still waits is on its author's computer
                 alone.
+            waiting_deletion: Keep a deletion that still waits as the last version, which only
+                the reads that hide the entity from its author want; the rows never follow it.
 
         Returns:
             The chain of ``versions.chain_of`` with each version's body.
         """
         rows = self._connection.execute(_VERSIONS_OF, (str(entity),)).fetchall()
-        return _chain_of_rows(rows, arrived_only=arrived_only)
+        return _chain_of_rows(rows, arrived_only=arrived_only, waiting_deletion=waiting_deletion)
 
     def heads(
-        self, record_types: tuple[str, ...], field: uuid.UUID
+        self, record_types: tuple[str, ...], field: uuid.UUID, *, waiting_deletion: bool = False
     ) -> dict[uuid.UUID, tuple[CatalogueVersion, dict[str, object]] | None]:
         """Give the version in force of every value or setting of a field, in one read.
 
@@ -305,6 +368,7 @@ class FieldRows:
             record_types: The types of the entities' records: a value's versions are FieldValue
                 records, and its first record may be a Species; a setting's are its own type.
             field: The field that holds them.
+            waiting_deletion: Keep a deletion that still waits as an entity's version in force.
 
         Returns:
             The version in force and its body, by entity; None for an entity whose versions do
@@ -317,7 +381,7 @@ class FieldRows:
             grouped.setdefault(uuid.UUID(str(entity)), []).append(tuple(columns))
         heads: dict[uuid.UUID, tuple[CatalogueVersion, dict[str, object]] | None] = {}
         for entity, rows in sorted(grouped.items(), key=lambda item: str(item[0])):
-            chain = _chain_of_rows(rows, arrived_only=False)
+            chain = _chain_of_rows(rows, arrived_only=False, waiting_deletion=waiting_deletion)
             heads[entity] = chain[-1] if chain else None
         return heads
 
@@ -346,7 +410,8 @@ class FieldRows:
             _CREATED_FIELDS, (OBSERVATION_FIELD, str(field))
         ):
             chain = self.chain(uuid.UUID(str(created)), arrived_only=True)
-            if chain:
+            # A field that a deletion took away holds no name any more.
+            if chain and REMOVED not in chain[-1][1]:
                 others.append(_other_from(chain[-1][1]))
         return others
 
@@ -418,6 +483,10 @@ class FieldRows:
                 self._show_values(field)
             return
         _, body = chain[-1]
+        if REMOVED in body:
+            # The deletion took the field and, with it, every value (UC-43 Delete, Q2).
+            self._erase(field, deleted=True)
+            return
         key = str(field)
         self._connection.execute(
             _UPSERT_FIELD,
@@ -441,10 +510,13 @@ class FieldRows:
         if not isinstance(depends_on, list):
             message = f"a field's record lists the fields it depends on, not {depends_on!r}"
             raise TypeError(message)
+        # A version may name a field that a deletion took away since, and no link to a deleted
+        # field stays in observation_field_dependents. Only an arrived deletion counts here,
+        # since a deletion that waits takes no row away (D-370, D-1091).
         self._connection.executemany(
             "INSERT OR IGNORE INTO observation_field_dependents (depends_on, dependents)"
             " VALUES (?, ?)",
-            [(str(each), key) for each in depends_on],
+            [(str(each), key) for each in depends_on if not self.is_deleted(uuid.UUID(str(each)))],
         )
         if body["unit"] is not None:
             self._connection.execute(
@@ -454,8 +526,8 @@ class FieldRows:
         self._show_settings(field)
         self._show_values(field)
 
-    def is_retired(self, field: uuid.UUID) -> bool:
-        """Tell whether a retirement of the field arrived and counts.
+    def has_ended(self, field: uuid.UUID) -> bool:
+        """Tell whether a retirement or a deletion of the field arrived and counts.
 
         Only the versions that arrived decide, since a retirement that waits is on its author's
         computer alone and every other computer would judge a batch without it (D-370).
@@ -464,21 +536,25 @@ class FieldRows:
             field: The field.
 
         Returns:
-            True when the version in force among the arrived ones is retired.
+            True when the version in force among the arrived ones retires or deletes the field.
         """
         chain = self.chain(field, arrived_only=True)
-        return bool(chain) and bool(chain[-1][1]["retired"])
+        if not chain:
+            return False
+        body = chain[-1][1]
+        return REMOVED in body or bool(body["retired"])
 
     def leave_open_batches(self, field: uuid.UUID) -> None:
-        """Take a retired field out of the open annotation batches that ask it.
+        """Take a retired or deleted field out of the open annotation batches that ask it.
 
-        A field whose retirement did not arrive stays where it is, and a batch that is not open
-        keeps the field that its answers were given to (UC-43 Update step 4).
+        A field whose retirement or deletion did not arrive stays where it is, and a batch that
+        is not open keeps the field that its answers were given to (UC-43 Update step 4, Delete
+        step 2).
 
         Args:
             field: The field.
         """
-        if self.is_retired(field):
+        if self.has_ended(field):
             self._connection.execute(_LEAVE_OPEN_BATCHES, (str(field), BatchState.OPEN.value))
 
     def _shown(self, field: uuid.UUID) -> bool:
@@ -487,28 +563,39 @@ class FieldRows:
         ).fetchone()
         return row is not None
 
-    def _erase(self, field: uuid.UUID) -> None:
-        # Only rows that a record gave go. A field that PACHA gave never reaches this call, since
-        # its rows come from the founding record (D-1098), and a field that a record created holds
-        # no value that PACHA gave (D-580).
+    def _erase(self, field: uuid.UUID, *, deleted: bool = False) -> None:
+        # A field whose creation lost has only the rows that its own records gave. A deleted field
+        # also takes the rows of its values, which PACHA gave if the field is its own, and the
+        # links that other fields keep to it (D-1098). A field that PACHA gave reaches this call
+        # only through a deletion, since its rows come from the founding record.
         key = str(field)
-        self._forget_values(field, kept=set())
+        self._forget_values(field, keeps=lambda _value: False)
         self._connection.execute("DELETE FROM number_field_setting WHERE number_field = ?", (key,))
         self._connection.execute("DELETE FROM number_field WHERE id = ?", (key,))
         self._connection.execute(
             "DELETE FROM observation_field_dependents WHERE dependents = ?", (key,)
         )
+        if deleted:
+            self._connection.execute(
+                "DELETE FROM observation_field_dependents WHERE depends_on = ?", (key,)
+            )
         self._connection.execute("DELETE FROM observation_field WHERE id = ?", (key,))
 
-    def _forget_values(self, field: uuid.UUID, *, kept: set[uuid.UUID]) -> None:
-        # A value that a record created has no row once none of its versions counts. A value that
-        # PACHA gave keeps its row, since the founding record gave it and no version did (D-1098).
+    def _forget_values(self, field: uuid.UUID, *, keeps: Callable[[uuid.UUID], bool]) -> None:
+        # The caller says which values keep their rows. A value that a record created has no row
+        # once none of its versions counts, and a value that PACHA gave keeps its row unless a
+        # deletion took it, since the founding record gave it and no version did (D-1098).
         for (found,) in self._connection.execute(
             "SELECT id FROM field_value WHERE field = ?", (str(field),)
         ).fetchall():
             value = uuid.UUID(str(found))
-            if value not in kept and not is_given(value):
+            if not keeps(value):
                 self._connection.execute("DELETE FROM species WHERE id = ?", (str(value),))
+                self._connection.execute(
+                    "DELETE FROM field_value_replacing_values"
+                    " WHERE replaced_values = ? OR replacing_values = ?",
+                    (str(value), str(value)),
+                )
                 self._connection.execute("DELETE FROM field_value WHERE id = ?", (str(value),))
 
     def _show_settings(self, field: uuid.UUID) -> None:
@@ -561,9 +648,13 @@ class FieldRows:
     def _show_values(self, field: uuid.UUID) -> None:
         key = str(field)
         heads = self.heads(VALUE_TYPES, field)
-        self._forget_values(field, kept={entity for entity, head in heads.items() if head})
+        gone = {entity for entity, head in heads.items() if head and REMOVED in head[1]}
+        kept = {entity for entity, head in heads.items() if head}
+        self._forget_values(
+            field, keeps=lambda value: value not in gone and (value in kept or is_given(value))
+        )
         for entity, head in heads.items():
-            if head is None:
+            if head is None or entity in gone:
                 continue
             body = head[1]
             self._connection.execute(
@@ -630,6 +721,7 @@ class ObservationFieldHandler:
                     )
                     if _is_creation(record)
                     else self._rows.is_overtaken(record, field)
+                    or self._rows.is_beaten_by_answer(record, field)
                 )
             self._rows.keep_version(record, arrival, field, counts=counts)
         touched = {field}
@@ -669,8 +761,11 @@ class FieldValueHandler:
         if record.verdict is Verdict.NOT_COUNTED:
             self._rows.forget_version(record.identifier)
         else:
-            overtaken = arrival is not None and self._rows.is_overtaken(record, value)
-            self._rows.keep_version(record, arrival, value, counts=not overtaken)
+            lost = arrival is not None and (
+                self._rows.is_overtaken(record, value)
+                or self._rows.is_beaten_by_answer(record, value)
+            )
+            self._rows.keep_version(record, arrival, value, counts=not lost)
         self._rows.show_field(_uuid(record.body, "field"))
 
 
