@@ -6,9 +6,14 @@ and names it after its module, so one query joins the Field register, Media and 
 a request enters a statement. The rows come out as the frozen classes of ``pacha.publication.rows``,
 which a builder of the package reads without touching a file again.
 
-The observations at the level «Final fields» come from what Annotation kept: the values that each
-field took when it became Final, and ``final_kind`` and ``final_number`` of the field. Publication
-counts no answer, since the consensus rule exists once (D-1046).
+The observations come from what Annotation kept, at the level that the export asks for. At the
+level «Final fields», they come from the values that each field took when it became Final, and
+``final_kind`` and ``final_number`` of the field. The levels that count people's answers add the
+values that the vote puts ahead on a field that is not Final, which Annotation also keeps. The
+level «models only» reads the proposals of the finished runs that used the organisation's usual
+settings, with their probability, and gives a label only at or above its category's threshold
+(D-316). Publication counts no answer, since the consensus rule exists once (D-1046, D-530);
+``pacha.publication.levels`` picks among the kept values.
 """
 
 import dataclasses
@@ -21,6 +26,14 @@ from typing import Final, cast
 
 import duckdb
 
+from pacha.publication.levels import (
+    AutomatedCategories,
+    FieldReading,
+    Outcome,
+    ProposedLabel,
+    model_labels,
+    people_fields,
+)
 from pacha.publication.observations import observations_of
 from pacha.publication.rows import (
     CameraRow,
@@ -43,23 +56,28 @@ from pacha.publication.scope import (
 )
 from pacha.shared_kernel.dtos import ExportScope, Period, Position
 from pacha.shared_kernel.enumerations import (
+    AnswerState,
     CaptureMethod,
+    EvidenceLevel,
     FieldReaders,
     FieldState,
     FileState,
     FinalKind,
+    InferenceRunState,
     InterfaceLanguage,
     MediaKind,
+    Role,
     SamplingDesign,
     TrackKind,
 )
 from pacha.shared_kernel.files import from_column
 from pacha.shared_kernel.identifiers import (
     DeploymentId,
-    FieldOfASequenceId,
     FieldValueId,
     MediaId,
+    ModelId,
     ObservationFieldId,
+    ObservationId,
     SequenceId,
     StationId,
     SurveyId,
@@ -127,6 +145,60 @@ JOIN annotation.field_value fv ON fv.id = v.field_value
 LEFT JOIN annotation.species sp ON sp.id = fv.id
 WHERE list_contains(?::VARCHAR[], v.field_of_a_sequence)
 """
+# A field of a sequence that is not Final keeps the values that its vote puts ahead, one row for
+# each value (D-530). It keeps a number ahead in the field's own row.
+_AHEAD_VALUES: Final = """
+SELECT v.field_of_a_sequence AS id, fv.id AS value, fv.name, fv.camtrap_term AS term,
+  sp.scientific_name
+FROM annotation.field_of_a_sequence_values_ahead v
+JOIN annotation.field_value fv ON fv.id = v.field_value
+LEFT JOIN annotation.species sp ON sp.id = fv.id
+WHERE list_contains(?::VARCHAR[], v.field_of_a_sequence)
+"""
+# The levels that count people's answers read every readable field of the sequences with what
+# Annotation kept on it. An answer counts as the vote counts it: it arrived, it counts and it is
+# the latest of its author (D-370, D-241). An expert's answer that a doubt flags gives no vote,
+# so it does not make the field one that an expert answered. The detector's vote is no answer.
+_READINGS: Final = """
+WITH given AS (
+  SELECT o.field_of_a_sequence AS id, bool_or(a.author_role IN (?, ?) AND a.flagged = 0) AS expert
+  FROM annotation.observation o JOIN annotation.answer a ON a.id = o.id
+  WHERE a.counted = 1 AND a.state = ? AND o.arrived_at IS NOT NULL
+    AND list_contains(?::VARCHAR[], o.sequence)
+  GROUP BY o.field_of_a_sequence
+)
+SELECT f.id, f.sequence, f.track, f.state, f.final_kind, f.final_number, f.number_ahead,
+  fld.id AS field, fld.name, fld.camtrap_column AS "column", fld.has_standard_column AS standard,
+  g.id IS NOT NULL AS answered, coalesce(g.expert, false) AS expert
+FROM annotation.field_of_a_sequence f
+JOIN annotation.observation_field fld ON fld.id = f.field
+LEFT JOIN given g ON g.id = f.id
+WHERE fld.readers = ? AND list_contains(?::VARCHAR[], f.sequence)
+"""
+# The level «models only» reads the proposals of runs that finished with the organisation's usual
+# settings. A recompute only its annotator sees, and a run that did not finish covers nothing
+# (D-835, D-570). A proposal counts from its arrival, as an answer does (D-370). The store keeps
+# every proposal with its probability and applies no threshold (UC-33), so the read hands the
+# probability on, and the level compares it with the category's threshold (D-316, D-837).
+_PROPOSALS: Final = """
+SELECT o.id, o.sequence, f.track, p.proposed_by AS model, o.classification_timestamp AS made_at,
+  p.classification_probability AS probability,
+  fld.id AS field, fld.name, fld.camtrap_column AS "column", fld.has_standard_column AS standard
+FROM annotation.proposal p
+JOIN annotation.observation o ON o.id = p.id
+JOIN annotation.field_of_a_sequence f ON f.id = o.field_of_a_sequence
+JOIN annotation.observation_field fld ON fld.id = f.field
+JOIN models.inference_run r ON r.id = p.inference_run
+WHERE r.state = ? AND r.uses_usual_settings = 1 AND o.arrived_at IS NOT NULL
+  AND fld.readers = ? AND list_contains(?::VARCHAR[], o.sequence)
+"""
+_PROPOSED_VALUES: Final = """
+SELECT ov.observation AS id, fv.id AS value, fv.name, fv.camtrap_term AS term, sp.scientific_name
+FROM annotation.observation_values ov
+JOIN annotation.field_value fv ON fv.id = ov.field_value
+LEFT JOIN annotation.species sp ON sp.id = fv.id
+WHERE list_contains(?::VARCHAR[], ov.observation)
+"""
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -139,7 +211,9 @@ class _Reads:
         media: The media of those deployments that a package may name.
         sequences: The sequences of those media.
         tracks: The tracks of those sequences.
-        fields: What each Final field of those sequences took.
+        fields: What each field of those sequences gives at the export's level.
+        unclassified: The sequences that the level covers and no field classifies, which go out as
+            unclassified.
     """
 
     designs_of: Mapping[DeploymentId, frozenset[SamplingDesign]]
@@ -148,24 +222,35 @@ class _Reads:
     sequences: Sequence[SequenceRow]
     tracks: Sequence[TrackRow]
     fields: Sequence[FieldValues]
+    unclassified: frozenset[SequenceId]
 
 
 def read_packages(
     files: AnalysisFiles,
     scope: ExportScope,
     designs: Mapping[SamplingDesign, frozenset[SurveyId]],
+    *,
+    level: EvidenceLevel,
+    automated: AutomatedCategories,
 ) -> dict[SamplingDesign, PackageSources]:
-    """Read the deployments, media and Final observations of the scope, one package for each design.
+    """Read the deployments, media and observations of the scope, one package for each design.
 
-    The files must hold the Field register, Media and Annotation. Each deployment goes once into
-    the package of each design that reaches it, and its row names the other designs (UC-11
-    main.1). A period cuts the deployments' dates and keeps the media taken inside it (D-764).
+    The files must hold the Field register, Media and Annotation, and Models and datasets at the
+    level «models only». Each deployment goes once into the package of each design that reaches
+    it, and its row names the other designs (UC-11 main.1). A period cuts the deployments' dates
+    and keeps the media taken inside it (D-764).
 
     Args:
         files: The modules' files, opened read-only.
         scope: The surveys, deployments and period that the coordinator chose.
         designs: The surveys of each design that the scope reaches, as
             ``DeploymentView.sampling_designs_of`` groups them (D-766).
+        level: The level of evidence that the observations must reach (D-530, D-316). The caller
+            names it, so that no export reads a level that nobody chose.
+        automated: The categories that each accepted model labels by itself, each with its
+            threshold, which the level «models only» reads and the other levels leave unread; pass
+            ``NO_AUTOMATION`` at those. Models and datasets keeps no link from an accepted
+            category to its model and value yet, so the caller hands the mapping in.
 
     Returns:
         The sources of the package of each design that the scope reaches. A package that no
@@ -176,18 +261,35 @@ def read_packages(
         reached = [survey for surveys in designs.values() for survey in surveys]
         holders = _holders(connection, reached)
         by_design = deployments_by_design(designs, holders, scope)
-        designs_of = other_designs(by_design)
-        wanted = {deployment for found in by_design.values() for deployment in found}
-        deployments = _deployments(connection, wanted, scope.period)
-        media = _media(connection, deployments, scope.period)
-        sequences = _sequences(media)
-        tracks = _tracks(connection, sequences)
-        fields = _final_fields(connection, sequences)
-    reads = _Reads(designs_of, deployments, media, sequences, tracks, fields)
+        reads = _read(connection, by_design, scope.period, level, automated)
     return {
         design: _package(reads, design, designs[design], found)
         for design, found in by_design.items()
     }
+
+
+def _read(
+    connection: duckdb.DuckDBPyConnection,
+    by_design: Mapping[SamplingDesign, tuple[DeploymentId, ...]],
+    period: Period | None,
+    level: EvidenceLevel,
+    automated: AutomatedCategories,
+) -> _Reads:
+    """Read, once for every package, what the deployments of the scope hold."""
+    wanted = {deployment for found in by_design.values() for deployment in found}
+    deployments = _deployments(connection, wanted, period)
+    media = _media(connection, deployments, period)
+    sequences = _sequences(media)
+    fields, unclassified = _fields_at(connection, sequences, level, automated)
+    return _Reads(
+        designs_of=other_designs(by_design),
+        deployments=deployments,
+        media=media,
+        sequences=sequences,
+        tracks=_tracks(connection, sequences),
+        fields=fields,
+        unclassified=unclassified,
+    )
 
 
 def _package(
@@ -208,7 +310,9 @@ def _package(
     held = {row.id for row in own}
     own_media = [item for item in reads.media if item.deployment in held]
     own_sequences = [item for item in reads.sequences if item.deployment in held]
-    observations = observations_of(own_sequences, reads.tracks, reads.fields)
+    observations = observations_of(
+        own_sequences, reads.tracks, reads.fields, unclassified=reads.unclassified
+    )
     return PackageSources(
         design=design,
         surveys=surveys,
@@ -367,6 +471,26 @@ def _tracks(
     ]
 
 
+def _fields_at(
+    connection: duckdb.DuckDBPyConnection,
+    sequences: Iterable[SequenceRow],
+    level: EvidenceLevel,
+    automated: AutomatedCategories,
+) -> tuple[list[FieldValues], frozenset[SequenceId]]:
+    """Read what each field of the sequences gives at the level of evidence.
+
+    Returns:
+        The fields, and the sequences that go out as unclassified, which only the level «models
+        only» names.
+    """
+    if level is EvidenceLevel.FINAL_FIELDS:
+        return _final_fields(connection, sequences), frozenset()
+    if level is EvidenceLevel.MODELS_ONLY:
+        labels = model_labels(_proposals(connection, sequences), automated)
+        return list(labels.fields), labels.unclassified
+    return people_fields(level, _people_readings(connection, sequences)), frozenset()
+
+
 def _final_fields(
     connection: duckdb.DuckDBPyConnection, sequences: Iterable[SequenceRow]
 ) -> list[FieldValues]:
@@ -378,31 +502,120 @@ def _final_fields(
         FieldReaders.EVERY_MEMBER.value,
         _listed(item.id for item in sequences),
     )
-    values = _final_values(connection, (_uuid(row["id"]) for row in rows))
+    values = _values_of(connection, _FINAL_VALUES, (_uuid(row["id"]) for row in rows))
     return [
         FieldValues(
             sequence=SequenceId(_uuid(row["sequence"])),
-            track=_maybe(lambda text: TrackId(_uuid(text)), row["track"]),
-            field=FieldFacts(
-                id=ObservationFieldId(_uuid(row["field"])),
-                name=_english(row["name"]),
-                column=_maybe(_text, row["column"]),
-                standard=bool(row["standard"]),
-            ),
+            track=_track_of(row),
+            field=_field_facts(row),
             kind=FinalKind(str(row["final_kind"])),
             number=_maybe(_number, row["final_number"]),
-            values=tuple(values.get(FieldOfASequenceId(_uuid(row["id"])), [])),
+            values=tuple(values.get(_uuid(row["id"]), [])),
         )
         for row in rows
     ]
 
 
-def _final_values(
-    connection: duckdb.DuckDBPyConnection, fields: Iterable[uuid.UUID]
-) -> dict[FieldOfASequenceId, list[ValueFacts]]:
-    found: dict[FieldOfASequenceId, list[ValueFacts]] = defaultdict(list)
-    for row in _named(connection, _FINAL_VALUES, _listed(fields)):
-        found[FieldOfASequenceId(_uuid(row["id"]))].append(
+def _people_readings(
+    connection: duckdb.DuckDBPyConnection, sequences: Iterable[SequenceRow]
+) -> list[FieldReading]:
+    """Read every readable field of the sequences with what Annotation kept on it."""
+    wanted = _listed(item.id for item in sequences)
+    rows = _named(
+        connection,
+        _READINGS,
+        Role.EXPERT.value,
+        Role.SPECIALIST.value,
+        AnswerState.CURRENT.value,
+        wanted,
+        FieldReaders.EVERY_MEMBER.value,
+        wanted,
+    )
+    identifiers = [_uuid(row["id"]) for row in rows]
+    final = _values_of(connection, _FINAL_VALUES, identifiers)
+    ahead = _values_of(connection, _AHEAD_VALUES, identifiers)
+    return [_reading(row, final, ahead) for row in rows]
+
+
+def _reading(
+    row: _Row,
+    final: Mapping[uuid.UUID, list[ValueFacts]],
+    ahead: Mapping[uuid.UUID, list[ValueFacts]],
+) -> FieldReading:
+    """Make the reading of one field: what it took if it is Final, else what its vote puts ahead."""
+    identifier = _uuid(row["id"])
+    number_ahead = _maybe(_number, row["number_ahead"])
+    values_ahead = tuple(ahead.get(identifier, []))
+    is_final = row["state"] == FieldState.FINAL.value
+    leads = number_ahead is not None or bool(values_ahead)
+    return FieldReading(
+        sequence=SequenceId(_uuid(row["sequence"])),
+        track=_track_of(row),
+        field=_field_facts(row),
+        final=(
+            Outcome(
+                FinalKind(str(row["final_kind"])),
+                _maybe(_number, row["final_number"]),
+                tuple(final.get(identifier, [])),
+            )
+            if is_final
+            else None
+        ),
+        ahead=Outcome(FinalKind.VALUE, number_ahead, values_ahead)
+        if leads and not is_final
+        else None,
+        answered=bool(row["answered"]),
+        expert_answered=bool(row["expert"]),
+    )
+
+
+def _proposals(
+    connection: duckdb.DuckDBPyConnection, sequences: Iterable[SequenceRow]
+) -> list[ProposedLabel]:
+    """Read the proposals that the usual runs made on the sequences' fields."""
+    rows = _named(
+        connection,
+        _PROPOSALS,
+        InferenceRunState.FINISHED.value,
+        FieldReaders.EVERY_MEMBER.value,
+        _listed(item.id for item in sequences),
+    )
+    values = _values_of(connection, _PROPOSED_VALUES, (_uuid(row["id"]) for row in rows))
+    return [
+        ProposedLabel(
+            proposal=ObservationId(_uuid(row["id"])),
+            sequence=SequenceId(_uuid(row["sequence"])),
+            track=_track_of(row),
+            field=_field_facts(row),
+            model=ModelId(_uuid(row["model"])),
+            made_at=_instant(row["made_at"]),
+            values=tuple(values.get(_uuid(row["id"]), [])),
+            probability=_maybe(_number, row["probability"]),
+        )
+        for row in rows
+    ]
+
+
+def _track_of(row: _Row) -> TrackId | None:
+    return _maybe(lambda text: TrackId(_uuid(text)), row["track"])
+
+
+def _field_facts(row: _Row) -> FieldFacts:
+    return FieldFacts(
+        id=ObservationFieldId(_uuid(row["field"])),
+        name=_english(row["name"]),
+        column=_maybe(_text, row["column"]),
+        standard=bool(row["standard"]),
+    )
+
+
+def _values_of(
+    connection: duckdb.DuckDBPyConnection, query: str, owners: Iterable[uuid.UUID]
+) -> dict[uuid.UUID, list[ValueFacts]]:
+    """Read the values that one of the queries above lists for each owner, by its identifier."""
+    found: dict[uuid.UUID, list[ValueFacts]] = defaultdict(list)
+    for row in _named(connection, query, _listed(owners)):
+        found[_uuid(row["id"])].append(
             ValueFacts(
                 id=FieldValueId(_uuid(row["value"])),
                 name=_english(row["name"]),

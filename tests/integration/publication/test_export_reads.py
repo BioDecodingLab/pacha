@@ -15,11 +15,13 @@ from pathlib import Path
 
 import pytest
 
+from pacha.publication.levels import NO_AUTOMATION
 from pacha.publication.rows import ObservationRow, ObservationTag, ObservationType, PackageSources
 from pacha.publication.sources import read_packages
 from pacha.shared_kernel.dtos import ExportScope, Period
 from pacha.shared_kernel.enumerations import (
     CaptureMethod,
+    EvidenceLevel,
     FieldState,
     FileState,
     FinalKind,
@@ -64,7 +66,13 @@ class Reading:
             surveys=frozenset({SurveyId(SEASON.survey)}), deployments=frozenset(), period=None
         )
         designs = self.world.deployments().sampling_designs_of(scope)
-        return read_packages(self.world.analysis_files(self.extensions), scope, designs)
+        return read_packages(
+            self.world.analysis_files(self.extensions),
+            scope,
+            designs,
+            level=EvidenceLevel.FINAL_FIELDS,
+            automated=NO_AUTOMATION,
+        )
 
     def only(self, scope: ExportScope | None = None) -> PackageSources:
         """Read the one package of a scope that reaches one design."""

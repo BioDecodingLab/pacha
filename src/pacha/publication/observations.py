@@ -9,7 +9,9 @@ The module decides the following points that the design leaves open. The planner
 (D-1114):
 
 - A sequence gives observations only when one of its fields gave values, so a sequence that
-  nothing reached stays out and the preview counts it as left out (UC-11 E1).
+  nothing reached stays out and the preview counts it as left out (UC-11 E1). The one exception
+  is a sequence that a level names as unclassified, which gives one observation of that type
+  (UC-11 main.1).
 - A field of the whole sequence applies to each of its tracks, and a field of one track applies to
   that track alone. A sequence with no track gives one observation.
 - The type is the term of the observation-type field, or «unknown» when that field became Final as
@@ -18,11 +20,14 @@ The module decides the following points that the design leaves open. The planner
   species gives «animal»; and an observation that no field classified gives «unclassified».
 - A count that is not a whole number rounds to the nearest whole animal, and half goes to the even
   neighbour, since Camtrap DP counts animals.
+- An observation names a machine as its classification method only when every field that gave it
+  values came from a model, as at the level «models only» (D-204).
 """
 
 import uuid
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Set as AbstractSet
 from typing import Final
 
 from pacha.publication.rows import (
@@ -36,7 +41,8 @@ from pacha.publication.rows import (
     TrackRow,
     ValueFacts,
 )
-from pacha.shared_kernel.enumerations import FinalKind
+from pacha.shared_kernel.enumerations import ClassificationMethod, FinalKind
+from pacha.shared_kernel.identifiers import SequenceId
 
 _TYPE_TERMS: Final = frozenset(item.value for item in ObservationType)
 
@@ -45,7 +51,11 @@ _NAMESPACE: Final = uuid.uuid5(uuid.NAMESPACE_OID, "pacha.publication.observatio
 
 
 def observations_of(
-    sequences: Iterable[SequenceRow], tracks: Iterable[TrackRow], fields: Iterable[FieldValues]
+    sequences: Iterable[SequenceRow],
+    tracks: Iterable[TrackRow],
+    fields: Iterable[FieldValues],
+    *,
+    unclassified: AbstractSet[SequenceId] = frozenset(),
 ) -> list[ObservationRow]:
     """Make the observations of the sequences from the values that their fields gave.
 
@@ -53,16 +63,22 @@ def observations_of(
         sequences: The sequences that the package holds, each with its deployment and its moments.
         tracks: The tracks of those sequences.
         fields: The values that each field of those sequences gave at the export's level.
+        unclassified: The sequences that the level covers and that no field classified, such as
+            a sequence of a category that no model automated. Each gives one observation of type
+            «unclassified», unless a field reached it.
 
     Returns:
         The observations in the order of the sequences, then of the tracks, then of the behaviour
-        values. A sequence that no field reached gives none.
+        values. A sequence that no field reached gives none, unless it is in ``unclassified``.
     """
     fields_of = _grouped(fields, lambda item: item.sequence)
     tracks_of = _grouped(tracks, lambda item: item.sequence)
     rows: list[ObservationRow] = []
     for sequence in sequences:
-        for track, own in _animals(tracks_of.get(sequence.id, []), fields_of.get(sequence.id, [])):
+        animals = _animals(tracks_of.get(sequence.id, []), fields_of.get(sequence.id, []))
+        if not animals and sequence.id in unclassified:
+            animals = [(None, [])]
+        for track, own in animals:
             rows.extend(_observations_of(sequence, track, own))
     return rows
 
@@ -99,6 +115,14 @@ def _observations_of(
     tags = tuple(
         sorted((tag for item in own for tag in _tags(item)), key=lambda tag: (tag.name, tag.value))
     )
+    # A sequence that goes out unclassified has no field, so «every field came from a model» holds
+    # for it, and its observation names a machine. Only the level «models only» names such a
+    # sequence (UC-11 main.1).
+    method = (
+        ClassificationMethod.MACHINE
+        if all(item.method is ClassificationMethod.MACHINE for item in own)
+        else ClassificationMethod.HUMAN
+    )
     rows: list[ObservationRow] = []
     for behaviour in _behaviours(by_column.get(ObservationColumn.BEHAVIOR)):
         # Each behaviour value is its own observation, so the value joins the identifier (D-808).
@@ -121,6 +145,7 @@ def _observations_of(
                 sex=_term(by_column.get(ObservationColumn.SEX)),
                 behavior=None if behaviour is None else behaviour.name,
                 individual=None if track is None else track.individual,
+                classification_method=method,
                 tags=tags,
             )
         )

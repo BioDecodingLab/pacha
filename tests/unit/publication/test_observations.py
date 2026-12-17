@@ -25,15 +25,14 @@ from pacha.publication.rows import (
     TrackRow,
     ValueFacts,
 )
-from pacha.shared_kernel.enumerations import FinalKind, TrackKind
+from pacha.shared_kernel.enumerations import ClassificationMethod, FinalKind, TrackKind
 from pacha.shared_kernel.identifiers import (
     DeploymentId,
-    FieldValueId,
     MediaId,
-    ObservationFieldId,
     SequenceId,
     TrackId,
 )
+from tests.support.publication_facts import field_facts, value_facts
 
 DEPLOYMENT = DeploymentId(uuid.UUID(int=1))
 START = dt.datetime(2025, 3, 3, 14, 0, tzinfo=dt.UTC)
@@ -44,22 +43,6 @@ SEQUENCE = SequenceRow(
     end=START + dt.timedelta(seconds=5),
     media=(MediaId(uuid.UUID(int=3)),),
 )
-
-
-def _name_id(name: str) -> uuid.UUID:
-    return uuid.uuid5(uuid.NAMESPACE_DNS, name)
-
-
-def _field(name: str, column: str | None = None) -> FieldFacts:
-    return FieldFacts(
-        id=ObservationFieldId(_name_id(name)), name=name, column=column, standard=column is not None
-    )
-
-
-def _value(name: str, term: str | None = None, scientific_name: str | None = None) -> ValueFacts:
-    return ValueFacts(
-        id=FieldValueId(_name_id(name)), name=name, term=term, scientific_name=scientific_name
-    )
 
 
 def _track(
@@ -74,12 +57,13 @@ def _track(
     )
 
 
-def _gave(
+def _gave(  # pylint: disable=too-many-arguments  # One keyword per fact of a field.
     field: FieldFacts,
     *values: ValueFacts,
     track: TrackRow | None = None,
     kind: FinalKind = FinalKind.VALUE,
     number: float | None = None,
+    method: ClassificationMethod = ClassificationMethod.HUMAN,
 ) -> FieldValues:
     return FieldValues(
         sequence=SEQUENCE.id,
@@ -88,16 +72,17 @@ def _gave(
         kind=kind,
         number=number,
         values=values,
+        method=method,
     )
 
 
-SPECIES = _field("Species", "scientificName")
-COUNT = _field("Count", "count")
-TYPE = _field("Observation type", "observationType")
-SEX = _field("Sex", "sex")
-LIFE_STAGE = _field("Life stage", "lifeStage")
-BEHAVIOUR = _field("Behaviour", "behavior")
-TAPIR = _value("Mountain tapir", scientific_name="Tapirus pinchaque")
+SPECIES = field_facts("Species", "scientificName")
+COUNT = field_facts("Count", "count")
+TYPE = field_facts("Observation type", "observationType")
+SEX = field_facts("Sex", "sex")
+LIFE_STAGE = field_facts("Life stage", "lifeStage")
+BEHAVIOUR = field_facts("Behaviour", "behavior")
+TAPIR = value_facts("Mountain tapir", scientific_name="Tapirus pinchaque")
 
 
 def _one(*fields: FieldValues, tracks: tuple[TrackRow, ...] = ()) -> ObservationRow:
@@ -107,7 +92,7 @@ def _one(*fields: FieldValues, tracks: tuple[TrackRow, ...] = ()) -> Observation
 
 
 def test_a_species_that_became_final_as_a_genus_goes_out_at_that_rank() -> None:
-    genus = _value("Tapirs", scientific_name="Tapirus")
+    genus = value_facts("Tapirs", scientific_name="Tapirus")
 
     row = _one(_gave(SPECIES, genus))
 
@@ -126,8 +111,8 @@ def test_an_observation_carries_its_sequence_as_the_event_and_its_deployment() -
 
 
 def test_each_column_takes_the_term_or_the_number_of_its_field() -> None:
-    adult = _value("Adult", term="adult")
-    male = _value("Male", term="male")
+    adult = value_facts("Adult", term="adult")
+    male = value_facts("Male", term="male")
 
     row = _one(
         _gave(SPECIES, TAPIR), _gave(COUNT, number=2.0), _gave(LIFE_STAGE, adult), _gave(SEX, male)
@@ -147,13 +132,13 @@ def test_a_count_that_is_no_whole_number_rounds_to_the_nearest_animal(
 
 def test_a_value_with_no_term_leaves_its_column_empty() -> None:
     # Camtrap DP has no word for an unknown life stage, so the column stays empty (D-353).
-    row = _one(_gave(SPECIES, TAPIR), _gave(LIFE_STAGE, _value("Not sure")))
+    row = _one(_gave(SPECIES, TAPIR), _gave(LIFE_STAGE, value_facts("Not sure")))
 
     assert row.life_stage is None
 
 
 def test_a_list_field_that_took_two_values_gives_one_observation_for_each() -> None:
-    walks, eats = _value("Walks"), _value("Eats")
+    walks, eats = value_facts("Walks"), value_facts("Eats")
 
     rows = observations_of([SEQUENCE], [], [_gave(SPECIES, TAPIR), _gave(BEHAVIOUR, walks, eats)])
 
@@ -192,12 +177,12 @@ def test_the_identifiers_repeat_on_every_export_of_the_same_facts() -> None:
 
 
 def test_a_number_field_and_a_list_field_with_no_column_go_out_as_tags() -> None:
-    tail, coat = _field("Tail"), _field("Coat")
+    tail, coat = field_facts("Tail"), field_facts("Coat")
 
     row = _one(
         _gave(SPECIES, TAPIR),
         _gave(tail, number=12.5),
-        _gave(coat, _value("Wet"), _value("Dark")),
+        _gave(coat, value_facts("Wet"), value_facts("Dark")),
     )
 
     assert row.tags == (
@@ -213,7 +198,7 @@ def test_a_number_field_and_a_list_field_with_no_column_go_out_as_tags() -> None
 def test_a_number_goes_out_as_a_tag_without_a_trailing_zero_or_an_exponent(
     number: float, text: str
 ) -> None:
-    tail = _field("Tail")
+    tail = field_facts("Tail")
 
     row = _one(_gave(SPECIES, TAPIR), _gave(tail, number=number))
 
@@ -221,12 +206,12 @@ def test_a_number_goes_out_as_a_tag_without_a_trailing_zero_or_an_exponent(
 
 
 def test_a_field_that_was_not_visible_or_unknown_gives_no_tag() -> None:
-    coat, tail = _field("Coat"), _field("Tail")
+    coat, tail = field_facts("Coat"), field_facts("Tail")
 
     # A field answered without value holds no value in Annotation; the rule does not rely on it.
     row = _one(
         _gave(SPECIES, TAPIR),
-        _gave(coat, _value("Wet"), kind=FinalKind.UNKNOWN),
+        _gave(coat, value_facts("Wet"), kind=FinalKind.UNKNOWN),
         _gave(tail, number=3.0, kind=FinalKind.NOT_VISIBLE),
     )
 
@@ -236,7 +221,7 @@ def test_a_field_that_was_not_visible_or_unknown_gives_no_tag() -> None:
 def test_a_field_with_a_column_that_no_task_fills_leaves_no_trace() -> None:
     # The standard has a column for the field, so it is no tag; no rule fills the column yet.
     row = _one(
-        _gave(SPECIES, TAPIR), _gave(_field("Individual position", "individualPositionRadius"))
+        _gave(SPECIES, TAPIR), _gave(field_facts("Individual position", "individualPositionRadius"))
     )
 
     assert (row.tags, row.comments) == ((), None)
@@ -254,7 +239,7 @@ def test_a_field_with_a_column_that_no_task_fills_leaves_no_trace() -> None:
 def test_the_type_is_the_term_of_the_value_that_the_type_field_took(
     term: str, expected: ObservationType
 ) -> None:
-    row = _one(_gave(TYPE, _value("Type", term=term)))
+    row = _one(_gave(TYPE, value_facts("Type", term=term)))
 
     assert row.observation_type is expected
 
@@ -280,7 +265,7 @@ def test_a_species_with_no_type_is_an_animal_and_nothing_else_is_unclassified() 
 
 
 def test_a_value_with_a_term_that_the_standard_lacks_leaves_the_type_to_the_species() -> None:
-    row = _one(_gave(SPECIES, TAPIR), _gave(TYPE, _value("Other", term="ghost")))
+    row = _one(_gave(SPECIES, TAPIR), _gave(TYPE, value_facts("Other", term="ghost")))
 
     assert row.observation_type is ObservationType.ANIMAL
 
@@ -296,7 +281,9 @@ def test_a_species_that_nobody_could_name_goes_out_as_unknown_without_a_scientif
 
 
 def test_a_type_value_decides_ahead_of_a_species_that_nobody_could_name() -> None:
-    row = _one(_gave(SPECIES, kind=FinalKind.UNKNOWN), _gave(TYPE, _value("Person", term="human")))
+    row = _one(
+        _gave(SPECIES, kind=FinalKind.UNKNOWN), _gave(TYPE, value_facts("Person", term="human"))
+    )
 
     assert row.observation_type is ObservationType.HUMAN
 
@@ -306,12 +293,12 @@ def test_a_type_value_decides_ahead_of_a_species_that_nobody_could_name() -> Non
     [
         (
             LIFE_STAGE,
-            _value("Adult"),
-            _value("Juvenile", term="juvenile"),
+            value_facts("Adult"),
+            value_facts("Juvenile", term="juvenile"),
             "life_stage",
             "juvenile",
         ),
-        (SPECIES, _value("Animal"), TAPIR, "scientific_name", "Tapirus pinchaque"),
+        (SPECIES, value_facts("Animal"), TAPIR, "scientific_name", "Tapirus pinchaque"),
     ],
 )
 def test_a_value_with_no_term_or_scientific_name_gives_way_to_the_next_one_that_has_it(
@@ -336,7 +323,7 @@ def test_a_field_of_the_whole_sequence_applies_to_each_track_and_a_track_field_t
     rows = observations_of(
         [SEQUENCE],
         [second, first],
-        [_gave(TYPE, _value("Animal", term="animal")), _gave(SPECIES, TAPIR, track=first)],
+        [_gave(TYPE, value_facts("Animal", term="animal")), _gave(SPECIES, TAPIR, track=first)],
     )
 
     assert [(row.individual, row.scientific_name) for row in rows] == [
@@ -353,6 +340,24 @@ def test_a_track_that_no_field_reached_gives_no_observation() -> None:
     assert [row.individual for row in rows] == ["T-002"]
 
 
+def test_an_observation_names_a_machine_only_when_every_field_that_gave_it_came_from_a_model() -> (
+    None
+):
+    machine = ClassificationMethod.MACHINE
+
+    by_models = _one(
+        _gave(SPECIES, TAPIR, method=machine), _gave(COUNT, number=2.0, method=machine)
+    )
+    by_both = _one(_gave(SPECIES, TAPIR, method=machine), _gave(COUNT, number=2.0))
+    by_people = _one(_gave(SPECIES, TAPIR))
+
+    assert [row.classification_method for row in (by_models, by_both, by_people)] == [
+        ClassificationMethod.MACHINE,
+        ClassificationMethod.HUMAN,
+        ClassificationMethod.HUMAN,
+    ]
+
+
 def test_a_sequence_that_no_field_reached_gives_no_observation() -> None:
     with_a_track = observations_of([SEQUENCE], [_track(1)], [])
     without_a_track = observations_of([SEQUENCE], [], [])
@@ -360,8 +365,37 @@ def test_a_sequence_that_no_field_reached_gives_no_observation() -> None:
     assert (with_a_track, without_a_track) == ([], [])
 
 
+def test_a_sequence_that_a_level_names_as_unclassified_gives_one_machine_observation() -> None:
+    tracks = [_track(1, individual="T-01"), _track(2)]
+
+    rows = observations_of([SEQUENCE], tracks, [], unclassified={SEQUENCE.id})
+
+    assert [
+        (row.observation_type, row.scientific_name, row.individual, row.classification_method)
+        for row in rows
+    ] == [(ObservationType.UNCLASSIFIED, None, None, ClassificationMethod.MACHINE)]
+
+
+def test_a_sequence_that_a_field_reached_gives_its_own_rows_when_named_unclassified() -> None:
+    fields = [_gave(SPECIES, TAPIR, method=ClassificationMethod.MACHINE)]
+
+    rows = observations_of([SEQUENCE], [], fields, unclassified={SEQUENCE.id})
+
+    assert [(row.observation_type, row.scientific_name) for row in rows] == [
+        (ObservationType.ANIMAL, "Tapirus pinchaque")
+    ]
+
+
+def test_a_sequence_that_a_level_does_not_name_as_unclassified_still_gives_none() -> None:
+    other = dataclasses.replace(SEQUENCE, id=SequenceId(uuid.UUID(int=9)))
+
+    rows = observations_of([SEQUENCE, other], [], [], unclassified={other.id})
+
+    assert [row.sequence for row in rows] == [other.id]
+
+
 def test_a_sequence_with_no_track_gives_one_observation_with_no_individual() -> None:
-    row = _one(_gave(TYPE, _value("Blank", term="blank")))
+    row = _one(_gave(TYPE, value_facts("Blank", term="blank")))
 
     assert (row.observation_type, row.individual) == (ObservationType.BLANK, None)
 
@@ -390,8 +424,12 @@ def test_the_observations_follow_the_order_of_the_sequences_then_of_the_tracks()
     assert len({row.observation_id for row in rows}) == 3
 
 
-_ADULT = _value("Adult", term="adult")
-_STAGES = [_ADULT, _value("Juvenile", term="juvenile"), _value("Subadult", term="subadult")]
+_ADULT = value_facts("Adult", term="adult")
+_STAGES = [
+    _ADULT,
+    value_facts("Juvenile", term="juvenile"),
+    value_facts("Subadult", term="subadult"),
+]
 
 
 @given(st.permutations(_STAGES))
@@ -408,9 +446,9 @@ _TRACK = _track(1)
 _FIELDS = [
     _gave(SPECIES, TAPIR, track=_TRACK),
     _gave(COUNT, number=2.0, track=_TRACK),
-    _gave(BEHAVIOUR, _value("Walks"), _value("Eats"), track=_TRACK),
-    _gave(_field("Coat"), _value("Wet"), _value("Dark")),
-    _gave(_field("Tail"), number=12.5, track=_TRACK),
+    _gave(BEHAVIOUR, value_facts("Walks"), value_facts("Eats"), track=_TRACK),
+    _gave(field_facts("Coat"), value_facts("Wet"), value_facts("Dark")),
+    _gave(field_facts("Tail"), number=12.5, track=_TRACK),
 ]
 
 

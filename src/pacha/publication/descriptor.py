@@ -15,6 +15,7 @@ from enum import StrEnum
 from typing import Final
 
 from pacha.publication.cell_text import instant_text
+from pacha.publication.levels import level_name
 from pacha.publication.metadata import PackageMetadata
 from pacha.publication.rows import DeploymentRow, PackageSources
 from pacha.publication.standard import PROFILE_ADDRESS, Table
@@ -114,8 +115,8 @@ def _description(sources: PackageSources, metadata: PackageMetadata) -> str:
     names = sorted({tag.name for row in sources.observations for tag in row.tags})
     tags = f" Observation tags: {', '.join(names)}." if names else ""
     return (
-        f"Camera-trap data exported from PACHA. Evidence level: {metadata.evidence_level.value}."
-        f"{tags}"
+        "Camera-trap data exported from PACHA. "
+        f"Evidence level: {level_name(metadata.evidence_level)}.{tags}"
     )
 
 

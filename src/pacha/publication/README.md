@@ -21,10 +21,11 @@ SQLite file.
 `records.py` adds the type and the body of each record that the module
 writes, such as the licence record of `set_default_licences`.
 `sources.py` reads what an export needs from the files of the Field register,
-Media and Annotation. `scope.py` decides which deployments each package holds
-and how a period cuts them, `observations.py` makes the observations from the
-values that each Final field took, and `rows.py` holds the frozen rows that
-these three exchange.
+Media, Annotation and, at the level «models only», Models and datasets.
+`scope.py` decides which deployments each package holds and how a period cuts
+them, `levels.py` picks the values that each level of evidence lets a field
+give, `observations.py` makes the observations from those values, and `rows.py`
+holds the frozen rows that these four exchange.
 `camtrap_dp.py`, `descriptor.py`, `metadata.py` and `cell_text.py` write one
 Camtrap DP package from those rows. `standard.py` reads the copy of Camtrap DP
 1.0.2 in `camtrap_dp_1_0_2/`, `checks.py` validates a package against it without
