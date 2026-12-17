@@ -1,4 +1,4 @@
-"""An annotator's assignment that a coordinator cancels or whose answers she discards (UC-07).
+"""An annotator's assignment that a coordinator cancels, reassigns or whose answers she discards.
 
 The scene cuts a batch through the commands of UC-06, lets an annotator take it and answer its two
 fields through the commands of UC-01 and UC-02, and lands each act's records as one file that
@@ -119,6 +119,31 @@ class AssignmentActScene:
         self.world.service.discard_assignment_answers(
             self.coordinator, self.assignment, reason, set(fields)
         )
+
+    def reassign(
+        self, new_holder: PersonId, *fields: ObservationFieldId, reason: str = REASON
+    ) -> None:
+        """Let the coordinator replace the annotator with another person.
+
+        Args:
+            new_holder: The person named in her place.
+            *fields: The fields whose answers she discards; none keeps every answer.
+            reason: Her reason.
+        """
+        self.world.service.reassign_assignment(
+            self.coordinator, self.assignment, new_holder, reason, set(fields)
+        )
+
+    def annotator(self, name: str) -> PersonId:
+        """Make an active annotator of this world, as the person whom a coordinator names.
+
+        Args:
+            name: The name a test calls her by.
+
+        Returns:
+            Her identifier.
+        """
+        return self.act.scene.person(name, Role.ANNOTATOR)
 
     def hand_back(self) -> None:
         """Let the annotator hand her assignment back, as her own computer does."""

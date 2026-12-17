@@ -1,8 +1,8 @@
-"""The contract bindings of cancel_assignment and discard_assignment_answers.
+"""The contract bindings of cancel_assignment, discard_assignment_answers and reassign_assignment.
 
 Each world is an annotator who took a batch and answered its two fields (tests/support/
 assignment_acts.py). A binding lands the act's records after the call, as the cloud store does,
-since a cancellation counts only once its record arrives while the assignment still works (D-370).
+since a closing counts only once its record arrives while the assignment still works (D-370).
 Each postcondition is read from the rows that the subscriber derived
 (tests/contracts/operations/contract.py).
 """
@@ -16,8 +16,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import ClassVar, Self
 
-from pacha.shared_kernel.enumerations import AssignmentState
+from pacha.shared_kernel.enumerations import AssignmentState, PersonStatus, Role
 from pacha.shared_kernel.files import database_digest, to_column
+from pacha.shared_kernel.identifiers import PersonId
 from tests.contracts.operations.contract import Call, Clause
 from tests.support.annotation import PartitionWorld
 from tests.support.assignment_acts import DISCARD_REASON, AssignmentActScene
@@ -31,7 +32,10 @@ class _AssignmentBinding:
     scene: AssignmentActScene
 
     working_states: ClassVar[frozenset[AssignmentState]]
-    """The states in which P4 of the command holds."""
+    """The states in which the command takes an assignment."""
+
+    numbered: ClassVar[dict[str, str]]
+    """The reading that each precondition of the command is about, by its number."""
 
     @property
     def world(self) -> PartitionWorld:
@@ -53,15 +57,15 @@ class _AssignmentBinding:
         self.scene.act.land()
         return self.world.rows(statement, *parameters)
 
-    def meets(self, precondition: Clause, call: Call) -> bool:
-        """Tell whether a precondition that both commands share holds before the call.
+    def readings(self, call: Call) -> dict[str, bool]:
+        """Read what each precondition of the commands is about, before the call.
 
         Args:
-            precondition: The precondition.
             call: The call that the binding arranged.
 
         Returns:
-            Whether it holds; P4 differs between the commands, so the subclass reads it.
+            Whether the coordinator exists, the assignment exists, the batch asks every field
+            named and the assignment is in a state that the command takes.
         """
         arguments = call.arguments
         named = arguments["discarded_fields"]
@@ -74,17 +78,29 @@ class _AssignmentBinding:
                 str(self.scene.act.offer.batch),
             )
         }
-        found = {
-            "P1": arguments["coordinator"] in self.world.people.readings,
-            "P2": bool(
+        return {
+            "coordinator": arguments["coordinator"] in self.world.people.readings,
+            "assignment": bool(
                 self.world.rows(
                     "SELECT 1 FROM assignment WHERE id = ?", str(arguments["assignment"])
                 )
             ),
-            "P3": {str(field) for field in named} <= asked,
-            "P4": self.scene.state() in self.working_states,
+            "asked": {str(field) for field in named} <= asked,
+            "working": self.scene.state() in self.working_states,
         }
-        return found[precondition.identifier]
+
+    def meets(self, precondition: Clause, call: Call) -> bool:
+        """Tell whether a precondition holds before the call.
+
+        Args:
+            precondition: The precondition.
+            call: The call that the binding arranged.
+
+        Returns:
+            Whether it holds; the commands number their preconditions apart, so the class names
+            the reading that each number stands for.
+        """
+        return self.readings(call)[self.numbered[precondition.identifier]]
 
     def discarded(self) -> set[object]:
         """Read the answers that the one discard names."""
@@ -98,6 +114,12 @@ class CancelAssignmentBinding(_AssignmentBinding):
     working_states: ClassVar[frozenset[AssignmentState]] = frozenset(
         {AssignmentState.ISSUED, AssignmentState.BEING_WORKED}
     )
+    numbered: ClassVar[dict[str, str]] = {
+        "P1": "coordinator",
+        "P2": "assignment",
+        "P3": "asked",
+        "P4": "working",
+    }
 
     @classmethod
     @contextmanager
@@ -173,6 +195,12 @@ class DiscardAssignmentBinding(_AssignmentBinding):
     """The contract binding of discard_assignment_answers: a Complete assignment that answered."""
 
     working_states: ClassVar[frozenset[AssignmentState]] = frozenset({AssignmentState.COMPLETE})
+    numbered: ClassVar[dict[str, str]] = {
+        "P1": "coordinator",
+        "P2": "assignment",
+        "P3": "asked",
+        "P4": "working",
+    }
 
     @classmethod
     @contextmanager
@@ -225,6 +253,162 @@ class DiscardAssignmentBinding(_AssignmentBinding):
             "Q2": lambda: bool(named) and self.discarded() == named,
             "Q3": lambda: self.rows("SELECT discarded_at FROM discard") == [(self.now(),)],
             "Q4": lambda: self.rows("SELECT reason FROM discard") == [(DISCARD_REASON,)],
+        }
+        if clause.identifier not in reads:
+            message = f"no binding reads the postcondition {clause.identifier}"
+            raise AssertionError(message)
+        return reads[clause.identifier]()
+
+
+@dataclass
+class ReassignAssignmentBinding(_AssignmentBinding):
+    """The contract binding of reassign_assignment: a working annotator and a person to replace her.
+
+    Attributes:
+        replacement: The annotator whom the coordinator names in her place.
+    """
+
+    replacement: PersonId
+
+    working_states: ClassVar[frozenset[AssignmentState]] = frozenset(
+        {AssignmentState.ISSUED, AssignmentState.BEING_WORKED}
+    )
+    numbered: ClassVar[dict[str, str]] = {
+        "P1": "coordinator",
+        "P2": "assignment",
+        "P3": "replacement",
+        "P4": "asked",
+        "P5": "working",
+    }
+
+    @classmethod
+    @contextmanager
+    def open(cls, folder: Path) -> Iterator[Self]:
+        """Open a world with an annotator who answered both fields and an annotator to replace her.
+
+        Args:
+            folder: A folder of the test's own.
+
+        Yields:
+            The binding.
+        """
+        with PartitionWorld.open(folder) as world:
+            scene = AssignmentActScene.open(world)
+            yield cls(scene, scene.act.scene.person("replacement", Role.ANNOTATOR))
+
+    def readings(self, call: Call) -> dict[str, bool]:
+        """Read what each precondition is about, and whether the person named exists.
+
+        Args:
+            call: The call that the binding arranged.
+
+        Returns:
+            The readings that both commands share, and whether the person named exists.
+        """
+        return {
+            **super().readings(call),
+            "replacement": call.arguments["new_holder"] in self.world.people.readings,
+        }
+
+    def arrange(self, clause: Clause) -> Call:
+        """Arrange the replacement; an exception breaks one condition and leaves the others true.
+
+        Every clause names her list field, since the guards of Q11 to Q14 ask only that a field is
+        named, and the clauses Q1 to Q10 hold whatever she names.
+
+        Args:
+            clause: The clause to arrange.
+
+        Returns:
+            The service and the arguments of the call.
+        """
+        breaks = {
+            "X1": self._she_is_inactive,
+            "X2": self._she_holds_it,
+            "X3": self._she_answered_everything,
+            "X4": self._another_person_fills_the_last_place,
+        }.get(clause.identifier)
+        if breaks is not None:
+            breaks()
+        arguments = {
+            "coordinator": self.scene.coordinator,
+            "assignment": self.scene.assignment,
+            "new_holder": self.replacement,
+            "reason": REASON,
+            "discarded_fields": {self.scene.listed},
+        }
+        return Call(self.world.service, arguments)
+
+    def _she_is_inactive(self) -> None:
+        self.world.people.give(self.replacement, Role.ANNOTATOR, status=PersonStatus.INACTIVE)
+
+    def _she_holds_it(self) -> None:
+        self.world.service.take_batch(self.replacement, self.scene.act.offer.batch)
+        self.scene.act.land()
+
+    def _she_answered_everything(self) -> None:
+        for sequence in self.scene.act.offer.sequences:
+            for field in (self.scene.listed, self.scene.number):
+                self.scene.act.scene.seed_answer(self.replacement, sequence, field)
+
+    def _another_person_fills_the_last_place(self) -> None:
+        # With a limit of one person, the annotator who stays on the batch fills its only place,
+        # and the replacement would be a second one (UC-07 E7).
+        other = self.scene.act.scene.person("other annotator", Role.ANNOTATOR)
+        self.world.service.take_batch(other, self.scene.act.offer.batch)
+        self.scene.act.land()
+        self.world.limits.allowed[self.scene.act.offer.batch] = 1
+
+    def _new_assignment(self) -> list[tuple[object, ...]]:
+        """Read the new assignment: its identifier, batch, holder, issuer and time of issue."""
+        return self.rows(
+            "SELECT a.id, b.batch, a.holder, a.assigned_by, a.issued_at FROM assignment a"
+            " JOIN batch_assignment b ON b.id = a.id WHERE a.holder = ?",
+            str(self.replacement),
+        )
+
+    def _from_new_assignment(self, column: int, expected: object) -> bool:
+        new = self._new_assignment()
+        return len(new) == 1 and new[0][column] == expected
+
+    def holds(self, clause: Clause, call: Call, result: object) -> bool:
+        """Tell whether a postcondition holds in the rows once the act's records arrived.
+
+        Args:
+            clause: The postcondition.
+            call: The call that the binding arranged.
+            result: What the call returned.
+
+        Returns:
+            Whether it holds.
+        """
+        del call
+        assert result is None
+        named = set(self.scene.answers_on(self.scene.listed))
+        # Only the closing that a reassignment made, never another closing of the world.
+        closing = "SELECT {} FROM assignment_closing x JOIN reassignment r ON r.id = x.id"
+        new = self._new_assignment()
+        reads: dict[str, Callable[[], bool]] = {
+            "Q1": lambda: len(self.rows("SELECT id FROM reassignment")) == 1,
+            "Q2": lambda: (
+                self.rows(closing.format("x.assignment")) == [(str(self.scene.assignment),)]
+                and self.scene.state() is AssignmentState.REASSIGNED
+            ),
+            "Q3": lambda: self.rows(closing.format("x.closed_at")) == [(self.now(),)],
+            "Q4": lambda: self.rows("SELECT reason FROM reassignment") == [(REASON,)],
+            "Q5": lambda: len(new) == 1,
+            "Q6": lambda: self._from_new_assignment(1, str(self.scene.act.offer.batch)),
+            "Q7": lambda: self._from_new_assignment(2, str(self.replacement)),
+            "Q8": lambda: self._from_new_assignment(3, str(self.scene.coordinator)),
+            "Q9": lambda: self._from_new_assignment(4, self.now()),
+            "Q10": lambda: (
+                len(new) == 1
+                and self.rows("SELECT replacement FROM reassignment") == [(new[0][0],)]
+            ),
+            "Q11": lambda: len(self.rows("SELECT id FROM discard")) == 1,
+            "Q12": lambda: bool(named) and self.discarded() == named,
+            "Q13": lambda: self.rows("SELECT discarded_at FROM discard") == [(self.now(),)],
+            "Q14": lambda: self.rows("SELECT reason FROM discard") == [(REASON,)],
         }
         if clause.identifier not in reads:
             message = f"no binding reads the postcondition {clause.identifier}"

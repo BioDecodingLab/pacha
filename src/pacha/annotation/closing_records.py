@@ -1,12 +1,24 @@
-"""The rule that closes an assignment, and the handlers of its hand-back and cancellation.
+"""The rule that closes an assignment, and the handlers of its three closings.
 
 A closing counts only while its assignment is Issued or Being worked and its batch is not
 cancelled. The first closing to arrive therefore wins on every computer, and a later one stays
 in the history, not counted (UC-05 E2.1; D-370). The rule serves every closing of one assignment:
-the hand-back and the coordinator's cancellation of one assignment here, and the reassignment of
-UC-07 V1, which task A9-REASSIGN (#766) builds. The cancellation of a whole batch keeps its own
-handler, which must close the assignments of a batch that its own act cancelled
-(``pacha.annotation.batch_records``), so a Cancellation record goes to the handler of its kind.
+the hand-back, the coordinator's cancellation of one assignment and her reassignment of it
+(UC-07 V1). The cancellation of a whole batch keeps its own handler, which must close the
+assignments of a batch that its own act cancelled (``pacha.annotation.batch_records``), so a
+Cancellation record goes to the handler of its kind.
+
+A reassignment writes three records: the closing, the new assignment and, when she names fields,
+a discard. The new assignment and the discard carry a mark that names the closing. The new
+assignment counts only once the closing it names counted, so a person's own take, which any member
+may write, gains nothing by carrying a mark (UC-07 V1.2; D-370, D-545). A new assignment that
+arrives before its closing waits in its row of covered sequences, and the closing issues it when it
+counts. A closing that does not count drops the new assignment that waits for it. A new
+assignment that arrives once another closing ended the marked assignment is dropped at once, so a
+reassignment that lost leaves no assignment on any computer, its author's included. The discard
+holds no power that an unmarked discard lacks, so it counts while the old assignment still works at
+its arrival or its closing counted. The records of one file reach a computer in the order of their
+identifiers, which for one act is random (D-1091).
 
 A record that waits for its stamp changes no row, because a closing counts only against the
 state at its arrival. A closing that does not count writes no row either, so the file's closing
@@ -18,24 +30,27 @@ replay in arrival order rebuilds the same rows (C52 of D-1079, D-1091).
 import datetime as dt
 import json
 import sqlite3
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Final, Self
+from enum import StrEnum
+from typing import Final, Protocol, Self
 from uuid import UUID
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, ValidationError
+from pydantic import AwareDatetime, BaseModel, ConfigDict, JsonValue, ValidationError
 
-from pacha.annotation.batch_records import CancellationHandler
-from pacha.annotation.domain import HandBack
+from pacha.annotation.batch_records import CancellationHandler, DiscardHandler
+from pacha.annotation.domain import WORKING_STATES, HandBack, Reassignment
 from pacha.shared_kernel.enumerations import AssignmentState, BatchState, HandBackReason
 from pacha.shared_kernel.files import OwnFile, to_column
-from pacha.shared_kernel.identifiers import AssignmentId, PersonId
+from pacha.shared_kernel.identifiers import AssignmentId, BatchId, PersonId, RecordId
 from pacha.shared_kernel.records import Record, Verdict
 from pacha.shared_kernel.values import ArrivalKey
 
 HAND_BACK: Final = HandBack.record_type
+REASSIGNMENT: Final = Reassignment.record_type
 
-# The states in which an assignment still has work to do, the only ones a closing ends.
-_WORKING: Final = frozenset({AssignmentState.ISSUED, AssignmentState.BEING_WORKED})
+REASSIGNED_KEY: Final = "reassigned"
+"""The key of the body of a new assignment or a discard that a reassignment issued."""
 
 _ASSIGNMENT: Final = (
     "SELECT a.state, b.state, a.holder, a.issued_at, a.time_limit FROM assignment a"
@@ -56,7 +71,7 @@ def closing_counts(assignment: AssignmentState, batch: BatchState) -> bool:
     Returns:
         True when the assignment is Issued or Being worked and its batch is not cancelled.
     """
-    return assignment in _WORKING and batch is not BatchState.CANCELLED
+    return assignment in WORKING_STATES and batch is not BatchState.CANCELLED
 
 
 class _HandBackBody(BaseModel):
@@ -141,6 +156,13 @@ class _Closable:
         if reason is not HandBackReason.HER_TIME_RAN_OUT:
             return record.author == self.holder
         return self.time_limit is not None and self.issued_at + self.time_limit < stamp
+
+
+def _still_works(connection: sqlite3.Connection, assignment: AssignmentId) -> bool:
+    # The closing rule over the file's rows: the assignment exists, is Issued or Being worked, and
+    # its batch is not cancelled (UC-05 E2.1).
+    closable = _Closable.read(connection, assignment)
+    return closable is not None and closing_counts(closable.state, closable.batch_state)
 
 
 class _CancellationBody(BaseModel):
@@ -243,8 +265,7 @@ class AssignmentCancellationHandler:
         body = _read(_CancellationBody, record)
         if body is None or arrival is None or record.verdict is Verdict.NOT_COUNTED:
             return
-        closable = _Closable.read(self._connection, body.assignment)
-        if closable is None or not closing_counts(closable.state, closable.batch_state):
+        if not _still_works(self._connection, body.assignment):
             return
         _close(self._connection, record, body.assignment, body.closed_at, AssignmentState.CANCELLED)
         self._connection.execute(
@@ -281,3 +302,287 @@ class CancellationRecordHandler:
             self._of_a_batch.handle(record, arrival)
         else:
             self._of_one_assignment.handle(record, arrival)
+
+
+class _ReassignmentBody(BaseModel):
+    """The keys of a reassignment, as ``Reassignment.body`` writes them."""
+
+    model_config = ConfigDict(strict=True, frozen=True, extra="ignore")
+
+    assignment: AssignmentId
+    closed_at: AwareDatetime
+    reason: str
+    replacement: AssignmentId
+
+
+class Replacements(Protocol):
+    """What issues the new assignment of a reassignment once the reassignment counted.
+
+    The handler of the takes implements it, because the new assignment counts by the rules of a
+    take: its batch is open and a place in the batch's limit is free (C12 of D-1066).
+    """
+
+    def issue(
+        self, replacement: AssignmentId, *, issued_by: PersonId, batch: BatchId, at: ArrivalKey
+    ) -> None:
+        """Issue the new assignment that waits, if the reassignment's author issued it.
+
+        Args:
+            replacement: The new assignment, as the counted reassignment names it.
+            issued_by: The author of the reassignment, who must have issued the assignment too.
+            batch: The batch of the assignment that the reassignment closed.
+            at: The reassignment's arrival, where the new assignment counts.
+        """
+
+    def drop(self, replacement: AssignmentId, *, reassignment: RecordId) -> None:
+        """Forget the new assignment that waits for a reassignment that did not count.
+
+        Args:
+            replacement: The new assignment, as the reassignment that did not count names it.
+            reassignment: The identifier of that reassignment's record, which the waiting
+                assignment's mark must name.
+        """
+
+
+class ReassignmentHandler:
+    """Closes an assignment as Reassigned when a coordinator's reassignment of it arrives first.
+
+    The reassignment counts while the assignment is Issued or Being worked and its batch is not
+    cancelled (UC-07 V1; D-370, D-544). Once it counts, it issues the new assignment that waits for
+    it. One that does not count, because another closing arrived first or the arrival check refused
+    it, drops that assignment instead. The person's answers stay as they are, because a discard of
+    some of them is a record of its own. Only a coordinator writes a Reassignment record, which the
+    arrival check enforces from the role matrix (QA-5, D-190), so the handler checks no role.
+    """
+
+    def __init__(self, own: OwnFile, replacements: Replacements) -> None:
+        """Keep the module's own file, which the subscriber's transaction has open.
+
+        Args:
+            own: The module's own file.
+            replacements: What issues the new assignment once the reassignment counted.
+        """
+        self._connection = own.connection
+        self._replacements = replacements
+
+    def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
+        """Keep the reassignment's rows, move the assignment to Reassigned and issue its successor.
+
+        A reassignment that does not count drops the new assignment that waits for it.
+
+        Args:
+            record: The reassignment's record.
+            arrival: The record's arrival key, or None while the record waits.
+        """
+        body = _read(_ReassignmentBody, record)
+        if body is None or arrival is None:
+            return
+        counts = record.verdict is not Verdict.NOT_COUNTED and _still_works(
+            self._connection, body.assignment
+        )
+        if not counts:
+            # The new assignment would wait for this reassignment for ever, and on its author's
+            # computer would stay as a take that nothing judges (UC-07 V1.2, D-370). A second
+            # handing of a reassignment that counted reaches this line too, since its own closing
+            # ended the assignment. That second handing drops nothing, because the new assignment
+            # that the first handing issued no longer waits (C52 of D-1079).
+            self._replacements.drop(body.replacement, reassignment=record.identifier)
+            return
+        batch = _batch_of(self._connection, body.assignment)
+        _close(
+            self._connection, record, body.assignment, body.closed_at, AssignmentState.REASSIGNED
+        )
+        self._connection.execute(
+            "INSERT OR IGNORE INTO reassignment (id, reason, replacement) VALUES (?, ?, ?)",
+            (str(record.identifier), body.reason, to_column(body.replacement)),
+        )
+        self._replacements.issue(body.replacement, issued_by=record.author, batch=batch, at=arrival)
+
+
+def _batch_of(connection: sqlite3.Connection, assignment: AssignmentId) -> BatchId:
+    # The caller found the assignment working, so its row of covered sequences exists.
+    row = connection.execute(
+        "SELECT batch FROM batch_assignment WHERE id = ?", (to_column(assignment),)
+    ).fetchone()
+    return BatchId(UUID(str(row[0])))
+
+
+@dataclass(frozen=True, slots=True)
+class ReassignmentMark:
+    """What the new assignment and the discard of a reassignment carry to say whose they are.
+
+    Attributes:
+        reassignment: The identifier of the reassignment's record, the act's closing.
+        assignment: The assignment that the reassignment replaces.
+    """
+
+    reassignment: RecordId
+    assignment: AssignmentId
+
+    def body(self) -> dict[str, JsonValue]:
+        """Write the mark as the key ``reassigned`` of a record's body.
+
+        Returns:
+            The mark as JSON values.
+        """
+        return {"reassignment": str(self.reassignment), "assignment": str(self.assignment)}
+
+
+class _MarkBody(BaseModel):
+    """The mark, as ``ReassignmentMark.body`` writes it."""
+
+    model_config = ConfigDict(strict=True, frozen=True, extra="ignore")
+
+    reassignment: RecordId
+    assignment: AssignmentId
+
+
+class ReplacementTie(StrEnum):
+    """How a new assignment that carries a mark stands to the reassignment that it names.
+
+    Attributes:
+        NAMED: The reassignment counted and names this assignment as the replacement of the
+            marked assignment, in the same batch.
+        WAITS: No reassignment of that identifier counted yet, and the marked assignment still
+            works, so the new assignment waits for it.
+        REFUSED: The reassignment counted and names something else, so the mark is forged, or the
+            marked assignment is closed and no reassignment of that identifier can count any more.
+    """
+
+    NAMED = "named"
+    WAITS = "waits"
+    REFUSED = "refused"
+
+
+class ReassignmentJudge:
+    """Judges the records that a reassignment issues beside its closing, when each arrives.
+
+    The new assignment counts only with a closing that counted and names it. The discard counts
+    when the old assignment still works at its arrival, or when the reassignment that it names
+    counted and closed it (UC-07 V1.2; D-370). A discard with a mark gains nothing over one without
+    (a coordinator's discard counts whatever closes the assignment), so the mark can only hold it
+    back after another closing arrived first. Both verdicts read the file's rows and no record's
+    position.
+    """
+
+    def __init__(self, connection: sqlite3.Connection) -> None:
+        """Keep the connection to the module's own file.
+
+        Args:
+            connection: The connection that the subscriber's transaction has open.
+        """
+        self._connection = connection
+
+    def tie(self, take: AssignmentId, batch: BatchId, mark: ReassignmentMark) -> ReplacementTie:
+        """Tell whether a counted reassignment names a new assignment as its replacement.
+
+        Args:
+            take: The new assignment, which is its record's identifier.
+            batch: The batch that its record names.
+            mark: The mark that its record carries.
+
+        Returns:
+            NAMED when the reassignment of the mark counted, closed the marked assignment and
+            names the take as its replacement, and the marked assignment lies in the batch; WAITS
+            when no reassignment of that identifier counted and the marked assignment still works;
+            REFUSED when it counted and names something else, or when another closing ended the
+            marked assignment first.
+        """
+        row = self._connection.execute(
+            "SELECT r.replacement, c.assignment, t.batch FROM reassignment r"
+            " JOIN assignment_closing c ON c.id = r.id"
+            " JOIN batch_assignment t ON t.id = c.assignment WHERE r.id = ?",
+            (to_column(mark.reassignment),),
+        ).fetchone()
+        if row is None:
+            # A closing counts only while its assignment works, so once another closing ended the
+            # marked assignment, the reassignment of the mark can never count (UC-07 V1.2; D-370).
+            works = _still_works(self._connection, mark.assignment)
+            return ReplacementTie.WAITS if works else ReplacementTie.REFUSED
+        named = (str(row[0]), str(row[1]), str(row[2])) == (
+            str(take),
+            str(mark.assignment),
+            str(batch),
+        )
+        return ReplacementTie.NAMED if named else ReplacementTie.REFUSED
+
+    def discard_counts(self, record: Record) -> bool:
+        """Tell whether a record of a discard counts at its arrival.
+
+        Args:
+            record: The record of a discard.
+
+        Returns:
+            True for a discard with no mark. For one with a mark, True when the replaced
+            assignment still works or its reassignment counted; False when another closing
+            arrived first or the mark is unreadable.
+        """
+        if REASSIGNED_KEY not in record.body:
+            return True
+        mark = self.mark_of(record)
+        if mark is None:
+            return False
+        counted = self._connection.execute(
+            "SELECT 1 FROM reassignment WHERE id = ?", (to_column(mark.reassignment),)
+        ).fetchone()
+        return counted is not None or _still_works(self._connection, mark.assignment)
+
+    @staticmethod
+    def mark_of(record: Record) -> ReassignmentMark | None:
+        """Read the mark that a record carries.
+
+        Args:
+            record: The record of a new assignment or a discard.
+
+        Returns:
+            The mark; None when the record carries none or its mark lacks a key.
+        """
+        return ReassignmentJudge.mark_in(record.body)
+
+    @staticmethod
+    def mark_in(body: Mapping[str, object]) -> ReassignmentMark | None:
+        """Read the mark that the body of a record carries.
+
+        Args:
+            body: The body of a new assignment or a discard.
+
+        Returns:
+            The mark; None when the body carries none or its mark lacks a key.
+        """
+        kept = body.get(REASSIGNED_KEY)
+        if kept is None:
+            return None
+        try:
+            read = _MarkBody.model_validate_json(json.dumps(kept))
+        except ValidationError:
+            return None
+        return ReassignmentMark(read.reassignment, read.assignment)
+
+
+class DiscardRecordHandler:
+    """Hands a Discard record to the discard rule once the act that wrote it counts.
+
+    A discard that a reassignment issued carries its mark and counts only while the replaced
+    assignment still works or its reassignment counted (UC-07 V1.2). Every other discard counts
+    whatever closes the assignment, as a discard of a Complete assignment does (UC-07 V5).
+    """
+
+    def __init__(self, own: OwnFile) -> None:
+        """Keep the judge of a reassignment's records and the discard rule over the module's file.
+
+        Args:
+            own: The module's own file.
+        """
+        self._judge = ReassignmentJudge(own.connection)
+        self._discards = DiscardHandler(own)
+
+    def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
+        """Keep the discard and stop its answers from counting, if its act counts.
+
+        Args:
+            record: The discard's record.
+            arrival: The record's arrival key, or None while the record waits.
+        """
+        if arrival is not None and not self._judge.discard_counts(record):
+            return
+        self._discards.handle(record, arrival)

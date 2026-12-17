@@ -41,6 +41,7 @@ from pacha.annotation.answering import (
 from pacha.annotation.batch_acts import ActId, ActMark, BatchAct
 from pacha.annotation.batch_parts import parts_of
 from pacha.annotation.batch_reads import BatchActReads
+from pacha.annotation.closing_records import REASSIGNED_KEY, ReassignmentMark
 from pacha.annotation.consensus.ranges import describe, dropped_sensitive, range_violations
 from pacha.annotation.domain import (
     ANSWER_FLOOR_BYTES,
@@ -1371,19 +1372,24 @@ class Annotation:
         for record in records:
             self._outbox.append(record)
 
-    def _batch_to_assign(self, batch: BatchId) -> Batch:
+    def _batch_to_assign(self, batch: BatchId, *, apart_from: AssignmentId | None = None) -> Batch:
         # An unknown batch breaks P2, and the local API answers it as an unknown identifier.
         try:
-            a_batch = self._find_batch(batch)
+            a_batch = self._find_batch(batch, apart_from=apart_from)
         except LookupError as unknown:
             raise UnknownIdentifierError(str(unknown)) from unknown
         a_batch.people_allowed = self._people_allowed(a_batch)
         return a_batch
 
-    def _refuse_assignment(self, a_batch: Batch, person: PersonId, reading: PersonReading) -> None:
+    def _refuse_assignment(
+        self, a_batch: Batch, person: PersonId, reading: PersonReading, *, replacing: bool = False
+    ) -> None:
         # The checks follow the lanes of fragment F2 of the sequence diagram, X1 to X5, and the
         # contract's preconditions stay with the lists that offer the batches and the people
-        # (Object-Oriented Analysis and Design for Information Systems, §12.1).
+        # (Object-Oriented Analysis and Design for Information Systems, §12.1). A reassignment
+        # raises the same four exceptions as a naming does, and none for the offer: the assignment
+        # that it replaces is open, so its batch is neither cancelled nor deleted, and an open
+        # assignment holds its batch (UC-07 V1.1; D-518).
         if not a_batch.may_be_held_by(reading):
             hidden = sorted(map(str, a_batch.fields_hidden_from(reading.roles_in_force)))
             why = (
@@ -1396,7 +1402,7 @@ class Annotation:
         if a_batch.is_held_by(person):
             message = f"{person} already holds batch {a_batch.code}"
             raise PersonAlreadyHoldsBatch(message)
-        if self._is_locked(a_batch.id) or a_batch.is_withdrawn():
+        if not replacing and (self._is_locked(a_batch.id) or a_batch.is_withdrawn()):
             ended = self._why_not_on_offer(a_batch)
             message = f"batch {a_batch.code} is no longer on offer because {ended}"
             raise BatchNoLongerOnOffer(message)
@@ -8033,8 +8039,42 @@ class Annotation:
                 open in the batch (UC-07 E6, UC-07 V1.1).
             TooManyPeopleForBatch: The people named would be more than the consensus rule needs on a
                 sequence if everyone agrees (UC-07 E7, UC-07 V1.1).
+            ValueError: The assignment is not Issued or Being worked, or its batch is cancelled,
+                which breaks P5. Nothing is written.
         """
-        raise NotImplementedError
+        people = self._need(self._people, "the people view")
+        a_assignment = self._find_assignment(assignment)
+        # A closed assignment breaks P5 and is refused before any other check, and a field that
+        # the batch does not ask breaks P4. She names the fields whose answers she discards, and
+        # every other answer of the replaced person keeps counting (UC-07 V1.1).
+        a_assignment.refuse_unless_open()
+        answers = self._answers_on(a_assignment, discarded_fields) if discarded_fields else None
+        reading = people.get_person(new_holder)
+        # The replaced person gives her place in the batch's limit to the person named, unless
+        # another assignment of hers still fills one (UC-07 E7, D-545).
+        a_batch = self._batch_to_assign(a_assignment.batch, apart_from=a_assignment.id)
+        self._refuse_assignment(a_batch, new_holder, reading, replacing=True)
+        now = self._clock.now()
+        reassigned = a_assignment.reassign(
+            a_batch,
+            new_holder,
+            coordinator,
+            reason,
+            reassigned_at=now,
+            identifier=AssignmentId(new_record_id(now)),
+            answers=answers,
+        )
+        # The new assignment and the discard carry the mark of the reassignment. The new
+        # assignment counts only with the act's closing, and the discard stops when another
+        # closing arrived first (D-370).
+        mark = ReassignmentMark(reassigned.closing.id, a_assignment.id)
+        records = [
+            self._own_record(reassigned.closing, coordinator, now),
+            self._marked_record(reassigned.assignment, coordinator, now, mark),
+        ]
+        if reassigned.discard is not None:
+            records.append(self._marked_record(reassigned.discard, coordinator, now, mark))
+        self._outbox.append(*records)
 
     def record_answer(
         self, member: PersonId, field_of_a_sequence: FieldOfASequenceId, answer: dtos.Answer
@@ -9314,7 +9354,7 @@ class Annotation:
             raise NotImplementedError(message)
         return part
 
-    def _find_batch(self, batch: BatchId) -> Batch:
+    def _find_batch(self, batch: BatchId, *, apart_from: AssignmentId | None = None) -> Batch:
         """Read a batch as the module's file holds it, with what a take reads of it.
 
         The batch comes back as the shared part of its two kinds: its state, its offer, the
@@ -9327,6 +9367,9 @@ class Annotation:
 
         Args:
             batch: The batch's identifier.
+            apart_from: An assignment whose person gives up her place in the batch's limit, which
+                the reassignment of that assignment frees. Another assignment of hers that fills a
+                place still counts her.
 
         Returns:
             The batch.
@@ -9374,11 +9417,12 @@ class Annotation:
             " JOIN batch_assignment b ON b.id = a.id WHERE b.batch = ?",
             (str(batch),),
         ):
-            found.assignments.add(AssignmentId(UUID(str(identifier))))
+            held = AssignmentId(UUID(str(identifier)))
+            found.assignments.add(held)
             person = PersonId(UUID(str(holder)))
             if state in _HOLDS:
                 found.holders.add(person)
-            if state in _FILLS_A_PLACE:
+            if state in _FILLS_A_PLACE and held != apart_from:
                 found.people.add(person)
         return found
 
@@ -10308,7 +10352,8 @@ class Annotation:
         so the cancellation, the reassignment and the discard of a Complete assignment name the
         same answers (D-967).
 
-        Steps that call it: cancel_assignment 3.3 and discard_assignment_answers 3.2.
+        Steps that call it: reassign_assignment 8.4, cancel_assignment 3.3 and
+        discard_assignment_answers 3.2.
 
         Args:
             a_assignment: The assignment, of an annotation batch or a review batch.
@@ -11480,6 +11525,12 @@ class Annotation:
         if mark is None:
             return record
         return record.model_copy(update={"body": {**record.body, "act": mark.body()}})
+
+    def _marked_record(
+        self, entity: _OwnRecord, author: PersonId, made_at: dt.datetime, mark: ReassignmentMark
+    ) -> Record:
+        record = self._own_record(entity, author, made_at)
+        return record.model_copy(update={"body": {**record.body, REASSIGNED_KEY: mark.body()}})
 
     def _refuse_lapsed_lock(
         self, coordinator: PersonId, lock: PartitionLockId, now: dt.datetime
