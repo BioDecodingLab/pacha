@@ -3,15 +3,15 @@
 The world of uc_44_world.py opens Celia's computer, which founds the organisation, and the
 computer of each person who signs up, all over one fake cloud store. Each part of the binding,
 a module ``uc_44_<part>.py``, fills a table with the handlers of its flows; a task that binds
-more flows adds its part's import and its table to ``_PARTS``. The following part exists:
+more flows adds its part's import and its table to ``_PARTS``. The following parts exist:
 
 - uc_44_invited binds the main flow and V7, her computer's disk is not locked.
+- uc_44_join binds V4, she already has a record and signs in on another computer; V5, PACHA finds
+  the folders of several organisations; and V6, another organisation shares its folder later.
 
 Every other flow reports pending and names the task that binds it, each flow named by its title
 in UC-44:
 
-- Q-S7-JOIN binds V4, she already has a record and signs in on another computer; V5, PACHA finds
-  the folders of several organisations; and V6, another organisation shares its folder later.
 - Q-S7-REFUSE binds E2, her account matches no member; E3, the storage has no accounts; and E15,
   her key registration comes from an account that is not her contact.
 - Q-S7-FOLDERS binds E5, the founding record carries no valid signature of its founder; and E12,
@@ -26,19 +26,16 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Final
 
-from tests.scenario_bindings.synchronisation import uc_44_invited
+from tests.scenario_bindings.synchronisation import uc_44_invited, uc_44_join
 from tests.scenario_bindings.synchronisation.uc_44_world import SignUpWorld, Steps
 
-_PARTS: Final[tuple[Steps, ...]] = (uc_44_invited.INVITED,)
+_PARTS: Final[tuple[Steps, ...]] = (uc_44_invited.INVITED, uc_44_join.JOIN)
 """The tables of the parts of the binding."""
 
 # The task that binds each flow that no part binds yet, as the planner split UC-44 (D-1114). A
 # flow absent from the table waits for SW2, so a flow that the QA agent adds later still names a
 # task.
 _TASK_OF_FLOW: Final[dict[str, str]] = {
-    "V4": "Q-S7-JOIN",
-    "V5": "Q-S7-JOIN",
-    "V6": "Q-S7-JOIN",
     "E2": "Q-S7-REFUSE",
     "E3": "Q-S7-REFUSE",
     "E15": "Q-S7-REFUSE",

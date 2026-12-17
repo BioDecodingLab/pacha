@@ -541,7 +541,7 @@ The following table lists the points that the code decides beyond the design. Ea
 | Client secret | The secure store keeps the secret under the client's identifier. `found_organisation` and `replace_storage_client` keep it before they write anything outside, and `get_join_code` reads it. | No record carries the secret ([D-772](../decisions.md#phase-2-requirements-september-to-november-2026)), and the secure store belongs to one login ([D-885](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | Join code | The code is `pacha-join-1.` and the URL-safe base64 of the client's identifier and secret and the founding record's fingerprint. A network drive has an empty code, and a computer that keeps no secret gives a code with none. | The design names the content and not the form. The type of the result is a text, so the empty text says «no code». |
 | Fingerprint of the founding record | `FoundingHandler` writes the column `fingerprint` of `founding_record` from the fingerprint that the bus hands with the record: the SHA-256 of the line that the outbox stored, then of its line in the file that carried it. The column `line`, whose addition to `record` made the update rebuild the module's file (S2 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)), keeps each arrived line's fingerprint, so a replay writes the same one. | The join code carries the fingerprint ([D-772](../decisions.md#phase-2-requirements-september-to-november-2026)), which [D-1092](../decisions.md#design-points-fixed-before-the-code) takes from the line as written. A line that another writer made, such as one that escapes «é» or one of an older record-file format ([D-1093](../decisions.md#design-points-fixed-before-the-code)), decodes to a record that `encode_record` writes with other bytes. |
-| Login of this computer | `LocalLogin` refuses an account other than the one that the secure store names and, for `sign_up`, a computer that holds another person's key (UC-44 E7). `found_organisation` keeps the founder's account in the secure store when the login holds none. | A login belongs to the operating system, outside the module's files, and one account serves all the organisations of a person (UC-46 E13). The first founding fixes the account, and a later one never replaces it, so the person keeps the account of her earlier organisations. |
+| Login of this computer | `LocalLogin` refuses an account other than the one that the secure store names and, for `sign_up`, a computer that holds another person's key (UC-44 E7). `found_organisation`, `sign_up` and `register_computer_key` keep her account in the secure store when the login holds none. | A login belongs to the operating system, outside the module's files, and one account serves all the organisations of a person (UC-46 E13). Her first founding, sign-up or added computer fixes the account, and a later act never replaces it, so `list_organisations_offered` asks for the folders shared with it (UC-44 V6.1). |
 | Recovery code in the summary | `get_founding_summary` reads the storage and the disk first and takes the recovery code last. The first summary gives the code and a later one gives an empty text. | A failed read must not burn the only chance to read the code ([D-1004](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | Checklist marks | The summary marks «invite people» once a second person belongs to the organisation. The other steps stay unmarked. | Only this module's rows are known here, and the marks of the steps that other modules own wait for their views ([D-813](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 
@@ -673,24 +673,28 @@ The scenarios of UC-44 run on the world of `tests/scenario_bindings/synchronisat
 | Task | Flows of UC-44 |
 |---|---|
 | Q-S7-WORLD | Main flow and V7, in `uc_44_invited.py`. Each runs until its first pending step, listed below. |
-| Q-S7-JOIN | V4, V5 and V6. |
+| Q-S7-JOIN | V4, V5 and V6, in `uc_44_join.py`. Iván, a coordinator, founds «Red Bosque Seco» over the same store, and a person's computer runs one core for each organisation, over one secure store. |
 | Q-S7-REFUSE | E2, E3 and E15. |
 | Q-S7-FOLDERS | E5 and E12. |
 | Q-S7-NAMES | E13. |
 | SW2 | The other flows. |
 
-The steps of the main flow and V7 whose claim no merged code makes stay pending. With every wait lifted, both scenarios pass their other steps. The following table names what each pending step waits for:
+The steps of the main flow, V4, V5, V6 and V7 whose claim no merged code makes stay pending. With every wait lifted, each scenario passes its other steps, except the second laptop on a network drive at the end of V4. The following table names what each pending step waits for:
 
 | Steps | Waits for |
 |---|---|
 | The start in Spanish with its language switch, the two sentences on the log of record files, and the sentence on what other members read (main) | Task WS3 (#256), the sign-up screen. No operation of the core carries these texts. |
 | Google's warning for a client that Google has not verified (main) | A Google test account (choice 6 of the test strategy). No fake plays Google's consent screen. |
-| PACHA copies the shared folder (main, V7) | Task S-JOIN (#712), whose first exchange of the shared folder ends a sign-up. Until then the world hands Celia's records over. |
-| Celia's computer checks that his contact wrote the registration (main) | P3 of `countersign_key_registration`, which no merged code checks. Task Q-S7-REFUSE (#749) needs the same check for E15. |
+| PACHA copies the shared folder (main, V7), and her review batch arrives at the first synchronisation (V4) | Task S-JOIN (#712), whose first exchange of the shared folder ends a sign-up. Until then the world hands Celia's records over. |
+| PACHA tells the coordinators that Nuria added a computer (V4) | Task S-KEY-NOTICE (#863), which makes a coordinator's computer tell its coordinator of a new key that waits. On main, the shell lists `ComputerAdded` only once a stamp makes the registration count, after this step. |
+| Celia's computer checks that his contact wrote the registration (main), and Óscar's computer checks Nuria's (V4) | P3 of `countersign_key_registration`, which no merged code checks. Task Q-S7-REFUSE (#749) needs the same check for E15. |
 | The coordinators' folder and the third folder stay closed to him (main) | The third folder, which no merged code makes. The access check of task S8 (#851) covers the shared folder and the coordinators' folder alone. |
-| The restricted field, and the third folder under PACHA's own lock (V7) | Annotation's restricted fields beside this world, as V4 needs too. Task SW2 (#253), which keeps the folders of V8 under PACHA's own lock ([D-880](../decisions.md#phase-2-requirements-september-to-november-2026)), as V7 needs for the third folder. |
+| The restricted field (V4, V7) | `restrict_observation_field` of task A16 (#196), still a skeleton. |
+| The third folder under PACHA's own lock (V4, V7) | Task SW2 (#253), which keeps the folders of V8 under PACHA's own lock ([D-880](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| The second laptop on a network drive, and its stamp (V4) | `register_computer_key` on a network drive, which finds nobody while no record keeps her PACHA user name ([D-1003](../decisions.md#phase-2-requirements-september-to-november-2026)). No task on the board builds it yet. |
+| The switch that names the organisation she works in (V5, V6) | Task SH-ORGS (#545), which runs a core for each organisation of a computer, and task W-SWITCH (#546), the switch itself. |
 
-The main flow therefore pends at its first Then step, and V7 at the step that saves Noa's record, after its checks of her role and key.
+The main flow therefore pends at its first Then step, and V7 at the step that saves Noa's record, after its checks of her role and key. V4 pends at its restricted field, its second step. V5 and V6 pass every step before the switch, their last.
 
 UC-50 V3 waits for task D-RESTART, which binds a power cut across modules.
 

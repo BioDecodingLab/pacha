@@ -2041,8 +2041,7 @@ class Synchronisation:
         self._find_person(person)
         account = self._collaborators.secrets.login_account()
         if account is None:
-            # A storage without accounts shares nothing with anyone, and a member who signed up
-            # before the login kept her account has none to ask with (UC-44 E3, D-885).
+            # A storage without accounts shares nothing with anyone (UC-44 E3, D-885).
             return []
         # Each local store holds one organisation, so she is a member of this store's alone and
         # may still join every other (D-776).
@@ -2261,6 +2260,9 @@ class Synchronisation:
         # The secure store takes the key before any record exists, so a store that refuses leaves
         # no registration of a key that this computer lacks (UC-44 V4.1, D-885).
         collaborators.secrets.store_key(new_key)
+        # The new computer offers her later the folders shared with her account, as the computer
+        # where she signed up does (UC-44 V6.1, D-776).
+        self._keep_login_account(storage_account)
         # The new key signs its own registration, as the first act of a new computer, and the
         # first coordinator's computer that receives it countersigns it (D-954). The act tells the
         # shell to tell the coordinators about the added computer (UC-44 V4.1).
@@ -2502,6 +2504,9 @@ class Synchronisation:
             )
         )
         collaborators.secrets.store_key(key)
+        # A later start offers her the folders that other organisations share with the account of
+        # her login, so the login keeps the account that she joined with (UC-44 V6.1, D-776).
+        self._keep_login_account(storage_account)
         # The new key signs every record of the sign-up, since no other key of hers exists on this
         # computer (UC-44 main.4).
         maker = RecordMaker(clock, key.computer_key)
@@ -3635,16 +3640,16 @@ class Synchronisation:
             raise
 
     def _keep_login_account(self, account: StorageAccountId | None) -> None:
-        """Make the founder's storage account the account of this computer login, once.
+        """Make a person's storage account the account of this computer login, once.
 
         A person reaches every organisation she founds or joins through the one storage account of
-        her login, and ``get_storage_account`` refuses another one (UC-46 E13.1). The first
-        founding fixes the account. A login that holds one keeps it, since replacing it would
-        refuse the account of the organisations she already reaches. A network drive has no
-        account and keeps nothing.
+        her login, and ``get_storage_account`` refuses another one (UC-46 E13.1). Her first
+        founding, sign-up or added computer fixes the account. A login that holds one keeps it,
+        since replacing it would refuse the account of the organisations she already reaches. A
+        network drive has no account and keeps nothing.
 
         Args:
-            account: The storage account the founder signed in with; None on a network drive.
+            account: The storage account she signed in with; None on a network drive.
 
         Raises:
             SecretStoreError: When the secure store refuses to give or keep the account.
