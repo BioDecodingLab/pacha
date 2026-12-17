@@ -20,10 +20,11 @@ from pacha.media.ports import CloudStore
 from pacha.media.restores import restore_parts
 from pacha.media.shared_copies import shared_copy_of
 from pacha.media.store_check import StoreCheck, StoreReport
+from pacha.media.store_ports import FindingNotices
 from pacha.media.tables import MediaRow, StoreFindingRow
-from pacha.shared_kernel.enumerations import FileState, FolderKind, Role
+from pacha.shared_kernel.enumerations import FileState, FolderKind, NoticeKind, Role
 from pacha.shared_kernel.files import Module, to_column
-from pacha.shared_kernel.identifiers import ComputerKeyId, MediaId, SequenceId
+from pacha.shared_kernel.identifiers import ComputerKeyId, MediaId, PersonId, SequenceId
 from pacha.shared_kernel.records import Record, make_record
 from pacha.shared_kernel.views import OwnerFile, SequenceView
 from tests.support.annotation import FakePeople
@@ -51,6 +52,36 @@ class FakeMediaInStore:
     def recorded(self, media: Collection[MediaId]) -> frozenset[MediaId]:
         """Name the given media that the test recorded as lying in the store."""
         return frozenset(set(media) & self.media)
+
+
+@dataclass
+class FakeFindingNotices:
+    """Records each notice that the check tells, as the call reaches the Desktop shell.
+
+    The shell lists a notice once for each person, kind and occasion, so a test that reads
+    ``told`` sees every call, and one that reads ``listed`` sees what the shell would list. A
+    test that wants the real shell sets ``onward``, which then receives each call too.
+
+    Attributes:
+        told: Each call, as the person, the kind, the text and the occasion.
+        onward: The port that each call is handed on to, such as the shell's; None for none.
+    """
+
+    told: list[tuple[PersonId, NoticeKind, str, str]] = field(default_factory=list)
+    onward: FindingNotices | None = None
+
+    def tell(self, person: PersonId, kind: NoticeKind, text: str, occasion: str) -> None:
+        """Keep the call, and hand it on."""
+        self.told.append((person, kind, text, occasion))
+        if self.onward is not None:
+            self.onward.tell(person, kind, text, occasion)
+
+    def listed(self) -> list[tuple[PersonId, NoticeKind, str, str]]:
+        """Give each notice that the shell would list: the first call of each occasion."""
+        once: dict[tuple[PersonId, NoticeKind, str], tuple[PersonId, NoticeKind, str, str]] = {}
+        for call in self.told:
+            once.setdefault((call[0], call[1], call[3]), call)
+        return list(once.values())
 
 
 def card_upload(world: MediaWorld, card: str, key: ComputerKeyId | None = None) -> Record:
@@ -109,6 +140,7 @@ class StoreScene:
         in_store: The media that a CardUpload record covers, as Media's file holds them.
         computers: Synchronisation's people of the computers' keys, as the world's fake holds them.
         people: The people view, as the world's fake holds it.
+        notices: The notices that the check told the coordinator.
     """
 
     world: MediaWorld
@@ -116,6 +148,7 @@ class StoreScene:
     in_store: CoveredMedia
     computers: FakeComputers
     people: FakePeople
+    notices: FakeFindingNotices = field(default_factory=FakeFindingNotices)
 
     @classmethod
     def over(cls, world: MediaWorld) -> "StoreScene":
@@ -143,7 +176,9 @@ class StoreScene:
     @property
     def check(self) -> StoreCheck:
         """Make the check over the world's file, ports and fake store."""
-        return StoreCheck(self.world.own, self.world.ports, self.world.cloud, self.in_store)
+        return StoreCheck(
+            self.world.own, self.world.ports, self.world.cloud, self.in_store, self.notices
+        )
 
     def medium(self, name: str) -> MediaId:
         """Give the identifier of the medium of a card file."""

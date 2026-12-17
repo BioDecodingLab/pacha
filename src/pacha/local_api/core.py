@@ -193,7 +193,8 @@ class ComposedModule:  # pylint: disable=too-many-instance-attributes  # One fie
             whole core so that a download in flight outlives a new composition (D-592).
         apart: The threads of long work, whose writes return to the core's thread (D-1059).
         rclone: Names each path of the store as rclone reaches it; None when no rclone runs.
-        notices: The Desktop shell's notices about the cloud store (UC-10 E3.2, E27.1).
+        notices: The Desktop shell's notices about the cloud store: the room, the record files and
+            the media files that the check finds (UC-10 E3.2, E27.1, E20.1, E24.1).
         after_exchange: Where the module's wiring adds the start of its work once an exchange
             completed; every module of one composition shares the registry, which the core reads
             when the composition is done.
@@ -472,7 +473,8 @@ def _media(parts: ComposedModule) -> MediaService:
         cloud_holdings=SyncView(OwnerFile.of(parts.folder, Module.SYNCHRONISATION)),
     )
     # The check of the cloud store follows each completed exchange on a thread apart (UC-10 E20.1).
-    parts.after_exchange.add(store_check_start(parts.own, ports, cloud, parts.apart))
+    start = store_check_start(parts.own, ports, cloud, parts.apart, parts.notices)
+    parts.after_exchange.add(start)
     return MediaService(parts.own, ports)
 
 

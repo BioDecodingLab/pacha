@@ -33,7 +33,7 @@ def test_a_members_computer_reads_no_folder_of_the_store_after_an_exchange(tmp_p
         scene.hold_roles(Role.ANNOTATOR)
         reach = _Reach(world.cloud)
 
-        started = store_check_start(world.own, world.ports, reach, apart)()
+        started = store_check_start(world.own, world.ports, reach, apart, None)()
 
         assert not started
         assert reach.reads == 0

@@ -6,7 +6,8 @@ them with the fingerprints that each import recorded, and keeps what it finds in
 batch until a coordinator restores the original from the verified backup (UC-14 V5). A medium
 whose file matches again is verified again by itself, and no record changes. A file of a medium
 marked «borrado» that came back is deleted at once, and a file that no import names stays where
-it is (D-956, D-267).
+it is (D-956, D-267). The coordinator whose computer ran the check is told of each finding
+through the shell, since a finding is no act and no record carries it (D-1056).
 
 No operation of the catalog runs the check, so it stays off MediaService, whose public methods are
 the local API's addresses (S1 of D-1061). The core starts it after each exchange that completed,
@@ -14,7 +15,7 @@ through ``StoreCheck.start`` (UC-10 E20.1; row SC1 in docs/design/media.md).
 """
 
 import uuid
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, replace
 from functools import partial
 from typing import Final
@@ -24,7 +25,8 @@ import peewee
 from pacha.media import restore_rows, store_marks
 from pacha.media.assignment_media import access_lost_here
 from pacha.media.ports import MediaPorts
-from pacha.media.store_ports import MediaInStore, StoredFile, StoreListing
+from pacha.media.store_notices import FindingNotice, PhotoName, notice_of
+from pacha.media.store_ports import FindingNotices, MediaInStore, StoredFile, StoreListing
 from pacha.media.store_rules import (
     MARKING,
     Checked,
@@ -34,10 +36,10 @@ from pacha.media.store_rules import (
     StoreProblem,
     judge,
 )
-from pacha.media.tables import CardMediumRow, MediaRow, StoreFindingRow
+from pacha.media.tables import CardMediumRow, CardRow, MediaRow, StoreFindingRow
 from pacha.shared_kernel.enumerations import FileState, FolderKind, Role
 from pacha.shared_kernel.files import OwnRows, to_column
-from pacha.shared_kernel.identifiers import MediaId
+from pacha.shared_kernel.identifiers import MediaId, PersonId
 from pacha.shared_kernel.values import Fingerprint
 from pacha.shared_kernel.work import ThreadApart, WorkApart
 
@@ -46,6 +48,9 @@ STORE_CHECK_WORK: Final = "store check"
 
 _FOLDERS = (FolderKind.SHARED_FOLDER, FolderKind.COORDINATORS_FOLDER)
 _MARKS = sorted(problem.value for problem in MARKING)
+# SQLite refuses a query with more variables than its limit, so the names of the media that the
+# findings hold are read in groups: a store of 390,000 files may lose them all at once (QA-6).
+_NAMES_PER_READ: Final = 500
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,40 +74,50 @@ class StoreCheck:
     """
 
     def __init__(
-        self, own: OwnRows, ports: MediaPorts, listing: StoreListing, in_store: MediaInStore
+        self,
+        own: OwnRows,
+        ports: MediaPorts,
+        listing: StoreListing,
+        in_store: MediaInStore,
+        notices: FindingNotices | None,
     ) -> None:
-        """Keep the module's file and the ports that reach the store.
+        """Keep the module's file and the ports that reach the store and the coordinator.
 
         Args:
             own: The module's own file.
             ports: Media's ports; the check reads the clock and the people of the computers.
             listing: The cloud store's media files, which the adapter of ``ports.cloud`` serves.
             in_store: The media that the importing computer recorded as lying in the store.
+            notices: The Desktop shell's notices, which tell the coordinator what the check
+                found; None where no shell runs, as in some tests.
         """
         self._own = own
         self._ports = ports
         self._listing = listing
         self._in_store = in_store
+        self._notices = notices
 
     def run(self) -> StoreReport | None:
-        """Compare the store with the imports, mark and clear media, and delete the files erased.
+        """Compare the store with the imports, mark and clear media, delete the files erased, tell.
 
         Only a coordinator's computer runs the check, since only a coordinator restores a file
         or reads the report (UC-10 E20.1). The run lists the store on the caller's thread, so
-        the core starts the check through ``start`` instead.
+        the core starts the check through ``start`` instead. Once it keeps its findings, the run
+        tells the coordinator of this computer of each one through the shell (UC-10 E20.1, E24.1).
 
         Returns:
             What the run did, or None when this computer is no coordinator's or the store does
             not answer.
         """
-        if not is_coordinator(self._ports):
+        person = coordinator_here(self._ports)
+        if person is None:
             return None
         held = self._held()
         try:
             listed = self._listed()
         except ConnectionError:
             return None
-        return self._judge_and_keep(listed, held)
+        return self._judge_and_keep(person, listed, held)
 
     def start(self, apart: WorkApart) -> bool:
         """Start the check on a thread of its own, unless this computer is no coordinator's.
@@ -115,9 +130,9 @@ class StoreCheck:
         media wait for the next run, since a file still on its way is no missing file (UC-10
         E20.1). The thread apart hands back the rest: the core's thread reads the states of the
         media, judges those media against the listing, deletes the files of erased media that
-        came back and writes the findings. The states are therefore read after the listing, so a
-        record that arrived or a restore that ran meanwhile is not undone by an older reading
-        (UC-10 E20.2).
+        came back, writes the findings and tells the coordinator. The states are therefore read
+        after the listing, so a record that arrived or a restore that ran meanwhile is not undone
+        by an older reading (UC-10 E20.2).
 
         Args:
             apart: Runs work on a thread of its own.
@@ -143,18 +158,21 @@ class StoreCheck:
     ) -> None:
         """Judge a listing against the media as they are now; this runs on the core's thread."""
         # The person may have lost her access while the store was listed.
-        if is_coordinator(self._ports):
-            self._judge_and_keep(listed, held)
+        person = coordinator_here(self._ports)
+        if person is not None:
+            self._judge_and_keep(person, listed, held)
 
     def _judge_and_keep(
-        self, listed: dict[FolderKind, list[StoredFile]], held: frozenset[MediaId]
+        self, person: PersonId, listed: dict[FolderKind, list[StoredFile]], held: frozenset[MediaId]
     ) -> StoreReport:
-        """Read the media, judge them against a listing, delete what came back and keep the rest."""
+        """Read the media, judge them against a listing, delete what came back, keep and tell."""
         with self._own.bound():
             checked = _checked()
         judgement = judge(checked, listed, held)
         removed = self._remove_erased(judgement)
-        self._keep(judgement, removed)
+        found_at = str(to_column(self._ports.clock.now()))
+        self._keep(judgement, removed, found_at)
+        self._tell(person, judgement, removed, found_at)
         return StoreReport(judgement, removed)
 
     def _held(self) -> frozenset[MediaId]:
@@ -201,12 +219,29 @@ class StoreCheck:
             removed.append(finding)
         return tuple(removed)
 
-    def _keep(self, judgement: Judgement, removed: Sequence[Finding]) -> None:
+    def _tell(
+        self, person: PersonId, judgement: Judgement, removed: Sequence[Finding], found_at: str
+    ) -> None:
+        """List a notice for each finding that stands and for each file removed in this run.
+
+        A finding that stands gives the same notice at every run of its episode, so the notice
+        that an earlier run could not list returns at the next, and the shell lists each one once
+        (D-890). A file of a medium marked «borrado» gives its notice only where the check
+        deleted it, so a coordinator whose computer finds the file gone is told nothing more
+        (UC-10 E20.1, D-956).
+        """
+        if self._notices is None:
+            return
+        with self._own.bound():
+            notices = _notices_of(judgement, removed, found_at)
+        for notice in notices:
+            self._notices.tell(person, notice.kind, notice.text, notice.occasion)
+
+    def _keep(self, judgement: Judgement, removed: Sequence[Finding], found_at: str) -> None:
         """Write the findings and the marks of one run in one transaction."""
-        found_at = str(to_column(self._ports.clock.now()))
         with self._own.transaction():
             old = {row.id: row for row in StoreFindingRow.select()}
-            current = {_key_of(finding): finding for finding in judgement.findings}
+            current = _current(judgement)
             for key, finding in current.items():
                 store_marks.write_finding(
                     key, finding, found_at, removed=finding in removed, by_download=False
@@ -218,12 +253,31 @@ class StoreCheck:
                 store_marks.lift(str(medium))
 
 
+def coordinator_here(ports: MediaPorts) -> PersonId | None:
+    """Name this computer's person when she is a coordinator who keeps her access.
+
+    Only a coordinator's computer runs the check, since only a coordinator restores a file or
+    reads the report (UC-10 E20.1). She is also the one whom the check tells.
+
+    Args:
+        ports: Media's ports; the check reads the people of the computers.
+
+    Returns:
+        The person whose key this computer holds when she holds the coordinator's role now, else
+        None.
+    """
+    computers = ports.computers
+    person = computers.person_of(ports.key)
+    if person is None or access_lost_here(computers, ports.key):
+        return None
+    return person if Role.COORDINATOR in ports.people.get_person(person).roles_in_force else None
+
+
 def is_coordinator(ports: MediaPorts) -> bool:
     """Tell whether this computer's person is a coordinator who keeps her access.
 
-    Only a coordinator's computer runs the check, since only a coordinator restores a file or
-    reads the report (UC-10 E20.1). The core asks first, so a member's computer reads no folder
-    of the store for a check that it never runs.
+    The core asks first, so a member's computer reads no folder of the store for a check that it
+    never runs.
 
     Args:
         ports: Media's ports; the check reads the people of the computers.
@@ -231,11 +285,7 @@ def is_coordinator(ports: MediaPorts) -> bool:
     Returns:
         True when the key of this computer names a person who holds the coordinator's role now.
     """
-    computers = ports.computers
-    person = computers.person_of(ports.key)
-    if person is None or access_lost_here(computers, ports.key):
-        return False
-    return Role.COORDINATOR in ports.people.get_person(person).roles_in_force
+    return coordinator_here(ports) is not None
 
 
 def _key_of(finding: Finding) -> str:
@@ -243,6 +293,67 @@ def _key_of(finding: Finding) -> str:
     if finding.problem in MARKING and finding.medium is not None:
         return str(finding.medium)
     return f"{finding.folder.value}|{finding.name}"
+
+
+def _current(judgement: Judgement) -> dict[str, Finding]:
+    """Give each finding by its row; two findings that share a row keep the later one."""
+    return {_key_of(finding): finding for finding in judgement.findings}
+
+
+def _notices_of(
+    judgement: Judgement, removed: Sequence[Finding], found_at: str
+) -> list[FindingNotice]:
+    """Make the notices of one run, after its findings are kept; call it inside ``bound()``.
+
+    A mark or a planted file gives the notice of its episode, which the time of the run that
+    first found it names, so every later run names the same one. A removed file gives the notice
+    of this run, since the file is gone and no later run finds it, so a file that comes back and
+    is deleted again gives a new notice each time (UC-10 E20.1, E24.1; D-956).
+    """
+    standing = {
+        key: finding
+        for key, finding in _current(judgement).items()
+        if finding.problem is not StoreProblem.ERASED_AGAIN
+    }
+    deleted = {_key_of(finding): finding for finding in removed}
+    names = _photo_names(
+        {
+            finding.medium
+            for finding in (*standing.values(), *deleted.values())
+            if finding.medium is not None
+        }
+    )
+    # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+    first = {row.id: str(row.found_at) for row in StoreFindingRow.select()}
+
+    def named(finding: Finding) -> PhotoName | None:
+        return None if finding.medium is None else names.get(finding.medium)
+
+    return [
+        *(notice_of(key, finding, first[key], named(finding)) for key, finding in standing.items()),
+        *(notice_of(key, finding, found_at, named(finding)) for key, finding in deleted.items()),
+    ]
+
+
+def _photo_names(media: Collection[MediaId]) -> dict[MediaId, PhotoName]:
+    """Read the file and the card of each medium that a card brought; call it inside ``bound()``.
+
+    A reference photo that an expert brought has no card, so it has no name here.
+    """
+    if not media:
+        return {}
+    # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+    labels = {row.id: str(row.label) for row in CardRow.select(CardRow.id, CardRow.label)}
+    wanted = sorted(str(medium) for medium in media)
+    names: dict[MediaId, PhotoName] = {}
+    for start in range(0, len(wanted), _NAMES_PER_READ):
+        rows = CardMediumRow.select(
+            CardMediumRow.id, CardMediumRow.file_name, CardMediumRow.card
+        ).where(CardMediumRow.id.in_(wanted[start : start + _NAMES_PER_READ]))
+        # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+        for row in rows:
+            names[MediaId(uuid.UUID(row.id))] = PhotoName(str(row.file_name), labels.get(row.card))
+    return names
 
 
 def _checked() -> list[Checked]:

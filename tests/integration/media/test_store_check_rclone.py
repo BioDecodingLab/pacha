@@ -143,7 +143,7 @@ def test_the_check_marks_an_altered_file_and_reports_a_planted_one_over_rclone(
     (folders[SHARED] / MEDIA_FOLDER / str(altered)).write_bytes(b"a puma from elsewhere")
     (folders[SHARED] / MEDIA_FOLDER / "puma.jpg").write_bytes(b"a puma")
     ports = dataclasses.replace(scene.world.ports, cloud=store)
-    check = StoreCheck(scene.world.own, ports, store, scene.in_store)
+    check = StoreCheck(scene.world.own, ports, store, scene.in_store, scene.notices)
 
     report = check.run()
 
@@ -168,7 +168,7 @@ def test_the_check_deletes_the_file_of_an_erased_medium_that_came_back_over_rclo
     assert returned.exists()
     ports = dataclasses.replace(scene.world.ports, cloud=store)
 
-    report = StoreCheck(scene.world.own, ports, store, scene.in_store).run()
+    report = StoreCheck(scene.world.own, ports, store, scene.in_store, scene.notices).run()
 
     assert report is not None
     assert [finding.problem for finding in report.removed] == [StoreProblem.ERASED_AGAIN]
@@ -210,7 +210,7 @@ def test_the_check_marks_nothing_when_the_media_listing_fails_while_the_store_an
     )
     ports = dataclasses.replace(scene.world.ports, cloud=failing)
 
-    report = StoreCheck(scene.world.own, ports, failing, scene.in_store).run()
+    report = StoreCheck(scene.world.own, ports, failing, scene.in_store, scene.notices).run()
 
     assert report is None
     assert {scene.state(name) for name in scene.files} == {FileState.AVAILABLE}

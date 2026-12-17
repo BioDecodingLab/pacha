@@ -593,7 +593,7 @@ class CoordinatorsComputer:
     def check(self) -> None:
         """Run the check of the cloud store, as the core does after an exchange."""
         holder = self.holder
-        StoreCheck(holder.world.own, holder.world.ports, self.store, holder.in_store).run()
+        StoreCheck(holder.world.own, holder.world.ports, self.store, holder.in_store, None).run()
 
     def take(self) -> None:
         """Count the coordinator's own take of the batch and prepare its media."""

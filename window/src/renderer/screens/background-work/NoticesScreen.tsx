@@ -21,7 +21,7 @@ import '../../components/choice-chips.css';
 import type { components } from '../../../shared/api/schema.ts';
 import { ShellList } from '../../../shared/api/shell-lists.ts';
 import { WorkGlyph } from './glyphs.tsx';
-import { groupByDay, type NoticeDay } from './notice-view.ts';
+import { groupByDay, noticeTitle, type NoticeDay } from './notice-view.ts';
 import { NOTICES } from './texts.ts';
 import './background-work.css';
 
@@ -229,13 +229,13 @@ function NoticeGroup({
               <WorkGlyph name="bell" />
             </span>
             <div className="notice-row__texts">
-              <p className="notice-row__title">{notice.text ?? NOTICES.untitled}</p>
+              <p className="notice-row__title">{noticeTitle(notice)}</p>
               <p className="notice-row__state">{notice.read ? NOTICES.read : NOTICES.unread}</p>
             </div>
             {!notice.read && notice.notice !== null ? (
               <Button
                 variant={ButtonVariant.Soft}
-                aria-label={`${NOTICES.markOne}: ${notice.text ?? NOTICES.untitled}`}
+                aria-label={`${NOTICES.markOne}: ${noticeTitle(notice)}`}
                 onClick={() => {
                   onMark(notice.notice ?? '');
                 }}
