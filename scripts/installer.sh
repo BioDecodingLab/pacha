@@ -268,13 +268,18 @@ fi
 # own below. Peewee names no licence in its metadata, so its licence file must hold MIT.
 run pip-licenses --python "$(native "$PYTHON")" --from=mixed --with-system \
   --allow-only="$(joined "${SHIPPED_LICENCES[@]}")" \
-  --ignore-packages "${UNNAMED_LICENCES[@]}" "${LGPL_PACKAGES[@]}" "${PACKING_TOOLS[@]}"
+  --ignore-packages "${UNNAMED_LICENCES[@]}" "${LGPL_PACKAGES[@]}" "${CHOICE_PACKAGES[@]}" \
+  "${PACKING_TOOLS[@]}"
 licence_holds peewee licenses/LICENSE "$MIT_TEXT"
 # pi-heif may carry the LGPL because each library that it bundles is under the LGPL, as its own
 # notice lists them; a bundled library under the GPL, such as x265, fails here.
 run pip-licenses --python "$(native "$PYTHON")" --from=mixed --allow-only="$LGPL_LICENCE" \
   --packages "${LGPL_PACKAGES[@]}"
 [ "$(grep '^License:' "$HEIF_LICENCES/LICENSES_bundled.txt" | sort -u)" = "License: LGPLv3" ]
+# text-unidecode offers the Artistic License or the GPL, and PACHA takes the Artistic License, so
+# only its own three names pass here (TC-2; the planner's decision of 3 December 2026).
+run pip-licenses --python "$(native "$PYTHON")" --from=mixed \
+  --allow-only="$(joined "${CHOICE_LICENCES[@]}")" --packages "${CHOICE_PACKAGES[@]}"
 # PyInstaller's bootloader starts the packed core. PyInstaller's metadata names only the GPL,
 # and its licence file adds the exception that lets any program carry the bootloader.
 run pip-licenses --python "$(native "$PYTHON")" --from=mixed \

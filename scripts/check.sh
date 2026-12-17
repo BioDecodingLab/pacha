@@ -252,7 +252,7 @@ check_licences() {
   # trains downloads (S5 of D-1061).
   shipped=$(uv export --frozen --no-default-groups --group training --format requirements-txt \
     --no-emit-project --no-hashes --quiet | sed -n 's/^\([A-Za-z0-9._-]*\)==.*/\1/p' |
-    grep -vxF "${UNNAMED_LICENCES[@]/#/-e}" "${LGPL_PACKAGES[@]/#/-e}")
+    grep -vxF "${UNNAMED_LICENCES[@]/#/-e}" "${LGPL_PACKAGES[@]/#/-e}" "${CHOICE_PACKAGES[@]/#/-e}")
   for package in "${UNNAMED_LICENCES[@]}"; do
     run python -c "$READ_LICENCE" "$package" | grep -qF "$MIT_TEXT" ||
       { echo "$package: no MIT licence file"; return 1; }
@@ -262,8 +262,12 @@ check_licences() {
     --packages $shipped || return 1
   run pip-licenses --from=mixed --allow-only="$LGPL_LICENCE" --packages "${LGPL_PACKAGES[@]}" ||
     return 1
+  # text-unidecode offers the Artistic License or the GPL, and PACHA takes the Artistic License,
+  # so only its own three names pass here (TC-2; the planner's decision of 3 December 2026).
+  run pip-licenses --from=mixed --allow-only="$(joined "${CHOICE_LICENCES[@]}")" \
+    --packages "${CHOICE_PACKAGES[@]}" || return 1
   run pip-licenses --from=mixed --allow-only="$(joined "${TOOL_LICENCES[@]}")" \
-    --ignore-packages "${UNNAMED_LICENCES[@]}"
+    --ignore-packages "${UNNAMED_LICENCES[@]}" "${CHOICE_PACKAGES[@]}"
 }
 
 # The repository's README stays out: it centres the logo with HTML, which markdownlint

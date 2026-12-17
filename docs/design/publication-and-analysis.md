@@ -25,6 +25,10 @@ The following table defines each technical term this page relies on, with one ex
 | query (system operation) | A system operation that returns data and changes nothing. | `get_species_inventory` returns the species of a scope with their counts. |
 | local API | The address on this computer through which the Electron window calls the Python core. It has one address for each operation of the catalog ([D-1050](../decisions.md#technology-of-the-modules); S1 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). | `get_species_inventory` has its own address, and the window calls it to draw the inventory. |
 | GBIF | The Global Biodiversity Information Facility, the international network that publishes biodiversity data, camera-trap data among them, in standard formats such as Camtrap DP. | A package that passes `validates_against_camtrap_dp` is ready for GBIF. |
+| descriptor | The JSON file `datapackage.json` that names a package's tables, called resources, with their schemas, its licences and its metadata. | `write_package` writes it beside `deployments.csv`, `media.csv` and `observations.csv`. |
+| profile | The JSON Schema that a descriptor must satisfy; a descriptor names its profile by address in its `profile` key. | The check reads Camtrap DP's `camtrap-dp-profile.json` and reports a descriptor without `created`. |
+| table schema | The JSON file that lists the columns of a table, in order, with their types and rules. | `media-table-schema.json` lists the 11 columns of `media.csv`. |
+| staging folder | The folder of the data folder where an export builds and checks its packages before anything reaches the destination. | `Staging` gives each export a folder there and deletes it when the export ends. |
 
 ## Design classes
 
@@ -199,3 +203,23 @@ The design leaves the following points open, and the code decides them. The plan
 | The observation's identifier | A UUID derived from the sequence, the track and the behaviour value, so an export of the same facts repeats it. |
 
 The reads leave out the splits of a deployment, the median box of an observation, the classification timestamp and the behaviour spans. Each waits for the task that builds it.
+
+## What an export writes into a staging folder
+
+A package holds three tables and one descriptor: `deployments.csv`, `media.csv`, `observations.csv` and `datapackage.json`. `write_package` in `publication/camtrap_dp.py` writes them from the rows of `read_packages` and from the package's metadata: the title, the contributors, the two licences, the evidence level and the sampling design. A package for publication adds its version number, and the earlier package's identifier as `IsNewVersionOf` (UC-11 V2, Q2 to Q7 of the contract). `classifiedBy` names the method, such as «PACHA, regla de consenso v7», and `setupBy` stays empty. The writer copies no media file: a medium's row names its file. `Staging` in `publication/staging.py` gives each export a folder of its own under the staging folder that it is given, and the export builds and checks its packages there, so nothing reaches the destination before the checks pass. `Staging` deletes that folder when the export ends, and logs a file that the system refuses to delete.
+
+Validation runs without the network. Camtrap DP names its schemas by web address, and PACHA fetches no schema while it runs ([C17 of D-1066](../decisions.md#rules-of-the-code)), so the copy of Camtrap DP 1.0.2 in `publication/camtrap_dp_1_0_2/` travels with PACHA, and its README names the source and the licence of each file. `validate_package` in `publication/checks.py` checks the descriptor against the copied profile with `jsonschema`, each resource of the descriptor against the entry that the writer declares, and each table against its copied schema with `frictionless`, the validator that [D-1050](../decisions.md#technology-of-the-modules) names. The check registers the copies under the addresses that the standard uses. A package leaves only with zero problems. Each problem names the file, the row, the column and the deployment, so a camera tilt of 120 degrees fails as «deployments.csv, row 3 (deployment ST09_R1), cameraTilt» (UC-11 E3, QA-7).
+
+The design leaves the following points open, and the code decides them. The planner may reopen each ([D-1114](../decisions.md#how-the-coding-runs)):
+
+| Point | Decision of the code |
+|---|---|
+| The place of a deployment | The table writes the station's generalised place, or its exact place when the package carries exact places. The rules for what leaves round the place and give its uncertainty, which the writer records as given. |
+| A tilt, a heading and a delay | Each is a whole number, rounded to the nearest and with half going to the even neighbour, because Camtrap DP's columns are integers. A value outside the standard's range fails the validation. |
+| A contributor's role | The role is one of Camtrap DP's five when its name matches, ignoring case and separators, and «contributor» otherwise. |
+| A licence's name | «CC0», «CC BY 4.0» and «CC BY-NC 4.0» become «CC0-1.0», «CC-BY-4.0» and «CC-BY-NC-4.0», as the Data Package standard names them. Any other text keeps its words in the title and takes a name of letters, digits, «-», «.» and «_», such as «Internal-use-only». |
+| A file's `filePublic` | The column is true only when Media allows the file and no mark not public holds. |
+| A media type | The type comes from the file's extension, and an unknown extension gives «image/*» or «video/*» by the medium's kind. |
+| The tags of an observation | Each tag is a «name:value» pair, with a pipe between two pairs, and a pipe inside a text becomes a slash. |
+| A deployment's comments | The comments say «parcial» when a period cut the deployment, and name each other design whose package holds it ([D-764](../decisions.md#phase-2-requirements-september-to-november-2026), [D-766](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| A deployment that still runs | The deployment has no end, which Camtrap DP requires, so the validation names it. |

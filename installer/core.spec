@@ -28,6 +28,15 @@ analysis = Analysis(
     # uvicorn picks its HTTP and WebSocket protocols by name when it starts, so no import
     # statement names them; the core asks for the sans-I/O WebSocket of websockets.
     hiddenimports=["uvicorn.protocols.websockets.websockets_sansio_impl"],
+    # An export validates each package against the copy of Camtrap DP 1.0.2 that sits in this
+    # folder of JSON files, which no import statement names, so the recipe packs it as data
+    # beside the module that reads it (QA-7, C17 of D-1066).
+    datas=[
+        (
+            str(REPOSITORY / "src" / "pacha" / "publication" / "camtrap_dp_1_0_2"),
+            "pacha/publication/camtrap_dp_1_0_2",
+        )
+    ],
     noarchive=False,
 )
 archive = PYZ(analysis.pure)
