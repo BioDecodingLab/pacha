@@ -588,7 +588,9 @@ def test_a_coordinators_folder_that_this_computer_does_not_reach_is_left_unread(
     scene.remove(GPS_PHOTO, COORDINATORS)
     listing = _WithoutTheCoordinatorsFolder(scene.world.cloud)
 
-    report = StoreCheck(scene.world.own, scene.world.ports, listing, scene.in_store).run()
+    check = StoreCheck(scene.world.own, scene.world.ports, listing, scene.in_store, scene.notices)
+
+    report = check.run()
 
     assert report is not None
     assert scene.state(PLAIN) is UNVERIFIED

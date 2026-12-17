@@ -1,10 +1,12 @@
-"""The notices about the cloud store, which Synchronisation and membership hands to the shell.
+"""The notices about the cloud store, which two modules hand to the shell.
 
 A full store, a store whose room runs out and a shared drive near its item limit concern every
 coordinator, and each coordinator's computer finds the state at her own exchange (UC-10 E3.2,
-E27.1; D-591). So does a record file that fails the arrival check (UC-10 E13 to E16, E21, E22).
-No record carries these findings, so the exchange hands each notice here, and only the shell's
-code writes the shell's file (D-1057, D-1059).
+E27.1; D-591). So does a record file that fails the arrival check (UC-10 E13 to E16, E21, E22),
+and so does a medium that is missing or altered, a file that no import names and a deleted file
+that came back, which the check of Media finds (UC-10 E20.1, E24.1). No record carries these
+findings, so the exchange and the check hand each notice here, and only the shell's code writes
+the shell's file (D-1057, D-1059).
 """
 
 import uuid
@@ -16,13 +18,18 @@ from pacha.shared_kernel.identifiers import PersonId
 from pacha.shared_kernel.services import TrustedClock
 
 # The notice's identifier comes from its kind, its person and its occasion: the episode of the
-# store's state, or the file that failed the check. Each exchange of one occasion therefore lists
-# the notice once, and a rebuilt file lists it again unread.
+# store's state, the file that failed the check, or the episode of a finding on a medium. Each
+# exchange of one occasion therefore lists the notice once, and a rebuilt file lists it again
+# unread.
 _STORE_NOTICES: Final = uuid.UUID("5d0c9f6e-2a41-4b8e-9c37-81e4a6f2b0d3")
 
 
 class ShellStoreNotices:
-    """Lists the store's notices in the shell's own file; serves ``StoreNotices``."""
+    """Lists the store's notices in the shell's own file.
+
+    It serves the port ``StoreNotices`` of Synchronisation and membership and the port
+    ``FindingNotices`` of Media, whose ``tell`` takes the same arguments.
+    """
 
     def __init__(self, own: OwnFile, clock: TrustedClock) -> None:
         """Write the notices into the shell's file.
@@ -40,10 +47,12 @@ class ShellStoreNotices:
         Args:
             person: The coordinator whose computer found the state or the file.
             kind: StoreFull, RoomRunningOut or ItemsRemaining for the room; RecordFileRejected,
-                RecordFileMissing, FileNameMismatch or MisplacedFile for a file.
+                RecordFileMissing, FileNameMismatch or MisplacedFile for a record file;
+                MediumMissingOrAltered, UnimportedFile or CopyRemoved for a medium file.
             text: What the notice names, such as the items that remain; None for nothing.
-            occasion: Names what the notice is about, such as the time the store became full or
-                the key, folder and number of a file.
+            occasion: Names what the notice is about, such as the time the store became full, the
+                key, folder and number of a record file, or the problem, the finding and the time
+                of the run that first found it.
         """
         notice = str(uuid.uuid5(_STORE_NOTICES, f"{kind.value}|{person}|{occasion}"))
         raised_at = to_column(self._clock.now())

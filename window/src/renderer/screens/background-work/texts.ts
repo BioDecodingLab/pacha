@@ -348,3 +348,61 @@ export const NOTICES = {
   footnote:
     'Con «Solo sin leer», un aviso que marcas como leído sale de la lista; con «Todos», sigue en ella, marcado como leído. Tus marcas de lectura quedan solo en tu computadora; nadie más las ve.',
 } as const;
+
+/**
+ * The parts of the text that the check of the cloud store gives its notices (UC-10 E20, E24).
+ *
+ * The core writes no screen text, so each notice of the check carries these keys as JSON and
+ * the window words them here (row SC11 of the Media design).
+ */
+export interface StoreFinding {
+  /** What the check found: «Missing», «Altered», «Planted» or «ErasedAgain». */
+  readonly problem: string;
+  /** The folder of the cloud store that holds the file: «SharedFolder» or «CoordinatorsFolder». */
+  readonly folder: string;
+  /** The file's name in the store. */
+  readonly name: string;
+  /** The photo's name on its card, when an import names it. */
+  readonly file: string | null;
+  /** The card's label, when a card holds the photo. */
+  readonly card: string | null;
+}
+
+const STORE_FOLDERS: Readonly<Record<string, string>> = {
+  SharedFolder: 'la carpeta compartida',
+  CoordinatorsFolder: 'la carpeta de la coordinación',
+};
+
+/** The photo or the file that a finding names, and the pronoun that stands for it. */
+function findingSubject(finding: StoreFinding): { readonly phrase: string; readonly it: string } {
+  if (finding.file === null) {
+    return { phrase: `el archivo ${finding.name}`, it: 'lo' };
+  }
+  const card = finding.card === null ? '' : ` de la tarjeta ${finding.card}`;
+  return { phrase: `la foto ${finding.file}${card}`, it: 'la' };
+}
+
+/**
+ * Words a notice of the check of the cloud store in Spanish (UC-10 E20, E24).
+ *
+ * @param finding - The keys that the notice's text carries.
+ * @returns The sentences of the notice, or null for a problem that this window does not know.
+ */
+export function storeFindingText(finding: StoreFinding): string | null {
+  const folder = STORE_FOLDERS[finding.folder] ?? 'el almacenamiento';
+  const { phrase, it } = findingSubject(finding);
+  const subject = `${phrase.charAt(0).toUpperCase()}${phrase.slice(1)}`;
+  switch (finding.problem) {
+    case 'Missing':
+      return `Falta ${phrase} en ${folder}. PACHA ${it} marcó sin verificar.`;
+    case 'Altered':
+      return `${subject} cambió en ${folder}. PACHA ${it} marcó sin verificar.`;
+    case 'Planted':
+      return `Ninguna importación nombra ${phrase}, que está en ${folder}. PACHA ${it} ignora y ${it} deja allí.`;
+    case 'ErasedAgain':
+      // The store does not say who put the file back, so the sentence names no one (D-956).
+      return `${subject}, que se borró con «Borrar el archivo», reapareció en ${folder}. PACHA ${it} borró otra vez.`;
+    default:
+      return null;
+  }
+}

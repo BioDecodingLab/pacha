@@ -12,8 +12,9 @@ tests decide when a task is done (D-1114). Each step waits for the following tas
 - V3, the list of the media still waiting: tasks S7 and Q-S.
 - V3, the check that no photo is missing before the card's media record: task M10.
 - V3, the videos of the card and the record that its media are in the store: task S7.
-- E20 and E24, the notice that tells the coordinators about what the check of the store found
-  (see uc_10_store).
+
+The steps of E20 and E24 that tell the coordinators about what the check of the store found run in
+uc_10_store, through the shell's ``list_notices``.
 """
 
 import datetime as dt

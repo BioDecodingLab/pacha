@@ -12,7 +12,7 @@ from typing import Protocol
 from pacha.media.adapters import ADAPTERS as MEDIA_ADAPTERS
 from pacha.media.ports import MediaPorts
 from pacha.media.store_check import StoreCheck, is_coordinator
-from pacha.media.store_ports import StoreListing
+from pacha.media.store_ports import FindingNotices, StoreListing
 from pacha.shared_kernel.files import OwnRows
 from pacha.shared_kernel.work import WorkApart
 
@@ -35,7 +35,11 @@ class StoreReach(Protocol):
 
 
 def store_check_start(
-    own: OwnRows, ports: MediaPorts, cloud: StoreReach, apart: WorkApart
+    own: OwnRows,
+    ports: MediaPorts,
+    cloud: StoreReach,
+    apart: WorkApart,
+    notices: FindingNotices | None,
 ) -> Callable[[], bool]:
     """Make the start that the core calls after each exchange that completed.
 
@@ -50,6 +54,8 @@ def store_check_start(
         ports: Media's ports.
         cloud: The cloud store that follows the sign-in.
         apart: Runs long work on a thread of its own (D-1059).
+        notices: The Desktop shell's notices, which tell the coordinator what the check found
+            (UC-10 E20.1, E24.1); None where no shell runs.
 
     Returns:
         The start, which gives True when a check started.
@@ -62,7 +68,7 @@ def store_check_start(
             listing = cloud.listing_now()
         except ConnectionError:
             return False
-        check = StoreCheck(own, ports, listing, MEDIA_ADAPTERS.in_store(own))
+        check = StoreCheck(own, ports, listing, MEDIA_ADAPTERS.in_store(own), notices)
         return check.start(apart)
 
     return start

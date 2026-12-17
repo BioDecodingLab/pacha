@@ -4,10 +4,10 @@ Media's file holds three invented photos of one card, each covered by a CardUplo
 that rclone reads holds the photos where the upload of D-227 puts them. Someone replaces the
 second photo. The core starts the check on a thread apart, and the test runs the steps that the
 thread hands back, as ``CoreThread`` does on the core's thread. The coordinator's computer marks
-the replaced photo unverified, a member's computer checks nothing, and a computer that reaches no
-store changes nothing (UC-10 E20.1, E20.2; QA-9). A tick of the core's thread after a completed
-exchange runs the same start, and the first start after a founding reads the key that the
-founding made.
+the replaced photo unverified and lists one notice for her in the shell's file, a member's computer
+checks nothing and lists none, and a computer that reaches no store changes nothing (UC-10 E20.1,
+E20.2, E24.1; QA-9). A tick of the core's thread after a completed exchange runs the same start,
+and the first start after a founding reads the key that the founding made.
 """
 
 import dataclasses
@@ -172,12 +172,13 @@ def _parts_of(
     return parts_of
 
 
-def _person(files: ModuleFiles, role: Role) -> None:
-    """Give this computer's key a person who holds one role."""
+def _person(files: ModuleFiles, role: Role) -> PersonId:
+    """Give this computer's key a person who holds one role, and name her."""
     person = PersonId(uuid.uuid4())
     files.arrange(Module.SYNCHRONISATION, "person", {"id": person, "status": PersonStatus.ACTIVE})
     files.arrange(Module.SYNCHRONISATION, "role_grant", grant_row(person, role))
     files.arrange(Module.SYNCHRONISATION, "computer_key", {"computer_key": KEY, "person": person})
+    return person
 
 
 @dataclass(frozen=True)
@@ -187,10 +188,12 @@ class _Outcome:
     Attributes:
         started: Whether the start began a check on a thread apart.
         kept: Each medium's state, then each finding's problem, as Media's file holds them.
+        listed: The person and the kind of each notice in the shell's file.
     """
 
     started: bool
     kept: list[tuple[str, str]]
+    listed: list[tuple[str, str]]
 
 
 def _kept(store: _Store) -> list[tuple[str, str]]:
@@ -201,6 +204,13 @@ def _kept(store: _Store) -> list[tuple[str, str]]:
         # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
         found = [(r.id, r.problem) for r in StoreFindingRow.select().order_by(StoreFindingRow.id)]
     return [*marked, *found]
+
+
+def _listed(store: _Store) -> list[tuple[str, str]]:
+    """Read the person and the kind of each notice in the shell's file."""
+    with closing(sqlite3.connect(store.files.path(Module.DESKTOP_SHELL))) as shell:
+        rows = shell.execute("SELECT person, kind FROM notice ORDER BY kind, person").fetchall()
+    return [(str(person), str(kind)) for person, kind in rows]
 
 
 def _after_an_exchange(
@@ -222,7 +232,7 @@ def _after_an_exchange(
         started = core.apart.runs(STORE_CHECK_WORK)
         meanwhile()
         _run_the_handed_back_steps(core)
-    return _Outcome(started, _kept(store))
+    return _Outcome(started, _kept(store), _listed(store))
 
 
 def _run_the_handed_back_steps(core: Core) -> None:
@@ -250,6 +260,17 @@ def test_after_an_exchange_a_coordinators_computer_marks_the_replaced_photo(
     ]
 
 
+def test_an_altered_file_lists_one_notice_for_the_coordinator(
+    store: _Store, rclone: RcloneControl
+) -> None:
+    coordinator = _person(store.files, Role.COORDINATOR)
+    store.altered().write_bytes(b"a photo of a puma from elsewhere")
+
+    outcome = _after_an_exchange(store, rclone)
+
+    assert outcome.listed == [(str(coordinator), "MediumMissingOrAltered")]
+
+
 def test_after_an_exchange_a_members_computer_checks_nothing(
     store: _Store, rclone: RcloneControl
 ) -> None:
@@ -258,7 +279,7 @@ def test_after_an_exchange_a_members_computer_checks_nothing(
 
     outcome = _after_an_exchange(store, rclone)
 
-    assert (outcome.started, outcome.kept) == (False, _unchecked())
+    assert (outcome.started, outcome.kept, outcome.listed) == (False, _unchecked(), [])
 
 
 def test_a_person_who_loses_her_role_while_the_store_is_listed_leaves_the_media_as_they_were(

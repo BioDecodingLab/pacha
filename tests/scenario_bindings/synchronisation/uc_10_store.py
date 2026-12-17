@@ -1,34 +1,34 @@
 """The steps of UC-10 that check the media in the cloud store: flows E20 and E24.
 
 Greta's computer runs a real Media over an invented card of three photos and a second card of three
-photos, whose files lie in a fake of the cloud store as an import's upload leaves them (D-584). The
-check runs through ``StoreCheck`` over Media's own file. The Given step makes the importing
-computer's CardUpload record arrive, as its next record file brings it (UC-10 V3, step 2), and
-Media's subscriber derives from it which media the store must hold. The core starts the check after
-each exchange (task M10-RUN); the scenario starts it by hand. Every step's text is the feature
-file's.
+photos, whose files lie in a fake of the cloud store as an import's upload leaves them (D-584), and
+a backup of both cards on one disk. The check runs through ``StoreCheck`` over Media's own file. The
+Given step makes the importing computer's CardUpload record arrive, as its next record file brings
+it (UC-10 V3, step 2), and Media's subscriber derives from it which media the store must hold. The
+core starts the check after each exchange (task M10-RUN); the scenario starts it by hand. Every
+step's text is the feature file's.
 
-A step whose effect another task builds reports pending where the scenario reaches it (D-1114).
-Both flows reach the following one, after the check marked or reported what it found:
-
-- The notice that tells the coordinators. The Desktop shell lists a notice only for a record, the
-  check writes none (UC-10 E20.2: no record changes), and task M10-NOTICE lists a notice from the
-  finding that the check keeps in Media's file.
+PACHA tells the coordinators through the port ``FindingNotices``, which the Desktop shell serves
+(task M10-NOTICE). The scenario plugs the shell's adapter into it over a shell file of its own, and
+each step that names a notice reads it through the shell's ``list_notices``.
 """
 
+import datetime as dt
+import json
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Final, NoReturn
+from typing import TYPE_CHECKING, Final
 
-import pytest
-
+from pacha.desktop_shell.store_notices import ShellStoreNotices
 from pacha.shared_kernel.dtos import FilePlacement
-from pacha.shared_kernel.enumerations import FileState, SynchronisationTrigger
+from pacha.shared_kernel.enumerations import FileState, NoticeKind, SynchronisationTrigger
 from tests.acceptance.steps.scenario import Step
+from tests.contract_bindings.media.backups import PASSWORD, BackupScene
 from tests.support.clock import START
+from tests.support.desktop_shell import ShellSetup, shell_in
 from tests.support.media_world import MediaWorld, burst, deployment_view, local
-from tests.support.restores import SECOND_DEPLOYMENT
-from tests.support.store_check import StoreScene
+from tests.support.restores import SECOND_DEPLOYMENT, RestoreScene
+from tests.support.store_check import COORDINATORS, SHARED, StoreScene
 
 if TYPE_CHECKING:
     from tests.scenario_bindings.synchronisation.uc_10 import Uc10World
@@ -40,10 +40,6 @@ _CARD: Final = "/cards/CAM03_R1"
 _ERASED_CARD: Final = "/cards/CAM09"
 _PHOTOS: Final = ("IMG_0001.JPG", "IMG_0002.JPG", "IMG_0003.JPG")
 _ERASED: Final = ("IMG_0101.JPG", "IMG_0102.JPG", "IMG_0103.JPG")
-_NOTICE_TASK: Final = (
-    "task M10-NOTICE, which lists a notice for the check's finding, since the Desktop shell lists "
-    "a notice only for a record and the check writes none"
-)
 
 type Handler = Callable[["Uc10World", Step], bool]
 
@@ -54,11 +50,17 @@ class StoreEpisode:
 
     Attributes:
         scene: The scene that uploads, spoils and checks.
+        restore: The scene that restores from the backup of both cards.
+        shell: The Desktop shell, whose file lists the notices that the check tells.
         replaced: The photo of the first card that someone replaced, once a step did.
+        records: How many records Media had written before the check ran.
     """
 
     scene: StoreScene
+    restore: RestoreScene
+    shell: ShellSetup
     replaced: str | None = None
+    records: int = 0
 
     @property
     def altered(self) -> str:
@@ -76,7 +78,13 @@ def _open(world: "Uc10World") -> StoreEpisode:
     _import_cards(media)
     scene = StoreScene.over(media)
     scene.upload()
-    world.store = StoreEpisode(scene)
+    restore = RestoreScene(BackupScene(media))
+    restore.back_up()
+    shell_folder = world.computers["greta"].folder / "shell-world"
+    shell_folder.mkdir()
+    shell = world.keep_open(shell_in(shell_folder))
+    scene.notices.onward = ShellStoreNotices(shell.own, shell.clock)
+    world.store = StoreEpisode(scene, restore, shell)
     return world.store
 
 
@@ -100,8 +108,11 @@ def _burst(names: tuple[str, ...], day: int) -> list[tuple[str, bytes]]:
     return list(zip(names, burst(local(2025, 10, day, 9, 0), [2, 2]).values(), strict=True))
 
 
-def _pending(step: Step, what: str) -> NoReturn:
-    pytest.skip(f"pending: the step «{step.text}» of UC-10 {step.flow} waits for {what}")
+def _told(episode: StoreEpisode) -> set[tuple[NoticeKind, str, str]]:
+    """Read Greta's notices through the shell: each one's kind, problem and photo or file."""
+    notices = episode.shell.service.list_notices(episode.scene.world.coordinator, None)
+    named = [(notice.kind, json.loads(notice.text or "{}")) for notice in notices]
+    return {(kind, keys["problem"], keys.get("file", keys["name"])) for kind, keys in named}
 
 
 def _the_importing_computer_recorded_the_card(world: "Uc10World", _step: Step) -> bool:
@@ -126,8 +137,11 @@ def _someone_replaces_the_third_photo(world: "Uc10World", _step: Step) -> bool:
 def _synchronise_then_check(world: "Uc10World") -> bool:
     """Run Greta's exchange, then the check that follows it (UC-10 main.1, E20.1)."""
     episode = _open(world)
+    episode.records = len(episode.scene.world.outbox.appended)
     world.computers["greta"].synchronise(SynchronisationTrigger.REQUEST)
-    return episode.scene.run() is not None
+    checked = episode.scene.run() is not None
+    episode.shell.clock.advance(dt.timedelta(minutes=5))
+    return checked
 
 
 def _greta_synchronises(world: "Uc10World", _step: Step) -> bool:
@@ -139,13 +153,100 @@ def _the_fingerprint_no_longer_matches(world: "Uc10World", _step: Step) -> bool:
     return episode.scene.findings() == [("Altered", episode.altered)]
 
 
-def _the_coordinators_are_told_and_the_photo_is_unverified(world: "Uc10World", step: Step) -> bool:
+def _the_coordinators_are_told_and_the_photo_is_unverified(world: "Uc10World", _step: Step) -> bool:
     episode = _open(world)
     scene = episode.scene
     marked = scene.state(_PHOTOS[2]) is FileState.UNVERIFIED and not scene.offered(_PHOTOS[2])
     assert marked, "the check did not mark the replaced photo, so no batch may offer it"
     assert scene.state(_PHOTOS[0]) is FileState.AVAILABLE
-    _pending(step, _NOTICE_TASK)
+    return _told(episode) == {(NoticeKind.MEDIUM_MISSING_OR_ALTERED, "Altered", _PHOTOS[2])}
+
+
+def _no_computer_receives_the_altered_file_and_no_record_changes(
+    world: "Uc10World", _step: Step
+) -> bool:
+    episode = _open(world)
+    scene = episode.scene
+    # A computer receives only the media of a batch, and no batch offers a marked medium (UC-06 E5).
+    return not scene.offered(_PHOTOS[2]) and len(scene.world.outbox.appended) == episode.records
+
+
+def _nothing_is_reported_about_the_erased_photos(world: "Uc10World", _step: Step) -> bool:
+    episode = _open(world)
+    files = {file for _, _, file in _told(episode)}
+    reported = [problem for problem, _ in episode.scene.findings() if problem == "ErasedAgain"]
+    return not files & set(_ERASED) and not reported
+
+
+def _greta_restores(world: "Uc10World", _step: Step) -> bool:
+    episode = _open(world)
+    media = episode.scene.world
+    media.shell.later()
+    media.service.restore_from_backup(
+        media.coordinator, episode.restore.request(whole=True), PASSWORD
+    )
+    media.shell.later()
+    return True
+
+
+def _the_photo_is_verified_again(world: "Uc10World", _step: Step) -> bool:
+    scene = _open(world).scene
+    return scene.findings() == [] and scene.offered(_PHOTOS[2])
+
+
+def _the_restore_skips_the_erased_photos(world: "Uc10World", _step: Step) -> bool:
+    scene = _open(world).scene
+    states = {scene.state(name) for name in _ERASED}
+    return states == {FileState.ERASED} and not any(
+        (scene.medium(name), folder) in scene.world.cloud.restored
+        for name in _ERASED
+        for folder in (SHARED, COORDINATORS)
+    )
+
+
+def _someone_deletes_another_photo(world: "Uc10World", _step: Step) -> bool:
+    _open(world).scene.remove(_PHOTOS[1])
+    return True
+
+
+def _that_photo_is_missing_and_the_coordinators_are_told(world: "Uc10World", _step: Step) -> bool:
+    episode = _open(world)
+    scene = episode.scene
+    missing = scene.findings() == [("Missing", str(scene.medium(_PHOTOS[1])))]
+    return missing and _told(episode) == {
+        (NoticeKind.MEDIUM_MISSING_OR_ALTERED, "Altered", _PHOTOS[2]),
+        (NoticeKind.MEDIUM_MISSING_OR_ALTERED, "Missing", _PHOTOS[1]),
+    }
+
+
+def _that_photo_is_verified_again(world: "Uc10World", _step: Step) -> bool:
+    scene = _open(world).scene
+    return scene.state(_PHOTOS[1]) is FileState.AVAILABLE and scene.findings() == []
+
+
+def _someone_uploads_an_erased_photo_again(world: "Uc10World", _step: Step) -> bool:
+    episode = _open(world)
+    scene = episode.scene
+    scene.world.shell.later()
+    scene.world.cloud.restored[scene.medium(_ERASED[0]), SHARED] = scene.files[_ERASED[0]]
+    return _synchronise_then_check(world)
+
+
+def _greta_deletes_it_from_drive(world: "Uc10World", _step: Step) -> bool:
+    scene = _open(world).scene
+    medium = scene.medium(_ERASED[0])
+    return (medium, SHARED) not in scene.world.cloud.restored and scene.world.cloud.deleted == [
+        (SHARED, str(medium))
+    ]
+
+
+def _the_coordinators_are_told_of_the_deleted_photo(world: "Uc10World", _step: Step) -> bool:
+    return (NoticeKind.COPY_REMOVED, "ErasedAgain", _ERASED[0]) in _told(_open(world))
+
+
+def _no_computer_receives_the_erased_photo(world: "Uc10World", _step: Step) -> bool:
+    scene = _open(world).scene
+    return scene.state(_ERASED[0]) is FileState.ERASED and not scene.offered(_ERASED[0])
 
 
 def _someone_drops_a_puma_photo(world: "Uc10World", _step: Step) -> bool:
@@ -164,10 +265,16 @@ def _the_photo_is_ignored(world: "Uc10World", _step: Step) -> bool:
     )
 
 
-def _the_coordinators_are_told_where_it_is(world: "Uc10World", step: Step) -> bool:
-    scene = _open(world).scene
-    assert ("Planted", "puma.jpg") in scene.findings(), "the check kept no place for the photo"
-    _pending(step, _NOTICE_TASK)
+def _the_coordinators_are_told_where_it_is(world: "Uc10World", _step: Step) -> bool:
+    episode = _open(world)
+    assert ("Planted", "puma.jpg") in episode.scene.findings(), "the check kept no place for it"
+    notices = episode.shell.service.list_notices(episode.scene.world.coordinator, None)
+    return [(notice.kind, json.loads(notice.text or "{}")) for notice in notices] == [
+        (
+            NoticeKind.UNIMPORTED_FILE,
+            {"problem": "Planted", "folder": "SharedFolder", "name": "puma.jpg"},
+        )
+    ]
 
 
 GIVEN: Final[Mapping[str, Handler]] = {
@@ -184,6 +291,12 @@ WHEN: Final[Mapping[str, Handler]] = {
     "someone drops a photo of a puma into the folder of card CAM03_R1 in Drive": (
         _someone_drops_a_puma_photo
     ),
+    "Greta restores the original from the verified backup": _greta_restores,
+    "someone deletes another photo of card CAM03_R1 from Drive": _someone_deletes_another_photo,
+    "Greta restores that photo from the verified backup": _greta_restores,
+    "on 20 March someone uploads one of the 3 erased photos to Drive again": (
+        _someone_uploads_an_erased_photo_again
+    ),
 }
 THEN: Final[Mapping[str, Handler]] = {
     "Greta's computer finds that the fingerprint Drive gives for that file no longer matches the "
@@ -191,6 +304,22 @@ THEN: Final[Mapping[str, Handler]] = {
     "PACHA tells the coordinators and marks the photo unverified, so that no batch offers it": (
         _the_coordinators_are_told_and_the_photo_is_unverified
     ),
+    "PACHA sends the altered file to no computer, and no record changes": (
+        _no_computer_receives_the_altered_file_and_no_record_changes
+    ),
+    "PACHA reports nothing about the 3 erased photos of CAM09": (
+        _nothing_is_reported_about_the_erased_photos
+    ),
+    "the photo is verified again": _the_photo_is_verified_again,
+    "the restore skips the 3 erased photos": _the_restore_skips_the_erased_photos,
+    "Greta's computer finds that photo missing, and PACHA tells the coordinators": (
+        _that_photo_is_missing_and_the_coordinators_are_told
+    ),
+    "that photo is verified again": _that_photo_is_verified_again,
+    "Greta's computer deletes it from Drive at its next synchronisation, though its fingerprint "
+    "matches its import record": _greta_deletes_it_from_drive,
+    "PACHA tells the coordinators": _the_coordinators_are_told_of_the_deleted_photo,
+    "no computer receives the photo": _no_computer_receives_the_erased_photo,
     "PACHA ignores the photo, since no import record names it": _the_photo_is_ignored,
     "PACHA tells Greta, a coordinator, where the photo is": _the_coordinators_are_told_where_it_is,
 }

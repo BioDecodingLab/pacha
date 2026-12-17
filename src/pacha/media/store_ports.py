@@ -1,18 +1,19 @@
-"""The ports of the check of the cloud store: what lies there, and which media it must hold.
+"""The ports of the check of the cloud store: its files, its media and the notices it gives.
 
 The check compares the files that lie in the cloud store's media folders with the fingerprints
 that each import recorded (UC-10 E20, E24; D-584). It reads the store through ``StoreListing``
 and asks ``MediaInStore`` which media the importing computer recorded as lying there, because a
-computer looks for a missing or altered file only once that record exists (UC-10 E20.1). Both are
-protocols, so a test plugs in a fake (C12 of D-1066).
+computer looks for a missing or altered file only once that record exists (UC-10 E20.1). It tells
+the coordinator of its computer through ``FindingNotices``, which the Desktop shell serves. All
+three are protocols, so a test plugs in a fake (C12 of D-1066).
 """
 
 from collections.abc import Collection
 from dataclasses import dataclass
 from typing import Protocol
 
-from pacha.shared_kernel.enumerations import FolderKind
-from pacha.shared_kernel.identifiers import MediaId
+from pacha.shared_kernel.enumerations import FolderKind, NoticeKind
+from pacha.shared_kernel.identifiers import MediaId, PersonId
 
 
 @dataclass(frozen=True, slots=True)
@@ -90,4 +91,31 @@ class MediaInStore(Protocol):
 
         Returns:
             The media with that record.
+        """
+
+
+class FindingNotices(Protocol):
+    """Lists a notice about what the check found for this computer's coordinator in the shell.
+
+    A finding is no act, so no record carries it (D-1056), and the Desktop shell keeps its notices
+    in its own file (D-1059): the check hands each notice over and never writes that file. The
+    shell's adapter ``ShellStoreNotices`` serves the port, as it serves the store's room and the
+    record files that fail the arrival check (UC-10 E20.1, E24.1).
+
+    Design source: C12 of D-1066 (a protocol for every outside service).
+    """
+
+    def tell(self, person: PersonId, kind: NoticeKind, text: str, occasion: str) -> None:
+        """List a notice once for each occasion of its kind.
+
+        Steps that call it: StoreCheck.run and StoreCheck.start, after the run keeps its findings.
+
+        Args:
+            person: The coordinator whose computer ran the check.
+            kind: MediumMissingOrAltered for a medium that is missing or altered, UnimportedFile
+                for a file that no import names, CopyRemoved for a file of a medium marked
+                «borrado» that the check deleted.
+            text: What the notice names, as the JSON of ``FindingNotice.text``.
+            occasion: Names the episode of the finding, so a second run that finds the same
+                problem lists nothing new.
         """

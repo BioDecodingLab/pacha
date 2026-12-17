@@ -5,9 +5,18 @@
  */
 
 import type { components } from '../../../shared/api/schema.ts';
-import { NOTICES } from './texts.ts';
+import { NOTICES, storeFindingText, type StoreFinding } from './texts.ts';
 
 type Notice = components['schemas']['Notice'];
+
+// The kinds under which the check of the cloud store lists its notices (UC-10 E20, E24). Two of
+// them serve other notices too, whose text is no JSON, so a text that does not read as a finding
+// keeps its words (SC19 of the Media design).
+const STORE_FINDING_KINDS: ReadonlySet<string> = new Set([
+  'MediumMissingOrAltered',
+  'UnimportedFile',
+  'CopyRemoved',
+]);
 
 /** The notices of one day, under the day's heading. */
 export interface NoticeDay {
@@ -93,4 +102,58 @@ export function groupByDay(notices: readonly Notice[], now: Date): readonly Noti
     }
   }
   return days;
+}
+
+function textOf(keys: Readonly<Record<string, unknown>>, key: string): string | null {
+  const value = keys[key];
+  return typeof value === 'string' ? value : null;
+}
+
+/**
+ * Reads the text of a notice of the check of the cloud store.
+ *
+ * @param text - The notice's text.
+ * @returns The finding's keys, or null when the text is no finding of the check.
+ */
+export function readStoreFinding(text: string | null): StoreFinding | null {
+  if (text === null) {
+    return null;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== 'object' || parsed === null) {
+    return null;
+  }
+  const keys = parsed as Readonly<Record<string, unknown>>;
+  const problem = textOf(keys, 'problem');
+  const folder = textOf(keys, 'folder');
+  const name = textOf(keys, 'name');
+  if (problem === null || folder === null || name === null) {
+    return null;
+  }
+  return { problem, folder, name, file: textOf(keys, 'file'), card: textOf(keys, 'card') };
+}
+
+/**
+ * Gives the words that a notice's row shows.
+ *
+ * A notice of the check of the cloud store is worded in Spanish from its keys. Any other notice
+ * shows the text the core gave it, and a notice without text shows «Aviso de PACHA».
+ *
+ * @param notice - The notice.
+ * @returns The title of its row.
+ */
+export function noticeTitle(notice: Notice): string {
+  if (STORE_FINDING_KINDS.has(notice.kind)) {
+    const finding = readStoreFinding(notice.text);
+    const words = finding === null ? null : storeFindingText(finding);
+    if (words !== null) {
+      return words;
+    }
+  }
+  return notice.text ?? NOTICES.untitled;
 }

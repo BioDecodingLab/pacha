@@ -9,6 +9,7 @@ import { LocalApiProvider } from '../../api/LocalApiContext.tsx';
 import { ShellList } from '../../../shared/api/shell-lists.ts';
 import { BackgroundWorkTools } from './BackgroundWorkTools.tsx';
 import {
+  aNotice,
   aTask,
   CANCEL_TASKS,
   FAILED_TASKS,
@@ -395,6 +396,25 @@ describe('the notices screen', () => {
       'aria-checked',
       'true',
     );
+  });
+
+  it('words a notice of the check of the cloud store in Spanish (UC-10 E24)', async () => {
+    const planted = {
+      ...aNotice('00000000-0000-4000-8000-000000000301', 'x', NOW),
+      kind: 'UnimportedFile' as const,
+      text: '{"folder":"SharedFolder","name":"puma.jpg","problem":"Planted"}',
+    };
+    const api = new FakeLocalApi().answer('/desktop_shell/list_notices', {
+      outcome: 'done',
+      answer: [planted],
+    });
+    const words =
+      'Ninguna importación nombra el archivo puma.jpg, que está en la carpeta compartida. PACHA lo ignora y lo deja allí.';
+
+    render(withCore(api, <NoticesScreen now={NOW} />));
+
+    expect(await screen.findByText(words)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: `Marcar como leído: ${words}` })).toBeInTheDocument();
   });
 
   it('marks one notice read through the core, and reads the list again', async () => {
