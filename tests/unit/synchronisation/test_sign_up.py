@@ -18,7 +18,8 @@ from pacha.shared_kernel.identifiers import OrganisationId, PersonId, StorageAcc
 from pacha.synchronisation import errors, records
 from pacha.synchronisation.adapters.rclone import _person_matching
 from pacha.synchronisation.domain import ContactFingerprint
-from pacha.synchronisation.ports import CloudStoreError, SecretStoreError
+from pacha.synchronisation.ports import CloudStoreError, PersonFileMatch, SecretStoreError
+from pacha.synchronisation.store import MembershipRows
 from tests.support.founding import DETAILS, SHARED, FoundingWorld
 from tests.support.people import (
     IRIS,
@@ -404,8 +405,30 @@ def test_a_shared_file_names_its_person_only_for_the_account_it_hides() -> None:
     person = PersonId(uuid.uuid4())
     content = _file_for(person, "lena.arce@example.org")
 
-    assert _person_matching(content, StorageAccountId("lena.arce@example.org")) == person
+    assert _person_matching(content, StorageAccountId("lena.arce@example.org")) == PersonFileMatch(
+        person, None
+    )
     assert _person_matching(content, StorageAccountId("lena.arce@example.com")) is None
+
+
+@pytest.mark.parametrize(
+    ("written", "full_name"),
+    [
+        pytest.param("Lena Arce", "Lena Arce", id="a name"),
+        pytest.param("  ", None, id="a blank name"),
+        pytest.param(5, None, id="a name that is a number"),
+    ],
+)
+def test_a_matching_file_gives_the_full_name_it_holds_and_no_blank_one(
+    written: object, full_name: str | None
+) -> None:
+    person = PersonId(uuid.uuid4())
+    fields = json.loads(_file_for(person, "lena.arce@example.org"))
+    fields["full_name"] = written
+
+    found = _person_matching(json.dumps(fields).encode(), StorageAccountId("lena.arce@example.org"))
+
+    assert found == PersonFileMatch(person, full_name)
 
 
 _NAMED = '{"person": "6f1c2a4e-0b7d-4c55-9a3e-2d8f1b6c7e90", "contact_fingerprint": %s}'
@@ -437,7 +460,9 @@ def test_a_file_cannot_choose_the_cost_of_the_computation() -> None:
 
     content = json.dumps(fields).encode()
 
-    assert _person_matching(content, StorageAccountId("lena.arce@example.org")) == person
+    found = _person_matching(content, StorageAccountId("lena.arce@example.org"))
+
+    assert found == PersonFileMatch(person, None)
 
 
 @given(account=st.text(min_size=1, max_size=40), other=st.text(min_size=1, max_size=40))
@@ -447,6 +472,16 @@ def test_the_fingerprint_of_an_account_matches_that_account_and_no_other(
     person = PersonId(uuid.uuid4())
     content = _file_for(person, account)
 
-    assert _person_matching(content, StorageAccountId(account)) == person
+    assert _person_matching(content, StorageAccountId(account)) == PersonFileMatch(person, None)
     if other != account:
         assert _person_matching(content, StorageAccountId(other)) is None
+
+
+def test_a_person_takes_no_blank_full_name_from_her_file(tmp_path: Path) -> None:
+    with founded_world(tmp_path) as (world, founder):
+        with world.own.transaction() as connection:
+            person = MembershipRows(connection).person(founder)
+        assert person is not None
+
+        with pytest.raises(ValueError, match="D-811"):
+            person.take_full_name(" ")

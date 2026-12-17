@@ -46,7 +46,7 @@ from pacha.shared_kernel.identifiers import (
 )
 from pacha.shared_kernel.records import Record, Verdict, encode_record, fingerprint_of, make_record
 from pacha.synchronisation.domain import ComputerKey, folder_name_of
-from pacha.synchronisation.ports import PersonFiles
+from pacha.synchronisation.ports import PersonFiles, StorageProviderPort
 from pacha.synchronisation.records import (
     BLANKING_ACT,
     PERSON,
@@ -348,6 +348,18 @@ def maker_of(world: FoundingWorld, coordinator: PersonId) -> RecordMaker:
     return RecordMaker(world.clock, key)
 
 
+def storage_of(world: FoundingWorld) -> StorageProviderPort:
+    """Give the storage port through which a computer's operations write the person files.
+
+    Args:
+        world: The computer.
+
+    Returns:
+        The port, so that a test writes a file as an operation of that computer does.
+    """
+    return world.service._collaborators.storage  # noqa: SLF001  # pylint: disable=protected-access  # The same port as the operations.
+
+
 def add_person(world: FoundingWorld, coordinator: PersonId, data: PersonData) -> PersonId:
     """Record a person as a coordinator does, without calling ``create_person``.
 
@@ -371,7 +383,7 @@ def add_person(world: FoundingWorld, coordinator: PersonId, data: PersonData) ->
         admitted.person.record_of(maker, author=coordinator),
         *(grant.record_of(maker, coordinator) for grant in admitted.grants),
     ]
-    storage = world.service._collaborators.storage  # noqa: SLF001  # pylint: disable=protected-access  # The same port as the operation.
+    storage = storage_of(world)
     storage.write_contact_file(admitted.person.id, data.contact)
     storage.write_person_file(
         PersonFiles(

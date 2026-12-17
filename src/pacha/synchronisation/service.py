@@ -2774,8 +2774,10 @@ class Synchronisation:
         The rows hold a contact only where this computer typed it. No record carries a contact
         (D-770), so a member who signed up herself, or whom another coordinator's computer
         recorded, has none here. Her file in the shared folder still holds the fingerprint of her
-        account, which the storage port matches, so the lookup falls back to it. A person whose
-        records have not reached this computer yet has no row, and the lookup finds nobody.
+        account, which the storage port matches, so the lookup falls back to it, and gives her the
+        full name of that file where her row holds none. The lookup takes the first matching
+        person who has a row here and is not anonymised, so it finds nobody for a person whose
+        records have not reached this computer yet.
 
         Raises:
             CloudStoreError: When the rows hold no match and the store does not answer.
@@ -2784,11 +2786,24 @@ class Synchronisation:
             held = MembershipRows(connection).person_by_contact(contact)
         if held is not None:
             return held
-        named = self._collaborators.storage.person_of_account(StorageAccountId(contact))
-        if named is None:
-            return None
-        with self._own.transaction() as connection:
-            return MembershipRows(connection).person(named)
+        for named in self._collaborators.storage.people_of_account(StorageAccountId(contact)):
+            with self._own.transaction() as connection:
+                found = MembershipRows(connection).person(named.person)
+            if found is None or found.get_anonymised():
+                # Deleting a person removes her row and anonymising erases her contact, both for
+                # good, and she returns as a new person (D-770). Her old file goes only once the
+                # record of the act arrives, so until then it still matches her account, and the
+                # next file may name the person she became.
+                continue
+            if found.full_name is None and named.full_name is not None:
+                # No record carries a full name (D-770), so a computer that holds only her
+                # records takes the name that the coordinator recorded from her person file,
+                # which the sign-up form fills in (UC-44 main.3). A name that her row holds wins
+                # over a later rewrite of the file, because every other query of this computer
+                # reads the row, and one computer shows one name for her.
+                found.take_full_name(named.full_name)
+            return found
+        return None
 
     def _find_organisation(self) -> Organisation:
         """Basic query: returns stored data and changes nothing.
