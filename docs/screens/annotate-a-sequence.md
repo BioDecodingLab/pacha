@@ -6,7 +6,9 @@
 
 The annotation screen shows the next sequence of an annotator's batch and takes her answer, field by field. The canvas shows one photo or clip at a time, as step 2 of UC-02 describes: it draws the line above the media, two view tools, the controls and the fixed footer, and hands the batch's progress to the top bar. The answer panel at the right, tab «Etiquetar», follows step 3 without proposals: she selects one animal or several, answers each field that her batch asks, and sees what PACHA would save. «Listo, siguiente» and «No hay animal» first check her answer, then save it with `record_sequence_answers`, the dialog «Guardada» shows what she answered and how many sequences she has left, and the next sequence follows (UC-02 step 4).
 
-The check calls `list_rule_violations` before each save. An error, such as a field without an answer, is named in a band at the foot of the stage and blocks the save (UC-02 E8). A warning about a count that she raised above its tracks opens the dialog «Mira otra vez la cuenta», and saving again keeps her count (UC-02 E5). «Atajos» in the top bar opens the dialog «Atajos de teclado», which lists each key of the screen. The view tools change only what she sees, and the panel keeps her marks in the window until she saves them. The window shows each medium from the bytes that `get_medium` returns, so Electron serves no folder of the computer ([D-1049](../decisions.md#technology-of-the-modules)). The screen follows Figma frames 46:841, 47:2461, 51:2451, 51:2537, 51:2644, 305:39864, 368:43576, 395:689, 395:698, 462:939, 379:78662, 490:948 and 368:43721, with the refinements listed below ([D-1117](../decisions.md#how-the-coding-runs)).
+The check calls `list_rule_violations` before each save. An error, such as a field without an answer, is named in a band at the foot of the stage and blocks the save (UC-02 E8). A warning about a count that she raised above its tracks opens the dialog «Mira otra vez la cuenta», and saving again keeps her count (UC-02 E5). «Atajos» in the top bar opens the dialog «Atajos de teclado», which lists each key of the screen.
+
+The view tools change only what she sees, and the panel keeps her marks in the window until she saves them. The window shows each medium from the bytes that `get_medium` returns, so Electron serves no folder of the computer ([D-1049](../decisions.md#technology-of-the-modules)). When `get_next_sequence` gives no sequence, the canvas asks «¿Quieres terminar el lote?» with her counts, and «Terminar el lote» ends the batch with `end_batch`; «Lote terminado» then shows the assignment Complete and the space freed (UC-02 V12). The screen follows Figma frames 46:841, 47:2461, 51:2451, 51:2537, 51:2644, 183:17881, 512:91681, 305:39864, 368:43576, 395:689, 395:698, 462:939, 379:78662, 490:948 and 368:43721, with the refinements listed below ([D-1117](../decisions.md#how-the-coding-runs)).
 
 ## Background
 
@@ -28,10 +30,12 @@ The following table defines each term that this page relies on, with one example
 | raised count | The count of a species that she sets above the number of its tracks, for a group too large to box one by one. | Seven guans cross in a group, she boxes three, and she raises the count to 7. |
 | second look | The dialog that asks her to look at a warning once more before her answer saves. | «Mira otra vez la cuenta» asks whether she means 7 where the tracks give 3. |
 | level stretch | A view filter that maps a photo's 2nd percentile of luminance to black and its 98th to white. | A night photo whose points lie between 0.10 and 0.40 spreads from 0 to 1. |
+| end question | The dialog that asks whether she ends the batch once every sequence has an answer or a flag. | «¿Quieres terminar el lote?» with 37 answered, 2 flagged and 1 blank. |
+| space freed | The bytes of the batch's media that this computer holds and that leave it when she ends the batch. | «PACHA liberó 1,8 GB de tu computadora». |
 
 ## Route and how the screen opens
 
-The canvas has no address and no sidebar row of its own: `StartToAnnotate` shows it under the row «Anotar» (`#/anotar`) once the person presses «Empezar a anotar» on her new assignment or «Ir a mi lote» in the dialog of E1 (see [take a batch](take-a-batch.md)). That component gives the canvas the annotator, her assignment and, when the core knows them, the batch's code and size, and it moves the focus to the canvas. The component stories of the canvas replace the row with the canvas alone to show it in the frame.
+The canvas has no address and no sidebar row of its own: `StartToAnnotate` shows it under the row «Anotar» (`#/anotar`) once the person presses «Empezar a anotar» on her new assignment or «Ir a mi lote» in the dialog of E1 (see [take a batch](take-a-batch.md)). That component gives the canvas the annotator, her assignment and, when the core knows them, the batch's code and size, and it moves the focus to the canvas. The component stories of the canvas replace the row with the canvas alone to show it in the frame. When she ends the batch, `StartToAnnotate` gives the canvas the handler of «Tomar otro lote», which shows [take a batch](take-a-batch.md) again.
 
 ## Operations and states
 
@@ -39,12 +43,16 @@ The screen calls the following operations of the local API, with the inputs that
 
 | Operation | When | What the screen does with the answer |
 | --- | --- | --- |
-| `get_next_sequence` | At the start, at «Volver a intentarlo» and after a save, when she leaves the dialog «Guardada» | Shows «Buscando la próxima secuencia…» while it reads, then the sequence, or «No te quedan secuencias por responder en este lote.» when the answer is empty. Its `tracks` give the animals and her saved answers, and its `fields` give the progress of each field. |
+| `get_next_sequence` | At the start, at «Volver a intentarlo» and after a save, when she leaves the dialog «Guardada» | Shows «Buscando la próxima secuencia…» while it reads, then the sequence, or «No te quedan secuencias por responder en este lote.» and the end question when the answer is empty. Its `tracks` give the animals and her saved answers, and its `fields` give the progress of each field. |
 | `list_fields_to_answer` | Once when the canvas opens on an assignment, and once more for a sequence whose `fields` name a field or a value that the last answer lacked | Draws the panel from its names, kinds, choices and definitions. A failed read shows its cause and «Volver a intentarlo». |
 | `count_sequences_left` | Each time a sequence shows, and once after each save | Writes «106 por responder» and, with the batch's size, «Secuencia 15 de 120» and the 20 paws. The count includes the sequence on the canvas, so 106 left of 120 means 14 behind her. |
 | `list_rule_violations` | At «Listo, siguiente» and at «No hay animal», before the save | Names what blocks the save or asks for a second look, as the section «Checking her answer before it saves» says. A failed call saves nothing and shows its cause. |
 | `record_sequence_answers` | After the check passes, and after she keeps a count in the second look | Saves her answer for the sequence, or the blank answer; the answer carries `raised_counts` and `second_look_confirmed`. A refusal keeps her answer on the screen and names its cause. |
 | `get_current_answer` | Once after a save of «Listo, siguiente» | Gives the answer as the core holds it, which the dialog «Guardada» writes. A blank answer reads nothing back. |
+| `get_answer_counts` | Each time the end question opens | Writes her answered, flagged and blank counts in the question and in «Lote terminado». A failed read shows its cause and «Volver a intentarlo». |
+| `get_assignment` | With the counts, and once after the end | Gives the batch's code and size for the question, and tells whether the assignment is still open. After the end it tells whether the assignment is Complete. |
+| `get_space_freed` | With the counts | Gives the bytes that leave her computer, which «Lote terminado» writes. A failed read leaves that sentence out and does not stop the question. |
+| `end_batch` | At «Terminar el lote» | Ends the batch. A refusal keeps the question open and names its cause. |
 | `get_medium` | Each time a photo or the clip shows | Decodes the base64url content into a blob: address and frees it when the medium leaves the stage. |
 
 The following table lists the canvas's states, each with a story and a journey:
@@ -56,7 +64,11 @@ The following table lists the canvas's states, each with a story and a journey:
 | Clip | The clip in the window's player, with play, pause and speed. | UC-02 step 2 |
 | Does not open | «Esta foto no se abre.» in the photo's place, when `opens` is false or the page cannot decode it. | UC-02 E1, step 1 |
 | In the bin, erased | «Esta foto está en la Papelera.» or the mark «borrado»; the screen never asks for the file. | UC-02 E14 |
-| Nothing left | The batch has no sequence left for her; the end question comes with V12. | UC-02 V12 |
+| Nothing left | «No te quedan secuencias por responder en este lote.» and, once she closed the question, the button «Terminar el lote», which stays busy while the next question reads her counts. | UC-02 V12 |
+| End question | The dialog «¿Quieres terminar el lote?» with her three counts, over the canvas. | UC-02 V12, frame 183:17881 |
+| Question unreadable | The same dialog with the cause of the failed read and «Volver a intentarlo». | |
+| Refused end | A red band above the buttons says that ending needs a connection, and the assignment stays open. | UC-02 V12 step 3, [D-370](../decisions.md#records-and-trust) |
+| Batch ended | The dialog «¡Terminaste tu lote!» with her counts, the assignment Complete and the space freed. | UC-02 V12 step 3, frame 512:91681 |
 | Core unavailable | The cause, and «Volver a intentarlo». | |
 | Answering | Three animals selected, one species for all, two behaviours and «No se ve» for the sex; «Tu respuesta» counts «Cuántos 3, de las pistas». | UC-02 step 3 |
 | Searching | The text «aguila» narrows the species list to «Águila mora». | UC-02 step 3 |
@@ -102,9 +114,9 @@ The draft starts from her saved answers. A field that takes time ranges along th
 
 ## Design points that the documents left open
 
-The documents leave the following points open, so this panel handles them as follows until the planner decides ([D-1114](../decisions.md#how-the-coding-runs)):
+The documents leave the following points open, so this screen handles them as follows until the planner decides ([D-1114](../decisions.md#how-the-coding-runs)):
 
-| Point | This panel's handling | Reason |
+| Point | This screen's handling | Reason |
 | --- | --- | --- |
 | Which field is «Cuántos» | A number field that depends on a field of the kind species. | `list_fields_to_answer` carries no mark for PACHA's fixed fields. A number that depends on no species gets a box to type in, with its unit, its range and «No se ve». |
 | A field of the kind individual | The section says that its screen is not built, and the line of fields leaves it out. | UC-02 V15 has its own task, and the panel never offers a choice that it could not save. |
@@ -119,6 +131,12 @@ The documents leave the following points open, so this panel handles them as fol
 | The span of a behaviour | A behaviour for the whole track sends no span; a span comes only with a stretch that she marks. | `record_sequence_answers` creates a span only for each stretch that she marked (Q18 to Q21), the core keeps it for good, and a span over the whole sequence would cover the stretch of another behaviour (UC-02 V13.2). |
 | People and vehicles in the answer | The save sends no entry for a person or a vehicle track, so her answer holds no person, records no count of people and sets no not-public mark. The mark rests on the model's proposal until the proposals of task WS14 arrive. | The window cannot name a person or a vehicle in a value, since `list_fields_to_answer` marks no choice as one and frame 490:948 gives a person no field. UC-02 V8.2 and V8.3 and postcondition Q22 of `record_sequence_answers` expect the answer to hold one and to set the mark ([D-966](../decisions.md#phase-2-requirements-september-to-november-2026)), so the planner decides how the window sends it ([D-1114](../decisions.md#how-the-coding-runs)). |
 | «No hay animal» on a sequence with tracks | The button shows where frame 46:841 draws it, and the blank answer overrides the proposals, which stay recorded (UC-02 V6.1). | V6.1 clears the proposals first, which task WS12 adds with `clear_proposals` and the frame «Guardada vacía (UC-02 V6)» (513:91694). The planner decided this on 4 December 2026, and it stays reopenable ([D-1114](../decisions.md#how-the-coding-runs)). |
+| The space freed | The question reads `get_space_freed` before the end, and «Lote terminado» writes that figure. A read that fails leaves the sentence out, since the figure feeds that sentence alone. | The contract gives the bytes that leave her computer once the assignment ends, and a read after `end_batch` could find the media already gone and write 0 B. The design places the read at V12.3, after the end, so the planner decides whether the contract or the screen changes ([D-1114](../decisions.md#how-the-coding-runs)). |
+| An assignment that is no longer open | The canvas asks nothing and keeps «No te quedan secuencias por responder en este lote.». | `end_batch` would end an assignment that other answers already completed (UC-02 V19, E10). The notice of V19 comes with issue #266, «annotate offline, with doubts, comments and notices». |
+| «Volver al inicio» | The button stays out. | No screen is the home yet, as [take a batch](take-a-batch.md) says (task W3-LINKS). |
+| «Revisar mis respuestas» | It closes the question and leaves the canvas with the button «Terminar el lote». | Step 2 of V12 sends her back to her answers, which task W5-BACK links. |
+| The counts | The question writes each count as `get_answer_counts` gives it, and takes the number of sequences from `get_assignment`. | The contract does not say whether the answered count holds the flagged and blank sequences. The frame's three counts add up to the batch's size. |
+| A read of the assignment that fails after the end | «Lote terminado» leaves out the sentence on the assignment. | The batch has ended, and the screen writes only what it read. |
 
 ## Saving her answer
 
@@ -168,6 +186,22 @@ The following rules shape the check:
 - **The dialog starts on «Revisar la cuenta».** Enter therefore saves nothing, as the dialog says. After a return the focus goes to the box of the raised count, or to the control that held the focus when she asked to save, as for a warning that names no count.
 - **One check for each press.** Keeping the count saves the answer that the dialog holds, without a second check, since the dialog is modal and the answer cannot change while it is open.
 - **The blank answer.** «No hay animal» goes through the check too. Its answer holds no track, so the core's rules give nothing.
+
+## Ending the batch needs her choice and the cloud store
+
+The question comes only when `get_next_sequence` gives no sequence, so a sequence that she set aside returns first (UC-02 V11). The dialog opens after three reads at once: `get_answer_counts`, `get_assignment` and `get_space_freed`. Its text follows frame 183:17881: the three counts, the batch's size and code, and what ending does. The focus starts on «Revisar mis respuestas», the amber button, so Enter never ends the batch, as the frame says. A failed read of the counts or of the assignment shows «PACHA no pudo contar tus respuestas.», the cause in the canvas's words and the button «Volver a intentarlo». A failed read of the space freed changes nothing in the question, since only «Lote terminado» uses it.
+
+«Terminar el lote» calls `end_batch` with her and her assignment, and a click while the call is under way does nothing. The screen then reads `get_assignment` again and opens «Lote terminado», which has no way out but its buttons, so Escape closes nothing. The sentence «Tu asignación … quedó Completada.» shows only when that read gives the state Complete, so a read that fails claims nothing. «Tomar otro lote» shows only when the window gives its handler, and «Volver al inicio» only when the window gives that one. With neither button, the dialog itself holds the focus and shows its ring (WCAG 2.2 criterion 2.4.7, [D-1106](../decisions.md#rules-of-the-code)).
+
+«Revisar mis respuestas» and Escape close the question without ending, and both do nothing while `end_batch` is under way. The canvas then offers «Terminar el lote» again, and each question reads her counts anew. While a question reads, the button stays on the canvas, busy, and holds the focus. Ending needs the cloud store: unlike an answer, it cannot wait in the outbox ([D-370](../decisions.md#records-and-trust)). A refused end shows its cause in a red band above the buttons, keeps the question open and leaves the assignment open. The following table lists the causes:
+
+| Refusal | What the band says |
+| --- | --- |
+| `503` `CloudStoreUnavailable` | «Terminar el lote necesita conexión. PACHA no terminó nada y tu asignación sigue abierta.» |
+| `507`, the cloud store refuses this computer's writes or is full | «La nube no recibe ahora lo que escribe esta computadora. PACHA no terminó nada y tu asignación sigue abierta.» |
+| `403`, `404`, `501` or another `503` | «No se terminó el lote.» and the canvas's words for that status. |
+| No answer from the core, or a request that the window did not send | «No se terminó el lote.» and the canvas's words for that case. |
+| Any other status | «No se terminó el lote. PACHA encontró un error al terminar el lote.» |
 
 ## The top bar shows where she is in her batch
 
@@ -231,14 +265,19 @@ The following refinements keep the design system, and Claude reconciles the Figm
 | The dialog writes each value as its list names it, with a capital. The frame writes «camina» and «adulto» in lower case. | The names come from `list_fields_to_answer`, and the organisation writes them. |
 | The dialog names the animals of each group above its rows when the answer holds more than one group. | The frame draws one animal. |
 | The cross of the dialog shows the next sequence, and its name stays «Cerrar el diálogo». | The frame gives the cross no action, and a dialog that stays after the answer is saved would invite a second save. |
-| The chip «Si era la última del lote →» stays out. | Task W5-END adds the question that ends the batch, which comes when `get_next_sequence` gives none. |
+| The chip «Si era la última del lote →» stays out. | The dialog «Guardada» says «No te falta ninguna.» for the last sequence, and its button leads to the end question, so a chip would repeat it. |
+| The question and «Lote terminado» take a veil over the page; frames 183:17881 and 512:91681 draw the card alone. | A modal dialog needs a veil to show that the page behind waits, as the dialogs of the design system have. |
+| The labels of the counts agree with them: «1 respondida», «0 vacías». | The frames draw 37, 2 and 1 only. |
+| «Lote terminado» leaves out the sentence on doubts when she flagged none, and says «Este lote no tenía fotos ni videos en tu computadora; la nube los guarda.» when no byte was freed. | The frame draws two doubts and 1,8 GB. |
+| While a question reads her counts, «Terminar el lote» stays on the canvas, busy, and holds the focus. | The Figma draws no state for the read. A dialog and a button that both leave the page drop the focus to the page and show no work under way (WCAG 2.2 criterion 2.4.3, [D-1106](../decisions.md#rules-of-the-code)). |
+| Three states have no frame: the question that cannot read her counts, the refused end and the canvas after «Revisar mis respuestas». | The first two use the design system's text and error band, and the third the empty state with an amber button ([D-1117](../decisions.md#how-the-coding-runs)). |
+| The seal and the circular arrow are plain strokes of `icons.tsx`. | The Phosphor package is older than the twelve months that [D-1051](../decisions.md#technology-of-the-modules) allows, so the window's glyphs stand in for it ([design system](design-system.md#open-points)). |
 | A red band above the line of fields names the cause of a failed save. | The Figma has no state for it, and the band is the design system's error band ([D-1117](../decisions.md#how-the-coding-runs)). |
 | The stepper of a raised count stands in «Tu respuesta», under the link «Es un grupo más grande»; frame 305:39864 draws a stepper under «Cuántos» in «Lo que pide el lote». | UC-02 step 3 says that she never types the count and that PACHA shows what it saves, so the count stays in one place. The stepper stops one above the tracks, and «Volver a contar las pistas» takes the raise away. |
 | The band of a missing field names the fields in the order of the batch and offers the flag only when the footer shows «Duda». | Frame 305:39864 names one field and offers the flag. Task W5-DOUBT adds the act, and a band that offers a flag that does not exist is easy to use wrongly. |
 | The dialog «Mira otra vez la cuenta» names the species as its list writes it, with a capital, and has a plural variant and one without a count. | Frame 51:2537 names one species in lower case. A batch may raise two counts, and a rule that a later version adds may warn about another part. |
 | The dialog «Atajos de teclado» lists the keys that work now, and has no choice of the letters' language or of the keyboard, no «Ver la guía otra vez» and no paragraph on the mouse. | The frame lists every key of the full tool. No setting holds the language of the letters or the layout of the keyboard, the guide belongs to UC-02 V18, and the mouse paragraph names tools that come later. |
 | The rows Z and C name the one key that works, each with a text of its own that also says what the key does: «Lupa: agranda el detalle bajo el puntero, solo en fotos» for the frame's «lupa», and «Brillo y contraste: abre o cierra la tarjeta» for «Brillo y contraste». Frame rows «H · Z» and «C · X» pair each with the key of a tool that the screen does not draw. | The keys H and X would work nowhere, and the dialog lists only the keys that work. The frame's texts say what the pair does, so each new text says what its one key does. |
-| The row A reads «Listo, siguiente: guarda tu respuesta y muestra la próxima secuencia»; the frame adds that PACHA asks whether she ends the batch. | Task W5-END (issue #625) adds that question, and a row must not promise what the screen does not do yet. |
 | The row «1 … 9» says «marcadas», where the frame says «resaltadas». | The panel marks tracks with checkboxes and says «las pistas que marcaste», so the dialog uses its word. |
 | The dialog lists the row «/», which goes to the species search; the frame has no row for it. | The key works in the panel, and a person who uses the keyboard alone needs to find it. |
 | The keys of the dialog draw in «Neutros/tinta 2»; frame 51:2644 draws them in «Neutros/tinta 3». | «Neutros/tinta 3» reaches 3.0:1 on the dialog's white, and text needs 4.5:1 ([D-1106](../decisions.md#rules-of-the-code)). Size and weight follow the frame. |

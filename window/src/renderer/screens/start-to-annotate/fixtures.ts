@@ -26,6 +26,10 @@ import { BatchesCore, type CoreSetup, mainFlowSetup } from '../take-a-batch/fixt
 const CANVAS_OPERATIONS: ReadonlySet<OperationPath> = new Set<OperationPath>([
   '/annotation/get_next_sequence',
   '/annotation/count_sequences_left',
+  '/annotation/get_answer_counts',
+  '/annotation/get_assignment',
+  '/annotation/get_space_freed',
+  '/annotation/end_batch',
   '/media/get_medium',
 ]);
 
@@ -39,10 +43,15 @@ const SEQUENCES = 24;
  * which operations each screen called.
  */
 export class StartCore implements LocalApi {
-  /** The fake of «Elige tu próximo lote», which also announces the changed lists. */
-  readonly batches: BatchesCore;
+  /**
+   * The fake of «Elige tu próximo lote», which also announces the changed lists. A fresh one
+   * replaces it once the batch has ended, since she then holds no assignment.
+   */
+  batches: BatchesCore;
   /** The fake of the canvas. */
   readonly canvas: AnnotationCore;
+  readonly #setup: CoreSetup;
+  readonly #earlier: RecordedCall[] = [];
 
   /**
    * Builds the two fakes.
@@ -51,24 +60,28 @@ export class StartCore implements LocalApi {
    * @param change - Changes the setup of the batches before the core starts.
    * @param left - The sequences left that the canvas counts, the one on view included; a new
    *   assignment has all 24 of its sequences left.
+   * @param canvas - The fake of the canvas, when a test needs another, such as the one of a batch
+   *   whose sequences all have an answer.
    */
   constructor(
     contents: Readonly<Record<string, string>>,
     change: (setup: CoreSetup) => void = () => undefined,
     left: number = SEQUENCES,
+    canvas: AnnotationCore = sequenceCore(contents, { ...SEQUENCE, sequences_left: left }).answer(
+      '/annotation/count_sequences_left',
+      { outcome: CallOutcome.Done, answer: left },
+    ),
   ) {
     const setup = mainFlowSetup();
     change(setup);
+    this.#setup = setup;
     this.batches = new BatchesCore(setup);
-    this.canvas = sequenceCore(contents, { ...SEQUENCE, sequences_left: left }).answer(
-      '/annotation/count_sequences_left',
-      { outcome: CallOutcome.Done, answer: left },
-    );
+    this.canvas = canvas;
   }
 
   /** The calls of both screens, the take's first and the canvas's after them. */
   get calls(): readonly RecordedCall[] {
-    return [...this.batches.calls, ...this.canvas.calls];
+    return [...this.#earlier, ...this.batches.calls, ...this.canvas.calls];
   }
 
   /**
@@ -78,10 +91,21 @@ export class StartCore implements LocalApi {
    * @param input - The operation's input.
    * @returns The answer or the refusal.
    */
-  call<P extends OperationPath>(path: P, input: OperationInput<P>): Promise<OperationResult<P>> {
-    return CANVAS_OPERATIONS.has(path)
-      ? this.canvas.call(path, input)
-      : this.batches.call(path, input);
+  async call<P extends OperationPath>(
+    path: P,
+    input: OperationInput<P>,
+  ): Promise<OperationResult<P>> {
+    if (!CANVAS_OPERATIONS.has(path)) {
+      return this.batches.call(path, input);
+    }
+    const result = await this.canvas.call(path, input);
+    if (path === '/annotation/end_batch' && result.outcome === CallOutcome.Done) {
+      // The core holds no open assignment for her once the batch has ended, so the take screen
+      // finds none and offers batches again; the earlier calls stay in the record.
+      this.#earlier.push(...this.batches.calls);
+      this.batches = new BatchesCore(this.#setup);
+    }
+    return result;
   }
 
   /**

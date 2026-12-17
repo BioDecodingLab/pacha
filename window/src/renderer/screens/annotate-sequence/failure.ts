@@ -4,6 +4,7 @@
 
 import { CallOutcome, type OperationResult } from '../../api/local-api.ts';
 import type { FailedCall } from '../surveys/loading.ts';
+import { END_TEXTS } from './end-texts.ts';
 import { CHECK_TEXTS, FAILURE_TEXTS, SAVE_TEXTS } from './texts.ts';
 
 /**
@@ -56,10 +57,40 @@ export function saveFailure(result: FailedSave): string {
   return `${SAVE_TEXTS.failed} ${cause}`;
 }
 
+type FailedEnd = Exclude<
+  OperationResult<'/annotation/end_batch'>,
+  { readonly outcome: typeof CallOutcome.Done }
+>;
+
 type FailedCheck = Exclude<
   OperationResult<'/annotation/list_rule_violations'>,
   { readonly outcome: typeof CallOutcome.Done }
 >;
+
+/**
+ * Says why the end of the batch failed and that PACHA ended nothing, in the screen's words.
+ *
+ * Ending a batch needs the cloud store: unlike an answer, it cannot wait in the outbox (UC-02 V12
+ * step 3, D-370). A store that does not answer, or refuses this computer's writes, therefore gets
+ * its own text, and every other failure shares the words of the canvas.
+ *
+ * @param result - The failed call of end_batch.
+ * @returns The text that the question shows above its buttons.
+ */
+export function endFailure(result: FailedEnd): string {
+  if (result.outcome !== CallOutcome.Refused) {
+    return `${END_TEXTS.notEnded} ${failure(result)}`;
+  }
+  const { refusal } = result;
+  if (refusal.status === 503 && refusal.body.exception === 'CloudStoreUnavailable') {
+    return END_TEXTS.needsConnection;
+  }
+  if (refusal.status === 507) {
+    return END_TEXTS.cloudRefuses;
+  }
+  const cause = WORDED_STATUSES.has(refusal.status) ? failure(result) : END_TEXTS.fault;
+  return `${END_TEXTS.notEnded} ${cause}`;
+}
 
 /**
  * Says why the check of her answer failed and that PACHA saved nothing, in the screen's words.

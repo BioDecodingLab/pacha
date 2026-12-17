@@ -36,6 +36,10 @@ const STATES = [
   'blank-saved',
   'moving-on',
   'save-failed',
+  'end-question',
+  'end-read-failed',
+  'end-needs-connection',
+  'batch-ended',
   'missing-answer',
   'raised-count',
   'second-look',
@@ -46,12 +50,17 @@ const STATES = [
 // answering), frame 47:2461 (brightness), frame 51:2451 (saved), frame 305:39864 (missing-answer),
 // frame 51:2537 (second-look) and frame 51:2644 (shortcuts). The failed save and the raised count
 // have no frame of their own, so their baselines record the refinements that the docs page names.
+// The end of the batch adds frame 183:17881 (end-question) and frame 512:91681 (batch-ended); the
+// refused end has no frame, so its baseline records the refinement that the docs page names.
 const BASELINES = [
   'sequence',
   'brightness',
   'answering',
   'saved',
   'save-failed',
+  'end-question',
+  'end-needs-connection',
+  'batch-ended',
   'missing-answer',
   'raised-count',
   'second-look',
@@ -64,6 +73,19 @@ const DIALOG_STATES: Readonly<Record<string, string>> = {
   'blank-saved': 'Guardada',
   'second-look': 'Mira otra vez la cuenta',
   shortcuts: 'Atajos de teclado',
+};
+
+// The states of the end of the batch, which a dialog covers: Radix hides the screen behind the
+// dialog from the accessibility tree, so each waits for the dialog's own text, and none has a
+// panel to wait for.
+const END_DIALOGS: Readonly<Record<string, readonly [string, string]>> = {
+  'end-question': ['¿Quieres terminar el lote?', 'Respondiste las 40 secuencias del lote'],
+  'end-read-failed': ['¿Quieres terminar el lote?', 'PACHA no pudo contar tus respuestas.'],
+  'end-needs-connection': [
+    '¿Quieres terminar el lote?',
+    'Terminar el lote necesita conexión. PACHA no terminó nada y tu asignación sigue abierta.',
+  ],
+  'batch-ended': ['¡Terminaste tu lote!', 'quedó Completada'],
 };
 
 test.skip(
@@ -98,6 +120,13 @@ async function tabTo(page: Page, control: Locator): Promise<void> {
 // The canvas reads its sequence and its file after the first paint, so each check waits for
 // the text or the medium that the state shows, and for the photo's pixels.
 async function settled(page: Page, state: string): Promise<void> {
+  const endDialog = END_DIALOGS[state];
+  if (endDialog !== undefined) {
+    const [name, text] = endDialog;
+    await expect(page.getByRole('dialog', { name })).toContainText(text);
+    await page.waitForFunction(() => document.getAnimations().length === 0);
+    return;
+  }
   const ready: Record<string, string> = {
     'does-not-open': 'Esta foto no se abre.',
     'in-the-bin': 'Esta foto está en la Papelera.',
@@ -143,6 +172,11 @@ async function settled(page: Page, state: string): Promise<void> {
       .toBeGreaterThan(0);
   } else if (text !== undefined) {
     await expect(page.getByText(text).first()).toBeVisible();
+    // The question covers the canvas until the story's play function closes it with «Revisar mis
+    // respuestas», and the button that asks again shows only then.
+    if (state === 'nothing-left') {
+      await expect(page.getByRole('button', { name: 'Terminar el lote' })).toBeFocused();
+    }
     // The first read of the sequence shows the same text, so the state waits for the count that
     // only the read after the save gives: 105 sequences left, where the first read gave 106.
     if (state === 'moving-on') {
@@ -219,6 +253,8 @@ for (const state of [
   'people-and-vehicles',
   'saved',
   'save-failed',
+  'end-question',
+  'batch-ended',
   'missing-answer',
   'second-look',
   'shortcuts',
@@ -250,7 +286,7 @@ for (const state of BASELINES) {
       await settled(page, state);
       // The dialog hides the stage from the accessibility tree and covers it with a veil, so the
       // frame's baseline of the dialog holds no check of the photo's place.
-      if (DIALOG_STATES[state] === undefined) {
+      if (DIALOG_STATES[state] === undefined && END_DIALOGS[state] === undefined) {
         await stageIsInTheWindow(page, state);
       }
       // Below 1024 px the whole screen scrolls, and the story rests at its head, where the photo
@@ -533,4 +569,51 @@ test('an annotator opens the keys of the screen and leaves them with the keyboar
   await expect(dialog).toHaveCount(0);
   // The focus returns to the control that opened the dialog (WCAG 2.2, criterion 2.4.3).
   await expect(button).toBeFocused();
+});
+
+test('an annotator ends her batch with the keyboard alone (UC-02 V12)', async ({
+  page,
+  origin,
+  storyIds,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await openStory(page, origin, storyIds, `${STORY}ready-to-end`);
+  const question = page.getByRole('dialog', { name: '¿Quieres terminar el lote?' });
+  await expect(question).toContainText('Respondiste las 40 secuencias del lote');
+
+  // The focus starts on the amber «Revisar mis respuestas», so Enter does not end the batch. It
+  // closes the question, and the focus goes to the button that asks it again.
+  await expect(question.getByRole('button', { name: 'Revisar mis respuestas' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(question).toHaveCount(0);
+  const again = page.getByRole('button', { name: 'Terminar el lote' });
+  await expect(again).toBeFocused();
+  await expect(page.getByText('No te quedan secuencias por responder en este lote.')).toBeVisible();
+
+  // Enter on that button asks again, and Shift+Tab moves from the amber button to «Terminar el
+  // lote», which ends the batch.
+  await page.keyboard.press('Enter');
+  await expect(question).toBeVisible();
+  await expect(question.getByRole('button', { name: 'Revisar mis respuestas' })).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(question.getByRole('button', { name: 'Terminar el lote' })).toBeFocused();
+  expect(await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze()).toHaveProperty(
+    'violations',
+    [],
+  );
+  await page.keyboard.press('Enter');
+
+  // «Lote terminado» puts the focus on the amber «Tomar otro lote» and holds it: Escape closes
+  // nothing, and Shift+Tab reaches «Volver al inicio».
+  const ended = page.getByRole('dialog', { name: '¡Terminaste tu lote!' });
+  await expect(ended).toContainText('quedó Completada');
+  await expect(ended.getByRole('button', { name: 'Tomar otro lote' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(ended).toBeVisible();
+  await page.keyboard.press('Shift+Tab');
+  await expect(ended.getByRole('button', { name: 'Volver al inicio' })).toBeFocused();
+  expect(await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze()).toHaveProperty(
+    'violations',
+    [],
+  );
 });
