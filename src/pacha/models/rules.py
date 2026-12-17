@@ -4,14 +4,21 @@ Each rule reads only its arguments, so a property-based test can check it over g
 (D-1047). The service reads the store and the ports, then asks these rules.
 """
 
+import unicodedata
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Final
 
-from pacha.shared_kernel.dtos import CategoryMapping, DeclaredTraining, ValidationFailure
+from pacha.shared_kernel.dtos import (
+    CategoryMapping,
+    DeclaredTraining,
+    RegisteredModelRow,
+    ValidationFailure,
+)
 from pacha.shared_kernel.enumerations import (
     DeclaredPart,
     LicenceRestriction,
+    ModelState,
     TrainingAnswer,
     ValidationFailureReason,
 )
@@ -284,3 +291,56 @@ def megabytes(size: int) -> float:
         The size in megabytes, of BYTES_PER_MEGABYTE bytes each.
     """
     return size / BYTES_PER_MEGABYTE
+
+
+# The screen lists the models by state in this order: the model in use first and the ones set aside
+# last (UC-27 main.1, UC-28 V1.1). A state missing here makes the list raise ValueError, so a test
+# names each state of ModelState once.
+STATE_ORDER: Final = (
+    ModelState.CURRENT,
+    ModelState.ACCEPTED,
+    ModelState.REGISTERED,
+    ModelState.SUPERSEDED,
+    ModelState.REJECTED,
+)
+
+
+def folded(text: str) -> str:
+    """Fold a text for a comparison that ignores case and accents.
+
+    Example: «Águila» and «aguila» fold to the same text, so a list puts them side by side.
+
+    Args:
+        text: A name, a version or a size.
+
+    Returns:
+        The text without its accents, in lower case.
+    """
+    bare = "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c))
+    return bare.casefold()
+
+
+def listing_order(row: RegisteredModelRow) -> tuple[int, str, str, str, str, str, str, str]:
+    """Give the key that sorts a row of the model list.
+
+    A row comes by state, then by name, version and size compared without case and accents (D-818);
+    a model without a size comes before the sizes of its name and version. The raw texts and the
+    identifier break a tie of folded texts, so every computer lists two such models alike.
+
+    Args:
+        row: The row to place.
+
+    Returns:
+        The key, which sorts Current first, then Accepted, Registered, Superseded and Rejected.
+    """
+    size = row.model_size or ""
+    return (
+        STATE_ORDER.index(row.state),
+        folded(row.model_name),
+        folded(row.model_version),
+        folded(size),
+        row.model_name,
+        row.model_version,
+        size,
+        str(row.model),
+    )

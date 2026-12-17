@@ -79,6 +79,7 @@ from pacha.models.rules import (
     default_detection_threshold,
     distinct_categories,
     licence_restrictions,
+    listing_order,
     mapping_lines,
     megabytes,
     unmapped_categories,
@@ -3900,7 +3901,8 @@ class Models:
             untested: m.untested (C13.untested, derived; D-851).
             local_use_only: m.localUseOnly (C13.localUseOnly; D-849).
         """
-        raise NotImplementedError
+        del member  # The local API offers the screen to an expert or a practitioner (D-190).
+        return sorted(self._store.listing(), key=listing_order)
 
     def list_retired_values_proposed(self, expert: PersonId, model: ModelId) -> set[FieldValueId]:
         """Lists the retired field values that the model's categories still propose.

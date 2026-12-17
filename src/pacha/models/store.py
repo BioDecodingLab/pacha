@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Final
 from pacha.models.records import ModelBody
 from pacha.models.rules import DeclaredFacts
 from pacha.models.runs import JobChoice
+from pacha.shared_kernel.dtos import RegisteredModelRow
 from pacha.shared_kernel.enumerations import (
     DeclaredPart,
     InferenceRunState,
@@ -148,6 +149,20 @@ SELECT model.id, model.state, model.name, model.version, model.model_size, model
 FROM model LEFT JOIN detector USING (id)
 WHERE model.name = ? AND model.version = ? AND model.model_size = ?
  AND model.id NOT IN (SELECT model FROM model_removal WHERE counted)
+"""
+
+# Every model that no counted removal names, in any state, with what its row of the list shows
+# (UC-27 main.1; D-228). A model has at most one training run that made it (A20, 0..1), so the
+# left joins give one row per model, and an imported model has no run and so no dataset version
+# name (A21).
+_LISTED: Final = """
+SELECT model.id, model.name, model.version, model.model_size, detector.id IS NOT NULL,
+ model.jobs, model.state, model.public_source, training_run.id IS NOT NULL,
+ dataset_version.name, model.weights_retired, model.untested, model.local_use_only
+FROM model LEFT JOIN detector USING (id)
+ LEFT JOIN training_run ON training_run.model = model.id
+ LEFT JOIN dataset_version ON dataset_version.id = training_run.dataset_version
+WHERE model.id NOT IN (SELECT model FROM model_removal WHERE counted)
 """
 
 # A model whose removal counts, which still has its row (D-228, UC-28 V1.2).
@@ -416,6 +431,15 @@ class ModelStore:
             registered_at=dt.datetime.fromisoformat(str(row[16])),
         )
 
+    def listing(self) -> list[RegisteredModelRow]:
+        """Read every model that is not removed, in any state, a retired weights file included.
+
+        Returns:
+            One row per model, in no set order: the rule of the list orders them by state and name.
+        """
+        rows = self._connection.execute(_LISTED).fetchall()
+        return [_listing_of(row) for row in rows]
+
     def removed(self, model: ModelId) -> ModelName:
         """Read the name of a model whose removal counts (UC-28 V1.2).
 
@@ -618,6 +642,26 @@ def _mapping_of(column: object) -> dict[str, FieldValueId]:
         str(name): FieldValueId(uuid.UUID(str(value)))
         for name, value in json.loads(str(column)).items()
     }
+
+
+def _listing_of(row: tuple[object, ...]) -> RegisteredModelRow:
+    """Read one row of the list query: the model's columns, a dataset version's name and flags."""
+    jobs = json.loads(str(row[5]))
+    return RegisteredModelRow(
+        model=ModelId(uuid.UUID(str(row[0]))),
+        model_name=str(row[1]),
+        model_version=str(row[2]),
+        model_size=None if row[3] is None else str(row[3]),
+        model_kind=ModelKind.DETECTOR if row[4] else ModelKind.CLASSIFIER,
+        jobs=frozenset(ObservationFieldId(uuid.UUID(job)) for job in jobs),
+        state=ModelState(str(row[6])),
+        public_source=None if row[7] is None else str(row[7]),
+        trained_here=bool(row[8]),
+        dataset_version_name=None if row[9] is None else str(row[9]),
+        weights_retired=bool(row[10]),
+        untested=bool(row[11]),
+        local_use_only=bool(row[12]),
+    )
 
 
 def _use_of(row: tuple[object, ...]) -> StoredUse:
