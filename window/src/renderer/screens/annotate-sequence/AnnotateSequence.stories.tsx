@@ -93,7 +93,6 @@ const meta = {
   args: {
     api: sequenceCore(CONTENTS),
     batch: BATCH,
-    onDoubt: fn(),
     onLater: fn(),
     onHandBack: fn(),
   },
@@ -397,6 +396,48 @@ export const Searching: Story = {
   },
 };
 
+// The two states below use a sequence of one animal, as frames 182:15693 and 182:16238 draw it.
+// With the three animals of the usual sequence, the answer would cover one of them, and the line
+// above the buttons would list the species as missing.
+const oneAnimal = (): AnnotationCore =>
+  sequenceCore(CONTENTS, { ...SEQUENCE, tracks: [required(TRACKS[0])] });
+
+/**
+ * She cannot name the animal and presses «Duda», as frame 182:15693 draws it: the row «No sé qué
+ * animal es» stands pressed under «Especie», the note says that the flag is no vote, and «Tu
+ * respuesta» counts the animal from its track (UC-02 V2).
+ */
+export const FlaggedSpecies: Story = {
+  args: { api: oneAnimal() },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await userEvent.click(await canvas.findByRole('button', { name: /^Duda/ }));
+    await expect(canvas.getByRole('button', { name: 'No sé qué animal es' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await expect(canvas.getByText(/^Tu duda dice «No lo sé»/)).toBeVisible();
+    await expect(canvas.getByText('Cuántos 1, de las pistas')).toBeVisible();
+    scrollToTheHead(canvasElement);
+  },
+};
+
+/**
+ * She can name only the family and chooses it in the list, as frame 182:16238 draws it: the row
+ * with its rank and the note on how the answer counts stand under «Especie» (UC-02 V3).
+ */
+export const CoarserRank: Story = {
+  args: { api: oneAnimal() },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const first = await canvas.findByRole('radiogroup', { name: 'Los primeros de la lista' });
+    await userEvent.click(within(first).getByRole('radio', { name: /Comadrejas y afines/ }));
+    await expect(canvas.getByText('Mustelidae · familia · tu respuesta')).toBeVisible();
+    await expect(canvas.getByText(/^Tu respuesta es de un rango más alto/)).toBeVisible();
+    scrollToTheHead(canvasElement);
+  },
+};
+
 /**
  * The species is Final, so the panel shows it as done and asks the other fields (D-805). She
  * answers the sex, so «Tu respuesta» shows the box «Especie resuelta» in place of a species.
@@ -580,7 +621,7 @@ export const MissingAnswer: Story = {
     await userEvent.click(within(first).getByRole('radio', { name: /Tapir de montaña/ }));
     await userEvent.click(canvas.getByRole('button', { name: /^Listo, siguiente/ }));
     await expect(await canvas.findByRole('alert')).toHaveTextContent(
-      'Falta responder «Qué hace» y «Sexo». Elige un valor, «No se ve» o marca una duda: todavía no se guardó nada.',
+      'Falta responder «Qué hace» y «Sexo». Elige un valor o «No se ve»: todavía no se guardó nada.',
     );
     scrollToTheHead(canvasElement);
   },

@@ -22,32 +22,26 @@ export interface ShortcutRow {
 }
 
 /**
- * Lists the keys that the screen offers now, in the order of the frame: the keys of the view
- * tools, then the species' keys, then the answer's acts. The one row that the frame lacks, «/»,
- * stands after the species' keys, whose card it opens.
- *
- * @param offersDoubt - Whether the footer has the act «Duda», whose key then works.
- * @returns One row for each key or range of keys.
+ * The keys that the screen offers, in the order of the frame: the keys of the view tools, then the
+ * species' keys, then the answer's acts. The one row that the frame lacks, «/», stands after the
+ * species' keys, whose card it opens. The list holds the keys of the whole screen, so a batch that
+ * asks no species still lists the species' keys and «Duda», as the footer and the card appear
+ * only where the batch asks for them.
  */
-export function shortcutRows(offersDoubt: boolean): readonly ShortcutRow[] {
-  const magnifier = MAGNIFIER_KEY.toUpperCase();
-  const brightness = BRIGHTNESS_KEY.toUpperCase();
-  const rows: ShortcutRow[] = [
-    { keys: magnifier, text: SHORTCUT_TEXTS.keys.magnifier, controls: [magnifier] },
-    { keys: brightness, text: SHORTCUT_TEXTS.keys.brightness, controls: [brightness] },
-    { keys: '1 … 9', text: SHORTCUT_TEXTS.keys.species, controls: ['1', '9'] },
-    { keys: '/', text: SHORTCUT_TEXTS.keys.search, controls: ['/'] },
-  ];
-  if (offersDoubt) {
-    rows.push({
-      keys: FOOTER_KEYS.doubt,
-      text: SHORTCUT_TEXTS.keys.doubt,
-      controls: [FOOTER_KEYS.doubt],
-    });
-  }
-  rows.push(
-    { keys: FOOTER_KEYS.blank, text: SHORTCUT_TEXTS.keys.blank, controls: [FOOTER_KEYS.blank] },
-    { keys: FOOTER_KEYS.done, text: SHORTCUT_TEXTS.keys.done, controls: [FOOTER_KEYS.done] },
-  );
-  return rows;
-}
+export const SHORTCUT_ROWS: readonly ShortcutRow[] = [
+  {
+    keys: MAGNIFIER_KEY.toUpperCase(),
+    text: SHORTCUT_TEXTS.keys.magnifier,
+    controls: [MAGNIFIER_KEY.toUpperCase()],
+  },
+  {
+    keys: BRIGHTNESS_KEY.toUpperCase(),
+    text: SHORTCUT_TEXTS.keys.brightness,
+    controls: [BRIGHTNESS_KEY.toUpperCase()],
+  },
+  { keys: '1 … 9', text: SHORTCUT_TEXTS.keys.species, controls: ['1', '9'] },
+  { keys: '/', text: SHORTCUT_TEXTS.keys.search, controls: ['/'] },
+  { keys: FOOTER_KEYS.doubt, text: SHORTCUT_TEXTS.keys.doubt, controls: [FOOTER_KEYS.doubt] },
+  { keys: FOOTER_KEYS.blank, text: SHORTCUT_TEXTS.keys.blank, controls: [FOOTER_KEYS.blank] },
+  { keys: FOOTER_KEYS.done, text: SHORTCUT_TEXTS.keys.done, controls: [FOOTER_KEYS.done] },
+];

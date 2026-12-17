@@ -67,47 +67,51 @@ export function listOfNames(names: readonly string[]): string {
 }
 
 /**
- * Names the fields that the violations of the missing-field rule point at, in the order of the
+ * Finds the fields that the violations of the missing-field rule point at, in the order of the
  * batch, each once however many animals miss it.
  *
  * @param violations - The violations of the answer.
  * @param fields - The fields of the batch, in the order of list_fields_to_answer.
- * @returns The fields' names; a violation of a field that the batch does not list adds none.
+ * @returns The fields; a violation of a field that the batch does not list adds none.
  */
-export function missingFieldNames(
+export function missingFields(
   violations: readonly RuleViolation[],
   fields: readonly FieldToAnswer[],
-): readonly string[] {
+): readonly FieldToAnswer[] {
   const named = new Set(
     violations
       .filter((violation) => violation.rule === MISSING_FIELD_RULE)
       .map((violation) => violation.field),
   );
-  return fields.filter((field) => named.has(field.field)).map(fieldName);
+  return fields.filter((field) => named.has(field.field));
 }
 
 /**
  * Words what blocks the save, so that she knows which fields to answer and that nothing saved.
  *
- * A field without an answer is named, and the sentence offers the flag only when the footer
- * offers the doubt. A broken rule that the screen does not know says so without a name.
+ * A field without an answer is named, and the sentence offers the flag only when every field it
+ * names is one that she can flag now, so the band never offers a flag that a field lacks. A
+ * broken rule that the screen does not know says so without a name.
  *
  * @param errors - The violations of severity Error.
  * @param fields - The fields of the batch.
- * @param offersDoubt - Whether the footer has the act «Duda».
+ * @param flaggable - The fields that she can flag now.
  * @returns The text of the notice.
  */
 export function blockedNotice(
   errors: readonly RuleViolation[],
   fields: readonly FieldToAnswer[],
-  offersDoubt: boolean,
+  flaggable: readonly FieldToAnswer[],
 ): string {
   const sentences: string[] = [];
   if (errors.some((error) => error.rule === MISSING_FIELD_RULE)) {
-    const names = missingFieldNames(errors, fields);
+    const missing = missingFields(errors, fields);
+    const offersDoubt =
+      missing.length > 0 &&
+      missing.every((field) => flaggable.some((one) => one.field === field.field));
     sentences.push(
       CHECK_TEXTS.missing(
-        names.length === 0 ? CHECK_TEXTS.aField : listOfNames(names),
+        missing.length === 0 ? CHECK_TEXTS.aField : listOfNames(missing.map(fieldName)),
         offersDoubt,
       ),
     );

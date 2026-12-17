@@ -15,13 +15,17 @@ import { countLabel } from '../import-card/format.ts';
 import {
   type ChoiceView,
   chooseValue,
+  coarserAnswers,
   type FieldEditing,
   fieldName,
   type FieldToAnswer,
   choiceName,
   isDone,
+  type Mark,
+  markOfDoubt,
   markOfNotVisible,
   markOfValue,
+  toggleDoubt,
   toggleNotVisible,
   type TaxonRank,
 } from './answer-draft.ts';
@@ -60,11 +64,13 @@ function rowOf(choice: ChoiceView, shortcut: number | undefined): ChoiceItem {
 /**
  * Draws the species card.
  *
- * Her recent answers come first under «Tus últimas respuestas», ordered by the time of her
- * latest answer, and then every value that the coordination marked as shown first. A text in the
- * search box replaces both with the values that match it. The keys 1 to 9 choose one of the first
- * nine values of the first list while the focus is inside the card and outside the search box,
- * so a digit typed in the box stays text (WCAG 2.2 criterion 2.1.4).
+ * At its head, the row «No sé qué animal es» flags the species of the selected animals with a
+ * doubt, and a value of a coarser rank than the species shows with a note that says how PACHA
+ * counts it (UC-02 V2 and V3). Her recent answers come first under «Tus últimas respuestas»,
+ * ordered by the time of her latest answer, and then every value that the coordination marked as
+ * shown first. A text in the search box replaces both with the values that match it. The keys 1
+ * to 9 choose one of the first nine values of the first list while the focus is inside the card
+ * and outside the search box, so a digit typed in the box stays text (WCAG 2.2 criterion 2.1.4).
  *
  * @param props - The species field and what the panel knows of her marks.
  * @returns The card.
@@ -99,6 +105,8 @@ export function SpeciesCard({
     );
   }
   const noSelection = selected.length === 0;
+  const flag = markOfDoubt(draft, selected, field.field);
+  const coarser = coarserAnswers(draft, selected, field);
   const choose = (value: string): void => {
     onDraftChange(chooseValue(draft, selected, field, value));
   };
@@ -131,6 +139,35 @@ export function SpeciesCard({
     // eslint-disable-next-line jsx-a11y-x/no-noninteractive-element-interactions -- the card only catches the digits that bubble from the controls inside it, so a digit pressed elsewhere on the screen does nothing (WCAG 2.2 criterion 2.1.4).
     <section className="answer-card answer-card--field" aria-label={name} onKeyDown={onKeyDown}>
       {header}
+      <FlagRow
+        mark={flag}
+        disabled={noSelection}
+        onToggle={() => {
+          onDraftChange(toggleDoubt(draft, selected, field));
+        }}
+      />
+      {coarser.length === 0 ? null : (
+        <div className="answer-group">
+          <ul className="answer-yours" aria-label={ANSWER_TEXTS.coarserLabel}>
+            {coarser.map(({ choice, rank }) => (
+              <li key={choice.value} className="answer-yours__row">
+                <span className="answer-yours__icon" aria-hidden="true">
+                  <Glyph name="check-circle" />
+                </span>
+                <span className="answer-yours__text">
+                  <span className="answer-yours__name">{choiceName(choice)}</span>
+                  <span className="answer-yours__detail">
+                    {ANSWER_TEXTS.yourRank(rankWord(rank), choice.scientific_name)}
+                  </span>
+                </span>
+              </li>
+            ))}
+          </ul>
+          <p className="answer-info" role="status">
+            {ANSWER_TEXTS.coarserNote}
+          </p>
+        </div>
+      )}
       <SearchField
         label={ANSWER_TEXTS.searchLabel}
         value={query}
@@ -204,6 +241,55 @@ export function SpeciesCard({
         {ANSWER_TEXTS.notVisibleNote}
       </p>
     </section>
+  );
+}
+
+// The row that flags the species. It stands at the head of the card, as frame 182:15693 draws it,
+// and it is a toggle, so the one control sets the flag and takes it off (UC-02 V2). The button
+// covers the whole row and holds only the name, and the hint stays outside it as the description,
+// as the rows of the list do, so the control's name is the text it shows (WCAG 2.2 criterion
+// 2.5.3, D-1106). The note that says what a flag does shows while a selected animal holds one.
+function FlagRow({
+  mark,
+  disabled,
+  onToggle,
+}: {
+  readonly mark: Mark;
+  readonly disabled: boolean;
+  readonly onToggle: () => void;
+}): ReactNode {
+  const hintId = useId();
+  const noteId = useId();
+  return (
+    <div className="answer-group">
+      <div
+        className="answer-flag"
+        data-state={mark === 'on' ? 'on' : 'off'}
+        data-mixed={mark === 'mixed' ? true : undefined}
+      >
+        <span className="answer-flag__icon" aria-hidden="true">
+          <Glyph name="question" />
+        </span>
+        <button
+          type="button"
+          className="answer-flag__button"
+          aria-pressed={mark === 'mixed' ? 'mixed' : mark === 'on'}
+          aria-describedby={mark === 'off' ? hintId : `${hintId} ${noteId}`}
+          disabled={disabled}
+          onClick={onToggle}
+        >
+          {ANSWER_TEXTS.flagTitle}
+        </button>
+        <span id={hintId} className="answer-flag__hint">
+          {ANSWER_TEXTS.flagHint}
+        </span>
+      </div>
+      {mark === 'off' ? null : (
+        <p id={noteId} className="answer-info" role="status">
+          {ANSWER_TEXTS.flagNote}
+        </p>
+      )}
+    </div>
   );
 }
 

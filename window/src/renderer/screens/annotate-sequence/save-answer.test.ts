@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   type AnswerDraft,
+  chooseDoubt,
   chooseNotVisible,
   chooseValue,
   EMPTY_DRAFT,
@@ -176,6 +177,51 @@ describe('the answer that «Listo, siguiente» saves (UC-02 step 3)', () => {
       field: SEX.field,
       kind: 'not visible',
       value: null,
+      doubt: null,
+      origin: 'ChosenByAnnotator',
+      model: null,
+    });
+  });
+
+  it('answers a flagged species as unknown, with no value and no words, and counts it from the tracks (UC-02 V2.1)', () => {
+    const draft = chooseDoubt(
+      chooseValue(EMPTY_DRAFT, [THREE], SPECIES, TAPIR),
+      [ONE, TWO],
+      SPECIES,
+    );
+
+    const answer = answerOf(draft);
+
+    expect(answersOn(answer, ONE)).toEqual([
+      {
+        field: SPECIES.field,
+        kind: 'unknown',
+        value: null,
+        doubt: null,
+        origin: 'ChosenByAnnotator',
+        model: null,
+      },
+      {
+        field: COUNT.field,
+        kind: 'value',
+        value: '2',
+        doubt: null,
+        origin: 'ChosenByAnnotator',
+        model: null,
+      },
+    ]);
+    expect(answersOn(answer, THREE).find((given) => given.field === COUNT.field)?.value).toBe('1');
+  });
+
+  it('answers a value of a coarser rank as any other value, with no flag and no doubt (UC-02 V3.1)', () => {
+    const genus = required(SPECIES_CHOICES.find((choice) => choice.rank === 'genus')).value;
+
+    const answer = answerOf(marked([ONE], { species: genus }));
+
+    expect(answersOn(answer, ONE).find((given) => given.field === SPECIES.field)).toEqual({
+      field: SPECIES.field,
+      kind: 'value',
+      value: genus,
       doubt: null,
       origin: 'ChosenByAnnotator',
       model: null,
@@ -378,6 +424,17 @@ describe('the lines of the confirmation (UC-02 step 4)', () => {
         { field: 'Cuántos', values: ['1, de las pistas'] },
       ],
     });
+  });
+
+  it('counts the animals that she flagged apart from one that has no species answer (UC-02 V2)', () => {
+    const flagged = answerOf(chooseDoubt(EMPTY_DRAFT, [ONE], SPECIES));
+
+    const [first] = savedGroups(flagged, FIELDS, SEQUENCE.tracks);
+
+    expect(first?.lines).toEqual([
+      { field: 'Especie', values: ['Duda'] },
+      { field: 'Cuántos', values: ['1, de las pistas'] },
+    ]);
   });
 
   it('shows the bare number when the count is above the tracks that share the species', () => {

@@ -3,9 +3,9 @@
  * acts that end her work on a sequence (Figma frame 379:78662).
  *
  * The acts belong to other flows of UC-02 and to UC-05: saving and moving on (step 3), a doubt
- * (V4), a blank (V6), setting the sequence aside (V11) and handing the batch back. The footer
- * therefore shows each act only when its handler is given, so no button waits for a task that has
- * not come yet. While a save runs, its button shows a spinner and the other act waits; a save
+ * (V2 and V4), a blank (V6), setting the sequence aside (V11) and handing the batch back. The
+ * footer therefore shows each act only when its handler is given, so no button waits for a task
+ * that has not come yet. While a save runs, its button shows a spinner and the other act waits; a save
  * that fails says why above the line of fields, and her answer stays as she left it.
  */
 
@@ -21,7 +21,7 @@ import type { SaveAct } from './use-save-answer.ts';
 export interface SequenceActions {
   /** Saves her answer and shows the next sequence (UC-02 step 3); key A. */
   readonly onDone?: (() => void) | undefined;
-  /** Flags the fields she cannot answer (UC-02 V4); key D. */
+  /** Flags the species of the selected animals, which she cannot name (UC-02 V2); key D. */
   readonly onDoubt?: (() => void) | undefined;
   /** Answers blank, a sequence with no animal (UC-02 V6); key B. */
   readonly onBlank?: (() => void) | undefined;
@@ -47,6 +47,8 @@ export interface SequenceFooterProps extends SequenceActions {
   readonly problem?: string | undefined;
   /** The act that is saving now, whose button shows a spinner while the other act waits. */
   readonly saving?: SaveAct | undefined;
+  /** Whether «Duda» has nothing to flag now, so its button waits instead of doing nothing. */
+  readonly doubtDisabled?: boolean | undefined;
 }
 
 /** The keys of the footer's acts, as frame 379:78662 writes them. */
@@ -61,6 +63,7 @@ export function SequenceFooter({
   fields,
   problem,
   saving,
+  doubtDisabled,
   onDone,
   onDoubt,
   onBlank,
@@ -100,6 +103,7 @@ export function SequenceFooter({
               variant={ButtonVariant.Soft}
               icon={<Glyph name="question" />}
               shortcut={FOOTER_KEYS.doubt}
+              disabled={doubtDisabled === true}
               onClick={onDoubt}
             >
               {TEXTS.doubt}

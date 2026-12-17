@@ -5,24 +5,30 @@ import {
   type AnswerDraft,
   answerLines,
   answerRows,
+  chooseDoubt,
   chooseNotVisible,
   chooseValue,
   clearField,
+  coarserAnswers,
   draftOfSavedAnswers,
   EMPTY_DRAFT,
   enterNumber,
   fieldLine,
   fieldName,
+  fieldsToFlag,
+  flagUnanswered,
   groupsOfOtherKinds,
   isAnimal,
   isCountField,
   lacksFieldsOrValues,
+  markOfDoubt,
   markOfNotVisible,
   markOfValue,
   numberOfSelection,
   spanishText,
   speciesFieldOf,
   speciesGroups,
+  toggleDoubt,
   toggleNotVisible,
   trackName,
   type TrackView,
@@ -419,6 +425,164 @@ describe('the line above the buttons', () => {
   });
 });
 
+describe('a doubt flags the species of the animals she cannot name (UC-02 V2)', () => {
+  const species = required(SPECIES_CHOICES[0]).value;
+  const doneSpecies = FIELD_STATUSES.map((status) =>
+    status.field === FIELD_IDS.species ? { ...status, progress: 'Done' as const } : status,
+  );
+
+  it('flags the species while the batch asks it, and nothing when it is Done or not asked', () => {
+    expect(fieldsToFlag(FIELDS, FIELD_STATUSES)).toEqual([SPECIES]);
+    expect(fieldsToFlag(FIELDS, doneSpecies)).toEqual([]);
+    expect(fieldsToFlag([BEHAVIOUR, SEX], FIELD_STATUSES)).toEqual([]);
+  });
+
+  it('replaces the answer of each selected animal and leaves the others as they were', () => {
+    let draft = chooseValue(EMPTY_DRAFT, [ONE, TWO, THREE], SPECIES, species);
+    draft = chooseNotVisible(draft, [TWO], SPECIES);
+
+    const flagged = chooseDoubt(draft, [ONE, TWO], SPECIES);
+
+    expect(flagged[ONE]?.[FIELD_IDS.species]).toEqual({ kind: 'doubt' });
+    expect(flagged[TWO]?.[FIELD_IDS.species]).toEqual({ kind: 'doubt' });
+    expect(flagged[THREE]?.[FIELD_IDS.species]).toEqual({ kind: 'values', values: [species] });
+    expect(draft[ONE]?.[FIELD_IDS.species]).toEqual({ kind: 'values', values: [species] });
+  });
+
+  it('reads on for every selected animal, mixed for some and off for none', () => {
+    const draft = chooseDoubt(EMPTY_DRAFT, [ONE], SPECIES);
+
+    expect(markOfDoubt(draft, [ONE], FIELD_IDS.species)).toBe('on');
+    expect(markOfDoubt(draft, [ONE, TWO], FIELD_IDS.species)).toBe('mixed');
+    expect(markOfDoubt(draft, [TWO], FIELD_IDS.species)).toBe('off');
+    expect(markOfDoubt(draft, [], FIELD_IDS.species)).toBe('off');
+  });
+
+  it('toggles the flag: it sets it, and takes it off once every selected animal holds it', () => {
+    const flagged = toggleDoubt(EMPTY_DRAFT, [ONE, TWO], SPECIES);
+    const partly = toggleDoubt(chooseDoubt(EMPTY_DRAFT, [ONE], SPECIES), [ONE, TWO], SPECIES);
+
+    expect(markOfDoubt(flagged, [ONE, TWO], FIELD_IDS.species)).toBe('on');
+    expect(markOfDoubt(partly, [ONE, TWO], FIELD_IDS.species)).toBe('on');
+    expect(toggleDoubt(flagged, [ONE, TWO], SPECIES)).toEqual({ [ONE]: {}, [TWO]: {} });
+  });
+
+  it('gives way to a value, to «No se ve» and to a number, which each replace the flag', () => {
+    const flagged = chooseDoubt(EMPTY_DRAFT, [ONE], SPECIES);
+
+    expect(chooseValue(flagged, [ONE], SPECIES, species)[ONE]?.[FIELD_IDS.species]).toEqual({
+      kind: 'values',
+      values: [species],
+    });
+    expect(toggleNotVisible(flagged, [ONE], SPECIES)[ONE]?.[FIELD_IDS.species]).toEqual({
+      kind: 'not visible',
+    });
+    expect(enterNumber(flagged, [ONE], SPECIES, 3)[ONE]?.[FIELD_IDS.species]).toEqual({
+      kind: 'number',
+      value: 3,
+    });
+  });
+
+  it('lets the act «Duda» flag only the selected animals that have no answer in the field', () => {
+    const answered = chooseValue(EMPTY_DRAFT, [ONE], SPECIES, species);
+
+    const flagged = flagUnanswered(answered, [ONE, TWO], [SPECIES]);
+
+    expect(flagged[ONE]?.[FIELD_IDS.species]).toEqual({ kind: 'values', values: [species] });
+    expect(flagged[TWO]?.[FIELD_IDS.species]).toEqual({ kind: 'doubt' });
+    expect(flagged[THREE]).toBeUndefined();
+  });
+
+  it('flags no field that the act does not carry', () => {
+    const flagged = flagUnanswered(EMPTY_DRAFT, [ONE], [SPECIES]);
+
+    expect(flagged[ONE]?.[FIELD_IDS.sex]).toBeUndefined();
+  });
+
+  it('gives back the same draft when the act has nothing to flag', () => {
+    const answered = chooseValue(EMPTY_DRAFT, [ONE], SPECIES, species);
+    const flagged = chooseDoubt(EMPTY_DRAFT, [TWO], SPECIES);
+
+    expect(flagUnanswered(answered, [ONE], [SPECIES])).toBe(answered);
+    expect(flagUnanswered(flagged, [TWO], [SPECIES])).toBe(flagged);
+    expect(flagUnanswered(EMPTY_DRAFT, [], [SPECIES])).toBe(EMPTY_DRAFT);
+    expect(flagUnanswered(EMPTY_DRAFT, [ONE], [])).toBe(EMPTY_DRAFT);
+  });
+
+  it('groups the flagged animals apart from «No se ve» and from those without an answer', () => {
+    let draft = chooseDoubt(EMPTY_DRAFT, [ONE], SPECIES);
+    draft = chooseNotVisible(draft, [THREE], SPECIES);
+
+    const groups = speciesGroups(draft, TRACKS, SPECIES);
+
+    expect(
+      groups.map((group) => [group.species, group.notVisible, group.doubt, group.tracks.length]),
+    ).toEqual([
+      [undefined, false, true, 1],
+      [undefined, false, false, 1],
+      [undefined, true, false, 1],
+    ]);
+  });
+
+  it('counts the species as answered on the line when every animal holds a flag', () => {
+    const draft = chooseDoubt(EMPTY_DRAFT, [ONE, TWO, THREE], SPECIES);
+
+    expect(fieldLine(FIELDS, FIELD_STATUSES, draft, TRACKS)).toEqual({
+      answered: ['Especie', 'Cuántos'],
+      missing: ['Qué hace', 'Sexo'],
+    });
+  });
+
+  it('writes a flag in another field as «Duda» among the answers of the animal', () => {
+    const draft = chooseDoubt(EMPTY_DRAFT, [ONE], SEX);
+
+    expect(answerLines(draft, ONE, FIELDS)).toEqual([{ field: 'Sexo', text: 'Duda' }]);
+  });
+});
+
+describe('a value of a coarser rank than the species (UC-02 V3)', () => {
+  const choiceOf = (rank: string): string =>
+    required(SPECIES_CHOICES.find((choice) => choice.rank === rank)).value;
+  const genus = choiceOf('genus');
+  const family = choiceOf('family');
+  const order = choiceOf('order');
+  const classRank = choiceOf('class');
+
+  it.each([
+    ['genus', genus],
+    ['family', family],
+    ['order', order],
+    ['class', classRank],
+  ])('lists a %s that a selected animal holds, with its rank', (rank, value) => {
+    const draft = chooseValue(EMPTY_DRAFT, [ONE], SPECIES, value);
+
+    const found = coarserAnswers(draft, [ONE], SPECIES);
+
+    expect(found.map((one) => [one.choice.value, one.rank])).toEqual([[value, rank]]);
+  });
+
+  it('lists nothing for a species, a flag, «No se ve», no answer or an animal not selected', () => {
+    let draft = chooseValue(EMPTY_DRAFT, [ONE], SPECIES, TAPIR);
+    draft = chooseDoubt(draft, [TWO], SPECIES);
+    draft = chooseNotVisible(draft, [THREE], SPECIES);
+    draft = chooseValue(draft, [THREE], BEHAVIOUR, WALKS);
+    const other = chooseValue(draft, [ONE], SPECIES, genus);
+
+    expect(coarserAnswers(draft, [ONE, TWO, THREE], SPECIES)).toEqual([]);
+    expect(coarserAnswers(EMPTY_DRAFT, [ONE], SPECIES)).toEqual([]);
+    expect(coarserAnswers(other, [TWO, THREE], SPECIES)).toEqual([]);
+  });
+
+  it('lists each value once, in the order of the selected animals', () => {
+    let draft = chooseValue(EMPTY_DRAFT, [ONE, THREE], SPECIES, family);
+    draft = chooseValue(draft, [TWO], SPECIES, genus);
+
+    const found = coarserAnswers(draft, [ONE, TWO, THREE], SPECIES);
+
+    expect(found.map((one) => one.choice.value)).toEqual([family, genus]);
+  });
+});
+
 describe('a person or a vehicle takes no field (frame 490:948)', () => {
   it('tells an animal from a person and a vehicle', () => {
     expect([required(TRACKS[0]), PERSON, VEHICLE].map(isAnimal)).toEqual([true, false, false]);
@@ -503,22 +667,26 @@ describe('her saved answers start the draft', () => {
     expect(draft[TWO]).toBeUndefined();
   });
 
-  it('skips an answer that she flagged as unknown and one of a field the batch does not ask', () => {
+  it('reads an answer that she flagged as unknown as a doubt, and skips a field the batch does not ask', () => {
+    const answer = (
+      field: string,
+      kind: 'unknown' | 'value',
+    ): TrackView['field_answers'][number] => ({
+      field,
+      kind,
+      value: kind === 'value' ? 'x' : null,
+      doubt: kind === 'unknown' ? 'quizá macho' : null,
+      model: null,
+      origin: 'ChosenByAnnotator',
+    });
     const flagged: TrackView = {
       ...required(TRACKS[0]),
-      field_answers: [
-        {
-          field: FIELD_IDS.sex,
-          kind: 'unknown',
-          value: null,
-          doubt: 'quizá macho',
-          model: null,
-          origin: 'ChosenByAnnotator',
-        },
-      ],
+      field_answers: [answer(FIELD_IDS.sex, 'unknown'), answer('0190-not-asked', 'unknown')],
     };
 
-    expect(draftOfSavedAnswers([flagged], FIELDS)).toEqual({});
+    expect(draftOfSavedAnswers([flagged], FIELDS)).toEqual({
+      [ONE]: { [FIELD_IDS.sex]: { kind: 'doubt' } },
+    });
   });
 
   it('reads a saved number as a number', () => {

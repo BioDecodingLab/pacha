@@ -19,6 +19,7 @@ function group(species: string, tracks: number): SpeciesGroup {
   return {
     species,
     notVisible: false,
+    doubt: false,
     tracks: TRACKS.slice(0, tracks).map((one) => required(one)),
   };
 }

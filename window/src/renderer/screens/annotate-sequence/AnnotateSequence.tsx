@@ -26,7 +26,7 @@ import { MediaStage } from './MediaStage.tsx';
 import { AnswerArea } from './AnswerArea.tsx';
 import { failure } from './failure.ts';
 import { NothingLeft } from './NothingLeft.tsx';
-import { FOOTER_KEYS, type SequenceActions } from './SequenceFooter.tsx';
+import type { SequenceActions } from './SequenceFooter.tsx';
 import { ShortcutsDialog } from './ShortcutsDialog.tsx';
 import {
   headerLine,
@@ -56,8 +56,14 @@ export interface BatchOfAssignment {
   readonly size: number;
 }
 
-/** What the screen needs; it owns the acts «Listo, siguiente» and «No hay animal», which save. */
-export interface AnnotateSequenceProps extends Omit<SequenceActions, 'onDone' | 'onBlank'> {
+/**
+ * What the screen needs; it owns the acts «Listo, siguiente», «Duda» and «No hay animal», which
+ * change her answer.
+ */
+export interface AnnotateSequenceProps extends Omit<
+  SequenceActions,
+  'onDone' | 'onDoubt' | 'onBlank'
+> {
   /** The person who annotates. */
   readonly annotator: string;
   /** Her assignment on the batch. */
@@ -137,7 +143,6 @@ export function AnnotateSequence(props: AnnotateSequenceProps): ReactNode {
   // check that raises it belongs to the answer area, so the canvas hands its place to the area.
   const [noticeSlot, setNoticeSlot] = useState<HTMLElement | null>(null);
   const scope = useRef<HTMLElement | null>(null);
-  useKeys(scope, { [FOOTER_KEYS.doubt.toLowerCase()]: props.onDoubt });
   // After a save the dialog closes and its focus goes with it, so the screen takes the focus when
   // the next sequence shows, and her letter keys work on it at once (WCAG 2.2 criterion 2.4.3).
   const movedOn = useRef(false);
@@ -174,16 +179,11 @@ export function AnnotateSequence(props: AnnotateSequenceProps): ReactNode {
             movedOn.current = true;
             askAgain();
           }}
-          onDoubt={props.onDoubt}
           onLater={props.onLater}
           onHandBack={props.onHandBack}
         />
       </aside>
-      <ShortcutsDialog
-        open={shortcutsOpen}
-        onOpenChange={setShortcutsOpen}
-        offersDoubt={props.onDoubt !== undefined}
-      />
+      <ShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
     </section>
   );
 }

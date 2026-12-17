@@ -36,6 +36,8 @@ export const ANSWER_TEXTS = {
   trackName: (kind: TrackKind, number: number) => `${TRACK_WORDS[kind]} ${String(number)}`,
   kindName: (kind: TrackKind) => TRACK_WORDS[kind],
   noSpecies: 'sin especie',
+  withDoubt: 'con duda',
+  doubt: 'Duda',
   markAll: 'Marcar todas',
   markNone: 'Quitar todas',
   noTracks: 'Esta secuencia no tiene pistas.',
@@ -69,6 +71,15 @@ export const ANSWER_TEXTS = {
   results: 'Resultados de la búsqueda',
   resultCount: (shown: string, total: string) => `${shown} de ${total} resultados`,
   noResults: 'Ningún valor coincide con tu búsqueda.',
+  flagTitle: 'No sé qué animal es',
+  flagHint: 'Marcas la especie con una duda; PACHA cuenta el animal por sus pistas',
+  flagNote:
+    'Tu duda dice «No lo sé». No es un voto: la especie pasa a la revisión de los expertos.',
+  yourRank: (rank: string, scientificName: string | null) =>
+    `${scientificName === null ? '' : `${scientificName} · `}${rank} · tu respuesta`,
+  coarserLabel: 'Tu respuesta en un rango más alto que la especie',
+  coarserNote:
+    'Tu respuesta es de un rango más alto que la especie. Cuenta como voto en ese rango y en los de arriba. Donde el lote pide la especie, PACHA la envía por sí sola a los expertos con la duda «No lo sé»: tú no tienes que marcarla.',
   rankHint:
     'Busca por nombre común o científico, en cualquier rango. Si no estás segura de la especie, elige un género, una familia o un orden: tu respuesta llega solo hasta ese rango.',
   fieldsTitle: 'Lo que pide el lote',

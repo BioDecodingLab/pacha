@@ -24,7 +24,7 @@ import {
   required,
 } from './fixtures.ts';
 import type { TrackView } from './answer-draft.ts';
-import { shortcutRows } from './shortcuts.ts';
+import { SHORTCUT_ROWS } from './shortcuts.ts';
 import { CHECK_TEXTS, SHORTCUT_TEXTS, TEXTS } from './texts.ts';
 
 // Each medium's file is a few invented bytes; jsdom decodes no image, so any bytes serve.
@@ -199,17 +199,45 @@ describe('a field without an answer blocks the save and is named (UC-02 E8)', ()
   );
 
   it(
-    'offers the flag in the sentence only when the footer offers «Duda»',
+    'offers the flag in the sentence when the missing field is the species, which «Duda» flags',
     async () => {
-      const core = arrange(undefined, { onDoubt: () => undefined });
-      core.answer(CHECK, { outcome: CallOutcome.Done, answer: MISSING_BEHAVIOUR });
-      await markTheTapir();
+      const core = arrange();
+      core.answer(CHECK, {
+        outcome: CallOutcome.Done,
+        answer: ANIMALS.map((track) => missingField(FIELD_IDS.species, track)),
+      });
+      await screen.findByRole('region', { name: 'Especie' });
 
       await userEvent.click(doneButton());
 
       expect(await screen.findByRole('alert')).toHaveTextContent(
-        'Falta responder «Qué hace». Elige un valor, «No se ve» o marca una duda: todavía no se guardó nada.',
+        'Falta responder «Especie». Elige un valor, «No se ve» o marca una duda: todavía no se guardó nada.',
       );
+    },
+    WALK,
+  );
+
+  it(
+    'keeps the band and her answer when she presses the key D while «Duda» waits',
+    async () => {
+      const core = arrange();
+      core.answer(CHECK, {
+        outcome: CallOutcome.Done,
+        answer: [...MISSING_BEHAVIOUR, ...MISSING_SEX],
+      });
+      await markTheTapir();
+      await userEvent.click(doneButton());
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        /^Falta responder «Qué hace» y «Sexo»/u,
+      );
+      expect(screen.getByRole('button', { name: /^Duda/u })).toBeDisabled();
+      screen.getByRole('region', { name: TEXTS.screenLabel }).focus();
+
+      await userEvent.keyboard('d');
+
+      expect(screen.getByRole('alert')).toHaveTextContent(/^Falta responder «Qué hace» y «Sexo»/u);
+      expect(within(yours()).getByText('Tapir de montaña')).toBeVisible();
+      expect(within(yours()).queryByText(ANSWER_TEXTS.doubt)).toBeNull();
     },
     WALK,
   );
@@ -789,7 +817,7 @@ describe('the dialog «Atajos de teclado» lists the keys of the screen (UC-02, 
 
       const dialog = await screen.findByRole('dialog', { name: SHORTCUT_TEXTS.title });
       const keys = [...dialog.querySelectorAll('dt')].map((one) => one.textContent);
-      expect(keys).toEqual(['Z', 'C', '1 … 9', '/', 'B', 'A']);
+      expect(keys).toEqual(['Z', 'C', '1 … 9', '/', 'D', 'B', 'A']);
       expect(dialog).toHaveAccessibleDescription(SHORTCUT_TEXTS.subtitle);
       expect(within(dialog).getByText(SHORTCUT_TEXTS.keys.done)).toBeVisible();
       await userEvent.click(
@@ -804,9 +832,9 @@ describe('the dialog «Atajos de teclado» lists the keys of the screen (UC-02, 
   );
 
   it(
-    'shows the key of «Duda» only when the footer offers the act, and closes on Escape',
+    'lists the keys of the screen, «D» for «Duda» among them, and closes on Escape',
     async () => {
-      arrange(undefined, { onDoubt: () => undefined });
+      arrange();
       await screen.findByRole('region', { name: 'Especie' });
 
       await userEvent.click(opener());
@@ -833,10 +861,10 @@ describe('the dialog «Atajos de teclado» lists the keys of the screen (UC-02, 
   it(
     'gives every listed key a control that the pointer reaches',
     async () => {
-      arrange(undefined, { onDoubt: () => undefined });
+      arrange();
       await screen.findByRole('region', { name: 'Especie' });
 
-      for (const row of shortcutRows(true)) {
+      for (const row of SHORTCUT_ROWS) {
         for (const key of row.controls) {
           const control = document.querySelector<HTMLElement>(`[aria-keyshortcuts~="${key}"]`);
           expect(control, `the control of the key ${key}`).not.toBeNull();

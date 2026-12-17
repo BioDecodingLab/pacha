@@ -17,7 +17,9 @@ import {
   draftOfSavedAnswers,
   EMPTY_DRAFT,
   fieldLine,
+  flagUnanswered,
   type FieldToAnswer,
+  fieldsToFlag,
   isAnimal,
   speciesFieldOf,
   speciesGroups,
@@ -42,8 +44,11 @@ import { useKeys } from './use-keys.ts';
 import { useSaveAnswer } from './use-save-answer.ts';
 import { useTimeOnScreen } from './use-time-on-screen.ts';
 
-/** The acts that the opening screen gives; the area saves, so it keeps «Listo, siguiente» and «No hay animal». */
-type OtherActions = Omit<SequenceActions, 'onDone' | 'onBlank'>;
+/**
+ * The acts that the opening screen gives; the area owns the three acts that change her answer,
+ * «Listo, siguiente», «Duda» and «No hay animal».
+ */
+type OtherActions = Omit<SequenceActions, 'onDone' | 'onDoubt' | 'onBlank'>;
 
 /** What the area needs. */
 export interface AnswerAreaProps extends OtherActions {
@@ -162,6 +167,7 @@ function SequenceAnswer({
     speciesField === undefined ? [] : speciesGroups(from, animals, speciesField);
   const line =
     fields === undefined ? undefined : fieldLine(fields, sequence.fields, draft, sequence.tracks);
+  const toFlag = fields === undefined ? [] : fieldsToFlag(fields, sequence.fields);
   const {
     state,
     saved: confirmation,
@@ -171,6 +177,12 @@ function SequenceAnswer({
     dismiss,
   } = useSaveAnswer(annotator, assignment, sequence.sequence);
   const timeOnScreen = useTimeOnScreen();
+  const change = (next: AnswerDraft): void => {
+    dismiss();
+    setEdited(next);
+    // A count that the tracks reached, or whose species no animal holds now, is no raise.
+    setRaised(keepRaised(raised, groupsOf(next)));
+  };
   // «Listo, siguiente» waits for the fields, since its answer names them. «No hay animal» names
   // none, but it waits too, so the two acts that end her work show together with the line of
   // fields and the footer does not change while the panel loads. A sequence with no animal has
@@ -191,8 +203,20 @@ function SequenceAnswer({
       : (): void => {
           save('blank', blankAnswer(sequence, timeOnScreen()));
         };
+  // «Duda» flags the species of the selected animals that have no answer yet (UC-02 V2). It waits
+  // while nothing is selected or every selected animal has an answer, so a press never does
+  // nothing, and a sequence with no animal or no species to flag has no «Duda» at all.
+  const flagged = flagUnanswered(draft, selected, toFlag);
+  const nothingToFlag = flagged === draft;
+  const doubt =
+    toFlag.length === 0 || !hasAnimal
+      ? undefined
+      : (): void => {
+          change(flagged);
+        };
   useKeys(scope, {
     [FOOTER_KEYS.done.toLowerCase()]: done,
+    [FOOTER_KEYS.doubt.toLowerCase()]: nothingToFlag ? undefined : doubt,
     [FOOTER_KEYS.blank.toLowerCase()]: blank,
   });
   return (
@@ -208,12 +232,7 @@ function SequenceAnswer({
             selected={selected}
             onSelectedChange={setSelected}
             draft={draft}
-            onDraftChange={(next) => {
-              dismiss();
-              setEdited(next);
-              // A count that the tracks reached, or whose species no animal holds now, is no raise.
-              setRaised(keepRaised(raised, groupsOf(next)));
-            }}
+            onDraftChange={change}
             raised={raised}
             onRaisedChange={(next) => {
               dismiss();
@@ -225,16 +244,15 @@ function SequenceAnswer({
       <SequenceFooter
         {...actions}
         onDone={done}
+        onDoubt={doubt}
+        doubtDisabled={nothingToFlag}
         onBlank={blank}
         fields={line}
         problem={state.kind === 'failed' ? state.message : undefined}
         saving={state.kind === 'saving' ? state.act : undefined}
       />
       {state.kind === 'broken' && fields !== undefined ? (
-        <CheckNotice
-          text={blockedNotice(state.errors, fields, actions.onDoubt !== undefined)}
-          slot={noticeSlot}
-        />
+        <CheckNotice text={blockedNotice(state.errors, fields, toFlag)} slot={noticeSlot} />
       ) : null}
       {state.kind === 'second look' ? (
         <SecondLookDialog

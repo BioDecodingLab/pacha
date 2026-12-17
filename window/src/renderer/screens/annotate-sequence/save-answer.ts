@@ -4,8 +4,9 @@
  *
  * The answer has the shape of the contract of record_sequence_answers: one entry for each animal
  * track, with one field answer for each value she marked, one for each field she marked «No se
- * ve» and one for the count, which PACHA takes from the tracks. Each rule returns a new value
- * and reads no clock and no screen, so a test arranges it with plain data.
+ * ve», one for each field she flagged with a doubt and one for the count, which PACHA takes from
+ * the tracks. Each rule returns a new value and reads no clock and no screen, so a test arranges
+ * it with plain data.
  */
 
 import type { components } from '../../../shared/api/schema.ts';
@@ -88,10 +89,25 @@ function notVisibleAnswer(field: string): FieldAnswer {
   };
 }
 
+// A flag carries no value and no words of hers: the core writes the ready text «No lo sé» as the
+// doubt of a flag that comes with none (UC-02 V2.1, V4.1), so the text lives in one place.
+function doubtAnswer(field: string): FieldAnswer {
+  return {
+    field,
+    kind: 'unknown',
+    value: null,
+    doubt: null,
+    origin: 'ChosenByAnnotator',
+    model: null,
+  };
+}
+
 function answersOfEntry(field: FieldToAnswer, entry: FieldDraft): readonly FieldAnswer[] {
   switch (entry.kind) {
     case 'not visible':
       return [notVisibleAnswer(field.field)];
+    case 'doubt':
+      return [doubtAnswer(field.field)];
     case 'number':
       return [valueAnswer(field.field, String(entry.value))];
     case 'values':
@@ -101,7 +117,9 @@ function answersOfEntry(field: FieldToAnswer, entry: FieldDraft): readonly Field
 
 // PACHA counts the tracks that share a species answer and gives that number as the count of each
 // of them, or the count that she raised above them (UC-02 step 3, E5). Animals without a species
-// answer have no count, unless the species is Done, which leaves every animal in one group.
+// answer have no count, unless the species is Done, which leaves every animal in one group. A
+// species that she flagged or marked «No se ve» still has its count, which comes from the tracks
+// (UC-02 V2.1).
 function countOf(
   track: TrackView,
   animals: readonly TrackView[],
@@ -123,7 +141,9 @@ function countOf(
   if (group.species !== undefined) {
     return countOfSpecies(raised, group.species, group.tracks.length);
   }
-  return group.notVisible || isDone(sequence.fields, species) ? group.tracks.length : undefined;
+  return group.notVisible || group.doubt || isDone(sequence.fields, species)
+    ? group.tracks.length
+    : undefined;
 }
 
 /**
@@ -234,12 +254,16 @@ export interface SavedGroup {
 }
 
 // The answer of the species field that a track holds, as the key that groups the tracks that
-// share it: the value's identifier, «No se ve», or an empty text for a track with no species
-// answer, which a Done species leaves.
+// share it: the value's identifier, «No se ve», «Duda» for a flag, or an empty text for a track
+// with no species answer, which a Done species leaves. A flag has its own key, so the animals
+// that she flagged never count together with those that have no species answer.
 function speciesKey(given: TrackAnswer, species: FieldToAnswer | undefined): string {
   const answer = given.field_answers.find((one) => one.field === species?.field);
   if (answer === undefined) {
     return '';
+  }
+  if (answer.kind === 'unknown') {
+    return SAVE_TEXTS.doubt;
   }
   return answer.kind === 'not visible' ? ANSWER_TEXTS.notVisible : (answer.value ?? '');
 }

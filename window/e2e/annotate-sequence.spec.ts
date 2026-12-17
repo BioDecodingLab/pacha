@@ -27,6 +27,8 @@ const STATES = [
   'core-unavailable',
   'answering',
   'searching',
+  'flagged-species',
+  'coarser-rank',
   'species-done',
   'field-done',
   'people-and-vehicles',
@@ -47,15 +49,18 @@ const STATES = [
 ] as const;
 
 // The states that the Figma draws, with a baseline at each width: frame 46:841 (sequence and
-// answering), frame 47:2461 (brightness), frame 51:2451 (saved), frame 305:39864 (missing-answer),
-// frame 51:2537 (second-look) and frame 51:2644 (shortcuts). The failed save and the raised count
-// have no frame of their own, so their baselines record the refinements that the docs page names.
-// The end of the batch adds frame 183:17881 (end-question) and frame 512:91681 (batch-ended); the
-// refused end has no frame, so its baseline records the refinement that the docs page names.
+// answering), frame 47:2461 (brightness), frame 182:15693 (flagged-species), frame 182:16238
+// (coarser-rank), frame 51:2451 (saved), frame 305:39864 (missing-answer), frame 51:2537
+// (second-look) and frame 51:2644 (shortcuts). The failed save and the raised count have no frame
+// of their own, so their baselines record the refinements that the docs page names. The end of the
+// batch adds frame 183:17881 (end-question) and frame 512:91681 (batch-ended); the refused end has
+// no frame, so its baseline records the refinement that the docs page names.
 const BASELINES = [
   'sequence',
   'brightness',
   'answering',
+  'flagged-species',
+  'coarser-rank',
   'saved',
   'save-failed',
   'end-question',
@@ -152,7 +157,9 @@ async function settled(page: Page, state: string): Promise<void> {
     'fields-unreadable': 'PACHA no pudo leer los campos de tu lote.',
     'save-failed': 'No se guardó tu respuesta. Falta responder un campo en alguna pista.',
     'missing-answer':
-      'Falta responder «Qué hace» y «Sexo». Elige un valor, «No se ve» o marca una duda: todavía no se guardó nada.',
+      'Falta responder «Qué hace» y «Sexo». Elige un valor o «No se ve»: todavía no se guardó nada.',
+    'flagged-species': 'Tu duda dice «No lo sé»',
+    'coarser-rank': 'Mustelidae · familia · tu respuesta',
     'raised-count': 'Cuántos 7, más que las pistas',
   };
   const text = ready[state];
@@ -250,6 +257,8 @@ for (const state of STATES) {
 for (const state of [
   'sequence',
   'answering',
+  'flagged-species',
+  'coarser-rank',
   'people-and-vehicles',
   'saved',
   'save-failed',
@@ -298,6 +307,14 @@ for (const state of BASELINES) {
           box.scrollIntoView({ block: 'center' });
         });
         await page.getByRole('spinbutton', { name: 'Cuántos' }).hover({ trial: true });
+      }
+      // The card «Especie» lies below the fold of the panel, and these two baselines show what it
+      // draws, as frames 182:15693 and 182:16238 draw it, so the card scrolls to the top of the
+      // panel, or of the screen below 1024 px, after the check of the photo's place.
+      if (state === 'flagged-species' || state === 'coarser-rank') {
+        await page.getByRole('region', { name: 'Especie' }).evaluate((card) => {
+          card.scrollIntoView({ block: 'start' });
+        });
       }
       // The docs page says that the crumbs read whole from 1024 px, so the button «Atajos» may not
       // take their room.
@@ -416,6 +433,47 @@ test('an annotator answers a sequence field by field with the keyboard alone (UC
     'Especie, Cuántos, Qué hace, Sexo',
   );
   await expect(page.getByLabel('Acciones de la secuencia')).not.toContainText('Falta');
+  expect(await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze()).toHaveProperty(
+    'violations',
+    [],
+  );
+});
+
+test('an annotator flags a species she cannot name and answers a coarser rank with the keyboard alone (UC-02 V2 and V3)', async ({
+  page,
+  origin,
+  storyIds,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await openStory(page, origin, storyIds, `${STORY}sequence`);
+  await settled(page, 'sequence');
+  await startAtTheTop(page);
+
+  // «Duda» flags the species of the selected animal, and the act then waits.
+  const doubt = page.getByRole('button', { name: /^Duda/u });
+  await tabTo(page, doubt);
+  await page.keyboard.press('Enter');
+  const flag = page.getByRole('button', { name: 'No sé qué animal es' });
+  await expect(flag).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByText(/^Tu duda dice «No lo sé»/u)).toBeVisible();
+  await expect(doubt).toBeDisabled();
+
+  // The same row takes the flag off with the Space key.
+  await tabTo(page, flag);
+  await page.keyboard.press('Space');
+  await expect(flag).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.getByText(/^Tu duda dice «No lo sé»/u)).toHaveCount(0);
+
+  // «/» moves the focus to the search, and a family found there is a coarser answer.
+  await page.keyboard.press('/');
+  await expect(page.getByRole('searchbox', { name: 'Buscar en toda la lista' })).toBeFocused();
+  await page.keyboard.type('mustelidae');
+  const results = page.getByRole('radiogroup', { name: 'Resultados de la búsqueda' });
+  await tabTo(page, results.getByRole('radio', { name: /Comadrejas y afines/u }));
+  await page.keyboard.press('Space');
+  await expect(page.getByText('Mustelidae · familia · tu respuesta')).toBeVisible();
+  await expect(page.getByText(/^Tu respuesta es de un rango más alto/u)).toBeVisible();
+  await expect(flag).toHaveAttribute('aria-pressed', 'false');
   expect(await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze()).toHaveProperty(
     'violations',
     [],
