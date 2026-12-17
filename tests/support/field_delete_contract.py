@@ -147,7 +147,9 @@ class AnnotatedBatch:
             The record, without a verdict.
         """
         row = scene.world.rows(
-            "SELECT id FROM field_of_a_sequence WHERE field = ?", str(self.field)
+            "SELECT id FROM field_of_a_sequence WHERE field = ? AND sequence = ?",
+            str(self.field),
+            str(self.sequence),
         )
         answer = Answer(
             id=ObservationId(new_record_id(at)),

@@ -74,6 +74,7 @@ from pacha.annotation.batch_records import (
     refresh_sequences,
     withheld_by_act,
 )
+from pacha.annotation.batch_recount import AskedFieldRows, CompleteSequences
 from pacha.annotation.batch_versions import BatchVersion, BatchVersionRows
 from pacha.annotation.box_records import (
     BOUNDING_BOX,
@@ -495,25 +496,30 @@ class AnnotationBatchHandler:
             return
         fields = [uuid.UUID(str(text)) for text in _list(record.body["asked_fields"])]
         self._rows.insert(record, coordinators_only=self._asks_coordinators_only(fields))
-        batch = str(record.identifier)
+        batch = BatchId(record.identifier)
+        # The batch keeps the fields that its record names, and the rows of the fields that it
+        # asks follow from them and from the versions of those fields that arrived, so a
+        # retirement, a deletion or a change of dependencies that arrived first leaves the same
+        # rows as one that arrives later (UC-43 Update step 4 and Delete step 2, D-805, D-904,
+        # C52 of D-1079). Only an open batch follows them: once it is cancelled or deleted it
+        # keeps the fields that its answers were given to, so a second handing of its record
+        # changes no row.
         self._connection.execute(
             "INSERT OR IGNORE INTO annotation_batch"
-            " (id, blind, held_off_offer, priority, sequences) VALUES (?, ?, 0, NULL, '[]')",
-            (batch, int(bool(record.body["blind"]))),
+            " (id, blind, held_off_offer, priority, sequences, recorded_fields, arrived)"
+            " VALUES (?, ?, 0, NULL, '[]', ?, 0)",
+            (str(batch), int(bool(record.body["blind"])), to_column(frozenset(fields))),
         )
-        for field in fields:
-            if self._fields.has_ended(field):
-                # The retirement or the deletion arrived first and took the field out of every
-                # open batch, so a batch that arrives or waits later asks no such field either,
-                # and a second handing leaves the rows as they are (UC-43 Update step 4 and
-                # Delete step 2, C52 of D-1079).
-                continue
+        # The batch frees no sequence while its record waits, since that record is on its
+        # author's computer alone and every other computer frees the sequences at its arrival
+        # (D-370, C52 of D-1079).
+        if arrival is not None:
             self._connection.execute(
-                "INSERT OR IGNORE INTO annotation_batch_asked_fields"
-                " (annotation_batch, observation_field) VALUES (?, ?)",
-                (batch, str(field)),
+                "UPDATE annotation_batch SET arrived = 1 WHERE id = ?", (str(batch),)
             )
+        AskedFieldRows(self._connection, self._fields.history).follow_batch(batch)
         refresh_sequences(self._connection, record.identifier)
+        CompleteSequences(self._connection).judge_batch(batch, arrival)
 
     def _apply_version(self, record: Record, superseded: RecordId) -> None:
         # The row follows from every version that the file keeps, never from the last one
@@ -594,8 +600,8 @@ class BatchMembershipHandler:
             rank = body["rank"]
             self._connection.execute(
                 "INSERT OR IGNORE INTO batch_membership"
-                " (id, rank, period, held, freed_because, sequence, batch, freeing)"
-                " VALUES (?, ?, ?, 1, NULL, ?, ?, NULL)",
+                " (id, rank, period, held, freed_because, sequence, batch, freeing, arrived)"
+                " VALUES (?, ?, ?, 1, NULL, ?, ?, NULL, 0)",
                 (
                     str(record.identifier),
                     None if rank is None else int(str(rank)),
@@ -604,9 +610,22 @@ class BatchMembershipHandler:
                     str(batch),
                 ),
             )
+            # A stay whose record waits is on its author's computer alone, so no rule frees its
+            # sequence before the record arrives (D-370, C52 of D-1079).
+            if arrival is not None:
+                self._connection.execute(
+                    "UPDATE batch_membership SET arrived = 1 WHERE id = ?",
+                    (str(record.identifier),),
+                )
             # A batch never holds a withdrawn sequence, even when its membership arrives after
             # the withdrawal (D-537).
             withdraw_from_batches(self._connection, SequenceId(_uuid(body, "sequence")))
+            # A sequence that is complete already, such as one whose last unanswered field
+            # ended before the membership arrived, leaves the batch as it enters, in whichever
+            # order the file's records come (UC-43 Update step 4, D-904, C52 of D-1079).
+            CompleteSequences(self._connection).judge_sequences(
+                [SequenceId(_uuid(body, "sequence"))], arrival
+            )
         refresh_sequences(self._connection, batch)
 
 

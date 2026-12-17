@@ -319,13 +319,8 @@ class ReviewQueue:
         Args:
             fields: The fields judged again.
         """
-        found = self._connection.execute(
-            "SELECT DISTINCT sequence FROM field_of_a_sequence"
-            " WHERE id IN (SELECT value FROM json_each(?)) ORDER BY sequence",
-            (json.dumps(sorted(str(field) for field in fields)),),
-        ).fetchall()
-        for (sequence,) in found:
-            self._draw(SequenceId(uuid.UUID(str(sequence))))
+        for sequence in sequences_of(self._connection, fields):
+            self._draw(sequence)
 
     def _draw(self, sequence: SequenceId) -> None:
         rows = [
@@ -430,6 +425,26 @@ class ReviewQueue:
                 for entry in entries
             ],
         )
+
+
+def sequences_of(
+    connection: sqlite3.Connection, fields: Iterable[FieldOfASequenceId]
+) -> list[SequenceId]:
+    """Give the sequences that hold the given fields of a sequence.
+
+    Args:
+        connection: The connection to Annotation's own file.
+        fields: The fields of a sequence that a judge wrote.
+
+    Returns:
+        Each sequence once, in the order of their identifiers.
+    """
+    found = connection.execute(
+        "SELECT DISTINCT sequence FROM field_of_a_sequence"
+        " WHERE id IN (SELECT value FROM json_each(?)) ORDER BY sequence",
+        (json.dumps(sorted(str(field) for field in fields)),),
+    ).fetchall()
+    return [SequenceId(uuid.UUID(str(row[0]))) for row in found]
 
 
 def entry_identifier(field: FieldOfASequenceId, reason: ReviewReason) -> uuid.UUID:

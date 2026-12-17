@@ -28,6 +28,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any, Final
 
+from pacha.annotation.batch_recount import CompleteSequences
 from pacha.annotation.consensus.experts import ExpertsInForce, ExpertsOnHand
 from pacha.annotation.consensus.judgement import (
     Detector,
@@ -665,6 +666,7 @@ class FieldJudge:
         return (
             f"{reaction_name(self._inner)} judged by {kind.__module__}.{kind.__qualname__}"
             f" queued by {_qualified(ReviewQueue)}"
+            f" freeing by {_qualified(CompleteSequences)}"
             f" with {_qualified(judge)} over {self._touched.__name__}{reading}"
         )
 
@@ -687,6 +689,9 @@ class FieldJudge:
         # A field's change may make its sequence Final or take it out of Final, so the draw of
         # each sequence runs once its fields are judged (D-1085).
         queue.draw_sequences_of(judged)
+        # A sequence whose asked fields are all Final is complete, and its open batch frees it,
+        # once the record that changed the fields has arrived (D-904, D-370).
+        CompleteSequences(self._connection).judge_fields(judged, arrival)
 
 
 class RoleAtArrival:
