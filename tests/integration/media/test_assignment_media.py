@@ -69,9 +69,9 @@ from pacha.shared_kernel.identifiers import (
 )
 from pacha.shared_kernel.records import Record, Verdict, make_record
 from pacha.synchronisation.adapters.rclone import RcloneControl, RcloneDaemon
-from tests.support.annotation import FakePeople
 from tests.support.backup_places import silent_rclone_control
 from tests.support.bus import History, Waiting
+from tests.support.fake_people import FakePeople
 from tests.support.media import FakeAssignments, FakeComputers
 from tests.support.media_samples import photo
 from tests.support.media_world import KEY, MediaWorld, burst, jpeg, local

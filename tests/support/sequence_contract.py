@@ -45,9 +45,10 @@ from pacha.shared_kernel.identifiers import (
     SequenceId,
 )
 from tests.contracts.operations.contract import Call, Clause
-from tests.support.annotation import FakePeople, PartitionWorld
+from tests.support.annotation import PartitionWorld
 from tests.support.answers import AnswerScene
 from tests.support.change_queries import CARD
+from tests.support.fake_people import FakePeople
 from tests.support.media import FakeAssignments
 from tests.support.media_world import FIRST_PHOTO, MediaWorld, burst
 

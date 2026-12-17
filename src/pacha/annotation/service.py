@@ -12,7 +12,8 @@ behind it. A body raises NotImplementedError until the task that builds the oper
 import datetime as dt
 import json
 import sqlite3
-from collections.abc import Collection, Iterable, Mapping
+from collections import defaultdict
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, replace
 from types import MappingProxyType
@@ -39,6 +40,7 @@ from pacha.annotation.answering import (
     translations_of,
 )
 from pacha.annotation.batch_acts import ActId, ActMark, BatchAct
+from pacha.annotation.batch_needs import BatchNeeds
 from pacha.annotation.batch_parts import parts_of
 from pacha.annotation.batch_reads import BatchActReads
 from pacha.annotation.batch_records import EXCLUDE_PERSON_ANSWERS, ROLE_REMOVED_REASON
@@ -47,6 +49,19 @@ from pacha.annotation.consensus.field_states import FieldStates
 from pacha.annotation.consensus.ranges import describe, dropped_sensitive, range_violations
 from pacha.annotation.consensus.rule import Points
 from pacha.annotation.disagreement_reads import disagreeing_fields
+from pacha.annotation.distribution import (
+    AnswerKey,
+    Tally,
+    answered_within,
+    leading_answer,
+    match_tallies,
+    people_allowed,
+    readable,
+    silent_since,
+    suggestion_for,
+    time_per_answer,
+)
+from pacha.annotation.distribution_reads import AssignmentReading, DistributionReads, FieldRow
 from pacha.annotation.domain import (
     ANSWER_FLOOR_BYTES,
     PEOPLE_TERMS,
@@ -127,6 +142,7 @@ from pacha.annotation.errors import (
     LevelLockedByAnotherCoordinator,
     MessageCarriesPrivateData,
     NameAlreadyHeld,
+    NobodyCanTakeBatches,
     NoRoomForAnswers,
     NoRoomForBatchMedia,
     NothingCanEnterBatch,
@@ -136,6 +152,7 @@ from pacha.annotation.errors import (
     PersonHasNothingLeftInBatch,
     PersonMayNotHoldBatch,
     RecipientCannotReceive,
+    ReviewBatchNothingLeft,
     RuleChangedMeanwhile,
     SensitiveSpeciesStaysSensitive,
     SequenceNoLongerInBatch,
@@ -268,6 +285,7 @@ from pacha.shared_kernel.dtos import (
     ExpertsCheckSetting,
     ExportScope,
     FeasibilityWarning,
+    FieldAgreement,
     FieldAlphaFigure,
     FieldAnswer,
     FieldAsAsked,
@@ -411,6 +429,7 @@ from pacha.shared_kernel.enumerations import (
     ChangeKind,
     DeletionReach,
     Direction,
+    ExclusionReason,
     FieldKind,
     FieldProgress,
     FieldReaders,
@@ -426,6 +445,7 @@ from pacha.shared_kernel.enumerations import (
     NotCountedReason,
     PartitionKind,
     PersonStatus,
+    RefusalReason,
     ReopenCause,
     ReviewReason,
     Role,
@@ -713,6 +733,89 @@ def _refuse_answer_of_another_sequence(answer: SequenceAnswer, sequence: Sequenc
     if answer.sequence != sequence:
         message = f"the answer is of sequence {answer.sequence}, not of {sequence}"
         raise InvalidInputError(_ANSWER_INPUT, message)
+
+
+class _Compared(NamedTuple):
+    """One answer of the person, with the field it answers and the leading answer of the others."""
+
+    answer: ObservationId
+    field: FieldRow
+    hers: AnswerKey
+    lead: AnswerKey | None
+
+
+def _comparisons(listed: list[_Compared], reads: DistributionReads) -> list[AnswerComparison]:
+    # The answers that differ from the leading answer come first, then the others, each group in
+    # the order of its identifiers, so the coordinator reads the disagreements before the rest
+    # (UC-07 V1.1, UC-52 V8, D-549).
+    names = reads.value_names(
+        value
+        for each in listed
+        for value in (*each.field.final_values, *each.hers[1], *(each.lead[1] if each.lead else ()))
+    )
+    return sorted(
+        (
+            AnswerComparison(
+                answer=each.answer,
+                sequence_field=each.field.row,
+                answer_value=_name_of(each.hers, names),
+                leading_answer=None if each.lead is None else _name_of(each.lead, names),
+                final_value=_final_name(each.field, names),
+                differs=each.lead is not None and each.hers != each.lead,
+            )
+            for each in listed
+        ),
+        key=lambda each: (not each.differs, str(each.answer)),
+    )
+
+
+_EXPERT_ROLES: Final = frozenset({Role.EXPERT, Role.SPECIALIST})
+"""The roles that an answer of a review batch's expert carries."""
+
+
+def _refusal_of(
+    a_batch: Batch, person: PersonId, reading: PersonReading, *, access_ended: bool
+) -> tuple[RefusalReason, ObservationFieldId | None] | None:
+    # The checks and their order are those of _refuse_assignment, X1 to X5 of assign_batch, so
+    # the list refuses exactly the people whom the command would refuse (UC-07 E2, E3, E6, E7).
+    # A missing role reads as an access that ended when a specialist grant ended and the batch
+    # takes specialists, the one case where the person did hold the role (UC-07 E2).
+    hidden = a_batch.fields_hidden_from(reading.roles_in_force)
+    lacking = RefusalReason.ACCESS_ENDED if access_ended else RefusalReason.ROLE_MISSING
+    checks = (
+        (reading.status is not PersonStatus.ACTIVE, RefusalReason.PERSON_INACTIVE),
+        (a_batch.holding_roles().isdisjoint(reading.roles_in_force), lacking),
+        (bool(hidden), RefusalReason.FIELD_NOT_VISIBLE),
+        (a_batch.is_held_by(person), RefusalReason.ALREADY_HOLDS_BATCH),
+        (a_batch.has_nothing_left_for(person), RefusalReason.NOTHING_LEFT_TO_ANSWER),
+        (a_batch.would_exceed_people(person), RefusalReason.RULE_NEEDS_NO_MORE_PEOPLE),
+    )
+    reason = next((why for refused, why in checks if refused), None)
+    if reason is None:
+        return None
+    return reason, min(hidden, key=str) if reason is RefusalReason.FIELD_NOT_VISIBLE else None
+
+
+def _name_of(answer: AnswerKey, names: Mapping[FieldValueId, str]) -> str:
+    # An answer of a list names its values, a number gives itself, and «not visible» or
+    # «unknown» name their kind, so a coordinator reads what each person said (UC-07 V1.1).
+    kind, values, number = answer
+    if kind is not AnswerKind.VALUE:
+        return kind.value
+    if number is not None:
+        return f"{number:g}"
+    return ", ".join(names.get(value, str(value)) for value in values)
+
+
+def _final_name(field: FieldRow, names: Mapping[FieldValueId, str]) -> str | None:
+    # A Final field shows its value, its number or the kind of answer that closed it (A84).
+    if not field.final:
+        return None
+    if field.final_number is not None:
+        return f"{field.final_number:g}"
+    if field.final_values:
+        return ", ".join(names.get(value, str(value)) for value in field.final_values)
+    return None if field.final_kind is None else field.final_kind.value
 
 
 @dataclass(frozen=True)
@@ -3170,7 +3273,14 @@ class Annotation:
                 the others match each other, and whether to discard, by a test at 5% (UC-07 V1.1;
                 D-967).
         """
-        raise NotImplementedError
+        del coordinator  # The enforcement point checks who acts (D-190).
+        reads = DistributionReads(self._own.connection)
+        row = reads.assignment(assignment)
+        mine = reads.standing_answers(row.holder, assignment)
+        return AnswerSummary(
+            answer_count=len(mine),
+            fields=self._agreements(reads, row, [field for _, field in mine]),
+        )
 
     def get_answered_field(
         self, member: PersonId, field_of_a_sequence: FieldOfASequenceId
@@ -3485,7 +3595,13 @@ class Annotation:
             held_off: the person and note of the hand-back that held the batch off the offer
                 (C52.heldOffOffer, C85.note; UC-07 V9.1).
         """
-        raise NotImplementedError
+        self._refuse_unknown_batch(batch)
+        reads = DistributionReads(self._own.connection)
+        return self._to_distribute(
+            self._find_batch(batch),
+            time_per_answer(reads.answer_times()),
+            self._silent_assignments(coordinator, [batch]),
+        )
 
     def get_calibration_preview(
         self, coordinator: PersonId, first_computed_at: dt.datetime | None
@@ -4309,7 +4425,13 @@ class Annotation:
             within_notice_days: the last answer compared with the days of the notice the
                 organisation set.
         """
-        raise NotImplementedError
+        row = DistributionReads(self._own.connection).assignment(assignment)
+        people = self._need(self._people, "the people view")
+        days = self._find_settings(people.organisation_of(coordinator)).assignment_idle_days
+        return LastAnswer(
+            answered_at=row.last_answer_at,
+            within_notice_days=answered_within(row.last_answer_at, self._clock.now(), days),
+        )
 
     def get_last_batch_size(self, coordinator: PersonId, kind: BatchKind) -> int:
         """Returns the batch size the coordinator used last for batches of the kind.
@@ -6130,10 +6252,34 @@ class Annotation:
             time_limit: the specialist's time limit from the grant (UC-07 V3.1; BC2 view).
 
         Raises:
-            NobodyCanTakeBatches: No active person holds the role that the selected batches need
+            NobodyCanTakeBatches: No active person holds any role that the selected batches need
                 (UC-07 E1).
         """
-        raise NotImplementedError
+        del coordinator  # The enforcement point checks who acts (D-190).
+        for identifier in batches:
+            self._refuse_unknown_batch(identifier)
+        wanted = {self._find_batch(identifier).holding_roles() for identifier in batches}
+        loads = DistributionReads(self._own.connection).open_loads()
+        active = self._need(self._people, "the people view").get_active_people()
+        # X1 of the contract raises only when every needed role lacks an active holder. A person
+        # may lack one of two needed roles, so a selection of an annotation batch and a review
+        # batch with both kinds of people active reads a list with nobody on it, not an error.
+        needed: frozenset[Role] = frozenset().union(*wanted)
+        if all(needed.isdisjoint(each.roles_in_force) for each in active):
+            message = "nobody active holds a role that the selected batches need"
+            raise NobodyCanTakeBatches(message)
+        return [
+            AssignablePerson(
+                person=each.person,
+                roles=each.roles_in_force,
+                open_load=loads.get(each.person, 0),
+                specialties=each.specialties,
+                access_end=each.access_end,
+                time_limit=each.time_limit,
+            )
+            for each in active
+            if all(not roles.isdisjoint(each.roles_in_force) for roles in wanted)
+        ]
 
     def list_assignments(
         self,
@@ -6182,8 +6328,29 @@ class Annotation:
         Raises:
             ReviewBatchNothingLeft: The review batch holds no doubtful field that is not Final
                 (UC-07 E4).
+            ValueError: The batch is no review batch that holds a doubtful field, which breaks P2.
         """
-        raise NotImplementedError
+        del coordinator  # The enforcement point checks who acts (D-190).
+        self._refuse_unknown_batch(batch)
+        rows = self._own.connection.execute(
+            "SELECT f.id, f.state, f.answers_still_needed FROM held_field h"
+            " JOIN field_of_a_sequence f ON f.id = h.field_of_a_sequence"
+            " WHERE h.review_batch = ? AND h.held = 1 ORDER BY f.sequence, f.field, f.id",
+            (str(batch),),
+        ).fetchall()
+        if not rows:
+            message = f"batch {batch} is no review batch that holds a doubtful field"
+            raise ValueError(message)
+        if all(state == FieldState.FINAL.value for _, state, _ in rows):
+            message = f"review batch {batch} holds nothing left to review"
+            raise ReviewBatchNothingLeft(message)
+        return [
+            BatchFieldNeed(
+                sequence_field=FieldOfASequenceId(UUID(str(row))),
+                agreeing_answers_needed=int(still),
+            )
+            for row, _, still in rows
+        ]
 
     def list_batch_histories(
         self,
@@ -6225,7 +6392,24 @@ class Annotation:
             more_people_allowed: the people that the neediest field allows at default weights minus
                 the people who already hold the batch.
         """
-        raise NotImplementedError
+        del coordinator  # The enforcement point checks who acts (D-190).
+        found = []
+        needs = BatchNeeds(self._own.connection)
+        for identifier in sorted(batches, key=str):
+            a_batch = self._find_batch(identifier)
+            if a_batch.state is not BatchState.OPEN:
+                continue
+            review = a_batch.kind is BatchKind.REVIEW
+            each = needs.of(a_batch.open_fields, exact=True, review=review)
+            allowed = people_allowed([n.answered for n in each], [n.more_people for n in each])
+            found.append(
+                BatchNeed(
+                    batch=identifier,
+                    answers_needed=sum(n.still_needed for n in each),
+                    more_people_allowed=max(0, allowed - len(a_batch.people)),
+                )
+            )
+        return found
 
     def list_batches_after_change(
         self, coordinator: PersonId, change: BatchChange
@@ -6319,7 +6503,19 @@ class Annotation:
             held_off: the person and note of the hand-back that held the batch off the offer
                 (C52.heldOffOffer, C85.note; UC-07 V9.1).
         """
-        raise NotImplementedError
+        answer_time = time_per_answer(DistributionReads(self._own.connection).answer_times())
+        # One reading serves every batch: each silent assignment goes to the batch it belongs to.
+        silent: dict[BatchId, list[SilentAssignment]] = defaultdict(list)
+        for each in self._silent_assignments(coordinator, None):
+            silent[each.batch].append(each)
+        found = []
+        for identifier in self._open_batch_ids():
+            a_batch = self._find_batch(identifier)
+            # A batch with no field left to answer waits for nobody, a review batch whose fields
+            # all became Final included (UC-07 E4).
+            if a_batch.open_fields:
+                found.append(self._to_distribute(a_batch, answer_time, silent[identifier]))
+        return found
 
     def list_batches_with_open_fields(self, coordinator: PersonId) -> list[OpenFieldsNotice]:
         """Lists the annotation batches whose holders have all answered all they can.
@@ -6338,7 +6534,13 @@ class Annotation:
             open_fields: the fields of sequences that stay open (C51.state, C51.answersStillNeeded).
             people: the people who hold the batch (A7, A8).
         """
-        raise NotImplementedError
+        del coordinator  # The enforcement point checks who acts (D-190).
+        found = []
+        for identifier in self._open_batch_ids():
+            notice = self._open_fields_notice(self._find_batch(identifier))
+            if notice is not None:
+                found.append(notice)
+        return found
 
     def list_broken_consistency_rules(
         self, member: PersonId, field_of_a_sequence: FieldOfASequenceId, answer: dtos.Answer
@@ -6626,7 +6828,45 @@ class Annotation:
                 (D-265).
             since: when she did it, from the stamp of that record (D-580).
         """
-        raise NotImplementedError
+        del coordinator  # The enforcement point checks who acts (D-190).
+        found = []
+        for identifier in sorted(batches, key=str):
+            a_batch = self._find_batch(identifier)
+            lock = self._lock_over(identifier)
+            # The file keeps no author of a deletion or a cancellation, so only a lock names the
+            # coordinator who is changing the batch and since when (D-265).
+            if a_batch.state is BatchState.DELETED:
+                excluded = ExcludedBatch(
+                    batch=identifier,
+                    reason=ExclusionReason.BATCH_DELETED,
+                    changed_by=None,
+                    since=a_batch.deleted_at,
+                )
+            elif a_batch.state is BatchState.CANCELLED:
+                excluded = ExcludedBatch(
+                    batch=identifier,
+                    reason=ExclusionReason.BATCH_CANCELLED,
+                    changed_by=None,
+                    since=None,
+                )
+            elif lock is not None:
+                excluded = ExcludedBatch(
+                    batch=identifier,
+                    reason=ExclusionReason.BATCH_BEING_CHANGED,
+                    changed_by=lock.holder,
+                    since=lock.made_at,
+                )
+            elif a_batch.kind is BatchKind.REVIEW and not a_batch.open_fields:
+                excluded = ExcludedBatch(
+                    batch=identifier,
+                    reason=ExclusionReason.NOTHING_LEFT_TO_REVIEW,
+                    changed_by=None,
+                    since=None,
+                )
+            else:
+                continue
+            found.append(excluded)
+        return found
 
     def list_excluded_sequence_counts(
         self, expert: PersonId, scope: PrioritisationScope
@@ -6771,7 +7011,25 @@ class Annotation:
             sequence_field: g.id, a field of the review batch that is Final.
             waits_on_coordinators_list: g.needsAnotherExpert (C51.needsAnotherExpert, derived).
         """
-        raise NotImplementedError
+        del coordinator  # The enforcement point checks who acts (D-190).
+        self._refuse_unknown_batch(naming.batch)
+        people = self._need(self._people, "the people view")
+        for named in naming.people:
+            people.get_person(named.person)
+        rows = self._own.connection.execute(
+            "SELECT f.id, f.needs_another_expert FROM held_field h"
+            " JOIN field_of_a_sequence f ON f.id = h.field_of_a_sequence"
+            " WHERE h.review_batch = ? AND h.held = 1 AND f.state = ?"
+            " ORDER BY f.sequence, f.field, f.id",
+            (str(naming.batch), FieldState.FINAL.value),
+        ).fetchall()
+        return [
+            FinalityWarning(
+                sequence_field=FieldOfASequenceId(UUID(str(row))),
+                waits_on_coordinators_list=bool(waits),
+            )
+            for row, waits in rows
+        ]
 
     def list_guide_parts(self, annotator: PersonId, assignment: AssignmentId) -> list[GuidePart]:
         """Lists the parts of the annotation guide that apply to the assignment.
@@ -6888,7 +7146,15 @@ class Annotation:
             holder: a.holder.id (A8).
             sequence_count: a.batch.countSequences(), computed: the sequences the assignment covers.
         """
-        raise NotImplementedError
+        del coordinator  # The enforcement point checks who acts (D-190).
+        for identifier in batches:
+            self._refuse_unknown_batch(identifier)
+        issued = [
+            row
+            for row in DistributionReads(self._own.connection).of_batches(batches)
+            if row.state is AssignmentState.ISSUED
+        ]
+        return [self._summarise_assignment(row.assignment) for row in issued]
 
     def list_job_values(self, ml_practitioner: PersonId, job: ObservationFieldId) -> list[JobValue]:
         """Lists the values of the job's field, which a model's categories map to.
@@ -7246,7 +7512,34 @@ class Annotation:
             final_value: the field's Final value when it is Final (A84).
             differs: her answer differs from the leading answer.
         """
-        raise NotImplementedError
+        people = self._need(self._people, "the people view")
+        people.get_person(person)
+        roles = people.get_person(coordinator).roles_in_force
+        reads = DistributionReads(self._own.connection)
+        if assignment is not None and reads.assignment(assignment).holder != person:
+            message = f"{person} does not hold assignment {assignment}"
+            raise ValueError(message)
+        mine = reads.standing_answers(person, assignment)
+        rows = reads.field_rows(field for _, field in mine)
+        votes = reads.votes(rows)
+        still_to_answer = self._still_to_answer(coordinator, roles)
+        listed = [
+            _Compared(
+                answer,
+                rows[field],
+                next(vote.key for vote in votes[field] if vote.answer == answer),
+                leading_answer(vote.key for vote in votes[field] if vote.person != person),
+            )
+            for answer, field in mine
+            if readable(
+                own=coordinator == person,
+                final=rows[field].final,
+                shown_by_her=coordinator in rows[field].shown_by,
+                is_expert=Role.EXPERT in roles,
+                still_to_answer=rows[field].sequence in still_to_answer,
+            )
+        ]
+        return _comparisons(listed, reads)
 
     def list_range_violations(
         self, coordinator: PersonId, parameters: RuleParameters
@@ -7332,7 +7625,46 @@ class Annotation:
             restricted_field: the restricted field that she may not see, when that is the reason
                 (C41.readers; D-955).
         """
-        raise NotImplementedError
+        people = self._need(self._people, "the people view")
+        now = self._clock.now()
+        found: dict[BatchId, Batch] = {}
+        refused = []
+        for naming in sorted(namings, key=lambda each: str(each.batch)):
+            # The checks and their order are those of assign_batch, which places each person who
+            # passes on the batch in memory, so the people named after her meet her place
+            # (UC-07 E7).
+            a_batch = found.get(naming.batch) or self._batch_to_assign(
+                naming.batch, apart_from=replaced_assignment
+            )
+            found[naming.batch] = a_batch
+            for named in sorted(naming.people, key=lambda each: str(each.person)):
+                refusal = _refusal_of(
+                    a_batch,
+                    named.person,
+                    people.get_person(named.person),
+                    access_ended=Role.SPECIALIST in a_batch.holding_roles()
+                    and people.has_lost_specialist_access(named.person),
+                )
+                if refusal is None:
+                    a_batch.add_assignment(
+                        a_batch.assign(
+                            named.person,
+                            coordinator,
+                            None,
+                            identifier=AssignmentId(new_record_id(now)),
+                            issued_at=now,
+                        )
+                    )
+                    continue
+                refused.append(
+                    RefusedPerson(
+                        person=named.person,
+                        batch=naming.batch,
+                        reason=refusal[0],
+                        restricted_field=refusal[1],
+                    )
+                )
+        return refused
 
     def list_review_assignments(self, specialist: PersonId) -> list[ReviewAssignmentSummary]:
         """Lists the review and escalation assignments that the specialist holds.
@@ -7389,7 +7721,33 @@ class Annotation:
             room_above_floor: her free room minus the 2 GB floor; storage data outside the
                 conceptual model.
         """
-        raise NotImplementedError
+        del coordinator  # The enforcement point checks who acts (D-190).
+        people = self._need(self._people, "the people view")
+        media = self._need(self._media, "the media view")
+        store = self._need(self._store, "the local store")
+        # The disk that PACHA can read is this computer's own, so a person named who works on
+        # another computer shows no warning here; her own computer refuses the media that do not
+        # fit and tells the coordinators (UC-07 E8, D-593).
+        here = people.person_of(self._key)
+        free = store.free_bytes()
+        warnings = []
+        for naming in sorted(namings, key=lambda each: str(each.batch)):
+            self._refuse_unknown_batch(naming.batch)
+            size = media.total_size(naming.batch)
+            for named in sorted(naming.people, key=lambda each: str(each.person)):
+                people.get_person(named.person)
+                room = room_check(size, free)
+                if named.person == here and room.free_above_floor < size:
+                    warnings.append(
+                        RoomWarning(
+                            person=named.person,
+                            batch=naming.batch,
+                            media_size=size,
+                            free_room=free,
+                            room_above_floor=room.free_above_floor,
+                        )
+                    )
+        return warnings
 
     def list_rule_parameters(self, coordinator: PersonId) -> list[RuleParameterInfo]:
         """Lists the parameters of the consensus rule with their values, ranges and effects.
@@ -7581,7 +7939,7 @@ class Annotation:
             since: the day of her last answer through the assignment, C8.lastAnswerAt, or the day it
                 was issued, C8.issuedAt, when she has none (UC-07 V6.1).
         """
-        raise NotImplementedError
+        return self._silent_assignments(coordinator, None)
 
     def list_species_list_ranks(self, coordinator: PersonId) -> list[TaxonRank]:
         """Lists the taxon ranks that the species list holds.
@@ -9911,6 +10269,19 @@ class Annotation:
         Returns:
             True when a lock that holds covers the batch.
         """
+        return self._lock_over(batch) is not None
+
+    def _lock_over(self, batch: BatchId) -> PartitionLock | None:
+        """Find the partition lock that covers the batch now, with the coordinator who holds it.
+
+        Steps that call it: list_excluded_batches 3 and, through _is_locked, take_batch 4.
+
+        Args:
+            batch: The batch's identifier.
+
+        Returns:
+            The lock, or None when no lock that holds covers the batch.
+        """
         connection = self._own.connection
         is_review = connection.execute(
             "SELECT 1 FROM review_batch WHERE id = ?", (str(batch),)
@@ -9920,13 +10291,17 @@ class Annotation:
         now = self._clock.now()
         rows = connection.execute(
             "SELECT id, holder, scope FROM partition_lock"
-            " WHERE id NOT IN (SELECT removed FROM removal_record)"
+            " WHERE id NOT IN (SELECT removed FROM removal_record) ORDER BY id"
         ).fetchall()
-        return any(
-            lock.scope.kind is kind
-            and not lock.sequences.isdisjoint(held)
-            and lock.holds_at(now, self._heartbeats.last_marked(lock.id))
-            for lock in (PartitionLock.from_row(*map(str, row)) for row in rows)
+        return next(
+            (
+                lock
+                for lock in (PartitionLock.from_row(*map(str, row)) for row in rows)
+                if lock.scope.kind is kind
+                and not lock.sequences.isdisjoint(held)
+                and lock.holds_at(now, self._heartbeats.last_marked(lock.id))
+            ),
+            None,
         )
 
     def _why_not_on_offer(self, a_batch: Batch) -> str | None:
@@ -10070,6 +10445,205 @@ class Annotation:
         if found.fetchone() is None:
             message = f"no batch {batch} exists"
             raise UnknownIdentifierError(message)
+
+    def _agreements(
+        self, reads: DistributionReads, row: AssignmentReading, fields: list[FieldOfASequenceId]
+    ) -> tuple[FieldAgreement, ...]:
+        """Compare a person's answers with the others' on each field that she answered.
+
+        An expert's answers in a review batch are judged against the other experts who answered
+        the same fields, never against the annotators' leading answer (UC-07 V1.1).
+
+        Steps that call it: get_answer_summary 3.
+
+        Args:
+            reads: The reads of the module's file.
+            row: The assignment under review.
+            fields: The fields of the sequences that she answered.
+
+        Returns:
+            The agreement of each observation field, in the order of their identifiers.
+        """
+        rows = reads.field_rows(fields)
+        votes = reads.votes(rows)
+        review = row.kind is AssignmentKind.REVIEW
+        sums: dict[ObservationFieldId, list[int]] = {}
+        for identifier, each in rows.items():
+            counted = {
+                vote.person: vote.key
+                for vote in votes.get(identifier, ())
+                if not review or vote.person == row.holder or vote.role in _EXPERT_ROLES
+            }
+            tally = sums.setdefault(each.field, [0, 0, 0, 0])
+            for index, count in enumerate(match_tallies(counted, row.holder)):
+                tally[index] += count
+        return tuple(
+            FieldAgreement(
+                field=field,
+                person_match=0.0 if tally[1] == 0 else tally[0] / tally[1],
+                others_match=None if tally[3] == 0 else tally[2] / tally[3],
+                suggestion=suggestion_for(Tally(*tally[:2]), Tally(*tally[2:])),
+            )
+            for field, tally in sorted(sums.items(), key=lambda item: str(item[0]))
+        )
+
+    def _silent_assignments(
+        self, coordinator: PersonId, batches: Collection[BatchId] | None
+    ) -> list[SilentAssignment]:
+        """List the assignments that have had no answer for the days of the notice, oldest first.
+
+        Steps that call it: list_silent_assignments 2 and list_batches_to_distribute 3.
+
+        Args:
+            coordinator: The coordinator, whose organisation sets the days of the notice.
+            batches: The batches to keep, or None for every batch.
+
+        Returns:
+            The silent assignments, ordered by the day they went silent.
+        """
+        people = self._need(self._people, "the people view")
+        days = self._find_settings(people.organisation_of(coordinator)).assignment_idle_days
+        now = self._clock.now()
+        silent = []
+        for row in DistributionReads(self._own.connection).unfinished(batches):
+            since = silent_since(row.last_answer_at, row.issued_at, now, days)
+            if since is not None:
+                silent.append(
+                    SilentAssignment(
+                        assignment=row.assignment, batch=row.batch, person=row.holder, since=since
+                    )
+                )
+        return sorted(silent, key=lambda each: (each.since, str(each.assignment)))
+
+    def _open_batch_ids(self) -> list[BatchId]:
+        """List the open batches, annotation and review, in the order of their codes.
+
+        Steps that call it: list_batches_to_distribute 2 and list_batches_with_open_fields 2.
+
+        Returns:
+            The batches' identifiers.
+        """
+        rows = self._own.connection.execute(
+            "SELECT id FROM batch WHERE state = ? ORDER BY code, id", (BatchState.OPEN.value,)
+        ).fetchall()
+        return [BatchId(UUID(str(identifier))) for (identifier,) in rows]
+
+    def _open_fields_notice(self, a_batch: Batch) -> OpenFieldsNotice | None:
+        """Find the fields that stay open after every person of an annotation batch answered.
+
+        Each person who holds the batch must have answered everything left that her assignment
+        covers, and a field with a row of its own must still need answers (UC-07 V8.1). A person
+        who completed her assignment answered all she can.
+
+        Steps that call it: list_batches_with_open_fields 3 and list_batches_to_distribute 3.
+
+        Args:
+            a_batch: The batch.
+
+        Returns:
+            The open fields and the people of the batch, or None when someone has work left, the
+            batch is no open annotation batch or no field stays open.
+        """
+        if a_batch.kind is BatchKind.REVIEW or a_batch.state is not BatchState.OPEN:
+            return None
+        people = self._need(self._people, "the people view")
+        placed = [
+            row
+            for row in DistributionReads(self._own.connection).of_batches([a_batch.id])
+            if row.state.value in _FILLS_A_PLACE
+        ]
+        for row in placed:
+            if row.state.value not in _HOLDS:
+                continue
+            roles = people.get_person(row.holder).roles_in_force
+            left = {f.sequence for f in a_batch.open_fields if f.waits_for(row.holder, roles)}
+            if left & row.covered:
+                return None
+        needs = BatchNeeds(self._own.connection).of(a_batch.open_fields)
+        open_rows = frozenset(each.row for each in needs if each.row and each.still_needed > 0)
+        if not placed or not open_rows:
+            return None
+        return OpenFieldsNotice(
+            batch=a_batch.id, open_fields=open_rows, people=frozenset(row.holder for row in placed)
+        )
+
+    def _to_distribute(
+        self, a_batch: Batch, answer_time: dt.timedelta, silent: Sequence[SilentAssignment]
+    ) -> BatchToDistribute:
+        """Describe a batch for the list of batches to distribute (UC-07 main.1, V6, V8, V9).
+
+        Steps that call it: list_batches_to_distribute 3 and get_batch_to_distribute 3.
+
+        Args:
+            a_batch: The batch.
+            answer_time: The median time that one answer takes in the organisation, which gives
+                the minutes still needed.
+            silent: The silent assignments of the batch, oldest first.
+
+        Returns:
+            The batch with its needs and its marks.
+        """
+        summary = self._summarise_batch(a_batch.id)
+        reads = DistributionReads(self._own.connection)
+        review = a_batch.kind is BatchKind.REVIEW
+        needs = BatchNeeds(self._own.connection).of(a_batch.open_fields, review=review)
+        answers_needed = sum(each.still_needed for each in needs)
+        facts = self._reads.facts_of(a_batch.held_sequences)
+        notice = self._open_fields_notice(a_batch)
+        return BatchToDistribute(
+            batch=a_batch.id,
+            kind=a_batch.kind,
+            surveys=frozenset({summary.survey, *(each.survey for each in facts.values())}),
+            deployments=frozenset(each.deployment for each in facts.values()),
+            cameras=summary.cameras,
+            period_start=summary.period.start,
+            period_end=summary.period.end,
+            sequence_count=summary.sequences,
+            asked_fields=summary.fields,
+            carries_proposals=summary.carries_proposals,
+            priority=summary.priority,
+            night_share=summary.night_share,
+            difficulty=summary.difficulty,
+            difficulty_reasons=summary.difficulty_reasons,
+            field_progress=summary.progress,
+            share_complete=summary.share_complete,
+            answers_needed=answers_needed,
+            expected_minutes=answers_needed * answer_time,
+            holders=summary.holders,
+            short_fields=frozenset(
+                each.row for each in needs if each.row is not None and each.still_needed > 0
+            ),
+            was_handed_back=reads.was_handed_back(a_batch.id),
+            silent_assignments=tuple(silent),
+            open_fields=frozenset() if notice is None else notice.open_fields,
+            held_off=None if review else reads.held_off(a_batch.id),
+        )
+
+    def _still_to_answer(
+        self, coordinator: PersonId, roles: "frozenset[Role] | set[Role]"
+    ) -> frozenset[SequenceId]:
+        """Find the sequences that a coordinator still has to answer in the batches she holds.
+
+        Her own work on them stays independent, so she reads no one's answer on them until she
+        has answered or shows the answers on purpose (UC-52 step 4, D-1018).
+
+        Steps that call it: list_person_answers 3.
+
+        Args:
+            coordinator: The coordinator.
+            roles: The roles she holds now.
+
+        Returns:
+            The sequences of her unfinished annotation assignments with a field waiting for her.
+        """
+        held: set[SequenceId] = set()
+        for row in DistributionReads(self._own.connection).unfinished():
+            if row.holder == coordinator and row.kind is AssignmentKind.ANNOTATION:
+                open_fields = self._find_batch(row.batch).open_fields
+                held |= {
+                    f.sequence for f in open_fields if f.waits_for(coordinator, roles)
+                } & row.covered
+        return frozenset(held)
 
     def _summarise_assignment(self, assignment: AssignmentId) -> AssignmentSummary:
         """Read an assignment with its batch, the sequences left to its holder and their media.

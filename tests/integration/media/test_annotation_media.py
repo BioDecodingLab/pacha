@@ -22,8 +22,8 @@ from pacha.shared_kernel.identifiers import (
     PersonId,
     SequenceId,
 )
-from tests.support.annotation import FakePeople
 from tests.support.change_queries import CARD
+from tests.support.fake_people import FakePeople
 from tests.support.media import FakeAssignments
 from tests.support.media_world import FIRST_PHOTO, MediaWorld, burst
 

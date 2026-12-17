@@ -116,7 +116,15 @@ class OfferScene:
         self.scene.world.media.sizes[offer.batch] = MEDIA_BYTES
         return offer
 
-    def timed(self, person: PersonId, *, count: int, seconds: float, proposals: bool) -> None:
+    def timed(  # pylint: disable=too-many-arguments  # A timed answer has these parts.
+        self,
+        person: PersonId,
+        *,
+        count: int,
+        seconds: float,
+        proposals: bool,
+        fields: int = 1,
+    ) -> list[str]:
         """Seed answers of a person on new sequences, each with its time on her screen.
 
         Args:
@@ -124,18 +132,28 @@ class OfferScene:
             count: How many sequences she answered.
             seconds: How long each sequence stayed on her screen.
             proposals: Whether those sequences carried proposals.
+            fields: How many fields she answered on each sequence; the answers given together
+                share the sequence's time (D-414).
+
+        Returns:
+            The identifier of each answer, in the order of the sequences and fields.
         """
         made = [SequenceId(uuid.uuid4()) for _ in range(count)]
         self.describe(made, proposals=proposals)
-        observation_field = ObservationFieldId(uuid.uuid4())
-        self.scene.world.give_field(observation_field, FieldReaders.EVERY_MEMBER)
+        asked = [ObservationFieldId(uuid.uuid4()) for _ in range(fields)]
+        for observation_field in asked:
+            self.scene.world.give_field(observation_field, FieldReaders.EVERY_MEMBER)
         micros = round(seconds * 1_000_000)
+        seeded = []
         for sequence in made:
-            answer = self.scene.seed_answer(person, sequence, observation_field)
-            with self.scene.world.own.transaction() as connection:
-                connection.execute(
-                    "UPDATE answer SET time_taken = ? WHERE id = ?", (micros, answer)
-                )
+            for observation_field in asked:
+                answer = self.scene.seed_answer(person, sequence, observation_field)
+                seeded.append(answer)
+                with self.scene.world.own.transaction() as connection:
+                    connection.execute(
+                        "UPDATE answer SET time_taken = ? WHERE id = ?", (micros, answer)
+                    )
+        return seeded
 
     def take(self, person: PersonId, offer: Offer) -> Record:
         """Take the batch for a person, and land the take as counted in the cloud store.

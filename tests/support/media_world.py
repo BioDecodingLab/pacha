@@ -65,10 +65,10 @@ from pacha.shared_kernel.records import Record, make_record
 from pacha.shared_kernel.services import OUTBOX_FILE, OneFolder, RecordOutbox, Withdrawal
 from pacha.shared_kernel.values import Interval
 from pacha.shared_kernel.views import Deployment, Visit
-from tests.support.annotation import FakePeople
 from tests.support.backup_places import FakeBackupDestination, FakeMediaCloud
 from tests.support.bus import History, Waiting
 from tests.support.desktop_shell import ShellSetup, shell_in
+from tests.support.fake_people import FakePeople
 from tests.support.field_register import ORGANISATION
 from tests.support.media import (
     FakeAssignments,

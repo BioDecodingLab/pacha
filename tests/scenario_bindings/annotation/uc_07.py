@@ -1,13 +1,27 @@
-"""The scenario binding of UC-07, Assign batch, for the flows that change the days of the notice.
-
-Flows V7 and E9 call only ``set_assignment_idle_days``, so they run now. Two Then steps of V7
-read the notice of a silent assignment and the warning of a replacement, which the queries
-``list_silent_assignments`` and ``get_last_answer`` of task Q-A6 give, so V7 reports pending at
-those steps until that task builds them and adds their arrangement here. The other flows also
-call queries of task Q-A6, and the harness reports them pending until then.
+"""The scenario binding of UC-07, Assign batch.
 
 The world wires the real service, outbox, bus and subscriber over a file of its own, and plays the
 cloud store, which receives each record the coordinator signs (tests/acceptance/steps/scenario.py).
+Each flow has the steps of one of four worlds, or reports pending:
+
+- V7 and E9 change the days of the notice, in ``NoticeWorld``. Two Then steps of V7 read the
+  notice of a silent assignment and the warning of a replacement, which task #460 binds.
+- main, V6, V8 and V9 read what a coordinator needs to assign batches, in ``AssignFlows``. V6, V8
+  and V9 pass whole. Main runs through «PACHA issues the two assignments, Issued, and tells Wanda
+  and Iker», where each person reads her assignment through ``get_open_assignment``, and reports
+  pending at the step that moves the media of the batch.
+- V1, V2 and V5 replace, cancel or discard an assignment, in ``HandOverFlows``. The person whose
+  assignment changed reads why through ``get_assignment_notice``. V1 and V2 report pending at the
+  step that moves the media, and V5 at the step that tells the other authors of a reopened count.
+- V3 gives a review batch of sensitive species to experts, in ``ReviewFlows``. It runs through the
+  needs of the batch and reports pending at the finality warning, where the contract of
+  ``list_finality_warnings`` and the step ask for different fields.
+- The pending steps wait for ``AssignmentMedia.prepare``, which no merged task makes the core run,
+  and for the audience of the Desktop shell's notice of a reopened field, which only
+  ``NobodyKnown`` answers until PACHA's start composes it.
+- V4 and E1 to E7 report pending for task #245, which binds them; E8 waits for
+  ``list_media_shortfalls``, still a skeleton.
+
 A typed value reaches the service through the local API's strict input, as the window sends it.
 """
 
@@ -28,7 +42,10 @@ from pacha.local_api.operations import catalog_operations
 from pacha.shared_kernel.enumerations import Role
 from pacha.shared_kernel.files import database_digest
 from pacha.shared_kernel.records import Record
-from tests.acceptance.steps.scenario import Step
+from tests.acceptance.steps.scenario import PENDING, Step
+from tests.scenario_bindings.annotation.assign_flows import AssignFlows
+from tests.scenario_bindings.annotation.hand_over_flows import HandOverFlows
+from tests.scenario_bindings.annotation.review_flows import ReviewFlows
 from tests.support.annotation import PartitionWorld
 from tests.support.take import Scene
 
@@ -166,7 +183,9 @@ class NoticeWorld:
         text = step.text
         waits = next((query for start, query in _WAITING.items() if text.startswith(start)), None)
         if waits is not None:
-            pytest.skip(f"pending: UC-07 flow {step.flow} waits for {waits} of task Q-A6")
+            pytest.skip(
+                f"{PENDING} UC-07 flow {step.flow}: task #460 binds the step that reads {waits}"
+            )
         if (
             signed := re.fullmatch(r"PACHA records the setting( \d+)?, signed by (\w+)", text)
         ) is not None:
@@ -221,5 +240,90 @@ class NoticeWorld:
         return digest.digest()
 
 
-open_world = NoticeWorld.open
-__all__ = ["NoticeWorld", "open_world"]
+_NOTICE_FLOWS: Final = frozenset({"V7", "E9"})
+_ASSIGN_FLOWS: Final = frozenset({"main", "V6", "V8", "V9"})
+_HAND_OVER_FLOWS: Final = frozenset({"V1", "V2", "V5"})
+_REVIEW_FLOW: Final = "V3"
+_PENDING: Final = (
+    "task #245, which passes the waiting flows of partition and assignment, binds this flow"
+)
+
+
+class UC07World:
+    """The world of every flow of UC-07, which hands each step to the world of its flow.
+
+    A flow that no world binds reports pending, naming the task that binds it.
+    """
+
+    def __init__(self, notice: NoticeWorld, flows: AssignFlows) -> None:
+        """Keep the worlds, which share one wired module.
+
+        Args:
+            notice: The world of the flows that change the days of the notice.
+            flows: The world of the flows that assign batches.
+        """
+        self._notice = notice
+        self._flows = flows
+        self._hand_over = HandOverFlows(flows)
+        self._review = ReviewFlows(flows)
+
+    @classmethod
+    @contextmanager
+    def open(cls, folder: Path) -> Iterator[Self]:
+        """Open the shared module in a folder, and close its files at the end of the block.
+
+        Args:
+            folder: A folder of the scenario's own.
+
+        Yields:
+            The world.
+        """
+        with PartitionWorld.open(folder) as world:
+            scene = Scene(world)
+            yield cls(NoticeWorld(scene), AssignFlows(scene))
+
+    def _world_of(self, step: Step) -> "NoticeWorld | AssignFlows | HandOverFlows | ReviewFlows":
+        if step.flow in _NOTICE_FLOWS:
+            return self._notice
+        if step.flow in _ASSIGN_FLOWS:
+            return self._flows
+        if step.flow in _HAND_OVER_FLOWS:
+            return self._hand_over
+        if step.flow == _REVIEW_FLOW:
+            return self._review
+        return pytest.skip(f"{PENDING} UC-07 flow {step.flow}: {_PENDING}")
+
+    def given(self, step: Step) -> None:
+        """Build the state that a Given step states, in the world of its flow.
+
+        Args:
+            step: The step to arrange.
+        """
+        self._world_of(step).given(step)
+
+    def when(self, step: Step) -> None:
+        """Carry out the act that a When step states, in the world of its flow.
+
+        Args:
+            step: The step to perform.
+        """
+        self._world_of(step).when(step)
+
+    def then(self, step: Step) -> bool:
+        """Tell whether what a Then step states holds, in the world of its flow.
+
+        Args:
+            step: The step to read.
+
+        Returns:
+            True when it holds.
+        """
+        return self._world_of(step).then(step)
+
+    def snapshot(self) -> bytes:
+        """Digest the module's file and what the world's fakes kept."""
+        return self._notice.snapshot()
+
+
+open_world = UC07World.open
+__all__ = ["NoticeWorld", "UC07World", "open_world"]

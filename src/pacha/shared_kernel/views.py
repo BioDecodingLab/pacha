@@ -153,6 +153,7 @@ from pacha.shared_kernel.records import Verdict, card_named
 from pacha.shared_kernel.role_grants import role_grant_at
 from pacha.shared_kernel.services import TrustedClock
 from pacha.shared_kernel.values import (
+    ActivePerson,
     ArrivalKey,
     CameraNames,
     CorrectionRow,
@@ -3192,12 +3193,91 @@ class PeopleView(ReadOnlyView):
             roles_in_force=frozenset(self.roles_in_force(person)),
         )
 
-    def get_active_people(self) -> set[Person]:
-        """Reads data that another module offers through this read-only view.
+    def get_active_people(self) -> list[ActivePerson]:
+        """Read every active person with the roles she holds now, for the distribution of batches.
+
+        The class diagram returns the ``Person`` class, which holds no identifier and no roles,
+        so a screen could not tell the people apart or know who may take a batch. The view
+        returns an ``ActivePerson`` for each one instead (UC-07 main.2). A specialist's access end
+        and time limit come from her specialist grant in force; any other person has neither.
 
         Steps that call it: list_assignable_people 2.
+
+        Returns:
+            The active people, in the order of their identifiers.
+
+        Raises:
+            TimeSourceError: When someone holds a grant with an end date and the clock states no
+                time; the error is the clock's own, and the local API answers 503.
         """
-        raise NotImplementedError
+        people = self._owner_file.rows(
+            'SELECT "id", "specialties" FROM "person" WHERE "status" = ? ORDER BY "id"',
+            (PersonStatus.ACTIVE.value,),
+        )
+        # The clock states one time for the whole reading, so it is asked at most once.
+        now = cache(self._clock.now)
+        found: list[ActivePerson] = []
+        for person, specialties in people:
+            roles: set[Role] = set()
+            access_end: dt.date | None = None
+            time_limit: dt.timedelta | None = None
+            grants = self._owner_file.rows(
+                'SELECT "role", "validity", "removed_at", "review_batch_days" FROM "role_grant"'
+                ' WHERE "person" = ? ORDER BY "id" DESC',
+                (str(person),),
+            )
+            for role, validity_column, removed_column, days in grants:
+                if not _in_force(validity_column, removed_column, now):
+                    continue
+                # The latest specialist grant in force gives her end date and time limit.
+                if role == Role.SPECIALIST.value and Role.SPECIALIST not in roles:
+                    end = _instants_of(str(validity_column)).end
+                    access_end = None if end is None else end.astimezone(dt.UTC).date()
+                    time_limit = None if days is None else dt.timedelta(days=int(str(days)))
+                roles.add(Role(str(role)))
+            found.append(
+                ActivePerson(
+                    person=PersonId(UUID(str(person))),
+                    roles_in_force=frozenset(roles),
+                    specialties=frozenset(
+                        TaxonomicGroupId(UUID(str(group))) for group in json.loads(str(specialties))
+                    ),
+                    access_end=access_end,
+                    time_limit=time_limit,
+                )
+            )
+        return found
+
+    def has_lost_specialist_access(self, person: PersonId) -> bool:
+        """Tell whether the person held a specialist grant and none of them counts any more.
+
+        ``roles_in_force`` drops a grant that ended, so a specialist whose access ended reads like
+        a person who never held the role. UC-07 E2 tells the coordinator the difference, and this
+        reading gives it: a specialist grant exists, and its end date passed or a coordinator
+        removed it (D-278).
+
+        Steps that call it: list_refused_people 3.
+
+        Args:
+            person: The person, whom the organisation holds (UC-07 pre).
+
+        Returns:
+            True when she has at least one specialist grant and none is in force at the trusted
+            time; False for a person who never held the role or holds it now.
+
+        Raises:
+            TimeSourceError: When a specialist grant has an end date that no removal ended and the
+                clock states no time; the error is the clock's own, and the local API answers 503.
+        """
+        grants = self._owner_file.rows(
+            'SELECT "validity", "removed_at" FROM "role_grant" WHERE "person" = ? AND "role" = ?',
+            (to_column(person), Role.SPECIALIST.value),
+        )
+        # The clock states one time for the whole reading, so it is asked at most once.
+        now = cache(self._clock.now)
+        return bool(grants) and not any(
+            _in_force(validity, removed, now) for validity, removed in grants
+        )
 
     def organisation_of(self, person: PersonId) -> OrganisationId:
         """Read the organisation that a person belongs to.
