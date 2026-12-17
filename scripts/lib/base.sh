@@ -7,10 +7,16 @@
 # HEAD itself and would select no file, so the base is HEAD's first parent, main before the
 # last merge. The same rule holds when main moves on while the program checks an older merge.
 #
-# run_base prints its failure on standard output and returns 1, so that a check can copy the
-# reason into its own log. head_is_on_main prints nothing, and changed_files leaves git's
-# message on standard error and returns git's own status. inputs_unchanged tells a check of the
-# dependencies whether a branch may skip it.
+# An own run, which the program did not start, measures its change from the merge base alone,
+# also when origin/main holds HEAD, as before a branch's first commit; branch_point gives it
+# (scripts/lib/browsers.sh defines the two classes of run). HEAD's first parent would add main's
+# last merge, which serves only the program's check of main.
+#
+# run_base and branch_point print their failure on standard output and return 1, so that a check
+# can copy the reason into its own log. head_is_on_main prints nothing, and changed_files leaves
+# git's message on standard error and returns git's own status. inputs_unchanged tells a check of
+# the dependencies whether a branch may skip it, and differs_on_disk tells an own run whether it
+# changed anything.
 
 # Succeed when origin/main holds HEAD, as in the program's check of main. Without origin/main,
 # HEAD counts as a branch, and run_base then fails.
@@ -22,17 +28,24 @@ head_is_on_main() {
 # without origin/main, when origin/main shares no commit with HEAD, and when HEAD is on main
 # but has no parent.
 run_base() {
-  if ! git rev-parse --verify --quiet 'origin/main^{commit}' >/dev/null; then
-    echo "the repository holds no origin/main, so the run has no base to compare with;" \
-      "fetch origin first"
-    return 1
-  fi
   if head_is_on_main; then
     git rev-parse --verify --quiet 'HEAD^1' || {
       echo "HEAD is on main and has no parent, so the run has no base to compare with"
       return 1
     }
     return
+  fi
+  branch_point
+}
+
+# Print the merge base of origin/main and HEAD, where the branch left main. Before a branch's
+# first commit, origin/main holds HEAD, and the merge base is HEAD itself. Fails without
+# origin/main and when origin/main shares no commit with HEAD.
+branch_point() {
+  if ! git rev-parse --verify --quiet 'origin/main^{commit}' >/dev/null; then
+    echo "the repository holds no origin/main, so the run has no base to compare with;" \
+      "fetch origin first"
+    return 1
   fi
   git merge-base origin/main HEAD || {
     echo "origin/main and HEAD share no commit, so the run has no base to compare with"
@@ -74,4 +87,17 @@ inputs_unchanged() {
     *) echo "git could not compare the inputs with $base, so this check runs in full" ;;
   esac
   return 1
+}
+
+# Succeed when a tracked file on disk differs from the base, committed or not, or when the disk
+# holds a file that git neither tracks nor ignores, such as a new spec file before the branch's
+# first commit. A failed comparison counts as a difference, so a doubt never takes the run for
+# one that changed nothing.
+differs_on_disk() {
+  local untracked
+  if ! git diff --quiet --no-renames --no-ext-diff "$1" --; then
+    return 0
+  fi
+  untracked=$(git ls-files --others --exclude-standard) || return 0
+  [ -n "$untracked" ]
 }

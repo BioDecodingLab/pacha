@@ -28,6 +28,29 @@
 # this file, since its steps in a row take about 75 minutes before any wait.
 BROWSER_QUEUE_SECONDS=${BROWSER_QUEUE_SECONDS:-3600}
 
+# A run of the program is a run whose environment sets PACHA_CHECK_JOBS; the program sets it on
+# the check of a pull request, the check of main, the merge queue's check and the nightly run.
+# An own run is any other run, such as a coder's whole run before the commit. The runs of the
+# program gate each merge, yet flock hands a freed lock to any of its waiters. On 16 December
+# 2026, the checks of pull requests waited 26,798 s for the browsers in 41 runs, 11 minutes a
+# run, and the merge queue's check of one pull request waited 876 s for window-tests and 1,361 s
+# for the journeys. A waiting run of the program now takes the next turn before any waiting own
+# run, as the arbiter ruled on 17 December 2026 under D-1114. No turn in progress is cut short,
+# flock still orders the runs of the program among themselves, and each wait keeps its limit.
+#
+# Each run of the program holds a second lock file, the program's file, in shared mode from the
+# start of its wait to the end of its turn, so any number of them can wait at once. An own run
+# tries every BROWSER_POLL_SECONDS to take that file in exclusive mode and then the queue, both
+# without waiting, and lets go of the file once it holds the queue. An own run therefore starts a
+# step only while the queue is free and no run of the program waits for the queue or holds it.
+BROWSER_POLL_SECONDS=${BROWSER_POLL_SECONDS:-5}
+
+# Succeed in a run of the program, whose environment sets PACHA_CHECK_JOBS to the number of its
+# test workers; fail in an own run.
+run_of_the_program() {
+  [ -n "${PACHA_CHECK_JOBS:-}" ]
+}
+
 # Print the queue's lock file, in the folder of the lasting caches, which every worktree of the
 # clone shares.
 browser_queue_lock() {
@@ -43,14 +66,47 @@ _note_browser_wait() {
   fi
 }
 
+# Wait until the run holds the queue on descriptor 9, and succeed; the program's file is on
+# descriptor 8. A run of the program takes that file in shared mode, which it keeps until its
+# subshell ends, and then waits for the queue; each flock fails after BROWSER_QUEUE_SECONDS. An
+# own run holds the file in exclusive mode only while it tries the queue once, so that shared
+# lock waits a few milliseconds at most. An own run fails once its tries have lasted
+# BROWSER_QUEUE_SECONDS, and its last try comes at that limit, whatever BROWSER_POLL_SECONDS says.
+_take_browser_turn() {
+  local started=$SECONDS left
+  if run_of_the_program; then
+    flock --shared --wait "$BROWSER_QUEUE_SECONDS" 8 && flock --wait "$BROWSER_QUEUE_SECONDS" 9
+    return
+  fi
+  until _own_turn_taken; do
+    left=$((BROWSER_QUEUE_SECONDS - (SECONDS - started)))
+    if [ "$left" -le 0 ]; then
+      return 1
+    fi
+    sleep "$((left < BROWSER_POLL_SECONDS ? left : BROWSER_POLL_SECONDS))"
+  done
+}
+
+# Try once, without waiting, to take the turn of an own run: the program's file in exclusive
+# mode, which no run of the program may hold, then the queue. Succeed once the run holds the
+# queue. The program's file is let go either way, so a run of the program can start its wait at
+# once, ahead of every own run that waits after this turn.
+_own_turn_taken() {
+  local status=1
+  flock --nonblock 8 || return 1
+  flock --nonblock 9 && status=0
+  flock --unlock 8
+  return "$status"
+}
+
 # Run a browser step, such as `window_tests build/checks`, while it holds the queue, and return
-# its status. The step's log gets its wait and its run on lines of their own, and
-# _note_browser_wait keeps the wait for the summary of the calling script. A run that finds the
-# queue still held after BROWSER_QUEUE_SECONDS fails without running the step. Without flock,
-# as on macOS and Windows, or without the folder, the step runs at once, since only the node
-# runs several checks beside each other.
+# its status. The step's log gets its wait, with the class of its run, and its run on lines of
+# their own, and _note_browser_wait keeps the wait for the summary of the calling script. A run
+# that cannot take its turn within BROWSER_QUEUE_SECONDS fails without running the step. Without
+# flock, as on macOS and Windows, or without the folder, the step runs at once, since only the
+# node runs several checks beside each other.
 in_browser_queue() {
-  local lock
+  local lock class="an own run" held
   if ! command -v flock >/dev/null; then
     echo "flock is missing, so the step starts its browsers without waiting for a turn"
     "$@"
@@ -61,24 +117,30 @@ in_browser_queue() {
     "$@"
     return
   fi
-  # The subshell takes the lock on its descriptor 9 before the step starts, so a wait that runs
-  # out prints its own line, apart from any failure of the step. The step runs without that
-  # descriptor, so a browser that it leaves behind never keeps the queue from the next run.
+  held="for $BROWSER_QUEUE_SECONDS s, other runs held $lock or a run of the program waited for it"
+  if run_of_the_program; then
+    class="a run of the program"
+    held="other runs held $lock for $BROWSER_QUEUE_SECONDS s"
+  fi
+  # The subshell takes its locks on descriptors 8 and 9 before the step starts, so a wait that
+  # runs out prints its own line, apart from any failure of the step. The step runs without
+  # either descriptor, so a browser that it leaves behind never keeps the queue from the next
+  # run, nor an own run from its turn.
   (
     began=$SECONDS
-    if ! flock --wait "$BROWSER_QUEUE_SECONDS" 9; then
+    if ! _take_browser_turn; then
       _note_browser_wait "$((SECONDS - began))"
-      echo "the step did not start: other runs held $lock for $BROWSER_QUEUE_SECONDS s"
+      echo "the step did not start: $held"
       exit 1
     fi
     waited=$((SECONDS - began))
     _note_browser_wait "$waited"
-    echo "browser queue: the step waited $waited s for its turn"
+    echo "browser queue: the step waited $waited s for its turn, as $class"
     status=0
-    "$@" 9>&- || status=$?
+    "$@" 8>&- 9>&- || status=$?
     echo "browser queue: the step ran $((SECONDS - began - waited)) s in its turn"
     exit "$status"
-  ) 9>"$lock"
+  ) 8>"${lock%.lock}-program.lock" 9>"$lock"
 }
 
 # Print the seconds that a step waited for the browsers, summed over its turns, as a note for
