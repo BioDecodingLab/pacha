@@ -24,6 +24,7 @@ from pacha.media.backup_destination import RemoteControl
 from pacha.media.card_files import CameraTags, CardFile, MediaDigests, fingerprint_of
 from pacha.media.cloud_store import RcloneCloudStore
 from pacha.media.copies import CopyAhead
+from pacha.media.covered_media import CoveredMedia
 from pacha.media.domain import ArchiveFolder, ArchiveTree
 from pacha.media.ports import (
     Assignments,
@@ -36,6 +37,7 @@ from pacha.media.ports import (
 )
 from pacha.media.readers import reader_for
 from pacha.media.shared_copies import shared_copy_fingerprint
+from pacha.media.store_ports import MediaInStore, StoreListing
 from pacha.media.tables import CardMediumRow
 from pacha.shared_kernel.dtos import (
     ArchiveSource,
@@ -880,7 +882,7 @@ class ModelsAndShellCardWork:
 
 
 @dataclass(frozen=True, slots=True)
-class PortsAndAdapters:
+class PortsAndAdapters:  # pylint: disable=too-many-instance-attributes  # One field per port.
     """The adapter that serves each port of Media on this computer (C12 of D-1066).
 
     mypy checks each adapter against its port, so an adapter that misses a method of the class
@@ -899,6 +901,9 @@ class PortsAndAdapters:
             view of the organisation's settings.
         card_work: The adapter of CardWork, made from the data folder, whose files of Models
             and datasets and of the shell it reads through their views.
+        store_listing: The adapter of StoreListing, made as the adapter of CloudStore is.
+        in_store: The adapter of MediaInStore, made from the module's own file, which the
+            handler of CardUpload records fills.
     """
 
     source_folder: Callable[[], SourceFolder]
@@ -907,6 +912,8 @@ class PortsAndAdapters:
     assignments: Callable[[AssignmentView, BatchView], Assignments]
     card_visits: Callable[[RegisterViews, OrganisationView], CardVisits]
     card_work: Callable[[Path], CardWork]
+    store_listing: Callable[[RemoteControl, Mapping[FolderKind, str]], StoreListing]
+    in_store: Callable[[OwnRows], MediaInStore]
 
 
 ADAPTERS: Final = PortsAndAdapters(
@@ -916,5 +923,7 @@ ADAPTERS: Final = PortsAndAdapters(
     assignments=AnnotationAssignments,
     card_visits=RegisterVisits,
     card_work=ModelsAndShellCardWork.over,
+    store_listing=RcloneCloudStore,
+    in_store=CoveredMedia,
 )
 """The adapters that serve Media's ports on this computer."""

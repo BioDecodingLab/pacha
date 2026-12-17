@@ -228,7 +228,7 @@ class CoreThread:
         """Let the timer start a clock exchange on the core's thread, when one is due.
 
         After an exchange that completed, the core hands back the assignments whose time limit
-        has passed (UC-05 V4.1).
+        has passed (UC-05 V4.1) and starts the check of the cloud store (UC-10 E20.1).
 
         Returns:
             True when an exchange ran.
@@ -248,21 +248,37 @@ class CoreThread:
     def _tick(self) -> bool:
         exchanged = self._automatic(self._core.exchanges.tick)
         if exchanged:
-            self._hand_back_after_exchange()
+            self._after_exchange()
         return exchanged
 
-    def _hand_back_after_exchange(self) -> None:
-        # A hand-back needs the cloud store (UC-05 V1, CE-4), so PACHA hands back only after a
-        # clock exchange that completed. A hand-back that waits leaves its assignment open here,
-        # so each completed exchange before its arrival writes one more record, and only the
-        # first counts (UC-05 V4.1, D-370). Nobody waits on the hand-back, so its failure, the
-        # secure store's included, becomes one log line, as an exchange's does (C15 of D-1066).
+    def _after_exchange(self) -> None:
+        # A hand-back needs the cloud store (UC-05 V1, CE-4), and so does the check of the media
+        # there (UC-10 E20.1), so PACHA runs both only after a clock exchange that completed.
+        # Only the clock's exchange starts the check: a burst of urgent acts would otherwise list
+        # a store of 390,000 files after each of them. A hand-back that waits leaves its
+        # assignment open here, so each completed exchange before its arrival writes one more
+        # record, and only the first counts (UC-05 V4.1, D-370). Nobody waits on either, so a
+        # failure, the secure store's included, becomes one log line, as an exchange's does (C15
+        # of D-1066), and the check starts even when the hand-back failed.
         try:
-            if self._core.exchanges.last_completed():
-                self._core.hand_back_overdue_assignments()
+            completed = self._core.exchanges.last_completed()
         # pylint: disable-next=broad-exception-caught  # The log names every failure.
         except Exception as failure:  # noqa: BLE001  # The log names every failure.
             _LOG.warning("the hand-back of overdue assignments stopped: %s", type(failure).__name__)
+            return
+        if completed:
+            self._log_failure(
+                "the hand-back of overdue assignments", self._core.hand_back_overdue_assignments
+            )
+            self._log_failure("the start after an exchange", self._core.start_after_exchange)
+
+    @staticmethod
+    def _log_failure(what: str, step: Callable[[], object]) -> None:
+        try:
+            step()
+        # pylint: disable-next=broad-exception-caught  # The log names every failure.
+        except Exception as failure:  # noqa: BLE001  # The log names every failure.
+            _LOG.warning("%s stopped: %s", what, type(failure).__name__)
 
     def _run_apart_steps(self) -> None:
         # A step handed back after the thread stopped has no core left to write to; the work's

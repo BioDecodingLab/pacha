@@ -13,7 +13,7 @@ from hypothesis import strategies as st
 
 from pacha.media.assignment_media import WantedMedium, fits_above_floor, plan
 from pacha.media.rules import MINIMUM_FREE_BYTES
-from pacha.shared_kernel.identifiers import CardId, MediaId, PersonId
+from pacha.shared_kernel.identifiers import MediaId, PersonId
 from pacha.shared_kernel.values import Fingerprint
 
 TEN_MB = 10 * 1024**2
@@ -24,7 +24,6 @@ RITA = PersonId(uuid.UUID(int=2))
 def _medium(number: int, size: int = TEN_MB) -> WantedMedium:
     return WantedMedium(
         MediaId(uuid.UUID(int=number)),
-        CardId(uuid.UUID(int=number)),
         size,
         frozenset({Fingerprint("a" * 64)}),
     )

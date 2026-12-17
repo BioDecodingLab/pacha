@@ -1,8 +1,8 @@
-"""The ports of the check of the cloud store: what lies there, and which cards are whole.
+"""The ports of the check of the cloud store: what lies there, and which media it must hold.
 
 The check compares the files that lie in the cloud store's media folders with the fingerprints
 that each import recorded (UC-10 E20, E24; D-584). It reads the store through ``StoreListing``
-and asks ``CardsInStore`` which cards the importing computer recorded as whole there, because a
+and asks ``MediaInStore`` which media the importing computer recorded as lying there, because a
 computer looks for a missing or altered file only once that record exists (UC-10 E20.1). Both are
 protocols, so a test plugs in a fake (C12 of D-1066).
 """
@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from pacha.shared_kernel.enumerations import FolderKind
-from pacha.shared_kernel.identifiers import CardId, MediaId
+from pacha.shared_kernel.identifiers import MediaId
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,25 +67,27 @@ class StoreListing(Protocol):
         """
 
 
-class CardsInStore(Protocol):
-    """Tells which cards the computer that imported them recorded as whole in the cloud store.
+class MediaInStore(Protocol):
+    """Tells which media the computer that imported them recorded as lying in the cloud store.
 
-    The record is the importing computer's statement that the last medium of a card reached the
-    store with its fingerprint (UC-10 V3, step 2). No contract names it, so the planner fixed the
-    record ``CardUpload`` (D-1114); task M10-REC writes it, and task M10-RUN gives the check and
-    ``AssignmentMedia`` an adapter over it, so the running core has none yet.
+    The record is the importing computer's statement that the media it imported of a card
+    reached the store with their fingerprints (UC-10 V3, step 2). No contract names it, so the
+    planner fixed the record ``CardUpload`` (D-1114). Each computer derives from it, in arrival
+    order, which media the store must hold, and a medium that its computer imports later waits
+    for the record that follows its own upload. ``CoveredMedia`` serves the port in the running
+    core, for the check and for ``AssignmentMedia``.
 
     Design source: C12 of D-1066 (a protocol for every outside service).
     """
 
-    def recorded(self, cards: Collection[CardId]) -> frozenset[CardId]:
-        """Name the cards among the given ones whose media the importing computer recorded.
+    def recorded(self, media: Collection[MediaId]) -> frozenset[MediaId]:
+        """Name the media among the given ones whose upload the importing computer recorded.
 
         Steps that call it: StoreCheck.run, and AssignmentMedia when a download finds a problem.
 
         Args:
-            cards: The cards whose media the check or the download may read.
+            media: The media whose files the check or the download may look for.
 
         Returns:
-            The cards with that record.
+            The media with that record.
         """

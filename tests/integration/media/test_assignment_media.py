@@ -62,7 +62,6 @@ from pacha.shared_kernel.enumerations import (
 from pacha.shared_kernel.files import Module, OwnRows, TablesOutcome, own_file_path, to_column
 from pacha.shared_kernel.identifiers import (
     BatchId,
-    CardId,
     ComputerKeyId,
     MediaId,
     PersonId,
@@ -76,7 +75,7 @@ from tests.support.bus import History, Waiting
 from tests.support.media import FakeAssignments, FakeComputers
 from tests.support.media_samples import photo
 from tests.support.media_world import KEY, MediaWorld, burst, jpeg, local
-from tests.support.store_check import FakeCardsInStore
+from tests.support.store_check import FakeMediaInStore
 
 IVO = PersonId(uuid.UUID(int=7001))
 RITA = PersonId(uuid.UUID(int=7003))
@@ -100,7 +99,7 @@ class Holder:
         shared: The cloud store's shared folder, which rclone reads as a remote.
         media: The card's media, each with the bytes that the shared folder holds.
         takes: The records of the takes that the test handed Media.
-        in_store: The cards that the importing computer recorded as whole in the cloud store,
+        in_store: The media that the importing computer recorded as lying in the cloud store,
             which none is until a test says so.
     """
 
@@ -110,7 +109,7 @@ class Holder:
     shared: Path
     media: dict[MediaId, bytes]
     takes: list[Record] = dataclasses.field(default_factory=list)
-    in_store: FakeCardsInStore = dataclasses.field(default_factory=FakeCardsInStore)
+    in_store: FakeMediaInStore = dataclasses.field(default_factory=FakeMediaInStore)
 
     def take(
         self,
@@ -153,8 +152,8 @@ class Holder:
         }
 
     def record_whole(self) -> None:
-        """Record the card as whole in the cloud store, as its importing computer does."""
-        self.in_store.cards = {CardId(uuid.UUID(row.id)) for row in self.world.cards()}
+        """Record the card's media as lying in the cloud store, as its importing computer does."""
+        self.in_store.media = {MediaId(uuid.UUID(row.id)) for row in self.world.card_media()}
 
     def prepare(self) -> None:
         """Run the preparation of the media, as the core does after records arrive."""
@@ -582,7 +581,7 @@ class CoordinatorsComputer:
     """Ivo's computer as a coordinator's: it reaches both folders and runs the check.
 
     Attributes:
-        holder: The holder, whose card is recorded whole in the cloud store.
+        holder: The holder, whose media a CardUpload covers in the cloud store.
         store: The cloud store over the shared folder and the coordinators' folder.
         folder: The coordinators' folder.
     """

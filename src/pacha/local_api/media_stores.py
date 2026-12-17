@@ -27,6 +27,7 @@ from pacha.media.backup_destination import RcloneBackupDestination, RemoteContro
 from pacha.media.card_files import CardFile
 from pacha.media.domain import BackupPlace, ProtectedPassword
 from pacha.media.ports import BackupDestination, CloudStore
+from pacha.media.store_ports import StoreListing
 from pacha.shared_kernel.enumerations import BackupPlaceProblemReason, FolderKind
 from pacha.shared_kernel.identifiers import BackupPlaceId, MediaId
 from pacha.shared_kernel.values import Fingerprint
@@ -212,6 +213,24 @@ class SignedInMediaCloud:
             StoreOutOfReachError: Before a sign-in.
         """
         return self._store().fetch(medium)
+
+    def listing_now(self) -> StoreListing:
+        """Fix the folders that this computer reaches now, and give the listing over them.
+
+        The reach reads Synchronisation's file, which only the core's thread may use, so call
+        this on that thread. The listing it gives calls rclone alone and may run on a thread
+        apart, where the check lists a store of 390,000 files (SC1 in docs/design/media.md). A
+        folder that this computer may not read raises ``PermissionError`` in the listing, so
+        the check skips it (D-354).
+
+        Returns:
+            The listing and the deletion of files over the folders of this call.
+
+        Raises:
+            StoreOutOfReachError: Before a sign-in.
+        """
+        reached = _reached(self._names, self._folders)
+        return MEDIA_ADAPTERS.store_listing(reached.control, reached.folders)
 
     def _store(self, folder: FolderKind = FolderKind.SHARED_FOLDER) -> CloudStore:
         """Make the adapter over the folders of this call, once it reaches the folder named.

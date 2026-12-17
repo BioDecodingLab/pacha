@@ -9,20 +9,22 @@ marked «borrado» that came back is deleted at once, and a file that no import 
 it is (D-956, D-267).
 
 No operation of the catalog runs the check, so it stays off MediaService, whose public methods are
-the local API's addresses (S1 of D-1061). Nothing in ``src/`` calls ``StoreCheck.run`` yet: task
-M10-RUN will run it after each exchange, and until then only the tests run it.
+the local API's addresses (S1 of D-1061). The core starts it after each exchange that completed,
+through ``StoreCheck.start`` (UC-10 E20.1; row SC1 in docs/design/media.md).
 """
 
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
+from functools import partial
+from typing import Final
 
 import peewee
 
 from pacha.media import restore_rows, store_marks
 from pacha.media.assignment_media import access_lost_here
 from pacha.media.ports import MediaPorts
-from pacha.media.store_ports import CardsInStore, StoredFile, StoreListing
+from pacha.media.store_ports import MediaInStore, StoredFile, StoreListing
 from pacha.media.store_rules import (
     MARKING,
     Checked,
@@ -35,8 +37,12 @@ from pacha.media.store_rules import (
 from pacha.media.tables import CardMediumRow, MediaRow, StoreFindingRow
 from pacha.shared_kernel.enumerations import FileState, FolderKind, Role
 from pacha.shared_kernel.files import OwnRows, to_column
-from pacha.shared_kernel.identifiers import CardId, MediaId
+from pacha.shared_kernel.identifiers import MediaId
 from pacha.shared_kernel.values import Fingerprint
+from pacha.shared_kernel.work import ThreadApart, WorkApart
+
+STORE_CHECK_WORK: Final = "store check"
+"""The name of the check's work apart; one check runs at a time on each computer."""
 
 _FOLDERS = (FolderKind.SHARED_FOLDER, FolderKind.COORDINATORS_FOLDER)
 _MARKS = sorted(problem.value for problem in MARKING)
@@ -63,7 +69,7 @@ class StoreCheck:
     """
 
     def __init__(
-        self, own: OwnRows, ports: MediaPorts, listing: StoreListing, in_store: CardsInStore
+        self, own: OwnRows, ports: MediaPorts, listing: StoreListing, in_store: MediaInStore
     ) -> None:
         """Keep the module's file and the ports that reach the store.
 
@@ -71,7 +77,7 @@ class StoreCheck:
             own: The module's own file.
             ports: Media's ports; the check reads the clock and the people of the computers.
             listing: The cloud store's media files, which the adapter of ``ports.cloud`` serves.
-            in_store: The cards that the importing computer recorded as whole in the store.
+            in_store: The media that the importing computer recorded as lying in the store.
         """
         self._own = own
         self._ports = ports
@@ -82,33 +88,95 @@ class StoreCheck:
         """Compare the store with the imports, mark and clear media, and delete the files erased.
 
         Only a coordinator's computer runs the check, since only a coordinator restores a file
-        or reads the report (UC-10 E20.1).
+        or reads the report (UC-10 E20.1). The run lists the store on the caller's thread, so
+        the core starts the check through ``start`` instead.
 
         Returns:
             What the run did, or None when this computer is no coordinator's or the store does
             not answer.
         """
-        if not self._is_coordinator():
+        if not is_coordinator(self._ports):
             return None
-        with self._own.bound():
-            checked = _checked()
-        whole = self._in_store.recorded({item.card for item in checked if item.card is not None})
+        held = self._held()
         try:
             listed = self._listed()
         except ConnectionError:
             return None
-        judgement = judge(checked, listed, whole)
+        return self._judge_and_keep(listed, held)
+
+    def start(self, apart: WorkApart) -> bool:
+        """Start the check on a thread of its own, unless this computer is no coordinator's.
+
+        The listing of a store of 390,000 files takes minutes, and the core's thread answers the
+        local API and runs every exchange (D-1059), so a thread apart lists the store. It never
+        touches Media's file, which only the core's thread may use. Before the listing begins,
+        the core's thread reads which media the store must hold: a CardUpload or a brought photo
+        that arrives while the store is listed covers files that the listing never saw, so its
+        media wait for the next run, since a file still on its way is no missing file (UC-10
+        E20.1). The thread apart hands back the rest: the core's thread reads the states of the
+        media, judges those media against the listing, deletes the files of erased media that
+        came back and writes the findings. The states are therefore read after the listing, so a
+        record that arrived or a restore that ran meanwhile is not undone by an older reading
+        (UC-10 E20.2).
+
+        Args:
+            apart: Runs work on a thread of its own.
+
+        Returns:
+            True when the check started; False when this computer is no coordinator's or a check
+            still runs.
+        """
+        if not is_coordinator(self._ports):
+            return False
+        return apart.run_apart(STORE_CHECK_WORK, partial(self._list_apart, self._held()))
+
+    def _list_apart(self, held: frozenset[MediaId], apart: ThreadApart) -> None:
+        """List the store, then hand the judgement back; this runs on the thread apart."""
+        try:
+            listed = self._listed()
+        except ConnectionError:
+            return
+        apart.hand_back(partial(self._conclude, listed, held))
+
+    def _conclude(
+        self, listed: dict[FolderKind, list[StoredFile]], held: frozenset[MediaId]
+    ) -> None:
+        """Judge a listing against the media as they are now; this runs on the core's thread."""
+        # The person may have lost her access while the store was listed.
+        if is_coordinator(self._ports):
+            self._judge_and_keep(listed, held)
+
+    def _judge_and_keep(
+        self, listed: dict[FolderKind, list[StoredFile]], held: frozenset[MediaId]
+    ) -> StoreReport:
+        """Read the media, judge them against a listing, delete what came back and keep the rest."""
+        with self._own.bound():
+            checked = _checked()
+        judgement = judge(checked, listed, held)
         removed = self._remove_erased(judgement)
         self._keep(judgement, removed)
         return StoreReport(judgement, removed)
 
-    def _is_coordinator(self) -> bool:
-        """Tell whether this computer's person is a coordinator who keeps her access."""
-        computers = self._ports.computers
-        person = computers.person_of(self._ports.key)
-        if person is None or access_lost_here(computers, self._ports.key):
-            return False
-        return Role.COORDINATOR in self._ports.people.get_person(person).roles_in_force
+    def _held(self) -> frozenset[MediaId]:
+        """Name the media whose files the store must hold now; call it on the core's thread.
+
+        They are the card media that a CardUpload covers and the reference photos that experts
+        brought, whose file reaches the shared folder before their record does (MA15). A run
+        reads them before it lists the store, so each listing is judged against the media that
+        existed when it began.
+        """
+        with self._own.bound():
+            on_cards = [
+                MediaId(uuid.UUID(row.id))
+                # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+                for row in CardMediumRow.select(CardMediumRow.id)
+            ]
+            brought = [
+                MediaId(uuid.UUID(row.id))
+                # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+                for row in _brought_rows(MediaRow.id)
+            ]
+        return self._in_store.recorded(on_cards) | frozenset(brought)
 
     def _listed(self) -> dict[FolderKind, list[StoredFile]]:
         """List each folder of the store that this computer reaches, the shared one first."""
@@ -150,6 +218,26 @@ class StoreCheck:
                 store_marks.lift(str(medium))
 
 
+def is_coordinator(ports: MediaPorts) -> bool:
+    """Tell whether this computer's person is a coordinator who keeps her access.
+
+    Only a coordinator's computer runs the check, since only a coordinator restores a file or
+    reads the report (UC-10 E20.1). The core asks first, so a member's computer reads no folder
+    of the store for a check that it never runs.
+
+    Args:
+        ports: Media's ports; the check reads the people of the computers.
+
+    Returns:
+        True when the key of this computer names a person who holds the coordinator's role now.
+    """
+    computers = ports.computers
+    person = computers.person_of(ports.key)
+    if person is None or access_lost_here(computers, ports.key):
+        return False
+    return Role.COORDINATOR in ports.people.get_person(person).roles_in_force
+
+
 def _key_of(finding: Finding) -> str:
     """Name a finding's row: the medium for a mark, else the folder and the file's name."""
     if finding.problem in MARKING and finding.medium is not None:
@@ -168,10 +256,10 @@ def _checked() -> list[Checked]:
         # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
         for row in StoreFindingRow.select().where(StoreFindingRow.problem.in_(_MARKS))
     }
-    cards = {
-        row.id: CardId(uuid.UUID(row.card))
+    paths = {
+        row.id: str(row.store_path)
         # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
-        for row in CardMediumRow.select(CardMediumRow.id, CardMediumRow.card)
+        for row in CardMediumRow.select(CardMediumRow.id, CardMediumRow.store_path)
     }
     checked: list[Checked] = []
     for medium in [*_card_media(), *_brought_media()]:
@@ -181,7 +269,7 @@ def _checked() -> list[Checked]:
         read = (
             medium if mark is None else replace(medium, file_state=FileState(str(mark.kept_state)))
         )
-        checked.append(Checked(read, cards.get(str(medium.id)), marked=mark is not None))
+        checked.append(Checked(read, marked=mark is not None, store_path=paths.get(str(medium.id))))
     return checked
 
 
@@ -199,18 +287,26 @@ def _card_media() -> list[StoreMedium]:
     ]
 
 
-def _brought_media() -> list[StoreMedium]:
-    """Read the reference photos that experts brought: the media that no card holds.
+def _brought_rows(*columns: peewee.Field) -> "peewee.ModelSelect[MediaRow]":
+    """Select the rows of the reference photos that experts brought: the media that no card holds.
 
-    A brought photo has a row in the table «media» and none in «card_medium». It carries no GPS,
-    so its one file lies in the shared folder, where MA15 writes it before its record goes out.
-    The check reads each as a medium without a members' copy and without a backup place.
+    A brought photo has a row in the table «media» and none in «card_medium».
     """
-    rows = (
-        MediaRow.select(MediaRow.id, MediaRow.fingerprint, MediaRow.file_state)
+    return (
+        MediaRow.select(*columns)
         .where(MediaRow.id.not_in(CardMediumRow.select(CardMediumRow.id)))
         .order_by(MediaRow.id)
     )
+
+
+def _brought_media() -> list[StoreMedium]:
+    """Read the reference photos that experts brought, with the columns that the rules need.
+
+    A brought photo carries no GPS, so its one file lies in the shared folder, where MA15 writes
+    it before its record goes out. The check reads each as a medium without a members' copy and
+    without a backup place.
+    """
+    rows = _brought_rows(MediaRow.id, MediaRow.fingerprint, MediaRow.file_state)
     return [
         StoreMedium(
             id=MediaId(uuid.UUID(row.id)),

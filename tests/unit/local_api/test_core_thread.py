@@ -75,6 +75,7 @@ class _Core:
         self.exchanges = _Exchanges(self.jobs)
         self.subscriber_fails = False
         self.hand_back_fails = False
+        self.start_fails = False
         self.apart = ThreadsApart()
 
     def call(self, operation: object, checked: object) -> object:
@@ -93,6 +94,13 @@ class _Core:
         self.exchanges.threads.append(threading.current_thread().name)
         if self.hand_back_fails:
             message = "the module's file refused the hand-back"
+            raise sqlite3.OperationalError(message)
+
+    def start_after_exchange(self) -> None:
+        self.jobs.append("start")
+        self.exchanges.threads.append(threading.current_thread().name)
+        if self.start_fails:
+            message = "the module's file refused the start"
             raise sqlite3.OperationalError(message)
 
     def close(self) -> None:
@@ -115,7 +123,7 @@ def test_an_urgent_calls_exchange_runs_next_on_the_core_thread() -> None:
         thread.tick()
 
     assert answer == "saved"
-    assert core.jobs == ["call", "after_act", "tick", "hand_back", "closing", "close"]
+    assert core.jobs == ["call", "after_act", "tick", "hand_back", "start", "closing", "close"]
     assert {name.rsplit("_", 1)[0] for name in core.exchanges.threads} == {"pacha-core"}
 
 
@@ -130,7 +138,7 @@ def test_an_urgent_call_answers_before_its_exchange_goes_on() -> None:
         thread.tick()
 
     assert answer == "saved"
-    assert core.jobs == ["call", "after_act", "tick", "hand_back", "closing", "close"]
+    assert core.jobs == ["call", "after_act", "tick", "hand_back", "start", "closing", "close"]
 
 
 def test_a_call_whose_subscriber_failed_still_runs_the_exchange_of_its_act() -> None:
@@ -141,7 +149,7 @@ def test_a_call_whose_subscriber_failed_still_runs_the_exchange_of_its_act() -> 
             _call(thread)
         thread.tick()
 
-    assert core.jobs == ["call", "after_act", "tick", "hand_back", "closing", "close"]
+    assert core.jobs == ["call", "after_act", "tick", "hand_back", "start", "closing", "close"]
 
 
 def test_a_failing_automatic_exchange_leaves_a_log_line_and_the_thread_runs_the_next_job(
@@ -155,7 +163,7 @@ def test_a_failing_automatic_exchange_leaves_a_log_line_and_the_thread_runs_the_
         second = thread.tick()
 
     assert (first, second) == (False, True)
-    assert core.jobs[:3] == ["tick", "tick", "hand_back"]
+    assert core.jobs[:4] == ["tick", "tick", "hand_back", "start"]
     assert [record.getMessage() for record in caplog.records] == [
         "an automatic exchange stopped: ConnectionError"
     ]
@@ -190,7 +198,7 @@ def test_a_tick_whose_exchange_did_not_complete_hands_back_nothing() -> None:
 @pytest.mark.parametrize(
     ("check_failure", "jobs", "failure"),
     [
-        (None, ["tick", "hand_back"], "OperationalError"),
+        (None, ["tick", "hand_back", "start"], "OperationalError"),
         (OSError("the secure store answered nothing"), ["tick"], "OSError"),
     ],
     ids=["hand-back", "check-of-the-exchange"],
@@ -208,6 +216,21 @@ def test_a_failing_hand_back_leaves_a_log_line_and_the_tick_still_reports_its_ex
     assert core.jobs == [*jobs, "closing", "close"]
     assert [record.getMessage() for record in caplog.records] == [
         f"the hand-back of overdue assignments stopped: {failure}"
+    ]
+
+
+def test_a_failing_start_after_an_exchange_leaves_a_log_line_and_the_tick_still_reports_it(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    core = _Core()
+    core.start_fails = True
+    with caplog.at_level(logging.WARNING), _opened(core) as thread:
+        ran = thread.tick()
+
+    assert ran
+    assert core.jobs == ["tick", "hand_back", "start", "closing", "close"]
+    assert [record.getMessage() for record in caplog.records] == [
+        "the start after an exchange stopped: OperationalError"
     ]
 
 
