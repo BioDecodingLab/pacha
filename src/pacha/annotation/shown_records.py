@@ -12,12 +12,12 @@ rows that derive from it follow three rules:
   answered (D-1018). She showed the whole sequence when one of her shown fields closes her
   answers, or when she showed every field of the sequence that a removal did not end.
 
-Both marks of an answer are a function of the rows of ``shown_field``, ``field_of_a_sequence`` and
-``removal_record``, and the lock also holds for the reply that the answer's author opened (D-717).
-Each handler that changes one of those rows therefore sets the marks again for the answers it can
-touch, and the handler of an answer sets them as it writes. Any arrival order of the records
-leaves the same rows, and so does the refusal of a record that already marked answers on the
-computer that wrote it (C52 of D-1079, D-1091).
+Both marks of an answer are a function of the rows of ``shown_field``, ``field_of_a_sequence``,
+``removal_record`` and the answers' own ``reply_opened_at``, since the reply that an annotator
+opened also closes her answers on its sequence (D-717). Each handler that changes one of those rows
+therefore sets the marks again for the answers it can touch, and the handler of an answer sets them
+as it writes. Any arrival order of the records leaves the same rows, and so does the refusal of a
+record that already marked answers on the computer that wrote it (C52 of D-1079, D-1091).
 
 The handler writes with ``INSERT OR IGNORE`` on the record's identifier, so a second handing
 leaves the same rows. A body without its keys changes no row, since one wrong body must not hold
@@ -79,6 +79,16 @@ _SHOWN_THE_SEQUENCE: Final = (
 )
 
 
+# She opened a reply when an answer of hers on the sequence holds the moment of an opening that
+# counts. The answer's own column is read, since only her own opening of her own answer sets it
+# (UC-45 V3.2, D-717).
+_OPENED_A_REPLY: Final = (
+    "SELECT EXISTS (SELECT 1 FROM answer a JOIN observation o ON o.id = a.id"
+    " WHERE a.classified_by = :person AND o.sequence = :sequence"
+    " AND a.reply_opened_at IS NOT NULL)"
+)
+
+
 def shown_by_text(connection: sqlite3.Connection, field: FieldOfASequenceId) -> str:
     """Give the people who showed the field, in the form that its column keeps.
 
@@ -103,12 +113,13 @@ def shown_by_text(connection: sqlite3.Connection, field: FieldOfASequenceId) -> 
 def answers_are_closed(
     connection: sqlite3.Connection, person: PersonId, sequence: SequenceId
 ) -> bool:
-    """Tell whether the person showed the whole sequence, which closes her answers on it.
+    """Tell whether the model closes the person's answers on the sequence.
 
-    She showed it when one of her shown fields closes her answers, or when she showed every field
-    of the sequence that a removal did not end, one by one. The contract of
-    ``open_sequence_answers`` closes her answers once the shown fields exist, so a sequence whose
-    fields she opened one by one closes too, and that command then writes nothing (D-1018).
+    Two things close them. One is that she showed the whole sequence: one of her shown fields
+    closes her answers, or she showed every field of the sequence that a removal did not end, one
+    by one, which the contract of ``open_sequence_answers`` also closes (D-1018). The other is that
+    she opened the experts' reply to a doubt of hers on the sequence (D-717). Both show at once on
+    the computer where her record still waits, and both end when the arrival check refuses it.
 
     Args:
         connection: The connection to Annotation's own file.
@@ -116,12 +127,12 @@ def answers_are_closed(
         sequence: The sequence.
 
     Returns:
-        True when she showed the whole sequence.
+        True when one of the two closes her answers.
     """
-    row = connection.execute(
-        _SHOWN_THE_SEQUENCE, {"person": str(person), "sequence": str(sequence)}
-    ).fetchone()
-    return bool(row[0])
+    parameters = {"person": str(person), "sequence": str(sequence)}
+    showed = connection.execute(_SHOWN_THE_SEQUENCE, parameters).fetchone()
+    opened = connection.execute(_OPENED_A_REPLY, parameters).fetchone()
+    return bool(showed[0]) or bool(opened[0])
 
 
 def answer_is_not_blind(
@@ -152,24 +163,23 @@ def answer_is_not_blind(
 
 
 def set_locks(connection: sqlite3.Connection, person: PersonId, sequence: SequenceId) -> None:
-    """Set the lock of her answers on the sequence from the shown fields that exist now.
+    """Set the lock of her answers on the sequence from the rows that exist now.
 
-    The update keeps one other cause of a lock: the reply that an annotator opened closes her
-    answers whatever the shown fields say (D-717). The lock of an expert's or a specialist's
-    answer when it is saved (D-737) is no cause kept here, since no handler writes it yet. The
-    task that writes it must keep it in this update, or a coordinator who is also an expert
-    would see her expert answer open again when the shown fields say so.
+    The lock is a function of rows alone, so a handler that changes one of them calls this and
+    every computer ends with the same locks, whichever records it handled first (C52 of D-1079).
+    The lock of an expert's or a specialist's answer when it is saved (D-737) is no cause here,
+    since no handler writes it yet. The task that writes it must keep it in this update, or a
+    coordinator who is also an expert would see her expert answer open again when the rows say so.
 
     Args:
         connection: The connection to Annotation's own file.
         person: The person whose answers the call sets.
         sequence: The sequence of those answers.
     """
-    closed = int(answers_are_closed(connection, person, sequence))
     connection.execute(
         "UPDATE answer SET locked = ? WHERE classified_by = ? AND id IN"
-        " (SELECT id FROM observation WHERE sequence = ?) AND (? = 1 OR reply_opened_at IS NULL)",
-        (closed, str(person), str(sequence), closed),
+        " (SELECT id FROM observation WHERE sequence = ?)",
+        (int(answers_are_closed(connection, person, sequence)), str(person), str(sequence)),
     )
 
 

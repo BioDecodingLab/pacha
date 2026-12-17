@@ -3,8 +3,9 @@
 The records are the following:
 
 - An answer to one field of a sequence, for one track, with the values she chose or the
-  proposals she accepted, and later versions of it that mark its time as estimated or name the
-  later answer that supersedes it (UC-02 E12).
+  proposals she accepted, and later versions of it that mark its time as estimated, name the
+  later answer that supersedes it (UC-02 E12) or record when she opened the experts' reply to
+  her doubt (UC-45 V3).
 - The doubt that a flag writes, which opens the field's conversation.
 - A behaviour span along a track, and a not-public mark on a medium that shows a person.
 - A change of a batch assignment: the moment its holder first worked it, or ended it.
@@ -20,12 +21,13 @@ them changes no row, since one wrong body must not hold back every record behind
 """
 
 import json
+import uuid
 from typing import Final
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, ValidationError
 
 from pacha.annotation.domain import Answer, BehaviourSpan, Message, NotPublicMark
-from pacha.annotation.shown_records import answer_is_not_blind, answers_are_closed
+from pacha.annotation.shown_records import answer_is_not_blind, answers_are_closed, set_locks
 from pacha.shared_kernel.bus import RecordHandler
 from pacha.shared_kernel.enumerations import (
     AnswerKind,
@@ -62,6 +64,7 @@ ANSWER_TABLES: Final = (
     "observation_values",
     "answer_accepted_proposals",
     "answer_marking",
+    "answer_reply_opening",
     "message",
     "behaviour_span",
     "not_public_mark",
@@ -102,6 +105,8 @@ class _AnswerBody(_Body):
     # An answer written before these keys existed names no proposal and no estimated time.
     accepted_proposals: tuple[ObservationId, ...] = ()
     time_estimated: bool = False
+    # A version that records the opening of the reply holds the moment; every other answer none.
+    reply_opened_at: AwareDatetime | None = None
 
 
 class _MessageBody(_Body):
@@ -173,8 +178,11 @@ class AnswerHandler:
     cancelled and its batch is not cancelled (UC-02 E4.1, D-370). A record that the arrival check
     refuses stays in the history, not counted (D-370). The judgement happens once, at the first
     handing with an arrival, so a later closing of the assignment changes no earlier verdict. A
-    later version of an answer writes no row of the answer and only marks its time, and only the
-    answer's author may mark it (UC-02 E12.2).
+    later version of an answer writes no row of the answer and only marks it, and only the
+    answer's author may mark it: its time as estimated (UC-02 E12.2) or the moment she opened the
+    reply to its doubt (UC-45 V3.2). The opening locks her answers on the sequence at once, and an
+    answer of hers on the same sequence that arrives after the opening's arrival does not count,
+    since her answers closed (D-717).
     """
 
     def __init__(self, own: OwnFile) -> None:
@@ -196,12 +204,14 @@ class AnswerHandler:
         if body is None:
             return
         if record.superseded_record is not None:
-            self._apply_version(record, body)
+            self._apply_version(record, body, arrival)
             return
         answer = str(record.identifier)
         self._write(answer, body)
-        # A version of her own may have arrived before this record, and its mark waits for it.
+        # A version of her own may have arrived before this record, and its mark and its opening
+        # wait for it.
         self._settle_mark(answer)
+        self._settle_opening(answer)
         if arrival is None:
             return
         judged = self._connection.execute(
@@ -215,6 +225,9 @@ class AnswerHandler:
         else:
             counted = self._assignment_open(body.assignment)
             reason = None if counted else NotCountedReason.ASSIGNMENT_CLOSED.value
+            if counted and self._answers_closed(body):
+                counted = False
+                reason = NotCountedReason.GIVEN_AFTER_HER_ANSWERS_CLOSED.value
         self._connection.execute(
             "UPDATE observation SET arrived_at = ? WHERE id = ?",
             (to_column(arrival.stamp), answer),
@@ -224,17 +237,91 @@ class AnswerHandler:
             (int(counted), reason, answer),
         )
 
-    def _apply_version(self, record: Record, body: _AnswerBody) -> None:
+    def _answers_closed(self, body: _AnswerBody) -> bool:
+        # Her answers on a sequence close once the opening of her reply arrived, whichever field
+        # she flagged, so an answer that arrives after it does not count. An opening that still
+        # waits closes nothing, since a computer that handled it early would judge an answer
+        # written before the opening differently from the computers that wait for its arrival
+        # (D-717, D-370, D-1091).
+        closed = self._connection.execute(
+            "SELECT 1 FROM answer_reply_opening r JOIN observation o ON o.id = r.answer"
+            " WHERE r.author = ? AND o.sequence = ? AND r.counts = 1 AND r.arrived_at IS NOT NULL"
+            " LIMIT 1",
+            (to_column(body.classified_by), to_column(body.sequence)),
+        ).fetchone()
+        return closed is not None
+
+    def _apply_version(self, record: Record, body: _AnswerBody, arrival: ArrivalKey | None) -> None:
         # A later version of an answer supersedes its first record, whose identifier is the
         # answer's (D-580), and holds the whole answer. It writes no row of the answer: the first
         # record alone makes the rows and names the author, so a version that comes first cannot
         # decide who wrote the answer, and a version from another person changes none of the
         # rows in any arrival order (D-1091, C52 of D-1079). What a version adds is a mark on the
-        # answer's time, which waits beside its author and its verdict until the first record
-        # shows whose answer it is. A version that names another person than its own author
+        # answer, which waits beside its author and its verdict until the first record shows
+        # whose answer it is. A version that names another person than its own author
         # contradicts itself and counts for nothing.
-        if body.classified_by != record.author or not body.time_estimated:
+        if body.classified_by != record.author:
             return
+        if body.time_estimated:
+            self._mark_time(record)
+        if body.reply_opened_at is not None:
+            self._mark_opening(record, body.reply_opened_at, arrival)
+
+    def _mark_opening(
+        self, record: Record, opened_at: AwareDatetime, arrival: ArrivalKey | None
+    ) -> None:
+        # The opening and the lock of her answers show at once on its author's computer, where
+        # the record still waits. The opening judges an answer of hers that arrives later only
+        # from its own arrival on (_answers_closed). A refusal at the arrival is final, as a time
+        # mark's is, so the handing of the waiting copy after it must not count it again.
+        answer = str(record.superseded_record)
+        self._connection.execute(
+            "INSERT INTO answer_reply_opening (id, answer, author, opened_at, arrived_at, counts)"
+            " VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET"
+            " counts = MIN(counts, excluded.counts),"
+            " arrived_at = COALESCE(arrived_at, excluded.arrived_at)",
+            (
+                str(record.identifier),
+                answer,
+                to_column(record.author),
+                to_column(opened_at),
+                None if arrival is None else to_column(arrival.stamp),
+                int(record.verdict is not Verdict.NOT_COUNTED),
+            ),
+        )
+        self._settle_opening(answer)
+
+    def _settle_opening(self, answer: str) -> None:
+        # The first opening that counts gives the moment, so every computer derives one moment
+        # from the same versions in any arrival order.
+        self._connection.execute(
+            "UPDATE answer SET reply_opened_at = ("
+            " SELECT MIN(r.opened_at) FROM answer_reply_opening r"
+            " WHERE r.answer = answer.id AND r.author = answer.classified_by AND r.counts = 1)"
+            " WHERE id = ?",
+            (answer,),
+        )
+        # The model locks every answer of hers on the sequence once she opened the reply, and the
+        # lock goes again when the arrival check refuses the opening, unless a shown sequence of
+        # hers still closes them (D-717, D-1018). The lock is a function of rows (see
+        # pacha.annotation.shown_records), so a shown sequence of hers that arrives refused leaves
+        # the lock that this opening gives, as it is on a computer that never saw that record.
+        # The read starts from the answer's opening rows, so the record of an answer without one
+        # costs no second pass over her locks.
+        owner = self._connection.execute(
+            "SELECT a.classified_by, o.sequence FROM answer_reply_opening r"
+            " JOIN answer a ON a.id = r.answer JOIN observation o ON o.id = a.id"
+            " WHERE r.answer = ? LIMIT 1",
+            (answer,),
+        ).fetchone()
+        if owner is not None:
+            set_locks(
+                self._connection,
+                PersonId(uuid.UUID(str(owner[0]))),
+                SequenceId(uuid.UUID(str(owner[1]))),
+            )
+
+    def _mark_time(self, record: Record) -> None:
         answer = str(record.superseded_record)
         # A version stays in the set of marks until the arrival check refuses it, and a refusal
         # is final: the handing of the version's waiting copy after it must not count it again.
@@ -351,7 +438,12 @@ class AnswerHandler:
 
 
 class MessageHandler:
-    """Derives a message from its record, and flags the answer whose doubt it holds."""
+    """Derives a message from its record, and flags the answer whose doubt it holds.
+
+    A message shows in the conversation from the moment its author writes it. When the arrival
+    check refuses the record, because the author's right to write it ended, the row stays in the
+    history and is marked not counted, and a refusal is final (UC-45 E2, D-370).
+    """
 
     def __init__(self, own: OwnFile) -> None:
         """Keep the module's own file.
@@ -365,17 +457,21 @@ class MessageHandler:
         """Keep the message's row, whatever its verdict, since the history keeps it (D-370).
 
         Args:
-            record: The message's record.
+            record: The message's record; its verdict is None while it waits.
             arrival: The record's arrival key, which the message does not read.
         """
         del arrival  # A message is part of the conversation from the moment it is written.
         body = _read(_MessageBody, record)
         if body is None:
             return
+        # The verdict carries no reason, so the row keeps only whether the message counts. A
+        # message that waits counts, and a refusal that came once is never taken back by a later
+        # handing of the waiting copy, whichever order the two come in (D-1091).
         self._connection.execute(
-            "INSERT OR IGNORE INTO message (id, text, written_at, author_role, instant, erased,"
+            "INSERT INTO message (id, text, written_at, author_role, instant, erased,"
             " sequence, author, addressed_to, points_to, replies_to, flagged_answer, escalation,"
-            " field_of_a_sequence) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " field_of_a_sequence, counted) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            " ON CONFLICT (id) DO UPDATE SET counted = MIN(counted, excluded.counted)",
             (
                 str(record.identifier),
                 body.text,
@@ -390,7 +486,15 @@ class MessageHandler:
                 to_column(body.flagged_answer),
                 to_column(body.escalation),
                 to_column(body.field_of_a_sequence),
+                int(record.verdict is not Verdict.NOT_COUNTED),
             ),
+        )
+        # An erasure that arrived before the message leaves it without its text, in whichever
+        # order the two records come (D-957, D-1091).
+        self._connection.execute(
+            "UPDATE message SET text = NULL, erased = 1 WHERE id = ?"
+            " AND EXISTS (SELECT 1 FROM message_erasure WHERE message = ?)",
+            (str(record.identifier), str(record.identifier)),
         )
         if body.flagged_answer is not None:
             self._connection.execute(

@@ -5,6 +5,10 @@ D-1066). The following adapters exist:
 
 - ``LocalStoreDisk`` reads the free bytes of the disk for ``LocalStore``: a take compares the size
   of a batch's media with the room above the 2 GB that PACHA keeps free (UC-01 E5, D-593).
+- ``MessageTexts`` drops a message's text from Annotation's own file for ``LocalStore``, and
+  ``AnnotationLocalStore`` joins the two methods of the port (UC-45 V7.3, D-957).
+- ``ErasedTextNotes`` serves ``BackupPort``: the erasure's own row is the note that each backup
+  reads at its next run, through Media's view of the messages (UC-45 V7.3, D-958).
 - ``PartitionViews`` serves ``PartitionReads``: it reads each fact of a partition from the module
   that owns it, through that module's read-only view, and reads batches and tracks from
   Annotation's own file (D-1038, D-1057).
@@ -18,7 +22,7 @@ D-1066). The following adapters exist:
 
 import datetime as dt
 import shutil
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
@@ -27,6 +31,7 @@ from uuid import UUID
 
 from pacha.annotation.consensus.experts import ExpertsOnHand
 from pacha.annotation.domain import LocalWork, MediumFacts, SequenceFacts
+from pacha.annotation.ports import BackupPort, LocalStore
 from pacha.shared_kernel.dtos import (
     AgreementScope,
     HeightBand,
@@ -43,6 +48,7 @@ from pacha.shared_kernel.identifiers import (
     BatchId,
     DeploymentId,
     FieldOfASequenceId,
+    MessageId,
     OrganisationId,
     PartitionLockId,
     PersonId,
@@ -122,7 +128,7 @@ class LocalStoreDisk:
     """Reads the free room of the disk that holds this computer's local store of media.
 
     It serves ``LocalStore.free_bytes``. The port's other method drops a message's text, which
-    belongs to the task of ``erase_message_text``, so this class does not serve it yet.
+    ``MessageTexts`` serves, and ``AnnotationLocalStore`` joins the two.
     """
 
     def __init__(self, folder: Path) -> None:
@@ -146,6 +152,123 @@ class LocalStoreDisk:
             OSError: When the folder no longer exists or cannot be read.
         """
         return shutil.disk_usage(self._folder).free
+
+
+class MessageTexts:
+    """Drops a message's text from Annotation's own file, where this computer keeps it.
+
+    It serves ``LocalStore.drop_text``. The erasure's record makes the subscriber drop the text
+    when it reaches the bus, but the subscriber skips a record that the arrival check refuses.
+    The coordinator's own computer drops the text at once whatever the check later says, since a
+    text that a coordinator chose to erase must not stay on her screen (UC-45 V7.3, D-957).
+    """
+
+    def __init__(self, own: OwnFile) -> None:
+        """Keep Annotation's own file.
+
+        Args:
+            own: The module's own file, open for writing.
+        """
+        self._own = own
+
+    def drop_text(self, message: MessageId) -> None:
+        """Empty the text of the message's row and leave its author, role, date and field.
+
+        Steps that call it: erase_message_text 5.
+
+        Args:
+            message: The message.
+        """
+        with self._own.transaction() as connection:
+            connection.execute("UPDATE message SET text = NULL WHERE id = ?", (str(message),))
+
+
+@dataclass(frozen=True, slots=True)
+class AnnotationLocalStore:
+    """Serves ``LocalStore`` by joining the disk's free room and the drop of a message's text.
+
+    Attributes:
+        disk: Reads the free bytes of the disk that holds the local store.
+        texts: Drops a message's text.
+    """
+
+    disk: LocalStoreDisk
+    texts: MessageTexts
+
+    def free_bytes(self) -> int:
+        """Give the free bytes of the local store's disk.
+
+        Returns:
+            The bytes that this computer's user may still write there.
+        """
+        return self.disk.free_bytes()
+
+    def drop_text(self, message: MessageId) -> None:
+        """Drop the text of a message from this computer's store.
+
+        Args:
+            message: The message.
+        """
+        self.texts.drop_text(message)
+
+
+class ErasedTextNotes:
+    """Serves ``BackupPort``: the erasure's row tells each backup which text to drop.
+
+    Media lists the backups that still hold an erased text from the erasure's time, which it reads
+    through its view of Annotation's messages, and each backup drops the text at its next run
+    (UC-45 V7.3; D-956, D-958). No other note exists, so the call checks that the erasure's row is
+    there for the view to read, and fails loudly when it is not.
+    """
+
+    def __init__(self, own: OwnFile) -> None:
+        """Keep Annotation's own file.
+
+        Args:
+            own: The module's own file.
+        """
+        self._own = own
+
+    def note_erased_text(self, message: MessageId) -> None:
+        """Check that the erasure of the message is there for the backups to read.
+
+        Steps that call it: erase_message_text 6.
+
+        Args:
+            message: The message whose text a coordinator erased.
+
+        Raises:
+            LookupError: When the file holds no erasure of the message, so no backup would learn
+                to drop its text.
+        """
+        found = self._own.connection.execute(
+            "SELECT 1 FROM message_erasure WHERE message = ?", (str(message),)
+        ).fetchone()
+        if found is None:
+            text = f"no erasure of message {message} is kept for the backups to read"
+            raise LookupError(text)
+
+
+@dataclass(frozen=True)
+class PortsAndAdapters:
+    """The adapter that serves each outside port of Annotation.
+
+    Attributes:
+        local_store: Makes the adapter of LocalStore from the local store's folder and the
+            module's own file.
+        backups: Makes the adapter of BackupPort over the module's own file.
+    """
+
+    local_store: Callable[[Path, OwnFile], LocalStore]
+    backups: Callable[[OwnFile], BackupPort]
+
+
+def _local_store(folder: Path, own: OwnFile) -> AnnotationLocalStore:
+    return AnnotationLocalStore(LocalStoreDisk(folder), MessageTexts(own))
+
+
+ADAPTERS: Final = PortsAndAdapters(local_store=_local_store, backups=ErasedTextNotes)
+"""The table of Annotation's adapters; a new adapter is one more line (C13 of D-1066)."""
 
 
 @dataclass(frozen=True, slots=True)

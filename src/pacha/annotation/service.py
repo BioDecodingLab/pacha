@@ -99,6 +99,7 @@ from pacha.annotation.domain import (
     room_check,
 )
 from pacha.annotation.errors import (
+    AddresseeCannotRead,
     AnswererLostRole,
     AnswerLocked,
     AssignmentNoLongerOpen,
@@ -119,6 +120,7 @@ from pacha.annotation.errors import (
     IndividualMergedOrDeleted,
     IndividualStillCounted,
     LevelLockedByAnotherCoordinator,
+    MessageCarriesPrivateData,
     NameAlreadyHeld,
     NoRoomForAnswers,
     NoRoomForBatchMedia,
@@ -164,6 +166,7 @@ from pacha.annotation.offers import (
     recommend,
 )
 from pacha.annotation.ports import (
+    BackupPort,
     BatchLimits,
     LocalStore,
     LocalWorkStore,
@@ -174,6 +177,7 @@ from pacha.annotation.ports import (
     PeopleReads,
     TimeLimitReads,
 )
+from pacha.annotation.private_data import holds_private_data
 from pacha.annotation.rule_records import RuleReads
 from pacha.annotation.subscriber import find_field_of_a_sequence
 from pacha.annotation.value_tables import (
@@ -470,6 +474,7 @@ _REVIEW_WAITS: Final = "review batches wait for the tasks that build the review 
 # The input whose values break a rule of the answer, as the local API names it to the window.
 _ANSWER_INPUT: Final = "answer"
 _FIELD_INPUT: Final = "field"
+_DRAFT_INPUT: Final = "draft"
 # The two answers of one question that UC-02 E12 orders, the older one arriving last.
 _ANSWERS_OF_E12: Final = 2
 _TRACK_INPUT: Final = "track"
@@ -782,6 +787,7 @@ class Annotation:
         store: LocalStore | None = None,
         limits: BatchLimits | None = None,
         time_limits: TimeLimitReads | None = None,
+        backups: BackupPort | None = None,
     ) -> None:
         """Wire the service to the module's file and to the outside services it uses.
 
@@ -810,6 +816,7 @@ class Annotation:
             limits: How many people may hold a batch at once.
             time_limits: The days that a specialist's role grant gives her to answer an
                 escalation.
+            backups: The backups, which a coordinator's erasure of a message's text tells.
         """
         self._own = own
         self._outbox = outbox
@@ -823,6 +830,7 @@ class Annotation:
         self._store = store
         self._limits = limits
         self._time_limits = time_limits
+        self._backups = backups
         # The record of the field's version that each person read last, so that
         # update_observation_field can tell that someone else saved the field since (UC-43 E4).
         # The contract gives the operation no argument that carries the version, so the service
@@ -2508,9 +2516,20 @@ class Annotation:
         Args:
             coordinator: A person with this identifier exists in the organisation (UC-45 V7.1).
             message: A message with this identifier exists in Annotation's store (UC-45 V7.1).
-            reason: The contract states no precondition on this argument.
+            reason: The contract states no precondition on this argument; a reason that holds no
+                word is refused, since the mark «mensaje eliminado» shows it (UC-45 V7.1).
         """
-        raise NotImplementedError
+        # The parts come first, so a core that lacks one refuses before any record is written.
+        store = self._need(self._store, "store")
+        backups = self._need(self._backups, "backups")
+        a_message = self._find_message(message)
+        erased_at = self._clock.now()
+        erasure = a_message.erase(coordinator, reason, erased_at)
+        # The record reaches the bus at once, so this computer's rows drop the text with it; the
+        # other computers drop it when the record reaches them (UC-45 V7.3, D-957).
+        self._outbox.append(self._own_record(erasure, coordinator, erased_at))
+        store.drop_text(message)
+        backups.note_erased_text(message)
 
     def escalate_fields(
         self,
@@ -7857,7 +7876,11 @@ class Annotation:
             field: The observation field exists and the sequence has a field of it (UC-45 V8.2,
                 UC-45 V8.4).
         """
-        raise NotImplementedError
+        a_field = self._find_field_of_the_conversation(sequence, field)
+        a_field.refuse_unless_hidden_from(coordinator)
+        shown_at = self._clock.now()
+        shown = a_field.open_for(coordinator, shown_at)
+        self._outbox.append(self._own_record(shown, coordinator, shown_at))
 
     def open_reply(self, annotator: PersonId, sequence: SequenceId) -> None:
         """Records when the annotator opened the reply to her doubt.
@@ -7886,7 +7909,16 @@ class Annotation:
             sequence: A sequence with this identifier exists, read through the Media view (UC-45
                 V3.2).
         """
-        raise NotImplementedError
+        # A call that breaks P3 finds no such answer and writes nothing: an answer that no reply
+        # waits for closes nothing, since a field that became Final without a reply leaves her
+        # answers open (UC-45 E5).
+        opened_at = self._clock.now()
+        records = [
+            self._answer_version(answer.open_reply(opened_at), annotator, opened_at)
+            for answer in self._find_unopened_replies(annotator, sequence)
+        ]
+        if records:
+            self._outbox.append(*records)
 
     def open_sequence_answers(self, coordinator: PersonId, sequence: SequenceId) -> None:
         """Records that the coordinator showed on purpose the answers on a sequence.
@@ -9422,7 +9454,22 @@ class Annotation:
             MessageCarriesPrivateData: The text holds a pair of coordinates, a phone number or an
                 e-mail address (UC-45 E6, D-1011).
         """
-        raise NotImplementedError
+        people = self._need(self._people, "people")
+        a_field = self._find_field_of_the_conversation(draft.sequence, draft.field, draft.reply_to)
+        reading = people.get_person(author)
+        self._refuse_foreign_medium(draft)
+        if draft.addressed_to is not None:
+            barrier = a_field.reading_barrier_for(
+                draft.addressed_to, people.get_person(draft.addressed_to)
+            )
+            if barrier is not None:
+                message = f"person {draft.addressed_to} cannot read the messages: {barrier.value}"
+                raise AddresseeCannotRead(message)
+        if self._holds_private_data(draft):
+            message = "the text holds coordinates, a phone number or an e-mail address"
+            raise MessageCarriesPrivateData(message)
+        written = a_field.write(author, draft, reading, self._clock.now())
+        self._outbox.append(self._own_record(written, author, written.written_at))
 
     def _need[T](self, part: T | None, name: str) -> T:
         # A part with no adapter yet is None; an operation that needs it says which one lacks, so
@@ -11793,7 +11840,9 @@ class Annotation:
         """
         raise NotImplementedError
 
-    def _find_field(self, field_of_a_sequence: FieldOfASequenceId) -> FieldOfASequence:
+    def _find_field(
+        self, field_of_a_sequence: FieldOfASequenceId, *, every_row: bool = False
+    ) -> FieldOfASequence:
         """Read one field of a sequence by its identifier, with who holds, answered or locked it.
 
         Steps that call it: record_answer 3, doubt_field 2, get_answered_field 2, get_field_outcome
@@ -11802,6 +11851,9 @@ class Annotation:
 
         Args:
             field_of_a_sequence: The field's identifier.
+            every_row: Whether the people who answered, flagged or hold the field are those of
+                every row of its observation field in the sequence, as a conversation reads them,
+                and not of this row alone.
 
         Returns:
             The field, which carries the readers of its observation field and the people who
@@ -11822,23 +11874,39 @@ class Annotation:
             ObservationFieldId(UUID(str(row[1]))),
             None if row[2] is None else TrackId(UUID(str(row[2]))),
         )
-        return self._with_holders(found)
+        return self._with_holders(found, every_row=every_row)
 
-    def _with_holders(self, a_field: FieldOfASequence) -> FieldOfASequence:
+    def _with_holders(self, a_field: FieldOfASequence, *, every_row: bool) -> FieldOfASequence:
         # The acts of an expert read who answered the field, who holds it and who may read it, so
         # the service fills those parts when it reads the field for such an act (UC-16, UC-19).
+        # A conversation is about the observation field of a sequence whatever the row of an
+        # animal, so it counts the answers and the escalations of every row of the field (UC-45).
         connection = self._own.connection
+        rows = [(str(a_field.id), a_field.state)]
+        if every_row:
+            rows = [
+                (str(each[0]), FieldState(str(each[1])))
+                for each in connection.execute(
+                    "SELECT id, state FROM field_of_a_sequence WHERE sequence = ? AND field = ?"
+                    " ORDER BY id",
+                    (str(a_field.sequence), str(a_field.field)),
+                )
+            ]
         working = (AssignmentState.ISSUED.value, AssignmentState.BEING_WORKED.value)
         readers = connection.execute(
             "SELECT readers FROM observation_field WHERE id = ?", (str(a_field.field),)
         ).fetchone()
         # An answer that a coordinator discarded counts as no answer (D-521).
-        answers = connection.execute(
-            "SELECT a.classified_by, a.flagged, a.locked FROM answer a"
-            " JOIN observation o ON o.id = a.id WHERE o.field_of_a_sequence = ?"
-            " AND a.id NOT IN (SELECT answer FROM discard_discarded_answers)",
-            (str(a_field.id),),
-        ).fetchall()
+        answers = [
+            (*each, state is FieldState.FINAL)
+            for row, state in rows
+            for each in connection.execute(
+                "SELECT a.classified_by, a.flagged, a.locked FROM answer a"
+                " JOIN observation o ON o.id = a.id WHERE o.field_of_a_sequence = ?"
+                " AND a.id NOT IN (SELECT answer FROM discard_discarded_answers)",
+                (row,),
+            )
+        ]
         # A doubt names a sequence and a field, and the review batch's holding names one row of
         # that field, so the holding covers every row of it, one for each animal (UC-16 V4). A
         # cancelled batch holds nothing, although its assignments close with their own records
@@ -11854,10 +11922,18 @@ class Annotation:
             (str(a_field.sequence), str(a_field.field), *working, BatchState.CANCELLED.value),
         ).fetchall()
         # An escalation holds a field until its holder escalates the field on (UC-19 main.2).
-        escalated = held_fields(connection, field=str(a_field.id))
+        escalated = [each for row, _ in rows for each in held_fields(connection, field=row)]
 
         def person(text: object) -> PersonId:
             return PersonId(UUID(str(text)))
+
+        # The consensus rule judges each row of an animal on its own, so a person who flagged the
+        # row of one animal reads the messages only once every row she flagged is Final, which is
+        # also when open_reply opens her answer (UC-45 V3, D-717).
+        flaggers = frozenset(person(each[0]) for each in answers if each[1])
+        flagged_an_open_row = frozenset(
+            person(each[0]) for each in answers if each[1] and not each[3]
+        )
 
         return replace(
             a_field,
@@ -11866,7 +11942,8 @@ class Annotation:
                 if readers is None
                 else FieldReaders(str(readers[0])),
                 answerers=frozenset(person(each[0]) for each in answers),
-                flaggers=frozenset(person(each[0]) for each in answers if each[1]),
+                flaggers=flaggers,
+                final_flaggers=flaggers - flagged_an_open_row,
                 locked_by=frozenset(person(each[0]) for each in answers if each[2]),
                 review_holds=tuple(
                     (
@@ -12035,27 +12112,187 @@ class Annotation:
         raise NotImplementedError
 
     def _holds_private_data(self, draft: MessageDraft) -> bool:
-        """Derived query: computes its answer from stored data and changes nothing.
+        """Tell whether the draft's text holds coordinates, a phone number or an e-mail address.
 
         Steps that call it: write_message 5.
+
+        Args:
+            draft: The message that she wrote.
+
+        Returns:
+            True when the text holds private data (D-1011).
         """
-        raise NotImplementedError
+        return holds_private_data(draft.text)
 
     def _find_message(self, message: MessageId) -> Message:
-        """Basic query: returns stored data and changes nothing.
+        """Read a message as the module's file holds it, an erased one without its text.
 
         Steps that call it: erase_message_text 2 and get_message 2.
+
+        Args:
+            message: The message.
+
+        Returns:
+            The message.
+
+        Raises:
+            UnknownIdentifierError: When the file holds no such message, because the caller broke
+                P2.
         """
-        raise NotImplementedError
+        row = self._own.connection.execute(
+            "SELECT text, written_at, author_role, instant, erased, sequence, author,"
+            " addressed_to, points_to, field_of_a_sequence, flagged_answer, replies_to, escalation"
+            " FROM message WHERE id = ?",
+            (str(message),),
+        ).fetchone()
+        if row is None:
+            text = f"no message {message} exists"
+            raise UnknownIdentifierError(text)
+        return Message(
+            id=message,
+            text=None if row[0] is None else str(row[0]),
+            written_at=dt.datetime.fromisoformat(str(row[1])),
+            author_role=Role(str(row[2])),
+            instant=None if row[3] is None else dt.timedelta(microseconds=int(row[3])),
+            erased=bool(row[4]),
+            sequence=SequenceId(UUID(str(row[5]))),
+            author=PersonId(UUID(str(row[6]))),
+            addressed_to=None if row[7] is None else PersonId(UUID(str(row[7]))),
+            points_to=None if row[8] is None else MediaId(UUID(str(row[8]))),
+            field_of_a_sequence=FieldOfASequenceId(UUID(str(row[9]))),
+            flagged_answer=None if row[10] is None else ObservationId(UUID(str(row[10]))),
+            replies_to=None if row[11] is None else MessageId(UUID(str(row[11]))),
+            escalation=None if row[12] is None else AssignmentId(UUID(str(row[12]))),
+        )
+
+    def _find_field_of_the_conversation(
+        self, sequence: SequenceId, field: ObservationFieldId, reply_to: MessageId | None = None
+    ) -> FieldOfASequence:
+        """Read the row of the field that a message, or a coordinator's choice, concerns.
+
+        The conversation names an observation field, and a field answered per animal has one row
+        for each track, so the contract's «any row» needs a rule. A reply takes the row of the
+        message it answers (I-33). Any other message takes the row of the whole sequence, or
+        the earliest row of an animal when the field has none, so that every message and every
+        choice about one field of a sequence meets at one row. The field comes with the people
+        who hold or answered it on every row, since the conversation is about the observation
+        field and no one animal.
+
+        Steps that call it: write_message 2 and open_field_messages 2.
+
+        Args:
+            sequence: The sequence.
+            field: The observation field.
+            reply_to: The message that a reply answers, or None.
+
+        Returns:
+            The field of the sequence.
+
+        Raises:
+            InvalidInputError: When the message answered concerns another field or another
+                sequence, because the caller broke P3.
+            UnknownIdentifierError: When the sequence has no field of it, because the caller
+                broke P2.
+        """
+        if reply_to is not None:
+            row = self._find_field(self._find_message(reply_to).field_of_a_sequence, every_row=True)
+            if row.sequence != sequence or row.field != field:
+                text = (
+                    f"a reply takes the field of message {reply_to}, which belongs to another"
+                    " sequence or another observation field"
+                )
+                raise InvalidInputError(_DRAFT_INPUT, text)
+            return row
+        found = self._own.connection.execute(
+            "SELECT id FROM field_of_a_sequence WHERE sequence = ? AND field = ?"
+            " ORDER BY track IS NOT NULL, id LIMIT 1",
+            (str(sequence), str(field)),
+        ).fetchone()
+        if found is None:
+            text = f"sequence {sequence} has no field {field}"
+            raise UnknownIdentifierError(text)
+        return self._find_field(FieldOfASequenceId(UUID(str(found[0]))), every_row=True)
+
+    def _refuse_foreign_medium(self, draft: MessageDraft) -> None:
+        """Refuse a message that cites a medium that the sequence does not hold.
+
+        The design also asks that a cited moment lie within the clip, and no view of Media gives a
+        clip's length yet, so the check keeps to the medium; the screen reads the moment's
+        limits from the list of the sequence's media (UC-45 E4.1). The check stands in for P4 of
+        write_message, which the internal sequence diagram does not draw.
+
+        Args:
+            draft: The message that she wrote.
+
+        Raises:
+            InvalidInputError: When the cited medium is no medium of the sequence, because the
+                caller broke P4.
+        """
+        if draft.reference is None:
+            return
+        held = self._need(self._media, "media").media_order(draft.sequence)
+        if draft.reference.medium not in held:
+            text = f"medium {draft.reference.medium} is no medium of sequence {draft.sequence}"
+            raise InvalidInputError(_DRAFT_INPUT, text)
 
     def _find_unopened_replies(
         self, annotator: PersonId, sequence: SequenceId
-    ) -> set[domain.Answer]:
-        """Basic query: returns stored data and changes nothing.
+    ) -> list[domain.Answer]:
+        """Read her flagged answers on the sequence whose reply she has not opened.
+
+        An answer qualifies when it is Current and no coordinator discarded it, its field is Final
+        and the observation field holds a message in the sequence, on any row of it, that is no
+        flag's doubt and no escalation's and that counts (UC-45 V3.1, E2, E5). Every other row
+        that she flagged on the observation field must be Final too, which is when she may read
+        the reply (D-717). A field that became Final without a reply qualifies nothing.
 
         Steps that call it: open_reply 2.
+
+        Args:
+            annotator: The annotator.
+            sequence: The sequence.
+
+        Returns:
+            Those answers, the earliest written first.
         """
-        raise NotImplementedError
+        # The query repeats her person, the sequence and the removals, which _read_her_answers
+        # applies too. The copies change no result: they narrow the fields that _read_her_answers
+        # reads to those where she has an answer to open. A field answered per animal has one row
+        # for each animal, and a message that answers no one meets only one of them, so the query
+        # looks for the message on every row of the field (UC-45 V3.1). She opens the reply only
+        # when every row she flagged is Final, as the reading barrier asks (D-717).
+        rows = self._own.connection.execute(
+            "SELECT a.id, f.field FROM answer a JOIN observation o ON o.id = a.id"
+            " JOIN field_of_a_sequence f ON f.id = o.field_of_a_sequence"
+            " WHERE a.classified_by = ? AND o.sequence = ? AND a.flagged = 1"
+            " AND a.reply_opened_at IS NULL AND a.state = ? AND f.state = ?"
+            " AND a.id NOT IN (SELECT removed FROM removal_record)"
+            " AND a.id NOT IN (SELECT answer FROM discard_discarded_answers)"
+            " AND NOT EXISTS (SELECT 1 FROM answer other JOIN observation o2 ON o2.id = other.id"
+            " JOIN field_of_a_sequence f2 ON f2.id = o2.field_of_a_sequence"
+            " WHERE other.classified_by = a.classified_by AND other.flagged = 1"
+            " AND f2.sequence = f.sequence AND f2.field = f.field AND f2.state <> ?"
+            " AND other.id NOT IN (SELECT answer FROM discard_discarded_answers))"
+            " AND EXISTS (SELECT 1 FROM message m JOIN field_of_a_sequence about"
+            " ON about.id = m.field_of_a_sequence"
+            " WHERE about.sequence = f.sequence AND about.field = f.field"
+            " AND m.flagged_answer IS NULL AND m.escalation IS NULL AND m.counted = 1)",
+            (
+                str(annotator),
+                str(sequence),
+                AnswerState.CURRENT.value,
+                FieldState.FINAL.value,
+                FieldState.FINAL.value,
+            ),
+        ).fetchall()
+        wanted = {str(row[0]): ObservationFieldId(UUID(str(row[1]))) for row in rows}
+        found = [
+            each.answer
+            for field in set(wanted.values())
+            for each in self._read_her_answers(annotator, sequence, field)
+            if str(each.answer.id) in wanted
+        ]
+        return sorted(found, key=lambda each: (each.classification_timestamp, str(each.id)))
 
     def _find_disagreeing_fields(
         self,

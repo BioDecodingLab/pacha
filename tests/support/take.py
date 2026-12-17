@@ -208,7 +208,8 @@ class Scene:
         (row,) = self.world.rows("SELECT id FROM batch ORDER BY rowid DESC LIMIT 1")
         return Offer(BatchId(uuid.UUID(str(row[0]))), kind, held, asked, station)
 
-    def seed_answer(
+    # pylint: disable-next=too-many-arguments  # A seeded answer names each of these parts.
+    def seed_answer(  # noqa: PLR0913  # The seeded answer's parts, as pylint's disable says.
         self,
         person: PersonId,
         sequence: SequenceId,
@@ -216,6 +217,7 @@ class Scene:
         *,
         state: str = "Current",
         assignment: AssignmentId | None = None,
+        identifier: uuid.UUID | None = None,
     ) -> str:
         """Seed an answer that a person gave on a field, as another task will write it.
 
@@ -226,12 +228,14 @@ class Scene:
             state: The answer's state, Current or Superseded.
             assignment: The assignment that her answer belongs to, or None for an answer that
                 belongs to none.
+            identifier: The answer's identifier, which a version of the answer must name as the
+                record that it supersedes; a new one by default.
 
         Returns:
             The answer's identifier.
         """
         row = self._field_row(sequence, observation_field)
-        answer = str(uuid.uuid4())
+        answer = str(uuid.uuid4() if identifier is None else identifier)
         with self.world.own.transaction() as connection:
             connection.execute(
                 "INSERT INTO observation (id, classification_method, classification_timestamp,"

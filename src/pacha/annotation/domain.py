@@ -432,6 +432,10 @@ _ADJUSTMENT_INPUT: Final = "adjustment"
 # The input of the acceptance and of the answer-ordering commands whose values break a rule.
 _ACCEPTANCE_INPUT: Final = "acceptance"
 _FIELD_INPUT: Final = "field"
+# The inputs whose values break a rule of the conversation: the person who writes, the message a
+# coordinator erases and the reason she gives (UC-45 pre, UC-45 V7.1).
+_AUTHOR_INPUT: Final = "author"
+_MESSAGE_INPUT: Final = "message"
 _FRAME_INPUT: Final = "frame"
 # The inputs of hand_back_assignment whose values break a rule of the hand-back (UC-05 E3).
 _REASON_INPUT: Final = "reason"
@@ -1926,6 +1930,8 @@ class Answer(Observation):
             offline is (UC-02 E12.2).
         superseded_by: The later answer of hers on the field that replaces this one, which the
             record of its supersession names (UC-02 E12.1), or None.
+        reply_opened_at: When she opened the reply to the doubt that this answer flags, or None
+            while she has not (UC-45 V3.2); her answers on the sequence close from then on.
     """
 
     record_type: ClassVar[str] = "Answer"
@@ -1950,6 +1956,7 @@ class Answer(Observation):
     accepted_proposals: frozenset[ObservationId] = frozenset()
     time_estimated: bool = False
     superseded_by: ObservationId | None = None
+    reply_opened_at: dt.datetime | None = None
 
     @classmethod
     def create(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # An answer to one field keeps each of these parts.
@@ -2137,12 +2144,18 @@ class Answer(Observation):
         answer that replaces this one when the version records a supersession.
 
         Returns:
-            The answer's stored attributes and links, and the later answer if one replaces it.
+            The answer's stored attributes and links, the later answer if one replaces it, and the
+            moment she opened the reply if she did; an answer she did not open names no moment.
         """
-        return {
+        body = {
             **self.body(),
             "superseded_by": None if self.superseded_by is None else str(self.superseded_by),
         }
+        if self.reply_opened_at is not None:
+            # Only the version that records the opening carries the key, so every other version
+            # keeps the body it had (D-265).
+            body["reply_opened_at"] = _instant(self.reply_opened_at)
+        return body
 
     def mark_behaviour(self, value: FieldValueId, span: Interval[dt.datetime]) -> "BehaviourSpan":
         """Mark a stretch of the answer's track with one behaviour that the answer names.
@@ -2240,19 +2253,38 @@ class Answer(Observation):
         """
         return BoundingBox.create(self, medium, box, kind, instant=instant, made_at=made_at)
 
-    def open_reply(self) -> "Answer":
-        """Delegated step: carries out part of an operation on the data this object holds.
+    def open_reply(self, opened_at: dt.datetime) -> "Answer":
+        """Record that she opened the reply to the doubt this answer flags.
+
+        The answer is its own record, so the opening is a new version that supersedes the first
+        record and holds the whole answer (D-265, D-580). The first opening stands: an answer
+        whose reply she already opened comes back as it is, since a second opening would only move
+        the moment from which her answers are closed (D-717).
 
         Steps that call it: open_reply 3.
+
+        Args:
+            opened_at: The trusted time of the opening (D-371).
+
+        Returns:
+            The answer with its opening recorded.
         """
-        raise NotImplementedError
+        if self.reply_opened_at is not None:
+            return self
+        return self.mark_reply_opened(opened_at)
 
     def mark_reply_opened(self, opened_at: dt.datetime) -> "Answer":
-        """Basic command: changes one attribute or one link of this object.
+        """Mark the answer with the moment she opened the reply to its doubt.
 
         Steps that call it: open_reply 3.2.
+
+        Args:
+            opened_at: The trusted time of the opening (D-371).
+
+        Returns:
+            The answer, carrying the moment.
         """
-        raise NotImplementedError
+        return replace(self, reply_opened_at=opened_at)
 
     def view(self) -> AnswerView:
         """Basic query: returns stored data and changes nothing.
@@ -3905,13 +3937,18 @@ class FieldHolders:
     """Who may answer one field of a sequence, and who answered, flagged, locked or holds it.
 
     A service reads these for the acts of an expert, since her checks depend on the people around
-    the field (UC-16 E8, UC-19 E1, E4, E6).
+    the field (UC-16 E8, UC-19 E1, E4, E6). A conversation reads them over every row of the
+    observation field in the sequence, because a message about the field names no animal (UC-45).
 
     Attributes:
         readers: Who may read and answer the observation field (D-955), which a recipient of an
             escalation must be among.
         answerers: The people who answered the field, whose answers no coordinator discarded.
         flaggers: The people among them whose answer flags the field.
+        final_flaggers: The flaggers whose flagged answers all lie on rows that are Final. A field
+            answered per animal has one row for each animal, and the consensus rule judges each
+            row on its own, so a person who flagged the rows of two animals reads only once both
+            rows are Final (D-717). Only a conversation reads it.
         locked_by: The people among them whose answer is locked, since she saw the earlier
             answers (D-737).
         review_holds: Each person who holds the field in a review batch of her open assignment,
@@ -3923,6 +3960,7 @@ class FieldHolders:
     readers: FieldReaders
     answerers: frozenset[PersonId]
     flaggers: frozenset[PersonId]
+    final_flaggers: frozenset[PersonId]
     locked_by: frozenset[PersonId]
     review_holds: "tuple[tuple[PersonId, HeldField], ...]"
     escalated_to: frozenset[PersonId]
@@ -4329,19 +4367,143 @@ class FieldOfASequence:
         message = f"person {member} holds field {self.id} in no review batch"
         raise LookupError(message)
 
-    def reading_barrier_for(self, draft: MessageDraft) -> NotReadableBecause:
-        """Derived query: computes its answer from stored data and changes nothing.
+    def reading_barrier_for(
+        self, person: PersonId, reading: PersonReading
+    ) -> NotReadableBecause | None:
+        """Tell why a person cannot read the messages about this field, or None when she can.
+
+        The barriers come in this order, and the first that applies is the one given:
+
+        1. She is inactive or holds no role in force now, so she reads nothing.
+        2. The field is restricted and her roles are not among those it admits (D-955).
+        3. By her highest role: a coordinator or an expert reads (an expert reads the messages
+           once she has answered the field, which the notice of the addressee tells, not a
+           barrier); a specialist reads a field escalated to her or held in a review batch she
+           is named on (D-270, D-504); an annotator reads only the field she flagged, once every
+           row she flagged is Final (D-275, D-717); an ML practitioner never reads.
 
         Steps that call it: write_message 4 and get_reading_barrier 3.
-        """
-        raise NotImplementedError
 
-    def write(self, author: PersonId, draft: MessageDraft, reading: PersonReading) -> "Message":
-        """Delegated step: carries out part of an operation on the data this object holds.
+        Args:
+            person: The person who would read.
+            reading: Her status and the roles she holds in force now.
+
+        Returns:
+            The first barrier, or None when she may read.
+
+        Raises:
+            ValueError: When the field was read without its holders.
+        """
+        roles = reading.roles_in_force
+        if reading.status is not PersonStatus.ACTIVE or not roles:
+            return NotReadableBecause.INACTIVE_OR_ACCESS_ENDED
+        holders = self._read_holders()
+        if not may_answer(holders.readers, roles):
+            return NotReadableBecause.RESTRICTED_FIELD_NOT_SEEN
+        if Role.COORDINATOR in roles or Role.EXPERT in roles:
+            return None
+        if Role.SPECIALIST in roles:
+            named = person in holders.escalated_to or any(
+                holder == person for holder, _ in holders.review_holds
+            )
+            return None if named else NotReadableBecause.SPECIALIST_NOT_ESCALATED_OR_NAMED
+        if Role.ANNOTATOR in roles:
+            # The rows she flagged decide, since she may still answer a flagged animal whose row
+            # is Open while another animal's row is Final (D-717).
+            return (
+                None
+                if person in holders.final_flaggers
+                else NotReadableBecause.ANNOTATOR_READS_ONLY_FLAGGED_FINAL_FIELD
+            )
+        return NotReadableBecause.ML_PRACTITIONER_NEVER_READS
+
+    def role_writing(self, author: PersonId, reading: PersonReading) -> Role:
+        """Give the role she writes a message in, which the message keeps (C55.authorRole).
+
+        A person who answered the field reads it as an expert or a specialist does, so she writes
+        in that role; any other writes in the highest of her conversation roles, a coordinator
+        first (D-275, D-934).
 
         Steps that call it: write_message 6.
+
+        Args:
+            author: The person who writes.
+            reading: Her status and the roles she holds in force now.
+
+        Returns:
+            The role.
+
+        Raises:
+            InvalidInputError: When she holds none of the roles that write in a conversation,
+                which the one point that refuses an act outside a role stops before the call
+                (D-190, UC-45 pre).
+            ValueError: When the field was read without its holders.
         """
-        raise NotImplementedError
+        roles = reading.roles_in_force
+        answered = author in self._read_holders().answerers
+        order: tuple[Role, ...] = (Role.EXPERT, Role.SPECIALIST) if answered else ()
+        for each in (*order, Role.COORDINATOR, Role.EXPERT, Role.SPECIALIST):
+            if each in roles:
+                return each
+        message = f"person {author} holds no role that writes in a conversation"
+        raise InvalidInputError(_AUTHOR_INPUT, message)
+
+    def write(
+        self,
+        author: PersonId,
+        draft: MessageDraft,
+        reading: PersonReading,
+        written_at: dt.datetime,
+    ) -> "Message":
+        """Write a message about this field, signed and dated, in the role she holds for it.
+
+        Steps that call it: write_message 6.
+
+        Args:
+            author: The person who writes.
+            draft: What she wrote: the field is this one, and the draft names the person, the
+                message and the medium it concerns.
+            reading: Her status and the roles she holds in force now.
+            written_at: The trusted time of the writing (D-371).
+
+        Returns:
+            The message.
+
+        Raises:
+            InvalidInputError: When she holds no role that writes in a conversation.
+            ValueError: When the field was read without its holders.
+        """
+        return Message.create(
+            self,
+            author,
+            written_at,
+            self.role_writing(author, reading),
+            draft.text,
+            addressed_to=draft.addressed_to,
+            replies_to=draft.reply_to,
+            points_to=None if draft.reference is None else draft.reference.medium,
+            instant=None if draft.reference is None else draft.reference.instant,
+        )
+
+    def refuse_unless_hidden_from(self, coordinator: PersonId) -> None:
+        """Refuse a choice to read the messages of a field that she can already read.
+
+        Only open_field_messages calls it, so that open_for stays free for the three acts that
+        show the answers of a field (C10 of D-1066).
+
+        Steps that call it: open_field_messages 3.
+
+        Args:
+            coordinator: The coordinator who chooses.
+
+        Raises:
+            InvalidInputError: When the field is Final or she showed it before, because the caller
+                broke P4: the messages about a Final field are visible without this act, and the
+                screen offers the choice only for a hidden field (UC-45 V8.1, V8.2).
+        """
+        if self.state is FieldState.FINAL or self.was_shown_by(coordinator):
+            message = f"field {self.id} is Final or already shown to {coordinator}"
+            raise InvalidInputError(_FIELD_INPUT, message)
 
     def was_shown_by(self, coordinator: PersonId) -> bool:
         """Tell whether the coordinator already showed the answers of this field on purpose.
@@ -4360,7 +4522,7 @@ class FieldOfASequence:
     def open_for(
         self, coordinator: PersonId, shown_at: dt.datetime, *, closes_answers: bool = False
     ) -> "ShownField":
-        """Show the coordinator the answers of this field, which she asks for on purpose.
+        """Record that the coordinator chose to read this field's answers or messages early.
 
         The design reads the trusted time inside this step. A domain class reads no clock, so the
         service reads it once for the whole act and passes it here (D-371).
@@ -5460,7 +5622,7 @@ class Message:
         text: str | None,
         *,
         addressed_to: PersonId | None = None,
-        replies_to: "Message | None" = None,
+        replies_to: MessageId | None = None,
         points_to: MediaId | None = None,
         instant: dt.timedelta | None = None,
         flagged_answer: Answer | None = None,
@@ -5478,7 +5640,7 @@ class Message:
             author_role: The role she writes in.
             text: Her words.
             addressed_to: The person it addresses, or None.
-            replies_to: The message it answers, or None.
+            replies_to: The message it answers, by its identifier, or None.
             points_to: The medium it points at, or None.
             instant: The instant of a clip it points at, or None.
             flagged_answer: The answer whose flag it holds, or None.
@@ -5500,7 +5662,7 @@ class Message:
             points_to=points_to,
             field_of_a_sequence=field_of_a_sequence.id,
             flagged_answer=None if flagged_answer is None else flagged_answer.id,
-            replies_to=None if replies_to is None else replies_to.id,
+            replies_to=replies_to,
             escalation=None if escalation is None else escalation.id,
         )
 
@@ -5527,12 +5689,31 @@ class Message:
             "escalation": None if self.escalation is None else str(self.escalation),
         }
 
-    def erase(self, coordinator: PersonId, reason: str) -> "MessageErasure":
-        """Delegated step: carries out part of an operation on the data this object holds.
+    def erase(self, coordinator: PersonId, reason: str, erased_at: dt.datetime) -> "MessageErasure":
+        """Erase the message's text with the coordinator's reason; the mark keeps its place.
+
+        The message keeps its record and its fingerprint, so its author's record file still checks
+        (D-953, D-957).
 
         Steps that call it: erase_message_text 3.
+
+        Args:
+            coordinator: The coordinator who erases.
+            reason: Her reason, in her words.
+            erased_at: The trusted time of the erasure (D-371).
+
+        Returns:
+            The erasure.
+
+        Raises:
+            InvalidInputError: When the text is already erased, because the caller broke P4: the
+                conversation shows text_erased, and the screen offers the erasure only for a
+                message that still has its text (UC-45 V7.2); or when the reason is blank.
         """
-        raise NotImplementedError
+        if self.erased:
+            message = f"the text of message {self.id} is already erased"
+            raise InvalidInputError(_MESSAGE_INPUT, message)
+        return MessageErasure.create(self.id, coordinator, erased_at, reason)
 
     def view(self, member: PersonId) -> MessageView:
         """Basic query: returns stored data and changes nothing.
@@ -6834,26 +7015,80 @@ class Cancellation(AssignmentClosing):
         }
 
 
+@dataclass(frozen=True, kw_only=True)
 class MessageErasure:
     """A coordinator's erasure of one message's text, with her reason.
 
     Example of an erased text: a landowner's phone number. The words «mensaje eliminado» keep the
-    message's place.
+    message's place. The erasure is its own record, and its constructor refuses an erasure without
+    a reason, since the reason is what a person reads beside the mark (D-957, C9 of D-1066).
+
+    Attributes:
+        id: The erasure's identifier, which is its record's identifier.
+        message: The message whose text it erases (A203).
+        erased_by: The coordinator who erased it (A99).
+        erased_at: When she erased it; each backup drops the text at its next run.
+        reason: Her reason, in her words.
     """
 
+    record_type: ClassVar[str] = "MessageErasure"
+
+    id: RecordId
+    message: MessageId
+    erased_by: PersonId
     erased_at: dt.datetime
     reason: str
-    erased_by: PersonId
+
+    def __post_init__(self) -> None:
+        """Refuse an erasure whose reason holds no word.
+
+        Raises:
+            InvalidInputError: When the reason is empty or holds only spaces.
+        """
+        if not self.reason.strip():
+            message = f"the erasure of message {self.message} gives no reason"
+            raise InvalidInputError(_REASON_INPUT, message)
 
     @classmethod
     def create(
         cls, message: MessageId, erased_by: PersonId, erased_at: dt.datetime, reason: str
     ) -> Self:
-        """Creates an object of this class with its mandatory attributes and links.
+        """Create the erasure of one message's text.
 
         Steps that call it: erase_message_text 3.2.
+
+        Args:
+            message: The message.
+            erased_by: The coordinator who erases it.
+            erased_at: The trusted time of the erasure (D-371).
+            reason: Her reason.
+
+        Returns:
+            The erasure.
+
+        Raises:
+            InvalidInputError: When the reason holds no word.
         """
-        raise NotImplementedError
+        return cls(
+            id=RecordId(new_record_id(erased_at)),
+            message=message,
+            erased_by=erased_by,
+            erased_at=erased_at,
+            reason=reason,
+        )
+
+    def body(self) -> dict[str, JsonValue]:
+        """Write the erasure as the body of its record.
+
+        Returns:
+            The message, the moment and the reason as JSON values; the text itself never travels.
+        """
+        return {
+            "message": str(self.message),
+            "erased_by": str(self.erased_by),
+            "erased_at": _instant(self.erased_at),
+            "reason": self.reason,
+        }
 
 
 class Discard:
