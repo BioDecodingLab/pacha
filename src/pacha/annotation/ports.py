@@ -32,7 +32,7 @@ from pacha.shared_kernel.identifiers import (
     SurveyId,
 )
 from pacha.shared_kernel.records import Record
-from pacha.shared_kernel.values import ArrivalKey, PersonReading
+from pacha.shared_kernel.values import ActivePerson, ArrivalKey, PersonReading
 
 
 class LocalStore(Protocol):
@@ -359,6 +359,24 @@ class PeopleReads(Protocol):
 
         Returns:
             The person; None while the key's registration has not arrived.
+        """
+
+    def get_active_people(self) -> list[ActivePerson]:
+        """Give every active person with the roles she holds now (UC-07 main.2).
+
+        Returns:
+            The active people, in the order of their identifiers.
+        """
+
+    def has_lost_specialist_access(self, person: PersonId) -> bool:
+        """Tell whether the person held a specialist grant that no longer counts (UC-07 E2).
+
+        Args:
+            person: The person.
+
+        Returns:
+            True when she has a specialist grant and none is in force; False when she never held
+            the role or holds it now.
         """
 
 

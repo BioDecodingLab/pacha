@@ -51,12 +51,9 @@ from pacha.shared_kernel.enumerations import (
     FieldReaders,
     InterfaceLanguage,
     LevelOfMeasurement,
-    PersonStatus,
     ReviewReason,
-    Role,
     ScopeLevel,
 )
-from pacha.shared_kernel.errors import UnknownIdentifierError
 from pacha.shared_kernel.files import OwnFile, to_column
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
@@ -67,7 +64,6 @@ from pacha.shared_kernel.identifiers import (
     FieldOfASequenceId,
     MessageId,
     ObservationFieldId,
-    OrganisationId,
     PartitionLockId,
     PersonId,
     PrioritisedSetId,
@@ -78,10 +74,11 @@ from pacha.shared_kernel.identifiers import (
 )
 from pacha.shared_kernel.records import Record, Verdict, new_record_id
 from pacha.shared_kernel.services import OneFolder, RecordOutbox
-from pacha.shared_kernel.values import MultilingualText, PersonReading
+from pacha.shared_kernel.values import MultilingualText
 from tests.support.annotation_media import FakeMedia
 from tests.support.bus import History, Waiting, arrival
 from tests.support.clock import FakeClock
+from tests.support.fake_people import FakePeople
 
 KEY: Final = ComputerKeyId("ab" * 32)
 SURVEY_CODE: Final = "S26"
@@ -176,13 +173,17 @@ def proposed_annotation(
 
 
 def proposed_review(
-    doubts: tuple[tuple[SequenceId, ObservationFieldId], ...], *, key: str = "birds"
+    doubts: tuple[tuple[SequenceId, ObservationFieldId], ...],
+    *,
+    key: str = "birds",
+    reason: ReviewReason = ReviewReason.FLAG,
 ) -> ProposedBatch:
     """Make an invented proposed batch of doubtful fields.
 
     Args:
         doubts: The sequence and field of each doubtful field, in order.
         key: The proposal's key.
+        reason: Why each field is doubtful.
 
     Returns:
         The proposed review batch, cut by the species group «birds».
@@ -197,7 +198,7 @@ def proposed_review(
         period=Period(start=dt.date(2030, 1, 1), end=dt.date(2030, 1, 31)),
         sequences=(),
         doubtful_fields=tuple(
-            DoubtfulFieldView(sequence=s, field=f, reason=ReviewReason.FLAG) for s, f in doubts
+            DoubtfulFieldView(sequence=s, field=f, reason=reason) for s, f in doubts
         ),
         fields=frozenset(field for _, field in doubts),
         carries_proposals=False,
@@ -462,95 +463,6 @@ class FakeWork(LocalWorkStore):
             fields.pop(field_of_a_sequence, None)
             fields[field_of_a_sequence] = work
         return LocalWork(answers=answers, fields=fields)
-
-
-@dataclass
-class FakePeople:
-    """Fakes the people view: the status and the roles of each person the test names.
-
-    Attributes:
-        readings: The reading of each person; a person the test did not give is unknown.
-        organisation: The organisation of every person the test gives.
-        keys: The person of each computer's key; a key the test did not give has none yet.
-    """
-
-    readings: dict[PersonId, PersonReading] = field(default_factory=dict)
-    organisation: OrganisationId = field(default_factory=lambda: OrganisationId(uuid.uuid4()))
-    keys: dict[ComputerKeyId, PersonId] = field(default_factory=dict)
-    names: dict[PersonId, str] = field(default_factory=dict)
-
-    def give(
-        self, person: PersonId, *roles: Role, status: PersonStatus = PersonStatus.ACTIVE
-    ) -> PersonId:
-        """Make a person exist with the roles she holds now.
-
-        Args:
-            person: The person.
-            *roles: Her roles in force.
-            status: Whether she is active.
-
-        Returns:
-            The person, for a test that chains the call.
-        """
-        self.readings[person] = PersonReading(status=status, roles_in_force=frozenset(roles))
-        return person
-
-    def display_name_of(self, person: PersonId) -> str:
-        """Give the name that the test gave the person, or her identifier when it gave none.
-
-        Args:
-            person: The person.
-
-        Returns:
-            Her display name.
-
-        Raises:
-            UnknownIdentifierError: When the test did not give the person, as the real view
-                refuses an identifier that Synchronisation's file lacks.
-        """
-        self.get_person(person)
-        return self.names.get(person, str(person))
-
-    def get_person(self, person: PersonId) -> PersonReading:
-        """Give the reading of a person.
-
-        Args:
-            person: The person.
-
-        Returns:
-            Her reading.
-
-        Raises:
-            UnknownIdentifierError: When the test did not give the person, as the real view
-                refuses an identifier that Synchronisation's file lacks.
-        """
-        if person not in self.readings:
-            message = f"no person {person} exists"
-            raise UnknownIdentifierError(message)
-        return self.readings[person]
-
-    def organisation_of(self, person: PersonId) -> OrganisationId:
-        """Give the organisation of a person the test gave.
-
-        Args:
-            person: The person.
-
-        Returns:
-            The one organisation of this world.
-        """
-        self.get_person(person)  # A person the test did not give fails, as the view would.
-        return self.organisation
-
-    def person_of(self, key: ComputerKeyId) -> PersonId | None:
-        """Give the person whom the test gave the key, or None for a key it did not give.
-
-        Args:
-            key: The computer's key.
-
-        Returns:
-            The person, or None.
-        """
-        return self.keys.get(key)
 
 
 @dataclass

@@ -28,10 +28,12 @@ from pacha.shared_kernel.identifiers import (
     CardId,
     ComputerKeyId,
     DeploymentId,
+    PersonId,
     RecordId,
     SequenceId,
     StationId,
     SurveyId,
+    TaxonomicGroupId,
 )
 
 HEIGHT_BAND_METRES: Final = 500
@@ -403,6 +405,28 @@ class PersonReading(FrozenModel):
 
     status: PersonStatus
     roles_in_force: frozenset[Role]
+
+
+class ActivePerson(FrozenModel):
+    """What the distribution of batches reads of one active person (UC-07 main.2).
+
+    The class diagram's ``Person`` holds no identifier, and the screen needs to tell the people
+    apart, so the view gives this value beside it (D-1038).
+
+    Attributes:
+        person: The person.
+        roles_in_force: The roles of her grants in force at the trusted time.
+        specialties: The taxonomic groups of her specialties (UC-36, D-539).
+        access_end: The last day of her specialist grant in force, or None for another role or a
+            grant with no end date.
+        time_limit: The days that her specialist grant gives a review batch of hers, or None.
+    """
+
+    person: PersonId
+    roles_in_force: frozenset[Role]
+    specialties: frozenset[TaxonomicGroupId]
+    access_end: dt.date | None
+    time_limit: dt.timedelta | None
 
 
 class PersonView(FrozenModel):

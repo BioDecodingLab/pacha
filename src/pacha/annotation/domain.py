@@ -1399,6 +1399,15 @@ class Batch:
         """
         return _NEEDED_ROLE[self.kind]
 
+    def holding_roles(self) -> frozenset[Role]:
+        """Give the roles of the people whom a coordinator may name on a batch of this kind.
+
+        Returns:
+            The annotator role for an annotation batch; the expert and specialist roles for a
+            review batch, since a specialist counts as an expert there (D-504, D-511).
+        """
+        return _HOLDING_ROLES[self.kind]
+
     def assignment_kind(self) -> AssignmentKind:
         """Give the kind of the assignments of this batch; the kind is derived, never set (D-235).
 

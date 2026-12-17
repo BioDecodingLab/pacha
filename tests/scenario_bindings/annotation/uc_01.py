@@ -39,8 +39,9 @@ from pacha.shared_kernel.records import Record, Verdict, encode_record, fingerpr
 from pacha.shared_kernel.values import ArrivalKey, PersonReading
 from tests.acceptance.steps.scenario import Keyword, Step
 from tests.scenario_bindings.annotation.offer_steps import OfferSteps
-from tests.support.annotation import FakePeople, PartitionWorld
+from tests.support.annotation import PartitionWorld
 from tests.support.bus import stamp_at
+from tests.support.fake_people import FakePeople
 from tests.support.offer_scene import OfferScene
 from tests.support.take import Offer, Scene
 

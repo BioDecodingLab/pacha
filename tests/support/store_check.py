@@ -27,8 +27,8 @@ from pacha.shared_kernel.files import Module, to_column
 from pacha.shared_kernel.identifiers import ComputerKeyId, MediaId, PersonId, SequenceId
 from pacha.shared_kernel.records import Record, make_record
 from pacha.shared_kernel.views import OwnerFile, SequenceView
-from tests.support.annotation import FakePeople
 from tests.support.bus import arrival
+from tests.support.fake_people import FakePeople
 from tests.support.media import FakeComputers
 from tests.support.media_world import KEY, MediaWorld
 

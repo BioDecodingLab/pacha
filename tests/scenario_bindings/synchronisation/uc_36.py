@@ -74,6 +74,7 @@ _WAITING: Final = {
     "main-delete": "Media's view of the backups that hold a person's files (D-958)",
     "main-retrieve": "Annotation's view of every assignment a person held, Complete ones too",
     "V1": "a withdrawal that the window makes before any call (task SW1)",
+    "V2": "bindings for its steps: its first Given, «Alba Reyes signed up ...», is unbound",
     "V3": "cancelling HPC sign-ins before a share (UC-33 V6, D-990)",
     "V4": "the steps of a stolen laptop's revocation, which no binding holds yet",
     "V6": "a second organisation on the same computer (D-776)",
