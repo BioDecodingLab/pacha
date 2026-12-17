@@ -172,6 +172,11 @@ class MediumRow:  # pylint: disable=too-many-instance-attributes  # One per fact
         store_path: The path of the copy in the local store.
         time_unrecoverable: Whether the medium's time cannot be recovered (D-981).
         carries_gps: Whether the file holds GPS metadata, which a package strips.
+        answered: Whether a person answered the medium's sequence, which a package for
+            publication needs before the file leaves. It stays false until a read says otherwise,
+            so a medium that nobody checked keeps its file out.
+        package_path: Where the file sits inside the package once the package copies it, or None
+            while the row only names the file as a reference.
     """
 
     id: MediaId
@@ -187,6 +192,8 @@ class MediumRow:  # pylint: disable=too-many-instance-attributes  # One per fact
     store_path: str
     time_unrecoverable: bool
     carries_gps: bool
+    answered: bool = False
+    package_path: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

@@ -20,6 +20,7 @@ from pacha.publication.rows import ObservationRow, ObservationTag, ObservationTy
 from pacha.publication.sources import read_packages
 from pacha.shared_kernel.dtos import ExportScope, Period
 from pacha.shared_kernel.enumerations import (
+    AnswerState,
     CaptureMethod,
     EvidenceLevel,
     FieldState,
@@ -244,6 +245,49 @@ def test_a_medium_comes_with_the_facts_that_decide_whether_its_file_leaves(
         moment(3),
     )
     assert (first.file_state, first.store_path) == (FileState.AVAILABLE, "cards/IMG_0001.JPG")
+
+
+def test_a_medium_is_answered_when_an_answer_in_force_holds_its_sequence(
+    reading: Reading,
+) -> None:
+    media = {item.file_name: item for item in reading.only().media}
+
+    assert [name for name, item in media.items() if item.answered] == [
+        "IMG_0001.JPG",
+        "IMG_0002.JPG",
+        "IMG_0004.JPG",
+        "IMG_0005.JPG",
+    ]
+    assert not media["ST09_0001.JPG"].answered
+
+
+def test_a_sequence_that_holds_only_a_replaced_answer_is_not_answered(reading: Reading) -> None:
+    sequence, medium, answer = uuid.UUID(int=9001), uuid.UUID(int=9101), uuid.UUID(int=9201)
+    files = reading.world.files
+    files.arrange(Module.MEDIA, "sequence", {"id": sequence, "captured_at": START})
+    files.arrange(
+        Module.MEDIA,
+        "media",
+        {"id": medium, "kind": MediaKind.STILL, "file_state": FileState.AVAILABLE},
+    )
+    files.arrange(
+        Module.MEDIA,
+        "card_medium",
+        {
+            "id": medium,
+            "file_name": "IMG_9001.JPG",
+            "timestamp": moment(20),
+            "deployment": SEASON.east,
+            "sequence": sequence,
+            "capture_method": CaptureMethod.ACTIVITY_DETECTION,
+        },
+    )
+    files.arrange(Module.ANNOTATION, "observation", {"id": answer, "sequence": sequence})
+    files.arrange(Module.ANNOTATION, "answer", {"id": answer, "state": AnswerState.SUPERSEDED})
+
+    media = {item.file_name: item for item in reading.only().media}
+
+    assert not media["IMG_9001.JPG"].answered
 
 
 def _add_medium(

@@ -6,6 +6,7 @@ hand, or a copy of another version, fails here before it changes what an export 
 
 import hashlib
 from importlib.resources import files
+from typing import cast
 
 import pytest
 
@@ -57,3 +58,10 @@ def test_the_profile_refers_to_the_two_profiles_that_the_check_registers_by_addr
     assert standard.DATA_PACKAGE_ADDRESS in references
     assert standard.GEOJSON_ADDRESS in references
     assert standard.geojson_profile()["title"] == "Geo JSON object"
+
+
+def test_the_table_of_media_types_refuses_a_change() -> None:
+    table = cast("dict[str, str]", standard.MEDIA_TYPES)
+
+    with pytest.raises(TypeError):
+        table[".xyz"] = "image/x-invented"
