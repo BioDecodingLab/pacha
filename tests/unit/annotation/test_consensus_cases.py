@@ -414,6 +414,18 @@ def test_a_blank_that_left_final_before_its_dispute_arrived_stays_open() -> None
     assert judged.disputed_blank is False
 
 
+def test_a_blank_that_an_animal_overtook_stays_open_once_the_animal_falls() -> None:
+    # Five blanks are Final at 3.465735, and six animal answers then make the animal Final at
+    # 4.852029, which ends the blank's ground. Three more blanks lower the animal's lead to
+    # 2.772588, so the field reopens and never returns to the blank (D-247).
+    answers = [*_many(5, BLANK), *_many(6, ANIMAL), *_many(3, BLANK)]
+
+    judged = judge(answers, TYPE, RULE)
+
+    assert _summary(judged) == (FieldState.OPEN, None, 2_772_588, 1)
+    assert judged.disputed_blank is False
+
+
 def test_a_box_that_arrives_after_a_final_blank_leaves_it_final_and_disputed() -> None:
     blanks = _many(5, BLANK, on_hand=EXPERT_ON_HAND)
     late = vote(ANIMAL, on_hand=EXPERT_ON_HAND)
@@ -478,6 +490,27 @@ def test_an_experts_blank_ends_the_hold_of_a_disputed_blank() -> None:
 
     # Four blanks of 0.693147 and her 1.738049 give 4.510637 points with six people.
     assert _summary(judged) == (FieldState.FINAL, FinalKind.VALUE, 4_510_637, 0)
+
+
+def test_a_box_right_after_an_experts_answer_ends_no_ground_of_the_waiver() -> None:
+    # Her role was removed before her doubt arrived, so nobody is on hand, and the waived flag
+    # leaves seven blanks Final at 4.852029 points. The box that follows is no expert's answer,
+    # so it ends no ground of the waiver, and the blank stays Final and disputed (D-247, D-947).
+    answers = [
+        *_many(7, BLANK, on_hand=NOBODY),
+        vote(BLANK, role=Role.EXPERT, author=EXPERT_ID, flagged=True, on_hand=NOBODY),
+    ]
+    box = ArrivalKey(
+        answers[-1].arrival.stamp + dt.timedelta(seconds=1), RecordId(uuid.UUID(int=1))
+    )
+
+    judged = judge(answers, TYPE, RULE, detector=Detector(boxes=frozenset({box})))
+
+    assert (judged.state, judged.final_under_waiver, judged.disputed_blank) == (
+        FieldState.FINAL,
+        True,
+        True,
+    )
 
 
 def test_a_leading_animal_becomes_final_beside_a_disputed_blank() -> None:

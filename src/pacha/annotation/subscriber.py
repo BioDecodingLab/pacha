@@ -108,6 +108,7 @@ from pacha.annotation.consensus.field_states import (
     flagged_field,
     recorded_field,
     ruled_fields,
+    versioned_fields,
 )
 from pacha.annotation.defaults import (
     DEFAULT_FIELDS,
@@ -1217,10 +1218,13 @@ def _time_limit(value: object) -> int | None:
 # The record types whose handling changes what the consensus rule reads, each with the handler of
 # its own rows and the fields of a sequence it touches. The subscriber composes each with the
 # judge of pacha.annotation.consensus.field_states, which derives those fields' states again and
-# draws their sequences. A track's removal takes the track's rows out of the draw (D-1085).
+# draws their sequences. A track's removal takes the track's rows out of the draw (D-1085). A
+# version of the rule rules from its arrival and judges every field of its organisation again
+# (D-371, D-694, D-1095).
 JUDGED: Final[Mapping[str, tuple[HandlerFactory[OwnFile], TouchedFields]]] = MappingProxyType(
     {
         FOUNDING_RECORD: (FoundingRecordHandler, ruled_fields),
+        ConsensusRule.record_type: (ConsensusRuleHandler, versioned_fields),
         ANSWER: (partial(RoleAtArrival.over, AnswerHandler), answered_field),
         MESSAGE: (MessageHandler, flagged_field),
         FIELD_OF_A_SEQUENCE: (FieldOfASequenceHandler, recorded_field),
@@ -1285,8 +1289,6 @@ HANDLERS: Final[Mapping[str, HandlerFactory[OwnFile]]] = MappingProxyType(
         FIELD_VALUE: FieldValueHandler,
         SPECIES: FieldValueHandler,
         NUMBER_FIELD_SETTING: NumberFieldSettingHandler,
-        # A version of the rule rules from its arrival (D-371, D-1095).
-        ConsensusRule.record_type: ConsensusRuleHandler,
         TRACK: TrackHandler,
         BOUNDING_BOX: BoundingBoxHandler,
         CARD_MEDIUM: MediumRepairHandler,
