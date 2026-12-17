@@ -25,6 +25,15 @@ export const ACCOUNT = 'valeria.montes@paramovivo.example';
 /** The organisation she founds. */
 export const ORGANISATION = 'Fundación Páramo Vivo';
 
+/**
+ * The founder as the core names her once the organisation exists (`get_signed_in_person`); an
+ * invented identifier (D-1082).
+ */
+export const FOUNDER = personId('9e4c1d7a-6b28-4a53-b0f1-3c85d2e7a914');
+
+/** The commitment that the founder writes in the invented founding. */
+export const COMMITMENT = 'Me comprometo a no compartir la ubicación de las cámaras.';
+
 /** The shared drive she picks. */
 export const SHARED_DRIVE: StoragePlace = {
   place: 'drive-fauna',
@@ -223,6 +232,10 @@ export function foundingApi(): FakeLocalApi {
     })
     .answer('/synchronisation/found_organisation', { outcome: CallOutcome.Done, answer: undefined })
     .answer('/synchronisation/get_founding_summary', { outcome: CallOutcome.Done, answer: SUMMARY })
+    .answer('/synchronisation/write_confidentiality_commitment', {
+      outcome: CallOutcome.Done,
+      answer: undefined,
+    })
     .answer('/synchronisation/get_connection_state', {
       outcome: CallOutcome.Done,
       answer: { network_answers: true, storage_answers: false },

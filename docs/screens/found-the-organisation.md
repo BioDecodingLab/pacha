@@ -4,7 +4,7 @@
 
 ## Overview
 
-The founding screens let the first coordinator create her organisation in PACHA (UC-46). She picks her storage and kind of account, creates the organisation's client with PACHA's guide, signs in, picks the place of the folder, gives the organisation's name and her names, and founds it. The screens cover the main flow and the flows V1, V2, V4, E2, E3, E4 and E9 to E13 of UC-46, and they record nothing before the last act, `found_organisation`. A card at its own address replaces the organisation's client later (V3): the coordinator creates the new client or secret with the same guide, pastes what the console gives, and reads the new join code. The screens follow the Figma frames of «Fundar la organización» ([D-1117](../decisions.md#how-the-coding-runs)), meet WCAG 2.2 level AA ([D-1106](../decisions.md#rules-of-the-code)), and keep the brand panel plain «Marca/bosque» until the organisation grants the tapir photo in writing ([D-1082](../decisions.md#repository-release-and-documents), [D-1113](../decisions.md#repository-release-and-documents)). The founding records twenty refinements and the card of V3 fourteen, where they depart from the Figma.
+The founding screens let the first coordinator create her organisation in PACHA (UC-46). She picks her storage and kind of account, creates the organisation's client with PACHA's guide, signs in, picks the place of the folder, gives the organisation's name and her names, and founds it. The screens cover the main flow and the flows V1, V2, V4, E2, E3, E4 and E9 to E13 of UC-46, and they record nothing before the last act, `found_organisation`. The ready card then lets the founder write the organisation's confidentiality commitment from the first step of its checklist ([D-959](../decisions.md#phase-2-requirements-september-to-november-2026), [D-992](../decisions.md#phase-2-requirements-september-to-november-2026)). A card at its own address replaces the organisation's client later (V3): the coordinator creates the new client or secret with the same guide, pastes what the console gives, and reads the new join code. The screens follow the Figma frames of «Fundar la organización» ([D-1117](../decisions.md#how-the-coding-runs)), meet WCAG 2.2 level AA ([D-1106](../decisions.md#rules-of-the-code)), and keep the brand panel plain «Marca/bosque» until the organisation grants the tapir photo in writing ([D-1082](../decisions.md#repository-release-and-documents), [D-1113](../decisions.md#repository-release-and-documents)). The founding records twenty-four refinements and the card of V3 fourteen, where they depart from the Figma.
 
 ## Background
 
@@ -22,15 +22,18 @@ The following table defines each term that this page relies on, with one example
 | client record | The record that a coordinator signs to replace the client in the founding record, which stays as it is (TC-15, UC-46 V3). The client record carries the day the client's secret expires. | A new Azure secret that expires on 2 October 2030. |
 | reminder | The item `ClientSecretRenewal` among a coordinator's pending items, which the core lists from 60 days before the secret expires (UC-51 main.2). Its `time_limit` names the expiry. | «El secreto del cliente vence el 1 dic 2028.» opens the notice of the card. |
 | radio chips | A row of chips of which the person picks one, built on Radix's radio group: Tab reaches the chosen chip and the arrow keys move the choice. | «Google Drive», «OneDrive», «Una unidad de red». |
+| checklist step | One of the seven things left after the founding, which the core names by a key ([D-813](../decisions.md#phase-2-requirements-september-to-november-2026)). | `WriteConfidentialityCommitment`, worded «Escribir el compromiso de confidencialidad». |
+| confidentiality commitment | The text that each member reads and accepts when she registers; the founder accepts it by saving it ([D-959](../decisions.md#phase-2-requirements-september-to-november-2026), [D-992](../decisions.md#phase-2-requirements-september-to-november-2026)). | «Me comprometo a no compartir la ubicación de las cámaras.», invented. |
 
 ## The screens open at their own address, outside the frame
 
-The window shows the founding screens at the address `#/fundar`, without the sidebar, since a person without an organisation has no screen of the frame yet. «Ir al inicio» on the last card makes the window read the person again with `get_signed_in_person`, then opens the frame's start screen, where the founder finds her screens. The window's title reads «Fundar la organización · PACHA». The following table lists the parts under `window/src/`:
+The window shows the founding screens at the address `#/fundar`, without the sidebar, since a person without an organisation has no screen of the frame yet. The window reads the person with `get_signed_in_person` as soon as `found_organisation` answers, so the ready card acts for the founder, and reads her again on «Ir al inicio», in case the first read failed. It then opens the frame's start screen, where the founder finds her screens. The window's title reads «Fundar la organización · PACHA». The following table lists the parts under `window/src/`:
 
 | Part | Files | What it does |
 | --- | --- | --- |
-| Flow | `renderer/screens/founding/FoundOrganisation.tsx` | Keeps the founder's input and the current step, calls the core and words each refusal. |
+| Flow | `renderer/screens/founding/FoundOrganisation.tsx` | Keeps the founder's input and the current step, calls the core and words each refusal, and tells the window when the core wrote the organisation. |
 | Cards and frame | `FoundingCards.tsx`, `FoundingLayout.tsx`, `RadioChips.tsx`, `founding.css` | Draw the brand panel with its stages and one card per step. |
+| Commitment | `CommitmentDialog.tsx`, `commitment.ts`, `ReadyStep.tsx` | Write the commitment from the checklist's first step: the dialog with its field, the rules apart from React (a blank text, the words of each refusal), and the join of card and dialog that marks the step. |
 | Rules | `founding.ts` | Gives each step's stage, what the form lacks, the folder's name and the facts of the account, apart from React. |
 | Screen texts | `texts.ts` | Holds every Spanish text, and the words of each key that the core returns for a guide step, a place warning or a checklist step. |
 | Console pages | `main/console-pages.ts`, `main/index.ts` | Opens a page of Google Cloud Console or the Azure portal in the system's browser; the window still opens no other page. |
@@ -38,7 +41,7 @@ The window shows the founding screens at the address `#/fundar`, without the sid
 | Replacing card | `ReplaceClient.tsx`, `ReplaceClientCard.tsx`, `replace-client.ts` | Keep the flow of V3, draw its card, and give its rules apart from React: the missing facts, the reminder's day and the line on the new expiry. |
 | Address | `renderer/App.tsx` | Draws the founding screens at `#/fundar`, the replacing card at `#/reemplazar-cliente` and the frame elsewhere. |
 
-## The screens call twelve operations of Synchronisation and membership
+## The screens call thirteen operations of Synchronisation and membership
 
 Every call goes to one address of the local API (S1 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The following table lists them in the order of the main flow:
 
@@ -55,9 +58,10 @@ Every call goes to one address of the local API (S1 of [D-1061](../decisions.md#
 | `get_folder_check` | «Fundar la organización» | Stops the founding when the place already holds a folder of that name (V1, E12). |
 | `found_organisation` | After a free folder check | Creates the organisation, its folders, her person record and the founding record. A cloud store that stops answering opens E4. |
 | `get_founding_summary` | After the founding, and «Leer el resumen otra vez» | Gives the folder, the join code, the recovery code, the locks and the checklist ([D-813](../decisions.md#phase-2-requirements-september-to-november-2026)). A failed read keeps the founding and offers only this read again. |
+| `write_confidentiality_commitment` | «Guardar el compromiso» in the dialog of the checklist's first step | Saves the text, without the white space around it, for the person whom `get_signed_in_person` names, and marks the step once the core answers 204. A refusal shows its reason in the dialog and keeps the text. |
 | `get_connection_state` | When the cloud store does not answer | Shows whether the network and the storage answer (E3). The issue did not list it; UC-46 E3.1 calls it. |
 
-## The screens have eighteen states
+## The screens have twenty-three states
 
 The following table lists the states, each shown by a story of `FoundOrganisation.stories.tsx`:
 
@@ -80,13 +84,36 @@ The following table lists the states, each shown by a story of `FoundOrganisatio
 | Folder taken | V1 | The organisation and its founder, checked against the founding record. |
 | Folder invalid | E12 | The places with the folder «PACHA · …» under the place she picked, marked «sin registro de fundación», with «Elegir otro lugar» and «Usar otro nombre». |
 | Summary unread | main.4 | «Tu organización está fundada», a failed read and «Leer el resumen otra vez»; no text says that nothing was recorded. |
-| Ready | main.4 | The folder, the sharing warning of a shared drive, the join code, the keys, the recovery code and the checklist of seven steps. |
+| Ready | main.4 | The folder, the sharing warning of a shared drive, the join code, the keys, the recovery code and the checklist of seven steps, whose first step, «Escribir el compromiso de confidencialidad», is a button. |
+| Ready, commitment saved | main.4 | The first step shows its tick and reads «…, hecho» to a screen reader; it stays a button. |
+| Commitment | main.4 | The dialog «Escribir el compromiso de confidencialidad» over the ready card: the empty field «Texto del compromiso», «Cancelar» and «Guardar el compromiso», which stays off until the text holds a character beyond white space. |
+| Commitment written | main.4 | The same dialog with a text; «Guardar el compromiso» is on. |
+| Commitment saving | main.4 | «Guardar el compromiso» shows its spinner and ignores clicks, and Escape, a click outside and both close buttons wait for the core. |
+| Commitment refused | main.4 | The reason above the buttons, such as «Solo una coordinadora puede escribir el compromiso. No se guardó nada.», with the text kept. |
 
 The founder who goes back from the form withdraws (V2): no call reaches the core, and a brief notice says «No se fundó la organización: no se guardó nada.».
 
-The story «Journey» runs the whole flow against a fake core, for the keyboard path. Five more journeys refuse as E4, E9, E11, E12 and E13 do, and `window/e2e/found-the-organisation.spec.ts` walks each one with axe on every card it reaches.
+The story «Journey» runs the whole flow against a fake core, for the keyboard path, which also opens the dialog of the commitment from the checklist and saves it by keyboard alone. Five more journeys refuse as E4, E9, E11, E12 and E13 do, and `window/e2e/found-the-organisation.spec.ts` walks each one with axe on every card it reaches.
 
 The screen opens each card only after the core answers, so `FoundOrganisation.test.tsx` holds back the answers of `list_client_guide_steps` and `list_client_audiences` and checks that the guide and the clients appear only after their release ([D-1119](../decisions.md#rules-of-the-code)).
+
+## The checklist's first step writes the commitment
+
+The ready card shows the checklist of UC-46 main.4. Its first step opens a dialog built on Radix's dialog, where the founder writes the text and saves it. She accepts the commitment by saving it, so the dialog has no second acceptance ([D-992](../decisions.md#phase-2-requirements-september-to-november-2026)). The dialog sends `write_confidentiality_commitment` for the person that `useCurrentPerson` gives, and the core refuses a blank text and any person outside the coordinators (P1 and P2 of the contract). The dialog keeps «Guardar el compromiso» off for a blank text, so the founder never sends one.
+
+The dialog stays open while the core saves, and a refusal keeps the text and shows its reason above the buttons. The following table lists the reasons, each of which says that PACHA saved nothing except a fault of the core:
+
+| The core answers | The dialog says |
+| --- | --- |
+| 403, a person outside the coordinators | «Solo una coordinadora puede escribir el compromiso.» |
+| 404, a person whom the organisation does not know | «PACHA no encuentra tu persona en la organización.» |
+| 422, a blank text | «El texto no puede quedar en blanco.» |
+| 503 `CloudStoreUnavailable`, or 507 | The storage of the organisation does not answer, or does not receive what this computer writes (B1 of the contract). |
+| 503 `TrustedTimeUnknown` or `SecureStoreUnavailable` | PACHA cannot check the trusted time, or the system's secure store gives no key. |
+| No core, or 503 `CoreNotStarted` | «PACHA todavía no responde en esta computadora.» |
+| 500 or 501 | «PACHA falló y no pudo confirmar que guardó el compromiso.» |
+
+A computer whose core has not named the person yet answers «PACHA aún no sabe quién usa esta computadora.» and sends nothing, since the window reads the person once the founding is written. The step shows marked from the core's answer to the command, never from a second read of `get_founding_summary`, since a second read would hide the recovery code, which the core shows once ([D-1004](../decisions.md#phase-2-requirements-september-to-november-2026)). The step stays a button after the save, so the keyboard focus returns to it, and a second text replaces the first for the people who register afterwards (Q2 of the contract).
 
 ## The card that replaces the client calls six operations
 
@@ -167,6 +194,10 @@ The story `JourneyReplace` runs the replacement against a fake core, two more jo
 | The card of E11 adds «Volver a la guía» below the disabled sign-in. | E11.2 returns to step 1, where the check runs again, and frame 938:152775 offers no way back. |
 | The state of E4 shows its text in the form's banner. | Frame 237:76686 draws the form unchanged and words E4 only in the case card of the prototype. |
 | The state of E13 keeps «De tu organización, como Microsoft 365» on OneDrive. | Frame 938:152967 names Google Workspace on OneDrive, while the start card names each storage's own organisation account. |
+| The checklist's first step is a button that opens a dialog where the founder writes the commitment. | Frame 935:152825 draws the checklist as plain rows, and no frame shows where the founder writes the text. UC-46 main.4 says she accepts it by saving it ([D-992](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| The button underlines the step's label and sets it in «Marca/bosque texto», as the card's other links do; the six other rows keep the frame's look. | A control must differ from a row that only informs, and colour alone must not carry it ([D-1106](../decisions.md#rules-of-the-code)). |
+| The dialog's field shows six lines, with the line, the radius and the focus line of the form's field (frame 72:510). | A commitment takes more than one line, and the design system has no field of several lines. |
+| A saved step stays a button, and the dialog then says that a new text replaces the saved one. | The focus must return to a control that still exists, and the core keeps the latest text for the people who register afterwards (Q2 of the contract). |
 | The card of a founding whose summary failed takes the ready card's stage, with a «Leer el resumen otra vez» button. | No frame draws the state, which the planner's ruling of 25 November 2026 under [D-1114](../decisions.md#how-the-coding-runs) requires. |
 | «Cómo contactarte» carries the mark «opcional». | E10 and precondition P3 of `found_organisation` require only the organisation's name, the full name and the display name; frame 49:1782 marks no field. |
 | The place card shows only the warnings of the chosen kind of place; frame 179:15228 also shows the own drive's warnings as quiet text below a shared drive's advice. | `get_place_advice` answers for one kind of place, so the card shows each warning when she chooses the place it concerns: the own drive's warnings on «Mi unidad» ([D-779](../decisions.md#phase-2-requirements-september-to-november-2026)). |
@@ -179,5 +210,8 @@ The following points wait for other tasks or for the planner:
 - The local API names no refusal for a declined access: `SignInRefusedError` is outside its refusals, so the core's server answers 500 with its own plain text. The screen reads that 500 of `get_storage_account` as E9, and keeps a 500 that names `CoreFault` apart. A named refusal in the core would let the window tell E9 from any other fault.
 - The local API answers a refused write and a lost connection during step 4 alike, with 503 `CloudStoreUnavailable`, so the card of E4 names both cases. A refusal per case would let it say which one happened.
 - The catalog has no read of the organisation's client: its storage, kind of account, audience, identifier and the day its secret expires. The card asks the coordinator for them, and the project lead decides whether the catalog gains one. With the read, the card would open on the client it replaces, and the chips, the audience and the identifier could go.
+- No operation lets the founder read the commitment she saved, so the dialog opens empty and says only that a new text replaces the saved one. A read of the saved text would let the dialog open on it.
+- The six other checklist steps stay plain text until their tasks give each an act: `stepActions` of `ReadyCard` takes one row for each step, in the core's key.
+- The baselines of the ready card and of the dialog's states wait for a reviewer's comparison with frame 935:152825, and the Figma gains the dialog when it is reconciled ([D-1117](../decisions.md#how-the-coding-runs)).
 - The reminder waits for task D-PENDING-S. Until the core lists the item `ClientSecretRenewal` among a coordinator's items, the notice keeps only its second sentence. The card reads the day from the item's `time_limit`, as a UTC day.
 - No frame draws a way into the card other than the reminder, and the home of task WS1 is not on main yet. The card opens at `#/reemplazar-cliente`, and task WS1 gives the item `ClientSecretRenewal` of its home that address.

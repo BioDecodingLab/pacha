@@ -1004,6 +1004,12 @@ export interface ReadyCardProps {
   /** The place's name as the founder picked it, such as «Fauna». */
   readonly placeName: string;
   readonly headingRef?: Ref<HTMLHeadingElement> | undefined;
+  /**
+   * The act that opens each checklist step that the window can already do, by the core's key of
+   * the step (D-813). A step without an act stays plain text; a later task adds a row for its
+   * step and changes nothing else here.
+   */
+  readonly stepActions?: Readonly<Record<string, () => void>> | undefined;
   readonly onCopyCode: () => void;
   readonly onGoHome: () => void;
 }
@@ -1012,13 +1018,15 @@ export interface ReadyCardProps {
  * Draws «Tu organización está lista»: the folder, the join code, the keys and what is left
  * (UC-46 main.4, D-772, D-813, D-954, D-1004).
  *
- * @param props - What the founding wrote and the acts.
+ * @param props - What the founding wrote, the acts of the checklist's steps and the acts of the
+ *     card.
  * @returns The card.
  */
 export function ReadyCard({
   summary,
   placeName,
   headingRef,
+  stepActions,
   onCopyCode,
   onGoHome,
 }: ReadyCardProps): ReactNode {
@@ -1083,20 +1091,36 @@ export function ReadyCard({
           {texts.checklistTitle}
         </h2>
         <ul aria-labelledby={checklistId}>
-          {summary.checklist.map((item) => (
-            <li
-              key={item.step}
-              className={item.marked ? 'founding__item founding__item--marked' : 'founding__item'}
-            >
-              <span className="founding__item-mark" aria-hidden="true">
-                {item.marked ? <Glyph name="check" /> : null}
-              </span>
-              <span>{CHECKLIST_STEPS[item.step] ?? item.step}</span>
-              <span className="visually-hidden">
-                , {item.marked ? texts.marked : texts.pending}
-              </span>
-            </li>
-          ))}
+          {summary.checklist.map((item) => {
+            const open = stepActions?.[item.step];
+            const body = (
+              <>
+                <span className="founding__item-mark" aria-hidden="true">
+                  {item.marked ? <Glyph name="check" /> : null}
+                </span>
+                <span className="founding__item-label">
+                  {CHECKLIST_STEPS[item.step] ?? item.step}
+                </span>
+                <span className="visually-hidden">
+                  , {item.marked ? texts.marked : texts.pending}
+                </span>
+              </>
+            );
+            return (
+              <li
+                key={item.step}
+                className={item.marked ? 'founding__item founding__item--marked' : 'founding__item'}
+              >
+                {open === undefined ? (
+                  body
+                ) : (
+                  <button type="button" className="founding__item-action" onClick={open}>
+                    {body}
+                  </button>
+                )}
+              </li>
+            );
+          })}
         </ul>
         <p className="founding__hint">{texts.checklistNote}</p>
       </div>

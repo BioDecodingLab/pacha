@@ -56,29 +56,35 @@ import {
   GuideCard,
   NetworkLoginCard,
   PlaceCard,
-  ReadyCard,
   StorageCard,
   SummaryUnreadCard,
 } from './FoundingCards.tsx';
 import { FoundingLayout } from './FoundingLayout.tsx';
+import { ReadyStep } from './ReadyStep.tsx';
 import { FOUNDING_TEXTS, PLACE_WARNINGS, STORAGE_IN_SENTENCE } from './texts.ts';
 
 /** What the founding screens report to the window. */
 export interface FoundOrganisationProps {
   /** Opens the application's start screen once the organisation is ready. */
   readonly onDone: () => void;
+  /**
+   * Hears that the core wrote the organisation, so the window can ask who the founder is before
+   * her first act on the ready card, such as saving the commitment (UC-46 main.4, UC-50 V3.1).
+   */
+  readonly onFounded?: (() => void) | undefined;
 }
 
 /**
  * Draws the founding screens, with their own brief notices.
  *
- * @param props - What the window does when the founder leaves for the start screen.
+ * @param props - What the window does when the organisation exists and when the founder leaves
+ *     for the start screen.
  * @returns The brand panel and the card of the current step.
  */
-export function FoundOrganisation({ onDone }: FoundOrganisationProps): ReactNode {
+export function FoundOrganisation({ onDone, onFounded }: FoundOrganisationProps): ReactNode {
   return (
     <BriefNoticeProvider>
-      <FoundingFlow onDone={onDone} />
+      <FoundingFlow onDone={onDone} onFounded={onFounded} />
     </BriefNoticeProvider>
   );
 }
@@ -86,7 +92,7 @@ export function FoundOrganisation({ onDone }: FoundOrganisationProps): ReactNode
 // A call that did not go through, which the flow already worded as a failure.
 const FAILED = Symbol('failed');
 
-function FoundingFlow({ onDone }: FoundOrganisationProps): ReactNode {
+function FoundingFlow({ onDone, onFounded }: FoundOrganisationProps): ReactNode {
   const api = useLocalApi();
   const notices = useBriefNotices();
   const [step, setStep] = useState<FoundingStep>(FoundingStep.Storage);
@@ -437,6 +443,8 @@ function FoundingFlow({ onDone }: FoundOrganisationProps): ReactNode {
         setFailure({ kind: 'message', text: FOUNDING_TEXTS.failure.noCore });
         return;
       }
+      // The founder now exists in the core, which names her only once the window asks.
+      onFounded?.();
       setSummaryFailures(0);
       await readSummary(organisationName);
     });
@@ -731,7 +739,7 @@ function FoundingFlow({ onDone }: FoundOrganisationProps): ReactNode {
         );
       case FoundingStep.Ready:
         return summary === undefined ? null : (
-          <ReadyCard
+          <ReadyStep
             summary={summary}
             placeName={place?.name ?? ''}
             headingRef={headingRef}

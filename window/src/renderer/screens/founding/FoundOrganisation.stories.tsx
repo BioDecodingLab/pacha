@@ -1,7 +1,8 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { type ReactNode, useState } from 'react';
-import { expect, fn, within } from 'storybook/test';
+import { expect, fn, userEvent, within } from 'storybook/test';
 
+import { CurrentPersonProvider } from '../../api/current-person.tsx';
 import { LocalApiProvider } from '../../api/LocalApiContext.tsx';
 import {
   CallOutcome,
@@ -11,12 +12,16 @@ import {
   type OperationResult,
 } from '../../api/local-api.ts';
 import { BriefNoticeProvider } from '../../components/BriefNotices.tsx';
+import { COMMITMENT_STEP } from './commitment.ts';
+import { CommitmentDialog } from './CommitmentDialog.tsx';
 import { factLines, factsIntro, folderNameOf, RequiredDetail } from './founding.ts';
 import {
   ACCOUNT,
   AUDIENCES,
+  COMMITMENT,
   DRIVE_REACH,
   foundingApi,
+  FOUNDER,
   GOOGLE_GUIDE,
   GOOGLE_PERSONAL_FACTS,
   ORGANISATION,
@@ -41,7 +46,7 @@ import {
 } from './FoundingCards.tsx';
 import { FoundingLayout } from './FoundingLayout.tsx';
 import { FoundOrganisation } from './FoundOrganisation.tsx';
-import { FOUNDING_TEXTS, PLACE_WARNINGS } from './texts.ts';
+import { COMMITMENT_TEXTS, FOUNDING_TEXTS, PLACE_WARNINGS } from './texts.ts';
 
 // The cards report their acts to spies, since each story shows one state alone; the stories
 // whose names start with «Journey» run the whole flow against a fake core.
@@ -90,7 +95,9 @@ const DRAFT = {
 export const Journey: Story = {
   render: ({ onDone }) => (
     <LocalApiProvider api={foundingApi()}>
-      <FoundOrganisation onDone={onDone} />
+      <CurrentPersonProvider person={FOUNDER}>
+        <FoundOrganisation onDone={onDone} />
+      </CurrentPersonProvider>
     </LocalApiProvider>
   ),
   play: async ({ canvasElement }) => {
@@ -557,14 +564,125 @@ export const FolderTaken: Story = {
   ),
 };
 
-/** «Tu organización está lista», on a shared drive (UC-46 main.4). */
+// The acts of the checklist's steps that the window can already do: the first step opens the
+// dialog of the commitment, which the stories of the dialog open at once.
+const STEP_ACTIONS = { [COMMITMENT_STEP]: act };
+
+/** «Tu organización está lista», on a shared drive, with its first step as a button (UC-46 main.4). */
 export const Ready: Story = {
   render: () => (
     <Screen stage={3}>
-      <ReadyCard summary={SUMMARY} placeName={SHARED_DRIVE.name} onCopyCode={act} onGoHome={act} />
+      <ReadyCard
+        summary={SUMMARY}
+        placeName={SHARED_DRIVE.name}
+        stepActions={STEP_ACTIONS}
+        onCopyCode={act}
+        onGoHome={act}
+      />
     </Screen>
   ),
 };
 
 /** The last card in the dark mode. */
 export const ReadyDark: Story = { ...Ready, globals: { mode: 'oscuro' } };
+
+/** The checklist once the founder saved the commitment: the first step shows marked. */
+export const ReadyCommitmentSaved: Story = {
+  render: () => (
+    <Screen stage={3}>
+      <ReadyCard
+        summary={{
+          ...SUMMARY,
+          checklist: SUMMARY.checklist.map((item) => ({
+            ...item,
+            marked: item.step === COMMITMENT_STEP,
+          })),
+        }}
+        placeName={SHARED_DRIVE.name}
+        stepActions={STEP_ACTIONS}
+        onCopyCode={act}
+        onGoHome={act}
+      />
+    </Screen>
+  ),
+};
+
+// A core that never answers, so that the dialog stays in the state of a save that runs.
+const SILENT_CORE: LocalApi = {
+  call: () => new Promise(() => undefined),
+  onListChanged: () => () => undefined,
+};
+
+// The dialog of the commitment over the ready card, which it veils, as the founder sees it after
+// she presses the first step. The dialog opens in a portal at the end of the page.
+function CommitmentOverTheCard({ api }: { readonly api: LocalApi }): ReactNode {
+  return (
+    <LocalApiProvider api={api}>
+      <Screen stage={3}>
+        <ReadyCard
+          summary={SUMMARY}
+          placeName={SHARED_DRIVE.name}
+          stepActions={STEP_ACTIONS}
+          onCopyCode={act}
+          onGoHome={act}
+        />
+      </Screen>
+      <CommitmentDialog person={FOUNDER} saved={false} onSaved={act} onClose={act} />
+    </LocalApiProvider>
+  );
+}
+
+// Types the commitment into the open dialog, which sits in a portal outside the story's canvas.
+async function writeTheCommitment(canvasElement: HTMLElement): Promise<HTMLElement> {
+  const page = within(canvasElement.ownerDocument.body);
+  await userEvent.type(
+    await page.findByRole('textbox', { name: COMMITMENT_TEXTS.field }),
+    COMMITMENT,
+  );
+  return page.findByRole('button', { name: COMMITMENT_TEXTS.save });
+}
+
+/** The dialog before the founder writes: the field is empty and the amber action is off. */
+export const Commitment: Story = {
+  render: () => <CommitmentOverTheCard api={foundingApi()} />,
+};
+
+/** The dialog in the dark mode. */
+export const CommitmentDark: Story = { ...Commitment, globals: { mode: 'oscuro' } };
+
+/** The dialog with a text: the action is on. */
+export const CommitmentWritten: Story = {
+  render: () => <CommitmentOverTheCard api={foundingApi()} />,
+  play: async ({ canvasElement }) => {
+    await expect(await writeTheCommitment(canvasElement)).toBeEnabled();
+  },
+};
+
+/** The dialog while the core saves: the action shows its spinner and ignores clicks. */
+export const CommitmentSaving: Story = {
+  render: () => <CommitmentOverTheCard api={SILENT_CORE} />,
+  play: async ({ canvasElement }) => {
+    await userEvent.click(await writeTheCommitment(canvasElement));
+    await expect(
+      within(canvasElement.ownerDocument.body).getByRole('button', { name: COMMITMENT_TEXTS.save }),
+    ).toHaveAttribute('aria-busy', 'true');
+  },
+};
+
+/** The dialog after the core refused: the reason shows above the buttons and the text stays. */
+export const CommitmentRefused: Story = {
+  render: () => (
+    <CommitmentOverTheCard
+      api={foundingApi().answer('/synchronisation/write_confidentiality_commitment', {
+        outcome: CallOutcome.Refused,
+        refusal: { status: 403, body: { exception: 'ActOutsideRole' } },
+      })}
+    />
+  ),
+  play: async ({ canvasElement }) => {
+    await userEvent.click(await writeTheCommitment(canvasElement));
+    await expect(
+      await within(canvasElement.ownerDocument.body).findByRole('alert'),
+    ).toHaveTextContent(COMMITMENT_TEXTS.failure.role);
+  },
+};

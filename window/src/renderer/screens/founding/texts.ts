@@ -266,6 +266,43 @@ export const FOUNDING_TEXTS = {
   },
 } as const;
 
+/**
+ * The texts of the dialog in which the founder writes the confidentiality commitment (UC-46
+ * main.4, D-959, D-992). No Figma frame draws the dialog, so its words follow the checklist's
+ * and the use case's (D-1117).
+ */
+export const COMMITMENT_TEXTS = {
+  title: 'Escribir el compromiso de confidencialidad',
+  description: 'Cada persona lo lee y lo acepta al registrarse. Tú misma lo aceptas al guardarlo.',
+  // The core keeps the latest text as the one that new members read (Q2 of the command), so a
+  // second saving replaces it for the people who register afterwards.
+  rewriteDescription:
+    'Ya guardaste un compromiso. Si guardas otro texto, lo leerán las personas que se registren después.',
+  field: 'Texto del compromiso',
+  save: 'Guardar el compromiso',
+  cancel: 'Cancelar',
+  close: 'Cerrar',
+  failure: {
+    noPerson:
+      'PACHA aún no sabe quién usa esta computadora. Espera unos segundos y vuelve a guardar.',
+    noCore:
+      'PACHA todavía no responde en esta computadora. No se guardó nada. Vuelve a intentarlo en unos segundos.',
+    role: 'Solo una coordinadora puede escribir el compromiso. No se guardó nada.',
+    unknownPerson: 'PACHA no encuentra tu persona en la organización. No se guardó nada.',
+    blank: 'El texto no puede quedar en blanco. No se guardó nada.',
+    storeSilent:
+      'No se puede llegar al almacenamiento de la organización. No se guardó nada. Vuelve a intentarlo más tarde.',
+    storeRefuses:
+      'El almacenamiento de la organización no recibe lo que escribe esta computadora: está lleno o rechaza las escrituras. No se guardó nada.',
+    timeUnknown:
+      'PACHA no pudo comprobar la hora de confianza, así que no puede fechar el compromiso. No se guardó nada. Vuelve a intentarlo más tarde.',
+    keyUnavailable:
+      'El almacén seguro del sistema no dio la clave de esta computadora. No se guardó nada.',
+    fault:
+      'PACHA falló y no pudo confirmar que guardó el compromiso. Vuelve a intentarlo en unos segundos.',
+  },
+} as const;
+
 /** The texts of the card that replaces the organisation's client (UC-46 V3). */
 export const REPLACE_TEXTS = {
   title: 'Reemplazar el cliente de la organización',
