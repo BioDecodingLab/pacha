@@ -144,6 +144,7 @@ from pacha.synchronisation.ports import (
     StorageProviderPort,
     TimeSourceError,
 )
+from pacha.synchronisation.records import COORDINATOR_RECORD_TYPES as SYNC_COORDINATOR_TYPES
 from pacha.synchronisation.role_matrix import ROLE_MATRIX
 from pacha.synchronisation.room_ports import StoreNotices
 from pacha.synchronisation.schedule import UrgentActs
@@ -561,15 +562,17 @@ def _subscribers(people: PeopleView) -> dict[Module, Callable[[Any], HoldsSubscr
 
 FOLDER_TABLE: Final[Mapping[str, FolderKind]] = MappingProxyType(
     dict.fromkeys(
-        sorted(REGISTER_COORDINATOR_TYPES | MEDIA_COORDINATOR_TYPES), FolderKind.COORDINATORS_FOLDER
+        sorted(REGISTER_COORDINATOR_TYPES | MEDIA_COORDINATOR_TYPES | SYNC_COORDINATOR_TYPES),
+        FolderKind.COORDINATORS_FOLDER,
     )
 )
 """The folder of each record type that the shared folder must not hold, from every module's list.
 
 The Field register lists its records for coordinators, which carry such values as a station's
 exact position, its location's name (D-874) and who set up a deployment. Media lists the protected
-backup password (D-861). Only coordinators read the coordinators' folder (D-354). A module that
-restricts a type adds its list here (C13 of D-1066)."""
+backup password (D-861). Synchronisation lists the removal of a misplaced copy, which names a
+file of the coordinators' folder (D-970). Only coordinators read the coordinators' folder
+(D-354). A module that restricts a type adds its list here (C13 of D-1066)."""
 
 
 def folder_rule_of(folders: Mapping[FolderKind, SharedFolder]) -> FolderRule:

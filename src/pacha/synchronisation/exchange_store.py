@@ -31,7 +31,7 @@ import heapq
 import json
 import sqlite3
 import uuid
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, replace
 from enum import StrEnum
@@ -474,6 +474,20 @@ class ExchangeStore:
             ),
         ).fetchone()
         return None if row is None else Fingerprint(str(row[0]))
+
+    def forget_rejected(self, paths: Collection[str], reason: str) -> None:
+        """Delete the rows of files rejected for one reason, in one transaction; others stay.
+
+        Args:
+            paths: The files' paths in the cloud store; an empty collection writes nothing.
+            reason: The reason that each row must hold.
+        """
+        if paths:
+            with self._own.transaction() as connection:
+                connection.executemany(
+                    "DELETE FROM received_file WHERE path = ? AND state = ? AND reason = ?",
+                    [(path, to_column(FileState.REJECTED), reason) for path in paths],
+                )
 
     def note_file(self, file: ReceivedFile) -> None:
         """Write the row of a file, replacing an earlier row of the same path.

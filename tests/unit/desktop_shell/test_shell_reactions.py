@@ -7,7 +7,7 @@ D-1059; the use cases cited by each test).
 """
 
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 import pytest
@@ -123,6 +123,19 @@ def _freed_space_case() -> Case:
     ), FakeAudience()
 
 
+def _removal(
+    author: PersonId, minute: int = 1, change: Mapping[str, str | int] | None = None
+) -> Record:
+    made = act("MisplacedCopyRemoval", author, minute)
+    copy = {"computer_key": "ab" * 32, "folder": "coordinators", "number": 12}
+    body = {**copy, "found_in": "SharedFolder", **(change or {})}
+    return made.model_copy(update={"body": body})
+
+
+def _copy_removal_case() -> Case:
+    return _removal(COORDINATOR_ONE), FakeAudience()
+
+
 _CASES: dict[str, Callable[[], Case]] = {
     "GiveBack": _give_back_case,
     "Discard": _exclusion_case,
@@ -132,6 +145,7 @@ _CASES: dict[str, Callable[[], Case]] = {
     "CardMedium": _repair_case,
     "BackupPlace": _lost_place_case,
     "FileDeletedForGood": _freed_space_case,
+    "MisplacedCopyRemoval": _copy_removal_case,
 }
 
 
@@ -550,3 +564,63 @@ def test_a_timing_of_a_model_enters_the_measurement_log_once_it_counts(tmp_path:
                 to_column(timing.time),
             )
         ]
+
+
+def test_two_removals_of_one_copy_tell_each_coordinator_once_what_left_and_from_where(
+    tmp_path: Path,
+) -> None:
+    # Both coordinators' computers found the copy at once and each removed it (UC-10 E22.1).
+    with shell_in(tmp_path) as shell:
+        _arrive(shell, FakeAudience(), _removal(COORDINATOR_ONE), _removal(COORDINATOR_TWO, 2))
+
+        text = (
+            '{"computer_key":"' + "ab" * 32 + '","folder":"coordinators",'
+            '"found_in":"SharedFolder","number":12}'
+        )
+        rows = shell.own.connection.execute(_SELECT).fetchall()
+        assert len(rows) == 2
+        assert _told(shell) == {
+            _to(COORDINATOR_ONE, NoticeKind.COPY_REMOVED, text=text),
+            _to(COORDINATOR_TWO, NoticeKind.COPY_REMOVED, text=text),
+        }
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"found_in": "ThirdFolder"},
+        {"number": 13},
+        {"computer_key": "cd" * 32},
+        {"folder": "third"},
+    ],
+    ids=["another-folder-it-lay-in", "another-number", "another-key", "another-named-folder"],
+)
+def test_the_removals_of_two_different_copies_tell_each_coordinator_of_each(
+    tmp_path: Path, change: dict[str, str | int]
+) -> None:
+    # Each removal names what left and from where, so a coordinator hears of both (UC-10 E22.1).
+    with shell_in(tmp_path) as shell:
+        _arrive(
+            shell, FakeAudience(), _removal(COORDINATOR_ONE), _removal(COORDINATOR_TWO, 2, change)
+        )
+
+        rows = shell.own.connection.execute(_SELECT).fetchall()
+        assert len(rows) == 4
+        assert {told[:2] for told in _told(shell)} == {
+            (str(COORDINATOR_ONE), NoticeKind.COPY_REMOVED.value),
+            (str(COORDINATOR_TWO), NoticeKind.COPY_REMOVED.value),
+        }
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"found_in": "Elsewhere"}, {"number": 0}, {"computer_key": "ab"}, {"folder": ""}],
+    ids=["no-folder-kind", "number-zero", "no-key", "no-named-folder"],
+)
+def test_a_removal_whose_body_names_no_copy_lists_nothing(
+    tmp_path: Path, change: dict[str, str | int]
+) -> None:
+    with shell_in(tmp_path) as shell:
+        _arrive(shell, FakeAudience(), _removal(COORDINATOR_ONE, change=change))
+
+        assert not _told(shell)

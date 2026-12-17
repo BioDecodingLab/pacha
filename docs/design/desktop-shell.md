@@ -190,6 +190,7 @@ The following table lists what each reaction reads from its record. The writer o
 | `CardMedium` | `act`: `send_sequence_to_repair` or `send_track_to_repair`; `media`, `sequence`, `since` | `MediumMissingOrAltered` | Each coordinator but the author, once for each sequence and instant. | The sequence's name. |
 | `BackupPlace` | `act`: `record_backup_place_lost`; `backup_place` | `ItemsRemaining` | Each coordinator but the author, when deployments need a copy. | The count of deployments. |
 | `FileDeletedForGood` | `model`, `space_freed` | `CopyRemoved` | The author. | The bytes freed. |
+| `MisplacedCopyRemoval` | `computer_key`, `folder`, `number`, `found_in` | `CopyRemoved` | Each coordinator, the author included; one notice per copy. | The four keys, as JSON. |
 
 The run reactions read the following keys. Models and datasets has no writer of these records yet, so its tasks build each body with them, and every record of one run carries the same `run`:
 

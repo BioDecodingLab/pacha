@@ -16,7 +16,7 @@ from types import MappingProxyType
 from typing import Final, Protocol
 
 from pacha.shared_kernel.bus import RecordBus, WaitingRecord, WaitingRecords
-from pacha.shared_kernel.dtos import SharedFolder
+from pacha.shared_kernel.dtos import RecordFileRef, SharedFolder
 from pacha.shared_kernel.enumerations import (
     FolderKind,
     SynchronisationScope,
@@ -41,6 +41,7 @@ from pacha.synchronisation.file_findings import FileFindings
 from pacha.synchronisation.incoming import Incoming
 from pacha.synchronisation.key_trust import ChainHolders, TrustedKeys
 from pacha.synchronisation.media_upload import MediaUpload, OutboxCardUploads, UploadParts
+from pacha.synchronisation.misplaced_copies import CopyRemoval, folder_kinds
 from pacha.synchronisation.outgoing import Outgoing
 from pacha.synchronisation.ports import (
     CloudStore,
@@ -371,6 +372,17 @@ class ExchangeRun(Protocol):
             scope: Whether the exchange carries media too, or the records only.
         """
 
+    def remove_misplaced_copy(
+        self, coordinator: PersonId, misplaced_copy: RecordFileRef, found_in: FolderKind
+    ) -> None:
+        """Remove a misplaced copy from the folder where it lies, and record the removal.
+
+        Args:
+            coordinator: The coordinator whose computer removes the copy.
+            misplaced_copy: The file that the copy's first line names.
+            found_in: The folder that holds the copy.
+        """
+
 
 @dataclass(frozen=True, slots=True)
 class ExchangeServices:  # pylint: disable=too-many-instance-attributes  # One field per outside service.
@@ -463,10 +475,7 @@ class FoundedExchange(ExchangeRun):
                 store to exchange with (UC-10 pre).
         """
         parts = self._parts
-        computer = this_computer(parts.own, parts.secrets)
-        if computer is None:
-            message = "this computer belongs to no organisation, so it has no cloud store"
-            raise CloudStoreError(message)
+        computer = self._this_computer()
         services = parts.services
         # PACHA checks the time at every synchronisation (D-371). An exchange without a fresh
         # time still runs: the stopwatch carries the last check, and the notaries' stamps fix
@@ -525,9 +534,58 @@ class FoundedExchange(ExchangeRun):
             findings=None
             if parts.notices is None
             else FileFindings(parts.own, clock=parts.clock, notices=parts.notices),
+            copies=self._copy_removal(computer),
         ).run(member, trigger, scope)
         if carries_media(scope, store.last_outcome(computer.key)):
             self._upload_media(member, computer)
+
+    def remove_misplaced_copy(
+        self, coordinator: PersonId, misplaced_copy: RecordFileRef, found_in: FolderKind
+    ) -> None:
+        """Remove a misplaced copy from the folder where it lies, and record the removal.
+
+        Args:
+            coordinator: The coordinator whose computer removes the copy.
+            misplaced_copy: The file that the copy's first line names.
+            found_in: The folder that holds the copy.
+
+        Raises:
+            CloudStoreError: When this computer belongs to no organisation, or when the cloud
+                store did not remove the copy.
+        """
+        self._copy_removal(self._this_computer()).remove(coordinator, misplaced_copy, found_in)
+
+    def _this_computer(self) -> ThisComputer:
+        """Give this computer's key in its organisation, which every act on the store needs.
+
+        Raises:
+            CloudStoreError: When this computer belongs to no organisation, so it has no cloud
+                store (UC-10 pre).
+        """
+        computer = this_computer(self._parts.own, self._parts.secrets)
+        if computer is None:
+            message = "this computer belongs to no organisation, so it has no cloud store"
+            raise CloudStoreError(message)
+        return computer
+
+    def _copy_removal(self, computer: ThisComputer) -> CopyRemoval:
+        """Give the removal of misplaced copies over the organisation's folders (D-970).
+
+        A computer whose kept folder is unknown names no folder kind, so it removes no copy.
+        """
+        parts = self._parts
+        kept = parts.services.kept
+        root = None if kept is None else kept.last()
+        folders = {} if root is None else {k: f.folder for k, f in folders_in(root).items()}
+        return CopyRemoval(
+            own=parts.own,
+            cloud=parts.services.cloud,
+            kinds=folder_kinds(folders),
+            outbox=parts.outbox,
+            bus=parts.bus,
+            maker=RecordMaker(parts.clock, computer.key),
+            clock=parts.clock,
+        )
 
     def _upload_media(self, member: PersonId, computer: ThisComputer) -> None:
         """Start the upload of each card whose import finished, after the records went up.

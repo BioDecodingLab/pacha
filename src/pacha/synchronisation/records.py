@@ -74,6 +74,9 @@ MISPLACED_COPY_REMOVAL: Final = "MisplacedCopyRemoval"
 # accepts at sign-up (UC-46 main.4, D-959). The record goes to the shared folder, because a person
 # who signs up reads that folder before she has a role.
 CONFIDENTIALITY_COMMITMENT: Final = "ConfidentialityCommitment"
+# The types that this module writes into the coordinators' folder. A removal names a file of the
+# coordinators' folder or of the third folder, and only coordinators hear of it (D-354, D-970).
+COORDINATOR_RECORD_TYPES: Final = frozenset({MISPLACED_COPY_REMOVAL})
 # Version 1 of every type. A change of a body raises its version, and the module keeps one
 # adapter for each old version of each type it owns (D-1093).
 VERSION: Final = 1

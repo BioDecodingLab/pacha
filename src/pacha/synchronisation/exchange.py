@@ -17,8 +17,10 @@ API's enforcement point reads (D-594). While the store counts as full, the excha
 the records of the reserve. While only the reserve is left, it sends only the files that hold an
 act of the reserve, and the other files stay local, so their answers wait in the outbox (D-891).
 An exchange that ends while only the reserve is left logs the outcome ``full`` (UC-10 E3.1).
-At its end, ``FileFindings`` tells a coordinator of each record file that failed the arrival
-check (UC-10 E13 to E16, E21, E22).
+Once the records apply, a coordinator's computer removes each misplaced copy that the arrival
+check found and sends the removal at once, as an urgent act (UC-10 E22.1, D-970). At its end,
+``FileFindings`` tells a coordinator of each record file that failed the arrival check (UC-10 E13
+to E16, E21, E22).
 """
 
 import datetime as dt
@@ -26,7 +28,13 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 from pacha.shared_kernel.bus import RecordBus
-from pacha.shared_kernel.enumerations import SynchronisationScope, SynchronisationTrigger, TaskKind
+from pacha.shared_kernel.dtos import RecordFileRef
+from pacha.shared_kernel.enumerations import (
+    FolderKind,
+    SynchronisationScope,
+    SynchronisationTrigger,
+    TaskKind,
+)
 from pacha.shared_kernel.identifiers import PersonId
 from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.services import RecordOutbox, TrustedClock
@@ -43,6 +51,7 @@ from pacha.synchronisation.exchange_store import (
 from pacha.synchronisation.file_findings import FileFindings
 from pacha.synchronisation.file_parts import RECORDS_FOLDER, HalfSentFileError, sent_file_of
 from pacha.synchronisation.incoming import Incoming, Received
+from pacha.synchronisation.misplaced_copies import CopyRemoval
 from pacha.synchronisation.outgoing import Outgoing
 from pacha.synchronisation.ports import (
     CloudStore,
@@ -86,6 +95,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         policy: ExchangePolicy | None = None,
         room: RoomWatch | None = None,
         findings: FileFindings | None = None,
+        copies: CopyRemoval | None = None,
     ) -> None:
         """Set the exchange over its two halves and the services it shares with them.
 
@@ -103,6 +113,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
             policy: The intervals of the exchange; the intervals of D-583 when None.
             room: The watch over the store's room; None sends every record and keeps no state.
             findings: The notices of the files that failed the arrival check; None tells no one.
+            copies: The removal of the misplaced copies; None removes none.
         """
         self._computer = computer
         self._store = store
@@ -118,6 +129,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         self._room = room
         self._findings = findings
         self._repair = StoreRepair(store=store, cloud=cloud, folders=folders, clock=clock)
+        self._copies = copies
 
     def run(
         self, member: PersonId, trigger: SynchronisationTrigger, scope: SynchronisationScope
@@ -166,6 +178,10 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
             outcome, reason = _outcome_of(error), str(error)
         if tally.received.records:
             outcome, reason = self._apply(outcome, reason)
+        # The removal follows the records of this exchange, since a role granted or removed in
+        # them decides whether this computer's person may remove a copy (D-190). It runs even
+        # after the store refused a write, because the copy must leave at once (D-970).
+        outcome, reason = self._remove_copies(member, started, tally, (outcome, reason))
         if self._room is not None:
             self._room.settle(outcome, member)
             outcome, reason = self._room.ended(outcome, reason)
@@ -182,6 +198,25 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
             tally=tally,
             ended=(outcome, reason),
         )
+
+    def remove_misplaced_copy(
+        self, coordinator: PersonId, misplaced_copy: RecordFileRef, found_in: FolderKind
+    ) -> None:
+        """Remove a misplaced copy from the folder where it lies, and record the removal.
+
+        Args:
+            coordinator: The coordinator whose computer removes the copy.
+            misplaced_copy: The file that the copy's first line names.
+            found_in: The folder that holds the copy.
+
+        Raises:
+            CloudStoreError: When the cloud store did not remove the copy, or when this exchange
+                removes no copies.
+        """
+        if self._copies is None:
+            message = "this exchange knows no folders of the organisation, so it removes no copy"
+            raise CloudStoreError(message)
+        self._copies.remove(coordinator, misplaced_copy, found_in)
 
     def minutes_since_last_send(self) -> int | None:
         """Count the whole minutes since the start of this computer's last exchange that sent.
@@ -208,6 +243,30 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
             sent = self._outgoing.send(path)
             tally.sent_files += sent.files
             tally.sent_records += sent.records
+
+    def _remove_copies(
+        self,
+        member: PersonId,
+        started: dt.datetime,
+        tally: _Tally,
+        ended: tuple[ExchangeOutcome, str | None],
+    ) -> tuple[ExchangeOutcome, str | None]:
+        """Remove the misplaced copies found, then send their records in this same exchange.
+
+        The removal is an urgent act, so its record leaves at once, whatever started the
+        exchange. While only the reserve is left, the record still goes up into it (UC-10 E3.1,
+        D-891). When the store refuses every write, the copy still leaves, and its record waits
+        in the outbox for the next exchange. A deletion that fails leaves the outcome as the
+        exchange's writes left it, since the outcome sets the store's state of writes, which
+        the enforcement point reads (UC-10 E3.1, D-594).
+        """
+        if self._copies is None or not self._copies.remove_found(member):
+            return ended
+        try:
+            self._send(SynchronisationTrigger.URGENT_ACT, started, tally)
+        except CloudStoreError as error:
+            return _outcome_of(error), str(error)
+        return ended
 
     def _drop_stored_records(self, tally: _Tally) -> None:
         """Receive first, then drop each waiting record of another key that already arrived.

@@ -318,6 +318,7 @@ An automatic exchange that fails becomes one line of `pacha.log`, since nobody w
 | `ComputerKeyRevocation` | Revoking a computer's key. | UC-10 E3, [D-891](../decisions.md#phase-2-requirements-september-to-november-2026) |
 | `BlankingAct` | Blanking an answer. | UC-10 E3, [D-891](../decisions.md#phase-2-requirements-september-to-november-2026) |
 | `MessageErasure` | Erasing a message's text. | UC-10 E3, [D-957](../decisions.md#phase-2-requirements-september-to-november-2026) |
+| `MisplacedCopyRemoval` | Removing a misplaced copy of a record file. The exchange that found the copy sends the record before it ends. | UC-10 E22.1, [D-970](../decisions.md#phase-2-requirements-september-to-november-2026) |
 | `OrganisationSettings` | A change to the organisation's settings. | UC-10 V1, CE-6, UC-07 V7, UC-47 V4 and V6 |
 | `ObservationField` | Creating, changing, restricting or deleting an observation field. | UC-10 V1, CE-6, UC-43 |
 | `FieldValue` | Adding, changing, splitting, merging or deleting a value of a list field. | UC-10 V1, CE-6, UC-43 |
@@ -330,7 +331,7 @@ An automatic exchange that fails becomes one line of `pacha.log`, since nobody w
 
 Every configuration change sends at once ([D-372](../decisions.md#phase-2-requirements-september-to-november-2026)). A configuration change alters the organisation's settings, the consensus rule, the observation fields, the threat categories or the sensitive species (CE-6, [D-946](../decisions.md#phase-2-requirements-september-to-november-2026)). An expert's proposal of a threat category alters none of them until a coordinator takes it into a new rule version, so `ThreatCategoryProposal` has no row.
 
-The two batch rows read the body field `cancel_reason`, the attribute `Batch.cancelReason`. Task A10 (#158) builds `cancel_batch` and `free_unanswered_sequences` and writes that field only on the record that cancels. The removal of a misplaced copy (UC-10 E22, [D-970](../decisions.md#phase-2-requirements-september-to-november-2026)) is urgent too: its contract gives the record type `MisplacedCopyRemoval`, and task S3-REMOVE (#651) adds that row with the body of `remove_misplaced_copy`. «Borrar el archivo» ([D-956](../decisions.md#phase-2-requirements-september-to-november-2026)) is urgent as well, but no contract gives its record type yet, so the task that builds it adds its row.
+The two batch rows read the body field `cancel_reason`, the attribute `Batch.cancelReason`. Task A10 (#158) builds `cancel_batch` and `free_unanswered_sequences` and writes that field only on the record that cancels. «Borrar el archivo» ([D-956](../decisions.md#phase-2-requirements-september-to-november-2026)) is urgent as well, but no contract gives its record type yet, so the task that builds it adds its row.
 
 ## How a card's files reach the cloud store
 
@@ -446,7 +447,7 @@ The following table gives one row per refused case of UC-10:
 | E18 revoked key | The revocations of the key that signed the file, among the records that arrived before it. | Refuses each record of the key (KeyRevoked); a file without stamps waits ([D-603](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | E19 clock set back | Each act by its file's later stamp, never by the time it carries ([D-371](../decisions.md#records-and-trust)). | Refuses an act that the author's roles at that stamp do not allow. |
 | E21 renamed or moved | The key and number of the signed first line. | Applies the file in its place, and `misnamed_files` lists it for the coordinators ([D-582](../decisions.md#phase-2-requirements-september-to-november-2026)). |
-| E22 another folder or organisation | The folder and organisation that the first line names against where the file lies. | Rejects the file, so a copy of the coordinators' folder reaches no wider readers ([D-354](../decisions.md#privacy-and-storage)). |
+| E22 another folder or organisation | The folder and organisation that the first line names against where the file lies. | Rejects the file and keeps none of its lines ([D-354](../decisions.md#privacy-and-storage)). A coordinator's computer removes at once a copy that lies in a folder with wider readers, and every computer forgets a copy once it leaves the store ([D-970](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | E23 act not allowed or unreadable | The author's access and roles at the arrival, against the operations that write the record's type. | Refuses the record (ActNotAllowed or Unreadable) and judges every other record of the file on its own. |
 
 The act check, `MembershipCheck` in `act_check.py`, folds the counted membership records in arrival order: the founding, `Person`, `RoleGrant`, `ComputerKeyRegistration`, `ComputerKeyRevocation` and `PersonRemoval`. A record counts when one operation that writes its type admits the author's roles in force, as `ROLE_MATRIX` gives them ([D-190](../decisions.md#phase-2-requirements-september-to-november-2026)). `act_writers.py` lists those operations; `python -m tools.role_matrix` writes it from the contracts. Six operations without a row count only about the author herself: `sign_up`, `change_display_name`, `change_language`, `make_computer_key`, `register_computer_key` and `disconnect_computer`. Any other operation without a row admits every member and checks its own input, as `role_matrix.py` says. A `Countersignature` from a member who holds no role therefore counts here, and the chain of trust still asks a coordinator for it. The founding file counts the founder's records before any role exists.
@@ -469,15 +470,9 @@ Each coordinator learns of every file that the check finds wrong through a notic
 | A file whose key no registration names after a day of waiting (E15) | `RecordFileRejected` | The keys of a rejected file, with the reason that no registration of its key arrived. The file still waits, so a registration that arrives later applies it. |
 | A gap in a series (E14) | `RecordFileMissing` | `computer_key`, `folder` and `number`. A place that a rejected file holds in its own folder is no gap, since that file's notice names it. |
 | A renamed or moved file (E21) | `FileNameMismatch` | `path`, `computer_key`, `folder` and `number`. A computer that held the file under its old name names the new path too, from its repeated copy. |
-| A file of another folder or organisation (E22) | `MisplacedFile` | `path`, `computer_key`, `folder`, `number` and `reason`. Here `folder` is the folder that the first line names, where the file belongs. |
+| A file of another folder or organisation (E22) | `MisplacedFile` | `path`, `computer_key`, `folder`, `number` and `reason`. Here `folder` is the folder that the first line names, where the file belongs, and a copy that this computer removed lists none. |
 
-Each exchange hands every finding again, and the identifier makes the shell list it once (C52 of [D-1079](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The identifier comes from the kind, the person and the file's key, folder and number, since a key numbers one series in each folder ([D-581](../decisions.md#records-and-trust)). A file whose first line does not read takes its identifier from its path. Two misplaced copies of one file share one identifier, so the coordinators hear only of the copy told first until task S3-REMOVE (#651) gives each removed copy its own notice. A file of a key registered but not yet countersigned keeps waiting without a notice (UC-10 E15.2). UC-10 E5.1 tells the coordinators of a record that still waits after a day; no task builds that notice yet, and the pull request of S3-FILES lists it for the planner.
-
-The following tasks build what the arrival check leaves:
-
-| Task | What it builds |
-|---|---|
-| S3-REMOVE (#651) | The body of `remove_misplaced_copy`, which removes a misplaced copy (E22). |
+Each exchange hands every finding again, and the identifier makes the shell list it once (C52 of [D-1079](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The identifier comes from the kind, the person and the file's key, folder and number, since a key numbers one series in each folder ([D-581](../decisions.md#records-and-trust)). A file whose first line does not read takes its identifier from its path. Two misplaced copies of one file share one identifier, so the coordinators hear only of the copy told first. A file of a key registered but not yet countersigned keeps waiting without a notice (UC-10 E15.2). UC-10 E5.1 tells the coordinators of a record that still waits after a day; no task builds that notice yet, and the pull request of S3-FILES lists it for the planner.
 
 ## How founding an organisation works
 
@@ -840,6 +835,25 @@ The module has 63 operations: 20 commands and 43 queries. The following table co
 
 Use case UC-36 holds 20 of the 63 operations, the most of any use case of the module.
 
-The command `remove_misplaced_copy` serves UC-10 E17 step 3 and E22 step 1. The command is a skeleton, and its address answers 501 until task S3-REMOVE (#651) writes its body. Its record `MisplacedCopyRemoval` names the copy's file as the file's first line does, and the folder that the copy was removed from. The command's first parameter names the coordinator, as in `pack_bundles`, so its contract's role precondition gives the role matrix a row that admits a coordinator alone. The arrival check therefore counts a `MisplacedCopyRemoval` record only when its author holds the coordinator role in force ([D-190](../decisions.md#phase-2-requirements-september-to-november-2026), [D-970](../decisions.md#phase-2-requirements-september-to-november-2026)).
+The command `remove_misplaced_copy` serves UC-10 E17 step 3 and E22 step 1. Its record `MisplacedCopyRemoval` names the copy's file as the file's first line does, and the folder that the copy was removed from. The command's first parameter names the coordinator, as in `pack_bundles`, so its contract's role precondition gives the role matrix a row that admits a coordinator alone. The arrival check therefore counts a `MisplacedCopyRemoval` record only when its author holds the coordinator role in force ([D-190](../decisions.md#phase-2-requirements-september-to-november-2026), [D-970](../decisions.md#phase-2-requirements-september-to-november-2026)).
 
 The contract of `remove_misplaced_copy` takes the misplaced copy and never the file that counts. The copy lies in `found_in`, and its computer key, its number and the folder that its first line names equal the reference's. Either `found_in` has wider readers than that folder ([D-354](../decisions.md#privacy-and-storage)), or the copy holds the text of a record that a coordinator blanked ([D-953](../decisions.md#records-and-trust)). For example, the command removes file 0012 of the coordinators' folder from the shared folder and keeps the same computer's file 0012 of the shared folder.
+
+### How a misplaced copy leaves the store
+
+`CopyRemoval` in `misplaced_copies.py` holds the act, and both the command and the exchange call it ([D-970](../decisions.md#phase-2-requirements-september-to-november-2026)). After an exchange applies its records, the computer of a coordinator in force removes each copy that the arrival check rejected in a folder with wider readers. The computer then sends the removal in the same exchange, into the reserve when only the reserve is left. A copy leaves even when the store refused a write earlier in the exchange, and its record then waits in the outbox. The following table gives the folders whose copies leave, from the readers of each folder ([D-354](../decisions.md#privacy-and-storage), [D-955](../decisions.md#privacy-and-storage)):
+
+| Copy of the folder | Found in | What happens |
+|---|---|---|
+| Coordinators' folder | Shared folder or third folder | Removed, and the record `MisplacedCopyRemoval` goes to the coordinators' folder. |
+| Third folder | Shared folder | Removed in the same way. |
+| Shared folder or third folder | A folder with narrower readers | Stays, with the notice `MisplacedFile`. |
+| Any folder of another organisation | Any folder | Stays, with the notice `MisplacedFile`. |
+
+A deletion that the store refuses or leaves unanswered keeps its copy and its row, and the exchange goes on with the other copies, even those of the same file. A copy that left still has its record, and the command `remove_misplaced_copy` writes that record before it fails with the store's error. The kept copy's `MisplacedFile` notice then tells the coordinators, and the next exchange tries again.
+
+The failed deletion changes neither the exchange's outcome nor the store's state of writes, since UC-10 E3.1 gives the state «refuses writes» only to a store that refuses this computer's writes. Only a written record makes the exchange send at once, so an exchange that removed no copy sends nothing early (UC-10 V1). A refused send of the removal's record still ends the exchange as the store refused it.
+
+A computer that removes a copy forgets its row, so the copy lists no `MisplacedFile`. A second coordinator's computer that finds the copy gone writes no record. No computer keeps a line of a rejected copy, and each computer forgets the copy's row once the copy leaves the store. A non-coordinator's computer must hold none of these lines, since its person reads no record of the coordinators' folder ([D-354](../decisions.md#privacy-and-storage)).
+
+The shell's reaction lists `CopyRemoved` for each coordinator, named by the copy's key, folder, number and the folder it lay in. Two removals of one copy therefore tell each coordinator once. The same name holds for a later copy of the same file into the same folder, which lists no new notice once the first exists. UC-10 E22.1 tells every coordinator of each removal, so task S3-REMOVE (#651) leaves this case open.

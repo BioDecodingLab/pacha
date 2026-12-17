@@ -2228,7 +2228,9 @@ class Synchronisation:
                 line names, or the copy holds the text of a record that a coordinator blanked (UC-10
                 E22.1, UC-10 E17.3, D-354, D-955, D-987).
         """
-        raise NotImplementedError
+        # The exchange holds the cloud store and the folders, and its own arrival check calls
+        # the same removal at once, so the act lives in one place (D-970).
+        self._collaborators.exchange.remove_misplaced_copy(coordinator, misplaced_copy, found_in)
 
     def replace_storage_client(self, coordinator: PersonId, client: StorageClient) -> None:
         """Creates a client record, signed by the coordinator.

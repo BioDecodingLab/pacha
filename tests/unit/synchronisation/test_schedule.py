@@ -124,6 +124,7 @@ URGENT_TYPES = [
     "ComputerKeyRevocation",
     "BlankingAct",
     "MessageErasure",
+    "MisplacedCopyRemoval",
 ]
 
 # The record types by which the contracts change the configuration: the organisation's settings,
