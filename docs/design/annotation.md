@@ -546,6 +546,38 @@ The following table gives the points that the code decides beyond the design ([D
 | A track that ends last | Each removal's arrival, which `removal_record` keeps in `arrived_at` (an added column: the update rebuilds Annotation's file, S2 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)), draws the sequence again. The draw still hashes the last Final stamp, and the fields enter the queue at the latest removal's arrival when it comes later: fields Final at 10:05 and removals at 10:20 and 10:25 draw with 10:05 and enter at 10:25 ([D-1085](../decisions.md#design-points-fixed-before-the-code)). |
 | Reasons left to other tasks | Disagreement, a disputed blank, the audit's disagreement, an individual to confirm and an expert's doubt from an analysis come with the tasks that build them. The rule rewrites only the entries of its four reasons, so an expert's doubt from an analysis, the one entry that names who raised it (`raised_by`), stays as her record gave it. |
 
+## How the audit checks the Final fields
+
+The audit of the rule checks the Final fields of one observation field with two statistical models, and lists each field where a model is surer of another value than the audit line ([D-739](../decisions.md#phase-2-requirements-september-to-november-2026)). Either model is enough to list a field ([D-725](../decisions.md#phase-2-requirements-september-to-november-2026)). The code lives in `src/pacha/annotation/consensus/audit.py` and `audit_models.py`, which store nothing. In [UC-47](../use-cases/UC-47.md), the calibration preview shows the audit, accepting or declining the calibration saves the audit's disagreements, and the validation report replays the audit. Later tasks connect the preview, the saving and the validation report; no operation calls the audit yet.
+
+The following table defines the terms of the audit:
+
+| Term | Definition | Example |
+|---|---|---|
+| MACE | Multi-Annotator Competence Estimation: a model that learns how often each person answers from knowledge rather than guessing, and which values she gives when she guesses. | Four annotators who answer brocket deer on most sequences learn a competence under 0.25. |
+| hierarchical Dawid-Skene model | A model that learns how often each person gives each value when each value is the true one, her confusions. A person with few answers borrows the confusions of her peers. | Annotators who give brocket deer for every white-tailed deer make three brocket deer answers a likely white-tailed deer. |
+| audit line | How sure a model must be of another value to list a Final field: a parameter of the consensus rule, 0.70 by default, from 0.51 to 0.99. | A model 71% sure of goat lists a field Final as deer, and a model 70% sure does not. |
+| expectation maximisation | Learning in rounds: each round estimates every field from the people's figures, then learns the figures from those estimates. | Both models stop when no estimate moves by more than a millionth between two rounds, or after 200 rounds. |
+
+The audit takes the fields of one observation field and works in the following steps:
+
+1. The audit keeps the answers that the vote counts: counted answers ([CE-7](../use-cases/common-exceptions.md#ce-7)), each author's newest ([D-241](../decisions.md#phase-2-requirements-september-to-november-2026)), and only those that vote. A flagged answer and an annotator's unknown therefore stay out ([D-292](../decisions.md#phase-2-requirements-september-to-november-2026), [D-249](../decisions.md#phase-2-requirements-september-to-november-2026)).
+2. Each model learns from the votes of every field it receives, Final or not, and estimates the most likely value of each field.
+3. Each Final field where a model's value differs from the rule's and lies above the line becomes a `Disagreement`, with one finding per model that found it.
+
+The following table gives the points that the code decides beyond the design ([D-1114](../decisions.md#how-the-coding-runs)):
+
+| Point | What the code does |
+|---|---|
+| Fields the audit covers | The audit covers species and list fields of one value per answer, because a disagreement names the value that its model prefers, its `preferred_value`. A count, a behaviour and an individual stay out, and so does a model that prefers not visible or unknown. |
+| Both models on one field | The disagreement keeps each model's finding under the names of the saved `AuditDisagreement`: `found_by`, `preferred_value` and `confidence`. `surest` gives the surer finding for that record, and of two equally sure findings MACE's comes first. |
+| The sentence | The core writes no screen text ([D-1063](../decisions.md#rules-of-the-code)), so `Disagreement.sentence` is a key: one model, both models on one value, or both on two values ([D-716](../decisions.md#phase-2-requirements-september-to-november-2026)). The window words the key in each person's language with the rule's decision, the values and the confidences ([D-775](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| Peer groups | A person borrows the confusions of her role group: annotators, or experts with specialists, as the calibration pools them ([D-722](../decisions.md#phase-2-requirements-september-to-november-2026)). A person who answered in both roles counts once in each, as each answer keeps the role of its arrival ([D-914](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| Imagined answers | MACE imagines one knowing answer and one guess of each person and one guess of each value, so no figure reaches 0 or 1. The hierarchical model imagines one right and one wrong answer of each group and one field of each value, and weighs a group's accuracy as two answers of the group and its confusions as two answers of each person. |
+| Where learning starts | Both models start from the votes, with no random restart, so every run gives the same result: MACE from a competence of 0.5 and even guesses, the hierarchical model from each field's share of votes. A group that outvotes the others on every field therefore stays the one the models believe. |
+| Order and names | Every sum adds whole units of 2^-40 as integers, exact in any order, as the vote adds millionths ([D-1044](../decisions.md#technology-of-the-modules)). The order of the answers and the people's identifiers therefore change no result. |
+| Time | On one core of an AMD EPYC 7742 server, 5,000 fields of 60 values with four votes each took about 2 s with MACE and 12 s with the hierarchical model. |
+
 ## How an expert answers, escalates and sets aside a doubtful field
 
 The commands `record_answer`, `escalate_fields` and `set_aside_field` of [UC-16](../use-cases/UC-16.md) and [UC-19](../use-cases/UC-19.md) are built. An expert or specialist holds a doubtful field through a review batch or through an escalation, and every act is a record ([D-235](../decisions.md#phase-2-requirements-september-to-november-2026)). The following table gives the records of each command:
