@@ -132,6 +132,8 @@ from pacha.annotation.domain import (
     OrganisationSettings,
     PartitionLock,
     RemovalRecord,
+    TaxonomicGroup,
+    ThreatCategoryProposal,
     scope_from_json,
 )
 from pacha.annotation.escalation_records import (
@@ -162,6 +164,7 @@ from pacha.annotation.media_records import (
 from pacha.annotation.ports import BatchLimits
 from pacha.annotation.rule_records import RULE_SETTING_TABLES, ConsensusRuleHandler
 from pacha.annotation.shown_records import SHOWN_FIELD, SHOWN_TABLES, ShownFieldHandler
+from pacha.annotation.value_records import TaxonomicGroupHandler, ThreatCategoryProposalHandler
 from pacha.shared_kernel.bus import EVERY_ROW, DerivedRows, HandlerFactory, Subscriber
 from pacha.shared_kernel.enumerations import (
     AssignmentKind,
@@ -1443,6 +1446,8 @@ HANDLERS: Final[Mapping[str, HandlerFactory[OwnFile]]] = MappingProxyType(
         FIELD_VALUE: FieldValueHandler,
         SPECIES: FieldValueHandler,
         NUMBER_FIELD_SETTING: NumberFieldSettingHandler,
+        TaxonomicGroup.record_type: TaxonomicGroupHandler,
+        ThreatCategoryProposal.record_type: ThreatCategoryProposalHandler,
         TRACK: TrackHandler,
         BOUNDING_BOX: BoundingBoxHandler,
         CARD_MEDIUM: MediumRepairHandler,

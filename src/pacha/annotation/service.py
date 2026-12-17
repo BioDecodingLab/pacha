@@ -12,7 +12,7 @@ behind it. A body raises NotImplementedError until the task that builds the oper
 import datetime as dt
 import json
 import sqlite3
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, replace
 from types import MappingProxyType
@@ -80,6 +80,7 @@ from pacha.annotation.domain import (
     ReviewQueueEntry,
     SequenceFacts,
     Species,
+    TaxonomicGroup,
     ThreatCategoryProposal,
     Track,
     ValueChange,
@@ -132,12 +133,15 @@ from pacha.annotation.errors import (
     SensitiveSpeciesStaysSensitive,
     SequenceNoLongerInBatch,
     TooManyPeopleForBatch,
+    ValueTableLacksColumn,
 )
 from pacha.annotation.escalation_records import fields_handed_on, held_fields
 from pacha.annotation.field_changes import FieldChange
 from pacha.annotation.field_deletions import refuse_deleting_field, refuse_deleting_value
 from pacha.annotation.field_reads import FieldReads
 from pacha.annotation.field_rules import (
+    GroupKey,
+    GroupName,
     level_for,
     refuse_unfit_draft,
     repeated_value_name,
@@ -172,7 +176,18 @@ from pacha.annotation.ports import (
 )
 from pacha.annotation.rule_records import RuleReads
 from pacha.annotation.subscriber import find_field_of_a_sequence
-from pacha.annotation.versions import holds_wording
+from pacha.annotation.value_tables import (
+    Part,
+    TableRows,
+    missing_column,
+    read_rows,
+    refuse_foreign_values,
+    refuse_unfit_field,
+    sort_rows,
+    threat_categories_of,
+    unlisted_groups,
+)
+from pacha.annotation.versions import holds_wording, normal_wording
 from pacha.shared_kernel import dtos
 from pacha.shared_kernel.dtos import (
     AddresseeNotice,
@@ -431,6 +446,7 @@ from pacha.shared_kernel.identifiers import (
     SequenceId,
     SpeciesId,
     SurveyId,
+    TaxonomicGroupId,
     ThreatCategoryProposalId,
     TrackId,
 )
@@ -813,6 +829,10 @@ class Annotation:
         # keeps it per person and field, as Synchronisation does for a person's record. The core
         # keeps it in memory, since a read that no change follows leaves nothing to record.
         self._fields_read: dict[tuple[PersonId, ObservationFieldId], RecordId] = {}
+        # The last list or table that each person gave each field, which the screen reads right
+        # after add_field_values. The refused rows exist on the computer that read the table
+        # alone, so no record carries them, and the core keeps them in memory (UC-43 V2.2, E1.2).
+        self._last_imports: dict[tuple[PersonId, ObservationFieldId], ValueImport] = {}
 
     def _note_field_read(self, member: PersonId, field: ObservationFieldId) -> RecordId:
         """Remember the version of a field that a person sees, and give it.
@@ -1303,7 +1323,47 @@ class Annotation:
             ValueTableLacksColumn: The table has no column for the value's name, or, for the species
                 field, none for the scientific name (UC-43 E7).
         """
-        raise NotImplementedError
+        a_field = self._find_observation_field(field)
+        refuse_unfit_field(kind=a_field.kind, fixed=a_field.fixed)
+        the_organisation = self._need(self._people, "the people view").organisation_of(member)
+        missing = self._find_missing_column(table, a_field)
+        if missing is not None:
+            message = f"the table has no column for the {missing.value} (UC-43 E7)"
+            raise ValueTableLacksColumn(message)
+        # The checks read the rows this computer shows. Another computer may hold a name that this
+        # one has not received, so the arrival judges the same rule again, and the value that
+        # reached the cloud first counts (UC-43 E1.1, D-370).
+        rows = self._find_free_rows(table, a_field)
+        now = self._clock.now()
+        new_groups, groups = self._plan_groups(rows.free, a_field.kind, the_organisation, now)
+        values = a_field.add_values(
+            list(rows.free), added_at=now, first_position=len(a_field.values), groups=groups
+        )
+        # Each row that gives a threat category proposes it for the species that the row made. A
+        # table only proposes: a coordinator accepts a category in UC-37 (D-946).
+        proposals = [
+            value.propose(member, threat_list, category, made_at=now)
+            for row, value in zip(rows.free, values, strict=True)
+            if isinstance(value, Species)
+            for threat_list, category in threat_categories_of(row)
+        ]
+        records = [
+            *(self._own_record(each, member, now) for each in new_groups),
+            *(self._version_record(each, member, now) for each in values),
+            *(self._own_record(each, member, now) for each in proposals),
+        ]
+        if records:
+            # A table whose every row is refused writes no act, since an empty act would carry no
+            # record for the cloud to count (UC-43 E1.2).
+            self._outbox.append(*records)
+        # The screen shows the names in use as «refused as already in use», so a row that lacks a
+        # cell stays apart with its reason (UC-43 V2.2, E1.2).
+        self._last_imports[(member, field)] = ValueImport(
+            added_values=frozenset(each.id for each in values),
+            refused_names=frozenset(each.name for each in rows.in_use),
+            incomplete_rows=rows.incomplete,
+            proposals=frozenset(each.id for each in proposals),
+        )
 
     def assign_batch(self, coordinator: PersonId, namings: set[BatchNaming]) -> None:
         """Creates an assignment for each person named on a batch.
@@ -7580,7 +7640,14 @@ class Annotation:
                 main-delete.1).
             values: Every marked value belongs to the field (UC-43 V4.1).
         """
-        raise NotImplementedError
+        a_field = self._find_observation_field(field)
+        refuse_foreign_values(values, [each.id for each in a_field.values])
+        now = self._clock.now()
+        versions = a_field.mark_shown_first(values, made_at=now)
+        if versions:
+            # A value that has the mark it should have writes nothing, so a call that changes no
+            # mark writes no act (UC-43 V4).
+            self._outbox.append(*(self._version_record(each, member, now) for each in versions))
 
     def merge_individuals(self, expert: PersonId, merge: IndividualMerge) -> None:
         """Creates a merge of two individuals: the one kept and the one it absorbs.
@@ -12388,26 +12455,98 @@ class Annotation:
             raise UnknownIdentifierError(message)
         return rule
 
-    def _find_missing_column(self, table: ValueTable, field: ObservationField) -> str | None:
-        """Derived query: computes its answer from stored data and changes nothing.
+    def _find_missing_column(self, table: ValueTable, field: ObservationField) -> Part | None:
+        """Find the part that no heading of the table names, reading nothing but the table.
 
         Steps that call it: add_field_values 4.
-        """
-        raise NotImplementedError
 
-    def _find_free_rows(self, table: ValueTable, field: ObservationField) -> list[ValueDraft]:
-        """Derived query: computes its answer from stored data and changes nothing.
+        Args:
+            table: The table that the screen read from the file.
+            field: The field that takes the values.
+
+        Returns:
+            The part that no heading of the table names, or None when the table has what the
+            field's kind needs (UC-43 E7).
+        """
+        return missing_column(table, field.kind)
+
+    def _find_free_rows(self, table: ValueTable, field: ObservationField) -> TableRows:
+        """Sort the rows of the table into those the field takes and those it refuses.
+
+        The sort reads the names that this computer's rows show. The diagram's query returns the
+        free rows. It returns the refused rows with them, since the screen names each one that
+        PACHA refused (UC-43 E1.2).
 
         Steps that call it: add_field_values 5.
-        """
-        raise NotImplementedError
 
-    def _find_unlisted_families(self, rows: list[ValueDraft]) -> set[str]:
-        """Derived query: computes its answer from stored data and changes nothing.
+        Args:
+            table: The table that the screen read from the file.
+            field: The field that takes the values.
+
+        Returns:
+            The rows that the field takes and the rows that it refuses, each in the table's order.
+        """
+        reads = FieldReads(self._own.connection)
+        return sort_rows(
+            read_rows(table),
+            kind=field.kind,
+            value_names=[each.name for each in field.values],
+            field_names=reads.field_names(excluding=field.id),
+            species=reads.species_names() if field.kind is FieldKind.SPECIES else (),
+        )
+
+    def _find_unlisted_groups(
+        self, rows: Iterable[ValueDraft], organisation: OrganisationId
+    ) -> list[GroupName]:
+        """Find the classes, orders and families that the rows name and the species list lacks.
+
+        The diagram's query is ``find_unlisted_families``. The groups of D-768 are the class, the
+        order and the family, so it covers the three ranks.
 
         Steps that call it: add_field_values 6.
+
+        Args:
+            rows: The values to add.
+            organisation: The organisation whose species list is read.
+
+        Returns:
+            Each class, order and family that the rows name and the list lacks, once.
         """
-        raise NotImplementedError
+        return unlisted_groups(rows, FieldReads(self._own.connection).listed_groups(organisation))
+
+    def _plan_groups(
+        self,
+        rows: Iterable[ValueDraft],
+        kind: FieldKind,
+        organisation: OrganisationId,
+        made_at: dt.datetime,
+    ) -> tuple[list[TaxonomicGroup], dict[GroupKey, TaxonomicGroupId]]:
+        """Plan the groups that a table of the species field adds and the groups its species join.
+
+        Only the species list has groups: a list field's table that has a column of families
+        writes no group (Q11 of add_field_values, UC-43 V2, D-768).
+
+        Args:
+            rows: The values to add.
+            kind: The kind of the field that takes them.
+            organisation: The organisation whose species list is read.
+            made_at: The trusted time of the act, which starts each new group's identifier (D-580).
+
+        Returns:
+            The new groups, and the identifier of each group that a species may join, the groups
+            that the list holds and the new ones, each by its rank and its compared name.
+        """
+        if kind is not FieldKind.SPECIES:
+            return [], {}
+        new = [
+            TaxonomicGroup.create(group.name, group.rank, organisation, made_at=made_at)
+            for group in self._find_unlisted_groups(rows, organisation)
+        ]
+        held = FieldReads(self._own.connection).listed_groups(organisation)
+        return new, {
+            **held,
+            **{(group.rank, normal_wording(group.name)): group.id for group in new},
+        }
 
     def _find_held_names(self, names: set[str], field: ObservationFieldId) -> set[str]:
         """Derived query: computes its answer from stored data and changes nothing.
@@ -13164,11 +13303,31 @@ class Annotation:
         raise NotImplementedError
 
     def _find_last_import(self, member: PersonId, field: ObservationFieldId) -> ValueImport:
-        """Basic query: returns stored data and changes nothing.
+        """Give the last table that a person gave a field, from the service's memory.
 
         Steps that call it: get_value_import_result 2.
+
+        The refused rows exist on the computer that read the table alone, so no record carries
+        them, and the core keeps the import in memory, as it keeps the version she read. A restart
+        of the core before the screen's read loses it (UC-43 V2.2, E1.2).
+
+        Args:
+            member: The person who gave the list or the table.
+            field: The field that took it.
+
+        Returns:
+            The values added, the names refused as already in use, the incomplete rows and the
+            proposals made.
+
+        Raises:
+            ValueError: She added no list or table to the field since this core started, which
+                breaks P3 of get_value_import_result.
         """
-        raise NotImplementedError
+        found = self._last_imports.get((member, field))
+        if found is None:
+            message = f"{member} added no list or table to the field {field} since the core started"
+            raise ValueError(message)
+        return found
 
     def _next_code(self, species: SpeciesId) -> str:
         """Derived query: computes its answer from stored data and changes nothing.

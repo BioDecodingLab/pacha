@@ -380,6 +380,40 @@ class SpeciesName:
     scientific: str
 
 
+class HeldNames:
+    """The names that fields, values and species hold, each with the text of its holder.
+
+    A name is the compared form of ``names_of`` or ``normal_wording``, so two names that differ
+    only in capitals, accents or spaces are one (I-72). The first holder of a name keeps it.
+    """
+
+    def __init__(self) -> None:
+        """Start with no name held."""
+        self._holders: dict[str, str] = {}
+
+    def hold(self, names: Iterable[str], holder: str) -> None:
+        """Record that a holder holds each name, unless an earlier holder holds it.
+
+        Args:
+            names: The compared names.
+            holder: The name of the value, field or species that holds them, such as «Puma».
+        """
+        for name in names:
+            self._holders.setdefault(name, holder)
+
+    def holder_of(self, names: Iterable[str]) -> str | None:
+        """Find the holder of the first name that is held.
+
+        Args:
+            names: The compared names that someone wants.
+
+        Returns:
+            The holder, or None when every name is free. The names go in sorted order, so a
+            wording that clashes with two holders always names the same one.
+        """
+        return next((self._holders[name] for name in sorted(names) if name in self._holders), None)
+
+
 def clashing_name(
     kept: Iterable[MultilingualText], new: Iterable[MultilingualText]
 ) -> NameClash | None:
@@ -396,17 +430,15 @@ def clashing_name(
         The first new wording whose name clashes, with the wording that holds it; None when
         every new name is free.
     """
-    taken: dict[str, MultilingualText] = {}
+    taken = HeldNames()
     for wording in kept:
-        for name in names_of(wording):
-            taken.setdefault(name, wording)
+        taken.hold(names_of(wording), wording.original)
     for wording in new:
         names = names_of(wording)
-        # Sorted, so that a wording that clashes with two holders always names the same one.
-        held = next((taken[name] for name in sorted(names) if name in taken), None)
+        held = taken.holder_of(names)
         if held is not None:
-            return NameClash(wording.original, held.original)
-        taken.update(dict.fromkeys(names, wording))
+            return NameClash(wording.original, held)
+        taken.hold(names, wording.original)
     return None
 
 
@@ -425,14 +457,15 @@ def clashing_scientific_name(
         The first new scientific name that clashes, with the common name of the species that
         holds it, or None when every new name is free (UC-43 E1).
     """
-    taken: dict[str, SpeciesName] = {}
+    taken = HeldNames()
     for species in kept:
-        taken.setdefault(normal_wording(species.scientific), species)
+        taken.hold([normal_wording(species.scientific)], species.common)
     for species in new:
-        compared = normal_wording(species.scientific)
-        if compared in taken:
-            return NameClash(species.scientific, taken[compared].common)
-        taken[compared] = species
+        compared = [normal_wording(species.scientific)]
+        held = taken.holder_of(compared)
+        if held is not None:
+            return NameClash(species.scientific, held)
+        taken.hold(compared, species.common)
     return None
 
 
@@ -454,6 +487,87 @@ def rank_of(scientific_name: str) -> TaxonRank:
         if len(scientific_name.split()) >= _WORDS_OF_A_BINOMIAL
         else TaxonRank.GENUS
     )
+
+
+type GroupKey = tuple[TaxonRank, str]
+"""A group's rank and its compared name, which tell two groups apart (D-768)."""
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class GroupName:
+    """The name and rank of a class, an order or a family that a row writes (D-768).
+
+    Attributes:
+        rank: Class, order or family.
+        name: The name as the table writes it, with one space between words.
+    """
+
+    rank: TaxonRank
+    name: str
+
+    @property
+    def key(self) -> GroupKey:
+        """Give what tells two groups apart: the rank and the compared name."""
+        return self.rank, normal_wording(self.name)
+
+
+def groups_of(row: ValueDraft) -> tuple[GroupName, ...]:
+    """Give the class, the order and the family that a row writes, from the widest to the finest.
+
+    Args:
+        row: The value that the row gives.
+
+    Returns:
+        The groups that the row names; a rank that the row leaves empty gives none.
+    """
+    written = (
+        (TaxonRank.CLASS, row.taxon_class),
+        (TaxonRank.ORDER, row.taxon_order),
+        (TaxonRank.FAMILY, row.taxon_family),
+    )
+    return tuple(
+        GroupName(rank, " ".join(name.split())) for rank, name in written if name and name.strip()
+    )
+
+
+def finest_group(row: ValueDraft) -> GroupName | None:
+    """Give the group that a species joins: its family, else its order, else its class.
+
+    Args:
+        row: The value that the row gives.
+
+    Returns:
+        The finest group that the row names, or None when it names none; a species with no group
+        counts at no rank above its genus (D-293).
+    """
+    named = groups_of(row)
+    return named[-1] if named else None
+
+
+class Refusal(enum.StrEnum):
+    """Why a row of a table is refused and adds no value (UC-43 E1.2)."""
+
+    NAME_HELD_BY_VALUE = "another value of the field holds the name"
+    NAME_HELD_BY_FIELD = "a field of the organisation holds the name"
+    SCIENTIFIC_NAME_HELD = "another species holds the scientific name"
+    NO_NAME = "the row gives no name"
+    NO_SCIENTIFIC_NAME = "the row gives no scientific name"
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class RefusedRow:
+    """A row that adds no value, with the rule that refused it (UC-43 E1.2).
+
+    Attributes:
+        name: The row's name as written, or its scientific name or first cell when it gives none.
+        why: The rule that refused it.
+        holder: The field, value or species that holds the name, or None for a row that lacks a
+            cell that the field needs.
+    """
+
+    name: str
+    why: Refusal
+    holder: str | None = None
 
 
 def refuse_unfit_change(
