@@ -12,13 +12,19 @@ A Then step may not change the state it reads, so a module's reaction to a cance
 point that ends Stopping, runs in the When step that cancels, and the Then steps read what
 that step recorded and what the list shows afterwards (UC-50 E2).
 
-The following steps wait for other modules, and the scenarios of UC-50 V1, E1 and E2 report
+The following steps wait for other modules, and the scenarios of UC-50 V1, V3, E1 and E2 report
 pending at them:
 
 - V1: the list of backups not yet cleaned, which Media serves through ``backups_not_cleaned`` and
   ``list_backups_not_cleaned``, still skeletons (D-958). The shell's own list of background work is
   another list. The unit tests of the shell carry the later steps of V1, the cancelled run 19 and
   the warning of evaluation 14.
+- V3: the order of the start after a power cut. The scenario plays the start on a computer whose
+  Synchronisation and membership runs for real, as ``uc_50_restart`` describes, and checks every
+  other claim of it. The step that says the network tasks continue «only then» waits for the
+  reaction that runs the missed synchronisation first, which no merged code makes. That step
+  notes its reason, and the scenario's last step skips with «pending:» and the reason, so the
+  steps between them run and none of their claims goes unread.
 - E1: the retries of a download after 1, 2 and 4 minutes and the photo uploaded again from the
   local copy (the modules that run photo transfers, UC-50 E1.1; D-571, D-971), and the notice to
   the coordinators of a failed upload (the subscriber that raises it, D-971).
@@ -51,12 +57,21 @@ from pacha.desktop_shell.domain import (
     OutsideFacts,
 )
 from pacha.desktop_shell.work import ShellTaskProgress
-from pacha.shared_kernel.dtos import BackgroundTask, CancelWarning
-from pacha.shared_kernel.enumerations import RestartReason, TaskAction, TaskKind, TaskState
-from pacha.shared_kernel.identifiers import PersonId
+from pacha.shared_kernel.dtos import BackgroundTask, CancelWarning, SignedInPerson
+from pacha.shared_kernel.enumerations import (
+    DiskLockState,
+    RestartReason,
+    SynchronisationScope,
+    TaskAction,
+    TaskKind,
+    TaskState,
+)
+from pacha.shared_kernel.identifiers import PersonId, TaskId
 from pacha.shared_kernel.work import HardwareUse
+from pacha.synchronisation.schedule import ExchangePolicy
 from tests.acceptance.steps.scenario import Keyword, Step
-from tests.support.desktop_shell import ShellSetup, person_named, shell_in
+from tests.scenario_bindings.desktop_shell.uc_50_restart import RestartingSynchronisation
+from tests.support.desktop_shell import FakeDiskLock, ShellSetup, person_named, shell_in
 
 _COMPUTERS: Final = ("valeria", "martin", "office", "ivan", "lorena")
 _ORGANISATION: Final = "Aurora Foundation"
@@ -101,19 +116,38 @@ class FollowWorkWorld:  # pylint: disable=too-many-instance-attributes  # The st
     """The computers of one scenario and the tasks that the steps start on them.
 
     Attributes:
-        computers: Each computer's shell setup, by name.
+        computers: Each computer's shell setup, by name; a power cut replaces one.
+        stack: Closes every file that the scenario opens, a cut computer's included.
+        folder: The folder that holds one data folder for each computer.
         tasks: Each started task, by the label the steps give it.
         shown: The list that the last When step asked for.
         log: The operations that a When step called, in order.
+        people: The person of each name whose computer runs Synchronisation and membership for
+            real, since that module gives her an identifier.
+        restart: Synchronisation and membership on the computer that loses power (UC-50 V3).
+        signed_in: The person that the start found on that computer.
+        waiting_in_outbox: The records that waited in her outbox when the power went off.
+        states_at_lock_check: The state of every listed task at each check of the disk lock after
+            the cut, so a step reads the states that each check saw.
+        waiting_for: Why the scenario waits for another module, noted by the step that cannot
+            check its claim and read by the scenario's last step.
     """
 
     computers: dict[str, ShellSetup]
+    stack: ExitStack
+    folder: Path
     tasks: dict[str, _Task] = field(default_factory=dict)
     shown: list[BackgroundTask] = field(default_factory=list)
     log: list[str] = field(default_factory=list)
     warning: CancelWarning | None = None
     during_stop: BackgroundTask | None = None
     told_to_stop: bool | None = None
+    people: dict[str, PersonId] = field(default_factory=dict)
+    restart: RestartingSynchronisation | None = None
+    signed_in: SignedInPerson | None = None
+    waiting_in_outbox: list[str] = field(default_factory=list)
+    states_at_lock_check: list[dict[TaskId, TaskState]] = field(default_factory=list)
+    waiting_for: list[str] = field(default_factory=list)
 
     # The protocol of a scenario world -------------------------------------------------------
 
@@ -132,7 +166,10 @@ class FollowWorkWorld:  # pylint: disable=too-many-instance-attributes  # The st
 
     def snapshot(self) -> bytes:
         """Digest the file of every computer and what its fakes kept."""
-        return b"|".join(shell.snapshot() for shell in self.computers.values())
+        digests = [shell.snapshot() for shell in self.computers.values()]
+        if self.restart is not None:
+            digests.append(self.restart.snapshot())
+        return b"|".join(digests)
 
     def _run(self, keyword: Keyword, step: Step) -> None:
         if step.flow in _WAITING:
@@ -151,6 +188,10 @@ class FollowWorkWorld:  # pylint: disable=too-many-instance-attributes  # The st
         target = _MONDAY + dt.timedelta(days=day, hours=hour, minutes=minute)
         self.computers[computer].advance_to(target)
 
+    def _person(self, name: str) -> PersonId:
+        """Give a person's identifier: the one that her computer's module made, or her own."""
+        return self.people.get(name) or person_named(name)
+
     def _start(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One per fact of a task.
         self,
         label: str,
@@ -163,7 +204,7 @@ class FollowWorkWorld:  # pylint: disable=too-many-instance-attributes  # The st
         facts: OutsideFacts | None = None,
     ) -> ShellTaskProgress:
         shell = self.computers[computer]
-        owner = person_named(person)
+        owner = self._person(person)
         handle = shell.work.start(kind, owner, units, hardware)
         if facts is not None:
             shell.readings.facts[handle.task] = facts
@@ -176,7 +217,7 @@ class FollowWorkWorld:  # pylint: disable=too-many-instance-attributes  # The st
         return service.get_background_task(task.person, task.handle.task)
 
     def _listing(self, computer: str, person: str) -> list[BackgroundTask]:
-        return self.computers[computer].service.list_background_tasks(person_named(person))
+        return self.computers[computer].service.list_background_tasks(self._person(person))
 
     def _labelled(self, computer: str, person: str) -> dict[str, BackgroundTask]:
         listing = self._listing(computer, person)
@@ -213,6 +254,38 @@ class FollowWorkWorld:  # pylint: disable=too-many-instance-attributes  # The st
         shell.service.retry_task(task.person, task.handle.task)
         # A module learns of a retry when it reads the list, and it resumes the task then.
         task.handle = shell.work.resume(task.handle.task)
+
+    def _restart(self) -> RestartingSynchronisation:
+        assert self.restart is not None, "the scenario's first step founds the organisation"
+        return self.restart
+
+    def _signed_in(self) -> SignedInPerson:
+        assert self.signed_in is not None, "the start found nobody, or has not run"
+        return self.signed_in
+
+    def _reopen_shell(self, computer: str) -> ShellSetup:
+        """Open the shell's file again over the same clock, as a restart does, and keep it.
+
+        The old setup stays open, since a process that lost its power closes nothing. The new one
+        gets a locked disk, as the founded computer has, and a hook that notes the state of every
+        listed task at each check of the lock (UC-50 V3.1, D-959).
+        """
+        old = self.computers[computer]
+        lock = FakeDiskLock(
+            found=DiskLockState.LOCKED,
+            on_check=lambda: self.states_at_lock_check.append(self._task_states(computer)),
+        )
+        shell = self.stack.enter_context(
+            shell_in(self.folder / computer, clock=old.clock, disk_lock=lock)
+        )
+        shell.readings.allowed |= old.readings.allowed
+        self.computers[computer] = shell
+        return shell
+
+    def _task_states(self, computer: str) -> dict[TaskId, TaskState]:
+        """Read the state of every listed task from the computer's file as it stands now."""
+        shell = self.computers[computer]
+        return {task.task: task.state for task in store.all_tasks(shell.own.connection)}
 
     # UC-50 main -----------------------------------------------------------------------------
 
@@ -761,16 +834,192 @@ class FollowWorkWorld:  # pylint: disable=too-many-instance-attributes  # The st
         backup = self._shown("backup")
         assert (backup.state, backup.kept) == (TaskState.CANCELLED, "3")
 
+    # UC-50 V3 -------------------------------------------------------------------------------
+
     @_step(Keyword.GIVEN, r"Valeria Montes, a coordinator, imports a card, with 211 of .*")
     def a_card_import_runs_beside_four_tasks(self, found: re.Match[str]) -> None:
-        """Skip the scenario: no binding plays one power cut across the shell and four modules."""
+        """Found her organisation on her computer, and start the import with 211 of 400 files.
+
+        Synchronisation and membership runs for real on this computer, so its two operations of
+        a start, ``get_signed_in_person`` and ``get_disk_lock_advice``, answer from a founded
+        organisation (UC-50 V3.1). The shell's own ``recover_background_work`` runs on the shell's
+        service, and Media runs the import, so the world plays its report, as it does in every
+        other flow.
+        """
         del found
-        pytest.skip(
-            "pending: UC-50 V3 waits for task D-RESTART, which binds a power cut while Media"
-            " imports a card and uploads photos, the Field register fetches its register and the"
-            " exchange sends a record file. get_disk_lock_advice has a body since task Q-S7, and"
-            " its unit tests check the advice at a start (UC-50 V3.1, D-959)."
+        valeria = self.computers["valeria"]
+        self.restart = RestartingSynchronisation.founded(
+            self.stack, self.folder / "valeria", valeria.clock
         )
+        self.people["Valeria Montes"] = self.restart.founder
+        valeria.readings.allowed.add(self.restart.founder)
+        self._at("valeria", 10, 0)
+        imported = self._start("import", "valeria", "Valeria Montes", TaskKind.IMPORT, 400)
+        valeria.elapse(1200)
+        imported.advance(211)
+
+    @_step(
+        Keyword.GIVEN,
+        r"at the same moment Valeria Montes uploads photos, fetches the Epicollect register, .*",
+    )
+    def four_tasks_run_beside_the_import(self, found: re.Match[str]) -> None:
+        """Start the upload, the fetch, the backup and the synchronisation, which the timer begins.
+
+        The synchronisation is the exchange that the core's timer starts at 10:30. The stand-in
+        service sends nothing, so this binding reads the outbox alone, which still holds every
+        record that the exchange would send, since a record leaves it only once its file is in
+        the store. The scenario of UC-10 E2 plays the half upload and the whole resend.
+        """
+        del found
+        self._at("valeria", 10, 25)
+        self._start("upload", "valeria", "Valeria Montes", TaskKind.UPLOAD, 400).advance(90)
+        self._start("fetch", "valeria", "Valeria Montes", TaskKind.EPICOLLECT_FETCH, 5).advance(2)
+        self._start("backup", "valeria", "Valeria Montes", TaskKind.BACKUP, 400).advance(150)
+        self._at("valeria", 10, 30)
+        self._start("sync", "valeria", "Valeria Montes", TaskKind.SYNCHRONISATION, None)
+        started = self._restart().tick()
+        self.waiting_in_outbox = self._restart().waiting()
+        assert started, "the timer starts the exchange at its first tick"
+        assert self.waiting_in_outbox, "the founding's records wait in the outbox"
+
+    @_step(Keyword.WHEN, r"the power goes off and PACHA opens again")
+    def the_power_goes_off_and_pacha_opens(self, found: re.Match[str]) -> None:
+        """Cut the power, open the computer again and make the calls of a start, in their order.
+
+        The cut drops every service without closing it and opens new ones over the same files
+        (QA-4). The calls then follow the order that task W-OPEN gives the window's start: whom
+        PACHA acts for, the disk's lock, the shell's recovery. No window takes part here, so the
+        window's own tests must check the window's order. The core's timer makes its first beat
+        one interval later, and its exchange runs for the person whose key this computer holds
+        (UC-50 V3.1).
+        """
+        del found
+        restart = self._restart()
+        self._at("valeria", 10, 32)
+        shell = self._reopen_shell("valeria")
+        restart.power_cut()
+        signed_in = restart.service.get_signed_in_person()
+        assert signed_in is not None, "the founder is signed in on her own computer"
+        self.signed_in = signed_in
+        restart.advice(signed_in)
+        shell.service.recover_background_work(signed_in.person)
+        shell.elapse(60)
+        started = restart.tick()
+        assert started, "a timer that started no exchange yet starts one at its first beat"
+
+    @_step(
+        Keyword.THEN, r"PACHA checks that the disk is locked before Valeria Montes asks anything"
+    )
+    def the_disk_lock_is_checked_first(self, found: re.Match[str]) -> None:
+        """Read that the lock was checked once, before the start marked any task."""
+        del found
+        signed_in = self._signed_in()
+        # The disk is locked, so the advice is none and the window shows no warning (D-959).
+        assert self._restart().advice(signed_in) is None
+        assert self.computers["valeria"].disk_lock.checks == 1
+        (at_the_check,) = self.states_at_lock_check
+        # Every task still ran as at the cut, so no task was marked before the check.
+        assert set(at_the_check.values()) == {TaskState.RUNNING}
+        assert len(at_the_check) == len(self.tasks)
+
+    @_step(Keyword.THEN, r"PACHA rebuilds the half-uploaded record file from the outbox")
+    def the_outbox_still_holds_the_file(self, found: re.Match[str]) -> None:
+        """Read that the reopened outbox holds the same records in the same order.
+
+        The exchange packs its file again from these records and sends it whole. The scenario of
+        UC-10 E2 checks that resend, which UC-50 V3 shares with it.
+        """
+        del found
+        assert self._restart().waiting() == self.waiting_in_outbox
+
+    @_step(Keyword.THEN, r"PACHA runs the missed synchronisation at once")
+    def the_missed_synchronisation_runs_at_once(self, found: re.Match[str]) -> None:
+        """Read that the core's new timer ran the exchange, without the five minutes of the old.
+
+        A timer that had survived the cut would wait until 10:35, five minutes after the exchange
+        of 10:30 (D-583). The new timer has started none, so its first beat runs one at 10:33.
+        """
+        del found
+        runs = self._restart().exchanges.runs
+        assert len(runs) == 2, "one exchange before the cut and one after it"
+        before, after = runs
+        assert after.member == self._person("Valeria Montes")
+        assert after.scope is SynchronisationScope.RECORDS_AND_MEDIA
+        assert after.at - before.at < ExchangePolicy().receive_every
+
+    @_step(
+        Keyword.THEN,
+        r"only then do the photo upload and the Epicollect fetch continue by themselves",
+    )
+    def the_network_tasks_continue(self, found: re.Match[str]) -> None:
+        """Read that both tasks run on without her retry, and note that «only then» waits.
+
+        The shell marks both Running, as the contract of ``recover_background_work`` says, with
+        the units that each had done. The shell does that at its call, one beat before the
+        timer's exchange runs, and it reads her access as it stood then. Synchronisation and
+        membership has no reaction that runs the missed synchronisation first (contract of
+        ``recover_background_work``, subscriber BC2, relation L6), so «only then» has no code
+        to check yet.
+        """
+        del found
+        upload, fetch = self._shown("upload"), self._shown("fetch")
+        assert (upload.state, upload.units_done) == (TaskState.RUNNING, 90)
+        assert (fetch.state, fetch.units_done) == (TaskState.RUNNING, 2)
+        assert TaskAction.RETRY not in upload.offered | fetch.offered
+        self.waiting_for.append(
+            "UC-50 V3 waits for the reaction of Synchronisation and membership that runs the"
+            " missed synchronisation before the shell continues the network tasks: the contract"
+            " of recover_background_work names it (subscriber BC2, relation L6), but"
+            " recover_background_work marks the tasks Running and reads her access at its own"
+            " call, and the core's first exchange comes one beat later"
+        )
+
+    @_step(Keyword.THEN, r"the import shows interrupted because the computer went off")
+    def the_import_shows_interrupted(self, found: re.Match[str]) -> None:
+        """Read the import Interrupted, with a retry offered and no reason to start again."""
+        del found
+        imported = self._labelled("valeria", "Valeria Montes")["import"]
+        assert imported.state is TaskState.INTERRUPTED
+        assert TaskAction.RETRY in imported.offered
+        assert imported.restart_reason is None
+
+    @_step(
+        Keyword.THEN,
+        r"the 211 finished files stay imported, and nothing of file 212 is applied",
+    )
+    def the_finished_files_stay(self, found: re.Match[str]) -> None:
+        """Read the 211 whole files that the shell lists; Media holds the files themselves."""
+        del found
+        imported = self._labelled("valeria", "Valeria Montes")["import"]
+        assert (imported.units_done, imported.units_total) == (211, 400)
+
+    @_step(Keyword.THEN, r"the backup shows interrupted and waits for a retry")
+    def the_backup_shows_interrupted(self, found: re.Match[str]) -> None:
+        """Read the backup Interrupted, with a retry offered."""
+        del found
+        backup = self._labelled("valeria", "Valeria Montes")["backup"]
+        assert backup.state is TaskState.INTERRUPTED
+        assert TaskAction.RETRY in backup.offered
+
+    @_step(Keyword.WHEN, r"Valeria Montes retries the import")
+    def valeria_retries_the_import(self, found: re.Match[str]) -> None:
+        """Retry the import, which Media resumes when it reads the list."""
+        del found
+        self._retry("import")
+
+    @_step(Keyword.THEN, r"the import continues with file 212")
+    def the_import_continues_with_file_212(self, found: re.Match[str]) -> None:
+        """Read the import running with its 211 files kept; the scenario's last step."""
+        del found
+        imported = self._shown("import")
+        assert (imported.state, imported.units_done, imported.restart_reason) == (
+            TaskState.RUNNING,
+            211,
+            None,
+        )
+        # Every claim above was read first, so a wait for another module hides none of them.
+        if self.waiting_for:
+            pytest.skip(f"pending: {'; '.join(self.waiting_for)}")
 
     @_step(Keyword.THEN, r"the backup stays on the list of backups not yet cleaned")
     def the_backup_stays_listed(self, found: re.Match[str]) -> None:
@@ -1307,4 +1556,4 @@ def open_world(folder: Path) -> Iterator[FollowWorkWorld]:
         for name in _COMPUTERS:
             (folder / name).mkdir()
             computers[name] = stack.enter_context(shell_in(folder / name))
-        yield FollowWorkWorld(computers)
+        yield FollowWorkWorld(computers, stack, folder)

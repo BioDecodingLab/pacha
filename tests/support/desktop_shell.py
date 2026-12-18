@@ -6,7 +6,7 @@ the shell's own way to start them and reads them as the list shows them (D-1059)
 
 import datetime as dt
 import uuid
-from collections.abc import Collection, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -55,22 +55,29 @@ def person_named(name: str) -> PersonId:
 
 @dataclass
 class FakeDiskLock:
-    """A disk lock that counts its checks and finds the disk unlocked.
+    """A disk lock that counts its checks and finds the disk in the state the test set.
 
     Attributes:
         checks: How many times the shell checked the lock.
+        found: The state that every check finds; unlocked unless the test sets another.
+        on_check: Called at each check before it answers, so a test can note what the shell
+            lists at that moment; None when the test notes nothing.
     """
 
     checks: int = 0
+    found: DiskLockState = DiskLockState.NOT_LOCKED
+    on_check: Callable[[], None] | None = None
 
     def check_lock(self) -> DiskLockState:
-        """Count the check.
+        """Run the test's hook, count the check and give the state the test set.
 
         Returns:
-            Always NotLocked.
+            The state in ``found``.
         """
+        if self.on_check is not None:
+            self.on_check()
         self.checks += 1
-        return DiskLockState.NOT_LOCKED
+        return self.found
 
 
 @dataclass
@@ -203,17 +210,28 @@ class ShellSetup:  # pylint: disable=too-many-instance-attributes  # A test reac
         work: The shell's side of the kernel's way to start a task.
     """
 
-    def __init__(self, own: OwnFile, running: Version = RUNNING) -> None:
+    def __init__(
+        self,
+        own: OwnFile,
+        running: Version = RUNNING,
+        *,
+        clock: FakeClock | None = None,
+        disk_lock: FakeDiskLock | None = None,
+    ) -> None:
         """Wire the service and the work to the file and to fresh fakes.
 
         Args:
             own: The shell's own file, open for writing.
             running: The version of PACHA that runs.
+            clock: The trusted clock, which a restart of the computer keeps (D-371); a new
+                clock at its first instant when None.
+            disk_lock: The disk lock, such as one that notes what the list shows at each
+                check; a fake that counts its checks when None.
         """
         self.own = own
-        self.clock = FakeClock()
+        self.clock = FakeClock() if clock is None else clock
         self.member = PersonId(uuid.UUID("0f6b3c1a-8d2e-4a57-b9c4-71e2d5a8f603"))
-        self.disk_lock = FakeDiskLock()
+        self.disk_lock = FakeDiskLock() if disk_lock is None else disk_lock
         self.readings = FakeReadings({self.member})
         self.views = FakeViews()
         self.releases = FakeReleases(version=running)
@@ -341,7 +359,24 @@ class ShellSetup:  # pylint: disable=too-many-instance-attributes  # A test reac
 
 
 @contextmanager
-def shell_in(folder: Path, *, running: Version = RUNNING) -> Iterator[ShellSetup]:
-    """Open the shell's file in the folder and close it at the end of the with block."""
+def shell_in(
+    folder: Path,
+    *,
+    running: Version = RUNNING,
+    clock: FakeClock | None = None,
+    disk_lock: FakeDiskLock | None = None,
+) -> Iterator[ShellSetup]:
+    """Open the shell's file in the folder and close it at the end of the with block.
+
+    Args:
+        folder: The data folder, which must exist.
+        running: The version of PACHA that runs.
+        clock: The clock of a computer that opens again over the same time (D-371); a new clock
+            when None.
+        disk_lock: The disk lock to check; a fake that counts its checks when None.
+
+    Yields:
+        The shell over the folder's file.
+    """
     with open_own_file(folder) as own:
-        yield ShellSetup(own, running)
+        yield ShellSetup(own, running, clock=clock, disk_lock=disk_lock)
