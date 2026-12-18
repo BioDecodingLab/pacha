@@ -6,7 +6,7 @@ alone, so ``core.py`` stays under Pylint's limit of 1,000 lines.
 """
 
 from pacha.annotation.adapters import ADAPTERS as ANNOTATION_ADAPTERS
-from pacha.annotation.adapters import LocalWorkTables, OwnerViews, PartitionViews
+from pacha.annotation.adapters import ConsultViews, LocalWorkTables, OwnerViews, PartitionViews
 from pacha.annotation.service import Annotation
 from pacha.local_api.composed_module import ComposedModule
 from pacha.local_api.handing_outbox import HandingOutbox
@@ -32,6 +32,7 @@ def annotation_wiring(parts: ComposedModule) -> Annotation:
         clock=parts.clock,
         key=parts.key,
         reads=PartitionViews(parts.own, OwnerViews.in_folder(parts.folder)),
+        consult=ConsultViews(parts.own, OwnerViews.in_folder(parts.folder)),
         # A lock's marks live in the coordinators' folder of the store that the exchange reaches
         # (D-904, D-354), so a computer of no organisation answers that the store is unavailable.
         heartbeats=LockMarkFiles(parts.exchange.cloud, parts.exchange.folders),

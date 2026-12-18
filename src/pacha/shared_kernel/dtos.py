@@ -3794,15 +3794,20 @@ class DeploymentToAdd(FrozenModel):
 
 
 class DeploymentView(FrozenModel):
-    """Holds the deployment view, a part of the sequence view."""
+    """Holds the deployment view, a part of the sequence view.
+
+    The height and the coordinates stay empty while the station has no altitude or no position,
+    as at a station whose visit's entry is not yet read (UC-21 E2). SequencePlace and
+    StationPlace leave their height band empty in the same way (D-874).
+    """
 
     deployment: DeploymentId
     station: StationId
     camera: CameraId
     locality_name: str
     habitat_name: str
-    height: float
-    coordinates: Position
+    height: float | None
+    coordinates: Position | None
 
 
 class MeasureResult(FrozenModel):

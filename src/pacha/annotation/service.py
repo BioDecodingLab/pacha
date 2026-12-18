@@ -50,6 +50,26 @@ from pacha.annotation.closing_records import REASSIGNED_KEY, ReassignmentMark
 from pacha.annotation.consensus.field_states import FieldStates
 from pacha.annotation.consensus.ranges import describe, dropped_sensitive, range_violations
 from pacha.annotation.consensus.rule import Points
+from pacha.annotation.consult_reads import ConsultRows, by_sequence
+from pacha.annotation.consulting import (
+    Listed,
+    SequenceDescription,
+    doubts_of,
+    field_views,
+    fields_with_authors,
+    history_of,
+    holding_of,
+    holdings_of,
+    listed_from,
+    listing_in_order,
+    most_restrictive,
+    narrowing_of_queue,
+    proposal_summaries,
+    uncarried_filters,
+)
+from pacha.annotation.consulting import (
+    matches as matches_filters,
+)
 from pacha.annotation.disagreement_reads import disagreeing_fields
 from pacha.annotation.distribution import (
     AnswerKey,
@@ -99,7 +119,6 @@ from pacha.annotation.domain import (
     Proposal,
     RemovalRecord,
     ReviewBatch,
-    ReviewQueueEntry,
     SequenceFacts,
     Species,
     TaxonomicGroup,
@@ -131,6 +150,7 @@ from pacha.annotation.errors import (
     BatchNoLongerOnOffer,
     BatchNothingLeftForHolder,
     CharacteristicAlreadyListed,
+    ConversationNotReadable,
     FieldChangedMeanwhile,
     FieldNoLongerAsked,
     FieldNoLongerHeld,
@@ -207,6 +227,7 @@ from pacha.annotation.offers import (
 from pacha.annotation.ports import (
     BackupPort,
     BatchLimits,
+    ConsultReads,
     LocalStore,
     LocalWorkStore,
     LockHeartbeats,
@@ -292,6 +313,7 @@ from pacha.shared_kernel.dtos import (
     DisagreeingSequence,
     Doubt,
     DoubtfulField,
+    DoubtfulFieldLine,
     DoubtfulFieldNeed,
     DoubtfulFieldView,
     EscalatedField,
@@ -326,7 +348,6 @@ from pacha.shared_kernel.dtos import (
     HandBackResult,
     HeldSequence,
     HeldSequences,
-    HistoryEntry,
     IndividualAnswer,
     IndividualCandidate,
     IndividualCard,
@@ -347,13 +368,13 @@ from pacha.shared_kernel.dtos import (
     LockConflict,
     MediaReference,
     MediaView,
+    MediumRecord,
     MergeEntry,
     MergeRefusal,
     MessageDraft,
     MessageView,
     NamedPerson,
     NameHolder,
-    NothingMatches,
     NumberRange,
     ObservationFieldChange,
     ObservationFieldDraft,
@@ -538,6 +559,41 @@ _REVIEW_WAITS: Final = "review batches wait for the tasks that build the review 
 _ANSWER_INPUT: Final = "answer"
 _FIELD_INPUT: Final = "field"
 _DRAFT_INPUT: Final = "draft"
+
+
+def _line_of(listed: Listed) -> SequenceLine:
+    """Show a listed sequence as one line of the list (UC-52 main.2)."""
+    description = listed.description
+    return SequenceLine(
+        sequence=description.sequence,
+        code=description.code,
+        station=description.station,
+        camera=description.camera,
+        captured_at=description.captured_at,
+        media=tuple(medium.medium for medium in description.media),
+        best_proposal=listed.best_proposal,
+        field_states=listed.field_states,
+        open_batch=listed.open_batch,
+        doubtful_fields=listed.doubtful_fields,
+    )
+
+
+def _media_records(
+    description: SequenceDescription, boxes: dict[MediaId, list[tuple[BoundingBoxId, TrackId]]]
+) -> tuple[MediumRecord, ...]:
+    """Show the media of a sequence with the boxes of the detector and the people on each."""
+    return tuple(
+        MediumRecord(
+            media=medium.medium,
+            file_state=medium.state,
+            boxes=tuple(box for box, _ in boxes.get(medium.medium, [])),
+            tracks=tuple(dict.fromkeys(track for _, track in boxes.get(medium.medium, []))),
+            erase_reason=medium.erase_reason,
+        )
+        for medium in description.media
+    )
+
+
 # The two answers of one question that UC-02 E12 orders, the older one arriving last.
 _ANSWERS_OF_E12: Final = 2
 _TRACK_INPUT: Final = "track"
@@ -948,6 +1004,7 @@ class Annotation:
         reads: PartitionReads,
         heartbeats: LockHeartbeats,
         work: LocalWorkStore,
+        consult: ConsultReads | None = None,
         people: PeopleReads | None = None,
         media: MediaReads | None = None,
         store: LocalStore | None = None,
@@ -976,6 +1033,8 @@ class Annotation:
             reads: The reads of the other modules' data.
             heartbeats: The marks that keep a partition lock alive.
             work: This computer's unsaved work.
+            consult: The sequences, places and models that Consult sequences reads from the other
+                modules.
             people: The standing and roles of a person, read through the people view.
             media: The size of a batch's media, read through the media view.
             store: The free space of this computer's disk.
@@ -991,6 +1050,7 @@ class Annotation:
         self._reads = reads
         self._heartbeats = heartbeats
         self._work = work
+        self._consult = consult
         self._people = people
         self._media = media
         self._store = store
@@ -3598,7 +3658,23 @@ class Annotation:
             share_complete: the share of the batch answered (derived; UC-52 V6.2).
             holders: the people who hold an open assignment of the batch (A7, A8).
         """
-        raise NotImplementedError
+        del coordinator  # The enforcement point checks who acts (D-190).
+        self._refuse_unknown_batch(batch)
+        is_annotation = (
+            self._own.connection.execute(
+                "SELECT 1 FROM annotation_batch WHERE id = ?", (str(batch),)
+            ).fetchone()
+            is not None
+        )
+        _, members, _ = (
+            self._annotation_figures(batch) if is_annotation else self._review_figures(batch)
+        )
+        return BatchProgress(
+            batch=batch,
+            field_progress=ConsultRows(self._own.connection).field_progress(batch),
+            share_complete=members.share_complete,
+            holders=self._holders_of(batch),
+        )
 
     def get_batch_size_range(self, coordinator: PersonId, scope: PartitionScope) -> BatchSizeRange:
         """Returns the smallest and largest batch sizes that fit the scope.
@@ -5355,7 +5431,33 @@ class Annotation:
             nothing_matches: when no line matches, which narrowing leaves out the most and how many
                 would match without it (UC-52 E1.1).
         """
-        raise NotImplementedError
+        del coordinator  # The enforcement point checks who acts (D-190).
+        consult = self._need(self._consult, "the consult reads")
+        if field is not None:
+            self._find_observation_field(field)
+        waiting = ConsultRows(self._own.connection).waiting_queue(consult.sequences_in_scope(scope))
+        on_reason = [e for e in waiting if reason is None or e.reason is reason]
+        on_field = [e for e in waiting if field is None or e.field == field]
+        kept = [e for e in on_reason if field is None or e.field == field]
+        now = self._clock.now()
+        return ReviewQueue(
+            lines=tuple(
+                DoubtfulFieldLine(
+                    sequence_field=e.row,
+                    reason=e.reason,
+                    waiting_for=max(now - e.entered_at, dt.timedelta(0)),
+                    holding=holding_of(
+                        needs_another_expert=e.needs_another_expert,
+                        in_open_review_batch=e.review_batch is not None,
+                    ),
+                    review_batch=e.review_batch,
+                )
+                for e in kept
+            ),
+            nothing_matches=None
+            if kept
+            else narrowing_of_queue(without_reason=len(on_field), without_field=len(on_reason)),
+        )
 
     def get_review_reminder(self, coordinator: PersonId) -> ReviewReminder | None:
         """Returns the reminder that fields wait for a review batch, when it is due.
@@ -5504,7 +5606,24 @@ class Annotation:
             nothing_matches: when nothing matches: the filter that leaves out the most sequences and
                 the count without it; computed (operations catalog, UC-52 main.1).
         """
-        raise NotImplementedError
+        del coordinator  # The enforcement point checks who acts (D-190).
+        consult = self._need(self._consult, "the consult reads")
+        refuse_unbuilt_filters(filters.partition_filters)
+        if filters.batch is not None:
+            self._refuse_unknown_batch(filters.batch)
+        if filters.answered_by is not None:
+            self._need(self._people, "the people view").get_person(filters.answered_by)
+        everything = self._list_sequences(consult.sequences_in_scope(scope))
+        matching = [listed for listed in everything if matches_filters(filters, listed)]
+        return SequenceList(
+            match_count=len(matching),
+            with_proposals=sum(1 for each in matching if each.best_proposal is not None),
+            in_open_batch=sum(1 for each in matching if each.open_batch is not None),
+            with_doubtful_fields=sum(1 for each in matching if each.doubtful_fields),
+            current_model_untested=consult.current_is_untested(),
+            lines=tuple(_line_of(each) for each in listing_in_order(order, matching)),
+            nothing_matches=None if matching else most_restrictive(everything, filters),
+        )
 
     def get_sequence_ranking(
         self,
@@ -5587,7 +5706,48 @@ class Annotation:
             current_model_untested: the current model's untested mark (C13.untested, BC3 view;
                 D-851).
         """
-        raise NotImplementedError
+        consult = self._need(self._consult, "the consult reads")
+        roles = self._need(self._people, "the people view").get_person(coordinator).roles_in_force
+        description = consult.describe({sequence})[sequence]
+        reads = ConsultRows(self._own.connection)
+        fields = reads.fields_of({sequence})
+        answers = reads.answers_of({sequence})
+        proposals = reads.proposals_of({sequence})
+        queue = reads.waiting_queue({sequence})
+        memberships = reads.memberships_of({sequence})
+        names = reads.value_names(
+            {p.value for p in proposals if p.value is not None}
+            | {value for answer in answers for value in answer.values}
+        )
+        views = field_views(
+            fields,
+            answers,
+            queue,
+            names,
+            reads.readers_of({row.field for row in fields}),
+            reader_is_expert=Role.EXPERT in roles,
+            still_to_answer=sequence in self._still_to_answer(coordinator, roles),
+            coordinator=coordinator,
+        )
+        return SequenceView(
+            sequence=sequence,
+            code=description.code,
+            media=_media_records(description, reads.boxes_of(sequence)),
+            deployment=consult.place_of(description.deployment),
+            proposals=tuple(proposal_summaries(proposals, names)),
+            fields=views,
+            batches=holdings_of(memberships),
+            doubtful_fields=doubts_of(queue),
+            history=history_of(
+                description, memberships, answers, proposals, fields_with_authors(views)
+            ),
+            # No view reads the runs of the models yet, so no reason can be told (UC-52 V9).
+            no_proposals_reason=None,
+            # The module cannot tell whether the cloud store answers, so a sequence with a file
+            # missing on this computer counts as unavailable (UC-52 E3).
+            media_unavailable=not self._need(self._media, "the media view").holds_here(sequence),
+            current_model_untested=consult.current_is_untested(),
+        )
 
     def get_space_freed(self, annotator: PersonId, assignment: AssignmentId) -> int:
         """Returns the disk space, in bytes, that this computer frees when the assignment ends.
@@ -5778,7 +5938,18 @@ class Annotation:
             batches_on_offer: the batches she may take now (C7, onOffer; UC-01 main.2).
             recommended: the batch on offer that holds the best-ranked sequences (UC-51 V4; D-414).
         """
-        raise NotImplementedError
+        annotation = self._find_offered_batches(member, BatchKind.ANNOTATION)
+        review = self._find_offered_batches(member, BatchKind.REVIEW)
+        # A review batch has no priority, so it counts as on offer and is never the one PACHA
+        # recommends; the recommendation follows UC-01 for the annotation batches (D-414).
+        times = self._sequence_times(member)
+        picked = recommend(
+            [self._summarise_offer(b, member, times).candidate for b in annotation], KindScores()
+        )
+        return WhatToStart(
+            batches_on_offer=len(annotation) + len(review),
+            recommended=None if picked is None else picked.batch,
+        )
 
     def give_back_field(
         self, specialist: PersonId, field_of_a_sequence: FieldOfASequenceId, reason: str
@@ -6237,7 +6408,11 @@ class Annotation:
             result: the sequences of the request scope that carry at least one answer (C10, A80,
                 A81).
         """
-        raise NotImplementedError
+        self._need(self._people, "the people view").get_person(member)
+        consult = self._need(self._consult, "the consult reads")
+        covered = consult.sequences_of_request(request.scope)
+        answered = ConsultRows(self._own.connection).answered_among(covered)
+        return sorted(answered, key=str)
 
     def list_answers_on_field(
         self, expert: PersonId, field_of_a_sequence: FieldOfASequenceId
@@ -6774,7 +6949,26 @@ class Annotation:
             escalated_from: the person who escalated, for a doubt of an escalation (A103, A25).
             holder: the person who holds that escalation (A103, A8).
         """
-        raise NotImplementedError
+        roles = self._need(self._people, "the people view").get_person(coordinator).roles_in_force
+        reads = DistributionReads(self._own.connection)
+        found = reads.field_rows([field_of_a_sequence])
+        if field_of_a_sequence not in found:
+            message = f"no field of a sequence {field_of_a_sequence} exists"
+            raise UnknownIdentifierError(message)
+        row = found[field_of_a_sequence]
+        # A flag names one field of one animal (D-749), so the conversation she opened and its
+        # readability belong to this row alone: a Final row of another animal opens nothing here
+        # (UC-52 V7.2, D-744).
+        if not readable(
+            own=False,
+            final=row.final,
+            shown_by_her=coordinator in row.shown_by,
+            is_expert=Role.EXPERT in roles,
+            still_to_answer=row.sequence in self._still_to_answer(coordinator, roles),
+        ):
+            message = f"{coordinator} may not read the messages of {field_of_a_sequence} yet"
+            raise ConversationNotReadable(message)
+        return ConsultRows(self._own.connection).messages_of(field_of_a_sequence)
 
     def list_created_batches(
         self, coordinator: PersonId, lock: PartitionLockId
@@ -8301,7 +8495,9 @@ class Annotation:
             result: the names of her filters that Partition sequences into batches cannot carry,
                 such as a code, a card or who answered (UC-52 V3.2).
         """
-        raise NotImplementedError
+        # The rule reads neither: a partition carries the scope itself (UC-52 V3.2).
+        del coordinator, scope
+        return uncarried_filters(filters, partition_kind)
 
     def list_unreplied_final_doubts(self, annotator: PersonId) -> list[FlaggedDoubt]:
         """Lists the annotator's flagged answers on fields that became Final before a reply came.
@@ -10983,6 +11179,41 @@ class Annotation:
             open_fields=frozenset() if notice is None else notice.open_fields,
             held_off=None if review else reads.held_off(a_batch.id),
         )
+
+    def _list_sequences(self, sequences: frozenset[SequenceId]) -> list[Listed]:
+        """Gather, for each sequence of a scope, what the filters and the order of a listing read.
+
+        Steps that call it: get_sequence_listing 2 to 8.
+
+        Args:
+            sequences: The sequences of the scope.
+
+        Returns:
+            The sequences in no fixed order, each with its facts; the listing orders them.
+        """
+        consult = self._need(self._consult, "the consult reads")
+        reads = ConsultRows(self._own.connection)
+        described = consult.describe(sequences)
+        proposals = reads.proposals_of(sequences)
+        names = reads.value_names({p.value for p in proposals if p.value is not None})
+        fields = by_sequence(reads.fields_of(sequences))
+        answers = by_sequence(reads.answers_of(sequences))
+        memberships = by_sequence(reads.memberships_of(sequences))
+        queue = by_sequence(reads.waiting_queue(sequences))
+        proposed = by_sequence(proposals)
+        identified = reads.identified(sequences)
+        return [
+            listed_from(
+                described[sequence],
+                fields=fields.get(sequence, []),
+                proposals=proposal_summaries(proposed.get(sequence, []), names),
+                memberships=memberships.get(sequence, []),
+                queue=queue.get(sequence, []),
+                answers=answers.get(sequence, []),
+                identified=sequence in identified,
+            )
+            for sequence in sequences
+        ]
 
     def _still_to_answer(
         self, coordinator: PersonId, roles: "frozenset[Role] | set[Role]"
@@ -13960,15 +14191,6 @@ class Annotation:
         """
         raise NotImplementedError
 
-    def _find_waiting_entries(
-        self, scope: ConsultScope, reason: ReviewReason | None, field: ObservationFieldId | None
-    ) -> set[ReviewQueueEntry]:
-        """Derived query: computes its answer from stored data and changes nothing.
-
-        Steps that call it: get_review_reminder 2 and get_review_queue 2.
-        """
-        raise NotImplementedError
-
     def _find_batches_waiting_for_people(self) -> set[Batch]:
         """Basic query: returns stored data and changes nothing.
 
@@ -14117,13 +14339,6 @@ class Annotation:
         """
         raise NotImplementedError
 
-    def _filter_answered(self, sequences: list[SequenceId]) -> list[SequenceId]:
-        """Basic query: returns stored data and changes nothing.
-
-        Steps that call it: list_answered_sequences 3.
-        """
-        raise NotImplementedError
-
     def _find_matching_assignments(
         self,
         filter: AssignmentFilter,  # noqa: A002  # pylint: disable=redefined-builtin  # The class diagram fixes this method's parameters.
@@ -14141,15 +14356,6 @@ class Annotation:
         """Basic query: returns stored data and changes nothing.
 
         Steps that call it: list_batch_histories 2.
-        """
-        raise NotImplementedError
-
-    def _uncarried_filters(
-        self, filters: SequenceFilters, partition_kind: PartitionKind
-    ) -> list[str]:
-        """Basic query: returns stored data and changes nothing.
-
-        Steps that call it: list_uncarried_filters 2.
         """
         raise NotImplementedError
 
@@ -15504,50 +15710,6 @@ class Annotation:
         """Derived query: computes its answer from stored data and changes nothing.
 
         Steps that call it: get_field_disagreements 5.
-        """
-        raise NotImplementedError
-
-    def _select_matching(
-        self, sequences: set[SequenceId], filters: SequenceFilters
-    ) -> set[SequenceId]:
-        """Derived query: computes its answer from stored data and changes nothing.
-
-        Steps that call it: get_sequence_listing 3.
-        """
-        raise NotImplementedError
-
-    def _find_open_membership(self, sequence: SequenceId) -> BatchMembership:
-        """Basic query: returns stored data and changes nothing.
-
-        Steps that call it: get_sequence_listing 8.
-        """
-        raise NotImplementedError
-
-    def _order_lines(self, order: SequenceOrder) -> list[SequenceLine]:
-        """Derived query: computes its answer from stored data and changes nothing.
-
-        Steps that call it: get_sequence_listing 10.
-        """
-        raise NotImplementedError
-
-    def _most_restrictive_filter(self, filters: SequenceFilters) -> NothingMatches:
-        """Derived query: computes its answer from stored data and changes nothing.
-
-        Steps that call it: get_sequence_listing 11.
-        """
-        raise NotImplementedError
-
-    def _find_memberships(self, sequence: SequenceId) -> set[BatchMembership]:
-        """Basic query: returns stored data and changes nothing.
-
-        Steps that call it: get_sequence_view 6.
-        """
-        raise NotImplementedError
-
-    def _history_of(self, sequence: SequenceId) -> list[HistoryEntry]:
-        """Derived query: computes its answer from stored data and changes nothing.
-
-        Steps that call it: get_sequence_view 8.
         """
         raise NotImplementedError
 

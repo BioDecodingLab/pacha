@@ -167,7 +167,9 @@ class ConversationNotReadable(ContractError):
     """The person may not read the conversation of the sequence.
 
     The person is an expert or specialist who answered none of its fields, an annotator, an ML
-    practitioner, an inactive person or one whose access ended (UC-45 E1).
+    practitioner, an inactive person or one whose access ended (UC-45 E1). A coordinator meets it
+    on a field whose answers stay hidden from her until she shows them on purpose (UC-52 V7,
+    D-744, D-1018).
     """
 
 

@@ -187,7 +187,7 @@ class PartitionFiles:
         card = self.files.arrange(Module.MEDIA, "card", row)[0]
         return CardId(uuid.UUID(card))
 
-    def sequence(  # pylint: disable=too-many-arguments  # One keyword per fact of a sequence.
+    def sequence(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One keyword per fact of a sequence.
         self,
         deployment: DeploymentId,
         card: CardId,
@@ -195,6 +195,7 @@ class PartitionFiles:
         captured_at: dt.datetime = START,
         withdrawn: bool = False,
         confidence: float | None = None,
+        identifier: SequenceId | None = None,
     ) -> SequenceId:
         """Arrange a sequence with its media, all from one card.
 
@@ -205,19 +206,25 @@ class PartitionFiles:
             captured_at: When its first medium was taken.
             withdrawn: Whether a coordinator withdrew it from annotation.
             confidence: The model's confidence in it, or None.
+            identifier: The sequence's identifier, which a test sets to order sequences by it;
+                None for a new one.
 
         Returns:
             The sequence.
         """
-        row = {"captured_at": captured_at, "withdrawn": withdrawn, "confidence": confidence}
+        row: dict[str, object] = {
+            "captured_at": captured_at,
+            "withdrawn": withdrawn,
+            "confidence": confidence,
+        }
+        if identifier is not None:
+            row["id"] = identifier
         sequence = self.files.arrange(Module.MEDIA, "sequence", row)[0]
         for medium in media or self.media:
-            identifier = str(uuid.uuid4())
-            self.files.arrange(
-                Module.MEDIA, "media", {"id": identifier, "file_state": medium.state}
-            )
+            medium_id = str(uuid.uuid4())
+            self.files.arrange(Module.MEDIA, "media", {"id": medium_id, "file_state": medium.state})
             placed = {
-                "id": identifier,
+                "id": medium_id,
                 "sequence": sequence,
                 "card": card,
                 "deployment": medium.deployment or deployment,

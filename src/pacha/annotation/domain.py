@@ -869,22 +869,36 @@ def confidence_band(confidence: float | None) -> ConfidenceBand:
     return ConfidenceBand.VERY_UNSURE
 
 
-def day_or_night(facts: SequenceFacts) -> DayOrNight | None:
-    """Tell whether a sequence was taken by day or by night.
+def night_class(marks: Iterable[bool | None]) -> DayOrNight | None:
+    """Tell whether media taken at these marks make a day sequence or a night sequence.
 
     A sequence is a night sequence when at least half of its timed media are night media. A medium
     with an unrecoverable time counts as neither, so a sequence of such media is neither (D-981).
+    The partition and the listing of Consult sequences both read it, so the two give one class.
+
+    Args:
+        marks: The night mark of each medium: True at night, False by day, None when its time is
+            marked «hora no recuperable».
+
+    Returns:
+        The class of the sequence, or None when none of its media has a time.
+    """
+    timed = [mark for mark in marks if mark is not None]
+    if not timed:
+        return None
+    return DayOrNight.NIGHT if 2 * sum(timed) >= len(timed) else DayOrNight.DAY
+
+
+def day_or_night(facts: SequenceFacts) -> DayOrNight | None:
+    """Tell whether a sequence was taken by day or by night.
 
     Args:
         facts: The sequence's facts.
 
     Returns:
-        The class of the sequence, or None when none of its media has a time.
+        The class of the sequence, as ``night_class`` gives it for its media.
     """
-    timed = [medium.is_night for medium in facts.media if medium.is_night is not None]
-    if not timed:
-        return None
-    return DayOrNight.NIGHT if 2 * sum(timed) >= len(timed) else DayOrNight.DAY
+    return night_class(medium.is_night for medium in facts.media)
 
 
 def night_share(sequences: Iterable[SequenceFacts]) -> float:

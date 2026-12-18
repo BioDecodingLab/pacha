@@ -19,6 +19,7 @@ AnalysisFiles and copy_of are written by hand.
 import collections.abc
 import datetime as dt
 import json
+import math
 import shutil
 import sqlite3
 import unicodedata
@@ -168,6 +169,7 @@ from pacha.shared_kernel.values import (
     HardwareFigures,
     Interval,
     MediumReading,
+    MediumRow,
     MultilingualText,
     PackageReading,
     PersonReading,
@@ -177,6 +179,7 @@ from pacha.shared_kernel.values import (
     Schedule,
     SequenceFacts,
     SequenceReading,
+    SequenceRow,
     TaskInfo,
     height_band_of_altitude,
     most_carried,
@@ -1641,6 +1644,50 @@ class DeploymentView(ReadOnlyView):
             raise UnknownIdentifierError(message)
         return readings
 
+    def place_of(self, deployment: DeploymentId) -> dtos.DeploymentView:
+        """Read a deployment with its station, camera, locality, habitat, height and coordinates.
+
+        The height is the station's altitude to the nearest 100 m, a half rounding up. Only a
+        coordinator reads the exact place (UC-52 step 4, D-354, D-874). A station with no altitude
+        has no height, and one with no position has no coordinates: the view leaves each empty
+        and keeps the rest, since a card can reach the computer before its visit's entry does
+        (UC-21 E2, UC-52 E3). The class diagrams name no method for the place, so this view adds
+        one (D-1114).
+
+        Steps that call it: get_sequence_view 2, through Annotation's ConsultReads.place_of.
+
+        Args:
+            deployment: A deployment that the file holds.
+
+        Returns:
+            Its place.
+
+        Raises:
+            UnknownIdentifierError: When the file lacks the deployment.
+        """
+        rows = self._owner_file.rows(
+            'SELECT d."station", d."camera", st."position", st."altitude_metres", l."name",'
+            ' h."name" FROM "deployment" d JOIN "station" st ON st."id" = d."station"'
+            ' LEFT JOIN "locality" l ON l."id" = st."locality"'
+            ' LEFT JOIN "habitat" h ON h."id" = st."habitat" WHERE d."id" = ?',
+            (str(deployment),),
+        )
+        if not rows:
+            message = f"no deployment has the identifier {deployment}"
+            raise UnknownIdentifierError(message)
+        ((station, camera, position, altitude, locality, habitat),) = rows
+        return dtos.DeploymentView(
+            deployment=deployment,
+            station=StationId(UUID(str(station))),
+            camera=CameraId(UUID(str(camera))),
+            locality_name="" if locality is None else str(locality),
+            habitat_name="" if habitat is None else str(habitat),
+            height=None if altitude is None else _height_to_a_hundred_metres(float(str(altitude))),
+            coordinates=None
+            if position is None
+            else dtos.Position.model_validate_json(str(position)),
+        )
+
     def height_band_of(self, deployment: DeploymentId) -> dtos.HeightBand | None:
         """Read the 500 m height band of the station where a deployment stood (UC-02 main.2).
 
@@ -2788,6 +2835,28 @@ class ModelsView(ReadOnlyView):
         )
         return bool(rows)
 
+    def current_is_untested(self) -> bool:
+        """Tell whether a current model that proposes answers is marked untested.
+
+        The listing and the view of a sequence say «sin probar» beside the proposals while the
+        model that makes them is untested (UC-52 main.2, D-851). A detector draws boxes and makes
+        no proposal, so its mark says nothing about them. The class diagrams give
+        ``ModelView.currentIsUntested`` no job to ask about, so the view answers for every job
+        whose current model is no detector.
+
+        Steps that call it: get_sequence_listing 9 and get_sequence_view 9, through Annotation's
+        ConsultReads.
+
+        Returns:
+            True when the current model of a job, other than a detector, is marked «sin probar».
+        """
+        rows = self._owner_file.rows(
+            'SELECT 1 FROM "job_setting" j JOIN "model" m ON m."id" = j."current_model"'
+            ' WHERE m."untested" = 1 AND m."id" NOT IN (SELECT "id" FROM "detector") LIMIT 1',
+            (),
+        )
+        return bool(rows)
+
     def current_species_model(self) -> ModelSummary | None:
         """Reads data that another module offers through this read-only view.
 
@@ -3716,6 +3785,70 @@ class SequenceView(ReadOnlyView):
         )
         return {SequenceId(UUID(str(sequence))) for (sequence,) in rows}
 
+    def of_cards(self, cards: set[CardId]) -> set[SequenceId]:
+        """List the sequences whose media came from some cards (UC-33 E6, UC-52).
+
+        Args:
+            cards: The cards.
+
+        Returns:
+            The sequences; none for a card that the file lacks.
+        """
+        rows = self._owner_file.rows(
+            'SELECT DISTINCT "sequence" FROM "card_medium"'
+            ' WHERE "card" IN (SELECT "value" FROM json_each(?))',
+            (identifier_list(cards),),
+        )
+        return {SequenceId(UUID(str(sequence))) for (sequence,) in rows}
+
+    def rows_of(self, sequences: set[SequenceId]) -> dict[SequenceId, SequenceRow]:
+        """Read what Consult sequences shows of each sequence: its code, media and import.
+
+        The code names the card's label and the place of the sequence among the card's sequences
+        in the camera's order, counting from 1 (UC-52 main.2).
+
+        Steps that call it: get_sequence_listing and get_sequence_view, through Annotation's
+        ConsultReads.describe.
+
+        Args:
+            sequences: The sequences, each of which the file holds with its media.
+
+        Returns:
+            The row of every sequence.
+
+        Raises:
+            UnknownIdentifierError: When the file lacks a sequence or its media.
+        """
+        rows = self._owner_file.rows(
+            'SELECT s."id", s."captured_at", s."confidence", m."deployment", m."card", c."label",'
+            ' m."id", f."file_state", m."time_unrecoverable", m."is_night", f."file_state_reason",'
+            ' f."imported_at", f."imported_by" FROM "sequence" s'
+            ' JOIN "card_medium" m ON m."sequence" = s."id" JOIN "media" f ON f."id" = m."id"'
+            ' JOIN "card" c ON c."id" = m."card"'
+            ' WHERE s."id" IN (SELECT "value" FROM json_each(?))'
+            ' ORDER BY s."id", m."timestamp", m."id"',
+            (identifier_list(sequences),),
+        )
+        order = self._owner_file.rows(
+            'SELECT s."id", m."card" FROM "sequence" s'
+            ' JOIN "card_medium" m ON m."sequence" = s."id"'
+            ' WHERE m."card" IN (SELECT DISTINCT "card" FROM "card_medium"'
+            '  WHERE "sequence" IN (SELECT "value" FROM json_each(?)))'
+            ' GROUP BY s."id" ORDER BY m."card", s."captured_at", s."id"',
+            (identifier_list(sequences),),
+        )
+        place: dict[str, int] = {}
+        taken: dict[str, int] = {}
+        for sequence, card in order:
+            taken[str(card)] = taken.get(str(card), 0) + 1
+            place[str(sequence)] = taken[str(card)]
+        found = _sequence_rows(rows, place)
+        missing = sequences - found.keys()
+        if missing:
+            message = f"no sequence with media has the identifier {min(map(str, missing))}"
+            raise UnknownIdentifierError(message)
+        return found
+
     def readings_of(self, sequences: set[SequenceId]) -> dict[SequenceId, SequenceReading]:
         """Read what a partition cuts and leaves out by, for each sequence.
 
@@ -4416,6 +4549,63 @@ def _deployment_readings(
             utc_offset=dt.timedelta(microseconds=int(str(offset))),
         )
         for deployment, (station, code, camera, offset) in places.items()
+    }
+
+
+def _height_to_a_hundred_metres(altitude: float) -> float:
+    """Round an altitude to the nearest 100 m, a half rounding up (UC-52 step 4, D-874).
+
+    Python's ``round`` takes a half to the even hundred, so it would give 2600 m for 2650 m and
+    2800 m for 2750 m. Every half must round up instead.
+    """
+    return math.floor(altitude / 100 + 0.5) * 100.0
+
+
+def _sequence_rows(
+    rows: collections.abc.Iterable[tuple[ColumnValue, ...]], place: dict[str, int]
+) -> dict[SequenceId, SequenceRow]:
+    """Gather the rows of each sequence, one per medium in time order, into its row."""
+    media: dict[SequenceId, list[MediumRow]] = {}
+    first: dict[SequenceId, tuple[ColumnValue, ...]] = {}
+    for row in rows:
+        sequence = SequenceId(UUID(str(row[0])))
+        first.setdefault(sequence, row)
+        unrecoverable, night, reason = row[8:11]
+        media.setdefault(sequence, []).append(
+            MediumRow(
+                medium=MediaId(UUID(str(row[6]))),
+                state=FileState(str(row[7])),
+                is_night=None if unrecoverable or night is None else bool(night),
+                erase_reason=None if reason is None else str(reason),
+            )
+        )
+    return {
+        sequence: SequenceRow(
+            sequence=sequence,
+            code=f"{label!s}-{place[str(sequence)]:04d}",
+            deployment=DeploymentId(UUID(str(deployment))),
+            card=CardId(UUID(str(card))),
+            captured_at=dt.datetime.fromisoformat(str(captured_at)),
+            confidence=None if confidence is None else float(str(confidence)),
+            media=tuple(media[sequence]),
+            imported_at=dt.datetime.fromisoformat(str(imported_at)),
+            imported_by=PersonId(UUID(str(imported_by))),
+        )
+        for sequence, (
+            _,
+            captured_at,
+            confidence,
+            deployment,
+            card,
+            label,
+            _medium,
+            _state,
+            _unrecoverable,
+            _night,
+            _reason,
+            imported_at,
+            imported_by,
+        ) in first.items()
     }
 
 

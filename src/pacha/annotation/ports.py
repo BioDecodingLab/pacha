@@ -7,10 +7,13 @@ import datetime as dt
 from collections.abc import Collection, Mapping
 from typing import Protocol
 
+from pacha.annotation.consulting import SequenceDescription
 from pacha.annotation.domain import LocalWork, SequenceFacts
 from pacha.shared_kernel import dtos
 from pacha.shared_kernel.dtos import (
     AgreementScope,
+    ConsultScope,
+    InferenceScope,
     PartitionRequest,
     PartitionScope,
     SequenceAnswer,
@@ -291,6 +294,87 @@ class PartitionReads(Protocol):
 
         Returns:
             True while the current model is marked «sin probar».
+        """
+
+
+class ConsultReads(Protocol):
+    """Reads what Consult sequences shows of the data that other modules own.
+
+    Media owns the sequences, their codes and their media; the Field register owns the places; and
+    Models and datasets owns the models. The class diagrams give ``MediaView.sequencesInScope``,
+    ``MediaView.describe`` and ``ModelView.currentIsUntested`` no signature that fits the scope
+    of a listing, so the module asks for them through this port (D-1038, C12 of D-1066).
+    """
+
+    def sequences_in_scope(self, scope: ConsultScope) -> frozenset[SequenceId]:
+        """List the sequences of a listing's scope, bounded by its period.
+
+        The levels of the scope are alternatives: a sequence belongs when its survey, its station,
+        its deployment or the prioritised set names it. The period then bounds the day it was
+        taken (UC-52 main.1).
+
+        Steps that call it: get_sequence_listing 2 and get_review_queue 2.
+
+        Args:
+            scope: The surveys, stations, deployments or released set, and the period.
+
+        Returns:
+            Every sequence of the scope.
+        """
+
+    def sequences_of_request(self, scope: InferenceScope) -> frozenset[SequenceId]:
+        """List the sequences that a request to run models covers.
+
+        The levels of the scope are alternatives, as in ``sequences_in_scope``.
+
+        Steps that call it: list_answered_sequences 2.
+
+        Args:
+            scope: The cards, deployments, survey and batches of the request.
+
+        Returns:
+            Every sequence of the scope.
+        """
+
+    def describe(
+        self, sequences: Collection[SequenceId]
+    ) -> Mapping[SequenceId, SequenceDescription]:
+        """Give what a listing and a view show of each sequence outside Annotation's file.
+
+        Steps that call it: get_sequence_listing 4 and get_sequence_view 2.
+
+        Args:
+            sequences: The sequences to describe.
+
+        Returns:
+            The description of every one of them.
+
+        Raises:
+            UnknownIdentifierError: When Media's file lacks one of them.
+        """
+
+    def place_of(self, deployment: DeploymentId) -> dtos.DeploymentView:
+        """Give a deployment with its station, camera, locality, habitat, height and coordinates.
+
+        The height and the coordinates stay empty while the station has no altitude or no position
+        (UC-21 E2).
+
+        Steps that call it: get_sequence_view 2.
+
+        Args:
+            deployment: The deployment of the sequence.
+
+        Returns:
+            Its place, read from the Field register.
+        """
+
+    def current_is_untested(self) -> bool:
+        """Tell whether the current model that proposes answers is marked untested.
+
+        Steps that call it: get_sequence_listing 9 and get_sequence_view 9.
+
+        Returns:
+            True while that model is marked «sin probar» (D-851).
         """
 
 

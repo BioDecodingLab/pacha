@@ -28,6 +28,7 @@ from pacha.shared_kernel.identifiers import (
     CardId,
     ComputerKeyId,
     DeploymentId,
+    MediaId,
     PersonId,
     RecordId,
     SequenceId,
@@ -301,6 +302,53 @@ class SequenceReading(FrozenModel):
     media: tuple[MediumReading, ...]
     withdrawn: bool
     confidence: float | None
+
+
+class MediumRow(FrozenModel):
+    """One medium of a sequence as Consult sequences shows it.
+
+    Attributes:
+        medium: The medium.
+        state: Where its file stands.
+        is_night: Whether it was taken at night; None when its time is unrecoverable (D-981).
+        erase_reason: The coordinator's reason, for a file that «Borrar el archivo» erased.
+    """
+
+    medium: MediaId
+    state: FileState
+    is_night: bool | None
+    erase_reason: str | None
+
+
+class SequenceRow(FrozenModel):
+    """What Media says of one sequence for the list and the view of Consult sequences (UC-52).
+
+    One row gives a coordinator everything that the list and the view show of a sequence outside
+    Annotation's own file, so a listing reads Media's file once for all its sequences.
+
+    Attributes:
+        sequence: The sequence.
+        code: Its code: the label of its card and its place in the card's camera order, such as
+            ``KUY03_R1-0415``. Media keeps no number of its own for a sequence, so the place in the
+            order of capture stands in for it.
+        deployment: The deployment that holds its first medium.
+        card: The card that its first medium came from.
+        captured_at: When the camera fired.
+        confidence: The model's confidence in it, or None before the model has run (D-500).
+        media: Its media in the order of their times.
+        imported_at: When its first medium was imported.
+        imported_by: Who imported it.
+    """
+
+    sequence: SequenceId
+    code: str
+    deployment: DeploymentId
+    card: CardId
+    captured_at: dt.datetime
+    confidence: float | None
+    media: tuple[MediumRow, ...]
+    imported_at: dt.datetime
+    imported_by: PersonId
 
 
 class CameraNames(FrozenModel):
