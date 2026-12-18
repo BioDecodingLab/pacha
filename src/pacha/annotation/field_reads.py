@@ -15,10 +15,11 @@ import datetime as dt
 import json
 import sqlite3
 import uuid
+from collections.abc import Collection
 from typing import Any, Final
 
 from pacha.annotation.domain import FieldValue, NumberField, ObservationField, wording_from_json
-from pacha.annotation.field_records import REMOVED, VALUE_TYPES, FieldRows
+from pacha.annotation.field_records import REMOVED, VALUE_TYPES, FieldRows, listed_ids
 from pacha.annotation.field_rules import SpeciesName, holds_name, names_of
 from pacha.annotation.versions import CatalogueVersion, normal_wording
 from pacha.shared_kernel.enumerations import (
@@ -32,6 +33,7 @@ from pacha.shared_kernel.identifiers import (
     FieldValueId,
     ModelId,
     ObservationFieldId,
+    ObservationId,
     OrganisationId,
     RecordId,
     TaxonomicGroupId,
@@ -81,6 +83,14 @@ _ANSWERS: Final = (
     "SELECT COUNT(*) FROM observation o JOIN field_of_a_sequence f"
     " ON f.id = o.field_of_a_sequence WHERE f.field = ?"
     " AND NOT EXISTS (SELECT 1 FROM proposal p WHERE p.id = o.id)"
+)
+# Each answer to the field, whichever of its values it chose, that the shared folder still shows
+# in full (UC-43 E8, D-953). A model's proposal is an observation and no answer, so it has no row
+# in ``answer``.
+_UNBLANKED_ANSWERS: Final = (
+    "SELECT a.id FROM answer a JOIN observation o ON o.id = a.id"
+    " JOIN field_of_a_sequence f ON f.id = o.field_of_a_sequence"
+    " WHERE f.field = ? AND a.blanked = 0 ORDER BY a.id"
 )
 _ANSWERS_OF_VALUES: Final = (
     "SELECT v.field_value, COUNT(*) FROM observation_values v"
@@ -172,12 +182,17 @@ class FieldReads:
         )
         return tuple(each for each in found if each is not None)
 
-    def species_names(self) -> tuple[SpeciesName, ...]:
+    def species_names(self, *, excluding: Collection[FieldValueId] = ()) -> tuple[SpeciesName, ...]:
         """Give each species that the organisation holds with its common name, retired ones too.
+
+        Args:
+            excluding: Species whose scientific names a new value may take, which are the species
+                that a merge joins (UC-43 V3).
 
         Returns:
             The species, in the order of their identifiers (UC-43 E1).
         """
+        left_out = {str(each) for each in excluding}
         return tuple(
             SpeciesName(
                 common=wording_from_json(json.loads(str(name))).original,
@@ -187,7 +202,8 @@ class FieldReads:
                 "SELECT s.id, s.scientific_name, v.name FROM species s"
                 " JOIN field_value v ON v.id = s.id ORDER BY s.id"
             ).fetchall()
-            if not self._rows.is_deleted(uuid.UUID(str(identifier)), waiting=True)
+            if str(identifier) not in left_out
+            and not self._rows.is_deleted(uuid.UUID(str(identifier)), waiting=True)
         )
 
     def field_names(
@@ -237,6 +253,20 @@ class FieldReads:
                 TaxonomicGroupId(uuid.UUID(str(identifier))),
             )
         return listed
+
+    def answers_of(self, field: ObservationFieldId) -> tuple[ObservationId, ...]:
+        """Give the answers to a field that no blanking has covered yet, waiting ones included.
+
+        Args:
+            field: The field.
+
+        Returns:
+            The answers, in the order of their identifiers (UC-43 E8).
+        """
+        return tuple(
+            ObservationId(uuid.UUID(str(row[0])))
+            for row in self._connection.execute(_UNBLANKED_ANSWERS, (str(field),))
+        )
 
     def find_individual(self) -> ObservationField | None:
         """Find the organisation's individual field, which an organisation has at most once (I-50).
@@ -347,6 +377,13 @@ def _value_from(
         camtrap_term=None if term is None else str(term),
         added_at=dt.datetime.fromisoformat(str(added_at)),
         retired=bool(retired),
+        replaced_by=(
+            frozenset()
+            if head is None
+            else frozenset(
+                FieldValueId(uuid.UUID(each)) for each in listed_ids(head[1], "replaced_by")
+            )
+        ),
         position=int(str(position)),
         answers=answers,
         version=1 if head is None else head[0].number,

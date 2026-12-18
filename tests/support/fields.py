@@ -18,9 +18,11 @@ from typing import Final, Protocol, Self
 from pydantic import JsonValue
 
 from pacha.annotation.domain import (
+    FieldConsensusSetting,
     NumberField,
     NumberFieldSetting,
     ObservationField,
+    SpeciesConsensusSetting,
     TaxonomicGroup,
     ThreatCategoryProposal,
 )
@@ -29,8 +31,8 @@ from pacha.annotation.field_records import (
     FIELD_VALUE,
     SPECIES,
     FieldValueHandler,
-    NumberFieldSettingHandler,
     ObservationFieldHandler,
+    SettingHandler,
 )
 from pacha.annotation.field_rules import is_given, level_for
 from pacha.annotation.value_records import TaxonomicGroupHandler, ThreatCategoryProposalHandler
@@ -41,6 +43,7 @@ from pacha.shared_kernel.records import Record, new_record_id
 from pacha.shared_kernel.values import Interval
 from tests.support.annotation import KEY, PartitionWorld
 from tests.support.annotation_founding import ORGANISATION, founding_record
+from tests.support.coordinators import FakeCoordinators
 
 EXPERT: Final = PersonId(uuid.UUID(int=51))
 COORDINATOR: Final = PersonId(uuid.UUID(int=52))
@@ -191,7 +194,12 @@ class FieldScene:
     @classmethod
     @contextmanager
     def open(
-        cls, folder: Path, *, founding: Record | None = None, key: ComputerKeyId = KEY
+        cls,
+        folder: Path,
+        *,
+        founding: Record | None = None,
+        key: ComputerKeyId = KEY,
+        coordinated: bool = True,
     ) -> Iterator[Self]:
         """Open a world whose organisation PACHA founded, and close its files at the end.
 
@@ -200,11 +208,17 @@ class FieldScene:
             founding: The founding record to land; None makes one. Two computers of one
                 organisation land the same record, so both derive the same default rows.
             key: This computer's key, which signs the record files that the test writes.
+            coordinated: Whether the people view tells who was a coordinator at an arrival;
+                False wires no reader, as a module without that view would be.
 
         Yields:
             The scene.
         """
-        with PartitionWorld.open(folder, key=key) as world:
+        # The coordinator signs the acts that only a coordinator may, and her grant holds at every
+        # arrival (UC-43 V5, V7).
+        with PartitionWorld.open(
+            folder, key=key, coordinators=FakeCoordinators({COORDINATOR}) if coordinated else None
+        ) as world:
             world.people.organisation = ORGANISATION
             world.people.give(EXPERT, Role.EXPERT)
             world.people.give(COORDINATOR, Role.COORDINATOR, Role.EXPERT)
@@ -328,7 +342,7 @@ class FieldScene:
             type[
                 ObservationFieldHandler
                 | FieldValueHandler
-                | NumberFieldSettingHandler
+                | SettingHandler
                 | TaxonomicGroupHandler
                 | ThreatCategoryProposalHandler
             ],
@@ -336,7 +350,9 @@ class FieldScene:
             ObservationField.record_type: ObservationFieldHandler,
             FIELD_VALUE: FieldValueHandler,
             SPECIES: FieldValueHandler,
-            NumberFieldSetting.record_type: NumberFieldSettingHandler,
+            NumberFieldSetting.record_type: SettingHandler,
+            FieldConsensusSetting.record_type: SettingHandler,
+            SpeciesConsensusSetting.record_type: SettingHandler,
             TaxonomicGroup.record_type: TaxonomicGroupHandler,
             ThreatCategoryProposal.record_type: ThreatCategoryProposalHandler,
         }

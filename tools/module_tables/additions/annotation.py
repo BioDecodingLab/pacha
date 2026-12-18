@@ -103,6 +103,19 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         (required("accepted_from", "TEXT", "frozenset[ModelId]: the models she accepted"),),
     ),
     Addition(
+        "answer_blanking",
+        "D-953, D-370 and D-1091: a coordinator's later version of an answer blanks its text in "
+        "the shared folder, versions arrive in any order and the arrival check may refuse one, so "
+        "the answer keeps each blanking and every computer derives the mark from them",
+        (
+            required("id", "TEXT", "RecordId: the record of the version"),
+            required("answer", "TEXT", "ObservationId: the answer it blanks"),
+            required("author", "TEXT", "PersonId: who wrote the version"),
+            flag("counts", "bool: 0 once the arrival check refused it"),
+        ),
+        indexes=(("answer",),),
+    ),
+    Addition(
         "answer_marking",
         "D-265, D-580 and D-1091: a later version of an answer may mark its time as "
         "estimated, versions arrive in any order and the arrival check may refuse one, so "

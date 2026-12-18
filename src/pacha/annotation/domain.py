@@ -33,6 +33,7 @@ from pacha.annotation.field_rules import (
     definition_of,
     finest_group,
     is_given,
+    most_threatened,
     rank_of,
     reworded,
     texts_for,
@@ -3210,6 +3211,40 @@ class Deletion:
         return body
 
 
+@dataclass(frozen=True, slots=True)
+class AnswerBlanking:
+    """The act that blanks one answer of a restricted field: a version of the answer's record.
+
+    The version supersedes the answer's first record and holds no text, so the shared folder can
+    drop the answer's text and keep its fingerprint, which every signature of the record file
+    still checks (D-953). The answer stays in Annotation's file and keeps counting (UC-43 E8).
+
+    Attributes:
+        answer: The answer that the version blanks.
+        field: The observation field the answer was given to.
+        record: The identifier of the version's record.
+    """
+
+    record_type: ClassVar[str] = "Answer"
+
+    answer: ObservationId
+    field: ObservationFieldId
+    record: RecordId
+
+    @property
+    def supersedes(self) -> RecordId:
+        """The record that the version replaces: the answer's first record (D-580)."""
+        return RecordId(self.answer)
+
+    def body(self) -> dict[str, JsonValue]:
+        """Write the version as the body of its record: the mark and the answer it blanks.
+
+        Returns:
+            The body, which names no value and no comment of the answer.
+        """
+        return {"blanked": True, "answer": str(self.answer), "field": str(self.field)}
+
+
 @dataclass(frozen=True, kw_only=True)
 # pylint: disable-next=too-many-public-methods,too-many-instance-attributes  # The design gives each method; D-580's versions and the derived reads add attributes.
 class ObservationField:
@@ -3608,13 +3643,33 @@ class ObservationField:
         raise ValueError(message)
 
     def retire_values(
-        self, values: set[FieldValueId], replacing: "list[FieldValue]"
+        self, values: set[FieldValueId], replacing: "list[FieldValue]", *, made_at: dt.datetime
     ) -> "list[FieldValue]":
-        """Delegated step: carries out part of an operation on the data this object holds.
+        """Retire the values of a merge or a split, each naming the values that replace it.
 
         Steps that call it: split_value 5 and merge_values 5.
+
+        Args:
+            values: The values to retire.
+            replacing: The new values.
+            made_at: The trusted time of the act, which starts each new identifier (D-580).
+
+        Returns:
+            The new versions of the retired values, in the order of the field's list.
+
+        Raises:
+            ValueError: A value does not belong to the field, which breaks P3.
         """
-        raise NotImplementedError
+        held = {each.id for each in self.values}
+        foreign = sorted(values - held, key=str)
+        if foreign:
+            message = (
+                f"the values {', '.join(map(str, foreign))} do not belong to the field {self.id}"
+            )
+            raise ValueError(message)
+        return [
+            value.retire(replacing, made_at=made_at) for value in self.values if value.id in values
+        ]
 
     def mark_shown_first(
         self, values: set[FieldValueId], *, made_at: dt.datetime
@@ -3647,20 +3702,45 @@ class ObservationField:
         """
         raise NotImplementedError
 
-    def change_readers(self, readers: FieldReaders) -> "ObservationField":
-        """Basic command: changes one attribute or one link of this object.
+    def change_readers(self, readers: FieldReaders, *, made_at: dt.datetime) -> "ObservationField":
+        """Make the next version of the field, which the given readers may read and answer.
 
         Steps that call it: restrict_observation_field 5, change_field_readers 3 and
         lift_field_restriction 3.
-        """
-        raise NotImplementedError
 
-    def blank_answers(self) -> list[Answer]:
-        """Delegated step: carries out part of an operation on the data this object holds.
+        Args:
+            readers: Who may read and answer the field from the version on.
+            made_at: The trusted time of the act, which starts the new identifier (D-580).
+
+        Returns:
+            The next version, which keeps everything else of the field, a number field's unit
+            included.
+        """
+        return replace(
+            self, readers=readers, **_following(self.id, self.version, self.record, made_at)
+        )
+
+    def blank_answers(
+        self, answers: Iterable[ObservationId], *, made_at: dt.datetime
+    ) -> list[AnswerBlanking]:
+        """Make the version that blanks each answer to the field.
+
+        A field holds no answer, which are rows of its fields of sequences, so the caller names
+        the answers that the field has (UC-43 E8).
 
         Steps that call it: restrict_observation_field 8.
+
+        Args:
+            answers: The answers given to this field.
+            made_at: The trusted time of the act, which starts each new identifier (D-580).
+
+        Returns:
+            One version for each answer, in the order given.
         """
-        raise NotImplementedError
+        return [
+            AnswerBlanking(answer=answer, field=self.id, record=RecordId(new_record_id(made_at)))
+            for answer in answers
+        ]
 
     def summarise(self, member: PersonId) -> ObservationFieldListItem:
         """Delegated step: carries out part of an operation on the data this object holds.
@@ -3746,6 +3826,8 @@ class FieldValue:
         camtrap_term: The Camtrap DP term it exports as, or None.
         added_at: When it was added, so that only later answers vote on it (D-688).
         retired: True once it is retired.
+        replaced_by: The values that a merge or a split made to replace it (A198); empty for a
+            value that nobody replaced. A later version of the value keeps the link.
         position: Its place in its field's list, from 0.
         answers: How many answers name it; derived, and no record carries it.
         version: The version's number in the record history: 1 for the creation.
@@ -3764,6 +3846,7 @@ class FieldValue:
     camtrap_term: str | None = None
     added_at: dt.datetime
     retired: bool = False
+    replaced_by: frozenset[FieldValueId] = frozenset()
     position: int
     answers: int = 0
     version: int = 1
@@ -3816,7 +3899,7 @@ class FieldValue:
         Returns:
             The body of the record.
         """
-        return {
+        body: dict[str, JsonValue] = {
             "value": str(self.id),
             "field": str(self.field),
             "version": self.version,
@@ -3828,6 +3911,11 @@ class FieldValue:
             "retired": self.retired,
             "position": self.position,
         }
+        # The key appears only when a merge or a split replaced the value, so the body of every
+        # other version stays as the records written before the key keep it (D-1093).
+        if self.replaced_by:
+            body["replaced_by"] = [str(each) for each in sorted(self.replaced_by, key=str)]
+        return body
 
     def revise(
         self,
@@ -3881,6 +3969,7 @@ class FieldValue:
             camtrap_term=self.camtrap_term,
             added_at=self.added_at,
             retired=retired,
+            replaced_by=self.replaced_by,
             position=self.position,
             **_following(self.id, self.version, self.record, made_at),
         )
@@ -3906,12 +3995,28 @@ class FieldValue:
             **_following(self.id, self.version, self.record, made_at),
         )
 
-    def retire(self, replaced_by: "list[FieldValue]") -> "FieldValue":
-        """Basic command: changes one attribute or one link of this object.
+    def retire(self, replaced_by: "list[FieldValue]", *, made_at: dt.datetime) -> "FieldValue":
+        """Make the next version of the value, which is retired and names its replacements.
+
+        The version keeps the name, the definition and the answers under the value: a retired value
+        stays in the history and keeps every answer as it was given, and the links of every earlier
+        merge or split stay beside the new ones (A198, D-241).
 
         Steps that call it: split_value 5.1 and merge_values 5.1.
+
+        Args:
+            replaced_by: The new values of the merge or the split.
+            made_at: The trusted time of the act, which starts the new identifier (D-580).
+
+        Returns:
+            The next version.
         """
-        raise NotImplementedError
+        return replace(
+            self,
+            retired=True,
+            replaced_by=self.replaced_by | frozenset(each.id for each in replaced_by),
+            **_following(self.id, self.version, self.record, made_at),
+        )
 
     def show_first(self, *, shown: bool, made_at: dt.datetime) -> "FieldValue":
         """Make the next version of the value, which annotators see first or no longer first.
@@ -8000,18 +8105,40 @@ class PartitionLock:
         )
 
 
+@dataclass(frozen=True, slots=True)
+# pylint: disable-next=too-many-instance-attributes  # The diagram gives three; the record, the rule version and the species field add the rest.
 class SpeciesConsensusSetting:
     """The threat categories and the sensitive mark one rule version gives one species.
 
     Example: Endangered on both lists for the mountain tapir.
+
+    The setting is its own record, which a coordinator or an expert writes with a split or a merge
+    of values, and a coordinator changes in UC-37 (D-265, D-946).
+
+    Attributes:
+        id: The setting's identifier, which is the identifier of its record.
+        rule: The rule version that holds the setting.
+        species: The species it settles (A208).
+        field: The species field that holds the species.
+        iucn_category: The category on the IUCN list, or None.
+        national_category: The category on the national list, or None.
+        sensitive: Whether the version marks the species sensitive.
+        record: The identifier of the setting's record.
     """
 
+    record_type: ClassVar[str] = "SpeciesConsensusSetting"
+
+    id: RecordId
+    rule: RecordId
+    species: SpeciesId
+    field: ObservationFieldId
     iucn_category: ThreatCategory | None
     national_category: ThreatCategory | None
     sensitive: bool
+    record: RecordId
 
     @classmethod
-    def create(
+    def create(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # The class diagram fixes five parameters; the trusted time is the sixth.
         cls,
         rule: "ConsensusRule",
         species: "Species",
@@ -8019,12 +8146,51 @@ class SpeciesConsensusSetting:
         national_category: ThreatCategory | None,
         *,
         sensitive: bool,
+        made_at: dt.datetime,
     ) -> Self:
-        """Creates an object of this class with its mandatory attributes and links.
+        """Create the setting that a species takes in the rule version in force.
 
         Steps that call it: split_value 7.1, merge_values 7.1 and update_consensus_rule 8.4.
+
+        Args:
+            rule: The rule version in force.
+            species: The new species.
+            iucn_category: The category it takes on the IUCN list.
+            national_category: The category it takes on the national list.
+            sensitive: Whether it takes the sensitive mark.
+            made_at: The trusted time of the act, which starts the new identifier (D-580).
+
+        Returns:
+            The setting, whose record is the setting itself.
         """
-        raise NotImplementedError
+        identifier = RecordId(new_record_id(made_at))
+        return cls(
+            id=identifier,
+            rule=rule.id,
+            species=SpeciesId(species.id),
+            field=species.field,
+            iucn_category=iucn_category,
+            national_category=national_category,
+            sensitive=sensitive,
+            record=identifier,
+        )
+
+    def body(self) -> dict[str, JsonValue]:
+        """Write the setting as the body of its record.
+
+        Returns:
+            The rule version, the species with its field, the two categories and the mark.
+        """
+        return {
+            "rule": str(self.rule),
+            "species": str(self.species),
+            "field": str(self.field),
+            "iucn_category": None if self.iucn_category is None else self.iucn_category.value,
+            "national_category": (
+                None if self.national_category is None else self.national_category.value
+            ),
+            "sensitive": self.sensitive,
+        }
 
 
 class Reliability:
@@ -8053,18 +8219,78 @@ class SpeciesGroup:
     organisation: OrganisationId
 
 
+@dataclass(frozen=True, slots=True)
 class FieldConsensusSetting:
-    """The agreeing answers one rule version asks of one restricted field."""
+    """The agreeing answers one rule version asks of one restricted field.
 
+    The setting is its own record, which the coordinator signs with the restriction (D-265,
+    D-955).
+
+    Attributes:
+        id: The setting's identifier, which is the identifier of its record.
+        rule: The rule version that holds the setting.
+        field: The restricted field it settles (A114).
+        agreeing_answers: How many agreeing answers make the field Final, from 1 to 10 (I-70).
+        restriction: The record of the field's version that restricts it, so the setting counts
+            only while that version counts.
+        record: The identifier of the setting's record.
+    """
+
+    record_type: ClassVar[str] = "FieldConsensusSetting"
+
+    id: RecordId
+    rule: RecordId
+    field: ObservationFieldId
     agreeing_answers: int
+    restriction: RecordId
+    record: RecordId
 
     @classmethod
-    def create(cls, rule: "ConsensusRule", field: ObservationField, agreeing_answers: int) -> Self:
-        """Creates an object of this class with its mandatory attributes and links.
+    def create(  # pylint: disable=too-many-arguments  # The diagram fixes three; the version and the time add two.
+        cls,
+        rule: "ConsensusRule",
+        field: ObservationField,
+        agreeing_answers: int,
+        *,
+        restriction: RecordId,
+        made_at: dt.datetime,
+    ) -> Self:
+        """Create the setting that the rule version in force gives a restricted field.
 
         Steps that call it: restrict_observation_field 7.1 and update_consensus_rule 8.2.
+
+        Args:
+            rule: The rule version in force.
+            field: The restricted field.
+            agreeing_answers: The number she chose.
+            restriction: The record of the field's version that restricts it.
+            made_at: The trusted time of the act, which starts the new identifier (D-580).
+
+        Returns:
+            The setting, whose record is the setting itself.
         """
-        raise NotImplementedError
+        identifier = RecordId(new_record_id(made_at))
+        return cls(
+            id=identifier,
+            rule=rule.id,
+            field=field.id,
+            agreeing_answers=agreeing_answers,
+            restriction=restriction,
+            record=identifier,
+        )
+
+    def body(self) -> dict[str, JsonValue]:
+        """Write the setting as the body of its record.
+
+        Returns:
+            The rule version, the field, the agreeing answers and the restricting version.
+        """
+        return {
+            "rule": str(self.rule),
+            "field": str(self.field),
+            "agreeing_answers": self.agreeing_answers,
+            "restriction": str(self.restriction),
+        }
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -9958,22 +10184,63 @@ class ConsensusRule:
         raise NotImplementedError
 
     def add_species_settings(
-        self, new_species: list[FieldValue], from_values: set[FieldValueId]
+        self, new_species: list[FieldValue], from_values: set[FieldValueId], *, made_at: dt.datetime
     ) -> list[SpeciesConsensusSetting]:
-        """Delegated step: carries out part of an operation on the data this object holds.
+        """Give each new species the threat categories and the sensitive mark of what it replaces.
+
+        A split gives each new species the setting of the one value it replaces, and a merge gives
+        the new species the setting of the most threatened value it replaces. A value that the
+        version gives no setting is not threatened and not sensitive. A coordinator changes the
+        settings in UC-37 (UC-43 V3, D-946).
 
         Steps that call it: split_value 7 and merge_values 7.
+
+        Args:
+            new_species: The values that the split or merge added; only a species takes a setting.
+            from_values: The values that they replace.
+            made_at: The trusted time of the act, which starts each new identifier (D-580).
+
+        Returns:
+            One setting for each new species, in the order given.
         """
-        raise NotImplementedError
+        taken = most_threatened(self.settings.species, from_values)
+        return [
+            SpeciesConsensusSetting.create(
+                self,
+                each,
+                None if taken is None else taken.iucn,
+                None if taken is None else taken.national,
+                sensitive=taken is not None and taken.sensitive,
+                made_at=made_at,
+            )
+            for each in new_species
+            if isinstance(each, Species)
+        ]
 
     def restrict_field(
-        self, field: ObservationField, agreeing_answers: int
+        self,
+        field: ObservationField,
+        agreeing_answers: int,
+        *,
+        restriction: RecordId,
+        made_at: dt.datetime,
     ) -> FieldConsensusSetting:
-        """Delegated step: carries out part of an operation on the data this object holds.
+        """Ask the restricted field the agreeing answers that she chose.
 
         Steps that call it: restrict_observation_field 7.
+
+        Args:
+            field: The field that she restricts.
+            agreeing_answers: The number she chose.
+            restriction: The record of the field's version that restricts it.
+            made_at: The trusted time of the act, which starts the new identifier (D-580).
+
+        Returns:
+            The setting.
         """
-        raise NotImplementedError
+        return FieldConsensusSetting.create(
+            self, field, agreeing_answers, restriction=restriction, made_at=made_at
+        )
 
     def get_number(self) -> RuleVersionNumber:
         """Give the version's number, which a new version compares with the one she read.

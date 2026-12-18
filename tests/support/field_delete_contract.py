@@ -10,16 +10,12 @@ that uses a field or a value, and an answer that arrives as a record (UC-43 E3, 
 
 import datetime as dt
 import uuid
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
 from dataclasses import dataclass
-from pathlib import Path
-from typing import Final, Self
+from typing import Final
 
 from pacha.annotation.domain import Answer, ObservationField
 from pacha.annotation.field_reads import FieldReads
 from pacha.shared_kernel.enumerations import AnswerKind, FieldReaders, Role
-from pacha.shared_kernel.files import database_digest
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
     BatchId,
@@ -33,6 +29,7 @@ from pacha.shared_kernel.identifiers import (
 )
 from pacha.shared_kernel.records import Record, new_record_id
 from tests.contracts.operations.contract import Call, Clause
+from tests.support.field_binding import FieldBinding
 from tests.support.fields import EXPERT, FieldScene, draft, value_row
 from tests.support.take import Scene
 
@@ -205,26 +202,8 @@ def annotate(scene: FieldScene, field: ObservationFieldId) -> AnnotatedBatch:
 
 
 @dataclass
-class DeleteBinding:
-    """What the two bindings share: a founded organisation, and a digest to compare.
-
-    Attributes:
-        scene: A founded organisation with its expert and its coordinator.
-    """
-
-    scene: FieldScene
-
-    @classmethod
-    @contextmanager
-    def open(cls, folder: Path) -> Iterator[Self]:
-        """Open a founded organisation in a folder of the test's own."""
-        with FieldScene.open(folder) as scene:
-            yield cls(scene)
-
-    def snapshot(self) -> bytes:
-        """Digest the module's file with the count of the acts that the outbox took."""
-        world = self.scene.world
-        return f"{database_digest(world.own.connection)}/{len(world.outbox.appended)}".encode()
+class DeleteBinding(FieldBinding):
+    """What the two bindings share: a founded organisation, and a digest to compare."""
 
     def found(self, call: Call) -> ObservationField | None:
         """Read the field that the call names, in the version in force."""
@@ -286,7 +265,7 @@ class DeleteObservationFieldBinding(DeleteBinding):
         field = str(_field_of(call))
         world = self.scene.world
         world.arrive(*self.scene.acts_from())
-        checks: dict[str, Callable[[], bool]] = {
+        checks = {
             "Q1": lambda: not world.rows("SELECT 1 FROM observation_field WHERE id = ?", field),
             "Q2": lambda: not world.rows("SELECT 1 FROM field_value WHERE field = ?", field),
         }

@@ -26,7 +26,7 @@ from tests.acceptance.steps.scenario import (
     perform,
 )
 
-READERS = Operation("change_field_readers", Cqs.COMMAND, "annotation", "Annotation")
+EXPERTS_CHECK = Operation("set_experts_check", Cqs.COMMAND, "annotation", "Annotation")
 PREVIEW = Operation("get_hand_back_preview", Cqs.QUERY, "annotation", "Annotation")
 UC_05 = "annotation/uc_05_hand_back_a_batch.feature"
 
@@ -45,11 +45,11 @@ def filled() -> int:
     return 1
 
 
-def change_readers() -> None:
+def set_check() -> None:
     """Call the operation as a binding would, through the service class."""
-    # A skeleton raises before it reads its three arguments, so each may be None.
-    method: Callable[..., object] = Annotation.change_field_readers
-    method(object.__new__(Annotation), None, None, None)
+    # A skeleton raises before it reads its two arguments, so each may be None.
+    method: Callable[..., object] = Annotation.set_experts_check
+    method(object.__new__(Annotation), None, None)
 
 
 def body(*arguments: object) -> None:
@@ -105,8 +105,8 @@ def test_a_body_of_its_own_or_a_function_without_source_is_no_skeleton() -> None
 
 
 def test_every_generated_operation_of_the_core_still_counts_as_a_skeleton() -> None:
-    assert pending_operations((READERS, PREVIEW)) == (
-        "change_field_readers",
+    assert pending_operations((EXPERTS_CHECK, PREVIEW)) == (
+        "set_experts_check",
         "get_hand_back_preview",
     )
 
@@ -133,14 +133,14 @@ def test_a_step_without_a_row_realises_nothing_and_names_no_operation() -> None:
 
 
 def test_a_when_that_calls_the_operation_of_its_row_passes(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(Annotation, "change_field_readers", body)
-    perform(World(change_readers), step(Keyword.WHEN, READERS))
+    monkeypatch.setattr(Annotation, "set_experts_check", body)
+    perform(World(set_check), step(Keyword.WHEN, EXPERTS_CHECK))
 
 
 def test_a_when_that_skips_the_operation_of_its_row_fails(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(Annotation, "change_field_readers", body)
-    with pytest.raises(AssertionError, match="did not call change_field_readers"):
-        perform(World(), step(Keyword.WHEN, READERS))
+    monkeypatch.setattr(Annotation, "set_experts_check", body)
+    with pytest.raises(AssertionError, match="did not call set_experts_check"):
+        perform(World(), step(Keyword.WHEN, EXPERTS_CHECK))
 
 
 def test_a_then_that_does_not_hold_fails() -> None:
@@ -160,10 +160,8 @@ def test_a_then_that_changes_the_state_it_reads_fails() -> None:
 
 
 def test_a_given_that_reaches_a_skeleton_reports_pending() -> None:
-    arrange = World(change_readers)
-    with pytest.raises(
-        pytest.skip.Exception, match=f"^{PENDING} .*Annotation.change_field_readers"
-    ):
+    arrange = World(set_check)
+    with pytest.raises(pytest.skip.Exception, match=f"^{PENDING} .*Annotation.set_experts_check"):
         perform(arrange, step(Keyword.GIVEN))
 
 
@@ -198,7 +196,7 @@ def test_a_scenario_needs_one_use_case_tag_and_one_flow_tag(tags: set[str]) -> N
 
 def one_row_table(feature: str) -> FeatureTable:
     """Stand for a feature's table with one row on line 7, so no test needs a committed one."""
-    row = StepRow(7, Keyword.WHEN, "Nora hands back", ("main.3",), (READERS,))
+    row = StepRow(7, Keyword.WHEN, "Nora hands back", ("main.3",), (EXPERTS_CHECK,))
     return FeatureTable(feature, "UC-05", {7: row})
 
 
@@ -208,7 +206,7 @@ def test_a_scenario_waits_for_the_operations_of_its_rows_and_names_them(
     monkeypatch.setattr("tests.acceptance.steps.scenario.table_of", one_row_table)
     tags = frozenset({"UC-05", "flow-main"})
     reason = RunningScenario.from_tags(UC_05, "A hand-back", tags, frozenset({7})).pending_reason()
-    assert reason == f"{PENDING} UC-05 flow main waits for change_field_readers, still skeletons"
+    assert reason == f"{PENDING} UC-05 flow main waits for set_experts_check, still skeletons"
 
 
 def test_a_scenario_whose_operations_have_bodies_is_not_pending(
