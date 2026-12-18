@@ -883,7 +883,7 @@ The code decides the following points that the design leaves open. The planner m
 | Signatures | `Answer.supersede` takes the later answer, `BatchAssignment.accept` takes her current answer and the time and returns none where her own value stays, and `Answer.accepting` writes the answer of accepted proposals. `Proposal` is a data class, and `FieldOfASequence` holds its `proposals`. |
 | Lists | `_find_tracks_drawn_by` and `_find_answer_of` return lists, since a track holds mappings and a call may mark several answers. |
 | Reads | `get_current_answer` and the other reads of her answers do not yet leave out an answer or track that a waiting removal names, so after `clear_proposals` they still show her old answers until the removal arrives. An answer that mixes her values with accepted ones reads every value as accepted. |
-| Scenarios | E12 passes. V6 waits for the blank answer that `record_sequence_answers` refuses, and E6 waits for `get_animal_preview` and for the merged proposal that names both models. |
+| Scenarios | E12 passes. V6 waits for the blank answer that `record_sequence_answers` refuses, and E6 waits for the merged proposal that names both models. |
 
 ## How a sequence in repair or withdrawn leaves the work of its batch
 
@@ -1235,6 +1235,49 @@ The query `list_fields_to_answer` gives the annotation screen the fields of the 
 The pure function `fields_in_order` in `annotation/answering.py` holds the order, which the planner decided on 2 December 2026 and which stays reopenable ([D-1114](../decisions.md#how-the-coding-runs)). A stored range without an upper limit raises `ValueError`, since the screen shows both limits. `get_next_sequence` keeps its result, so its choices still carry the definition as the column stores it, and the screen takes its texts from this query. The scenarios of UC-02 read the texts the same way: each step of main step 1 lists the fields beside the next sequence, and a step that checks a name or a definition reads that list.
 
 The local API serves the query at its own address and admits annotators alone ([D-190](../decisions.md#phase-2-requirements-september-to-november-2026), S1 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)).
+
+## How the screens read tracks, escalations and the answers on a field
+
+Fifteen queries read an animal's tracks, the guide, the known individuals, an escalation and the answers on a field. The queries read Annotation's own file and, through their views, Media and the people of Synchronisation and membership, and write nothing ([D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The pure rules live in `annotation/escalating.py` and `annotation/guide.py`, and the SQL in `annotation/escalation_reads.py`, `annotation/individual_reads.py` and `annotation/review_reads.py`. The code decides the following points, which the design leaves open:
+
+| Point | What the code does |
+| --- | --- |
+| Boxes of a track | `list_tracks` shows the boxes of her own answers and the models' proposals, which a blind batch hides, and never another annotator's. A box that a removal ended stays out, and `get_next_sequence` still shows every box of a track. |
+| Spans and individual of a track | `list_tracks` gives the behaviour spans of her current answers as offsets from the sequence's first moment, the earliest first. The query names the individual that her current answer gives the animal, by its code, and gives no progress of the following, since nothing keeps that state. |
+| Preview of an animal | `get_animal_preview` gives the boxes that the detector found and no box that a person placed or a model filled. A track that is no track of the sequence answers 404. |
+| People in a sequence | `get_people_in_sequence` counts the person tracks and lists the media whose mark nobody lifted, as `get_people_and_vehicles` does for a review field. |
+| Guide | `list_guide_parts` gives five parts, and four in a blind batch, which hides the proposals. The query gives none once she closed the guide on this computer, and the planner may reopen the lines and the keys ([D-1114](../decisions.md#how-the-coding-runs)). |
+| Known individuals | The query lists the confirmed individuals of the species of her current answer, and only when the organisation tells that species apart. Those seen at the station of the sequence come first, then the most recently seen ([D-450](../decisions.md#phase-2-requirements-september-to-november-2026)), and a merged or deleted individual stays out. |
+| Last sighting | The last sighting is the capture date of the latest sequence where a track names the individual. An individual with no sighting shows the earliest date and comes last. |
+| Track that a give or a join ended | A track that a give or a join ended is no sighting (UC-02 V7.4). One statement reads the sightings of both queries, so the known individuals and the list of sightings agree. |
+| Sightings of an individual | `list_individual_sightings` lists the media of each sequence whose track names the individual. A medium whose file Media never changed is available. |
+| Place of an answer | A field with a waiting queue entry belongs in a review batch, a field that needs another expert with another expert or a specialist, and any other field in Annotate sequence ([D-941](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| Answers on a field | `list_answers_on_field` gives each current answer that no coordinator discarded, with its points under the rule in force now. The value stays the identifier of the value, as in `get_field_outcome`, and the rank is that of a species value. |
+| Holding lost | The assignment that held the field decides the reason first: a cancelled batch, a cancelled, reassigned or handed back assignment. A Final field, an escalation that she issued and a discarded doubt follow in this order. |
+| Holder now | The holder is the person of an open review batch that holds the field, or else the person an open escalation went to. The screen shows the holder's display name, and none when nobody holds the field. |
+| Holder of two escalations | When open escalations went to two people, the one with the lowest identifier holds it, so every computer names the same person. |
+| Who may receive | `list_refused_fields` gives the first reason that applies, in the order inactive, role missing, field not visible, already flagged, already answered. `list_escalation_candidates` lists a person once for each expert or specialist role in force when she may take every field. |
+| History | `list_escalation_history` lists the escalations that named the field, the earliest first, with the words of the doubt that the sender wrote for this field. An erased doubt shows no words. |
+| Fields leaving Final | `list_fields_leaving_final` replays the rule over the Final fields where the person has a counted answer in the role, without those answers ([D-914](../decisions.md#phase-2-requirements-september-to-november-2026)). A field that other answers keep Final stays out. |
+| Sequences by level | The first level counts the sequences with a Final field, the second adds those with an expert answer, and the third every answer that no coordinator discarded. The level of models alone counts none: no view gives the models' labels, and Models and datasets keeps no link from an automated category to its model, as `publication/sources.py` notes. |
+| Scope of the levels | `list_sequence_counts_by_level` narrows by the survey, the deployments and the period of the filters. A filter on the cameras, the cards or the deployment groups narrows nothing until a Media view serves it. |
+| Filter on the individual | A track names its individual, so that filter could narrow the scope now. The planner decides when ([D-1114](../decisions.md#how-the-coding-runs)). |
+| Answer that holds a person | `get_answer_holding_person_or_vehicle` names the answer that stops the lift of a mark, with the value it chose or, for a box on a person's track, the kind of track. `lift_not_public_mark` refuses by the same read. |
+
+The people view gains `active_holders`, which lists the active people who hold a role in force, once for each role, in the order of their display names. The local work store gains `guide_closed`, which reads the mark that `mark_guide_closed` keeps. `FieldStates.final_without` judges a field again without some answers and writes nothing.
+
+UC-02 V5 and V13, UC-18 E1, UC-19 E1 to E4, E6 and E8, UC-36 V12 and the second example of UC-11 V5 pass. UC-19 E1 and UC-36 V12 run over one world: `tests/support/people_beside.py` keeps a computer of Synchronisation and membership beside Annotation's world, so `update_person` changes a person for real and the people view follows. UC-02 V18 runs to its last step, where the help shows the guide from the window's own copy. The contract of `list_guide_parts` gives no part once she closed the guide, while UC-02 V18.1 lets her open it again from the help, so the planner decides which one holds ([D-1114](../decisions.md#how-the-coding-runs)).
+
+The following flows wait, each for the reason that its binding under `tests/scenario_bindings/` gives:
+
+| Flow | Waits for |
+| --- | --- |
+| UC-02 V1, V7, V14 | The filling model of Models and datasets. |
+| UC-02 V8 | `export_package`. |
+| UC-02 V15 | `record_individual_answer`, which refuses one individual on two tracks. |
+| UC-11 V5, first example | The blank answer, which no operation records yet. |
+| UC-18 main | `get_sequence_listing`. |
+| UC-21 E1 | `get_model_only_analysis`, and a link from a model's automated category to its model, which Models and datasets keeps nowhere yet. |
 
 ## What an ML practitioner reads of a job's field (UC-28)
 

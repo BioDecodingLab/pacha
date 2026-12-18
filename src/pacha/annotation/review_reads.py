@@ -27,6 +27,7 @@ from pacha.shared_kernel.enumerations import (
     FieldState,
     ReviewReason,
     Role,
+    TaxonRank,
     TrackKind,
 )
 from pacha.shared_kernel.errors import UnknownIdentifierError
@@ -537,6 +538,25 @@ class ReviewReads:
             number=None if number is None else float(str(number)),
             values=tuple(sorted(str(value) for value in json.loads(str(values)))),
         )
+
+    def rank_of(self, values: tuple[str, ...]) -> TaxonRank | None:
+        """Read the taxon rank of the value that an answer chose.
+
+        Only an answer with one value has a rank, and only a value that names a species of the
+        organisation's list (UC-18 main.2).
+
+        Args:
+            values: The identifiers of the values she chose.
+
+        Returns:
+            The rank, or None for any other answer.
+        """
+        if len(values) != 1:
+            return None
+        row = self._connection.execute(
+            "SELECT rank FROM species WHERE id = ?", (values[0],)
+        ).fetchone()
+        return None if row is None else TaxonRank(str(row[0]))
 
     def doubt_text_of(self, answer: object) -> str | None:
         """Read the words of the doubt that an answer carries: the message that flags it.

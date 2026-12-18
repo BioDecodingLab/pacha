@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from typing import Final
 
 from pacha.shared_kernel.dtos import MediaSummary, MediaView
-from pacha.shared_kernel.enumerations import MediaFileStatus, MediaKind
+from pacha.shared_kernel.enumerations import FileState, MediaFileStatus, MediaKind
 from pacha.shared_kernel.identifiers import BatchId, MediaId, SequenceId
 
 MEDIA_TIME: Final = dt.datetime(2030, 1, 7, 9, 30, tzinfo=dt.UTC)
@@ -26,6 +26,8 @@ class FakeMedia:
         local: The bytes of each batch's media that this computer holds.
         kinds: The kind of each medium that is no still; every other medium is a still.
         statuses: Why each medium that the test marked cannot be shown; the others show.
+        states: The state of the file of each medium that the test marked; the others have none,
+            as a medium whose file never changed.
         here: The sequences whose media this computer holds.
     """
 
@@ -34,6 +36,7 @@ class FakeMedia:
     local: dict[BatchId, int] = field(default_factory=dict)
     kinds: dict[MediaId, MediaKind] = field(default_factory=dict)
     statuses: dict[MediaId, MediaFileStatus] = field(default_factory=dict)
+    states: dict[MediaId, FileState] = field(default_factory=dict)
     here: set[SequenceId] = field(default_factory=set)
 
     def media_order(self, sequence: SequenceId) -> tuple[MediaId, ...]:
@@ -72,7 +75,7 @@ class FakeMedia:
                 medium=medium,
                 kind=self.kinds.get(medium, MediaKind.STILL),
                 taken_at=MEDIA_TIME,
-                state=None,
+                state=self.states.get(medium),
             )
             for medium in self.orders.get(a_sequence, ())
         ]

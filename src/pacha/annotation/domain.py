@@ -86,7 +86,6 @@ from pacha.shared_kernel.dtos import (
     FieldAlphaFigure,
     FieldAnswer,
     FieldAsAsked,
-    FieldLeavingFinal,
     FieldNeed,
     FieldOutcome,
     FieldStanding,
@@ -194,7 +193,6 @@ from pacha.shared_kernel.enumerations import (
     FinalKind,
     Flank,
     HandBackReason,
-    HoldingLostReason,
     IndividualAnswerKind,
     IndividualState,
     InterfaceLanguage,
@@ -4859,20 +4857,6 @@ class FieldOfASequence:
         """
         raise NotImplementedError
 
-    def holding_lost_reason(self, member: PersonId) -> HoldingLostReason:
-        """Delegated query: answers from the data this object holds, changing nothing.
-
-        Steps that call it: get_field_holding 3.
-        """
-        raise NotImplementedError
-
-    def escalation_records(self) -> list[EscalationRecord]:
-        """Delegated query: answers from the data this object holds, changing nothing.
-
-        Steps that call it: list_escalation_history 3.
-        """
-        raise NotImplementedError
-
     def readable_messages(self, member: PersonId) -> "list[Message]":
         """Delegated query: answers from the data this object holds, changing nothing.
 
@@ -4891,13 +4875,6 @@ class FieldOfASequence:
         """Derived query: computes its answer from stored data and changes nothing.
 
         Steps that call it: list_unreplied_final_doubts 3.1.
-        """
-        raise NotImplementedError
-
-    def would_leave_final(self, answers: set[Answer]) -> FieldLeavingFinal | None:
-        """Delegated query: answers from the data this object holds, changing nothing.
-
-        Steps that call it: list_fields_leaving_final 3.
         """
         raise NotImplementedError
 
@@ -5176,20 +5153,6 @@ class FieldOfASequence:
         """Delegated query: answers from the data this object holds, changing nothing.
 
         Steps that call it: list_tracks 3.3.
-        """
-        raise NotImplementedError
-
-    def accepts_escalation_to(self, person: PersonId) -> bool:
-        """Derived query: computes its answer from stored data and changes nothing.
-
-        Steps that call it: list_escalation_candidates 4.
-        """
-        raise NotImplementedError
-
-    def has_answer_or_flag_from(self, person: PersonId) -> bool:
-        """Derived query: computes its answer from stored data and changes nothing.
-
-        Steps that call it: list_escalation_candidates 4.2.
         """
         raise NotImplementedError
 

@@ -173,6 +173,7 @@ from pacha.shared_kernel.values import (
     PersonReading,
     PersonView,
     QueuedTask,
+    RoleHolder,
     Schedule,
     SequenceFacts,
     SequenceReading,
@@ -3246,6 +3247,40 @@ class PeopleView(ReadOnlyView):
             status=PersonStatus(str(status)),
             roles_in_force=frozenset(self.roles_in_force(person)),
         )
+
+    def active_holders(self, roles: frozenset[Role]) -> list[RoleHolder]:
+        """Read the active people who hold one of the roles in force, one entry for each role.
+
+        Annotation asks it to list who may take an escalated field (UC-19 E1), since the owner's
+        file alone knows each person's standing and grants. The entries come in the order of the
+        people's display names, then of their identifiers, so a screen lists them the same way on
+        every computer.
+
+        Args:
+            roles: The roles that make a person a candidate, such as expert and specialist.
+
+        Returns:
+            One holder for each active person and each of her roles in force that is among the
+            ones asked.
+
+        Raises:
+            TimeSourceError: When a grant has an end date and the clock states no time; the error
+                is the clock's own, and the local API answers 503.
+        """
+        rows = self._owner_file.rows(
+            'SELECT "id", "display_name" FROM "person" WHERE "status" = ?',
+            (PersonStatus.ACTIVE.value,),
+        )
+        holders = [
+            RoleHolder(
+                person=PersonId(UUID(str(identifier))),
+                display_name="" if name is None else str(name),
+                role=role,
+            )
+            for identifier, name in rows
+            for role in self.roles_in_force(PersonId(UUID(str(identifier)))) & roles
+        ]
+        return sorted(holders, key=lambda one: (one.display_name, str(one.person), one.role.value))
 
     def get_active_people(self) -> list[ActivePerson]:
         """Read every active person with the roles she holds now, for the distribution of batches.

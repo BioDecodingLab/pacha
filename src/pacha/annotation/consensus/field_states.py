@@ -319,6 +319,31 @@ class FieldStates:
         judged = judge(before, setup.shape, in_force, (), setup.detector, moves=moves)
         return judged.state is FieldState.FINAL
 
+    def final_without(
+        self, field: FieldOfASequenceId, answers: frozenset[ObservationId]
+    ) -> bool | None:
+        """Tell whether a field would stay Final if some answers no longer counted.
+
+        A coordinator reads it before she excludes a person's answers, which return the fields
+        that stop being Final to the people who answer them again (UC-36 V12.1, D-914). The replay
+        judges the answers that remain under the versions of the rule in force now and writes
+        nothing.
+
+        Args:
+            field: The identifier of the field of the sequence.
+            answers: The answers that would be excluded; one that this field lacks changes nothing.
+
+        Returns:
+            True when the remaining answers make the field Final, False when they do not, and None
+            when the file holds no such field or its organisation has no rule yet.
+        """
+        setup = self._setup(field)
+        if setup is None:
+            return None
+        remaining = [given for given in setup.answers if given.answer not in answers]
+        judged = judge(remaining, setup.shape, setup.versions, setup.not_counted, setup.detector)
+        return judged.state is FieldState.FINAL
+
     def _waits(self, field: FieldOfASequenceId, answer: ObservationId) -> bool:
         # An answer's row exists from its first handing, with no arrival until its record's file
         # is stamped (D-1091).

@@ -98,6 +98,7 @@ _KEEP_SIZE: Final = (
 )
 _LAST_SIZE: Final = "SELECT size FROM last_batch_size WHERE coordinator = ? AND kind = ?"
 _CLOSE_GUIDE: Final = "INSERT OR IGNORE INTO closed_guide (person) VALUES (?)"
+_GUIDE_CLOSED: Final = "SELECT 1 FROM closed_guide WHERE person = ?"
 # An annotator sets aside whole sequences of an annotation batch only (UC-02 V11.1), so her kept
 # answers belong to the assignment through the sequences that its batch holds by membership.
 _ANSWERS_OF: Final = (
@@ -665,6 +666,17 @@ class LocalWorkTables:
         """
         with self._own.transaction() as connection:
             connection.execute(_CLOSE_GUIDE, (str(person),))
+
+    def guide_closed(self, person: PersonId) -> bool:
+        """Tell whether a person skipped or finished the guide on this computer (UC-02 V18.1).
+
+        Args:
+            person: The person.
+
+        Returns:
+            True once ``mark_guide_closed`` kept her mark.
+        """
+        return self._own.connection.execute(_GUIDE_CLOSED, (str(person),)).fetchone() is not None
 
     def last_batch_size(self, coordinator: PersonId, kind: BatchKind) -> int | None:
         """Give the batch size that a coordinator used last on this computer.
