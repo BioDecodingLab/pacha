@@ -92,6 +92,24 @@ class PublicModel:
         )
         return _key(self.source, self.name, self.version, self.size) == _key(*chosen)
 
+    def to_import(self) -> ModelToImport:
+        """Give the row that the import dialog offers for this line.
+
+        The row names the model and holds no weights file, because PACHA downloads the weights of
+        a public model from the address that only this table knows (UC-28 main.1). A person who
+        picks the row gives back the same four texts, which ``matches`` finds again.
+
+        Returns:
+            The model to import, with the line's source, name, version and size.
+        """
+        return ModelToImport(
+            public_source=self.source,
+            weights_file=None,
+            model_name=self.name,
+            model_version=self.version,
+            model_size=self.size,
+        )
+
 
 def _key(*texts: str | None) -> tuple[str, ...]:
     return tuple((text or "").strip().casefold() for text in texts)

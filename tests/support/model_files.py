@@ -163,6 +163,19 @@ def public_choice(line: PublicModel) -> ModelToImport:
     )
 
 
+def public_row(
+    source: str = SOURCE, name: str = "Net", version: str = "v1", size: str = "compact"
+) -> ModelToImport:
+    """Make the row that the import dialog lists for a public model, with no weights file."""
+    return ModelToImport(
+        public_source=source,
+        weights_file=None,
+        model_name=name,
+        model_version=version,
+        model_size=size,
+    )
+
+
 def file_choice(path: Path, *, name: str = "Own Detector") -> ModelToImport:
     """Make the choice of a person who gives a file."""
     return ModelToImport(

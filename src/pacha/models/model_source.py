@@ -187,6 +187,15 @@ class ModelSource:
         described = None if chosen is None else self._reader.describe(chosen)
         return [] if described is None else list(described.categories)
 
+    def public_models(self) -> list[ModelToImport]:
+        """Give the public models of the table, as the import dialog offers them.
+
+        Returns:
+            One row for each line of the table, in the table's order, with no weights file. The
+            call reads the table in memory and reaches no network (S12 of D-1061).
+        """
+        return [line.to_import() for line in self._table]
+
     def _choose(self, model_to_import: ModelToImport) -> PublicModel | Path | None:
         """Tell which of the two ways the choice takes: a line of the table, a file or neither.
 

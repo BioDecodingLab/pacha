@@ -101,6 +101,16 @@ class ModelSourcePort(Protocol):
         Steps that call it: list_proposed_category_mappings 2 and list_unmatched_categories 2.
         """
 
+    def public_models(self) -> list[ModelToImport]:
+        """Give the public models that this version of PACHA can download.
+
+        The table ships with the version, so the call reaches no network and changes nothing
+        (S12 of D-1061). The rows come in no set order; list_public_models sorts them.
+
+        Returns:
+            One row for each model of the table, with no weights file.
+        """
+
 
 class CloudStorePort(Protocol):
     """Hides the cloud store behind a protocol, so a test plugs in a fake.

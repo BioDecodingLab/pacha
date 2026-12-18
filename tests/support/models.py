@@ -153,6 +153,7 @@ class FakeOrganisations:
 
 
 @dataclasses.dataclass
+# pylint: disable-next=too-many-instance-attributes  # One attribute for each answer a test sets.
 class FakeSource:
     """A model source that knows the categories and the size of each model by its name.
 
@@ -164,6 +165,7 @@ class FakeSource:
         downloads: How the last download of each model ended, by model name.
         failing: The names of the models whose download stops before it ends.
         folders: The model that each stored model's folder holds, by the model's identifier.
+        public: The rows of the table of public models, in the order that the test set.
     """
 
     categories: dict[str, tuple[str, ...]] = dataclasses.field(default_factory=dict)
@@ -173,6 +175,7 @@ class FakeSource:
     downloads: dict[str, DownloadOutcome] = dataclasses.field(default_factory=dict)
     failing: set[str] = dataclasses.field(default_factory=set)
     folders: dict[ModelId, ModelToImport] = dataclasses.field(default_factory=dict)
+    public: list[ModelToImport] = dataclasses.field(default_factory=list)
 
     def check_runnable(self, model_to_import: ModelToImport) -> bool:
         """Tell whether the test marked the model's file broken."""
@@ -197,6 +200,10 @@ class FakeSource:
     def categories_of(self, model_to_import: ModelToImport) -> list[str]:
         """Give the categories that the test set, those of a detector by default."""
         return list(self.categories.get(model_to_import.model_name, DETECTOR_CATEGORIES))
+
+    def public_models(self) -> list[ModelToImport]:
+        """Give the rows that the test set, which the table of a release would hold."""
+        return list(self.public)
 
 
 @dataclasses.dataclass

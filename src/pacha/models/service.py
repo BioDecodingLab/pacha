@@ -82,6 +82,7 @@ from pacha.models.rules import (
     listing_order,
     mapping_lines,
     megabytes,
+    public_order,
     unmapped_categories,
     validation_failures,
 )
@@ -3846,7 +3847,8 @@ class Models:
             model_version: the model's version in the table.
             model_size: the model's size in the table; each size is a model of its own (D-818).
         """
-        raise NotImplementedError
+        del ml_practitioner  # The local API offers the screen to an ML practitioner only (D-190).
+        return sorted(self._ports.source.public_models(), key=public_order)
 
     def list_recomputed_proposals(
         self, annotator: PersonId, sequence: SequenceId
