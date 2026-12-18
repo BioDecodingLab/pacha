@@ -106,6 +106,8 @@ INVITEES: Final[Mapping[str, Invitee]] = {
     "Nuria": Invitee("Nuria Bosch", StorageAccountId("nuria.bosch@example.org"), "Nuria B."),
     "Óscar": Invitee("Óscar Font", StorageAccountId("oscar.font@example.org"), "Óscar F."),
     "Alba": Invitee("Alba Ferrer", StorageAccountId("alba.ferrer@example.org"), "Alba F."),
+    "Hugo": Invitee("Hugo Lara", StorageAccountId("hugo.lara@example.org"), "Hugo L."),
+    "Irene": Invitee("Irene Moll", StorageAccountId("irene.moll@example.org"), "Irene M."),
 }
 """Each invited person by the first name that the steps give her."""
 

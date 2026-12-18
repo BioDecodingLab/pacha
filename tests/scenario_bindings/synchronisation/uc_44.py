@@ -8,14 +8,14 @@ more flows adds its part's import and its table to ``_PARTS``. The following par
 - uc_44_invited binds the main flow and V7, her computer's disk is not locked.
 - uc_44_join binds V4, she already has a record and signs in on another computer; V5, PACHA finds
   the folders of several organisations; and V6, another organisation shares its folder later.
+- uc_44_folders binds E5, the founding record carries no valid signature of its founder; and E12,
+  no shared folder with a founding record matches her join code.
 
 Every other flow reports pending and names the task that binds it, each flow named by its title
 in UC-44:
 
 - Q-S7-REFUSE binds E2, her account matches no member; E3, the storage has no accounts; and E15,
   her key registration comes from an account that is not her contact.
-- Q-S7-FOLDERS binds E5, the founding record carries no valid signature of its founder; and E12,
-  no shared folder with a founding record matches her join code.
 - Q-S7-NAMES binds E13, two members took the same display name, and orders the clash by the
   record series (D-933).
 - SW2 binds the other flows.
@@ -26,10 +26,14 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Final
 
-from tests.scenario_bindings.synchronisation import uc_44_invited, uc_44_join
+from tests.scenario_bindings.synchronisation import uc_44_folders, uc_44_invited, uc_44_join
 from tests.scenario_bindings.synchronisation.uc_44_world import SignUpWorld, Steps
 
-_PARTS: Final[tuple[Steps, ...]] = (uc_44_invited.INVITED, uc_44_join.JOIN)
+_PARTS: Final[tuple[Steps, ...]] = (
+    uc_44_invited.INVITED,
+    uc_44_join.JOIN,
+    uc_44_folders.FOLDERS,
+)
 """The tables of the parts of the binding."""
 
 # The task that binds each flow that no part binds yet, as the planner split UC-44 (D-1114). A
@@ -39,8 +43,6 @@ _TASK_OF_FLOW: Final[dict[str, str]] = {
     "E2": "Q-S7-REFUSE",
     "E3": "Q-S7-REFUSE",
     "E15": "Q-S7-REFUSE",
-    "E5": "Q-S7-FOLDERS",
-    "E12": "Q-S7-FOLDERS",
     "E13": "Q-S7-NAMES",
 }
 _OTHER_FLOWS_TASK: Final = "SW2"

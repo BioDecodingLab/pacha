@@ -62,6 +62,29 @@ STRANGER: Final = "a former volunteer"
 DRIVE: Final = "Shared with me"
 
 
+def shared_folder(organisation_name: str, sharer: str, tag: str) -> SharedFolder:
+    """Name the shared folder that ``write_folder`` writes for an organisation's name.
+
+    Args:
+        organisation_name: The name in the folder's name «PACHA · name».
+        sharer: The person who shares the folder, as the storage reports her.
+        tag: The folder that holds it, which keeps two folders of one name apart.
+
+    Returns:
+        The shared folder with its sharer.
+    """
+    root = f"{DRIVE}/{tag}/{folder_name_of(organisation_name)}"
+    return SharedFolder(folder=f"{root}/{SHARED_FOLDER}", shared_by=sharer)
+
+
+_FORGED_TAG: Final = "forged"
+_LOOK_ALIKE_TAG: Final = "look-alike"
+FORGED_FOLDER: Final = shared_folder(ORGANISATION, FORGER, _FORGED_TAG)
+"""The folder whose founding record a forger wrote without the founder's key (UC-44 E5)."""
+LOOK_ALIKE_FOLDER: Final = shared_folder(LOOK_ALIKE, STRANGER, _LOOK_ALIKE_TAG)
+"""The look-alike organisation's folder, founded under its own key (UC-44 E12)."""
+
+
 @dataclass(frozen=True, slots=True)
 class SharedScene:
     """The three shared folders of the store and the codes that the person may paste.
@@ -96,21 +119,55 @@ def share_folders(world: FoundingWorld, account: StorageAccountId) -> SharedScen
         The folders and the two codes.
     """
     valid = write_folder(world, (ORGANISATION_ID, ORGANISATION), SHARER, "valid")
-    forged = write_folder(world, (ORGANISATION_ID, ORGANISATION), FORGER, "forged", broken=True)
-    look_alike = write_folder(world, (LOOK_ALIKE_ID, LOOK_ALIKE), STRANGER, "look-alike")
-    world.console.shared[account] = [valid[0], forged[0], look_alike[0]]
+    forged = write_forged_folder(world, ORGANISATION_ID)
+    look_alike = write_look_alike_folder(world)
+    folders = [valid[0], FORGED_FOLDER, LOOK_ALIKE_FOLDER]
+    world.console.shared[account] = list(folders)
     # The founder's own account sees the same folders, so the founder may be offered them.
-    world.console.shared[founder_account()] = [valid[0], forged[0], look_alike[0]]
+    world.console.shared[founder_account()] = list(folders)
     organisation = read_body(FoundingBody, valid[1].records[0]).organisation
     return SharedScene(
         valid=valid[0],
-        forged=forged[0],
-        look_alike=look_alike[0],
+        forged=FORGED_FOLDER,
+        look_alike=LOOK_ALIKE_FOLDER,
         code=code_for(valid[1], organisation),
-        forged_code=code_for(forged[1], organisation),
+        forged_code=code_for(forged, organisation),
         organisation=organisation,
-        look_alike_organisation=read_body(FoundingBody, look_alike[1].records[0]).organisation,
+        look_alike_organisation=read_body(FoundingBody, look_alike.records[0]).organisation,
     )
+
+
+def write_forged_folder(world: FoundingWorld, organisation: OrganisationId) -> FoundingFile:
+    """Write into ``FORGED_FOLDER`` a founding file whose signature no longer checks (UC-44 E5).
+
+    The forger copies the organisation's name and identifier, so only the signature tells the
+    folder from the organisation's own (D-268).
+
+    Args:
+        world: The computer, whose fake store receives the folder.
+        organisation: The organisation whose identifier the forged record names.
+
+    Returns:
+        The founding file as the forger wrote it, before he broke its signature.
+    """
+    named = (organisation, ORGANISATION)
+    return write_folder(world, named, FORGER, _FORGED_TAG, broken=True)[1]
+
+
+def write_look_alike_folder(world: FoundingWorld) -> FoundingFile:
+    """Write into ``LOOK_ALIKE_FOLDER`` a valid founding file of the look-alike (UC-44 E12).
+
+    Its founder founded it under his own key and gave it an identifier of its own, so its record
+    checks and matches no code of the organisation (D-772).
+
+    Args:
+        world: The computer, whose fake store receives the folder.
+
+    Returns:
+        The founding file.
+    """
+    named = (LOOK_ALIKE_ID, LOOK_ALIKE)
+    return write_folder(world, named, STRANGER, _LOOK_ALIKE_TAG)[1]
 
 
 def code_for(written: FoundingFile, organisation: OrganisationId) -> str:
@@ -154,13 +211,13 @@ def write_folder(
         The shared folder and its founding file.
     """
     organisation, name = named
-    root = f"{DRIVE}/{tag}/{folder_name_of(name)}"
-    shared = f"{root}/{SHARED_FOLDER}"
-    written = founding_file(shared, organisation_name=name, organisation=organisation)
+    shared = shared_folder(name, sharer, tag)
+    root = shared.folder.removesuffix(f"/{SHARED_FOLDER}")
+    written = founding_file(shared.folder, organisation_name=name, organisation=organisation)
     content = with_broken_signature(written.content) if broken else written.content
     world.cloud.make_folders(root, (SHARED_FOLDER,))
     world.cloud.write_file(record_path(root), content)
-    return SharedFolder(folder=shared, shared_by=sharer), written
+    return shared, written
 
 
 def binding(
