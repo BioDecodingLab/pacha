@@ -786,6 +786,8 @@ def test_the_reading_gives_every_attribute_that_the_rows_and_the_versions_hold(
             becoming=lambda each: dataclasses.replace(
                 each, retired=True, readers=FieldReaders.COORDINATORS_ONLY
             ),
+            # Only a coordinator's version may restrict the field (UC-43 V5, QA-5).
+            author=COORDINATOR,
         )
         later_short = short_record.model_copy(
             update={

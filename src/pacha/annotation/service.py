@@ -170,6 +170,11 @@ from pacha.annotation.escalation_records import fields_handed_on, held_fields
 from pacha.annotation.field_changes import FieldChange
 from pacha.annotation.field_deletions import refuse_deleting_field, refuse_deleting_value
 from pacha.annotation.field_reads import FieldReads
+from pacha.annotation.field_restrictions import (
+    refuse_changing_readers,
+    refuse_lifting,
+    refuse_restricting,
+)
 from pacha.annotation.field_rules import (
     GroupKey,
     GroupName,
@@ -212,6 +217,7 @@ from pacha.annotation.review_reads import ReviewReads
 from pacha.annotation.reviewing import AnswerRow, HeldRow, MessageRow
 from pacha.annotation.rule_records import RuleReads
 from pacha.annotation.subscriber import find_field_of_a_sequence
+from pacha.annotation.value_replacements import refuse_replacing
 from pacha.annotation.value_tables import (
     Part,
     TableRows,
@@ -1888,8 +1894,16 @@ class Annotation:
             field: An observation field with this identifier exists (UC-43 main-update.1, UC-43
                 main-delete.1).
             readers: The contract states no precondition on this argument.
+
+        A call that comes round the screen is refused as an invalid input when the field is not
+        restricted or the new readers are every member, which only a lift gives.
         """
-        raise NotImplementedError
+        a_field = self._find_observation_field(field)
+        refuse_changing_readers(a_field, readers)
+        now = self._clock.now()
+        changed = a_field.change_readers(readers, made_at=now)
+        self._outbox.append(self._version_record(changed, coordinator, now))
+        self._fields_read[(coordinator, field)] = changed.record
 
     def clear_proposals(self, annotator: PersonId, sequence: SequenceId) -> None:
         """Removes every track of the sequence from the annotator's work at once.
@@ -6063,8 +6077,16 @@ class Annotation:
                 pre).
             field: An observation field with this identifier exists (UC-43 main-update.1, UC-43
                 main-delete.1).
+
+        A call that comes round the screen is refused as an invalid input when the field is not
+        restricted.
         """
-        raise NotImplementedError
+        a_field = self._find_observation_field(field)
+        refuse_lifting(a_field)
+        now = self._clock.now()
+        lifted = a_field.change_readers(FieldReaders.EVERY_MEMBER, made_at=now)
+        self._outbox.append(self._version_record(lifted, coordinator, now))
+        self._fields_read[(coordinator, field)] = lifted.record
 
     def lift_not_public_mark(self, coordinator: PersonId, medium: MediaId) -> None:
         """Lifts the mark not public from a medium that shows no person or vehicle.
@@ -8326,7 +8348,10 @@ class Annotation:
     ) -> None:
         """Replaces several values by one, and keeps the old ones as replaced.
 
-        Use-case steps: UC-43 V3.1.
+        A call that comes round the screen is refused as an invalid input when the field is fixed or
+        takes no values, a merged value does not belong to the field, she merges no value, or the
+        new value lacks its name, or its scientific name for the species field. Use-case steps:
+        UC-43 V3.1.
 
         Preconditions:
             P4: The field takes a list of values, is not fixed and is not hidden from her (UC-43
@@ -8369,7 +8394,7 @@ class Annotation:
             NameAlreadyHeld: Another field, or another value of the field that she does not merge,
                 holds the name of the new value; retired ones count (UC-43 E1, I-72).
         """
-        raise NotImplementedError
+        self._replace_values(member, field, replaced_values, [new_value], exempt=replaced_values)
 
     def open_field_answers(
         self, coordinator: PersonId, fields_of_a_sequence: set[FieldOfASequenceId]
@@ -9307,7 +9332,30 @@ class Annotation:
             DependentFieldsNotRestricted: Other current fields depend on the field and are not
                 restricted with the same readers (UC-43 E12, QA-0).
         """
-        raise NotImplementedError
+        a_field = self._find_observation_field(field)
+        reads = FieldReads(self._own.connection)
+        refuse_restricting(
+            a_field, readers, agreeing_answers, warning_confirmed=warning_confirmed, reads=reads
+        )
+        a_rule = self._find_rule_in_force(
+            self._need(self._people, "the people view").organisation_of(coordinator)
+        )
+        now = self._clock.now()
+        restricted = a_field.change_readers(readers, made_at=now)
+        # The setting belongs to the version that restricts, so it counts only while that version
+        # does (D-370); the blanked answers are those that the shared folder still shows in full.
+        setting = a_rule.restrict_field(
+            restricted, agreeing_answers, restriction=restricted.record, made_at=now
+        )
+        blankings = (
+            restricted.blank_answers(reads.answers_of(field), made_at=now) if blank_answers else []
+        )
+        self._outbox.append(
+            self._version_record(restricted, coordinator, now),
+            self._own_record(setting, coordinator, now),
+            *(self._version_record(each, coordinator, now) for each in blankings),
+        )
+        self._fields_read[(coordinator, field)] = restricted.record
 
     def return_to_calibration(self, coordinator: PersonId, target: CalibrationId | None) -> None:
         """Creates a new calibration from earlier or starting values.
@@ -9586,7 +9634,10 @@ class Annotation:
     ) -> None:
         """Replaces one value by several, and keeps the old one as replaced.
 
-        An example is a species that taxonomy splits. Use-case steps: UC-43 V3.1.
+        An example is a species that taxonomy splits. A call that comes round the screen is refused
+        as an invalid input when the field is fixed or takes no values, the value does not belong to
+        the field, she gives no new value, or a new value lacks its name, or its scientific name for
+        the species field. Use-case steps: UC-43 V3.1.
 
         Preconditions:
             P4: The field takes a list of values, is not fixed and is not hidden from her (UC-43
@@ -9629,7 +9680,7 @@ class Annotation:
             NameAlreadyHeld: Another field, or another value of the field, holds the name of a new
                 value; retired ones count (UC-43 E1, I-72).
         """
-        raise NotImplementedError
+        self._replace_values(member, field, {replaced_value}, new_values, exempt=frozenset())
 
     def supersede_earlier_answer(
         self, annotator: PersonId, sequence: SequenceId, field: ObservationFieldId
@@ -13922,6 +13973,57 @@ class Annotation:
             **held,
             **{(group.rank, normal_wording(group.name)): group.id for group in new},
         }
+
+    def _replace_values(
+        self,
+        member: PersonId,
+        field: ObservationFieldId,
+        replaced: set[FieldValueId],
+        drafts: list[ValueDraft],
+        *,
+        exempt: Collection[FieldValueId],
+    ) -> None:
+        """Retire the values of a merge or a split and add the values that replace them.
+
+        The two acts differ only in which names the new values may take, so one sequence serves
+        both: the new values, the retirements that name them and, for the species field, the
+        settings that the new species take from what they replace (UC-43 V3).
+
+        Args:
+            member: The expert or coordinator who merges or splits.
+            field: The field that holds the values.
+            replaced: The values to retire.
+            drafts: The new values.
+            exempt: The values whose names the new values may take; those that a merge joins.
+        """
+        a_field = self._find_observation_field(field)
+        reads = FieldReads(self._own.connection)
+        refuse_replacing(a_field, replaced, drafts, exempt=exempt, reads=reads)
+        the_organisation = self._need(self._people, "the people view").organisation_of(member)
+        now = self._clock.now()
+        # Only the groups that the species list holds are joined: a merge or a split writes no
+        # group, as the sequence diagrams show (UC-43 V3, D-768).
+        is_species = a_field.kind is FieldKind.SPECIES
+        values = a_field.add_values(
+            drafts,
+            added_at=now,
+            first_position=len(a_field.values),
+            groups=reads.listed_groups(the_organisation) if is_species else {},
+        )
+        records = [
+            *(self._version_record(each, member, now) for each in values),
+            *(
+                self._version_record(each, member, now)
+                for each in a_field.retire_values(replaced, values, made_at=now)
+            ),
+        ]
+        if is_species:
+            a_rule = self._find_rule_in_force(the_organisation)
+            records.extend(
+                self._own_record(each, member, now)
+                for each in a_rule.add_species_settings(values, replaced, made_at=now)
+            )
+        self._outbox.append(*records)
 
     def _find_held_names(self, names: set[str], field: ObservationFieldId) -> set[str]:
         """Derived query: computes its answer from stored data and changes nothing.

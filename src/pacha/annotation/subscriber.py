@@ -156,15 +156,17 @@ from pacha.annotation.escalation_records import (
     NoFirstVersion,
 )
 from pacha.annotation.field_records import (
+    FIELD_CONSENSUS_SETTING,
     FIELD_TABLES,
     FIELD_VALUE,
     NUMBER_FIELD_SETTING,
     OBSERVATION_FIELD,
     SPECIES,
+    SPECIES_CONSENSUS_SETTING,
     FieldRows,
     FieldValueHandler,
-    NumberFieldSettingHandler,
     ObservationFieldHandler,
+    SettingHandler,
 )
 from pacha.annotation.media_records import (
     CARD_MEDIUM,
@@ -1406,6 +1408,14 @@ def _time_limit(value: object) -> int | None:
     return None if value is None else int(str(value))
 
 
+def _answer_handler(coordinators: CoordinatorsInForce | None = None) -> HandlerFactory[OwnFile]:
+    # The answer's handler is the one that reads the coordinators, since a blanking counts only
+    # from an author who was a coordinator at its arrival (UC-43 E8). The table below and the
+    # composition of its entries both take the handler from here, so one edit changes both
+    # (C13 of D-1066).
+    return partial(RoleAtArrival.over, partial(AnswerHandler, coordinators=coordinators))
+
+
 # The record types whose handling changes what the consensus rule reads, each with the handler of
 # its own rows and the fields of a sequence it touches. The subscriber composes each with the
 # judge of pacha.annotation.consensus.field_states, which derives those fields' states again and
@@ -1416,7 +1426,7 @@ JUDGED: Final[Mapping[str, tuple[HandlerFactory[OwnFile], TouchedFields]]] = Map
     {
         FOUNDING_RECORD: (FoundingRecordHandler, ruled_fields),
         ConsensusRule.record_type: (ConsensusRuleHandler, versioned_fields),
-        ANSWER: (partial(RoleAtArrival.over, AnswerHandler), answered_field),
+        ANSWER: (_answer_handler(), answered_field),
         MESSAGE: (MessageHandler, flagged_field),
         FIELD_OF_A_SEQUENCE: (FieldOfASequenceHandler, recorded_field),
         RemovalRecord.record_type: (RemovalHandler, ended_fields),
@@ -1429,18 +1439,29 @@ JUDGED: Final[Mapping[str, tuple[HandlerFactory[OwnFile], TouchedFields]]] = Map
 )
 
 
-def judged_handlers(experts: ExpertsInForce | None) -> dict[str, HandlerFactory[OwnFile]]:
+def judged_handlers(
+    experts: ExpertsInForce | None, coordinators: CoordinatorsInForce | None = None
+) -> dict[str, HandlerFactory[OwnFile]]:
     """Compose each handler of ``JUDGED`` with the consensus rule.
 
     Args:
         experts: Reads the experts on hand when each answer arrived, which the waiver of an
             absent expert needs (D-273, D-947); None where no reader is wired.
+        coordinators: Tells whether the author of a blanking of answers was a coordinator at its
+            arrival (UC-43 E8); None where no reader is wired, and then no blanking counts.
 
     Returns:
         One factory per record type of ``JUDGED``.
     """
+    # The answer's entry gets the reader of the coordinators, and every other entry comes from the
+    # table as it is (C12 of D-1066).
     return {
-        kind: partial(FieldJudge.over, factory, touched, experts=experts)
+        kind: partial(
+            FieldJudge.over,
+            _answer_handler(coordinators) if kind == ANSWER else factory,
+            touched,
+            experts=experts,
+        )
         for kind, (factory, touched) in JUDGED.items()
     }
 
@@ -1497,7 +1518,9 @@ HANDLERS: Final[Mapping[str, HandlerFactory[OwnFile]]] = MappingProxyType(
         OBSERVATION_FIELD: ObservationFieldHandler,
         FIELD_VALUE: FieldValueHandler,
         SPECIES: FieldValueHandler,
-        NUMBER_FIELD_SETTING: NumberFieldSettingHandler,
+        NUMBER_FIELD_SETTING: SettingHandler,
+        FIELD_CONSENSUS_SETTING: SettingHandler,
+        SPECIES_CONSENSUS_SETTING: SettingHandler,
         TaxonomicGroup.record_type: TaxonomicGroupHandler,
         ThreatCategoryProposal.record_type: ThreatCategoryProposalHandler,
         TRACK: TrackHandler,
@@ -1615,13 +1638,17 @@ class AnnotationSubscriber:
         # Every other handler comes from the table as it is.
         factories: dict[str, HandlerFactory[OwnFile]] = {
             **HANDLERS,
-            **judged_handlers(experts),
+            **judged_handlers(experts, coordinators),
             BatchAssignment.record_type: partial(assignment_handler, limits=limits),
             REASSIGNMENT: partial(reassignment_handler, limits=limits),
             ThreatCategoryProposal.record_type: partial(
                 ThreatCategoryProposalHandler, people=people
             ),
             NOT_PUBLIC_MARK: partial(NotPublicMarkHandler, coordinators=coordinators),
+            # A change of readers and a blanking of answers count from an author who was a
+            # coordinator at the arrival, since the arrival check admits the types from every role
+            # that writes them (UC-43 V5, V7, QA-5, D-190).
+            OBSERVATION_FIELD: partial(ObservationFieldHandler, coordinators=coordinators),
         }
         self.subscriber: Final = Subscriber.over(Module.ANNOTATION, own, factories, REBUILT)
 

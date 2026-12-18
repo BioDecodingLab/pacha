@@ -23,7 +23,7 @@ them changes no row, since one wrong body must not hold back every record behind
 
 import json
 import uuid
-from typing import Final
+from typing import Final, Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, ValidationError
 
@@ -65,6 +65,7 @@ NOT_PUBLIC_MARK: Final = NotPublicMark.record_type
 ANSWER_TABLES: Final = (
     "observation",
     "answer",
+    "answer_blanking",
     "observation_values",
     "answer_accepted_proposals",
     "answer_marking",
@@ -114,6 +115,13 @@ class _AnswerBody(_Body):
     # Only an expert's answer on the individual field names an individual or picks views.
     named_individual: IndividualId | None = None
     picked_views: tuple[MediaId, ...] = ()
+
+
+class _BlankingBody(_Body):
+    """The keys of a blanking's body, as AnswerBlanking.body writes them."""
+
+    blanked: Literal[True]
+    answer: ObservationId
 
 
 class _MessageBody(_Body):
@@ -193,13 +201,17 @@ class AnswerHandler:
     since her answers closed (D-717).
     """
 
-    def __init__(self, own: OwnFile) -> None:
-        """Keep the module's own file, which the subscriber's transaction has open.
+    def __init__(self, own: OwnFile, coordinators: CoordinatorsInForce | None = None) -> None:
+        """Keep the module's own file and the reader of the coordinators.
 
         Args:
-            own: The module's own file.
+            own: The module's own file, which the subscriber's transaction has open.
+            coordinators: Tells whether the author of a blanking was a coordinator at its arrival.
+                None says that no reader is wired, and then no blanking counts, since nothing
+                shows its author's right (UC-43 E8, QA-5).
         """
         self._connection = own.connection
+        self._coordinators = coordinators
 
     def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
         """Keep the answer's rows, then judge them once the record arrives.
@@ -208,6 +220,9 @@ class AnswerHandler:
             record: The answer's record; its verdict is None while it waits.
             arrival: The record's arrival key, or None while the record waits.
         """
+        if record.body.get("blanked") is True:
+            self._keep_blanking(record, arrival)
+            return
         body = _read(_AnswerBody, record)
         if body is None:
             return
@@ -217,9 +232,10 @@ class AnswerHandler:
         answer = str(record.identifier)
         self._write(answer, body)
         # A version of her own may have arrived before this record, and its mark and its opening
-        # wait for it.
+        # wait for it, as does a coordinator's blanking.
         self._settle_mark(answer)
         self._settle_opening(answer)
+        self._settle_blanking(answer)
         if arrival is None:
             return
         judged = self._connection.execute(
@@ -248,6 +264,43 @@ class AnswerHandler:
         # Complete (UC-19 E8.2). The escalation derives its state from the answers that count, and
         # the rows of this one are written by now, so an answer that does not count moves nothing.
         settle_escalation_of_answer(self._connection, str(to_column(body.assignment)))
+
+    def _keep_blanking(self, record: Record, arrival: ArrivalKey | None) -> None:
+        # A coordinator's version of the answer blanks it: the answer keeps counting, and only the
+        # shared folder loses its text (UC-43 E8, D-953). The version stays in the set of
+        # blankings until the arrival check or the people's roles refuse it, and a refusal is
+        # final, as a time mark's is: the handing of the version's waiting copy after it must not
+        # count it again. It waits beside the answer's row, which another record makes, so the
+        # blanking shows in any arrival order (D-1091, C52 of D-1079).
+        blanking = _read(_BlankingBody, record)
+        if blanking is None or record.superseded_record is None:
+            return
+        signed = arrival is None or (
+            self._coordinators is not None and self._coordinators.held_by(record.author, arrival)
+        )
+        counts = record.verdict is not Verdict.NOT_COUNTED and signed
+        self._connection.execute(
+            "INSERT INTO answer_blanking (id, answer, author, counts) VALUES (?, ?, ?, ?)"
+            " ON CONFLICT (id) DO UPDATE SET counts = MIN(counts, excluded.counts)",
+            (
+                str(record.identifier),
+                str(record.superseded_record),
+                to_column(record.author),
+                int(counts),
+            ),
+        )
+        self._settle_blanking(str(record.superseded_record))
+
+    def _settle_blanking(self, answer: str) -> None:
+        # The answer is blanked while one blanking of it counts or still waits, so every computer
+        # derives the mark from the same records. A blanking that waits for the answer's own
+        # record changes nothing until that record writes the row.
+        self._connection.execute(
+            "UPDATE answer SET blanked = EXISTS ("
+            " SELECT 1 FROM answer_blanking b WHERE b.answer = answer.id AND b.counts = 1)"
+            " WHERE id = ?",
+            (answer,),
+        )
 
     def _answers_closed(self, body: _AnswerBody) -> bool:
         # Her answers on a sequence close once the opening of her reply arrived, whichever field

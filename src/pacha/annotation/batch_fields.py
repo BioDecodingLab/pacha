@@ -25,7 +25,8 @@ class FieldHistory:
     """What the arrived versions of one field say about its dependencies and its end.
 
     Attributes:
-        ended: Whether a retirement or a deletion of the field arrived and counts.
+        ended: Whether a retirement or a deletion of the field arrived and counts, or the version
+            in force restricts it, which asks the field of no open batch (UC-43 V5).
         first: The fields that it depended on when it was made, or when PACHA gave it.
         now: The fields that its version in force depends on.
         ever: Every field that any version of it depended on, the first ones included.

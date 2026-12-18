@@ -17,6 +17,7 @@ from pacha.shared_kernel.dtos import (
     LocalisedText,
     ObservationFieldChange,
     ObservationFieldDraft,
+    SpeciesThreat,
     TextChange,
     ValueDraft,
 )
@@ -26,6 +27,7 @@ from pacha.shared_kernel.enumerations import (
     InterfaceLanguage,
     LevelOfMeasurement,
     TaxonRank,
+    ThreatCategory,
 )
 from pacha.shared_kernel.errors import InvalidInputError
 from pacha.shared_kernel.identifiers import FieldValueId, ObservationFieldId
@@ -703,3 +705,39 @@ def _path_to(
         if path is not None:
             return [start, *path]
     return None
+
+
+def most_threatened(
+    settings: Iterable[SpeciesThreat], values: Collection[FieldValueId]
+) -> SpeciesThreat | None:
+    """Pick the setting of the most threatened species among the values that a merge replaces.
+
+    A species is more threatened when either of its two categories stands higher on the scale of
+    ``ThreatCategory``, which runs from Extinct down to Not Evaluated, and a species with no
+    category stands below them all. Of two equal species the one that is sensitive wins, and then
+    the lower identifier, so that the same values always give the same setting (UC-43 V3, D-946).
+
+    Args:
+        settings: The threat settings of the rule version in force.
+        values: The values that the merge or the split replaces.
+
+    Returns:
+        The setting of the most threatened species among them; None when the version gives none of
+        them a setting.
+    """
+    held = {str(each) for each in values}
+    return min(
+        (each for each in settings if str(each.species) in held),
+        key=lambda each: (_severity(each), not each.sensitive, str(each.species)),
+        default=None,
+    )
+
+
+def _severity(setting: SpeciesThreat) -> int:
+    # The index on the scale of ThreatCategory; a missing category stands one place below its end
+    # (D-946).
+    scale = tuple(ThreatCategory)
+    return min(
+        scale.index(category) if category is not None else len(scale)
+        for category in (setting.iucn, setting.national)
+    )

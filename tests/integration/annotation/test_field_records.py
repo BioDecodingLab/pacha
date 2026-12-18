@@ -394,6 +394,8 @@ def test_a_new_version_changes_what_the_field_shows_and_who_it_depends_on(tmp_pa
                     retired=True,
                     readers=FieldReaders.COORDINATORS_ONLY,
                 ),
+                # Only a coordinator's version may restrict the field (UC-43 V5, QA-5).
+                author=COORDINATOR,
             )
         )
 

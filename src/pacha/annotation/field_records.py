@@ -41,6 +41,19 @@ module shows from what they keep:
   these rows when an answer arrives, and every computer must read the same rows then. The
   module's reads (``FieldReads``) hide what the author's waiting deletion removes instead.
 
+- A merge or a split retires the old values with a version that names the values that replace
+  them, and a value's name is no obstacle to the value that replaces it, since the merge may
+  keep one of the names it joins (UC-43 V3, I-72). The rows ``field_value_replacing_values`` follow
+  the versions in force.
+- A version that changes who may read a field counts only when its author was a coordinator at its
+  arrival, since the arrival check admits the type from every role that writes it (UC-43 V5, V7,
+  QA-5, D-190). A version that fails the test keeps no row, as a record that the arrival check
+  refuses, so it blocks no rival. A restricted field counts as ended for the open batches (UC-43
+  V5).
+- The agreeing answers of a restricted field and the threat categories of a new species are
+  their own records. A setting shows while the version it belongs to counts, so a restriction that
+  lost to a rival leaves no setting (D-370).
+
 Each handler then rebuilds the rows of the field from the versions that count. The rebuilt rows
 depend only on what the file keeps, so a second handing leaves the same rows (C52 of D-1079).
 """
@@ -60,18 +73,22 @@ from pacha.annotation.batch_fields import FieldHistory
 from pacha.annotation.batch_recount import AskedFieldRows, CompleteSequences
 from pacha.annotation.defaults import DEFAULT_FIELDS
 from pacha.annotation.domain import (
+    FieldConsensusSetting,
     FieldValue,
     NumberFieldSetting,
     ObservationField,
     Species,
+    SpeciesConsensusSetting,
     ThreatCategoryProposal,
     wording_from_json,
 )
 from pacha.annotation.field_rules import holds_name, is_given, names_of
+from pacha.annotation.ports import CoordinatorsInForce
 from pacha.annotation.rule_records import mark_species
 from pacha.annotation.versions import CatalogueVersion, chain_of, normal_wording
 from pacha.shared_kernel.enumerations import (
     FieldKind,
+    FieldReaders,
     TaxonRank,
     ThreatCategoryProposalState,
 )
@@ -95,6 +112,8 @@ SPECIES: Final = Species.record_type
 VALUE_TYPES: Final = (FIELD_VALUE, SPECIES)
 """The record types whose versions make a value: its first record may be a species."""
 NUMBER_FIELD_SETTING: Final = NumberFieldSetting.record_type
+FIELD_CONSENSUS_SETTING: Final = FieldConsensusSetting.record_type
+SPECIES_CONSENSUS_SETTING: Final = SpeciesConsensusSetting.record_type
 PROPOSAL: Final = ThreatCategoryProposal.record_type
 REMOVED: Final = "removed"
 """The key that only the body of a deletion holds, as ``RemovalRecord.body`` writes it."""
@@ -161,6 +180,18 @@ _ANSWERED_VALUE: Final = (
     "SELECT 1 FROM observation_values v JOIN answer a ON a.id = v.observation"
     " WHERE v.field_value = ? AND a.counted = 1 LIMIT 1"
 )
+# The rows of a setting that shows under its record's identifier, which a record that does not
+# count must leave, as a version does (D-370).
+_FORGET_SETTINGS_OF_RECORD: Final = (
+    "DELETE FROM field_consensus_setting WHERE id = ?",
+    "DELETE FROM species_consensus_setting WHERE id = ?",
+)
+# Only the settings that the field's own records gave go: each version of the consensus rule gives
+# the field a setting of its own, which the rule's handler keeps (A238).
+_FORGET_FIELD_SETTINGS: Final = (
+    "DELETE FROM field_consensus_setting WHERE observation_field = ? AND id IN"
+    " (SELECT entity FROM field_version WHERE record_type = ?)"
+)
 _VERSIONS_OF: Final = (
     "SELECT id, number, supersedes, arrived_stamp, counts, body FROM field_version WHERE entity = ?"
 )
@@ -190,6 +221,20 @@ def _is_creation(record: Record) -> bool:
     return record.superseded_record is None and int(str(record.body.get("version", 1))) == 1
 
 
+def _ends_by_restriction(body: Mapping[str, object]) -> bool:
+    # True while the version in force restricts the field to some readers (UC-43 V5, D-955). The
+    # caller shows only a field whose last version is no deletion, so the body names its readers.
+    return str(body["readers"]) != FieldReaders.EVERY_MEMBER.value
+
+
+def _is_replaced_by(
+    head: tuple[CatalogueVersion, dict[str, object]] | None, value: uuid.UUID
+) -> bool:
+    # A value that a merge or a split replaced holds no name against the value that replaces it,
+    # since the merge may keep one of the names it joins (UC-43 V3, I-72).
+    return head is not None and str(value) in listed_ids(head[1], "replaced_by")
+
+
 def _is_removed(head: tuple[CatalogueVersion, dict[str, object]] | None) -> bool:
     # A deletion is a version whose body holds the key of the thing it removes (UC-43 Delete).
     return head is not None and REMOVED in head[1]
@@ -212,6 +257,40 @@ def _json(value: object) -> str:
     # Sorted keys and no spaces give one text for one body, whatever its key order, so the live
     # file and a file rebuilt from the records hold the same bytes (C52 of D-1079).
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def _ends(body: Mapping[str, object]) -> bool:
+    # A field ends for the open batches when its version in force is deleted, retired or
+    # restricted to some readers (UC-43 Update step 4, Delete step 2, V5).
+    return (
+        REMOVED in body
+        or bool(body["retired"])
+        or str(body.get("readers", FieldReaders.EVERY_MEMBER.value))
+        != FieldReaders.EVERY_MEMBER.value
+    )
+
+
+def listed_ids(body: Mapping[str, object], name: str) -> tuple[str, ...]:
+    """Read the identifiers that a record's body lists under a key.
+
+    Args:
+        body: The record's body.
+        name: The key, such as ``replaced_by``.
+
+    Returns:
+        The identifiers as text, in the order the body gives them; none for a key that an earlier
+        version of the record does not write (D-1093).
+
+    Raises:
+        TypeError: The key holds something other than a list.
+    """
+    found = body.get(name)
+    if found is None:
+        return ()
+    if not isinstance(found, list):
+        message = f"a record lists the identifiers under {name!r}, not {found!r}"
+        raise TypeError(message)
+    return tuple(str(each) for each in found)
 
 
 def _optional_wording(body: Mapping[str, object], name: str) -> str | None:
@@ -389,12 +468,18 @@ class FieldRows:
         return bool(chain) and REMOVED in chain[-1][1]
 
     def forget_version(self, record: RecordId) -> None:
-        """Delete the row of a version whose record does not count.
+        """Delete the row of a version whose record does not count, and the setting row it showed.
+
+        A setting of a restricted field or of a new species shows under the identifier of its
+        record, so the rows of the field rebuilt afterwards would not find it among the versions
+        that they keep and would leave it (UC-43 V3, V5).
 
         Args:
             record: The version's record.
         """
         self._connection.execute("DELETE FROM field_version WHERE id = ?", (str(record),))
+        for statement in _FORGET_SETTINGS_OF_RECORD:
+            self._connection.execute(statement, (str(record),))
 
     def chain(
         self, entity: uuid.UUID, *, arrived_only: bool = False, waiting_deletion: bool = False
@@ -577,7 +662,10 @@ class FieldRows:
         names = [
             wording_from_json(head[1]["name"])
             for entity, head in heads.items()
-            if entity != value and head is not None and not _is_removed(head)
+            if entity != value
+            and head is not None
+            and not _is_removed(head)
+            and not _is_replaced_by(head, value)
         ]
         row = self._connection.execute(
             "SELECT camtrap_column FROM observation_field WHERE id = ?", (str(field),)
@@ -612,6 +700,7 @@ class FieldRows:
                 (SPECIES, str(field), str(value)),
             ).fetchall()
             if not _is_removed(heads.get(uuid.UUID(str(entity))))
+            and not _is_replaced_by(heads.get(uuid.UUID(str(entity))), value)
         ]
 
     def judge_waiting_creations(self) -> list[uuid.UUID]:
@@ -743,7 +832,7 @@ class FieldRows:
         self._show_values(field)
 
     def has_ended(self, field: uuid.UUID) -> bool:
-        """Tell whether a retirement or a deletion of the field arrived and counts.
+        """Tell whether a retirement, a deletion or a restriction of the field arrived and counts.
 
         Only the versions that arrived decide, since a retirement that waits is on its author's
         computer alone and every other computer would judge a batch without it (D-370).
@@ -752,16 +841,17 @@ class FieldRows:
             field: The field.
 
         Returns:
-            True when the version in force among the arrived ones retires or deletes the field.
+            True when the version in force among the arrived ones retires, deletes or restricts the
+            field.
         """
         chain = self.chain(field, arrived_only=True)
-        if not chain:
-            return False
-        body = chain[-1][1]
-        return REMOVED in body or bool(body["retired"])
+        return bool(chain) and _ends(chain[-1][1])
 
     def history(self, field: uuid.UUID) -> FieldHistory:
         """Give what the versions of a field that arrived say about its end and its dependencies.
+
+        A restricted field has ended for the open batches, which ask it no more (UC-43 V5). Its
+        lifting returns it to the batches that recorded it.
 
         Only the versions that arrived count, since a version that waits is on its author's
         computer alone and every other computer would judge a batch without it (D-370). A field
@@ -784,7 +874,7 @@ class FieldRows:
                 first = named
             ever |= named
         now = _depends_on(chain[-1][1]) if chain else first
-        ended = bool(chain) and (REMOVED in chain[-1][1] or bool(chain[-1][1]["retired"]))
+        ended = bool(chain) and _ends(chain[-1][1])
         return FieldHistory(ended=ended, first=first, now=now, ever=frozenset(ever))
 
     def _given_dependencies(self, field: uuid.UUID) -> frozenset[ObservationFieldId]:
@@ -819,6 +909,7 @@ class FieldRows:
         key = str(field)
         self._forget_values(field, keeps=lambda _value: False)
         self._connection.execute("DELETE FROM number_field_setting WHERE number_field = ?", (key,))
+        self._connection.execute(_FORGET_FIELD_SETTINGS, (key, FIELD_CONSENSUS_SETTING))
         self._connection.execute("DELETE FROM number_field WHERE id = ?", (key,))
         self._connection.execute(
             "DELETE FROM observation_field_dependents WHERE dependents = ?", (key,)
@@ -845,6 +936,11 @@ class FieldRows:
                 )
                 self._connection.execute("DELETE FROM species WHERE id = ?", (str(value),))
                 self._connection.execute(
+                    "DELETE FROM species_consensus_setting WHERE species = ? AND id IN"
+                    " (SELECT entity FROM field_version WHERE record_type = ?)",
+                    (str(value), SPECIES_CONSENSUS_SETTING),
+                )
+                self._connection.execute(
                     "DELETE FROM field_value_replacing_values"
                     " WHERE replaced_values = ? OR replacing_values = ?",
                     (str(value), str(value)),
@@ -860,6 +956,7 @@ class FieldRows:
             " AND id IN (SELECT entity FROM field_version WHERE record_type = ?)",
             (key, NUMBER_FIELD_SETTING),
         )
+        self._show_restriction(field)
         for entity, head in self.heads((NUMBER_FIELD_SETTING,), field).items():
             if head is None:
                 continue
@@ -879,6 +976,31 @@ class FieldRows:
                     key,
                 ),
             )
+
+    def _show_restriction(self, field: uuid.UUID) -> None:
+        # The agreeing answers show while the field is restricted, from the setting that the last
+        # restriction wrote. A setting counts only while the version that restricts the field
+        # counts, so a restriction that lost to a rival leaves none, and a lifting takes the
+        # setting away with the mark (UC-43 V5, V7, D-370).
+        key = str(field)
+        self._connection.execute(_FORGET_FIELD_SETTINGS, (key, FIELD_CONSENSUS_SETTING))
+        chain = self.chain(field)
+        if not chain or not _ends_by_restriction(chain[-1][1]):
+            return
+        place = {str(version.record): number for number, (version, _body) in enumerate(chain)}
+        written = [
+            (place[_text(head[1], "restriction")], entity, head[1])
+            for entity, head in self.heads((FIELD_CONSENSUS_SETTING,), field).items()
+            if head is not None and _text(head[1], "restriction") in place
+        ]
+        if not written:
+            return
+        _, entity, body = max(written, key=lambda each: (each[0], str(each[1])))
+        self._connection.execute(
+            "INSERT OR REPLACE INTO field_consensus_setting"
+            " (id, consensus_rule, observation_field, agreeing_answers) VALUES (?, ?, ?, ?)",
+            (str(entity), _text(body, "rule"), key, int(str(body["agreeing_answers"]))),
+        )
 
     def _show_species(self, value: uuid.UUID) -> None:
         # The taxon belongs to the record that carries it, the value's first, which no later
@@ -925,6 +1047,8 @@ class FieldRows:
                 ),
             )
             self._show_species(entity)
+        self._show_replacements(field, heads)
+        self._show_species_settings(field)
         # A species' value may arrive after the version of the rule that lists the species, so
         # the version in force marks the organisation's species once a field's values show
         # (D-948, C52 of D-1079).
@@ -934,6 +1058,53 @@ class FieldRows:
         if owner is not None:
             mark_species(self._connection, OrganisationId(uuid.UUID(str(owner[0]))))
         self._show_proposals(field)
+
+    def _show_replacements(
+        self,
+        field: uuid.UUID,
+        heads: dict[uuid.UUID, tuple[CatalogueVersion, dict[str, object]] | None],
+    ) -> None:
+        # Each retired value names the values that replace it, from its version in force. A link
+        # shows only for a replacing value whose row exists, so a new value that lost its name to
+        # a rival at its arrival leaves no link, and its old values stay retired (UC-43 V3, E1.1).
+        # A deletion's body lists no replacement, so a deleted value gets no link here.
+        self._connection.execute(
+            "DELETE FROM field_value_replacing_values WHERE replaced_values IN"
+            " (SELECT id FROM field_value WHERE field = ?)",
+            (str(field),),
+        )
+        for entity, head in heads.items():
+            if head is None:
+                continue
+            for replacing in listed_ids(head[1], "replaced_by"):
+                self._connection.execute(
+                    "INSERT OR IGNORE INTO field_value_replacing_values"
+                    " (replaced_values, replacing_values)"
+                    " SELECT ?, id FROM field_value WHERE id = ? AND field = ?",
+                    (str(entity), replacing, str(field)),
+                )
+
+    def _show_species_settings(self, field: uuid.UUID) -> None:
+        # A species takes the threat categories and the sensitive mark of what it replaced once
+        # its own row shows. The record of the setting names the rule version that holds it
+        # (UC-43 V3, D-946).
+        for entity, head in self.heads((SPECIES_CONSENSUS_SETTING,), field).items():
+            if head is None:
+                continue
+            body = head[1]
+            self._connection.execute(
+                "INSERT OR REPLACE INTO species_consensus_setting"
+                " (id, iucn_category, national_category, sensitive, consensus_rule, species)"
+                " SELECT ?, ?, ?, ?, ?, id FROM species WHERE id = ?",
+                (
+                    str(entity),
+                    None if body["iucn_category"] is None else _text(body, "iucn_category"),
+                    None if body["national_category"] is None else _text(body, "national_category"),
+                    int(bool(body["sensitive"])),
+                    _text(body, "rule"),
+                    _text(body, "species"),
+                ),
+            )
 
     def _show_proposals(self, field: uuid.UUID) -> None:
         # A proposal lives only by its record and by the species that it concerns. A species whose
@@ -980,16 +1151,25 @@ def _text(body: Mapping[str, object], name: str) -> str:
 
 
 class ObservationFieldHandler:
-    """Derives a field's rows from the records of its versions (UC-43 Create, E1.1)."""
+    """Derives a field's rows from the records of its versions (UC-43 Create, E1.1).
 
-    def __init__(self, own: OwnFile) -> None:
-        """Keep the module's own file, which the subscriber's transaction has open.
+    A version that changes who may read the field counts only when its author was a coordinator
+    when it arrived, since the arrival check admits the type from every role that writes it
+    (UC-43 V5, V7, QA-5, D-190).
+    """
+
+    def __init__(self, own: OwnFile, coordinators: CoordinatorsInForce | None = None) -> None:
+        """Keep the module's own file and the reader of the coordinators.
 
         Args:
-            own: The module's own file.
+            own: The module's own file, which the subscriber's transaction has open.
+            coordinators: Tells whether a restriction's author was a coordinator at its arrival.
+                None says that no reader is wired, and then no change of readers counts, since
+                nothing shows its author's right.
         """
         self._connection = own.connection
         self._rows = FieldRows(own.connection)
+        self._coordinators = coordinators
 
     def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
         """Keep the version, judge its arrival, and rebuild the fields it touches.
@@ -1004,7 +1184,9 @@ class ObservationFieldHandler:
         """
         body = record.body
         field = _uuid(body, "field")
-        if record.verdict is Verdict.NOT_COUNTED:
+        if record.verdict is Verdict.NOT_COUNTED or self._is_unsigned_restriction(record, arrival):
+            # A version that nobody may write keeps no row, as a record that the arrival check
+            # refuses, so it never blocks the version of a coordinator that replaces the same one.
             self._rows.forget_version(record.identifier)
         else:
             counts = True
@@ -1036,6 +1218,25 @@ class ObservationFieldHandler:
         # nothing (C52 of D-1079).
         for batch in AskedFieldRows(self._connection, self._rows.history).follow_open_batches():
             CompleteSequences(self._connection).judge_batch(batch, arrival)
+
+    def _is_unsigned_restriction(self, record: Record, arrival: ArrivalKey | None) -> bool:
+        # A version that gives other readers than the version it replaces restricts, changes or
+        # lifts a restriction, and only a coordinator may. A deletion names no readers, so it
+        # changes none. The version it replaces is none for the first change of a field PACHA gave,
+        # and that field starts open to every member (UC-43 V5). A version that waits shows on its
+        # author's computer, where the arrival will judge it (D-577).
+        if arrival is None:
+            return False
+        before = FieldReaders.EVERY_MEMBER.value
+        if record.superseded_record is not None:
+            found = self._connection.execute(
+                "SELECT json_extract(body, '$.readers') FROM field_version WHERE id = ?",
+                (str(record.superseded_record),),
+            ).fetchone()
+            before = before if found is None or found[0] is None else str(found[0])
+        if str(record.body.get("readers", before)) == before:
+            return False
+        return self._coordinators is None or not self._coordinators.held_by(record.author, arrival)
 
 
 class FieldValueHandler:
@@ -1092,8 +1293,12 @@ class FieldValueHandler:
         self._rows.show_field(field)
 
 
-class NumberFieldSettingHandler:
-    """Derives a number field's setting from its record (UC-43 Create)."""
+class SettingHandler:
+    """Derives a setting that the rule in force gives a field or a species from its record.
+
+    The setting is a number field's range, a restricted field's agreeing answers or a new
+    species' threat categories (UC-43 Create, V3, V5).
+    """
 
     def __init__(self, own: OwnFile) -> None:
         """Keep the module's own file, which the subscriber's transaction has open.
@@ -1106,7 +1311,7 @@ class NumberFieldSettingHandler:
     def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
         """Keep the setting and rebuild its field's rows, which show the setting.
 
-        The setting counts while its field's creation counts; the field's rows decide that.
+        The setting counts while the version it belongs to counts; the field's rows decide that.
 
         Args:
             record: The setting's record; its verdict is None while it waits.

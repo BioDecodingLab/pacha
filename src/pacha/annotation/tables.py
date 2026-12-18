@@ -93,6 +93,15 @@ TABLES: Final = Tables(
             ") STRICT"
         ),
         (
+            'CREATE TABLE "answer_blanking" (\n'
+            '  "id" TEXT NOT NULL PRIMARY KEY, -- RecordId: the record of the version\n'
+            '  "answer" TEXT NOT NULL, -- ObservationId: the answer it blanks\n'
+            '  "author" TEXT NOT NULL, -- PersonId: who wrote the version\n'
+            '  "counts" INTEGER NOT NULL\n'
+            '    CHECK ("counts" IN (0, 1)) -- bool: 0 once the arrival check refused it\n'
+            ") STRICT"
+        ),
+        (
             'CREATE TABLE "answer_marking" (\n'
             '  "id" TEXT NOT NULL PRIMARY KEY, -- RecordId: the record of the version\n'
             '  "answer" TEXT NOT NULL, -- ObservationId: the answer it marks\n'
@@ -905,6 +914,7 @@ TABLES: Final = Tables(
             'CREATE INDEX "answer_accepted_proposals_by_proposal"\n'
             '  ON "answer_accepted_proposals" ("proposal")'
         ),
+        ('CREATE INDEX "answer_blanking_by_answer"\n  ON "answer_blanking" ("answer")'),
         ('CREATE INDEX "answer_by_assignment"\n  ON "answer" ("assignment")'),
         ('CREATE INDEX "answer_marking_by_answer"\n  ON "answer_marking" ("answer")'),
         ('CREATE INDEX "answer_reply_opening_by_answer"\n  ON "answer_reply_opening" ("answer")'),
