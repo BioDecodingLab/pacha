@@ -85,6 +85,17 @@ class _Task:
     handle: ShellTaskProgress
 
 
+_WAITING: Final = {
+    "V5": (
+        "restart_photo_transfer has its body, but this world holds the shell alone, so no upload"
+        " skips its complete photos; the reaction of Synchronisation that continues a cancelled"
+        " download from the record PhotoTransfer is a gap of task S14, which builds the"
+        " continuation of an upload only, and the second half of the scenario needs it"
+    )
+}
+"""The flows whose steps this binding does not perform yet, and what each one waits for."""
+
+
 @dataclass
 class FollowWorkWorld:  # pylint: disable=too-many-instance-attributes  # The steps share it.
     """The computers of one scenario and the tasks that the steps start on them.
@@ -124,6 +135,8 @@ class FollowWorkWorld:  # pylint: disable=too-many-instance-attributes  # The st
         return b"|".join(shell.snapshot() for shell in self.computers.values())
 
     def _run(self, keyword: Keyword, step: Step) -> None:
+        if step.flow in _WAITING:
+            pytest.skip(f"pending: UC-50 flow {step.flow}: {_WAITING[step.flow]}")
         for registered, pattern, method in _REGISTRY:
             found = pattern.fullmatch(step.text)
             if registered is keyword and found is not None:

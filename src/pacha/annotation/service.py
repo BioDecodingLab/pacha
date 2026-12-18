@@ -35,6 +35,7 @@ from pacha.annotation.answering import (
     notice_kind,
     raised_counts,
     recent_first,
+    returned_during,
     rule_violations,
     sequences_to_answer,
     translations_of,
@@ -11015,6 +11016,15 @@ class Annotation:
                 " AND id NOT IN (SELECT removed FROM removal_record)",
                 (str(sequence),),
             ).fetchone()
+            repair = connection.execute(
+                "SELECT in_repair, returned_at FROM sequence_repair WHERE sequence = ?",
+                (str(sequence),),
+            ).fetchone()
+            returned = None if repair is None or repair[1] is None else repair[1]
+            returned_at = returned_during(
+                None if returned is None else dt.datetime.fromisoformat(str(returned)),
+                a_assignment.issued_at,
+            )
             standings.append(
                 SequenceStanding(
                     sequence,
@@ -11024,6 +11034,8 @@ class Annotation:
                     complete=field_state(states) is FieldState.FINAL,
                     flagged=flag == 1,
                     tracks=int(tracks),
+                    in_repair=repair is not None and bool(repair[0]),
+                    returned_at=returned_at,
                 )
             )
         return standings

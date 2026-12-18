@@ -748,7 +748,7 @@ The code decides the following points that the design leaves open. The planner m
 |---|---|
 | Fields left for her | A row is left while a queue entry waits for it and she did not answer, flag or show it. A field she flagged or answered as an annotator is left for another expert (E2). |
 | Not blind | A field whose answers she showed as a coordinator leaves her work, so `get_next_doubtful_field` never offers it «not blind» to the only active expert ([E9](../use-cases/UC-16.md), [D-744](../decisions.md#phase-2-requirements-september-to-november-2026)). `get_adjacent_doubtful_field` lists every field of her work and marks such a field `not_blind` true. |
-| Order | Escalated fields come first, then the smallest lead, then the identifiers. A field that she set aside comes last, in the order she set it aside (V5.2). |
+| Order | Escalated fields come first, then the smallest lead, then the identifiers. A field that she set aside comes after them in the order she set it aside (V5.2), and a field whose sequence came back from repair after her assignment was issued comes last (E1.2). |
 | Place in the batch | The place follows the camera's order of the sequences, escalated fields first, and never changes while she answers. The total counts every field the batch holds, answered ones included. |
 | No neighbour | `get_adjacent_doubtful_field` raises `UnknownIdentifierError` for a field that she does not hold or that has no neighbour, as the contract names no exception. |
 | Without the cloud store | With `local_media_only`, a sequence is left only when every medium's file lies in the local store (`MediaReads.holds_here`, E4). |
@@ -891,7 +891,7 @@ Annotation reacts to two of Media's record types, because nobody answers from da
 
 | Media's record | Written by | Reaction | Rows |
 |---|---|---|---|
-| `CardMedium` with the file unreadable | `send_sequence_to_repair`, `send_track_to_repair` ([UC-02](../use-cases/UC-02.md) E1.2, [UC-48](../use-cases/UC-48.md) E7.2) | The sequence enters repair, and `_open_fields` leaves it out of each batch's work, so a take skips it. `count_sequences_left`, still to be built, must leave it out too, by `sequence_repair`. | `medium_file_state`, `sequence_repair` |
+| `CardMedium` with the file unreadable | `send_sequence_to_repair`, `send_track_to_repair` ([UC-02](../use-cases/UC-02.md) E1.2, [UC-48](../use-cases/UC-48.md) E7.2) | The sequence enters repair, and `_open_fields` leaves it out of each batch's work, so a take skips it. `get_next_sequence` and `count_sequences_left` leave it out through `SequenceStanding.in_repair`, and `get_next_doubtful_field` through `HeldRow.in_repair`. | `medium_file_state`, `sequence_repair` |
 | `CardMedium` with the file available or lost | `restore_from_backup`, `mark_medium_lost` ([UC-14](../use-cases/UC-14.md) V5.2, E13.2) | Once no medium of it is unreadable, the sequence returns, and `returned_at` keeps the time of the record that ended the repair. | `medium_file_state`, `sequence_repair` |
 | `Sequence` with `withdrawn` 1 | `mark_medium_lost`, `remove_sequence_from_batch` ([UC-02](../use-cases/UC-02.md) E14.2) | Each membership of the sequence closes at the withdrawal and keeps the reason «withdrawn from annotation». Each held field of the sequence closes at the withdrawal too. | `sequence_withdrawal`, `batch_membership`, `held_field` |
 
@@ -903,7 +903,9 @@ The code decides the following points that the design leaves open. The planner m
 |---|---|
 | Kept facts | Annotation keeps one row per counted `CardMedium` record and derives each sequence's repair from its media's rows by time, then by identifier, as [D-371](../decisions.md#records-and-trust) orders two acts. A later record that arrives before an earlier unreadable one therefore still ends the repair, and Media's read model, which keeps the latest record by time, agrees whenever the two times differ ([D-694](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | Whole sequence | Repair sets aside the whole sequence in every batch, the fields of its other animals included, since the model derives `Sequence.inRepair` for the sequence. |
-| End of the batch | `sequence_repair.returned_at` holds the return time, and `get_next_sequence`, still to be built, places a sequence that returned during the annotator's assignment after the others. The annotator's unsaved work comes from `LocalWorkStore`, which Media's commands fill. |
+| End of the batch | `sequence_repair.returned_at` holds the return time. `get_next_sequence` and `get_next_doubtful_field` place last, in the order they came back, a sequence or a review field that came back from repair after her assignment was issued, whether or not she kept work on it ([UC-02](../use-cases/UC-02.md) E1.2, [UC-16](../use-cases/UC-16.md) E1.2). |
+| Return before the issue | A return before her assignment was issued, or in the instant of the issue, keeps the place by the model's doubt, and an escalated field counts the issue of its escalation, not that of her review batch. `returned_during` states that boundary once for sequences and review fields. |
+| Kept work | The annotator's unsaved work comes from `LocalWorkStore`, which Media's commands fill. A sequence that came back holding that work appears once, last, although the work also puts it among those she set aside. |
 | View in «Papelera» | `send_track_to_repair` writes no record for a view already in «Papelera» ([UC-48](../use-cases/UC-48.md) E8.3), so Annotation sets nothing aside for it. The member's window keeps the animal aside until the coordinator decides. |
 | No return from withdrawal | A later `Sequence` record never brings a withdrawn sequence back, since Media has no act that does. A second withdrawal keeps the time of the first, so a batch whose record arrives later closes at the same time on every computer. |
 
@@ -1206,7 +1208,7 @@ Ten queries of UC-02 read Annotation's own file, and the pure rules live in `ann
 
 | Point | What the code does |
 | --- | --- |
-| Order of the sequences left | The model's least sure sequence comes first, a sequence without a confidence after every one with one, and sequences set aside last in the order she left them. «Already prepared» has no reading yet, so every held sequence counts. |
+| Order of the sequences left | The model's least sure sequence comes first, a sequence without a confidence after every one with one, sequences set aside after them in the order she left them, and sequences that came back from repair last, in the order they came back. «Already prepared» has no reading yet, so every held sequence counts. |
 | Sequence left | A held sequence is left while she has no Current answer on it and some asked field is not Final; a discarded answer counts as none ([D-521](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | Counts at the end | Answered, flagged and blank count each sequence once: a flag wins over a blank, a blank over a plain answer, so 37, 2 and 1 add up to 40. |
 | Consistency rules | A missing asked field is an Error on its track, and a count above the tracks she answers as its species is a Warning: a deer count of 2 beside two tapir tracks warns. The rule «an individual without a species» has no check yet, so a count on a track without a species warns of nothing. |

@@ -91,6 +91,7 @@ _KEEP_FIELD_WORK: Final = (
     " VALUES (?, ?, ?, (SELECT COALESCE(MAX(place), 0) + 1 FROM unsaved_field_work))"
 )
 _KEPT_ANSWER: Final = "SELECT answer FROM unsaved_answer WHERE annotator = ? AND sequence = ?"
+_DROP_ANSWER: Final = "DELETE FROM unsaved_answer WHERE annotator = ? AND sequence = ?"
 _CHANGE_ANSWER: Final = "UPDATE unsaved_answer SET answer = ? WHERE annotator = ? AND sequence = ?"
 _KEEP_SIZE: Final = (
     "INSERT OR REPLACE INTO last_batch_size (coordinator, kind, size) VALUES (?, ?, ?)"
@@ -576,6 +577,20 @@ class LocalWorkTables:
             connection.execute(
                 _KEEP_ANSWER, (str(annotator), str(sequence), partial_answer.model_dump_json())
             )
+
+    def drop_answers(self, annotator: PersonId, sequence: SequenceId) -> None:
+        """Drop the answers that an annotator kept on a sequence that leaves her batch.
+
+        Media's act remove_sequence_from_batch calls it through the composition, since the work
+        is Annotation's own and no sequence outside the batch needs it (UC-02 E14.2). A sequence
+        with no kept answer changes nothing.
+
+        Args:
+            annotator: The annotator.
+            sequence: The sequence that leaves her batch.
+        """
+        with self._own.transaction() as connection:
+            connection.execute(_DROP_ANSWER, (str(annotator), str(sequence)))
 
     def drop_proposal(self, coordinator: PersonId, lock: PartitionLockId) -> None:
         """Drop nothing, since this computer keeps no proposal of a partition.

@@ -7,7 +7,9 @@ sequence returns at the restore, and a replay of the arrived records rebuilds th
 its file keeps and applies only what arrived since (D-1091).
 """
 
+import datetime as dt
 import itertools
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -22,6 +24,7 @@ from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.values import ArrivalKey
 from tests.support.annotation import PartitionWorld
 from tests.support.annotation_records import replayed_digest
+from tests.support.answers import AnswerScene
 from tests.support.bus import Waiting, arrival, stamp_at
 from tests.support.media_facts import MediaFacts
 from tests.support.take import Scene
@@ -103,3 +106,52 @@ def test_after_a_restart_the_subscriber_resumes_from_its_checkpoint(tmp_path: Pa
     assert kept == ArrivalKey(stamp_at(minute), broken.identifier)
     assert moved == ArrivalKey(stamp_at(minute + 1), restored.identifier)
     assert rows == [(0, to_column(restored.time))]
+
+
+@pytest.mark.parametrize(
+    ("restored", "next_up"),
+    [("after the take", 1), ("at the take", 0), ("before the take", 0)],
+)
+def test_a_sequence_that_came_back_during_her_assignment_comes_after_the_others(
+    tmp_path: Path, restored: str, next_up: int
+) -> None:
+    with PartitionWorld.open(tmp_path / "live") as world:
+        repaired, media = SequenceId(uuid.uuid4()), MediaFacts(world)
+        medium = media.medium_of(repaired)
+
+        def unreadable() -> Record:
+            return media.medium(medium, repaired, FileState.UNREADABLE)
+
+        def available() -> Record:
+            return media.medium(medium, repaired, FileState.AVAILABLE)
+
+        def take() -> AnswerScene:
+            return AnswerScene.take(world, sequences=2, held=(repaired,))
+
+        if restored == "before the take":
+            # The repair and the restore are made a day before she takes the batch.
+            made = [unreadable(), available()]
+            world.clock.advance(dt.timedelta(days=1))
+            scene = take()
+        elif restored == "at the take":
+            # The clock does not move between the take and the restore.
+            first = unreadable()
+            scene = take()
+            made = [first, available()]
+        else:
+            scene = take()
+            made = [unreadable(), available()]
+        ((issued,),) = world.rows(
+            "SELECT issued_at FROM assignment WHERE id = ?", str(scene.assignment)
+        )
+        # Only a restore after the issue is a return during her assignment (UC-02 E1.2).
+        assert (made[-1].time == dt.datetime.fromisoformat(str(issued))) is (
+            restored == "at the take"
+        )
+        world.arrive(*made)
+
+        shown = world.service.get_next_sequence(scene.holder, scene.assignment)
+
+    # The repaired sequence is the camera's earlier one, so it leads unless it came back later.
+    assert shown is not None
+    assert shown.sequence == scene.offer.sequences[next_up]

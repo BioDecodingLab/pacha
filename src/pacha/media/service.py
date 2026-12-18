@@ -22,6 +22,7 @@ from pacha.media import (
     backup_rows,
     person_rows,
     records,
+    repairs,
     restore_rows,
     store_marks,
     wait_rows,
@@ -79,10 +80,12 @@ from pacha.media.domain import (
     BackupRun,
     Card,
     CardChange,
+    CardFailure,
     CardMedium,
     FolderMapping,
     FolderNamePattern,
     Media,
+    PhotoTransfer,
     ProposedCard,
     ProtectedPassword,
     Sequence,
@@ -130,6 +133,7 @@ from pacha.media.restores import (
     leave_out_held,
     part_open_at_start,
     plan_restore,
+    restore_parts,
 )
 from pacha.media.restores import bytes_needed as restore_bytes
 from pacha.media.rules import (
@@ -151,7 +155,7 @@ from pacha.media.rules import (
     suggest_interval,
 )
 from pacha.media.shared_copies import shared_copy_of
-from pacha.media.tables import CardMediumRow, CardRow, MediaRow, SequenceRow
+from pacha.media.tables import CardFailureRow, CardMediumRow, CardRow, MediaRow, SequenceRow
 from pacha.media.wait_rows import STORE_FLOOR_BYTES, decodes
 from pacha.shared_kernel.dtos import (
     ArchiveCard,
@@ -252,6 +256,7 @@ from pacha.shared_kernel.enumerations import (
     SequenceMark,
     StorageProblem,
     TaskKind,
+    TaskState,
     TimestampIssueKind,
     UnreadableReason,
 )
@@ -838,8 +843,28 @@ class MediaService:
             this_computer: The key is the key of the computer the coordinator works on (UC-41
                 main.1).
             deployments: Every deployment named exists (UC-41 main.1, UC-41 main.3).
+
+        Raises:
+            ConnectionError: The cloud store does not answer. The files removed before stay
+                removed, and every other file stays on this computer (UC-41 E7).
         """
-        raise NotImplementedError
+        # The local API admits only a coordinator (QA-5, D-190), and the window sends the key of its
+        # own computer, so neither argument is read again here (UC-41 main.1).
+        del coordinator, this_computer
+        store = self._ports.store
+        with self._own.bound():
+            held = [
+                medium
+                for deployment in sorted(deployments, key=str)
+                for medium in records.deployment_media(deployment)
+                if store.holds(medium.id)
+            ]
+            # A place recorded lost stops counting as verified, so no file goes on its strength
+            # (D-913).
+            backed_up = {medium.id for medium in held if restore_rows.held_anywhere(medium.id)}
+        for medium in held:
+            if medium.id in backed_up and self._cloud_copy_matches(medium):
+                self._remove_local_file(medium.id)
 
     # pylint: disable-next=too-many-locals  # The result gathers one list per kind of card.
     def get_archive_import_result(
@@ -3718,8 +3743,23 @@ class MediaService:
             card: A card with this identifier exists (UC-13 V12.1).
             problem: The contract states no precondition on this argument.
             reason: The contract states no precondition on this argument.
+
+        Raises:
+            shared_kernel.errors.UnknownIdentifierError: Media's file holds no such card, against
+                P2.
+            ValueError: The card holds media or has a failure already, against P3.
         """
-        raise NotImplementedError
+        with self._own.bound():
+            if not CardRow.select().where(CardRow.id == str(card)).exists():
+                message = f"no card {card} is recorded"
+                raise UnknownIdentifierError(message)
+            if CardMediumRow.select().where(CardMediumRow.card == str(card)).exists():
+                message = f"the card {card} holds media, so it was neither lost nor unreadable"
+                raise ValueError(message)
+            if CardFailureRow.select().where(CardFailureRow.card == str(card)).exists():
+                message = f"the card {card} has a failure recorded already"
+                raise ValueError(message)
+        self._writer.append(coordinator, CardFailure.create(card, problem, reason))
 
     def regroup_sequences(
         self, coordinator: PersonId, card: CardId, grouping_interval: dt.timedelta
@@ -3816,8 +3856,31 @@ class MediaService:
         Args:
             annotator: A person with this identifier exists in the organisation (UC-02 pre).
             sequence: A sequence with this identifier exists (UC-02 E14.2).
+
+        Raises:
+            shared_kernel.errors.UnknownIdentifierError: Media's file holds no such sequence,
+                against P2.
+            ValueError: A medium of the sequence is neither in the recycle bin nor erased, against
+                P3. Annotation decides whether the annotator holds the sequence in an open batch,
+                so P4 is not checked again here (UC-02 main.1).
         """
-        raise NotImplementedError
+        with self._own.bound():
+            row = SequenceRow.get_or_none(SequenceRow.id == str(sequence))
+            if row is None:
+                message = f"no sequence {sequence} is recorded"
+                raise UnknownIdentifierError(message)
+            states = restore_rows.sequence_file_states(str(sequence))
+        if not all(repairs.is_gone(state) for state in states):
+            message = f"a medium of the sequence {sequence} is neither in «Papelera» nor erased"
+            raise ValueError(message)
+        # A sequence that left annotation already takes no second record (UC-14 E13.3).
+        if not row.withdrawn:
+            self._writer.append_bodies(
+                annotator, ("Sequence", records.sequence_body(row, {"withdrawn": 1}))
+            )
+        # Her work goes after the record, so a record that fails to save leaves her work whole
+        # (D-577).
+        self._ports.local_work.drop_unsaved_work(annotator, sequence)
 
     def restart_photo_transfer(self, member: PersonId, task: TaskId) -> None:
         """Starts again a cancelled photo transfer that the list of background work still shows.
@@ -3842,8 +3905,20 @@ class MediaService:
         Args:
             member: A person with this identifier exists in the organisation (UC-50 pre).
             task: A task with this identifier exists in the list of background work (UC-50 V5.1).
+
+        Raises:
+            shared_kernel.errors.UnknownIdentifierError: The list of background work holds no
+                such task, against P2.
+            ValueError: The task is no cancelled photo transfer, against P3.
         """
-        raise NotImplementedError
+        standing = self._ports.card_work.standing_of(task)
+        if standing is None:
+            message = f"the list of background work holds no task {task}"
+            raise UnknownIdentifierError(message)
+        if not repairs.is_cancelled_photo_transfer(*standing):
+            message = f"the task {task} is no cancelled photo transfer"
+            raise ValueError(message)
+        self._writer.append(member, PhotoTransfer.create(task, TaskState.RUNNING))
 
     def restore_from_backup(
         self, coordinator: PersonId, request: RestoreRequest, backup_password: str | None
@@ -4046,8 +4121,35 @@ class MediaService:
             sequence: A sequence with this identifier exists (UC-02 E1.2, UC-16 E1.2, UC-16 E10.2).
             unsaved_work: Every track and medium of the unsaved work belongs to the sequence (UC-02
                 E1.2, UC-16 E1.2).
+
+        Raises:
+            shared_kernel.errors.UnknownIdentifierError: Media's file holds no such sequence,
+                against P2.
+            ValueError: No medium of the sequence fails to open or is in the recycle bin or
+                erased, against P4. A medium in the bin or erased writes no record, since the
+                sequence's repair derives only from unreadable media (docs/design/annotation.md).
+            ConnectionError: The cloud store does not answer, so the file cannot be fetched again.
         """
-        raise NotImplementedError
+        with self._own.bound():
+            if not records.find_sequences([sequence]):
+                message = f"no sequence {sequence} is recorded"
+                raise UnknownIdentifierError(message)
+            held = records.sequence_media([sequence]).get(sequence, [])
+        failing = [
+            medium
+            for medium in held
+            if repairs.fails_to_open(
+                medium.file_state, functools.partial(self._opens, medium.id, medium.kind)
+            )
+        ]
+        if not failing and not any(repairs.is_gone(medium.file_state) for medium in held):
+            message = f"no medium of the sequence {sequence} fails to open or is gone"
+            raise ValueError(message)
+        # Her work stays on her computer first, so a record that fails to save loses none of it
+        # (D-577).
+        if unsaved_work is not None:
+            self._ports.local_work.keep_unsaved_work(member, sequence, unsaved_work)
+        self._append_repairs(member, [medium.id for medium in failing], "send_sequence_to_repair")
 
     def send_track_to_repair(
         self,
@@ -4089,8 +4191,88 @@ class MediaService:
                 (UC-48 E7.1, UC-48 E8.1).
             unsaved_choice: Every medium that the unsaved choice names belongs to the track's
                 sequence, and so does the individual's answer (UC-48 E7.2, UC-48 E8.3).
+
+        Raises:
+            shared_kernel.errors.UnknownIdentifierError: Media's file holds no such medium,
+                against P3.
+            ValueError: The view neither fails to open nor is in the recycle bin or erased,
+                against P5. A view in the bin or erased writes no record, as for a sequence.
+            ConnectionError: The cloud store does not answer, so the file cannot be fetched again.
         """
-        raise NotImplementedError
+        with self._own.bound():
+            found = restore_rows.find_medium(medium)
+        if found is None:
+            message = f"no medium {medium} is recorded"
+            raise UnknownIdentifierError(message)
+        state, kind = FileState(found[1].file_state), MediaKind(found[1].kind)
+        fails = repairs.fails_to_open(state, functools.partial(self._opens, medium, kind))
+        if not fails and not repairs.is_gone(state):
+            message = f"the medium {medium} neither fails to open nor is gone"
+            raise ValueError(message)
+        # The choice stays on her computer first, so a record that fails to save loses none of it
+        # (D-577).
+        if unsaved_choice is not None:
+            self._ports.local_work.keep_unsaved_choice(member, track, unsaved_choice)
+        self._append_repairs(member, [medium] if fails else [], "send_track_to_repair")
+
+    def _opens(self, medium: MediaId, kind: MediaKind) -> bool:
+        """Tell whether a reader decodes a medium's file, fetched again when this copy fails.
+
+        A copy on this computer that decodes ends the read. A copy that is missing or does not
+        decode comes again from the cloud store, so a damaged copy here never marks a photo whose
+        cloud copy is whole (UC-02 E1.1; P4: «still fails to open even after PACHA fetched it
+        again»). A file that the cloud store lacks does not open.
+
+        Raises:
+            ConnectionError: The cloud store does not answer.
+        """
+        store = self._ports.store
+        with suppress(FileNotFoundError):
+            if store.holds(medium) and decodes(store.read(medium), kind):
+                return True
+        try:
+            content = self._ports.cloud.fetch(medium)
+        except FileNotFoundError:
+            return False
+        return decodes(content, kind)
+
+    def _append_repairs(self, member: PersonId, media: list[MediaId], act: str) -> None:
+        """Record each medium as unreadable since one instant, which all of them share.
+
+        One instant for the whole act lets the shell tell each coordinator once for a sequence
+        with several failing media (Q2 of send_sequence_to_repair).
+        """
+        since = self._ports.clock.now()
+        with self._own.bound():
+            rows = [row for row in map(restore_rows.find_medium, media) if row is not None]
+        bodies = [("CardMedium", records.repair_body(*row, act, since)) for row in rows]
+        self._writer.append_bodies(member, *bodies)
+
+    def _cloud_copy_matches(self, medium: CardMedium) -> bool:
+        """Tell whether the cloud store holds the file that this computer holds, whole (D-584).
+
+        A file with GPS coordinates is checked against its original in the coordinators' folder
+        and any other against its copy in the shared folder, which is where a restore puts each
+        (D-881). A file that the cloud store lacks does not match.
+
+        Raises:
+            ConnectionError: The cloud store does not answer.
+        """
+        parts = restore_parts(medium, with_password=True)
+        if not parts:
+            return False
+        try:
+            return self._ports.cloud.hash_of(medium.id, parts[0].folder) == parts[0].fingerprint
+        except FileNotFoundError:
+            return False
+
+    def _remove_local_file(self, medium: MediaId) -> None:
+        """Remove a medium's file from this computer, and keep it when the system refuses.
+
+        A file that cannot be removed stays on the computer, and the others go (UC-41 E8).
+        """
+        with suppress(OSError):
+            self._ports.store.remove_file(medium)
 
     def set_backup_password(
         self, coordinator: PersonId, backup_password: str, repeated_password: str

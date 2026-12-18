@@ -101,6 +101,7 @@ from pacha.shared_kernel.enumerations import (
     SamplingDesign,
     StoreWrites,
     TaskKind,
+    TaskState,
     TaxonRank,
     VisitAction,
 )
@@ -3987,6 +3988,22 @@ class TaskView(ReadOnlyView):
             message = f"this computer lists no import of the card {card}"
             raise UnknownIdentifierError(message)
         return TaskId(UUID(str(rows[0][0])))
+
+    def standing_of(self, task: TaskId) -> tuple[TaskKind, TaskState] | None:
+        """Give what a task of the list of background work is, and where it stands.
+
+        Steps that call it: restart_photo_transfer 1.
+
+        Args:
+            task: The task.
+
+        Returns:
+            Its kind and its state, or None when this computer's list holds no such task.
+        """
+        rows = self._owner_file.rows(
+            'SELECT "kind", "state" FROM "background_task" WHERE "id" = ?', (to_column(task),)
+        )
+        return (TaskKind(str(rows[0][0])), TaskState(str(rows[0][1]))) if rows else None
 
     def freeing_of(self, this_computer: ComputerKeyId) -> FreeingProgress:
         """Reads data that another module offers through this read-only view.

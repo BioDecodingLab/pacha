@@ -18,6 +18,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Final, Protocol, Self, cast
 
 from pacha.annotation.adapters import ADAPTERS as ANNOTATION_ADAPTERS
+from pacha.annotation.adapters import LocalWorkTables
 from pacha.annotation.subscriber import AnnotationSubscriber
 from pacha.annotation.tables import open_own_file as open_annotation_file
 from pacha.desktop_shell.changes import ListChanges
@@ -375,6 +376,7 @@ class _Shared:  # pylint: disable=too-many-instance-attributes  # One field per 
                     self.releases,
                     self.apart,
                     signed.rclone,
+                    LocalWorkTables(self.files[Module.ANNOTATION]),
                     ShellStoreNotices(self.files[Module.DESKTOP_SHELL], signed.ports.clock),
                     after,
                 )

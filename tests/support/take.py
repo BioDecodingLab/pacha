@@ -94,6 +94,7 @@ class Scene:
         readers: FieldReaders = FieldReaders.EVERY_MEMBER,
         fields: int = 1,
         founded: tuple[ObservationFieldId, ...] = (),
+        held: tuple[SequenceId, ...] = (),
     ) -> Offer:
         """Cut an annotation batch with the coordinator's commands and leave it on offer.
 
@@ -103,11 +104,13 @@ class Scene:
             fields: How many fields it asks.
             founded: Fields that a founding record already gave, which the batch asks in place
                 of new fields; when given, ``readers`` and ``fields`` go unread.
+            held: The first sequences of the batch, when Media's real world made them; the
+                batch holds new ones after them, up to ``sequences``.
 
         Returns:
             The batch.
         """
-        held = tuple(SequenceId(uuid.uuid4()) for _ in range(sequences))
+        held = (*held, *(SequenceId(uuid.uuid4()) for _ in range(sequences - len(held))))
         asked = founded or tuple(ObservationFieldId(uuid.uuid4()) for _ in range(fields))
         for observation_field in () if founded else asked:
             self.world.give_field(observation_field, readers)
@@ -116,18 +119,24 @@ class Scene:
         )
 
     def review_batch(
-        self, *, doubts: int = 2, readers: FieldReaders = FieldReaders.EVERY_MEMBER
+        self,
+        *,
+        doubts: int = 2,
+        readers: FieldReaders = FieldReaders.EVERY_MEMBER,
+        held: tuple[SequenceId, ...] = (),
     ) -> Offer:
         """Cut a review batch that holds one doubtful field in each of several sequences.
 
         Args:
             doubts: How many doubtful fields it holds, one per sequence.
             readers: Who may answer the field.
+            held: The first sequences of the batch, when Media's real world made them; the batch
+                holds new ones after them, up to ``doubts``.
 
         Returns:
             The batch.
         """
-        held = tuple(SequenceId(uuid.uuid4()) for _ in range(doubts))
+        held = (*held, *(SequenceId(uuid.uuid4()) for _ in range(doubts - len(held))))
         observation_field = ObservationFieldId(uuid.uuid4())
         self.world.give_field(observation_field, readers)
         for sequence in held:

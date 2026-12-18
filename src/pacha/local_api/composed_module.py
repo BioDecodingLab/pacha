@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from pacha.annotation.adapters import LocalWorkTables
 from pacha.desktop_shell.changes import ListChanges
 from pacha.desktop_shell.releases import Releases
 from pacha.local_api.core_thread import ThreadsApart
@@ -51,6 +52,8 @@ class ComposedModule:  # pylint: disable=too-many-instance-attributes  # One fie
             whole core so that a download in flight outlives a new composition (D-592).
         apart: The threads of long work, whose writes return to the core's thread (D-1059).
         rclone: Names each path of the store as rclone reaches it; None when no rclone runs.
+        unsaved_work: Annotation's tables of the unsaved work on this computer, which Media's
+            repair acts keep or drop (UC-02 E1.2, E14.2).
         notices: The Desktop shell's notices about the cloud store: the room, the record files and
             the media files that the check finds (UC-10 E3.2, E27.1, E20.1, E24.1).
         after_exchange: Where the module's wiring adds the start of its work once an exchange
@@ -75,5 +78,6 @@ class ComposedModule:  # pylint: disable=too-many-instance-attributes  # One fie
     releases: Releases
     apart: ThreadsApart
     rclone: RcloneNames | None
+    unsaved_work: LocalWorkTables
     notices: StoreNotices | None = None
     after_exchange: ExchangeStarts = field(default_factory=ExchangeStarts)

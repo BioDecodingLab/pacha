@@ -679,14 +679,17 @@ class PartitionWorld:  # pylint: disable=too-many-instance-attributes  # One mod
         self.bus.subscribe(subscriber.subscriber)
         self.service = self.wired(self.media)
 
-    def wired(self, media: MediaReads) -> Annotation:
+    def wired(self, media: MediaReads, work: LocalWorkStore | None = None) -> Annotation:
         """Wire a service to the world's parts, with a media view of the test's choice.
 
         An integration test passes the kernel's MediaView over the files of its own folder, so
-        the service reads Media's real file and local store in place of the fake.
+        the service reads Media's real file and local store in place of the fake. A flow that
+        crosses Media passes Annotation's own tables of unsaved work, which Media's acts write
+        (tests/support/media_beside.py).
 
         Args:
             media: The media view that the service reads.
+            work: The store of the unsaved work, or None for the world's fake.
 
         Returns:
             The service, which shares the world's file, outbox and other fakes.
@@ -698,7 +701,7 @@ class PartitionWorld:  # pylint: disable=too-many-instance-attributes  # One mod
             key=self.key,
             reads=self.reads,
             heartbeats=self.heartbeats,
-            work=self.work,
+            work=self.work if work is None else work,
             people=self.people,
             media=media,
             store=self.store,

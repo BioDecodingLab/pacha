@@ -8,6 +8,7 @@ and both give the empty run under the import's task (MQ18 in docs/design/media.m
 invented.
 """
 
+import uuid
 from collections.abc import Iterator
 from pathlib import Path, PurePosixPath
 from typing import Final
@@ -17,9 +18,10 @@ import pytest
 from pacha.media.adapters import ADAPTERS
 from pacha.media.ports import CardWork
 from pacha.shared_kernel.dtos import ClassificationTask
-from pacha.shared_kernel.enumerations import TaskKind
+from pacha.shared_kernel.enumerations import TaskKind, TaskState
 from pacha.shared_kernel.errors import UnknownIdentifierError
 from pacha.shared_kernel.files import Module
+from pacha.shared_kernel.identifiers import TaskId
 from pacha.shared_kernel.records import card_named
 from tests.support.desktop_shell import ShellSetup, shell_in
 from tests.support.media_archive import MAPPED, PATTERNED, arrange_archive, confirmation
@@ -90,3 +92,29 @@ def test_both_name_the_archive_s_task_for_each_card_that_its_import_recorded(
 
     empty = ClassificationTask(task=archive, models=(), sequence_count=0)
     assert answers == [[(archive, empty), (archive, empty)]] * 2
+
+
+def test_both_tell_the_kind_and_the_state_of_a_listed_task_and_none_for_another(
+    module_files: ModuleFiles, shell: ShellSetup
+) -> None:
+    upload = shell.start(TaskKind.UPLOAD)
+    shell.service.cancel_task(shell.member, upload.task)
+    upload.stopped()
+    running = shell.start(TaskKind.DOWNLOAD)
+    adapter, fake = _both(module_files.folder, shell)
+
+    answers = [
+        (
+            work.standing_of(upload.task),
+            work.standing_of(running.task),
+            work.standing_of(TaskId(uuid.UUID(int=3))),
+        )
+        for work in (adapter, fake)
+    ]
+
+    expected = (
+        (TaskKind.UPLOAD, TaskState.CANCELLED),
+        (TaskKind.DOWNLOAD, TaskState.RUNNING),
+        None,
+    )
+    assert answers == [expected, expected]

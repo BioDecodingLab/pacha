@@ -76,6 +76,8 @@ class ReviewScene:  # pylint: disable=too-many-instance-attributes  # One scene 
         *,
         doubts: int = 2,
         readers: FieldReaders = FieldReaders.EVERY_MEMBER,
+        held: tuple[SequenceId, ...] = (),
+        media: tuple[MediaId, MediaId] | None = None,
     ) -> Self:
         """Cut the review batch, let the expert take it and seed the rows her answers name.
 
@@ -84,6 +86,8 @@ class ReviewScene:  # pylint: disable=too-many-instance-attributes  # One scene 
             doubts: How many doubtful fields the batch holds, one in each sequence.
             readers: Who may answer the batch's field. A field kept to coordinators makes the
                 expert a coordinator too, since only a coordinator takes such a batch.
+            held: The first sequences of the batch, when Media's real world made them.
+            media: The two media of the first sequence, when Media's real world made them.
 
         Returns:
             The scene.
@@ -91,7 +95,7 @@ class ReviewScene:  # pylint: disable=too-many-instance-attributes  # One scene 
         scene = Scene(world)
         kept = readers is FieldReaders.COORDINATORS_ONLY
         expert = scene.person("expert", Role.EXPERT, *((Role.COORDINATOR,) if kept else ()))
-        offer = scene.review_batch(doubts=doubts, readers=readers)
+        offer = scene.review_batch(doubts=doubts, readers=readers, held=held)
         world.media.sizes[offer.batch] = 1_000
         world.service.take_batch(expert, offer.batch)
         rows = tuple(
@@ -111,7 +115,7 @@ class ReviewScene:  # pylint: disable=too-many-instance-attributes  # One scene 
             track=TrackId(uuid.uuid4()),
             values=_two_new_values(),
             person=FieldValueId(uuid.uuid4()),
-            media=_two_new_media(),
+            media=media or _two_new_media(),
         )
         made.seed()
         return made

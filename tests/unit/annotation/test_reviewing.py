@@ -66,6 +66,7 @@ _JUDGEMENT: Final = FieldJudgement(
 _ASSIGNMENT: Final = AssignmentId(uuid.UUID(int=1))
 _OBSERVATION: Final = ObservationFieldId(uuid.UUID(int=2))
 _BEGIN: Final = dt.datetime(2030, 1, 7, 9, 30, tzinfo=dt.UTC)
+_MINUTE: Final = dt.timedelta(minutes=1)
 
 
 def _row(number: int, **changes: Any) -> HeldRow:  # noqa: ANN401  # A test names the fields it changes.
@@ -120,6 +121,10 @@ def test_a_row_she_answered_is_left_for_another_expert() -> None:
 
 def test_a_row_she_flagged_is_left_for_another_expert() -> None:
     assert left_for_her([_row(1, flagged=True)], holds_here=None) == []
+
+
+def test_a_row_whose_sequence_is_in_repair_is_not_left_for_her() -> None:
+    assert left_for_her([_row(1, in_repair=True), _row(2)], holds_here=None) == [_row(2)]
 
 
 def test_a_row_whose_answers_she_showed_as_a_coordinator_is_no_longer_left_for_her() -> None:
@@ -183,6 +188,26 @@ def test_a_field_she_set_aside_comes_back_after_the_others_in_the_order_she_set_
 
     assert ordered[len(ordered) - len(aside) :] == aside
     assert set(ordered[: len(ordered) - len(aside)]).isdisjoint(aside)
+
+
+def test_a_field_that_came_back_from_repair_comes_last_in_the_order_it_came_back() -> None:
+    # The later return takes the lower identifier, so an order by identifier would put it first.
+    fresh, later_aside = _row(1), _row(3)
+    kept = _row(2, returned_at=_BEGIN + 2 * _MINUTE)
+    plain = _row(4, returned_at=_BEGIN + _MINUTE)
+
+    ordered = next_in_order([plain, kept, later_aside, fresh], [kept.field, later_aside.field])
+
+    assert ordered == [fresh, later_aside, plain, kept]
+
+
+def test_fields_that_came_back_together_come_in_the_order_of_their_identifiers() -> None:
+    # Two fields of one sequence share the instant it came back, the usual tie, and the file
+    # gives them in no order, so the identifiers must decide.
+    first = _row(1, returned_at=_BEGIN + _MINUTE)
+    second = _row(2, sequence=first.sequence, returned_at=_BEGIN + _MINUTE)
+
+    assert next_in_order([second, first], []) == [first, second]
 
 
 # The place of a field in its batch.

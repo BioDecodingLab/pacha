@@ -17,7 +17,7 @@ import datetime as dt
 import hashlib
 import uuid
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Final, NoReturn, Self
@@ -45,8 +45,10 @@ from pacha.shared_kernel.files import database_digest
 from pacha.shared_kernel.identifiers import FieldOfASequenceId, MediaId, PersonId
 from tests.acceptance.steps.scenario import PENDING, Step
 from tests.scenario_bindings.annotation.uc_16_counts import CountSteps
+from tests.scenario_bindings.annotation.uc_16_repair import RepairSteps
 from tests.scenario_bindings.annotation.uc_16_votes import BATCH, THIRTEENTH, VoteSteps
 from tests.support.annotation import PartitionWorld
+from tests.support.media_beside import snapshot_of
 from tests.support.review_queries import ReviewQueue
 
 _MINE: Final = frozenset(
@@ -63,6 +65,7 @@ _MINE: Final = frozenset(
         "V11",
         "V12",
         "V13",
+        "E1",
         "E2",
         "E5",
         "E6",
@@ -77,8 +80,14 @@ _WAITING: Final = {
         " the local work file, and no operation keeps a reviewer's unsaved answer;"
         " keep_partial_answer of task A-KEEP (#627) keeps an annotator's sequence only (UC-02 E2)"
     ),
-    "E1": "send_sequence_to_repair has no body yet",
-    "E10": "send_sequence_to_repair has no body yet",
+    "E10": (
+        "send_sequence_to_repair writes no record for a medium in «Papelera» (RP2 in"
+        " docs/design/media.md), so Annotation sets nothing aside and the shell tells no"
+        " coordinator, while UC-16 E10.2 sets the sequence aside in repair and tells her; the"
+        " scenario waits for a record that names a sequence set aside for a medium that is gone,"
+        " which the contract of send_sequence_to_repair does not give: its postconditions cover"
+        " only a medium that fails to open (a design point for the planner)"
+    ),
     "E4": "get_outbox_summary has no body yet",
 }
 
@@ -96,6 +105,8 @@ class ReviewWorld:  # pylint: disable=too-many-instance-attributes  # One expert
         freya: The specialist of V13, once the flow names her.
         blank: The blank that the sweep shows now.
         seen: The people and vehicles that the last read of a sequence counted.
+        folder: The scenario's folder, which holds Media's world beside this one in E1.
+        stack: Closes the worlds that a step opens, at the scenario's end.
     """
 
     world: PartitionWorld
@@ -106,13 +117,17 @@ class ReviewWorld:  # pylint: disable=too-many-instance-attributes  # One expert
     freya: PersonId | None = None
     blank: BlankUnderSweep | None = None
     seen: PeopleAndVehicles | None = None
+    folder: Path | None = None
+    stack: ExitStack | None = None
     votes: VoteSteps = field(init=False)
     counts: CountSteps = field(init=False)
+    repair: RepairSteps = field(init=False)
 
     def __post_init__(self) -> None:
-        """Make the steps that read how a vote stands, over this world."""
+        """Make the steps that read how a vote stands and how a repair goes, over this world."""
         self.votes = VoteSteps(self)
         self.counts = CountSteps(self)
+        self.repair = RepairSteps(self)
 
     @classmethod
     @contextmanager
@@ -125,8 +140,8 @@ class ReviewWorld:  # pylint: disable=too-many-instance-attributes  # One expert
         Yields:
             The world.
         """
-        with PartitionWorld.open(folder) as world:
-            yield cls(world)
+        with PartitionWorld.open(folder) as world, ExitStack() as stack:
+            yield cls(world, folder=folder, stack=stack)
 
     @property
     def queue_now(self) -> ReviewQueue:
@@ -148,7 +163,12 @@ class ReviewWorld:  # pylint: disable=too-many-instance-attributes  # One expert
             step: The step to arrange.
         """
         _refuse_other_flows(step)
-        if self.votes.given(step) or self.counts.given(step):
+        assert self.folder is not None, "the world opens in a folder of the scenario's own"
+        if (
+            self.votes.given(step)
+            or self.counts.given(step)
+            or self.repair.given(step, self.folder)
+        ):
             return
         arrange: dict[str, Callable[[Step], None]] = {
             "Greta, an expert, has moved a box on the 13th field of her review batch of 62 and"
@@ -343,7 +363,7 @@ class ReviewWorld:  # pylint: disable=too-many-instance-attributes  # One expert
             step: The step to perform.
         """
         _refuse_other_flows(step)
-        if self.votes.when(step) or self.counts.when(step):
+        if self.votes.when(step) or self.counts.when(step) or self.repair.when(step):
             return
         acts: dict[str, Callable[[Step], None]] = {
             "Greta sets the field aside and asks for the next": self._set_aside,
@@ -497,6 +517,8 @@ class ReviewWorld:  # pylint: disable=too-many-instance-attributes  # One expert
         voted = self.votes.then(step)
         if voted is None:
             voted = self.counts.then(step)
+        if voted is None:
+            voted = self.repair.then(step)
         if voted is not None:
             return voted
         holds: dict[str, Callable[[Step], bool]] = {
@@ -570,12 +592,13 @@ class ReviewWorld:  # pylint: disable=too-many-instance-attributes  # One expert
                 str(shown.sequence),
             )
             resolved.extend(str(row[0]) for row in rows)
-            self._wait(resolved, waiting=0)
-        self._wait(resolved, waiting=1)
+            self.set_waiting(resolved, waiting=0)
+        self.set_waiting(resolved, waiting=1)
         kept = self.world.work.open_work(scene.assignment).fields.get(scene.field)
         return last is not None and last.sequence == scene.sequence and kept is not None
 
-    def _wait(self, entries: list[str], *, waiting: int) -> None:
+    def set_waiting(self, entries: list[str], *, waiting: int) -> None:
+        """Mark queue entries as waiting or answered, as the walk of a Then step needs."""
         with self.world.own.transaction() as connection:
             connection.executemany(
                 "UPDATE review_queue_entry SET waiting = ? WHERE id = ?",
@@ -755,6 +778,7 @@ class ReviewWorld:  # pylint: disable=too-many-instance-attributes  # One expert
     def snapshot(self) -> bytes:
         """Digest the module's file and what the world's fakes kept."""
         digest = hashlib.sha256(str(database_digest(self.world.own.connection)).encode())
+        digest.update(snapshot_of(self.repair.beside))
         digest.update(
             f"{len(self.world.outbox.appended)}:{len(self.world.work.field_work)}".encode()
         )

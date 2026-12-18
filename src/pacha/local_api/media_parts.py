@@ -10,6 +10,7 @@ from pathlib import Path
 
 from pacha.local_api.composed_module import ComposedModule
 from pacha.local_api.handing_outbox import HandingOutbox
+from pacha.local_api.kept_work import AnnotationKeptWork
 from pacha.local_api.media_stand_ins import MediaPartsNotBuilt
 from pacha.local_api.media_stores import SignedInBackupPlaces, SignedInMediaCloud
 from pacha.local_api.store_check_start import store_check_start
@@ -92,6 +93,10 @@ def media_wiring(parts: ComposedModule) -> MediaService:
         computers=ComputerView(OwnerFile.of(parts.folder, Module.SYNCHRONISATION)),
         people=parts.people,
         cloud_holdings=SyncView(OwnerFile.of(parts.folder, Module.SYNCHRONISATION)),
+        # The unsaved work of a computer is Annotation's own, so a repair keeps or drops it there.
+        local_work=AnnotationKeptWork(
+            parts.unsaved_work, AssignmentView(OwnerFile.of(parts.folder, Module.ANNOTATION))
+        ),
     )
     # The check of the cloud store follows each completed exchange on a thread apart (UC-10 E20.1).
     start = store_check_start(parts.own, ports, cloud, parts.apart, parts.notices)

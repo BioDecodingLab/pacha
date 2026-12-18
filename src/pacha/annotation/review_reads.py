@@ -13,6 +13,7 @@ from collections.abc import Iterable
 from types import MappingProxyType
 from typing import Final
 
+from pacha.annotation.answering import returned_during
 from pacha.annotation.escalation_records import held_fields
 from pacha.annotation.reviewing import AnswerRow, FieldFacts, HeldRow, MessageRow, ProposalRow
 from pacha.shared_kernel import dtos
@@ -69,12 +70,16 @@ _ROW_COLUMNS: Final = (
     "  WHERE xo.field_of_a_sequence = s.id AND x.classified_by = :member AND x.flagged = 1"
     "  AND x.id NOT IN (SELECT answer FROM discard_discarded_answers))"
     " OR EXISTS (SELECT 1 FROM review_queue_entry q"
-    "  WHERE q.field_of_a_sequence = s.id AND q.raised_by = :member)"
+    "  WHERE q.field_of_a_sequence = s.id AND q.raised_by = :member),"
+    " EXISTS (SELECT 1 FROM sequence_repair r WHERE r.sequence = s.sequence AND r.in_repair = 1),"
+    " (SELECT r.returned_at FROM sequence_repair r WHERE r.sequence = s.sequence)"
 )
 
 # Both statements join only the fixed text above, never a value, so no input reaches their text.
+# A row starts with the time the holder's assignment was issued, which tells whether a return from
+# repair came during it (UC-16 E1.2).
 _REVIEW_ROWS: Final = (
-    f"SELECT a.id, b.batch, {_ROW_COLUMNS}"  # noqa: S608  # nosec B608  # Fixed columns, no value.
+    f"SELECT a.id, b.batch, a.issued_at, {_ROW_COLUMNS}"  # noqa: S608  # nosec B608  # Fixed columns, no value.
     " FROM assignment a JOIN batch_assignment b ON b.id = a.id"
     " JOIN held_field h ON h.review_batch = b.batch AND h.held = 1"
     " JOIN field_of_a_sequence held ON held.id = h.field_of_a_sequence"
@@ -83,9 +88,12 @@ _REVIEW_ROWS: Final = (
     " AND (:only IS NULL OR a.id = :only) GROUP BY a.id, s.id"
 )
 
+# An escalated field reached her when its escalation was issued, not when her review batch was, so
+# the escalation's issue tells whether a return from repair came during it (UC-16 E1.2).
 # The statement joins the fixed columns above only, so no input reaches its text.
+_ESCALATION_ISSUED: Final = "(SELECT i.issued_at FROM assignment i WHERE i.id = :escalation)"
 _ESCALATED_ROW: Final = (
-    f"SELECT {_ROW_COLUMNS}"  # noqa: S608  # nosec B608  # Fixed columns, no value.
+    f"SELECT {_ESCALATION_ISSUED}, {_ROW_COLUMNS}"  # noqa: S608  # nosec B608  # Fixed columns, no value.
     " FROM field_of_a_sequence s WHERE s.id = :row"
 )
 
@@ -175,7 +183,7 @@ class ReviewReads:
             if only is not None and escalation != str(only):
                 continue
             found = self._connection.execute(
-                _ESCALATED_ROW, {"member": str(member), "row": field}
+                _ESCALATED_ROW, {"member": str(member), "row": field, "escalation": escalation}
             ).fetchone()
             rows.append(self._row(member, found, assignment=escalation, batch=None, escalated=True))
         return rows
@@ -189,7 +197,18 @@ class ReviewReads:
         batch: object,
         escalated: bool,
     ) -> HeldRow:
-        field, sequence, lead, shown_by, waiting, answered, flagged = found
+        (
+            issued_at,
+            field,
+            sequence,
+            lead,
+            shown_by,
+            waiting,
+            answered,
+            flagged,
+            in_repair,
+            returned,
+        ) = found
         return HeldRow(
             field=FieldOfASequenceId(uuid.UUID(str(field))),
             sequence=SequenceId(uuid.UUID(str(sequence))),
@@ -201,6 +220,11 @@ class ReviewReads:
             answered=bool(answered),
             flagged=bool(flagged),
             shown=str(member) in json.loads(str(shown_by)),
+            in_repair=bool(in_repair),
+            returned_at=returned_during(
+                None if returned is None else dt.datetime.fromisoformat(str(returned)),
+                dt.datetime.fromisoformat(str(issued_at)),
+            ),
         )
 
     def reasons_of(self, field: FieldOfASequenceId) -> frozenset[ReviewReason]:

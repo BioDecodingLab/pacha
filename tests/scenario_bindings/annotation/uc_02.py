@@ -23,7 +23,7 @@ import datetime as dt
 import hashlib
 import uuid
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Final, NoReturn, Self
@@ -72,15 +72,18 @@ from pacha.shared_kernel.identifiers import (
 from pacha.shared_kernel.records import Record
 from tests.acceptance.steps.scenario import PENDING, Step
 from tests.scenario_bindings.annotation.uc_02_complete import SEQUENCES, CompleteSteps
+from tests.scenario_bindings.annotation.uc_02_repair import SEQUENCES as REPAIR_SEQUENCES
+from tests.scenario_bindings.annotation.uc_02_repair import RepairSteps
 from tests.support.annotation import PartitionWorld, wording_of
 from tests.support.annotation_founding import founding_record
 from tests.support.answers import START, AnswerScene, given_value, unseen
+from tests.support.media_beside import snapshot_of
 
 _BAND: Final = HeightBand(from_metres=3500, to_metres=4000)
 """The invented 500 m band of station KUY03's altitude, which the main flow shows (UC-02 main.2)."""
 # The dictionary gives the ready doubt in English; the screen and the record carry its Spanish.
 _READY_TEXTS: Final = {"I don't know": READY_DOUBT}
-_MINE: Final = frozenset({"main", "V2", "V3", "V11", "V19", "V20", "E5", "E8", "E12"})
+_MINE: Final = frozenset({"main", "V2", "V3", "V11", "V19", "V20", "E1", "E5", "E8", "E12", "E14"})
 """The flows whose steps this binding performs; every other flow reports pending."""
 # The reason each other flow waits; a flow absent here waits for the task of its own operations.
 _WAITING: Final = {
@@ -113,7 +116,7 @@ _CONNECT_TIME: Final = dt.datetime(2030, 1, 8, 12, 0, tzinfo=dt.UTC)
 _AN_HOUR: Final = dt.timedelta(hours=1)
 # The batch of the main flow holds the answered sequence and the 105 left after it (UC-02 main.4),
 # and V11's batch holds the clip and one sequence after it (UC-02 V11.1).
-_SEQUENCES: Final = {"main": 106, "V11": 2, "V19": SEQUENCES}
+_SEQUENCES: Final = {"main": 106, "V11": 2, "V19": SEQUENCES, **REPAIR_SEQUENCES}
 _DEFINITION: Final = "Se desplaza paso a paso, sin prisa"
 """The invented one-line definition of the behaviour «Camina» (UC-02 main.2)."""
 # The extra fields that a background names, with the Camtrap DP column each fills (D-083).
@@ -138,6 +141,8 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
         refused: Whether PACHA refused her last save.
         preview: The preview of her comment.
         landed: The records that already arrived, so each lands once.
+        folder: The scenario's folder, which holds Media's world beside this one in E1 and E14.
+        stack: Closes the worlds that a step opens, at the scenario's end.
     """
 
     world: PartitionWorld
@@ -153,11 +158,15 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
     refused: bool = False
     preview: CommentPreview | None = None
     landed: set[object] = field(default_factory=set)
+    folder: Path | None = None
+    stack: ExitStack | None = None
     complete: CompleteSteps = field(init=False)
+    repair: RepairSteps = field(init=False)
 
     def __post_init__(self) -> None:
-        """Make the steps of V19, over this world."""
+        """Make the steps of V19, E1 and E14, over this world."""
         self.complete = CompleteSteps(self)
+        self.repair = RepairSteps(self)
 
     @classmethod
     @contextmanager
@@ -170,8 +179,8 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
         Yields:
             The world.
         """
-        with PartitionWorld.open(folder) as world:
-            yield cls(world)
+        with PartitionWorld.open(folder) as world, ExitStack() as stack:
+            yield cls(world, folder=folder, stack=stack)
 
     @property
     def _scene(self) -> AnswerScene:
@@ -229,7 +238,7 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
             step: The step to arrange.
         """
         _refuse_other_flows(step)
-        if self.complete.given(step):
+        if self.complete.given(step) or self.repair.given(step):
             return
         text = step.text
         arrange: dict[str, Callable[[Step], None]] = {
@@ -273,9 +282,14 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
         self.world.arrive(founding_record(self.world.clock))
 
     def _identify(self, step: Step) -> None:
-        self.scene = AnswerScene.take(self.world, sequences=_SEQUENCES.get(step.flow, 1))
+        assert self.folder is not None, "the world opens in a folder of the scenario's own"
+        held, media = self.repair.open_media(step.flow, self.folder)
+        self.scene = AnswerScene.take(
+            self.world, sequences=_SEQUENCES.get(step.flow, 1), held=held, media=media
+        )
         scene = self.scene
         self.world.media.orders[scene.sequence] = scene.media
+        self.repair.arranged()
         self._one_animal_track()
         # The species and the count fill their Camtrap DP columns, which the count rule and the
         # raised counts read (UC-02 E5).
@@ -459,7 +473,7 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
             step: The step to perform.
         """
         _refuse_other_flows(step)
-        if self.complete.when(step):
+        if self.complete.when(step) or self.repair.when(step):
             return
         text = step.text
         acts: dict[str, Callable[[Step], None]] = {
@@ -640,6 +654,9 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
         completed = self.complete.then(step)
         if completed is not None:
             return completed
+        repaired = self.repair.then(step)
+        if repaired is not None:
+            return repaired
         holds: dict[str, Callable[[Step], bool]] = {
             'the doubt of the flag reads "I don\'t know"': self._ready_doubt,
             "PACHA counts 1 from the track": self._count,
@@ -932,6 +949,7 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
     def snapshot(self) -> bytes:
         """Digest the module's file and what the world's fakes kept."""
         digest = hashlib.sha256(str(database_digest(self.world.own.connection)).encode())
+        digest.update(snapshot_of(self.repair.beside))
         digest.update(
             f"{len(self.world.outbox.appended)}:{len(self.world.history.arrivals)}".encode()
         )

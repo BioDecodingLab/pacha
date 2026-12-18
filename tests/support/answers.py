@@ -71,19 +71,28 @@ class AnswerScene:  # pylint: disable=too-many-instance-attributes  # One scene 
     media: tuple[MediaId, MediaId]
 
     @classmethod
-    def take(cls, world: PartitionWorld, *, sequences: int = 1) -> Self:
+    def take(
+        cls,
+        world: PartitionWorld,
+        *,
+        sequences: int = 1,
+        held: tuple[SequenceId, ...] = (),
+        media: tuple[MediaId, MediaId] | None = None,
+    ) -> Self:
         """Cut the batch, let the annotator take it and seed the rows her answers name.
 
         Args:
             world: A fresh world.
             sequences: How many sequences the batch holds; the first one carries the track.
+            held: The first sequences of the batch, when Media's real world made them.
+            media: The two media of the first sequence, when Media's real world made them.
 
         Returns:
             The scene.
         """
         scene = Scene(world)
         holder = scene.person("annotator", Role.ANNOTATOR)
-        offer = scene.annotation_batch(sequences=sequences, fields=2)
+        offer = scene.annotation_batch(sequences=sequences, fields=2, held=held)
         world.media.sizes[offer.batch] = 1_000
         world.service.take_batch(holder, offer.batch)
         made = cls(
@@ -97,7 +106,7 @@ class AnswerScene:  # pylint: disable=too-many-instance-attributes  # One scene 
             offer.fields[1],
             (FieldValueId(uuid.uuid4()), FieldValueId(uuid.uuid4())),
             FieldValueId(uuid.uuid4()),
-            (MediaId(uuid.uuid4()), MediaId(uuid.uuid4())),
+            media or (MediaId(uuid.uuid4()), MediaId(uuid.uuid4())),
         )
         made.seed()
         return made

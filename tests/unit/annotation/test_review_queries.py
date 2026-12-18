@@ -8,6 +8,7 @@ review_queries.py: three doubtful fields in three sequences, the first the least
 import datetime as dt
 import uuid
 from pathlib import Path
+from typing import Final
 
 import pytest
 
@@ -33,13 +34,14 @@ from pacha.shared_kernel.enumerations import (
     WaitsFor,
 )
 from pacha.shared_kernel.errors import UnknownIdentifierError
-from pacha.shared_kernel.files import database_digest
+from pacha.shared_kernel.files import database_digest, to_column
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
     FieldOfASequenceId,
     MediaId,
     ModelId,
     PersonId,
+    SequenceId,
 )
 from tests.support.annotation import PartitionWorld
 from tests.support.review_queries import ReviewQueue
@@ -269,6 +271,69 @@ def test_a_field_she_set_aside_comes_back_after_the_others(queue: ReviewQueue) -
 
     assert shown is not None
     assert shown.sequence == scene.offer.sequences[1]
+
+
+def _return_from_repair(
+    queue: ReviewQueue, sequence: SequenceId, *, minutes_after: int, of: AssignmentId
+) -> None:
+    """Write that a sequence left repair some minutes after an assignment was issued."""
+    ((issued,),) = queue.world.rows("SELECT issued_at FROM assignment WHERE id = ?", str(of))
+    returned = dt.datetime.fromisoformat(str(issued)) + dt.timedelta(minutes=minutes_after)
+    with queue.world.own.transaction() as connection:
+        connection.execute(
+            "INSERT OR REPLACE INTO sequence_repair (sequence, in_repair, returned_at)"
+            " VALUES (?, 0, ?)",
+            (str(sequence), to_column(returned)),
+        )
+
+
+@pytest.mark.parametrize(
+    ("minutes", "next_up"), [(0, 0), (1, 1)], ids=["at the issue", "after the issue"]
+)
+def test_a_field_comes_last_when_its_sequence_came_back_after_her_assignment_was_issued(
+    queue: ReviewQueue, minutes: int, next_up: int
+) -> None:
+    scene = queue.scene
+    _return_from_repair(queue, scene.offer.sequences[0], minutes_after=minutes, of=scene.assignment)
+
+    shown = queue.world.service.get_next_doubtful_field(
+        scene.expert, scene.assignment, local_media_only=False
+    )
+
+    assert shown is not None
+    assert shown.sequence == scene.offer.sequences[next_up]
+
+
+# The escalation reaches her this many minutes after the review batch was issued.
+_MINUTES_TO_ESCALATION: Final = 10
+
+
+@pytest.mark.parametrize(
+    ("minutes", "next_up"),
+    [
+        (_MINUTES_TO_ESCALATION - 5, 2),
+        (_MINUTES_TO_ESCALATION, 2),
+        (_MINUTES_TO_ESCALATION + 1, 0),
+    ],
+    ids=["between the two issues", "at the issue of the escalation", "after both issues"],
+)
+def test_an_escalated_field_is_judged_by_the_issue_of_its_escalation(
+    queue: ReviewQueue, minutes: int, next_up: int
+) -> None:
+    # The batch was issued first and the escalation of its third field ten minutes later, and the
+    # sequence of that field came back `minutes` after the batch. A return between the two issues
+    # puts the batch row last, since it came during the batch, but not the escalated row, which
+    # reached her after the return. A return at the escalation's own issue changes nothing, and
+    # only one after it puts the escalated row last too (UC-16 main.1, E1.2).
+    scene = queue.scene
+    queue.world.clock.advance(dt.timedelta(minutes=_MINUTES_TO_ESCALATION))
+    scene.escalate_to(scene.expert, scene.fields[2])
+    _return_from_repair(queue, scene.offer.sequences[2], minutes_after=minutes, of=scene.assignment)
+
+    shown = queue.world.service.get_next_doubtful_field(scene.expert, None, local_media_only=False)
+
+    assert shown is not None
+    assert shown.sequence == scene.offer.sequences[next_up]
 
 
 def test_without_the_cloud_store_only_a_field_whose_media_are_here_comes(

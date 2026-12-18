@@ -4,6 +4,7 @@ import datetime as dt
 import uuid
 from dataclasses import replace
 
+import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
@@ -17,6 +18,7 @@ from pacha.annotation.answering import (
     notice_kind,
     raised_counts,
     recent_first,
+    returned_during,
     rule_violations,
     sequences_to_answer,
 )
@@ -42,16 +44,26 @@ _TIME = dt.datetime(2030, 1, 7, 9, 30, tzinfo=dt.UTC)
 _MINUTE = dt.timedelta(minutes=1)
 
 
-def _standing(
+def _standing(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One keyword for each part of a standing.
     confidence: float | None,
     *,
     answered: bool = False,
     complete: bool = False,
     flagged: bool = False,
     tracks: int = 1,
+    in_repair: bool = False,
+    returned_at: dt.datetime | None = None,
 ) -> SequenceStanding:
     return SequenceStanding(
-        SequenceId(uuid.uuid4()), confidence, _TIME, answered, complete, flagged, tracks
+        SequenceId(uuid.uuid4()),
+        confidence,
+        _TIME,
+        answered,
+        complete,
+        flagged,
+        tracks,
+        in_repair=in_repair,
+        returned_at=returned_at,
     )
 
 
@@ -119,6 +131,74 @@ def test_an_answered_or_complete_sequence_is_not_left() -> None:
     order = sequences_to_answer([answered, complete, left], set_aside=(answered.sequence,))
 
     assert order == (left.sequence,)
+
+
+def test_a_sequence_in_repair_is_not_left_until_it_comes_back() -> None:
+    repairing, left = _standing(0.1, in_repair=True), _standing(0.9)
+
+    order = sequences_to_answer([repairing, left], set_aside=(repairing.sequence,))
+
+    assert order == (left.sequence,)
+
+
+def test_sequences_that_came_back_from_repair_come_last_in_the_order_they_came_back() -> None:
+    # The later sequence has the lower identifier, so ordering by identifier would put it first.
+    low, high = sorted((_standing(0.1), _standing(0.2)), key=lambda each: str(each.sequence))
+    later = replace(low, returned_at=_TIME + 2 * _MINUTE)
+    earlier = replace(high, returned_at=_TIME + _MINUTE)
+    aside, fresh = _standing(0.3), _standing(0.9)
+
+    order = sequences_to_answer([later, earlier, aside, fresh], set_aside=(aside.sequence,))
+
+    assert order == (fresh.sequence, aside.sequence, earlier.sequence, later.sequence)
+
+
+def test_sequences_that_came_back_together_come_in_the_order_of_their_identifiers() -> None:
+    low, high = sorted((_standing(0.1), _standing(0.2)), key=lambda each: str(each.sequence))
+    together = _TIME + _MINUTE
+
+    order = sequences_to_answer(
+        [replace(high, returned_at=together), replace(low, returned_at=together)], set_aside=()
+    )
+
+    assert order == (low.sequence, high.sequence)
+
+
+def test_a_set_aside_sequence_that_came_back_comes_once_after_those_set_aside_later() -> None:
+    fresh, back, later = _standing(0.9), _standing(0.1), _standing(0.2)
+    back = replace(back, returned_at=_TIME + _MINUTE)
+
+    order = sequences_to_answer([fresh, back, later], set_aside=(back.sequence, later.sequence))
+
+    assert order == (fresh.sequence, later.sequence, back.sequence)
+
+
+def test_a_sequence_that_came_back_is_left_only_while_she_has_work_on_it() -> None:
+    # Each of the three came back, and none has work for her: she answered one, the rule made the
+    # second Final, and the third went to repair again.
+    answered = _standing(0.1, answered=True, returned_at=_TIME + _MINUTE)
+    complete = _standing(0.2, complete=True, returned_at=_TIME + 2 * _MINUTE)
+    again = _standing(0.3, in_repair=True, returned_at=_TIME + 3 * _MINUTE)
+    left = _standing(0.9, returned_at=_TIME + 4 * _MINUTE)
+
+    order = sequences_to_answer([answered, complete, again, left], set_aside=())
+
+    assert order == (left.sequence,)
+
+
+@pytest.mark.parametrize(
+    ("minutes", "counts"), [(-1, False), (0, False), (1, True)], ids=["before", "at", "after"]
+)
+def test_a_return_counts_only_when_it_came_after_the_assignment_was_issued(
+    minutes: int, *, counts: bool
+) -> None:
+    returned = _TIME + minutes * _MINUTE
+
+    assert returned_during(returned, _TIME) == (returned if counts else None)
+
+
+def test_a_sequence_that_never_was_in_repair_has_no_return() -> None:
+    assert returned_during(None, _TIME) is None
 
 
 @given(st.lists(st.tuples(st.booleans(), st.booleans(), st.integers(0, 3)), max_size=40))
