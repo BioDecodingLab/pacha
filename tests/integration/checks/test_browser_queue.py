@@ -46,11 +46,13 @@ LONG_WAIT = "60"
 DEADLINE_SECONDS = float(LONG_WAIT)
 # /proc and the runs' log offer no event to wait on, so the test reads them every 10 ms.
 POLL_SECONDS = 0.01
-# A check run asks for its first browser turn minutes after its start, so each queued shell
-# starts its count at 500 s, more than any wait of these tests lasts.
+# bash's SECONDS counts from the shell's start, and the queue reads it where bash lacks
+# EPOCHREALTIME. A check run asks for its first browser turn minutes after its start, so each
+# queued shell starts that count at 500 s, more than any wait of these tests lasts.
 SHELL_AGE = 500
-# The queue's log counts whole seconds, so a run held this long logs a wait of at least 3 s,
-# while a step that ends at once logs a run of 0 or 1 s.
+# The queue's log rounds each span down to whole seconds, so a run held this long logs a wait of
+# at least 3 s. A step that ends at once logs a run of 0 s, and the test allows 1 s for a loaded
+# node.
 HELD_SECONDS = 3.0
 # A run of the program that waits for the queue sleeps in this flock, whose arguments name the
 # wait of _start and the queue's descriptor.
@@ -59,6 +61,19 @@ QUEUE_WAIT = ("flock", "--wait", LONG_WAIT, "9")
 # says otherwise. The tests that wait for an own run's turn try every second, to end sooner.
 OWN_POLL_DEFAULT = "5"
 FAST_POLL = {"BROWSER_POLL_SECONDS": "1"}
+# A tick of the wall clock falls at the fraction 0 of its second. A run that starts at the first
+# fraction below takes a free queue across the next tick; a run that starts at the second takes
+# the queue before that tick and then runs a step of TICK_STEP_SECONDS across it.
+TICK_IN_THE_WAIT = 900_000
+TICK_IN_THE_RUN = 700_000
+TICK_STEP_SECONDS = "0.3"
+# The stand-in flock sleeps 60 ms before each call, so the take of a free queue lasts at least
+# 120 ms: two calls for a run of the program, three for an own run. A take aimed at 100 ms before
+# a tick therefore spans it whenever bash reaches the queue less than 100 ms late; on the node,
+# bash came 6 to 8 ms late.
+SLOW_FLOCK_SECONDS = "0.06"
+# The tests that set the queue's clock start it at this reading of EPOCHREALTIME.
+CLOCK_START = "1797620497.000000"
 
 # The program runs scripts/check.sh and scripts/nightly.sh only on the node, which runs Linux,
 # and Windows lacks fcntl's locks and /proc (D-1119). mypy, which checks the code as Windows
@@ -166,16 +181,20 @@ def _wait_for(condition_met: Callable[[], bool], what: str) -> None:
         time.sleep(POLL_SECONDS)
 
 
-def _queued(command: str) -> list[str]:
+def _queued(command: str, first: str = "") -> list[str]:
     """Give the bash command line that runs a command through the queue.
 
     The shell starts its count of seconds at SHELL_AGE, as scripts/check.sh has run for minutes
-    when its browser steps ask for a turn, so a wait counted from the shell's start shows.
+    when its browser steps ask for a turn, so a wait counted from the shell's start shows. The
+    first commands, such as a sleep until a moment of the wall clock, run right before the queue.
     """
     return [
         BASH,
         "-uc",
-        f'SECONDS={SHELL_AGE}; . "{CACHES_LIBRARY}" && . "{LIBRARY}" && in_browser_queue {command}',
+        (
+            f'SECONDS={SHELL_AGE}; . "{CACHES_LIBRARY}" && . "{LIBRARY}" && '
+            f"{first}in_browser_queue {command}"
+        ),
     ]
 
 
@@ -209,15 +228,18 @@ def _environment(
     return environment | (extra or {})
 
 
-def _run(
+def _run(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One per part a test varies.
     command: str,
     root: Path,
     wait: str | None,
     run: RunClass,
     extra: dict[str, str] | None = None,
+    *,
+    first: str = "",
 ) -> subprocess.CompletedProcess[str]:
+    """Run a command through the queue to its end, after the first commands of _queued."""
     return subprocess.run(  # noqa: S603 -- the test runs bash on the repository's own library.
-        _queued(command),
+        _queued(command, first),
         env=_environment(root, wait, run, extra),
         capture_output=True,
         text=True,
@@ -614,6 +636,187 @@ def test_an_own_run_sleeps_no_longer_in_all_than_its_wait_allows(tmp_path: Path)
     assert result.returncode == 1
     assert 0 < sum(slept) <= 3
     assert int(waits.read_text(encoding="utf-8")) >= 3
+
+
+def _at_fraction(microseconds: int) -> str:
+    """Give bash commands that sleep until the wall clock next reaches a fraction of its second.
+
+    bash prints EPOCHREALTIME with six digits after its decimal sign, such as 1797620497.952000,
+    so its last six digits give the microseconds since the clock's last tick.
+
+    Args:
+        microseconds: The fraction, such as 950000 for 50 ms before a tick.
+
+    Returns:
+        The commands, each ended by a semicolon, for the argument `first` of _queued.
+    """
+    return (
+        f"pause=$(( ({microseconds} - 10#${{EPOCHREALTIME: -6}} + 1000000) % 1000000 )); "
+        f'"{SLEEP}" "0.$(printf %06d "$pause")"; '
+    )
+
+
+def _slow_flock(folder: Path) -> str:
+    """Put a flock first on a PATH that sleeps SLOW_FLOCK_SECONDS and then hands the call on.
+
+    Args:
+        folder: The test's own folder, which receives the stand-in.
+
+    Returns:
+        The PATH.
+    """
+    assert FLOCK is not None
+    stand_ins = folder / "bin"
+    stand_ins.mkdir()
+    stand_in = stand_ins / "flock"
+    stand_in.write_text(
+        f'#!{BASH}\n"{SLEEP}" {SLOW_FLOCK_SECONDS}\nexec "{FLOCK}" "$@"\n', encoding="utf-8"
+    )
+    stand_in.chmod(0o755)
+    return f"{stand_ins}{os.pathsep}{os.environ['PATH']}"
+
+
+@needs_flock
+@pytest.mark.parametrize("run", list(RunClass))
+@pytest.mark.parametrize(
+    ("moment", "step"),
+    [(TICK_IN_THE_WAIT, f'"{TRUE}"'), (TICK_IN_THE_RUN, f'"{SLEEP}" {TICK_STEP_SECONDS}')],
+    ids=["tick-in-the-wait", "tick-in-the-run"],
+)
+def test_a_wait_and_a_run_shorter_than_a_second_log_0_s_when_a_tick_of_the_clock_falls_in_them(
+    tmp_path: Path, run: RunClass, moment: int, step: str
+) -> None:
+    # On 18 December 2026 the queue read bash's SECONDS, which counts whole seconds of the wall
+    # clock, so a span of a few milliseconds that a tick split logged 1 s (D-1119).
+    waits = tmp_path / "journeys.browser-waits"
+    extra = {"PATH": _slow_flock(tmp_path), "BROWSER_WAITS": str(waits)}
+
+    result = _run(step, tmp_path / "queue", SHORT_WAIT, run, extra, first=_at_fraction(moment))
+
+    assert result.stdout.splitlines() == [
+        f"browser queue: the step waited 0 s for its turn, as {run.value}",
+        "browser queue: the step ran 0 s in its turn",
+    ]
+    assert waits.read_text(encoding="utf-8") == "0\n"
+
+
+def _clock_set_at_flock(start: str, end: str) -> str:
+    """Give bash commands that set the queue's clock to a reading and move it at the first flock.
+
+    Once unset, EPOCHREALTIME loses its meaning in bash and keeps whatever the test assigns, so
+    the queue reads set readings at any moment of the wall clock's second. A function named flock
+    runs in place of the program flock: it sets the end, then hands the call on.
+
+    Args:
+        start: The reading before the queue's first flock, such as 1797620497.000000.
+        end: The reading from the first flock on.
+
+    Returns:
+        The commands, each ended by a semicolon, for the argument `first` of _queued.
+    """
+    return (
+        f"unset EPOCHREALTIME; EPOCHREALTIME={start}; "
+        f'flock() {{ EPOCHREALTIME={end}; command flock "$@"; }}; '
+    )
+
+
+@needs_flock
+@pytest.mark.parametrize(
+    ("start", "end", "waited"),
+    [
+        (CLOCK_START, "1797620497.999999", 0),
+        (CLOCK_START, "1797620498.000000", 1),
+        ("1797620497,400000", "1797620499,700000", 2),
+    ],
+    ids=["a-microsecond-short-of-a-second", "a-whole-second", "a-decimal-comma"],
+)
+def test_the_queue_logs_a_wait_in_whole_seconds_rounded_down_whatever_the_decimal_sign(
+    tmp_path: Path, start: str, end: str, waited: int
+) -> None:
+    # bash writes EPOCHREALTIME with the locale's decimal sign. A queue that kept a comma would
+    # hand 1797620499,700000 to bash's arithmetic, whose comma operator keeps only the last
+    # number, so every span would log 0 s. The node offers only locales that write a dot, so the
+    # test sets the comma itself.
+    first = _clock_set_at_flock(start, end)
+
+    result = _run(f'"{TRUE}"', tmp_path, SHORT_WAIT, RunClass.PROGRAM, first=first)
+
+    assert result.stdout.splitlines()[0] == (
+        f"browser queue: the step waited {waited} s for its turn, as {RunClass.PROGRAM.value}"
+    )
+
+
+def _clock_moved_by_flock_and_sleep(flock_microseconds: int) -> str:
+    """Give bash commands that move the queue's clock only at each flock and each sleep.
+
+    The clock starts at CLOCK_START. Each call of flock moves it by the given microseconds, then
+    hands the call on to the program flock. Each sleep moves it by its length in seconds, prints
+    that length on the standard error and returns at once. An own run's tries then fall at set
+    moments of its wait, however loaded the computer.
+
+    Args:
+        flock_microseconds: The time that each call of flock takes on the clock.
+
+    Returns:
+        The commands, each ended by a semicolon, for the argument `first` of _queued.
+    """
+    return (
+        f"unset EPOCHREALTIME; EPOCHREALTIME={CLOCK_START}; "
+        "_move_clock() { local now=$((${EPOCHREALTIME/./} + $1)) part; "
+        "part=$((now % 1000000 + 1000000)); EPOCHREALTIME=$((now / 1000000)).${part:1}; }; "
+        f'flock() {{ _move_clock {flock_microseconds}; command flock "$@"; }}; '
+        'sleep() { echo "$1" >&2; _move_clock "$(($1 * 1000000))"; }; '
+    )
+
+
+@needs_flock
+@pytest.mark.parametrize(
+    ("flock_microseconds", "sleeps", "waited"),
+    [(200_000, ["1"], 2), (100_000, ["1"], 1), (400_000, [], 1)],
+    ids=[
+        "first-try-ends-past-half-the-limit",
+        "second-try-ends-past-the-limit",
+        "first-try-ends-past-the-limit",
+    ],
+)
+def test_an_own_run_tries_the_queue_until_its_whole_limit_has_passed_and_then_gives_up(
+    tmp_path: Path, flock_microseconds: int, sleeps: list[str], waited: int
+) -> None:
+    # A try of a held queue calls flock three times, and the limit is 1 s. At 200 ms a call, the
+    # first try ends at 0.6 s, short of the limit, so the run sleeps 1 s and gives up after its
+    # second try, at 2.2 s. At 100 ms a call, the second try ends at 1.6 s, past the limit, so the
+    # run gives up there, without a sleep of 0 s. At 400 ms a call, the first try alone ends past
+    # the limit, at 1.2 s, since the limit counts from the start of the wait.
+    queue = tmp_path / "queue"
+    waits = tmp_path / "window-tests.browser-waits"
+    extra = {"BROWSER_WAITS": str(waits)}
+    first = _clock_moved_by_flock_and_sleep(flock_microseconds)
+
+    with _held_queue(queue):
+        result = _run(f'"{TRUE}"', queue, SHORT_WAIT, RunClass.OWN, extra, first=first)
+
+    assert result.returncode == 1
+    assert result.stderr.split() == sleeps
+    assert int(waits.read_text(encoding="utf-8")) == waited
+
+
+@needs_flock
+def test_a_bash_without_epochrealtime_still_ends_an_own_run_s_wait_at_its_limit(
+    tmp_path: Path,
+) -> None:
+    # bash before 5.0 has no EPOCHREALTIME, and any bash drops that variable's meaning once it is
+    # unset, so the queue then counts the wait with SECONDS.
+    queue = tmp_path / "queue"
+    waits = tmp_path / "window-tests.browser-waits"
+    extra = {"BROWSER_WAITS": str(waits)}
+
+    with _held_queue(queue):
+        result = _run(
+            f'"{TRUE}"', queue, SHORT_WAIT, RunClass.OWN, extra, first="unset EPOCHREALTIME; "
+        )
+
+    assert result.returncode == 1
+    assert 1 <= int(waits.read_text(encoding="utf-8")) < int(OWN_POLL_DEFAULT)
 
 
 @needs_flock

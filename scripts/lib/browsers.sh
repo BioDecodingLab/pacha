@@ -60,6 +60,27 @@ browser_queue_lock() {
   echo "$root/browser-queue.lock"
 }
 
+# Print the wall clock in microseconds, which times each wait and turn of the queue. bash's SECONDS
+# counts whole seconds of the wall clock, so a span read from it gains a second whenever a tick of
+# the clock falls inside it. On 18 December 2026, a turn taken at once from a free queue logged a
+# wait of 1 s that way, and the test of that line failed on main (D-1119). bash 5.0 and later give
+# EPOCHREALTIME, such as 1797620497.952000, whose decimal sign follows the locale, so only its
+# digits are kept. An older bash lacks that variable, so the queue falls back to SECONDS there and
+# still ends each wait, with readings that may gain a second.
+_microseconds_now() {
+  if [ -n "${EPOCHREALTIME:-}" ]; then
+    echo "${EPOCHREALTIME//[!0-9]/}"
+  else
+    echo "$((SECONDS * 1000000))"
+  fi
+}
+
+# Print the whole seconds since a reading of _microseconds_now, rounded down, so a span of 0.4 s
+# gives 0 whether or not a tick falls inside it.
+_seconds_since() {
+  echo "$((($(_microseconds_now) - $1) / 1000000))"
+}
+
 # Add one turn's wait, in seconds, to the file that BROWSER_WAITS names, when it names one.
 _note_browser_wait() {
   if [ -n "${BROWSER_WAITS:-}" ]; then
@@ -72,15 +93,18 @@ _note_browser_wait() {
 # subshell ends, and then waits for the queue; each flock fails after BROWSER_QUEUE_SECONDS. An
 # own run holds the file in exclusive mode only while it tries the queue once, so that shared
 # lock waits a few milliseconds at most. An own run fails once its tries have lasted
-# BROWSER_QUEUE_SECONDS, and its last try comes at that limit, whatever BROWSER_POLL_SECONDS says.
+# BROWSER_QUEUE_SECONDS. Its sleeps last whole seconds, at most the time that its wait has left
+# rounded up, so its last try comes at that limit or within a second after it, whatever
+# BROWSER_POLL_SECONDS says.
 _take_browser_turn() {
-  local started=$SECONDS left
+  local started left
   if run_of_the_program; then
     flock --shared --wait "$BROWSER_QUEUE_SECONDS" 8 && flock --wait "$BROWSER_QUEUE_SECONDS" 9
     return
   fi
+  started=$(_microseconds_now)
   until _own_turn_taken; do
-    left=$((BROWSER_QUEUE_SECONDS - (SECONDS - started)))
+    left=$((BROWSER_QUEUE_SECONDS - $(_seconds_since "$started")))
     if [ "$left" -le 0 ]; then
       return 1
     fi
@@ -128,18 +152,19 @@ in_browser_queue() {
   # either descriptor, so a browser that it leaves behind never keeps the queue from the next
   # run, nor an own run from its turn.
   (
-    began=$SECONDS
+    began=$(_microseconds_now)
     if ! _take_browser_turn; then
-      _note_browser_wait "$((SECONDS - began))"
+      _note_browser_wait "$(_seconds_since "$began")"
       echo "the step did not start: $held"
       exit 1
     fi
-    waited=$((SECONDS - began))
+    waited=$(_seconds_since "$began")
+    turn=$(_microseconds_now)
     _note_browser_wait "$waited"
     echo "browser queue: the step waited $waited s for its turn, as $class"
     status=0
     "$@" 8>&- 9>&- || status=$?
-    echo "browser queue: the step ran $((SECONDS - began - waited)) s in its turn"
+    echo "browser queue: the step ran $(_seconds_since "$turn") s in its turn"
     exit "$status"
   ) 8>"${lock%.lock}-program.lock" 9>"$lock"
 }
