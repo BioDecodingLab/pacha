@@ -29,9 +29,11 @@ from pacha.field_register.tables import (
     MappedQuestionRow,
     StationRow,
 )
+from pacha.shared_kernel.dtos import OpenBatchHold, SequenceStateCount
 from pacha.shared_kernel.enumerations import EpicollectConnectionState
 from pacha.shared_kernel.files import OwnRows
-from pacha.shared_kernel.identifiers import CameraId
+from pacha.shared_kernel.identifiers import CameraId, DeploymentId
+from pacha.shared_kernel.views import AnswerView, BatchView, SequenceView
 
 
 class OwnFileReads:
@@ -96,6 +98,39 @@ class OwnFileReads:
             # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
             labels = {str(row.text) for row in spellings}
         return labels if found is None else labels | {str(found.identifier)}
+
+
+class AnnotationWork:
+    """Gives the register Annotation's counts for a deployment, through Annotation's views.
+
+    The register never opens Annotation's file: each count comes from a read-only view of the
+    module that owns the data (D-1038, D-1057). Until the kernel builds the three views, a call
+    reaches their skeleton body (FRQ3-1 of docs/design/field-register.md).
+    """
+
+    def __init__(self, sequences: SequenceView, answers: AnswerView, batches: BatchView) -> None:
+        """Keep the three views.
+
+        Args:
+            sequences: The view of the sequences and their annotation state.
+            answers: The view of the answers.
+            batches: The view of the batches and the sequences they hold.
+        """
+        self._sequences = sequences
+        self._answers = answers
+        self._batches = batches
+
+    def sequence_counts(self, deployment: DeploymentId) -> list[SequenceStateCount]:
+        """Count the deployment's sequences by annotation state."""
+        return self._sequences.state_counts(deployment)
+
+    def answer_count(self, deployment: DeploymentId) -> int:
+        """Count the answers on the deployment's sequences."""
+        return self._answers.answer_count(deployment)
+
+    def open_batch_holds(self, deployment: DeploymentId) -> list[OpenBatchHold]:
+        """Count, for each open batch, the deployment's sequences that it holds."""
+        return self._batches.open_batch_holds(deployment)
 
 
 @dataclass(frozen=True)

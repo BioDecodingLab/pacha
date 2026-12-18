@@ -9,7 +9,13 @@ from typing import Protocol
 
 from pacha.field_register.domain import Entry
 from pacha.field_register.rules import FAR_FROM_OTHER_DEPLOYMENTS_KM
-from pacha.shared_kernel.dtos import FormQuestion, ImportRequest, Position
+from pacha.shared_kernel.dtos import (
+    FormQuestion,
+    ImportRequest,
+    OpenBatchHold,
+    Position,
+    SequenceStateCount,
+)
 from pacha.shared_kernel.enumerations import ConnectionFailure, Role, VisitAction
 from pacha.shared_kernel.identifiers import (
     CameraId,
@@ -337,6 +343,48 @@ class DeploymentMedia(Protocol):
             The number of media, zero when none falls inside (UC-13 E12, D-667).
         """
 
+    def photo_count(self, deployment: DeploymentId) -> int:
+        """Count the photos that the deployment holds, whatever the state of their files.
+
+        Args:
+            deployment: The deployment.
+
+        Returns:
+            The number of photos, zero before any import (UC-13 E3.1).
+        """
+
+    def video_count(self, deployment: DeploymentId) -> int:
+        """Count the videos that the deployment holds, whatever the state of their files.
+
+        Args:
+            deployment: The deployment.
+
+        Returns:
+            The number of videos, zero before any import (UC-13 E3.1).
+        """
+
+    def photo_count_in(self, deployment: DeploymentId, period: Interval[dt.datetime]) -> int:
+        """Count the photos of a deployment whose time falls inside a period.
+
+        Args:
+            deployment: The deployment.
+            period: The period, which runs up to its end and leaves the end out.
+
+        Returns:
+            The number of photos, zero when none falls inside (UC-13 E12.1, D-667).
+        """
+
+    def video_count_in(self, deployment: DeploymentId, period: Interval[dt.datetime]) -> int:
+        """Count the videos of a deployment whose time falls inside a period.
+
+        Args:
+            deployment: The deployment.
+            period: The period, which runs up to its end and leaves the end out.
+
+        Returns:
+            The number of videos, zero when none falls inside (UC-13 E12.1, D-667).
+        """
+
 
 class PhotoCameraNames(Protocol):
     """The camera names that the photos of a camera's last card carry, which MediaView gives.
@@ -399,6 +447,43 @@ class FinalSpecies(Protocol):
         """
 
 
+class DeploymentWork(Protocol):
+    """What Annotation holds of the work on a deployment's sequences, which its views give.
+
+    The register only reads these counts; Annotation derives them from its own file (D-1057).
+    """
+
+    def sequence_counts(self, deployment: DeploymentId) -> list[SequenceStateCount]:
+        """Count the deployment's sequences by annotation state (UC-13 Retrieve, step 1).
+
+        Args:
+            deployment: The deployment.
+
+        Returns:
+            One count for each state that holds a sequence.
+        """
+
+    def answer_count(self, deployment: DeploymentId) -> int:
+        """Count the answers on the deployment's sequences (UC-13 E3.1).
+
+        Args:
+            deployment: The deployment.
+
+        Returns:
+            The number of answers, zero before any is given.
+        """
+
+    def open_batch_holds(self, deployment: DeploymentId) -> list[OpenBatchHold]:
+        """Count, for each open batch, the deployment's sequences that it holds (UC-13 E3.1).
+
+        Args:
+            deployment: The deployment.
+
+        Returns:
+            One item for each open batch that holds a sequence of the deployment.
+        """
+
+
 @dataclass(frozen=True, kw_only=True)
 # pylint: disable-next=too-many-instance-attributes  # One field per outside service it uses.
 class RegisterPorts:
@@ -413,6 +498,7 @@ class RegisterPorts:
         confirmed_times: The confirmed times of each deployment's media.
         media: The count and the first time of each deployment's media, and the count inside a
             period without work (D-667).
+        work: The sequences, answers and open batches of each deployment, which Annotation holds.
         people: The roles and display names of the members, which shape what a survey shows.
         answers: The species of each survey's fields at Final.
         photo_names: The make, model and serial number that each camera's last card names.
@@ -431,6 +517,7 @@ class RegisterPorts:
     cards: ImportedCards
     confirmed_times: ConfirmedTimes
     media: DeploymentMedia
+    work: DeploymentWork
     people: People
     answers: FinalSpecies
     photo_names: PhotoCameraNames

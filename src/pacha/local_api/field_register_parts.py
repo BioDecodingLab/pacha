@@ -6,14 +6,21 @@ this file alone, so ``core.py`` stays under Pylint's limit of 1,000 lines.
 """
 
 from pacha.field_register.adapters import ADAPTERS as REGISTER_ADAPTERS
-from pacha.field_register.adapters import EpicollectParts
+from pacha.field_register.adapters import AnnotationWork, EpicollectParts
 from pacha.field_register.ports import RegisterPorts
 from pacha.field_register.service import FieldRegister
 from pacha.local_api.composed_module import ComposedModule
 from pacha.local_api.handing_outbox import HandingOutbox
 from pacha.local_api.media_parts import media_view
 from pacha.shared_kernel.files import Module
-from pacha.shared_kernel.views import AnswerView, CardView, OrganisationView, OwnerFile
+from pacha.shared_kernel.views import (
+    AnswerView,
+    BatchView,
+    CardView,
+    OrganisationView,
+    OwnerFile,
+    SequenceView,
+)
 from pacha.synchronisation.adapters.coordinator_files import CoordinatorFiles
 
 
@@ -33,6 +40,7 @@ def field_register_wiring(parts: ComposedModule) -> FieldRegister:
     folder = adapters.coordinators_folder(
         CoordinatorFiles(parts.exchange.cloud, parts.exchange.folders)
     )
+    annotation = OwnerFile.of(parts.folder, Module.ANNOTATION)
     ports = RegisterPorts(
         outbox=HandingOutbox(parts.outbox, parts.bus),
         clock=parts.clock,
@@ -41,8 +49,13 @@ def field_register_wiring(parts: ComposedModule) -> FieldRegister:
         cards=CardView(OwnerFile.of(parts.folder, Module.MEDIA)),
         confirmed_times=media_view(parts.folder),
         media=media_view(parts.folder),
+        work=AnnotationWork(
+            SequenceView(OwnerFile.of(parts.folder, Module.MEDIA)),
+            AnswerView(annotation),
+            BatchView(annotation),
+        ),
         people=parts.people,
-        answers=AnswerView(OwnerFile.of(parts.folder, Module.ANNOTATION)),
+        answers=AnswerView(annotation),
         photo_names=media_view(parts.folder),
         epicollect=adapters.epicollect(EpicollectParts(parts.own, store, folder), adapters.address),
         secrets=store,

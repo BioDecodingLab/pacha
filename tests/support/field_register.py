@@ -43,8 +43,10 @@ from pacha.shared_kernel.dtos import (
     NewDeployment,
     NewStation,
     NewVisit,
+    OpenBatchHold,
     Period,
     Position,
+    SequenceStateCount,
     SurveyData,
 )
 from pacha.shared_kernel.enumerations import (
@@ -182,32 +184,55 @@ class FakeDeploymentMedia:
 
     Attributes:
         counts: The media count of each deployment.
+        photos: The photo count of each deployment.
+        videos: The video count of each deployment.
         first_times: The time of each deployment's first medium.
         known: The media that Media holds, by identifier.
-        times: The time of each medium of each deployment, which a period without work counts.
+        times: The time of each photo of each deployment, which a period without work counts.
+        clips: The time of each video of each deployment, which a period without work counts.
     """
 
     counts: dict[DeploymentId, int] = dataclasses.field(default_factory=dict)
+    photos: dict[DeploymentId, int] = dataclasses.field(default_factory=dict)
+    videos: dict[DeploymentId, int] = dataclasses.field(default_factory=dict)
     first_times: dict[DeploymentId, dt.datetime] = dataclasses.field(default_factory=dict)
     known: set[MediaId] = dataclasses.field(default_factory=set)
     times: dict[DeploymentId, list[dt.datetime]] = dataclasses.field(default_factory=dict)
+    clips: dict[DeploymentId, list[dt.datetime]] = dataclasses.field(default_factory=dict)
 
     def media_count(self, deployment: DeploymentId) -> int:
         """Give the count the test set, or zero."""
         return self.counts.get(deployment, 0)
+
+    def photo_count(self, deployment: DeploymentId) -> int:
+        """Give the photo count the test set, or zero."""
+        return self.photos.get(deployment, 0)
+
+    def video_count(self, deployment: DeploymentId) -> int:
+        """Give the video count the test set, or zero."""
+        return self.videos.get(deployment, 0)
 
     def first_medium_time(self, deployment: DeploymentId) -> dt.datetime | None:
         """Give the time the test set, or None."""
         return self.first_times.get(deployment)
 
     def add(self, deployment: DeploymentId, *moments: dt.datetime) -> None:
-        """Give a deployment media at these times.
+        """Give a deployment photos at these times.
 
         Args:
             deployment: The deployment.
-            *moments: The time of each medium.
+            *moments: The time of each photo.
         """
         self.times.setdefault(deployment, []).extend(moments)
+
+    def add_videos(self, deployment: DeploymentId, *moments: dt.datetime) -> None:
+        """Give a deployment videos at these times.
+
+        Args:
+            deployment: The deployment.
+            *moments: The time of each video.
+        """
+        self.clips.setdefault(deployment, []).extend(moments)
 
     def media_count_in(self, deployment: DeploymentId, period: Interval[dt.datetime]) -> int:
         """Count the media that the test gave the deployment inside the period, up to its end.
@@ -217,13 +242,51 @@ class FakeDeploymentMedia:
             period: The period.
 
         Returns:
-            The number of media.
+            The number of photos and videos.
         """
-        return sum(
-            1
-            for moment in self.times.get(deployment, [])
-            if period.start <= moment and (period.end is None or moment < period.end)
-        )
+        return self.photo_count_in(deployment, period) + self.video_count_in(deployment, period)
+
+    def photo_count_in(self, deployment: DeploymentId, period: Interval[dt.datetime]) -> int:
+        """Count the photos that the test gave the deployment inside the period."""
+        return _inside(self.times.get(deployment, []), period)
+
+    def video_count_in(self, deployment: DeploymentId, period: Interval[dt.datetime]) -> int:
+        """Count the videos that the test gave the deployment inside the period."""
+        return _inside(self.clips.get(deployment, []), period)
+
+
+def _inside(moments: list[dt.datetime], period: Interval[dt.datetime]) -> int:
+    """Count the moments inside a period, which runs up to its end and leaves the end out."""
+    return sum(1 for m in moments if period.start <= m and (period.end is None or m < period.end))
+
+
+@dataclasses.dataclass
+class FakeWork:
+    """The work on each deployment's sequences, as Annotation's views would give it.
+
+    Attributes:
+        sequences: The sequences of each deployment by annotation state.
+        answers: The answers on each deployment's sequences.
+        holds: The sequences of each deployment that each open batch holds.
+    """
+
+    sequences: dict[DeploymentId, list[SequenceStateCount]] = dataclasses.field(
+        default_factory=dict
+    )
+    answers: dict[DeploymentId, int] = dataclasses.field(default_factory=dict)
+    holds: dict[DeploymentId, list[OpenBatchHold]] = dataclasses.field(default_factory=dict)
+
+    def sequence_counts(self, deployment: DeploymentId) -> list[SequenceStateCount]:
+        """Give the counts the test set, or none."""
+        return list(self.sequences.get(deployment, []))
+
+    def answer_count(self, deployment: DeploymentId) -> int:
+        """Give the count the test set, or zero."""
+        return self.answers.get(deployment, 0)
+
+    def open_batch_holds(self, deployment: DeploymentId) -> list[OpenBatchHold]:
+        """Give the holds the test set, or none."""
+        return list(self.holds.get(deployment, []))
 
 
 @dataclasses.dataclass
@@ -465,6 +528,7 @@ class RegisterWorld:
         cards: The imported cards.
         times: The confirmed media times.
         media: The media of each deployment, as Media would give them.
+        work: The sequences, answers and open batches of each deployment, as Annotation would.
         clock: The trusted clock.
         epicollect: The organisation's Epicollect project.
         secrets: This computer's secure store.
@@ -482,6 +546,7 @@ class RegisterWorld:
     cards: FakeCards
     times: FakeConfirmedTimes
     media: FakeDeploymentMedia
+    work: FakeWork
     clock: FakeClock
     epicollect: FakeEpicollect
     secrets: FakeSecrets
@@ -510,7 +575,7 @@ class RegisterWorld:
             bus.subscribe(FieldRegisterSubscriber(own).subscriber)
             outbox = FakeOutbox(waiting, bus)
             cards, times, clock = FakeCards(), FakeConfirmedTimes(), FakeClock(NOW)
-            media, epicollect = FakeDeploymentMedia(), FakeEpicollect()
+            media, epicollect, work = FakeDeploymentMedia(), FakeEpicollect(), FakeWork()
             secrets, folder_secrets = FakeSecrets(), FakeSecrets()
             people = {
                 COORDINATOR: frozenset({Role.COORDINATOR}),
@@ -527,6 +592,7 @@ class RegisterWorld:
                     cards=cards,
                     confirmed_times=times,
                     media=media,
+                    work=work,
                     people=members,
                     answers=answers,
                     photo_names=photo_names,
@@ -543,6 +609,7 @@ class RegisterWorld:
                 cards=cards,
                 times=times,
                 media=media,
+                work=work,
                 clock=clock,
                 epicollect=epicollect,
                 people=people,
@@ -617,7 +684,7 @@ class RegisterWorld:
         return self.place(new_deployment(camera, surveys, start=start))
 
     # pylint: disable-next=too-many-arguments  # Each attribute that a test arranges is a keyword.
-    def kept_answer(
+    def kept_answer(  # noqa: PLR0913  # Each attribute that a test arranges is a keyword.
         self,
         visit: VisitId,
         text: str,
@@ -625,6 +692,7 @@ class RegisterWorld:
         *,
         since: dt.datetime | None = None,
         recording: Fingerprint | None = None,
+        question: str = "Observaciones",
     ) -> KeptAnswerId:
         """Record an answer that the field form keeps as written, as an import of the register does.
 
@@ -634,13 +702,14 @@ class RegisterWorld:
             state: The state of the answer's file.
             since: When the answer's file took that state, or None for a file never moved.
             recording: The fingerprint of the recorded audio, or None for a typed note alone.
+            question: The form's question that the answer belongs to.
 
         Returns:
             The kept answer's identifier.
         """
         kept = KeptAnswer(
             id=KeptAnswerId(uuid.uuid4()),
-            question="Observaciones",
+            question=question,
             text=text,
             recording=recording,
             file_state=state,
