@@ -19,6 +19,9 @@ from typing import TYPE_CHECKING, Any, Final, Protocol, Self, cast
 
 from pacha.annotation.adapters import ADAPTERS as ANNOTATION_ADAPTERS
 from pacha.annotation.adapters import LocalWorkTables
+from pacha.annotation.calibration_records import (
+    COORDINATOR_RECORD_TYPES as ANNOTATION_COORDINATOR_TYPES,
+)
 from pacha.annotation.subscriber import AnnotationSubscriber
 from pacha.annotation.tables import open_own_file as open_annotation_file
 from pacha.desktop_shell.changes import ListChanges
@@ -194,17 +197,23 @@ def _subscribers(people: PeopleView) -> dict[Module, Callable[[Any], HoldsSubscr
 
 FOLDER_TABLE: Final[Mapping[str, FolderKind]] = MappingProxyType(
     dict.fromkeys(
-        sorted(REGISTER_COORDINATOR_TYPES | MEDIA_COORDINATOR_TYPES | SYNC_COORDINATOR_TYPES),
+        sorted(
+            ANNOTATION_COORDINATOR_TYPES
+            | REGISTER_COORDINATOR_TYPES
+            | MEDIA_COORDINATOR_TYPES
+            | SYNC_COORDINATOR_TYPES
+        ),
         FolderKind.COORDINATORS_FOLDER,
     )
 )
 """The folder of each record type that the shared folder must not hold, from every module's list.
 
-The Field register lists its records for coordinators, which carry such values as a station's
-exact position, its location's name (D-874) and who set up a deployment. Media lists the protected
-backup password (D-861). Synchronisation lists the removal of a misplaced copy, which names a
-file of the coordinators' folder (D-970), and the removal of accesses, which names who could open
-such a folder (D-877). Only coordinators read the coordinators' folder (D-354). A module that
+Annotation lists the flags of an audit, which name the annotators who agree with the experts too
+often (D-960). The Field register lists its records for coordinators, which carry such values as a
+station's exact position, its location's name (D-874) and who set up a deployment. Media lists the
+protected backup password (D-861). Synchronisation lists the removal of a misplaced copy, which
+names a file of the coordinators' folder (D-970), and the removal of accesses, which names who could
+open such a folder (D-877). Only coordinators read the coordinators' folder (D-354). A module that
 restricts a type adds its list here (C13 of D-1066)."""
 
 

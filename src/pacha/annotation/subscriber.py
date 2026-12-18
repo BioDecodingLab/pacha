@@ -88,6 +88,14 @@ from pacha.annotation.box_records import (
     handle_track_removal,
     handle_work_removal,
 )
+from pacha.annotation.calibration_records import (
+    CALIBRATION_TABLES,
+    AuditFlagsHandler,
+    AuditHandler,
+    CalibrationHandler,
+    CalibrationPreparedHandler,
+    calibrated_fields,
+)
 from pacha.annotation.catalogue import (
     CATALOGUE_TABLES,
     CHARACTERISTIC,
@@ -1426,6 +1434,9 @@ JUDGED: Final[Mapping[str, tuple[HandlerFactory[OwnFile], TouchedFields]]] = Map
     {
         FOUNDING_RECORD: (FoundingRecordHandler, ruled_fields),
         ConsensusRule.record_type: (ConsensusRuleHandler, versioned_fields),
+        # A calibration rules from its arrival as a version does, and judges every field of its
+        # organisation again with its numbers, in both directions (D-731).
+        "Calibration": (CalibrationHandler, calibrated_fields),
         ANSWER: (_answer_handler(), answered_field),
         MESSAGE: (MessageHandler, flagged_field),
         FIELD_OF_A_SEQUENCE: (FieldOfASequenceHandler, recorded_field),
@@ -1475,6 +1486,9 @@ def judged_handlers(
 HANDLERS: Final[Mapping[str, HandlerFactory[OwnFile]]] = MappingProxyType(
     {
         PartitionLock.record_type: PartitionLockHandler,
+        "Audit": AuditHandler,
+        "AuditFlags": AuditFlagsHandler,
+        "CalibrationPrepared": CalibrationPreparedHandler,
         "AnnotationBatch": AnnotationBatchHandler,
         "BatchMembership": BatchMembershipHandler,
         "ReviewBatch": ReviewBatchHandler,
@@ -1575,6 +1589,7 @@ REBUILT: Final[Mapping[str, DerivedRows]] = MappingProxyType(
                 # The consensus rule derives the review queue with each field's state (D-265).
                 "review_queue_entry",
                 *CATALOGUE_TABLES,
+                *CALIBRATION_TABLES,
                 *FIELD_TABLES,
                 *RULE_SETTING_TABLES,
                 *ANSWER_TABLES,

@@ -14803,6 +14803,10 @@ export interface components {
         /**
          * AuditFinding
          * @description Holds the audit finding, a part of the calibration preview.
+         *
+         *     The field ``preferred_value`` goes beyond the class's design: it gives the value that the
+         *     model prefers, which the saved disagreement names (A131) and the contracts of
+         *     accept_calibration and decline_calibration read as preferredValueOf(a) (Q37, Q9).
          */
         AuditFinding: {
             /** Confidence */
@@ -14813,6 +14817,11 @@ export interface components {
              */
             field: string;
             found_by: components["schemas"]["AuditModel"];
+            /**
+             * Preferred Value
+             * Format: uuid
+             */
+            preferred_value: string;
             /** Sentence */
             sentence: string;
         };

@@ -180,6 +180,13 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         (flag("arrived", "bool: its record arrived; false while it waits"),),
     ),
     Addition(
+        "calibration",
+        "D-1091: a calibration rules from the arrival of its record, and two calibrations may "
+        "arrive with one stamp, so the row keeps its record's identifier beside the stamp, and "
+        "the judge orders calibrations as it orders answers",
+        (required("arrived_record", "TEXT", "RecordId: the record whose arrival it took"),),
+    ),
+    Addition(
         "catalogue_version",
         _CATALOGUE_VERSIONS,
         (
@@ -213,6 +220,16 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
     # The author's computer handles her escalation while its record waits, so that she holds
     # nothing she handed on. A state that derives from what arrived reads only the escalations
     # that arrived and counted, and every computer then ends with the same rows (C52 of D-1079).
+    Addition(
+        "drawing_weight",
+        "A239 and D-709: a drawing weight is the association class of a calibration and a "
+        "weighed person, so its row names both",
+        (
+            required("calibration", "TEXT", "CalibrationId: the calibration that weighs her"),
+            required("person", "TEXT", "PersonId: the weighed person"),
+        ),
+        indexes=(("calibration",),),
+    ),
     Addition(
         "escalation",
         "C52 of D-1079 and D-1091: a field leaves an escalation, for the state of that "

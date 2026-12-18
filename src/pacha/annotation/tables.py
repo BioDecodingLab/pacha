@@ -246,7 +246,8 @@ TABLES: Final = Tables(
             '  "weighed_people" TEXT NOT NULL, -- frozenset[PersonId]\n'
             '  "computed_under" TEXT NOT NULL, -- A115: ConsensusRule\n'
             '  "replaced" TEXT, -- A116: Calibration\n'
-            '  "audit" TEXT -- A237: Audit\n'
+            '  "audit" TEXT, -- A237: Audit\n'
+            '  "arrived_record" TEXT NOT NULL -- RecordId: the record whose arrival it took\n'
             ") STRICT"
         ),
         (
@@ -339,7 +340,9 @@ TABLES: Final = Tables(
             '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the DrawingWeight\n'
             '  "box_miss" REAL NOT NULL, -- float\n'
             '  "box_weight" REAL NOT NULL, -- float\n'
-            '  "span_weight" REAL NOT NULL -- float\n'
+            '  "span_weight" REAL NOT NULL, -- float\n'
+            '  "calibration" TEXT NOT NULL, -- CalibrationId: the calibration that weighs her\n'
+            '  "person" TEXT NOT NULL -- PersonId: the weighed person\n'
             ") STRICT"
         ),
         (
@@ -952,6 +955,7 @@ TABLES: Final = Tables(
             'CREATE INDEX "discard_discarded_answers_by_answer"\n'
             '  ON "discard_discarded_answers" ("answer")'
         ),
+        ('CREATE INDEX "drawing_weight_by_calibration"\n  ON "drawing_weight" ("calibration")'),
         (
             'CREATE INDEX "escalation_escalated_fields_by_field_of_a_sequence"\n'
             '  ON "escalation_escalated_fields" ("field_of_a_sequence")'

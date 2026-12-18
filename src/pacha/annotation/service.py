@@ -55,7 +55,9 @@ from pacha.annotation.batch_needs import BatchNeeds
 from pacha.annotation.batch_parts import parts_of
 from pacha.annotation.batch_reads import BatchActReads
 from pacha.annotation.batch_records import EXCLUDE_PERSON_ANSWERS, ROLE_REMOVED_REASON
+from pacha.annotation.calibration_records import CalibrationReads, computed_at
 from pacha.annotation.catalogue import CatalogueRows
+from pacha.annotation.checked_answers import CheckedAnswers, LearnedCalibration
 from pacha.annotation.closing_records import REASSIGNED_KEY, ReassignmentMark
 from pacha.annotation.consensus.field_states import FieldStates
 from pacha.annotation.consensus.ranges import describe, dropped_sensitive, range_violations
@@ -82,17 +84,23 @@ from pacha.annotation.domain import (
     AnnotationBatch,
     AnswerPoint,
     Assignment,
+    Audit,
+    AuditFlags,
     Batch,
     BatchAssignment,
     BatchMembership,
     BehaviourSpan,
     BoundingBox,
     Calibration,
+    CalibrationPrepared,
+    CalibrationValues,
     Characteristic,
     ConsensusRule,
     Escalation,
     FieldHolders,
     FieldOfASequence,
+    FieldReliability,
+    GroupReliability,
     HeldField,
     Individual,
     Merge,
@@ -133,9 +141,11 @@ from pacha.annotation.domain import (
 )
 from pacha.annotation.errors import (
     AddresseeCannotRead,
+    AnotherCalibrationArrived,
     AnswererLostRole,
     AnswerHoldsPersonOrVehicle,
     AnswerLocked,
+    AnswersChangedSincePreview,
     AssignmentAlreadyComplete,
     AssignmentNoLongerOpen,
     AssignmentStillOpen,
@@ -174,6 +184,7 @@ from pacha.annotation.errors import (
     ProposalNoLongerPending,
     RecipientCannotReceive,
     ReviewBatchNothingLeft,
+    RuleChangedDuringReview,
     RuleChangedMeanwhile,
     SensitiveSpeciesStaysSensitive,
     SequenceNoLongerInBatch,
@@ -1298,7 +1309,64 @@ class Annotation:
             AnotherCalibrationArrived: Another coordinator's calibration that replaces the same one
                 reached this computer (UC-47 E6, D-370).
         """
-        raise NotImplementedError
+        the_organisation = self._need(self._people, "the people view").organisation_of(coordinator)
+        a_rule = self._find_rule_in_force(the_organisation)
+        learned = self._check_preview(the_organisation, a_rule, preview)
+        signed_at = self._clock.now()
+        audit = Audit.create(a_rule, signed_at, preview.audit)
+        # The record keeps the values she reviewed as they are, so every computer uses them and
+        # never computes them again (TC-12). The role averages come from the same checked
+        # answers, since the preview shows no average (the planner's ruling under D-1114).
+        values = CalibrationValues(
+            group_reliabilities=tuple(
+                GroupReliability(
+                    person=row.person,
+                    value=row.reliability,
+                    easy_score=row.easy_score,
+                    hard_score=row.hard_score,
+                    at_bound=row.at_bound,
+                    species_group=row.group,
+                )
+                for row in preview.group_reliabilities
+            ),
+            field_reliabilities=tuple(
+                FieldReliability(
+                    person=row.person,
+                    value=row.reliability,
+                    easy_score=row.easy_score,
+                    hard_score=row.hard_score,
+                    at_bound=row.at_bound,
+                    field=row.field,
+                )
+                for row in preview.field_reliabilities
+            ),
+            drawing_weights=preview.drawing_weights,
+            model_precisions=preview.model_precisions,
+            role_averages=learned.values().role_averages,
+        )
+        new_calibration = Calibration.create(
+            a_rule,
+            coordinator,
+            signed_at,
+            preview.replaces,
+            audit,
+            values,
+            identifier=preview.calibration,
+        )
+        # The audit, its flags and the calibration form one act, so they commit together; the
+        # flags travel apart, because only coordinators' computers receive them (D-960).
+        self._outbox.append(
+            self._record_of(Audit.record_type, audit.body(), coordinator, signed_at, audit.id),
+            self._record_of(
+                AuditFlags.record_type,
+                audit.flag_annotators(preview.flagged_annotators).body(),
+                coordinator,
+                signed_at,
+            ),
+            self._record_of(
+                Calibration.record_type, new_calibration.body(), coordinator, signed_at
+            ),
+        )
 
     def accept_partition(
         self,
@@ -2313,7 +2381,21 @@ class Annotation:
             preview: The calibration it replaces exists, and every person, species group, field and
                 model of the preview exists (UC-47 main.1, UC-47 main.3).
         """
-        raise NotImplementedError
+        the_organisation = self._need(self._people, "the people view").organisation_of(coordinator)
+        a_rule = self._find_rule_in_force(the_organisation)
+        made_at = self._clock.now()
+        audit = Audit.create(a_rule, made_at, preview.audit)
+        # No calibration is saved and the values in use stay, yet the audit's disagreements still
+        # reach the review queue and the flags stay with the coordinators (UC-47 V3.2, D-960).
+        self._outbox.append(
+            self._record_of(Audit.record_type, audit.body(), coordinator, made_at, audit.id),
+            self._record_of(
+                AuditFlags.record_type,
+                audit.flag_annotators(preview.flagged_annotators).body(),
+                coordinator,
+                made_at,
+            ),
+        )
 
     def delete_batch(self, coordinator: PersonId, batch: BatchId) -> None:
         """Deletes a batch that holds no answers and frees its sequences.
@@ -9300,7 +9382,28 @@ class Annotation:
         Args:
             organisation: An organisation with this identifier exists (UC-47 V1.1).
         """
-        raise NotImplementedError
+        # The Clock saves no values: the coordinator who opens the calibration has it computed
+        # afresh on her computer, so the notice carries only who is told (UC-47 V1.2, D-712).
+        people = self._need(self._people, "the people view")
+        coordinators = {
+            person.person
+            for person in people.get_active_people()
+            if Role.COORDINATOR in person.roles_in_force
+        }
+        # The Clock runs on the computer of the first coordinator to synchronise, so the record
+        # names the coordinator whose key signs it here: the arrival check refuses a record whose
+        # author does not hold the key that signed its file (D-580). Until that key's holder is a
+        # coordinator in force, no record of hers could tell anyone, so none is written.
+        author = people.person_of(self._key)
+        if author is None or author not in coordinators:
+            return
+        made_at = self._clock.now()
+        prepared = CalibrationPrepared.create(organisation, coordinators, made_at=made_at)
+        self._outbox.append(
+            self._record_of(
+                CalibrationPrepared.record_type, prepared.body(), author, made_at, prepared.id
+            )
+        )
 
     def reassign_assignment(
         self,
@@ -10006,7 +10109,29 @@ class Annotation:
                 pre).
             target: When a calibration is named, it exists (UC-47 V5.1).
         """
-        raise NotImplementedError
+        the_organisation = self._need(self._people, "the people view").organisation_of(coordinator)
+        a_rule = self._find_rule_in_force(the_organisation)
+        reads = CalibrationReads(self._own.connection)
+        counted = reads.counted(the_organisation)
+        values = CalibrationValues() if target is None else reads.values_of(target)
+        if values is None:
+            # The caller owns P2: she picks the calibration from the list of saved ones.
+            message = f"no calibration {target} is saved on this computer"
+            raise ValueError(message)
+        signed_at = self._clock.now()
+        # A return copies the values into a new record, so the earlier calibration stays in the
+        # history unchanged (TC-15, D-711). It carries no audit (UC-47 V5.3).
+        new_calibration = Calibration.create(
+            a_rule,
+            coordinator,
+            signed_at,
+            None if counted is None else counted[0],
+            None,
+            values,
+        )
+        self._outbox.append(
+            self._record_of(Calibration.record_type, new_calibration.body(), coordinator, signed_at)
+        )
 
     def set_aside_field(
         self, member: PersonId, field_of_a_sequence: FieldOfASequenceId, work: UnsavedWork
@@ -14636,6 +14761,33 @@ class Annotation:
         # NumberFieldSetting's record carries only that link to its rule (A238).
         return self._find_rule_in_force(organisation).id
 
+    def _check_preview(
+        self, organisation: OrganisationId, rule: ConsensusRule, preview: CalibrationPreview
+    ) -> LearnedCalibration:
+        # The checks of accept_calibration, in its contract's order: the rule, the answers, the
+        # other calibration (X1 to X3).
+        if rule.get_number() != preview.rule_version:
+            message = (
+                f"version {rule.number} of the rule is in force, and the calibration was computed"
+                f" under version {preview.rule_version}"
+            )
+            raise RuleChangedDuringReview(message)
+        connection = self._own.connection
+        learned = CheckedAnswers(connection).learn(organisation, rule.values)
+        reads = CalibrationReads(connection)
+        arrived = reads.answers_since(organisation, computed_at(preview.calibration))
+        if arrived:
+            message = f"{arrived} answers arrived since the values were computed"
+            raise AnswersChangedSincePreview(message)
+        if not _same_figures(learned, preview):
+            message = "the checked answers on this computer now give other values than the preview"
+            raise AnswersChangedSincePreview(message)
+        counted = reads.counted(organisation)
+        if (None if counted is None else counted[0]) != preview.replaces:
+            message = f"calibration {counted} counts now, and hers replaces {preview.replaces}"
+            raise AnotherCalibrationArrived(message)
+        return learned
+
     def _find_rule_in_force(self, organisation: OrganisationId) -> ConsensusRule:
         """Basic query: returns stored data and changes nothing.
 
@@ -16309,3 +16461,35 @@ def _box_view(row: tuple[object, ...]) -> BoxView:
         origin=_BOX_ORIGINS.get(str(kind), BoxOrigin.PLACED_BY_PERSON),
         suggestion=False,
     )
+
+
+def _same_figures(learned: LearnedCalibration, preview: CalibrationPreview) -> bool:
+    # The preview's figures must be those that the checked answers on this computer teach now;
+    # a figure that moved means answers arrived or changed while she reviewed (UC-47 E5).
+    values = learned.values()
+    now = {
+        (str(row.person), str(row.species_group), *_figures(row))
+        for row in values.group_reliabilities
+    } | {(str(row.person), str(row.field), *_figures(row)) for row in values.field_reliabilities}
+    shown = {
+        (str(row.person), str(row.group), *_shown(row)) for row in preview.group_reliabilities
+    } | {(str(row.person), str(row.field), *_shown(row)) for row in preview.field_reliabilities}
+    return now == shown
+
+
+def _figures(row: GroupReliability | FieldReliability) -> tuple[object, ...]:
+    # Nine decimals stand far beyond what the screen shows and far below the rounding of a sum.
+    return (_rounded(row.value), _rounded(row.easy_score), _rounded(row.hard_score), row.at_bound)
+
+
+def _shown(row: dtos.GroupReliability | dtos.FieldReliability) -> tuple[object, ...]:
+    return (
+        _rounded(row.reliability),
+        _rounded(row.easy_score),
+        _rounded(row.hard_score),
+        row.at_bound,
+    )
+
+
+def _rounded(value: float | None) -> float | None:
+    return None if value is None else round(value, 9)

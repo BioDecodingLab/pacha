@@ -28,7 +28,7 @@ import pacha_loops
 from pacha.annotation.consensus.experts import ExpertsOnHand
 from pacha.annotation.defaults import RuleValues
 from pacha.shared_kernel.enumerations import AnswerKind, FieldKind, Role
-from pacha.shared_kernel.identifiers import FieldValueId, ObservationId, PersonId
+from pacha.shared_kernel.identifiers import FieldValueId, ObservationId, PersonId, SpeciesGroupId
 from pacha.shared_kernel.values import ArrivalKey
 
 Points = NewType("Points", int)
@@ -143,7 +143,61 @@ class SensitiveRule:
 
 
 @dataclass(frozen=True)
-class Rule:
+class FigurePoints:
+    """One person's figure for one field, in points of the vote.
+
+    Attributes:
+        animal: What her animal answer adds, at the animal weight of the rule version.
+        blank: What her blank adds, at the blank weight of the rule version.
+    """
+
+    animal: Points
+    blank: Points
+
+
+@dataclass(frozen=True)
+class LearnedPoints:
+    """What each person's answers add to one observation field under the calibration in force.
+
+    A species answer counts at its author's figure for the group of the species she named, and
+    any other answer at her figure for that field (D-715). The two tables stay apart (D-723), so
+    a species answer without her figure for its group never takes her figure for a field. A
+    person without a figure counts at her role's starting value in the rule version in force,
+    since no checked answer of hers moved it (D-695, UC-47 step 2).
+
+    Attributes:
+        fields: Her figure for this field.
+        groups: Her figure for each species group, as the points of a species answer.
+        group_of: The species group of each species value of this field.
+    """
+
+    fields: Mapping[PersonId, FigurePoints]
+    groups: Mapping[tuple[PersonId, SpeciesGroupId], Points]
+    group_of: Mapping[FieldValueId, SpeciesGroupId]
+
+    def points_of(self, vote: "CountedAnswer", *, blank: bool) -> Points | None:
+        """Give what one answer adds under the calibration.
+
+        Args:
+            vote: The answer, which names its author and its values.
+            blank: Whether the answer votes for a blank, at the blank's weight.
+
+        Returns:
+            Her figure's points; None when the calibration keeps no figure of hers for the
+            answer, and her role's starting value then decides.
+        """
+        if not blank and len(vote.values) == 1:
+            group = self.group_of.get(next(iter(vote.values)))
+            if group is not None:
+                return self.groups.get((vote.author, group))
+        figure = self.fields.get(vote.author)
+        if figure is None:
+            return None
+        return figure.blank if blank else figure.animal
+
+
+@dataclass(frozen=True)
+class Rule:  # pylint: disable=too-many-instance-attributes  # The rule's parts and its calibration.
     """The parameters of the rule in force that the vote reads, in points of the vote.
 
     Attributes:
@@ -154,6 +208,8 @@ class Rule:
         count_tolerance_share: The share of the median within which a count raised by hand agrees.
         blank: The parameters of a blank's own vote.
         sensitive: The parameters of a sensitive species' species field.
+        learned: The figures of the calibration in force on this field; None until a calibration
+            counts, and every answer then counts at its role's starting value.
     """
 
     target: Points
@@ -163,6 +219,7 @@ class Rule:
     count_tolerance_share: float
     blank: BlankRule
     sensitive: SensitiveRule
+    learned: LearnedPoints | None = None
 
     def __post_init__(self) -> None:
         """Refuse an answer that adds no point and a minimum under 1, which stop the vote.
@@ -229,6 +286,25 @@ class Rule:
             The answer's points: an expert's for an expert or a specialist, else an annotator's.
         """
         return self.expert if role in EXPERT_ROLES else self.annotator
+
+    def points_of(self, vote: "CountedAnswer", *, blank: bool = False) -> Points:
+        """Give what one answer adds: her calibrated figure, or her role's starting value.
+
+        An accepted calibration judges every field again with its numbers (D-731), so the vote
+        reads each person's figure while the counts of the answers still needed read the
+        starting values (UC-07 step 4).
+
+        Args:
+            vote: The answer.
+            blank: Whether the answer votes for a blank, at the blank's weight.
+
+        Returns:
+            The answer's points.
+        """
+        learned = None if self.learned is None else self.learned.points_of(vote, blank=blank)
+        if learned is not None:
+            return learned
+        return self.blank.points_for(vote.role) if blank else self.points_for(vote.role)
 
 
 @dataclass(frozen=True)
@@ -603,7 +679,7 @@ class ToleratedNumber:
         numbered = _numbered(votes)
         if not numbered:
             return [_NO_VOTE]
-        median = weighted_median([(number, rule.points_for(v.role)) for v, number in numbered])
+        median = weighted_median([(number, rule.points_of(v)) for v, number in numbered])
         reach = max(1.0, rule.count_tolerance_share * median)
         # A count from the tracks reaches nothing beyond its own number. The median is one of
         # the counts, so at least the counts equal to it agree.
@@ -611,7 +687,7 @@ class ToleratedNumber:
             abs(number - median) <= (reach if v.raised_by_hand else 0.0) for v, number in numbered
         ]
         agreeing = [pair for pair, agreed in zip(numbered, agrees, strict=True) if agreed]
-        number_agreed = weighted_median([(n, rule.points_for(v.role)) for v, n in agreeing])
+        number_agreed = weighted_median([(n, rule.points_of(v)) for v, n in agreeing])
         ballots = [
             _ballot(v, rule, "agree", number_agreed) if agreed else _ballot(v, rule, repr(n), n)
             for (v, n), agreed in zip(numbered, agrees, strict=True)
@@ -830,7 +906,7 @@ def _ballot(
     blank: bool = False,
 ) -> _Ballot:
     # Only answers whose role votes reach a contest (casts_vote), so the table holds the role.
-    points = rule.blank.points_for(vote.role) if blank else rule.points_for(vote.role)
+    points = rule.points_of(vote, blank=blank)
     experts = 1 if vote.role in EXPERT_ROLES else 0
     return _Ballot(option, points, PEOPLE_OF_ROLE.get(vote.role, 0), experts=experts, number=number)
 
