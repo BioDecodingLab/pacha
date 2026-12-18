@@ -40,6 +40,8 @@ from pacha.annotation.field_rules import (
     wording_of,
 )
 from pacha.annotation.frames import FrameOrder
+from pacha.annotation.rule_reading import changes as changed_values
+from pacha.annotation.rule_reading import describe_parameters, parameters_of, setting_changes
 from pacha.shared_kernel import dtos
 from pacha.shared_kernel.dtos import (
     AcceptedRank,
@@ -1974,6 +1976,13 @@ class Batch:
         Steps that call it: list_guide_parts 3.1.
         """
         raise NotImplementedError
+
+
+_UNIX_EPOCH: Final = dt.datetime(1970, 1, 1, tzinfo=dt.UTC)
+"""The instant from which a UUID version 7 counts its milliseconds."""
+
+_UUID_TIME_SHIFT: Final = 80
+"""The bits after the 48 bits of milliseconds that start a UUID version 7 (RFC 9562)."""
 
 
 class Observation:
@@ -9530,12 +9539,28 @@ class ThreatCategoryProposal:
         """
         return replace(self, state=ThreatCategoryProposalState.REJECTED, rejection_reason=reason)
 
-    def to_view(self) -> ThreatCategoryProposalView:
-        """Delegated query: answers from the data this object holds, changing nothing.
+    def to_view(self, proposed_by: str) -> ThreatCategoryProposalView:
+        """Describe the pending proposal as the rule page lists it (UC-37 V2.1).
 
         Steps that call it: list_threat_category_proposals 3.
+
+        Args:
+            proposed_by: The display name of the expert who gave the table (A70).
+
+        Returns:
+            The proposal, its species, list, category, author and time. The time comes from the
+            identifier, a UUID version 7 that starts with its record's trusted time, to the
+            millisecond (D-580).
         """
-        raise NotImplementedError
+        milliseconds = self.id.int >> _UUID_TIME_SHIFT
+        return ThreatCategoryProposalView(
+            proposal=self.id,
+            species=self.species,
+            threat_list=self.threat_list,
+            category=self.category,
+            proposed_by=proposed_by,
+            proposed_at=_UNIX_EPOCH + dt.timedelta(milliseconds=milliseconds),
+        )
 
 
 @dataclass(frozen=True)
@@ -10423,19 +10448,46 @@ class ConsensusRule:
         """
         raise NotImplementedError
 
-    def describe(self) -> ConsensusRuleVersion:
-        """Delegated step: carries out part of an operation on the data this object holds.
+    def describe(
+        self, signed_by: str, replaced: "ConsensusRule | None", sensitive: frozenset[SpeciesId]
+    ) -> ConsensusRuleVersion:
+        """Describe the version as the rule page shows it, with the values it replaced.
+
+        The version keeps its signer's identifier and the identifier of the version it replaced,
+        so the caller reads her name and the replaced values from their own rows.
 
         Steps that call it: get_consensus_rule 3.
+
+        Args:
+            signed_by: The display name of the coordinator who signed it (A206).
+            replaced: The version it replaced (A205); None for version 1.
+            sensitive: The species it marks sensitive.
+
+        Returns:
+            Its number, parameters, signer, signing time and each value it changed.
         """
-        raise NotImplementedError
+        return ConsensusRuleVersion(
+            version=self.number,
+            parameters=parameters_of(self.values, self.settings, sensitive),
+            signed_by=signed_by,
+            signed_at=self.signed_at,
+            replaced=()
+            if replaced is None
+            else (
+                *changed_values(replaced.values, self.values),
+                *setting_changes(replaced.settings, self.settings),
+            ),
+        )
 
     def describe_parameters(self) -> list[RuleParameterInfo]:
-        """Delegated query: answers from the data this object holds, changing nothing.
+        """List each parameter with its value, default, definition, effect and range (D-692).
 
         Steps that call it: list_rule_parameters 3.
+
+        Returns:
+            One item per parameter, in the order of RuleValues.
         """
-        raise NotImplementedError
+        return describe_parameters(self.values)
 
     def draw(self, sequence: SequenceId, last_final_arrival: dt.datetime) -> float:
         """Derived query: computes its answer from stored data and changes nothing.

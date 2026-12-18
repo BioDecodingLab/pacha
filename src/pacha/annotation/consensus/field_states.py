@@ -43,6 +43,7 @@ from pacha.annotation.consensus.judgement import (
     RuleVersions,
     judge,
 )
+from pacha.annotation.consensus.proposed import ProposedVersion
 from pacha.annotation.consensus.review_queue import ReviewQueue
 from pacha.annotation.consensus.rule import (
     CountedAnswer,
@@ -195,7 +196,10 @@ class FieldStates:
     """
 
     def __init__(
-        self, connection: sqlite3.Connection, experts: ExpertsInForce | None = None
+        self,
+        connection: sqlite3.Connection,
+        experts: ExpertsInForce | None = None,
+        proposed: ProposedVersion | None = None,
     ) -> None:
         """Keep the connection to the module's own file, inside the subscriber's transaction.
 
@@ -203,9 +207,12 @@ class FieldStates:
             connection: The connection to Annotation's own file.
             experts: Reads the experts on hand at an instant; None where no reader is wired,
                 and then the rule waives no expert and names no field as missing one.
+            proposed: A version that a coordinator is setting, which every judgement then reads
+                after the versions that arrived; only the rule page's preview passes one.
         """
         self._connection = connection
         self._experts = experts
+        self._proposed = proposed
         self._readings: dict[ObservationFieldId, tuple[FieldShape, RuleVersions] | None] = {}
         self._versions: dict[OrganisationId, list[_Version]] = {}
         self._calibrations = Calibrations(connection)
@@ -219,7 +226,15 @@ class FieldStates:
         Returns:
             The judgement written, or None when the file holds no such field or its organisation
             has no rule yet. The founding's rule judges every field once it arrives (D-1098).
+
+        Raises:
+            ValueError: The instance judges under a version being set, which nobody signed.
         """
+        # A version is valid only once a coordinator signs it, so a state judged under one that
+        # she is still setting is never written (CE-6, UC-37 main.2).
+        if self._proposed is not None:
+            message = "a version that no coordinator signed writes no field's state"
+            raise ValueError(message)
         judgement = self.judgement(field)
         if judgement is not None:
             self._write(field, judgement)
@@ -264,18 +279,10 @@ class FieldStates:
         rule = versions.newest().rule
         kept, _ = current(setup.answers, setup.not_counted)
         voting = [given for given in kept if casts_vote(given)]
-        return FieldReading(
-            judge(
-                setup.answers,
-                shape,
-                versions,
-                setup.not_counted,
-                setup.detector,
-                moves=setup.moves,
-            ),
-            rule.target,
-            answer_points(voting, rule, shape),
+        judged = judge(
+            setup.answers, shape, versions, setup.not_counted, setup.detector, moves=setup.moves
         )
+        return FieldReading(judged, rule.target, answer_points(voting, rule, shape))
 
     def final_before(self, field: FieldOfASequenceId, answer: ObservationId) -> bool | None:
         """Tell whether a field met the rule with only the answers that arrived before one answer.
@@ -477,8 +484,15 @@ class FieldStates:
             )
             for version, each in zip(versions, read, strict=True)
         ]
+        line = self._calibrations.follow(organisation, observation_field, shape.kind, arrivals)
+        if self._proposed is None:
+            return shape, line
+        # A signed version reads the calibration in force from its arrival (D-731), so the
+        # version being set joins the line last and reads it too. Otherwise a field that a
+        # calibration reopened would show as becoming Final under a version that changes nothing.
+        last = self._proposed.arriving_after(line)
         return shape, self._calibrations.follow(
-            organisation, observation_field, shape.kind, arrivals
+            organisation, observation_field, shape.kind, [*arrivals, last]
         )
 
     def _sensitive(self, statement: str, *values: str) -> frozenset[FieldValueId]:

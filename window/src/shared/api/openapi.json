@@ -25183,6 +25183,21 @@
         "title": "GetRuleFeasibilityWarningInput",
         "type": "object"
       },
+      "GetRuleFeasibilityWarningRefusal": {
+        "additionalProperties": false,
+        "properties": {
+          "exception": {
+            "const": "ParameterOutsideRange",
+            "title": "Exception",
+            "type": "string"
+          }
+        },
+        "required": [
+          "exception"
+        ],
+        "title": "GetRuleFeasibilityWarningRefusal",
+        "type": "object"
+      },
       "GetRulePreviewInput": {
         "additionalProperties": false,
         "properties": {
@@ -63458,6 +63473,16 @@
               }
             },
             "description": "The input names nothing."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GetRuleFeasibilityWarningRefusal"
+                }
+              }
+            },
+            "description": "A condition of the contract forbids the act."
           },
           "422": {
             "content": {

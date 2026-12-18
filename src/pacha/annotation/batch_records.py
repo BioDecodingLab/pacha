@@ -74,6 +74,47 @@ _ASSIGNMENTS: Final = (
     " JOIN batch_assignment b ON b.id = a.id WHERE b.batch = ? AND a.state IN (?, ?, ?)"
 )
 
+# The rows of an ended track stay out of the sequence's state, as the screen reads it.
+ASKED_FIELDS: Final = (
+    "SELECT id, state FROM field_of_a_sequence WHERE sequence = ? AND field IN"
+    " (SELECT observation_field FROM annotation_batch_asked_fields WHERE annotation_batch = ?)"
+    " AND NOT EXISTS (SELECT 1 FROM removal_record r WHERE r.removed = field_of_a_sequence.track)"
+)
+"""The rows of the fields that a batch asks of one sequence, with their states.
+
+A sequence is complete in its batch when these rows are Final together, which completes an
+assignment and which the rule page's preview reads as well (D-690).
+"""
+
+
+def answered_by(connection: sqlite3.Connection, holder: str, sequence: SequenceId) -> bool:
+    """Tell whether a person gave a counted answer on a sequence.
+
+    Args:
+        connection: The connection to Annotation's own file.
+        holder: The person's identifier, as the answer keeps it.
+        sequence: The sequence.
+
+    Returns:
+        True when one of her answers is Current and no coordinator discarded it.
+    """
+    # An answer counts as the holder's while it is Current and no coordinator discarded it
+    # (D-521).
+    found = connection.execute(
+        "SELECT 1 FROM answer a JOIN observation o ON o.id = a.id"
+        " JOIN field_of_a_sequence s ON s.id = o.field_of_a_sequence"
+        " WHERE a.classified_by = ? AND s.sequence = ? AND a.state = ?"
+        " AND COALESCE(a.not_counted_reason, '') != ? LIMIT 1",
+        (
+            holder,
+            str(sequence),
+            AnswerState.CURRENT.value,
+            NotCountedReason.DISCARDED_BY_A_COORDINATOR.value,
+        ),
+    ).fetchone()
+    return found is not None
+
+
 _ANSWERED: Final = (
     "SELECT 1 FROM answer a JOIN observation o ON o.id = a.id"
     " JOIN batch_assignment t ON t.id = a.assignment"
@@ -607,34 +648,12 @@ class Coverage:
         return False
 
     def _answered_by(self, holder: str, sequence: SequenceId) -> bool:
-        # An answer counts as the holder's while it is Current and no coordinator discarded it
-        # (D-521).
-        found = self._connection.execute(
-            "SELECT 1 FROM answer a JOIN observation o ON o.id = a.id"
-            " JOIN field_of_a_sequence s ON s.id = o.field_of_a_sequence"
-            " WHERE a.classified_by = ? AND s.sequence = ? AND a.state = ?"
-            " AND COALESCE(a.not_counted_reason, '') != ? LIMIT 1",
-            (
-                holder,
-                str(sequence),
-                AnswerState.CURRENT.value,
-                NotCountedReason.DISCARDED_BY_A_COORDINATOR.value,
-            ),
-        ).fetchone()
-        return found is not None
+        return answered_by(self._connection, holder, sequence)
 
     def _complete_sequence(self, batch: BatchId, sequence: SequenceId) -> bool:
-        # The rows of an ended track stay out of the sequence's state, as the screen reads it.
         states = [
-            FieldState(str(row[0]))
-            for row in self._connection.execute(
-                "SELECT state FROM field_of_a_sequence WHERE sequence = ? AND field IN"
-                " (SELECT observation_field FROM annotation_batch_asked_fields"
-                "  WHERE annotation_batch = ?)"
-                " AND NOT EXISTS (SELECT 1 FROM removal_record r"
-                "  WHERE r.removed = field_of_a_sequence.track)",
-                (str(sequence), str(batch)),
-            )
+            FieldState(str(row[1]))
+            for row in self._connection.execute(ASKED_FIELDS, (str(sequence), str(batch)))
         ]
         return field_state(states) is FieldState.FINAL
 

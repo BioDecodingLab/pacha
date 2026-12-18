@@ -148,6 +148,52 @@ def bare_parameters(**changes: object) -> RuleParameters:
     ).model_copy(update=changes)
 
 
+def holds_coordinator(world: PartitionWorld, call: Call) -> bool:
+    """Tell whether the call's coordinator holds the coordinator role (UC-37 P1).
+
+    Args:
+        world: The wired module.
+        call: The arranged call.
+
+    Returns:
+        True when the people view gives her the role.
+    """
+    coordinator = call.arguments["coordinator"]
+    assert isinstance(coordinator, uuid.UUID)
+    reading = world.people.readings.get(PersonId(coordinator))
+    return reading is not None and Role.COORDINATOR in reading.roles_in_force
+
+
+def names_exist(world: PartitionWorld, given: RuleParameters) -> bool:
+    """Tell whether every species, group, field and proposal that the parameters name exists.
+
+    Args:
+        world: The wired module.
+        given: The parameters of the call.
+
+    Returns:
+        True when the module's file holds each of them.
+    """
+    named = (
+        ("SELECT 1 FROM species WHERE id = ?", given.sensitive_species),
+        (
+            "SELECT 1 FROM species_group WHERE id = ?",
+            {each.species_group for each in given.accepted_ranks},
+        ),
+        (
+            "SELECT 1 FROM observation_field WHERE id = ?",
+            {each.field for each in given.number_field_limits}
+            | {each.field for each in given.restricted_field_agreements},
+        ),
+        ("SELECT 1 FROM threat_category_proposal WHERE id = ?", given.accepted_proposals),
+    )
+    return all(
+        bool(world.rows(statement, str(each)))
+        for statement, identifiers in named
+        for each in identifiers
+    )
+
+
 @dataclass
 class RuleScene:
     """A founded organisation with one coordinator, a species, a group and a pending proposal.
@@ -507,10 +553,7 @@ class UpdateRuleBinding:
         """
         world = self.scene.world
         if precondition.identifier == "P1":
-            coordinator = call.arguments["coordinator"]
-            assert isinstance(coordinator, uuid.UUID)
-            reading = world.people.readings.get(PersonId(coordinator))
-            return reading is not None and Role.COORDINATOR in reading.roles_in_force
+            return holds_coordinator(world, call)
         if precondition.identifier == "P2":
             return bool(
                 world.rows(
@@ -520,24 +563,7 @@ class UpdateRuleBinding:
         if precondition.identifier == "P3":
             given = call.arguments["parameters"]
             assert isinstance(given, RuleParameters)
-            named = (
-                ("SELECT 1 FROM species WHERE id = ?", given.sensitive_species),
-                (
-                    "SELECT 1 FROM species_group WHERE id = ?",
-                    {each.species_group for each in given.accepted_ranks},
-                ),
-                (
-                    "SELECT 1 FROM observation_field WHERE id = ?",
-                    {each.field for each in given.number_field_limits}
-                    | {each.field for each in given.restricted_field_agreements},
-                ),
-                ("SELECT 1 FROM threat_category_proposal WHERE id = ?", given.accepted_proposals),
-            )
-            return all(
-                bool(world.rows(statement, str(each)))
-                for statement, identifiers in named
-                for each in identifiers
-            )
+            return names_exist(world, given)
         message = f"no binding reads the precondition {precondition.identifier}"
         raise AssertionError(message)
 
@@ -654,10 +680,7 @@ class RejectProposalBinding:
         """
         world = self.scene.world
         if precondition.identifier == "P1":
-            coordinator = call.arguments["coordinator"]
-            assert isinstance(coordinator, uuid.UUID)
-            reading = world.people.readings.get(PersonId(coordinator))
-            return reading is not None and Role.COORDINATOR in reading.roles_in_force
+            return holds_coordinator(world, call)
         if precondition.identifier == "P2":
             return bool(
                 world.rows(

@@ -24778,6 +24778,14 @@ export interface components {
             coordinator: string;
             parameters: components["schemas"]["RuleParameters"];
         };
+        /** GetRuleFeasibilityWarningRefusal */
+        GetRuleFeasibilityWarningRefusal: {
+            /**
+             * Exception
+             * @constant
+             */
+            exception: "ParameterOutsideRange";
+        };
         /** GetRulePreviewInput */
         GetRulePreviewInput: {
             /**
@@ -46217,6 +46225,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnknownIdentifierRefusal"];
+                };
+            };
+            /** @description A condition of the contract forbids the act. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GetRuleFeasibilityWarningRefusal"];
                 };
             };
             /** @description The input is not valid. */
