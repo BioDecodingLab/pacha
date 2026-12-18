@@ -2,9 +2,10 @@
 
 The flows that cut a scope into batches and report them run against Annotation's own file, its
 subscriber and the real outbox, with fakes for what Media and the Field register tell it (C12 of
-D-1066). They are the main flow, V1, V4, E1, E2, E3, E4 and E6. The other flows change or end a
-batch, queue doubtful fields or send the batch to annotators, so their scenarios report pending
-with what they wait for, and the task that builds that part writes their steps here.
+D-1066). They are the main flow, V1, V4, E1, E2, E3, E4 and E6. The flows that change or end a
+batch, V2, V6, V8, V9 and V10, run in ``uc_06_changes.py``: V2, V8, V9 and V10 pass, and V6
+reports pending at the step that needs the shell's notice. The others queue doubtful fields or
+send the batch to annotators and wait for what they call.
 """
 
 # pylint: disable=duplicate-code  # Every binding reads its steps in the same shape.
@@ -61,6 +62,8 @@ from pacha.shared_kernel.identifiers import (
 )
 from pacha.shared_kernel.records import new_record_id
 from tests.acceptance.steps.scenario import Keyword, Step
+from tests.scenario_bindings.annotation.uc_06_changes import FLOWS as CHANGE_FLOWS
+from tests.scenario_bindings.annotation.uc_06_changes import ChangeSteps
 from tests.scenario_bindings.annotation.uc_06_review import ReviewSteps
 from tests.support.annotation import PartitionWorld, station_scope
 from tests.support.clock import START
@@ -80,10 +83,10 @@ from tests.support.partition_data import (
 )
 
 _REGISTRY: Final[list[tuple[Keyword, re.Pattern[str], Callable[..., None]]]] = []
-_MINE: Final = frozenset({"main", "V1", "V4", "V5", "E1", "E2", "E3", "E4", "E6"})
+_MINE: Final = frozenset({"main", "V1", "V4", "V5", "E1", "E2", "E3", "E4", "E6"}) | CHANGE_FLOWS
 _WAITING: Final = (
-    "its steps wait for the commands that change a batch, the review queue and the annotators' "
-    "side of a batch, which other tasks build"
+    "its world is not written yet; the flows that queue doubtful fields or send a batch to "
+    "annotators wait for what they call"
 )
 _FIELDS: Final = {
     "species": "Especie",
@@ -183,10 +186,12 @@ class PartitionScenario:  # pylint: disable=too-many-instance-attributes,too-man
     waiting: PartitionProposal = field(init=False)
     moved: tuple[SequenceId, ...] = ()
     review: ReviewSteps = field(init=False)
+    changes: ChangeSteps = field(init=False)
 
     def __post_init__(self) -> None:
         """Make the steps of V5, which read the review queue, over this world."""
         self.review = ReviewSteps(self)
+        self.changes = ChangeSteps(self)
 
     def given(self, step: Step) -> None:
         """Arrange the state that a Given step states."""
@@ -218,6 +223,8 @@ class PartitionScenario:  # pylint: disable=too-many-instance-attributes,too-man
         if step.flow not in _MINE:
             pytest.skip(f"pending: UC-06 flow {step.flow}: {_WAITING}")
         if step.flow == "V5" and self.review.run(keyword, step):
+            return
+        if step.flow in CHANGE_FLOWS and self.changes.run(keyword, step):
             return
         for registered, pattern, method in _REGISTRY:
             found = pattern.fullmatch(step.text)

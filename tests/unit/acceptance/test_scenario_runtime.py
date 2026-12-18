@@ -27,7 +27,7 @@ from tests.acceptance.steps.scenario import (
 )
 
 EXPERTS_CHECK = Operation("set_experts_check", Cqs.COMMAND, "annotation", "Annotation")
-PREVIEW = Operation("get_hand_back_preview", Cqs.QUERY, "annotation", "Annotation")
+PREVIEW = Operation("get_calibration_preview", Cqs.QUERY, "annotation", "Annotation")
 UC_05 = "annotation/uc_05_hand_back_a_batch.feature"
 
 
@@ -107,7 +107,7 @@ def test_a_body_of_its_own_or_a_function_without_source_is_no_skeleton() -> None
 def test_every_generated_operation_of_the_core_still_counts_as_a_skeleton() -> None:
     assert pending_operations((EXPERTS_CHECK, PREVIEW)) == (
         "set_experts_check",
-        "get_hand_back_preview",
+        "get_calibration_preview",
     )
 
 

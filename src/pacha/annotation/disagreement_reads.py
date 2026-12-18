@@ -65,6 +65,30 @@ _SPECIES: Final = (
 )
 
 
+def species_taxa(
+    connection: sqlite3.Connection, field: ObservationFieldId
+) -> dict[FieldValueId, SpeciesTaxa]:
+    """Read what the species list says about each value of a field: its name and its group.
+
+    Args:
+        connection: The connection to Annotation's own file.
+        field: The observation field whose values are read.
+
+    Returns:
+        The scientific name and the rank-bearing group of each value that is a species or a genus;
+        a value of another field has no entry.
+    """
+    return {
+        FieldValueId(uuid.UUID(str(value))): SpeciesTaxa(
+            str(name),
+            None
+            if rank is None
+            else RankedGroup(TaxonomicGroupId(uuid.UUID(str(group))), TaxonRank(str(rank))),
+        )
+        for value, name, group, rank in connection.execute(_SPECIES, (str(field),))
+    }
+
+
 def disagreeing_fields(
     connection: sqlite3.Connection,
     sequences: Collection[SequenceId],
@@ -93,15 +117,7 @@ def disagreeing_fields(
     if not candidates:
         return []
     given = _given_answers(connection, candidates)
-    species = {
-        FieldValueId(uuid.UUID(str(value))): SpeciesTaxa(
-            str(name),
-            None
-            if rank is None
-            else RankedGroup(TaxonomicGroupId(uuid.UUID(str(group))), TaxonRank(str(rank))),
-        )
-        for value, name, group, rank in connection.execute(_SPECIES, (str(field),))
-    }
+    species = species_taxa(connection, field)
     return sorted(
         (each for each in candidates if people_disagree(given.get(each, ()), taxon_rank, species)),
         key=str,

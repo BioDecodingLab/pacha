@@ -439,10 +439,16 @@ class LocalWork:
     Attributes:
         answers: Her partial answer on each sequence that she set aside, by sequence.
         fields: Her work on each field that she set aside, by field (UC-16 V5.1, UC-48 V5.1).
+        open_sequence: The sequence open in her window, whose work is unsaved, or None. Only the
+            window knows it, so the store of this computer gives it when the window reports it.
+        open_field: The field open in her window for a review assignment, or None, on the same
+            terms as ``open_sequence``.
     """
 
     answers: Mapping[SequenceId, SequenceAnswer]
     fields: Mapping[FieldOfASequenceId, UnsavedWork]
+    open_sequence: SequenceId | None = None
+    open_field: FieldOfASequenceId | None = None
 
     @property
     def set_aside(self) -> tuple[SequenceId, ...]:

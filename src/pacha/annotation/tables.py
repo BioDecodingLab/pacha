@@ -187,7 +187,10 @@ TABLES: Final = Tables(
             "  -- bool: 1 when the act was the earliest on each batch it names\n"
             '  "counts" INTEGER NOT NULL\n'
             '    CHECK ("counts" IN (0, 1)),\n'
-            '  "batches" TEXT NOT NULL -- JSON list of BatchId: the batches the act names\n'
+            '  "batches" TEXT NOT NULL, -- JSON list of BatchId: the batches the act names\n'
+            '  "author" TEXT, -- Optional[PersonId]: the coordinator who wrote the act\n'
+            "  -- JSON: the act's mark, which get_batch_change_result reads\n"
+            '  "mark" TEXT NOT NULL\n'
             ") STRICT"
         ),
         (
