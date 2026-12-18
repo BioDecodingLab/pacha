@@ -40,6 +40,7 @@ from pacha.media.tables import (
     BackupPasswordRow,
     BackupPlaceRow,
     BackupRunRow,
+    CardFailureRow,
     CardMediumRow,
     CardRow,
     DiscardedImportRow,
@@ -47,6 +48,7 @@ from pacha.media.tables import (
     FolderNamePatternRow,
     HeldSequenceRow,
     MediaRow,
+    PhotoTransferRow,
     RowRecordRow,
     SequenceRow,
     VerifiedCopyRow,
@@ -87,6 +89,7 @@ type Body = dict[str, JsonValue]
 
 type Entity = (
     domain.Card
+    | domain.CardFailure
     | domain.CardMedium
     | domain.BroughtPhoto
     | domain.Sequence
@@ -96,6 +99,7 @@ type Entity = (
     | domain.VerifiedCopy
     | domain.BackupRun
     | domain.BackupPassword
+    | domain.PhotoTransfer
     | domain.SequenceRemoval
 )
 """An object of the module that a record of its own carries, a removal included."""
@@ -105,6 +109,7 @@ type Entity = (
 TABLES_OF: Final[Mapping[str, tuple[type[peewee.Model], ...]]] = types.MappingProxyType(
     {
         "Card": (CardRow,),
+        "CardFailure": (CardFailureRow,),
         "CardMedium": (MediaRow, CardMediumRow),
         "BroughtPhoto": (MediaRow,),
         "Sequence": (SequenceRow,),
@@ -114,6 +119,7 @@ TABLES_OF: Final[Mapping[str, tuple[type[peewee.Model], ...]]] = types.MappingPr
         "VerifiedCopy": (VerifiedCopyRow,),
         "BackupRun": (BackupRunRow,),
         "BackupPassword": (BackupPasswordRow,),
+        "PhotoTransfer": (PhotoTransferRow,),
     }
 )
 
@@ -123,6 +129,13 @@ TABLES_OF: Final[Mapping[str, tuple[type[peewee.Model], ...]]] = types.MappingPr
 ACT_KEYS: Final[Mapping[str, frozenset[str]]] = types.MappingProxyType(
     {"BackupPlace": frozenset({"act", "backup_place"})}
 )
+
+# The two commands that send a medium to repair name themselves in the record of the medium, so
+# the Desktop shell tells the coordinators once for each sequence (D-301, D-1059;
+# docs/design/desktop-shell.md).
+# The other commands that write a CardMedium leave the three keys out, and the rows keep none.
+REPAIR_KEYS: Final = frozenset({"act", "media", "since"})
+"""The keys that a CardMedium of a command that sends a medium to repair carries beyond its rows."""
 
 COORDINATOR_RECORD_TYPES: Final = frozenset({"BackupPassword"})
 """The record types that only coordinators may read (D-354, D-861).
@@ -208,6 +221,38 @@ def body_of(entity: Entity, act: str | None = None) -> dict[str, JsonValue]:
         body["act"] = act
         body["backup_place"] = body["id"]
     return body
+
+
+def repair_body(
+    medium: CardMediumRow, row: MediaRow, act: str, since: dt.datetime
+) -> dict[str, JsonValue]:
+    """Give the body of a medium that a command sent to repair: unreadable since an instant.
+
+    The body is the medium's rows with the new state, and the three keys of REPAIR_KEYS: the
+    command, the medium and the instant that each medium of one command shares, which the shell's
+    notice reads (D-301, D-371).
+
+    Args:
+        medium: The medium's row of the table «card_medium».
+        row: The medium's row of the table «media».
+        act: The command that sends it to repair.
+        since: When the medium became unreadable, the trusted time of the command (D-371).
+
+    Returns:
+        One key per column of the medium's two tables, and the keys of REPAIR_KEYS.
+    """
+    moment = str(to_column(since))
+    return medium_body(
+        medium,
+        row,
+        {
+            "file_state": FileState.UNREADABLE.value,
+            "file_state_since": moment,
+            "act": act,
+            "media": medium.id,
+            "since": moment,
+        },
+    )
 
 
 @dataclasses.dataclass(frozen=True)
@@ -794,6 +839,8 @@ def _check_columns(record: Record, models: Iterable[type[peewee.Model]]) -> None
         # pylint: disable-next=protected-access  # Peewee keeps a model's fields in _meta.
         fields.update(model._meta.fields)  # noqa: SLF001  # Peewee keeps them there.
     extra = ACT_KEYS.get(record.type, frozenset())
+    if record.type == "CardMedium" and "act" in record.body:
+        extra = REPAIR_KEYS
     if extra and not isinstance(record.body.get("act"), str):
         message = f"the body of {record.type} record {record.identifier} names no act"
         raise ValueError(message)

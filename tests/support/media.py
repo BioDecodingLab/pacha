@@ -19,7 +19,7 @@ from pacha.media.copies import OneAtATime
 from pacha.media.domain import ArchiveFolder, ArchiveTree
 from pacha.media.readers import reader_for
 from pacha.media.shared_copies import shared_copy_fingerprint
-from pacha.shared_kernel.dtos import ArchiveSource
+from pacha.shared_kernel.dtos import ArchiveSource, IndividualAnswer, UnsavedWork
 from pacha.shared_kernel.enumerations import CardProblem, PersonStatus, StorageProblem
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
@@ -29,6 +29,7 @@ from pacha.shared_kernel.identifiers import (
     MediaId,
     PersonId,
     SequenceId,
+    TrackId,
 )
 
 FILE_SYSTEM_TIME: Final = dt.datetime.fromisoformat("2025-05-20T09:30:00")
@@ -400,3 +401,37 @@ class FakeComputers:
     def status_of(self, person: PersonId) -> PersonStatus | None:
         """Give the status that the test gave the person, as Synchronisation's row holds it."""
         return self.statuses.get(person)
+
+
+@dataclasses.dataclass
+class FakeLocalWork:
+    """Keeps the unsaved work and choices that the repair acts hand it, and the work they drop.
+
+    Attributes:
+        kept: The work that each member kept on each sequence.
+        choices: The choice that each member kept for each track.
+        dropped: The person and the sequence of each drop, in order.
+    """
+
+    kept: dict[tuple[PersonId, SequenceId], UnsavedWork] = dataclasses.field(default_factory=dict)
+    choices: dict[tuple[PersonId, TrackId], IndividualAnswer] = dataclasses.field(
+        default_factory=dict
+    )
+    dropped: list[tuple[PersonId, SequenceId]] = dataclasses.field(default_factory=list)
+
+    def keep_unsaved_work(
+        self, member: PersonId, sequence: SequenceId, unsaved_work: UnsavedWork
+    ) -> None:
+        """Remember the work, in place of an earlier one of the same member and sequence."""
+        self.kept[(member, sequence)] = unsaved_work
+
+    def keep_unsaved_choice(
+        self, member: PersonId, track: TrackId, unsaved_choice: IndividualAnswer
+    ) -> None:
+        """Remember the choice, in place of an earlier one of the same member and track."""
+        self.choices[(member, track)] = unsaved_choice
+
+    def drop_unsaved_work(self, person: PersonId, sequence: SequenceId) -> None:
+        """Remember the drop, and forget the work that it removes."""
+        self.dropped.append((person, sequence))
+        self.kept.pop((person, sequence), None)

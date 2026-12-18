@@ -68,6 +68,7 @@ _NOTICE_OF_STATE: Final = {
 
 
 @dataclass(frozen=True, slots=True)
+# pylint: disable-next=too-many-instance-attributes  # One attribute for each thing that orders a sequence for her.
 class SequenceStanding:
     """What one sequence of a batch means to the annotator who holds the batch.
 
@@ -80,6 +81,9 @@ class SequenceStanding:
         complete: Whether every field the batch asks of it is Final (UC-02 main.1).
         flagged: Whether one of her Current answers on it carries a flag (UC-02 V4).
         tracks: How many tracks the sequence has; a sequence answered with none is a blank.
+        in_repair: Whether a medium of the sequence is unreadable now, so nobody answers it
+            (UC-02 E1.2, D-301).
+        returned_at: When the sequence left repair during her assignment, or None when it did not.
     """
 
     sequence: SequenceId
@@ -89,6 +93,8 @@ class SequenceStanding:
     complete: bool
     flagged: bool
     tracks: int
+    in_repair: bool
+    returned_at: dt.datetime | None
 
 
 def sequences_to_answer(
@@ -97,11 +103,18 @@ def sequences_to_answer(
     """Order the sequences that the annotator still has to answer, the next one first.
 
     A sequence is left while she has not answered it and some field the batch asks of it is not
-    yet Final (UC-02 main.1). The model's least sure sequence comes first, and a sequence without
-    a confidence comes after every sequence with one (UC-02 main.2). The sequences she set aside
-    come last, in the order she set them aside (UC-02 V11.2).
+    yet Final (UC-02 main.1), and none of its media is in repair (UC-02 E1.2). The model's least
+    sure sequence comes first, and a sequence without a confidence comes after every sequence with
+    one (UC-02 main.2). The sequences she set aside come next, in the order she set them aside
+    (UC-02 V11.2). A sequence that came back from repair during her assignment comes last, in the
+    order it came back, whether or not she kept work on it, so a sequence she set aside after the
+    repair comes before it (UC-02 E1.2). Two sequences that tie on the model's doubt and the
+    camera's time, or that came back together, order by their identifiers, so every read gives the
+    same order.
 
     Example: sequences at 0.9, 0.4 and None, with the 0.4 one set aside, come as 0.9, None, 0.4.
+    A fourth sequence at 0.1 that came back from repair comes after all three, and so does a fifth
+    that she had set aside before it went to repair.
 
     Args:
         standings: Every sequence that the batch holds now.
@@ -110,9 +123,14 @@ def sequences_to_answer(
     Returns:
         The sequences left, in the order the screen shows them.
     """
-    left = {s.sequence: s for s in standings if not s.answered and not s.complete}
+    left = {
+        s.sequence: s for s in standings if not s.answered and not s.complete and not s.in_repair
+    }
+    came_back = {s.sequence: s.returned_at for s in left.values() if s.returned_at is not None}
+    # A sequence that came back leaves the first two groups even when she set it aside, so it
+    # appears once, at the end (UC-02 E1.2).
     fresh = sorted(
-        (s for s in left.values() if s.sequence not in set_aside),
+        (s for s in left.values() if s.sequence not in set_aside and s.sequence not in came_back),
         key=lambda s: (
             s.confidence is None,
             s.confidence or 0.0,
@@ -120,10 +138,33 @@ def sequences_to_answer(
             str(s.sequence),
         ),
     )
+    returned = sorted(came_back, key=lambda sequence: (came_back[sequence], str(sequence)))
     return (
         *(s.sequence for s in fresh),
-        *(sequence for sequence in set_aside if sequence in left),
+        *(sequence for sequence in set_aside if sequence in left and sequence not in came_back),
+        *returned,
     )
+
+
+def returned_during(returned_at: dt.datetime | None, issued_at: dt.datetime) -> dt.datetime | None:
+    """Give the return from repair that happened after her assignment was issued.
+
+    Only a return after the issue sends the sequence to the end of her work. A sequence that came
+    back before she took the batch keeps its place by the model's doubt (UC-02 E1.2, UC-16 E1.2).
+
+    Example: a return at 10:00 with the assignment issued at 10:00 gives None, and one at 10:01
+    gives 10:01.
+
+    Args:
+        returned_at: When the sequence left repair, or None when it never was in repair.
+        issued_at: When the assignment was issued.
+
+    Returns:
+        The return, or None when the sequence did not come back after the issue.
+    """
+    if returned_at is None or returned_at <= issued_at:
+        return None
+    return returned_at
 
 
 def answer_counts(standings: Iterable[SequenceStanding]) -> AnswerCounts:

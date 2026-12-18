@@ -32,6 +32,7 @@ from pacha.shared_kernel.identifiers import (
     MessageId,
     ModelId,
     PersonId,
+    SequenceId,
 )
 from tests.contracts.operations.contract import Call, Clause
 from tests.support.annotation import PartitionWorld
@@ -61,19 +62,28 @@ class ReviewQueue:  # pylint: disable=too-many-instance-attributes  # One scene 
     landed: int = 0
 
     @classmethod
-    def take(cls, world: PartitionWorld, *, doubts: int = 3) -> Self:
+    def take(
+        cls,
+        world: PartitionWorld,
+        *,
+        doubts: int = 3,
+        held: tuple[SequenceId, ...] = (),
+        media: tuple[MediaId, MediaId] | None = None,
+    ) -> Self:
         """Found the organisation, take the batch and queue every doubtful field.
 
         Args:
             world: A fresh world.
             doubts: How many doubtful fields the batch holds, one in each sequence.
+            held: The first sequences of the batch, when Media's real world made them.
+            media: The two media of the first sequence, when Media's real world made them.
 
         Returns:
             The scene; the first field waits for the reason «flag», the others for a
             disagreement of answers.
         """
         world.arrive(founding_record(world.clock))
-        scene = ReviewScene.take(world, doubts=doubts)
+        scene = ReviewScene.take(world, doubts=doubts, held=held, media=media)
         give_facts(world, scene.offer.sequences)
         flagger = scene.scene.person("flagger", Role.ANNOTATOR)
         made = cls(scene=scene, flagger=flagger, entries={})

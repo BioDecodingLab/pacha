@@ -74,6 +74,7 @@ from tests.support.media import (
     FakeAssignments,
     FakeCloudHoldings,
     FakeComputers,
+    FakeLocalWork,
     FakeMediaStore,
     FakeSourceFolder,
 )
@@ -442,6 +443,11 @@ class FakeCardWork:
         """
         del card_label
         return self._last_import()
+
+    def standing_of(self, task: TaskId) -> tuple[TaskKind, TaskState] | None:
+        """Give the kind and the state of a task in the shell's list, or None when it holds none."""
+        found = [t for t in all_tasks(self.shell.own.connection) if t.task == task]
+        return (found[0].kind, found[0].state) if found else None
 
     def _last_import(self) -> TaskId:
         """Find the import task that started last."""
@@ -815,6 +821,7 @@ class MediaWorld:
                 computers=FakeComputers(),
                 people=people,
                 cloud_holdings=holdings,
+                local_work=FakeLocalWork(),
             )
             service = MediaService(own, ports)
             yield cls(

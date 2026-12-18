@@ -64,6 +64,10 @@ class HeldRow:  # pylint: disable=too-many-instance-attributes  # One row of the
         answered: Whether she answered it, and no coordinator discarded the answer.
         flagged: Whether she flagged it, by a flagged answer or by the doubt of a queue entry.
         shown: Whether she showed the field's answers as a coordinator (UC-16 E9, D-744).
+        in_repair: Whether a medium of its sequence is unreadable now, so nobody answers it until
+            the coordinator restores the file (UC-16 E1.2, D-301).
+        returned_at: When its sequence left repair after her assignment was issued, or None when
+            it did not (UC-16 E1.2).
     """
 
     field: FieldOfASequenceId
@@ -76,6 +80,8 @@ class HeldRow:  # pylint: disable=too-many-instance-attributes  # One row of the
     answered: bool
     flagged: bool
     shown: bool
+    in_repair: bool = False
+    returned_at: dt.datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -126,7 +132,8 @@ def left_for_her(
     """Keep the rows that still wait for her answer, blind.
 
     A row she answered or flagged waits for another expert (UC-16 E2). A row whose answers she
-    showed as a coordinator is no longer blind, so it leaves her work (UC-16 E9, D-744).
+    showed as a coordinator is no longer blind, so it leaves her work (UC-16 E9, D-744). A row
+    whose sequence is in repair has no work left until its media open again (UC-16 E1.2, D-301).
 
     Args:
         rows: The rows that her open assignments hold.
@@ -140,7 +147,7 @@ def left_for_her(
         row
         for row in rows
         if row.waiting
-        and not (row.answered or row.flagged or row.shown)
+        and not (row.answered or row.flagged or row.shown or row.in_repair)
         and (holds_here is None or holds_here(row.sequence))
     ]
 
@@ -152,8 +159,13 @@ def next_in_order(
 
     Escalated fields come first, then the least certain, which is the smallest lead (UC-16
     main.1). A field she set aside comes back after the others, in the order she set it aside
-    (UC-16 V5.2). Rows that tie on all of it order by their identifiers, so every read gives the
-    same order.
+    (UC-16 V5.2). A field whose sequence came back from repair during her assignment comes last, in
+    the order it came back, whether or not she kept work on it, so a field she set aside after the
+    repair comes before it (UC-16 E1.2). Rows that tie on all of it order by their identifiers, so
+    every read gives the same order.
+
+    Example: fields at leads 0.9 and 0.4, the 0.4 one set aside, come as 0.9, 0.4. A field at lead
+    0.1 that came back from repair comes after both.
 
     Args:
         rows: The rows that wait for her.
@@ -162,9 +174,12 @@ def next_in_order(
     Returns:
         The rows, the next one first.
     """
+    held = list(rows)
     place = {field: position for position, field in enumerate(set_aside)}
-    return sorted(
-        rows,
+    # A row that came back leaves the first two groups even when she set its field aside, so each
+    # row appears once, at the end (UC-16 E1.2).
+    others = sorted(
+        (row for row in held if row.returned_at is None),
         key=lambda row: (
             row.field in place,
             place.get(row.field, 0),
@@ -174,6 +189,11 @@ def next_in_order(
             str(row.field),
         ),
     )
+    returned = sorted(
+        ((row.returned_at, row) for row in held if row.returned_at is not None),
+        key=lambda pair: (pair[0], str(pair[1].field)),
+    )
+    return [*others, *(row for _, row in returned)]
 
 
 def in_batch_order(

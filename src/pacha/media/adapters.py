@@ -45,7 +45,13 @@ from pacha.shared_kernel.dtos import (
     ClassificationTask,
     ControlPhotoOffer,
 )
-from pacha.shared_kernel.enumerations import CardProblem, FolderKind, StorageProblem
+from pacha.shared_kernel.enumerations import (
+    CardProblem,
+    FolderKind,
+    StorageProblem,
+    TaskKind,
+    TaskState,
+)
 from pacha.shared_kernel.files import Module, OwnRows
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
@@ -879,6 +885,17 @@ class ModelsAndShellCardWork:
             UnknownIdentifierError: When this computer lists no import of the card.
         """
         return self._tasks.import_task_of(card_label)
+
+    def standing_of(self, task: TaskId) -> tuple[TaskKind, TaskState] | None:
+        """Give the kind and the state of a task of this computer's list of background work.
+
+        Args:
+            task: The task.
+
+        Returns:
+            Its kind and its state, or None when the list holds no such task.
+        """
+        return self._tasks.standing_of(task)
 
 
 @dataclass(frozen=True, slots=True)

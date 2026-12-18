@@ -6,6 +6,8 @@ CloudStore take the whole CardFile instead, because the import reads each file's
 camera serial number and GPS mark, and checks each copy against the fingerprint.
 """
 
+# pylint: disable=too-many-lines  # One protocol for each outside service keeps the ports in one file (C12 of D-1066).
+
 import datetime as dt
 from collections.abc import Mapping, Sequence
 from contextlib import AbstractContextManager
@@ -29,6 +31,8 @@ from pacha.shared_kernel.enumerations import (
     FolderKind,
     PersonStatus,
     StorageProblem,
+    TaskKind,
+    TaskState,
 )
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
@@ -467,26 +471,49 @@ class BackupDestination(Protocol):
 class LocalWorkStore(Protocol):
     """Hides the local work store behind a protocol, so a test plugs in a fake.
 
+    The work is no record: it stays on the computer of the person who did it (D-1050). The
+    design's methods name no person, but the store keeps work for each person, since one computer
+    may serve several. Each method therefore takes the member first (RP4 in
+    docs/design/media.md).
+
     Design source: C12 of D-1066 (a protocol for every outside service); named in the outside
     effects of the contracts.
     """
 
-    def keep_unsaved_work(self, sequence: SequenceId, unsaved_work: UnsavedWork) -> None:
-        """Asks the outside service behind this port to act.
+    def keep_unsaved_work(
+        self, member: PersonId, sequence: SequenceId, unsaved_work: UnsavedWork
+    ) -> None:
+        """Keep what a member had done on a sequence that goes to repair.
 
         Steps that call it: send_sequence_to_repair 5.
+
+        Args:
+            member: The member whose work it is.
+            sequence: The sequence.
+            unsaved_work: Her tracks, answers and chosen value so far.
         """
 
-    def keep_unsaved_choice(self, track: TrackId, unsaved_choice: IndividualAnswer) -> None:
-        """Asks the outside service behind this port to act.
+    def keep_unsaved_choice(
+        self, member: PersonId, track: TrackId, unsaved_choice: IndividualAnswer
+    ) -> None:
+        """Keep the choice that a member had made for an animal that goes to repair.
 
         Steps that call it: send_track_to_repair 6.
+
+        Args:
+            member: The member whose choice it is.
+            track: The animal's track.
+            unsaved_choice: Her choice so far.
         """
 
     def drop_unsaved_work(self, person: PersonId, sequence: SequenceId) -> None:
-        """Asks the outside service behind this port to act.
+        """Drop what a person had done on a sequence that leaves her batch.
 
         Steps that call it: remove_sequence_from_batch 4.
+
+        Args:
+            person: The annotator.
+            sequence: The sequence.
         """
 
 
@@ -670,7 +697,8 @@ class CardWork(Protocol):
     """Reads what the other modules do with an imported card, which Media never writes.
 
     An adapter over InferenceRunView of Models and datasets and TaskView of the Desktop shell
-    serves it (D-1038, D-1059).
+    serves it (D-1038, D-1059). It also tells where a task of the list stands, because a card's
+    photo transfer is such a task and Media starts it again (UC-50 V5).
     """
 
     def classification_of(self, card: CardId) -> ClassificationTask:
@@ -698,6 +726,18 @@ class CardWork(Protocol):
 
         Raises:
             UnknownIdentifierError: When this computer lists no import of the card.
+        """
+
+    def standing_of(self, task: TaskId) -> tuple[TaskKind, TaskState] | None:
+        """Give what a task of the list of background work is and where it stands.
+
+        Steps that call it: restart_photo_transfer 1.
+
+        Args:
+            task: The task.
+
+        Returns:
+            Its kind and its state, or None when this computer's list holds no such task.
         """
 
 
@@ -972,6 +1012,7 @@ class MediaPorts:
         computers: The person of each computer's key, from Synchronisation and membership.
         people: The roles in force of each person, from Synchronisation (D-1038).
         cloud_holdings: Which media the cloud store holds, from Synchronisation (D-1038).
+        local_work: The unsaved work of this computer's people, which a repair keeps or drops.
     """
 
     outbox: Outbox
@@ -990,3 +1031,4 @@ class MediaPorts:
     computers: Computers
     people: MemberRoles
     cloud_holdings: CloudHoldings
+    local_work: LocalWorkStore

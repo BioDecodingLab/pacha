@@ -33,6 +33,7 @@ from pacha.shared_kernel.enumerations import (
     FileState,
     LostMediumSequenceDecision,
     MediaKind,
+    TaskState,
 )
 from pacha.shared_kernel.identifiers import (
     BackupPlaceId,
@@ -181,14 +182,6 @@ class SequenceGroup:
     """The class diagrams name this type without its fields.
 
     MediaService uses it. The task that first needs its fields gives them.
-    """
-
-
-@dataclass(frozen=True, slots=True)
-class TaskStatus:
-    """The class diagrams name this type without its fields.
-
-    PhotoTransfer uses it. The task that first needs its fields gives them.
     """
 
 
@@ -644,19 +637,44 @@ def _retimed(
     return changed
 
 
-class CardFailure:
-    """The record that one card was lost or cannot be read, with the reason."""
+CardFailureId = NewType("CardFailureId", uuid.UUID)
+"""The identifier of one card failure, random: two computers may record one at the same time."""
 
+
+@dataclass(frozen=True, slots=True)
+class CardFailure:
+    """The record that one card was lost or cannot be read, with the reason.
+
+    Attributes:
+        id: The failure's identifier.
+        kind: Whether the card was lost or is unreadable.
+        reason: The reason the coordinator gave.
+        card: The card, which holds no media (D-668).
+    """
+
+    id: CardFailureId
     kind: CardProblem
     reason: str
+    card: CardId
 
     @classmethod
-    def create(cls, card: Card, kind: CardProblem, reason: str) -> Self:
-        """Creates an object of this class with its mandatory attributes and links.
+    def create(cls, card: CardId, kind: CardProblem, reason: str) -> Self:
+        """Create the failure of a card that holds no media.
+
+        The design passes the card, and the failure keeps only its identifier, so the caller needs
+        no whole card.
 
         Steps that call it: record_card_problem 3.
+
+        Args:
+            card: The card's identifier.
+            kind: Whether it was lost or is unreadable.
+            reason: The reason the coordinator gave.
+
+        Returns:
+            The failure, with an identifier of its own.
         """
-        raise NotImplementedError
+        return cls(id=CardFailureId(uuid.uuid4()), kind=kind, reason=reason, card=card)
 
 
 @dataclass(frozen=True)
@@ -1492,20 +1510,38 @@ class BackupPassword:
         return cls(BackupPasswordId(uuid.uuid4()), organisation, protected_password, given_on)
 
 
+PhotoTransferId = NewType("PhotoTransferId", uuid.UUID)
+"""The identifier of one restart of a photo transfer, random: a task may restart more than once."""
+
+
+@dataclass(frozen=True, slots=True)
 class PhotoTransfer:
     """One photo transfer that the Desktop shell lists as background work (D-1059).
 
     Starting a cancelled transfer again records its entry of the list and the status Running, and
     the transfer skips the photos already complete (UC-50 V5.1, UC-50 V5.2).
+
+    Attributes:
+        id: The restart's identifier.
+        task: The task in the list of background work that the restart starts again.
+        status: What the task does after the restart; always Running.
     """
 
+    id: PhotoTransferId
     task: TaskId
-    status: TaskStatus
+    status: TaskState
 
     @classmethod
-    def create(cls, task: TaskId, status: TaskStatus) -> Self:
-        """Creates an object of this class with its mandatory attributes and links.
+    def create(cls, task: TaskId, status: TaskState) -> Self:
+        """Create the record of a transfer that starts again.
 
         Steps that call it: restart_photo_transfer 2.
+
+        Args:
+            task: The cancelled task.
+            status: The state it takes, Running.
+
+        Returns:
+            The transfer, with an identifier of its own.
         """
-        raise NotImplementedError
+        return cls(id=PhotoTransferId(uuid.uuid4()), task=task, status=status)

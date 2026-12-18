@@ -8,6 +8,7 @@ the records as on any computer.
 """
 
 import dataclasses
+import datetime as dt
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -16,11 +17,13 @@ from pathlib import Path
 from pydantic import JsonValue
 
 from pacha.media import records, restore_rows
+from pacha.media.domain import Card
 from pacha.media.tables import CardMediumRow, MediaRow, SequenceRow
 from pacha.shared_kernel.dtos import BackupRequest, FilePlacement, RestoreRequest
 from pacha.shared_kernel.enumerations import FileState
 from pacha.shared_kernel.files import to_column
 from pacha.shared_kernel.identifiers import BackupPlaceId, CardId, DeploymentId, MediaId
+from pacha.shared_kernel.values import Interval
 from tests.contract_bindings.media.backups import BackupScene
 from tests.support.media_world import KEY, MediaWorld, burst, deployment_view, local
 
@@ -98,6 +101,22 @@ class RestoreScene:
             self.world.coordinator, self._every_card(self.place, verify_again=True)
         )
         self.world.shell.later()
+
+    def know_empty_card(self, label: str) -> Card:
+        """Record a card that holds no media, such as a deployment's second card before its import.
+
+        Args:
+            label: The card's folder name.
+
+        Returns:
+            The card, in the first deployment.
+        """
+        start = dt.datetime(2025, 5, 1, tzinfo=dt.UTC)
+        card = Card.create(
+            label, None, self.deployment(), None, period=Interval(start, start + dt.timedelta(30))
+        )
+        self.append("Card", records.body_of(card))
+        return card
 
     def medium(self, file_name: str) -> MediaId:
         """Give the identifier of the medium of a card file."""
