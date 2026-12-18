@@ -541,3 +541,60 @@
     width: auto;
   }
 }
+
+/* The banner above the list takes the look of the frames' «aviso» (728:99369, 730:100216,
+   908:120023 and 908:120510): a 1 px line in «Estados/aviso línea», a radius of 12 px, padding of
+   12 by 16 px, an 18 px icon and 14 px regular text. The design system's warning notice draws no
+   line, 13 px semibold text and a 16 px icon, and a notice without a button takes the smaller
+   padding, so this class sets the frames' values over it, for every banner of the screen alike
+   (D-1117). The notice keeps its fill, its ink and its live region. */
+.take-banner .notice {
+  gap: 12px;
+  padding: 12px 16px;
+  border-color: var(--color-estados-aviso-linea);
+  border-radius: var(--radius-field);
+  font: var(--text-cuerpo-14-regular);
+}
+
+.take-banner .notice__icon {
+  width: 18px;
+  height: 18px;
+}
+
+/* The lead that names the batch is bold in the frames; the rest of the sentence stays regular. */
+.take-notice__lead {
+  font: var(--text-cuerpo-14-negrita);
+}
+
+/* A review row's count of fields reads «62 campos con duda» on one line. */
+.review-row__amount {
+  width: 140px;
+}
+
+/* A figure that holds a list takes the whole width of the pane. */
+.offer-figure--wide {
+  grid-column: 1 / -1;
+}
+
+/* A review row's holders need more room than an annotation row's night and proposals signals,
+   since «Lo tienen 2 personas» is the longest of its words. */
+.review-row__holders {
+  width: 150px;
+}
+
+/* The answers that the doubtful fields still need, one line for each number of answers. */
+.review-needs {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* The line under the title of «Lote tomado» that says whose assignment it is (frame 237:16511). */
+.taken__owner {
+  margin: 0;
+  font: var(--text-etiqueta-13-regular);
+  color: var(--color-neutros-tinta-2);
+}

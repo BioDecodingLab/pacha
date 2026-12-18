@@ -7,6 +7,9 @@ import {
   mainFlowSetup,
   OFFERS,
   ANNOTATOR,
+  REVIEW_HELD,
+  REVIEW_NOBODY,
+  reviewAssignmentOf,
   SURVEY_ID,
   CAMERA_IDS,
 } from './fixtures.ts';
@@ -18,6 +21,7 @@ import {
   readNames,
   readOffers,
   readOpenAssignment,
+  readReviewOffers,
   readTake,
 } from './reading.ts';
 
@@ -102,7 +106,7 @@ describe('readOpenAssignment', () => {
   it('asks for the annotation kind and gives nothing when she holds none', async () => {
     const core = new BatchesCore();
 
-    expect(await readOpenAssignment(core, ANNOTATOR)).toBeUndefined();
+    expect(await readOpenAssignment(core, ANNOTATOR, 'annotation')).toBeUndefined();
     expect(core.calls[0]).toStrictEqual({
       path: '/annotation/get_open_assignment',
       input: { holder: ANNOTATOR, kind: 'annotation' },
@@ -142,7 +146,7 @@ describe('readTake', () => {
     const core = new BatchesCore();
     await core.call('/annotation/take_batch', { holder: ANNOTATOR, batch: OFFERS[0]?.batch ?? '' });
 
-    const read = await readTake(core, ANNOTATOR, OFFERS[0]?.batch ?? '');
+    const read = await readTake(core, ANNOTATOR, OFFERS[0]?.batch ?? '', 'annotation');
 
     expect(read).toMatchObject({ kind: 'counted', assignment: { code: OFFERS[0]?.code } });
   });
@@ -151,7 +155,7 @@ describe('readTake', () => {
     const setup = mainFlowSetup();
     setup.takeResults = ['AnotherTakeCameFirst'];
 
-    expect(await readTake(new BatchesCore(setup), ANNOTATOR, 'b')).toStrictEqual({
+    expect(await readTake(new BatchesCore(setup), ANNOTATOR, 'b', 'annotation')).toStrictEqual({
       kind: 'another',
     });
   });
@@ -160,7 +164,7 @@ describe('readTake', () => {
     const setup = mainFlowSetup();
     setup.takeResults = ['NeverReachedCloudStore'];
 
-    expect(await readTake(new BatchesCore(setup), ANNOTATOR, 'b')).toStrictEqual({
+    expect(await readTake(new BatchesCore(setup), ANNOTATOR, 'b', 'annotation')).toStrictEqual({
       kind: 'waiting',
     });
     expect(
@@ -171,6 +175,7 @@ describe('readTake', () => {
         },
         ANNOTATOR,
         'b',
+        'annotation',
       ),
     ).toStrictEqual({ kind: 'waiting' });
   });
@@ -213,5 +218,93 @@ describe('readMediaWait', () => {
     };
 
     expect(await readMediaWait(silent, ANNOTATOR, ASSIGNMENT_ID)).toBeUndefined();
+  });
+});
+
+describe('readReviewOffers', () => {
+  it('asks for the expert’s review batches and sorts the ones nobody holds first', async () => {
+    const core = new BatchesCore();
+
+    const reading = await readReviewOffers(core, ANNOTATOR);
+
+    expect(core.calls).toStrictEqual([
+      {
+        path: '/annotation/list_offered_review_batches',
+        input: { expert: ANNOTATOR, local_media_only: false },
+      },
+    ]);
+    expect(reading.kind).toBe('review-offers');
+    expect(reading.kind === 'review-offers' ? reading.offers[0] : undefined).toBe(REVIEW_NOBODY);
+  });
+
+  it('reads her open review assignment when the list names one (E1)', async () => {
+    const setup = mainFlowSetup();
+    setup.openReview = reviewAssignmentOf(REVIEW_HELD);
+    const core = new BatchesCore(setup);
+
+    const reading = await readReviewOffers(core, ANNOTATOR);
+
+    expect(reading).toStrictEqual({ kind: 'open', assignment: reviewAssignmentOf(REVIEW_HELD) });
+    expect(core.calls[1]?.input).toStrictEqual({ holder: ANNOTATOR, kind: 'review' });
+  });
+
+  it('reads an act outside her roles as a problem of the role, and the cloud store as E6', async () => {
+    const roleSetup = mainFlowSetup();
+    roleSetup.refuseRole = true;
+    const cloudSetup = mainFlowSetup();
+    cloudSetup.cloudDown = true;
+
+    expect(await readReviewOffers(new BatchesCore(roleSetup), ANNOTATOR)).toStrictEqual({
+      kind: 'problem',
+      problem: Problem.Role,
+    });
+    expect(await readReviewOffers(new BatchesCore(cloudSetup), ANNOTATOR)).toStrictEqual({
+      kind: 'problem',
+      problem: Problem.Cloud,
+    });
+  });
+});
+
+describe('readOpenAssignment for a review batch', () => {
+  it('asks for the review kind, apart from the annotation kind', async () => {
+    const setup = mainFlowSetup();
+    setup.openReview = reviewAssignmentOf(REVIEW_HELD);
+    const core = new BatchesCore(setup);
+
+    expect(await readOpenAssignment(core, ANNOTATOR, 'review')).toStrictEqual(
+      reviewAssignmentOf(REVIEW_HELD),
+    );
+    expect(await readOpenAssignment(core, ANNOTATOR, 'annotation')).toBeUndefined();
+  });
+});
+
+describe('readTake for a review batch', () => {
+  it('reads Counted with her open review assignment', async () => {
+    const core = new BatchesCore();
+    await core.call('/annotation/take_batch', { holder: ANNOTATOR, batch: REVIEW_NOBODY.batch });
+
+    const read = await readTake(core, ANNOTATOR, REVIEW_NOBODY.batch, 'review');
+
+    expect(read).toStrictEqual({ kind: 'counted', assignment: reviewAssignmentOf(REVIEW_NOBODY) });
+  });
+});
+
+describe('readNames for review offers', () => {
+  it('reads each survey once and reads no camera, since a review offer names none', async () => {
+    const core = new BatchesCore();
+
+    const names = await readNames(core, ANNOTATOR, [REVIEW_NOBODY, REVIEW_HELD], NO_NAMES);
+
+    expect(names.surveys.get(SURVEY_ID)).toBe('Monitoreo 2025');
+    expect(core.callsTo('/field_register/get_survey')).toBe(1);
+    expect(core.callsTo('/field_register/get_camera')).toBe(0);
+  });
+
+  it('reads no survey for an offer that carries none', async () => {
+    const core = new BatchesCore();
+
+    await readNames(core, ANNOTATOR, [{ survey: null }], NO_NAMES);
+
+    expect(core.calls).toStrictEqual([]);
   });
 });

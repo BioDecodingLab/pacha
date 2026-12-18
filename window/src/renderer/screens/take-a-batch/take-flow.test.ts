@@ -1,7 +1,15 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 
-import { offerOf, OFFERS, RECOMMENDED } from './fixtures.ts';
+import {
+  offerOf,
+  OFFERS,
+  RECOMMENDED,
+  REVIEW_HELD,
+  REVIEW_NOBODY,
+  REVIEW_TWO,
+  reviewOfferOf,
+} from './fixtures.ts';
 import type { components } from '../../../shared/api/schema.ts';
 import { shareOf } from '../../components/ProgressBar.tsx';
 import {
@@ -13,11 +21,16 @@ import {
   durationWords,
   expectedWords,
   grouped,
+  needGroups,
   nightPercent,
   periodWords,
   reasonsFor,
+  reviewOrder,
   selectedOf,
+  selectedReview,
   sizeWords,
+  targetOfAnnotation,
+  targetOfReview,
 } from './take-flow.ts';
 import {
   arrivedDetail,
@@ -27,9 +40,11 @@ import {
   downloadingText,
   filterRule,
   listed,
+  needLine,
   nightDetail,
   nightRow,
   origin,
+  reviewSubtitle,
   subtitle,
   takenLead,
 } from './texts.ts';
@@ -310,6 +325,22 @@ describe('the texts that carry a count', () => {
     expect(subtitle(12)).toContain('Hay 12 lotes');
   });
 
+  it('writes the line under the title of the review list for one batch and for several', () => {
+    expect(reviewSubtitle(1)).toBe(
+      'Hay 1 lote de revisión con campos con duda que aún no respondiste. Puedes tener uno a la vez.',
+    );
+    expect(reviewSubtitle(2)).toContain('Hay 2 lotes de revisión');
+    expect(reviewSubtitle(12)).toContain('Hay 12 lotes de revisión');
+  });
+
+  it.each([
+    [1, '1 campo no pide más respuestas'],
+    [2, '2 campos no piden más respuestas'],
+    [3, '3 campos no piden más respuestas'],
+  ])('writes %i fields that need no more answers as «%s»', (fields, line) => {
+    expect(needLine(fields, 0)).toBe(line);
+  });
+
   it('writes how many batches match and what a night batch is', () => {
     expect(filterRule(7, 12)).toContain('7 de 12 lotes');
     expect(filterRule(7, 12)).toContain('más de la mitad de sus fotos son de noche');
@@ -472,5 +503,99 @@ describe('arrivalWords', () => {
 
   it('keeps megabytes for nothing arrived of a batch in gigabytes', () => {
     expect(arrivalWords({ arrived: 0, total: 2 * GB })).toBe('0 MB de 2,0 GB');
+  });
+});
+
+describe('reviewOrder', () => {
+  it('puts the batches that nobody holds first and keeps the order inside each group (D-503)', () => {
+    const late = reviewOfferOf('RIV25-2009-0001', 9, [1]);
+    const ordered = reviewOrder([REVIEW_HELD, late, REVIEW_TWO, REVIEW_NOBODY]);
+
+    expect(ordered.map((offer) => offer.code)).toStrictEqual([
+      'RIV25-2009-0001',
+      REVIEW_NOBODY.code,
+      REVIEW_HELD.code,
+      REVIEW_TWO.code,
+    ]);
+  });
+
+  it('keeps every batch exactly once, whatever the holders', () => {
+    fc.assert(
+      fc.property(fc.array(fc.nat({ max: 3 }), { maxLength: 12 }), (holders) => {
+        const offers = holders.map((count, index) =>
+          reviewOfferOf(
+            `C${String(index)}`,
+            index + 1,
+            [1],
+            Array.from({ length: count }, (_, i) => String(i)),
+          ),
+        );
+
+        const ordered = reviewOrder(offers);
+        const firstHeld = ordered.findIndex((offer) => offer.holders.length > 0);
+
+        expect(ordered).toHaveLength(offers.length);
+        expect(new Set(ordered)).toStrictEqual(new Set(offers));
+        // No batch that nobody holds comes after one that somebody holds.
+        expect(
+          firstHeld === -1 || ordered.slice(firstHeld).every((o) => o.holders.length > 0),
+        ).toBe(true);
+      }),
+    );
+  });
+});
+
+describe('selectedReview', () => {
+  it('gives the batch she chose while it is listed, otherwise the first', () => {
+    const offers = [REVIEW_NOBODY, REVIEW_HELD];
+
+    expect(selectedReview(offers, REVIEW_HELD.batch)).toBe(REVIEW_HELD);
+    expect(selectedReview(offers, 'gone')).toBe(REVIEW_NOBODY);
+    expect(selectedReview(offers, undefined)).toBe(REVIEW_NOBODY);
+    expect(selectedReview([], undefined)).toBeUndefined();
+  });
+});
+
+describe('needGroups', () => {
+  it('counts the fields that still need the same number of answers, the fewest answers first', () => {
+    expect(needGroups(REVIEW_NOBODY.doubtful_fields)).toStrictEqual([
+      { answers: 1, fields: 40 },
+      { answers: 2, fields: 22 },
+    ]);
+    expect(needGroups(REVIEW_TWO.doubtful_fields)).toStrictEqual([{ answers: 0, fields: 1 }]);
+    expect(needGroups([])).toStrictEqual([]);
+  });
+
+  it('accounts for every field exactly once', () => {
+    fc.assert(
+      fc.property(fc.array(fc.nat({ max: 5 }), { maxLength: 30 }), (needs) => {
+        const groups = needGroups(reviewOfferOf('C', 1, needs).doubtful_fields);
+
+        expect(groups.reduce((sum, group) => sum + group.fields, 0)).toBe(needs.length);
+        expect(groups.map((group) => group.answers)).toStrictEqual(
+          [...new Set(needs)].toSorted((a, b) => a - b),
+        );
+      }),
+    );
+  });
+});
+
+describe('the batch that a take names', () => {
+  it('reads the identifier and the code of an annotation batch', () => {
+    expect(targetOfAnnotation(RECOMMENDED)).toStrictEqual({
+      batch: RECOMMENDED.batch,
+      code: RECOMMENDED.code,
+    });
+  });
+
+  it('reads the code of a review batch, or the start of its identifier when the core gave none', () => {
+    expect(targetOfReview(REVIEW_HELD)).toStrictEqual({
+      batch: REVIEW_HELD.batch,
+      code: 'RIV25-2002-9e0a',
+    });
+    expect(targetOfReview({ ...REVIEW_HELD, code: null })).toStrictEqual({
+      batch: REVIEW_HELD.batch,
+      code: REVIEW_HELD.batch.slice(0, 8),
+    });
   });
 });

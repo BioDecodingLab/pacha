@@ -18,6 +18,51 @@ export type BatchOffer = Schemas['BatchOffer'];
 /** The values of the filter chips, as `list_offered_batches` takes them (UC-01 V3). */
 export type BatchFilter = Schemas['BatchFilter'];
 
+/** One review batch on offer, as `list_offered_review_batches` gives it (UC-01 V1.2). */
+export type ReviewOffer = Schemas['ReviewBatchOffer'];
+
+/**
+ * The two kinds of batch that a person takes on this screen: an annotator takes an annotation
+ * batch, and an expert takes a review batch (UC-01 main flow and V1). The kind decides which
+ * list the screen reads and which unfinished assignment (E1) it looks for.
+ */
+export type TakeKind = Extract<Schemas['AssignmentKind'], 'annotation' | 'review'>;
+
+/** What the take, the wait and the exceptions need of a batch, whichever kind it is. */
+export interface TakeTarget {
+  /** The batch's identifier, which `take_batch` and `get_take_result` take. */
+  readonly batch: string;
+  /** The batch's code, which each banner names. */
+  readonly code: string;
+}
+
+/** How many characters of an identifier stand in for a code that the core left empty. */
+const SHORT_ID_LENGTH = 8;
+
+/**
+ * Gives what the take needs of an annotation batch.
+ *
+ * @param offer - A batch of `list_offered_batches`.
+ * @returns Its identifier and its code.
+ */
+export function targetOfAnnotation(offer: BatchOffer): TakeTarget {
+  return { batch: offer.batch, code: offer.code };
+}
+
+/**
+ * Gives what the take needs of a review batch.
+ *
+ * The contract allows a review offer without a code, although the core gives every batch one, so
+ * the screen names such a batch by the first characters of its identifier and never writes
+ * «null» into a banner.
+ *
+ * @param offer - A batch of `list_offered_review_batches`.
+ * @returns Its identifier and its code, or the start of its identifier.
+ */
+export function targetOfReview(offer: ReviewOffer): TakeTarget {
+  return { batch: offer.batch, code: offer.code ?? offer.batch.slice(0, SHORT_ID_LENGTH) };
+}
+
 /** The unit of the sizes: the core's floor of 2 GB counts in gibibytes (D-593). */
 const GIB = 1024 ** 3;
 const MIB = 1024 ** 2;
@@ -318,4 +363,62 @@ export function periodWords(period: Schemas['Period']): string | undefined {
   return start.day === end.day
     ? `${String(start.day)} ${startMonth}`
     : `${String(start.day)}–${String(end.day)} ${startMonth}`;
+}
+
+/**
+ * Puts the review batches that nobody holds first, as UC-01 V1.2 asks (D-503).
+ *
+ * The core already sorts the list so; the screen applies the rule itself, so a core that changed
+ * its order would not change what the expert sees first. The sort is stable, so each group keeps
+ * the core's order.
+ *
+ * @param offers - What `list_offered_review_batches` returned.
+ * @returns The batches nobody holds, then the batches that someone holds.
+ */
+export function reviewOrder(offers: readonly ReviewOffer[]): readonly ReviewOffer[] {
+  return [
+    ...offers.filter((offer) => offer.holders.length === 0),
+    ...offers.filter((offer) => offer.holders.length > 0),
+  ];
+}
+
+/**
+ * Chooses the review batch that the detail pane shows.
+ *
+ * @param offers - The review batches on the list.
+ * @param chosen - The batch the person chose, which may have left the list.
+ * @returns The chosen batch while it is listed, otherwise the first.
+ */
+export function selectedReview(
+  offers: readonly ReviewOffer[],
+  chosen: string | undefined,
+): ReviewOffer | undefined {
+  return offers.find((offer) => offer.batch === chosen) ?? offers[0];
+}
+
+/** How many doubtful fields of a review batch still need the same number of answers. */
+export interface NeedGroup {
+  /** The answers that each field of the group still needs. */
+  readonly answers: number;
+  /** The fields of the group. */
+  readonly fields: number;
+}
+
+/**
+ * Groups the doubtful fields of a review batch by the answers that each still needs.
+ *
+ * A field needs the answers that its consensus rule still lacks (UC-01 V1.2), and the core names
+ * each field by identifier only, so the screen tells how many fields need how many answers.
+ *
+ * @param fields - The `doubtful_fields` of one offer.
+ * @returns One group for each number of answers, the fewest answers first.
+ */
+export function needGroups(fields: readonly Schemas['DoubtfulFieldNeed'][]): readonly NeedGroup[] {
+  const counts = new Map<number, number>();
+  for (const field of fields) {
+    counts.set(field.answers_still_needed, (counts.get(field.answers_still_needed) ?? 0) + 1);
+  }
+  return [...counts]
+    .map(([answers, count]) => ({ answers, fields: count }))
+    .toSorted((a, b) => a.answers - b.answers);
 }

@@ -50,6 +50,8 @@ export interface FilterChipsProps {
   readonly filter: BatchFilter;
   /** The count of each chip, or undefined while the core could not count them. */
   readonly counts: ChipCounts | undefined;
+  /** Whether the chips are off, as while a take waits for the cloud store (UC-01 E9). */
+  readonly disabled?: boolean;
   /** Called with the chip that the person picks. */
   readonly onFilter: (filter: BatchFilter) => void;
 }
@@ -57,15 +59,21 @@ export interface FilterChipsProps {
 /**
  * Draws the chips of UC-01 V3: all, day, night, with and without proposals.
  *
- * @param props - The chosen chip, the counts and the handler.
+ * @param props - The chosen chip, the counts, whether they are off and the handler.
  * @returns A radio group of chips; each chip names its filter and its count.
  */
-export function FilterChips({ filter, counts, onFilter }: FilterChipsProps): ReactNode {
+export function FilterChips({
+  filter,
+  counts,
+  disabled = false,
+  onFilter,
+}: FilterChipsProps): ReactNode {
   return (
     <RadioGroup.Root
       className="choice-chips take-chips"
       aria-label={FILTER_GROUP}
       orientation="horizontal"
+      disabled={disabled}
       value={filter}
       onValueChange={(value) => {
         const chosen = FILTERS.find((candidate) => candidate === value);

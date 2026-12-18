@@ -1,8 +1,10 @@
 /**
  * The journeys of the screen «Elige tu próximo lote» (UC-01): Playwright opens the screen's
- * stories in the built Storybook, checks every state with axe, walks the main flow with the
- * keyboard alone, and compares four states with their visual baselines at 1440, 1024 and 640 px
- * wide (D-403, D-1106, D-1117, D-1119). Each baseline holds the screen's whole content.
+ * stories in the built Storybook, checks every state with axe, walks the main flow and the review
+ * flow (V1) with the keyboard alone, leaves the review list without a take (V2), and compares
+ * the states of E7, E8 and E9 and of a review take with their visual baselines beside the main
+ * ones, at 1440, 1024 and 640 px wide (D-403, D-1106, D-1117, D-1119). Each baseline holds the
+ * screen's whole content.
  *
  * The stories put the screen in its application frame with a fake core that answers as the real
  * one does, so each state is the one the window shows for the invented batches of `fixtures.ts`.
@@ -31,7 +33,12 @@ const STATES = [
   ['nothing-left', 'Elige tu próximo lote'],
   ['left-the-offer', 'Elige tu próximo lote'],
   ['another-took-it', 'Elige tu próximo lote'],
-  ['waiting-for-the-cloud', 'PACHA aún no sabe si tu toma contó'],
+  ['waiting-for-the-cloud', 'Elige tu próximo lote'],
+  ['review-offer', 'RIV25-2001-c4d1'],
+  ['review-taken', 'El lote RIV25-2001-c4d1 es tuyo'],
+  ['review-left-the-offer', 'Elige tu próximo lote de revisión'],
+  ['review-another-took-it', 'Elige tu próximo lote de revisión'],
+  ['review-waiting-for-the-cloud', 'Elige tu próximo lote de revisión'],
   ['no-person', 'Falta saber quién eres'],
 ] as const;
 
@@ -56,6 +63,19 @@ const LAST_TEXTS: Readonly<Partial<Record<string, string>>> = {
     'Ya no queda nada para ti en RIV25-1003-a71f, o el lote ya tiene las personas que su regla de consenso necesita. Esta es la lista otra vez.',
   'left-the-offer':
     'RIV25-1003-a71f ya no está en la oferta: la coordinación lo borró, canceló o cambió, o lo está cambiando. Esta es la lista otra vez.',
+  'another-took-it':
+    'RIV25-1003-a71f ya tiene las personas que su regla de consenso necesita: la toma de otra persona llegó antes a la nube. No se emitió ninguna asignación y no llegó ninguna foto a esta computadora. Esta es la lista otra vez.',
+  'waiting-for-the-cloud':
+    'Aún no sabemos si tu toma de RIV25-1003-a71f contó. Se cortó tu conexión. No te emitimos nada ni te enviamos fotos todavía. Cuando vuelva la conexión, PACHA lo revisa.',
+  'review-offer': '62 campos con duda',
+  'review-taken':
+    '62 campos con duda te esperan. Las fotos y videos de sus secuencias ya están llegando a esta computadora para que trabajes rápido.',
+  'review-left-the-offer':
+    'RIV25-2001-c4d1 ya no está en la oferta: la coordinación lo borró, canceló o cambió, o lo está cambiando. Esta es la lista otra vez.',
+  'review-another-took-it':
+    'RIV25-2001-c4d1 ya tiene las personas que su regla de consenso necesita: la toma de otra persona llegó antes a la nube. No se emitió ninguna asignación y no llegó ninguna foto a esta computadora. Esta es la lista otra vez.',
+  'review-waiting-for-the-cloud':
+    'Aún no sabemos si tu toma de RIV25-2001-c4d1 contó. Se cortó tu conexión. No te emitimos nada ni te enviamos fotos todavía. Cuando vuelva la conexión, PACHA lo revisa.',
 };
 
 // The story's play function drives the screen to its state; the heading shows it arrived.
@@ -117,7 +137,7 @@ async function startAtTheTop(page: Page): Promise<void> {
   });
 }
 
-async function tabTo(page: Page, name: string, role: 'button' | 'radio'): Promise<void> {
+async function tabTo(page: Page, name: string | RegExp, role: 'button' | 'radio'): Promise<void> {
   const target = page.getByRole(role, { name, exact: true });
   for (
     let presses = 0;
@@ -188,6 +208,68 @@ test('the keyboard closes the dialog of missing room and gives the focus back to
   await expect(page.getByRole('button', { name: 'Tomar este lote' })).toBeFocused();
 });
 
+test('the keyboard alone chooses a review batch and takes it (UC-01 V1)', async ({
+  page,
+  origin,
+  storyIds,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openState(page, origin, storyIds, 'review-offer', 'RIV25-2001-c4d1');
+  await startAtTheTop(page);
+
+  // The skip link leads past the sidebar to the screen, whose first stop is the list.
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Enter');
+  await tabTo(page, /^RIV25-2001-c4d1/u, 'radio');
+  await page.keyboard.press('ArrowDown', { delay: 100 });
+  await expect(page.getByRole('radio', { name: /^RIV25-2002-9e0a/u })).toBeFocused();
+  await expect(page.getByRole('heading', { level: 2, name: 'RIV25-2002-9e0a' })).toBeVisible();
+  await expect(page.getByText('1 campo pide 2 respuestas más')).toBeVisible();
+
+  await tabTo(page, 'Tomar este lote', 'button');
+  await page.keyboard.press('Enter');
+
+  await expect(
+    page.getByRole('heading', { level: 1, name: 'El lote RIV25-2002-9e0a es tuyo' }),
+  ).toBeFocused();
+});
+
+test('she leaves the review list without a take and meets no open assignment on her return (UC-01 V2)', async ({
+  page,
+  origin,
+  storyIds,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openState(page, origin, storyIds, 'review-offer', 'RIV25-2001-c4d1');
+
+  await page.getByRole('button', { name: 'Anotar', exact: true }).click();
+  await expect(
+    page.getByRole('heading', { level: 1, name: 'Elige tu próximo lote' }),
+  ).toBeVisible();
+  await page.getByRole('button', { name: 'Revisar', exact: true }).click();
+
+  // The core would refuse the list with E1 had the visit issued an assignment.
+  await expect(
+    page.getByRole('radiogroup', { name: 'Lotes de revisión que puedes tomar' }),
+  ).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+});
+
+test('the banner of a wait that the cloud store has not ended offers no button', async ({
+  page,
+  origin,
+  storyIds,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openState(page, origin, storyIds, 'waiting-for-the-cloud', 'Elige tu próximo lote');
+
+  await expect(page.getByRole('status').getByRole('button')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Tomar este lote' })).toHaveAttribute(
+    'aria-busy',
+    'true',
+  );
+});
+
 // Only the frame's content scrolls, so a page screenshot shows the first screenful alone. The
 // window takes the height of the screen's own content, and the baseline then holds every card.
 // Under load the first reading can catch a passing layout, so the height counts only once two
@@ -217,6 +299,11 @@ for (const [story, heading] of [
   ['taken', 'El lote RIV25-1003-a71f es tuyo'],
   ['assignment-open', 'Ya tienes un lote abierto'],
   ['no-room', 'Falta espacio en esta computadora'],
+  ['left-the-offer', 'Elige tu próximo lote'],
+  ['another-took-it', 'Elige tu próximo lote'],
+  ['waiting-for-the-cloud', 'Elige tu próximo lote'],
+  ['review-offer', 'RIV25-2001-c4d1'],
+  ['review-taken', 'El lote RIV25-2001-c4d1 es tuyo'],
 ] as const) {
   for (const width of WIDTHS) {
     test(`the state «${story}» at ${String(width)} px wide matches its baseline`, async ({

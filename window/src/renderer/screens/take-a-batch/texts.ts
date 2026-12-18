@@ -449,14 +449,6 @@ export const EXCEPTIONS = {
     'PACHA solo emite una asignación mientras la nube responde, como con cada acto. No guardó nada.',
   /** E6 and others: the button that reads again. */
   retry: 'Volver a intentarlo',
-  /** E8: the title. */
-  anotherTitle: 'Otra persona tomó el último lugar',
-  /** E9: the title. */
-  waitingTitle: 'PACHA aún no sabe si tu toma contó',
-  /** E9: the button that reads again at once. */
-  checkNow: 'Revisar ahora',
-  /** The button that shows the list again after an exception. */
-  backToList: 'Volver a la lista',
   /** A failure that no exception names. */
   faultTitle: 'PACHA no pudo tomar el lote',
   /** A failure that no exception names: the explanation. */
@@ -493,18 +485,46 @@ export function openText(left: number | null, code: string | null): string {
  * @returns The banner's text, which covers a batch completed meanwhile and one that already has
  *   the people its consensus rule needs, since the core's refusal names both alike.
  */
-export function nothingLeftText(code: string): string {
-  return `Ya no queda nada para ti en ${code}, o el lote ya tiene las personas que su regla de consenso necesita. Esta es la lista otra vez.`;
+export function nothingLeftText(code: string): BannerText {
+  return plainBanner(
+    `Ya no queda nada para ti en ${code}, o el lote ya tiene las personas que su regla de consenso necesita. Esta es la lista otra vez.`,
+  );
+}
+
+/**
+ * A banner above the list: a bold lead that names the batch, then the rest of the sentence, as
+ * frames 728:99369, 908:120023 and 908:120510 set them. A banner with no lead is one sentence.
+ */
+export interface BannerText {
+  /** The part that frames set in bold, or undefined for a banner of one sentence. */
+  readonly lead: string | undefined;
+  /** The rest of the banner, in regular weight when a lead comes first. */
+  readonly rest: string;
+}
+
+/**
+ * Gives a sentence the shape of a banner that has no lead.
+ *
+ * @param text - The whole sentence.
+ * @returns The banner.
+ */
+export function plainBanner(text: string): BannerText {
+  return { lead: undefined, rest: text };
 }
 
 /**
  * Writes E7: the batch left the offer.
  *
  * @param code - The batch's code.
- * @returns The banner's text.
+ * @returns The banner of frame 730:100216, which says the batch left the offer. The frame also
+ *   names the coordinator who acted; the core's refusal does not, so the text lists the causes
+ *   that UC-01 E7.1 names.
  */
-export function leftOfferText(code: string): string {
-  return `${code} ya no está en la oferta: la coordinación lo borró, canceló o cambió, o lo está cambiando. Esta es la lista otra vez.`;
+export function leftOfferText(code: string): BannerText {
+  return {
+    lead: `${code} ya no está en la oferta:`,
+    rest: 'la coordinación lo borró, canceló o cambió, o lo está cambiando. Esta es la lista otra vez.',
+  };
 }
 
 /**
@@ -543,20 +563,28 @@ export function roomCaption(free: string, needs: string): string {
  * Writes E8: another take came first.
  *
  * @param code - The batch's code.
- * @returns The banner's text.
+ * @returns The banner of frame 908:120023: the batch already has its people, and the other take
+ *   reached the cloud store first. The batch's code leads, as the frame sets it.
  */
-export function anotherTakeText(code: string): string {
-  return `La toma de otra persona llegó antes a la nube y ${code} ya tiene las personas que su regla de consenso necesita. PACHA no emitió tu asignación ni envió fotos a esta computadora.`;
+export function anotherTakeText(code: string): BannerText {
+  return {
+    lead: `${code} ya tiene las personas que su regla de consenso necesita:`,
+    rest: 'la toma de otra persona llegó antes a la nube. No se emitió ninguna asignación y no llegó ninguna foto a esta computadora. Esta es la lista otra vez.',
+  };
 }
 
 /**
  * Writes E9: the take may or may not have counted.
  *
  * @param code - The batch's code.
- * @returns The text under the title. PACHA reads the cloud store again by itself.
+ * @returns The banner of frame 908:120510. PACHA reads the cloud store again by itself, so the
+ *   banner offers no button.
  */
-export function waitingText(code: string): string {
-  return `Tu toma de ${code} salió de esta computadora, pero la nube aún no la confirma. PACHA no emitió nada y no envió fotos. Cuando vuelva la conexión, PACHA lo revisa de nuevo y emite tu asignación o te avisa.`;
+export function waitingText(code: string): BannerText {
+  return {
+    lead: `Aún no sabemos si tu toma de ${code} contó.`,
+    rest: 'Se cortó tu conexión. No te emitimos nada ni te enviamos fotos todavía. Cuando vuelva la conexión, PACHA lo revisa.',
+  };
 }
 
 /** The title and the text that each failure of the core gets, for the page and for a banner. */
@@ -567,3 +595,111 @@ export const PROBLEM_TEXTS = {
   'not-sent': { title: 'La petición no salió de la ventana', text: EXCEPTIONS.notSentText },
   fault: { title: EXCEPTIONS.faultTitle, text: EXCEPTIONS.faultText },
 } as const;
+
+/**
+ * The texts of the review variant (UC-01 V1): an expert chooses a review batch of doubtful fields.
+ * Frame 237:16511 draws the page of her new assignment; no frame draws the list, so its words
+ * follow the use case's V1.2 and the words of the annotation list above (CODING_RULES, section 3).
+ */
+export const REVIEW = {
+  /** The title of the page. */
+  title: 'Elige tu próximo lote de revisión',
+  /** The name of the list of review batches, for a screen reader. */
+  listName: 'Lotes de revisión que puedes tomar',
+  /** The name of the detail pane, for a screen reader. */
+  detailName: 'Detalle del lote de revisión',
+  /** The label of the doubtful fields. */
+  fields: 'Campos con duda',
+  /** The label of the answers that the fields still need. */
+  needs: 'Respuestas que faltan',
+  /** The method of the count, in plain words (CODING_RULES, section 1, 28 October 2026). */
+  needsMethod:
+    'PACHA cuenta, campo por campo, las respuestas que la regla de consenso de tu organización aún pide antes de que el campo pase a Final.',
+  /** E3 for an expert: the explanation (UC-01 E3). */
+  noneText:
+    'Ningún lote de revisión tiene un campo con duda que te quede, todos están llenos, o sus campos esperan en la lista de la coordinación como «necesita otro experto o un especialista». PACHA no emite ninguna asignación.',
+  /** The button that starts the review, once a screen of UC-16 can start it (frame 237:16511). */
+  start: 'Empezar a revisar',
+  /** The line that says whose assignment it is, in the words of «Lote tomado». */
+  owner: 'A tu nombre: la revisas tú y la emitiste tú.',
+} as const;
+
+/**
+ * Writes the line under the title of the review list.
+ *
+ * @param total - How many review batches the expert can take.
+ * @returns The sentence, in the singular for one batch.
+ */
+export function reviewSubtitle(total: number): string {
+  const there =
+    total === 1
+      ? 'Hay 1 lote de revisión con campos con duda'
+      : `Hay ${String(total)} lotes de revisión con campos con duda`;
+  return `${there} que aún no respondiste. Puedes tener uno a la vez.`;
+}
+
+/**
+ * Writes how many doubtful fields a review batch holds for the expert.
+ *
+ * @param count - The doubtful fields she has not answered.
+ * @returns For example «62 campos con duda».
+ */
+export function doubtfulFields(count: number): string {
+  return counted(count, 'campo con duda', 'campos con duda');
+}
+
+/**
+ * Writes how many fields still need the same number of answers.
+ *
+ * @param fields - The fields of the group.
+ * @param answers - The answers that each still needs.
+ * @returns For example «40 campos piden 1 respuesta más», or «3 campos no piden más respuestas».
+ */
+export function needLine(fields: number, answers: number): string {
+  if (answers === 0) {
+    return fields === 1
+      ? '1 campo no pide más respuestas'
+      : `${String(fields)} campos no piden más respuestas`;
+  }
+  const who = fields === 1 ? '1 campo pide' : `${String(fields)} campos piden`;
+  return `${who} ${counted(answers, 'respuesta', 'respuestas')} más`;
+}
+
+/**
+ * Writes who holds a review batch, in a row.
+ *
+ * @param count - The people who hold it.
+ * @returns «Nadie lo tiene aún», «Lo tiene 1 persona» or «Lo tienen 2 personas».
+ */
+export function holdersRow(count: number): string {
+  if (count === 0) {
+    return 'Nadie lo tiene aún';
+  }
+  return count === 1 ? 'Lo tiene 1 persona' : `Lo tienen ${String(count)} personas`;
+}
+
+/**
+ * Writes the paragraph under the title of the new review assignment (frame 237:16511).
+ *
+ * @param fields - The doubtful fields that wait for her.
+ * @returns The sentence of the frame, in the singular for one field.
+ */
+export function reviewTakenLead(fields: number): string {
+  const wait =
+    fields === 1 ? '1 campo con duda te espera' : `${String(fields)} campos con duda te esperan`;
+  return `${wait}. Las fotos y videos de sus secuencias ya están llegando a esta computadora para que trabajes rápido.`;
+}
+
+/**
+ * Writes E1 for an expert: the unfinished review assignment.
+ *
+ * @param code - The batch's code, or null when the core could not read it.
+ * @returns The text of the dialog.
+ */
+export function openReviewText(code: string | null): string {
+  const what =
+    code === null
+      ? 'Tienes un lote de revisión sin terminar.'
+      : `Te espera el lote de revisión ${code}.`;
+  return `${what} Puedes tener un lote de revisión a la vez: termínalo o devuélvelo.`;
+}
