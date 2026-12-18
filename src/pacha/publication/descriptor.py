@@ -34,6 +34,9 @@ _LICENCE_NAMES: Final = {
     "CC BY-NC 4.0": "CC-BY-NC-4.0",
 }
 
+PUBLICATION_LICENCES: Final = frozenset(_LICENCE_NAMES)
+"""The data licences that a package for publication may carry, as a coordinator writes them."""
+
 
 class ContributorRole(StrEnum):
     """Camtrap DP's five contributor roles, each under the name that the standard writes."""

@@ -8,6 +8,8 @@ folders, the store and the Field register's visits are fakes behind the module's
 D-1066). The contract bindings and the tests of the import arrange their states here.
 """
 
+# pylint: disable=too-many-lines  # Every fake of Media's outside parts sits beside its world.
+
 import contextlib
 import dataclasses
 import datetime as dt
@@ -34,6 +36,7 @@ from pacha.shared_kernel.dtos import (
     ClassificationTask,
     ControlPhotoOffer,
     DatasetVersionMark,
+    ExportScope,
     ModelInUse,
     SharedFolder,
 )
@@ -251,6 +254,7 @@ class FakeCardVisits:
         station_visits: The visits at each station, which an archive card takes its own from.
         visit_deployments: The deployment of each visit of another camera at a station (D-683).
         registered: False while the register holds no visit of the card's station (UC-14 V11).
+        scope_offsets: The deployments that every export scope reaches, each with its offset.
     """
 
     visit: CardVisit
@@ -267,6 +271,7 @@ class FakeCardVisits:
     station_visits: dict[StationId, list[CardVisit]] = dataclasses.field(default_factory=dict)
     visit_deployments: dict[VisitId, Deployment] = dataclasses.field(default_factory=dict)
     registered: bool = True
+    scope_offsets: dict[DeploymentId, dt.timedelta] = dataclasses.field(default_factory=dict)
 
     def get_visit(self, visit: VisitId) -> CardVisit:
         """Give the visit that took the card out, or another that a test named.
@@ -393,6 +398,11 @@ class FakeCardVisits:
     def arrival_photo_tolerance(self) -> dt.timedelta:
         """Give the tolerance that the test set, 30 minutes unless it set another."""
         return self.tolerance
+
+    def deployments_in(self, scope: ExportScope) -> dict[DeploymentId, dt.timedelta]:
+        """Give the deployments that the test put in every scope."""
+        del scope  # The fake reaches the same deployments for every scope.
+        return dict(self.scope_offsets)
 
     def taking_out(self, deployment: DeploymentId, card: CardId) -> VisitId | None:
         """Give the visit that the test set for the card in the deployment, else None.

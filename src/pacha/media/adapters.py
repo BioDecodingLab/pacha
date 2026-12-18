@@ -44,6 +44,7 @@ from pacha.shared_kernel.dtos import (
     CardVisit,
     ClassificationTask,
     ControlPhotoOffer,
+    ExportScope,
 )
 from pacha.shared_kernel.enumerations import (
     CardProblem,
@@ -813,6 +814,17 @@ class RegisterVisits:
             The organisation's tolerance, as Synchronisation's view gives it (UC-14 E19).
         """
         return self._organisations.get_arrival_tolerance()
+
+    def deployments_in(self, scope: ExportScope) -> dict[DeploymentId, dt.timedelta]:
+        """Gives the deployments of an export's scope with the offset of each clock.
+
+        Args:
+            scope: The surveys, deployments and period that the coordinator chose.
+
+        Returns:
+            The offset from UTC of each deployment, by deployment (UC-11 E5.1).
+        """
+        return self._register.deployments.offsets_in_scope(scope)
 
 
 class ModelsAndShellCardWork:

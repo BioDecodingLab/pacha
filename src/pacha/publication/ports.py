@@ -14,6 +14,7 @@ from pacha.shared_kernel.dtos import (
     DefaultLicences,
     ExportedPackage,
     ExportRequest,
+    ReleaseRecord,
 )
 from pacha.shared_kernel.identifiers import ComputerKeyId
 from pacha.shared_kernel.records import Record
@@ -57,6 +58,15 @@ class ExportDestinationPort(Protocol):
         """Asks this service for data and changes nothing.
 
         Steps that call it: get_analysis_inputs 2.
+        """
+
+    def release_record_at(self, destination: ExportDestination) -> ReleaseRecord | None:
+        """Asks this service for the signed record beside the analysis files, and changes nothing.
+
+        Steps that call it: get_analysis_inputs 2.
+
+        Returns:
+            The record, or None when the destination holds no analysis input file of this computer.
         """
 
 

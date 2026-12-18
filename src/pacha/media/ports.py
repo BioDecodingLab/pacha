@@ -22,6 +22,7 @@ from pacha.shared_kernel.dtos import (
     ClassificationTask,
     ControlPhotoOffer,
     DatasetVersionMark,
+    ExportScope,
     IndividualAnswer,
     UnsavedWork,
 )
@@ -690,6 +691,18 @@ class CardVisits(Protocol):
 
         Returns:
             The organisation's tolerance, 30 minutes by default (UC-14 E19, D-1036).
+        """
+
+    def deployments_in(self, scope: ExportScope) -> dict[DeploymentId, dt.timedelta]:
+        """Give the deployments that an export's scope reaches, each with its clock's UTC offset.
+
+        Steps that call it: list_media_not_on_this_computer 2 (UC-11 E5.1).
+
+        Args:
+            scope: The surveys, deployments and period that the coordinator chose.
+
+        Returns:
+            The offset of each deployment's clock, by deployment, as the register's view gives it.
         """
 
 

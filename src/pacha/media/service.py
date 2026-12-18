@@ -24,6 +24,7 @@ from pacha.media import (
     records,
     repairs,
     restore_rows,
+    scope_rows,
     store_marks,
     wait_rows,
 )
@@ -3308,6 +3309,8 @@ class MediaService:
     ) -> list[MediaId]:
         """Lists the media of the export scope that this computer does not hold.
 
+        A medium in «Papelera» or erased goes into no package, so it is not listed (D-956, D-968).
+
         Use-case steps: UC-11 E5.1.
 
         Effects outside PACHA's files:
@@ -3322,7 +3325,13 @@ class MediaService:
             Each field of the result and the data it comes from:
             media: the identifier of each medium of the scope that this computer lacks (UC-11 E5.1).
         """
-        raise NotImplementedError
+        # The local API lets only a coordinator call it, so the query reads no role (QA-5).
+        del coordinator
+        offsets = self._ports.visits.deployments_in(scope)
+        with self._own.bound():
+            in_scope = scope_rows.find_media_in(offsets, scope.period)
+        store = self._ports.store
+        return [medium for medium in in_scope if not store.holds(medium)]
 
     def list_media_shortfalls(self, coordinator: PersonId) -> list[MediaShortfall]:
         """Lists the people whose computers lack the media of their assignments.

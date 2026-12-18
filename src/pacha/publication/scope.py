@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from pacha.shared_kernel.dtos import ExportScope, Period
 from pacha.shared_kernel.enumerations import SamplingDesign
 from pacha.shared_kernel.identifiers import DeploymentId, SurveyId
+from pacha.shared_kernel.periods import period_window
 from pacha.shared_kernel.values import Interval
 
 
@@ -28,26 +29,6 @@ class Cut:
 
     period: Interval[dt.datetime]
     partial: bool
-
-
-def period_window(days: Period, utc_offset: dt.timedelta) -> tuple[dt.datetime, dt.datetime]:
-    """Give the first and the last instant of a period of days, as a deployment's clock reads them.
-
-    A coordinator picks days, and a deployment's photos carry the times of its own offset from UTC,
-    so the period starts at the deployment's midnight of its first day and ends at the last
-    microsecond of its last day (QA-7). Both days belong to the period.
-
-    Args:
-        days: The first and the last day of the export's period.
-        utc_offset: The offset from UTC at which the deployment writes its times.
-
-    Returns:
-        The first and the last instant of the period, in UTC.
-    """
-    zone = dt.timezone(utc_offset)
-    first = dt.datetime.combine(days.start, dt.time.min, tzinfo=zone)
-    last = dt.datetime.combine(days.end, dt.time.max, tzinfo=zone)
-    return first.astimezone(dt.UTC), last.astimezone(dt.UTC)
 
 
 def cut_to_period(

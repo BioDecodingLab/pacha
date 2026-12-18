@@ -30,6 +30,7 @@ from pacha.annotation import (
     domain,
     prioritising,
     reviewing,
+    scope_reads,
 )
 from pacha.annotation.agreement import REFERENCE_OVERLAP
 from pacha.annotation.answering import (
@@ -2174,15 +2175,27 @@ class Annotation:
     def count_media_showing_people(self, coordinator: PersonId, scope: ExportScope) -> int:
         """Counts the media of the scope that show people.
 
-        A medium shows people when an answer or a proposal puts a person's track on it. Use-case
-        steps: UC-11 E2.1.
+        A medium shows people when an answer or a proposal puts a person's track on it. Media in
+        «Papelera» or erased go into no package, so they count none (UC-11 rules; D-956, D-968).
+        Use-case steps: UC-11 E2.1.
 
         Args:
             coordinator: A person with this identifier exists and holds the coordinator role (UC-11
                 pre).
             scope: Every survey and deployment of the scope exists (UC-11 main.1, UC-11 E2).
+
+        Returns:
+            The number of media.
         """
-        raise NotImplementedError
+        # The local API lets only a coordinator call it, so the query reads no role (QA-5).
+        del coordinator
+        media = self._need(self._media, "the media view")
+        showing = scope_reads.media_showing_people(
+            self._own.connection, media.sequences_in_scope(scope)
+        )
+        # The sequences of the scope hold more media than the scope: a period cuts a sequence's
+        # media apart, so the count asks Media which of the lit media the scope reaches.
+        return media.count_in_scope(showing, scope)
 
     def count_proposals_naming(
         self, member: PersonId, field: ObservationFieldId, value: FieldValueId | None
@@ -8719,7 +8732,8 @@ class Annotation:
     def list_scope_species(self, coordinator: PersonId, scope: ExportScope) -> list[ScopeSpecies]:
         """Lists the species that the export scope holds, with their sensitive mark.
 
-        The organisation's list decides which species carry the mark.
+        The organisation's list decides which species carry the mark. A species counts once a
+        species field of a sequence of the scope is Final on it (UC-11 V1.1).
 
         Use-case steps: UC-11 V1.1.
 
@@ -8733,7 +8747,10 @@ class Annotation:
             scientific_name: v.scientificName (C43.scientificName).
             sensitive: v.sensitive (C43.sensitive, derived from the rule version in force).
         """
-        raise NotImplementedError
+        # The local API lets only a coordinator call it, so the query reads no role (QA-5).
+        del coordinator
+        media = self._need(self._media, "the media view")
+        return scope_reads.species_in(self._own.connection, media.sequences_in_scope(scope))
 
     def list_sequence_counts_by_level(
         self, expert: PersonId, filters: AnalysisFilters

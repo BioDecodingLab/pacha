@@ -14,6 +14,7 @@ from pacha.shared_kernel.dtos import (
     AgreementScope,
     ConsultScope,
     ExclusionCount,
+    ExportScope,
     InferenceScope,
     ModelSummary,
     PartitionRequest,
@@ -669,6 +670,32 @@ class MediaReads(Protocol):
 
         Returns:
             One count for each reason, including the reasons that no sequence has (D-956, D-968).
+        """
+
+    def sequences_in_scope(self, scope: ExportScope) -> set[SequenceId]:
+        """Give the sequences that hold a medium of an export's scope.
+
+        Steps that call it: count_media_showing_people 2 and list_scope_species 2 (UC-11 E2.1,
+        V1.1).
+
+        Args:
+            scope: The surveys, deployments and period that the coordinator chose.
+
+        Returns:
+            The sequences of the scope's media, left out of «Papelera» and erased files.
+        """
+
+    def count_in_scope(self, media: frozenset[MediaId], scope: ExportScope) -> int:
+        """Count how many of the media lie in an export's scope.
+
+        Steps that call it: count_media_showing_people 6 (UC-11 E2.1).
+
+        Args:
+            media: The media to test.
+            scope: The surveys, deployments and period that the coordinator chose.
+
+        Returns:
+            How many of the media the scope holds.
         """
 
     def local_size(self, batch: BatchId) -> int:

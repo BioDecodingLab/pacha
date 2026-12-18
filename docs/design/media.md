@@ -519,6 +519,17 @@ Three queries serve the annotation screen: `get_medium`, `get_media_wait` and `c
 | Room | `free_above_floor` keeps its sign, so the screen says how much room is lacking below the 2 GB floor ([D-593](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | Review fields | `AssignmentView.review_fields_of` gives each field with its sequence in one read, in place of a second view. |
 
+## How the export screen lists the files this computer lacks
+
+`list_media_not_on_this_computer` (UC-11 E5.1) names the media of an export's scope whose files the local store does not hold, so a coordinator can say that only their references go in. `media/scope_rows.py` reads the media of the scope's deployments inside `own.bound()`, and the new read `CardVisits.deployments_in` gives those deployments with their clocks' offsets. The code decides the following points:
+
+| Point | What the code does |
+|---|---|
+| What counts as missing | A medium is missing when `MediaStore.holds` says that no file lies in the store. The list follows the order of the media's moments, and of their identifiers for the same moment. |
+| Media that never leave | A medium in «Papelera» or erased is no one's concern, since it goes into no package ([D-956](../decisions.md#phase-2-requirements-september-to-november-2026), [D-968](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| The period | The scope's days start at the deployment's midnight and end at its last microsecond, by the clock of each deployment, as the export cuts them ([D-764](../decisions.md#phase-2-requirements-september-to-november-2026)). `pacha.shared_kernel.periods.period_window` holds the rule once for every module. |
+| The cloud store | The list reads the local store alone, since a coordinator who works without a connection must see what her computer lacks ([D-370](../decisions.md#records-and-trust)). |
+
 ## Operations by use case
 
 The module has 83 operations: 20 commands and 63 queries. The following table counts them by use case, and an operation that serves two use cases appears under both:

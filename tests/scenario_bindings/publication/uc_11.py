@@ -1,79 +1,171 @@
-"""The scenario binding of UC-11, Export the dataset, for the flow whose operations have bodies.
+"""The scenario binding of UC-11, Export the dataset, for the flows whose operations have bodies.
 
-Flow V5 lifts the mark «not public» from photos that show no person. A coordinator states that two
-photos show neither a person nor a vehicle, and PACHA refuses when an annotator's answer on their
-sequence holds a person, naming that answer (UC-11 V5.2). The world is Annotation's file with 96
-marks, as the scenario has them, because the lift and the query that names the answer are
-Annotation's operations. The first example, where the annotator answered blank, waits for the
-operation that records a blank answer, and the package for publication that the scenario then
-reads belongs to the export, which no task has built. Every other flow reports pending, with its
-reason, until the task that builds the export binds its steps.
+The binding performs the following flows over the real services of Publication, Annotation and
+Media, which share one data folder (uc_11_world.py): V4 (the default licences), E1 (nothing in
+the scope reaches the evidence level), E2 (the files of media showing people), E3 (the package
+fails the validation), E4 (the metadata are incomplete or wrong), E5 (files that this computer
+lacks) and E6 (the destination lacks room; its two examples of a retry report pending). The steps
+of each flow are tables in uc_11_flows.py.
+
+Flow V5 lifts the mark «not public» in Annotation's file alone, so its steps belong to the world
+of uc_11_lift.py, which ``UC11World`` opens when the first step of V5 arrives. Every other flow
+reports pending with the task that its steps wait for.
 """
 
-import re
-import uuid
-from collections.abc import Iterator
-from contextlib import contextmanager
-from dataclasses import dataclass, field
+import hashlib
+from collections.abc import Callable, Iterator
+from contextlib import ExitStack, contextmanager
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Final, NoReturn, Self
+from typing import Final, Self
 
 import pytest
 
-from pacha.annotation.errors import AnswerHoldsPersonOrVehicle
-from pacha.shared_kernel.dtos import PersonOrVehicleAnswer
-from pacha.shared_kernel.enumerations import Role
-from pacha.shared_kernel.files import to_column
-from pacha.shared_kernel.identifiers import MediaId, ModelId, PersonId
+from pacha.publication.destination import FolderDestination
+from pacha.publication.ports import ExportDestinationPort
+from pacha.publication.staging import Staging
 from tests.acceptance.steps.scenario import PENDING, Step
-from tests.support.annotation import PartitionWorld, wording_of
-from tests.support.answers import AnswerScene
-from tests.support.scenario_worlds import digest_of, unknown_step
+from tests.scenario_bindings.publication.uc_11_flows import FLOWS, Action, Flow, Table, find
+from tests.scenario_bindings.publication.uc_11_lift import LiftWorld
+from tests.scenario_bindings.publication.uc_11_world import ExportWorld
+from tests.support.export_fakes import FakeDestination
+from tests.support.scenario_worlds import unknown_step
 
-_MINE: Final = frozenset({"V5"})
-"""The flows whose steps this binding performs; binding another flow's steps adds it here."""
-_STEPS_WAIT: Final = "its steps wait for the task that builds the export of a package"
-_MARKED: Final = 96
-"""The media that show people in the scenario, whose marks the package leaves out."""
-_STUMP_PHOTOS: Final = 2
-"""The photos of a tree stump that the model took for a person."""
-_SHOW_PEOPLE: Final = re.compile(
-    r"96 media of «Survey 2025» show people by an answer or a proposal and are left out of its"
-    r" package for publication"
-)
-_STUMP_STATION: Final = (
-    "2 of them are photos of CAM06, a station where no sensitive species has been named"
-)
-_MODEL_ERRED: Final = "in these 2 photos the model took a tree stump for a person"
-_ANSWERED: Final = re.compile(
-    r"an annotator answered (?P<answer>blank|«persona») on the sequence of these photos"
-)
-_STATED: Final = (
-    "Greta, a coordinator, states that the 2 photos show neither a person nor a vehicle"
-)
-_NAMED: Final = "PACHA names that answer and lifts nothing"
+_LIFT_FLOW: Final = "V5"
+"""The flow whose steps belong to ``LiftWorld``."""
+_FLOWS_ON_A_FAKE_DRIVE: Final = frozenset({"E6"})
+"""The flows whose drive fills up, which a fake drive does at the step that says so."""
+_WAITS: Final = {
+    "main": (
+        "P1-SPLIT (#724) and P1-NAMES (#725), which write the rows of «hora no "
+        "recuperable» and the people's names"
+    ),
+    "V1": (
+        "P1-CLIPS (#726), which copies a clip without its sound, and the window's "
+        "task (#491), which synchronises first"
+    ),
+    "V2": (
+        "the window's task (#491), which synchronises with the cloud store before a "
+        "package for publication"
+    ),
+    "V3": (
+        "the task that writes the files for R (#209): no operation writes analysis "
+        "input files to a destination yet"
+    ),
+    "E7": (
+        "the window's task (#491) and the refusal of export_package (B2 of its contract): no "
+        "export yet refuses a package for publication without the cloud store, so no last run "
+        "holds CloudStoreUnreachable"
+    ),
+    "E8": "the deployment note: no column of the package writes it and no operation restricts it",
+}
+"""The task that each flow waits for, by the flow of the scenario's tag."""
 
 
 @dataclass
-class LiftWorld:
-    """The annotator's sequence of two photos, among 96 media that carry a mark not public.
+class ExportScenario:
+    """The world of one scenario: it performs the steps of a bound flow and pends any other."""
 
-    Attributes:
-        scene: The annotator's taken batch, whose sequence holds the two photos of the tree stump.
-        coordinator: Greta, who lifts the marks.
-        refused: The answers that PACHA named when it refused a lift, one for each photo.
-        before: The digest of the module's file before Greta stated her case.
+    world: ExportWorld
+
+    @classmethod
+    @contextmanager
+    def open(
+        cls,
+        folder: Path,
+        *,
+        destination: Callable[[Staging], ExportDestinationPort] = FolderDestination,
+    ) -> Iterator[Self]:
+        """Open the three modules over one data folder, and close them at the end.
+
+        Args:
+            folder: A folder of the scenario's own.
+            destination: Makes the destination from the staging folder; a folder of the disk by
+                default.
+
+        Yields:
+            The world.
+        """
+        with ExportWorld.open(folder, destination=destination) as world:
+            yield cls(world)
+
+    def given(self, step: Step) -> None:
+        """Arrange what a Given step states.
+
+        Args:
+            step: The step.
+        """
+        self._perform(step, lambda flow: flow.given)
+
+    def when(self, step: Step) -> None:
+        """Carry out the act of a When step through the service layer.
+
+        Args:
+            step: The step.
+        """
+        self._perform(step, lambda flow: flow.when)
+
+    def then(self, step: Step) -> bool:
+        """Tell whether what a Then step states holds, reading through queries only.
+
+        Args:
+            step: The step.
+
+        Returns:
+            True when it holds.
+        """
+        flow = self._flow(step)
+        row = find(flow.then, step)
+        if row is None:
+            unknown_step("UC-11", step)
+        found, read = row
+        return read(self.world, found)
+
+    def snapshot(self) -> bytes:
+        """Digest the files of the three modules and what the world's fakes kept."""
+        return hashlib.sha256(self.world.snapshot()).digest()
+
+    def _perform(self, step: Step, kind: Callable[[Flow], Table[Action]]) -> None:
+        flow = self._flow(step)
+        row = find(kind(flow), step)
+        if row is None:
+            unknown_step("UC-11", step)
+        found, act = row
+        act(self.world, found)
+
+    @staticmethod
+    def _flow(step: Step) -> Flow:
+        flow = FLOWS.get(step.flow)
+        if flow is None:
+            waits = _WAITS.get(step.flow, "the task that binds it")
+            pytest.skip(f"{PENDING} UC-11 flow {step.flow} waits for {waits}")
+        return flow
+
+
+class UC11World:
+    """The world of every flow of UC-11, which hands each step to the world of its flow.
+
+    A world opens when the first step of its flow arrives, in a folder of its own, so a scenario
+    pays only for the modules that its flow reads.
     """
 
-    scene: AnswerScene
-    coordinator: PersonId
-    refused: list[AnswerHoldsPersonOrVehicle] = field(default_factory=list)
-    before: bytes = b""
+    def __init__(self, folder: Path, stack: ExitStack) -> None:
+        """Keep the folder and the stack that closes the worlds opened later.
+
+        Args:
+            folder: A folder of the scenario's own.
+            stack: The stack that closes each world that the scenario opened.
+        """
+        self._folder = folder
+        self._stack = stack
+        self._export: ExportScenario | None = None
+        self._lift: LiftWorld | None = None
+        self._current: ExportScenario | LiftWorld | None = None
 
     @classmethod
     @contextmanager
     def open(cls, folder: Path) -> Iterator[Self]:
-        """Open a world with the sequence and the coordinator, and close its files at the end.
+        """Start with no world open, and close every world that the scenario opened at its end.
 
         Args:
             folder: A folder of the scenario's own.
@@ -81,119 +173,61 @@ class LiftWorld:
         Yields:
             The world.
         """
-        with PartitionWorld.open(folder) as world:
-            scene = AnswerScene.take(world)
-            world.media.orders[scene.sequence] = scene.media
-            coordinator = world.people.give(PersonId(uuid.uuid4()), Role.COORDINATOR)
-            yield cls(scene, coordinator)
+        with ExitStack() as stack:
+            yield cls(folder, stack)
 
-    @property
-    def _photos(self) -> tuple[MediaId, ...]:
-        return self.scene.media[:_STUMP_PHOTOS]
+    def _world_of(self, step: Step) -> "ExportScenario | LiftWorld":
+        if step.flow == _LIFT_FLOW:
+            if self._lift is None:
+                self._lift = self._stack.enter_context(LiftWorld.open(self._subfolder("lift")))
+            self._current = self._lift
+        else:
+            if self._export is None:
+                # The flows whose drive fills up or stops cannot use a real folder (UC-11 E6).
+                drive = (
+                    FakeDestination if step.flow in _FLOWS_ON_A_FAKE_DRIVE else FolderDestination
+                )
+                opened = ExportScenario.open(self._subfolder("export"), destination=drive)
+                self._export = self._stack.enter_context(opened)
+            self._current = self._export
+        return self._current
+
+    def _subfolder(self, name: str) -> Path:
+        folder = self._folder / name
+        folder.mkdir(parents=True, exist_ok=True)
+        return folder
 
     def given(self, step: Step) -> None:
-        """Build the state that a Given step states.
+        """Arrange what a Given step states, in the world of its flow.
 
         Args:
-            step: The step to arrange.
+            step: The step.
         """
-        _refuse_other_flows(step)
-        text = step.text
-        if _SHOW_PEOPLE.fullmatch(text):
-            self._mark_media()
-        elif text == _STUMP_STATION:
-            return  # The two photos are the first two media of the sequence, marked below.
-        elif text == _MODEL_ERRED:
-            self.scene.propose(self.scene.person, 0.9, ModelId(uuid.uuid4()))
-        elif (answered := _ANSWERED.fullmatch(text)) is not None:
-            self._annotator_answers(answered["answer"])
-        else:
-            self._unknown(step)
+        self._world_of(step).given(step)
 
     def when(self, step: Step) -> None:
-        """Carry out the act that a When step states, through the service layer.
+        """Carry out the act of a When step, in the world of its flow.
 
         Args:
-            step: The step to perform.
+            step: The step.
         """
-        _refuse_other_flows(step)
-        if step.text != _STATED:
-            self._unknown(step)
-        self.before = self.snapshot()
-        for medium in self._photos:
-            try:
-                self.scene.world.service.lift_not_public_mark(self.coordinator, medium)
-            except AnswerHoldsPersonOrVehicle as refusal:
-                self.refused.append(refusal)
+        self._world_of(step).when(step)
 
     def then(self, step: Step) -> bool:
-        """Tell whether what a Then step states holds, reading the state through queries only.
+        """Tell whether what a Then step states holds, in the world of its flow.
 
         Args:
-            step: The step to read.
+            step: The step.
 
         Returns:
             True when it holds.
         """
-        _refuse_other_flows(step)
-        if step.text != _NAMED:
-            self._unknown(step)
-        named = self.scene.world.service.get_answer_holding_person_or_vehicle(
-            self.coordinator, self._photos[0]
-        )
-        lifted = self.scene.world.rows("SELECT COUNT(*) FROM not_public_mark WHERE lifted = 1")
-        return (
-            isinstance(named, PersonOrVehicleAnswer)
-            and named.author == self.scene.holder
-            and named.value == "persona"
-            and len(self.refused) == _STUMP_PHOTOS
-            and lifted == [(0,)]
-            and self.snapshot() == self.before
-        )
+        return self._world_of(step).then(step)
 
     def snapshot(self) -> bytes:
-        """Digest the module's file and what the world's fakes kept."""
-        return digest_of(self.scene.world)
-
-    def _mark_media(self) -> None:
-        # The two photos of the stump and 94 other media carry a mark that nobody lifted.
-        media = [*self._photos, *(MediaId(uuid.uuid4()) for _ in range(_MARKED - _STUMP_PHOTOS))]
-        with self.scene.world.own.transaction() as connection:
-            connection.executemany(
-                "INSERT INTO not_public_mark (id, lifted, medium, lifted_by, set_by)"
-                " VALUES (?, 0, ?, NULL, ?)",
-                [(str(uuid.uuid4()), str(medium), str(uuid.uuid4())) for medium in media],
-            )
-
-    def _annotator_answers(self, answer: str) -> None:
-        if answer == "blank":
-            pytest.skip(
-                f"{PENDING} UC-11 flow V5: a blank answer has no record yet, so"
-                " record_sequence_answers refuses the answer of the first example"
-            )
-        scene = self.scene
-        with scene.world.own.transaction() as connection:
-            connection.execute(
-                "UPDATE field_value SET name = ? WHERE id = ?",
-                (to_column(wording_of("persona")), str(scene.person)),
-            )
-        scene.record(scene.answer(scene.chose(scene.person)))
-        # The batch, the take and the answer arrive in the order written, as the store has them.
-        scene.world.arrive(*(record for batch in scene.world.outbox.appended for record in batch))
-
-    def _unknown(self, step: Step) -> NoReturn:
-        unknown_step("UC-11", step)
+        """Digest the world of the flow that the last step belonged to; empty before any step."""
+        return b"" if self._current is None else self._current.snapshot()
 
 
-def _refuse_other_flows(step: Step) -> None:
-    """Report a flow pending, with its reason, unless this binding performs its steps.
-
-    Raises:
-        pytest.skip.Exception: The flow is not one of this binding's.
-    """
-    if step.flow not in _MINE:
-        pytest.skip(f"{PENDING} UC-11 flow {step.flow}: {_STEPS_WAIT}")
-
-
-open_world = LiftWorld.open
-__all__ = ["LiftWorld", "open_world"]
+open_world = UC11World.open
+__all__ = ["ExportScenario", "UC11World", "open_world"]
