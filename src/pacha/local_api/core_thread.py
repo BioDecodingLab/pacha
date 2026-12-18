@@ -17,6 +17,7 @@ import queue
 import threading
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from types import TracebackType
 from typing import TYPE_CHECKING, Final, Self
 
@@ -71,10 +72,22 @@ class _Apart(ThreadApart):
         """Queue a step for the core's thread."""
         self._threads.hand_back(step)
 
+    def hand_back_conclusion(self, step: Callable[[], None]) -> None:
+        """Queue a step that the core's thread runs even when the core closes first."""
+        self._threads.hand_back_conclusion(step)
+
     @property
     def stopping(self) -> bool:
         """Whether the core is closing."""
         return self._threads.stopping
+
+
+@dataclass(frozen=True, slots=True)
+class _Queued:
+    """A step that work apart handed back, and whether a closing core still runs it."""
+
+    step: Callable[[], None]
+    survives_closing: bool
 
 
 class ThreadsApart(WorkApart):
@@ -87,7 +100,7 @@ class ThreadsApart(WorkApart):
 
     def __init__(self) -> None:
         """Start with no work running and no way to reach the core's thread."""
-        self._steps: queue.SimpleQueue[Callable[[], None]] = queue.SimpleQueue()
+        self._steps: queue.SimpleQueue[_Queued] = queue.SimpleQueue()
         self._running: set[str] = set()
         self._threads: list[threading.Thread] = []
         self._stopping = threading.Event()
@@ -143,35 +156,56 @@ class ThreadsApart(WorkApart):
         Args:
             step: The write.
         """
-        self._steps.put(step)
+        self._steps.put(_Queued(step, survives_closing=False))
+        self._wake()
+
+    def hand_back_conclusion(self, step: Callable[[], None]) -> None:
+        """Queue a step for the core's thread that a closing core runs instead of dropping.
+
+        Args:
+            step: The write that an effect outside PACHA's files owes, such as its records.
+        """
+        self._steps.put(_Queued(step, survives_closing=True))
         self._wake()
 
     def run_waiting(self) -> None:
         """Run every step that waits, in the order handed back, on the core's thread."""
         while True:
             try:
-                step = self._steps.get_nowait()
+                queued = self._steps.get_nowait()
             except queue.Empty:
                 return
-            # One failed step must not keep the steps behind it from their writes, so its
-            # failure becomes one log line, as an automatic exchange's does (C15 of D-1066).
-            try:
-                step()
-            # pylint: disable-next=broad-exception-caught  # The log names every failure.
-            except Exception as failure:  # noqa: BLE001  # The log names every failure.
-                _LOG.warning("a step of work apart failed: %s", type(failure).__name__)
+            self._run_step(queued.step)
 
     def close(self) -> None:
-        """Stop the work after its unit in hand, wait for its threads, then drop their steps.
+        """Stop the work after its unit in hand, wait for its threads, then settle its steps.
 
-        The core closes its files right after, so no step of the work may run any more; the
-        work's next run takes up what the dropped steps would have written.
+        The core closes its files right after, so a step of ``hand_back`` may not run any more:
+        the work's next run takes up what the dropped step would have written. A conclusion is
+        different. Its work already changed something outside PACHA's files, which no next run
+        undoes, so ``close`` runs it on the closing thread, which is the core's, while the files
+        are still open (D-1059).
         """
         self._stopping.set()
         for thread in self._threads:
             thread.join()
-        while not self._steps.empty():
-            self._steps.get_nowait()
+        while True:
+            try:
+                queued = self._steps.get_nowait()
+            except queue.Empty:
+                return
+            if queued.survives_closing:
+                self._run_step(queued.step)
+
+    @staticmethod
+    def _run_step(step: Callable[[], None]) -> None:
+        # One failed step must not keep the steps behind it from their writes, so its failure
+        # becomes one log line, as an automatic exchange's does (C15 of D-1066).
+        try:
+            step()
+        # pylint: disable-next=broad-exception-caught  # The log names every failure.
+        except Exception as failure:  # noqa: BLE001  # The log names every failure.
+            _LOG.warning("a step of work apart failed: %s", type(failure).__name__)
 
     def _run(self, name: str, work: Callable[[ThreadApart], None]) -> None:
         try:

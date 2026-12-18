@@ -13,22 +13,33 @@ import contextlib
 import dataclasses
 import datetime as dt
 import hashlib
+import json
+import sqlite3
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from contextlib import closing
 from pathlib import Path
 
+from pacha.desktop_shell.tables import open_own_file as open_shell_file
+from pacha.desktop_shell.work import ShellWork
+from pacha.local_api.publication_parts import STAGING_FOLDER
+from pacha.media.adapters import MEDIA_STORE_FOLDER
+from pacha.publication.destination import FolderDestination
 from pacha.publication.levels import NO_AUTOMATION
-from pacha.publication.ports import PublicationPorts
+from pacha.publication.ports import ExportDestinationPort, PublicationPorts
 from pacha.publication.rows import PackageSources
 from pacha.publication.service import Publication
 from pacha.publication.sources import read_packages
-from pacha.shared_kernel.dtos import DefaultLicences, ExportScope
-from pacha.shared_kernel.enumerations import EvidenceLevel, Role
+from pacha.publication.staging import Staging
+from pacha.publication.subscriber import PublicationSubscriber
+from pacha.publication.tables import open_own_file as open_publication_file
+from pacha.shared_kernel.dtos import DefaultLicences, ExportRequest, ExportScope
+from pacha.shared_kernel.enumerations import EvidenceLevel, Role, SamplingDesign
 from pacha.shared_kernel.errors import UnknownIdentifierError
-from pacha.shared_kernel.files import Module, database_digest
+from pacha.shared_kernel.files import Module, OwnFile, database_digest, to_column
 from pacha.shared_kernel.identifiers import PersonId, SurveyId
 from pacha.shared_kernel.records import Record, Verdict
-from pacha.shared_kernel.values import PersonReading
+from pacha.shared_kernel.values import Interval, PersonReading
 from pacha.shared_kernel.views import (
     AnalysisFiles,
     DeploymentView,
@@ -36,12 +47,43 @@ from pacha.shared_kernel.views import (
     OwnerFile,
     PeopleView,
 )
+from pacha.shared_kernel.work import BackgroundWork, WorkApart
 from pacha.synchronisation import records
 from tests.support.bus import arrival
+from tests.support.export_fakes import export_ports, plain_request
+from tests.support.fixtures import extensions_folder
 from tests.support.founding import SHARED, FoundingWorld, waiting_records
 from tests.support.module_files import ModuleFiles
 from tests.support.people import founded_world
-from tests.support.publication_season import SEASON, Season, arrange_season
+from tests.support.publication_season import ORGANISATION, SEASON, Season, arrange_season
+
+RULE_VERSION = 7
+"""The version of the consensus rule that the world's Annotation file holds in force."""
+TITLE = "Highland survey 2025"
+"""The title that a request of the world gives."""
+
+
+@dataclasses.dataclass(frozen=True)
+class PackageKept:
+    """One published package as Publication's file keeps it.
+
+    Attributes:
+        id: The package's identifier.
+        version: The version number.
+        design: The sampling design's name.
+        title: The title.
+        surveys: The identifiers of the surveys of the design.
+        tags: The identifiers of the observation fields that the package carries as tags.
+        earlier: The identifier of the package it is a new version of, or None.
+    """
+
+    id: str
+    version: str
+    design: str
+    title: str
+    surveys: frozenset[str]
+    tags: frozenset[str]
+    earlier: str | None
 
 
 @dataclasses.dataclass
@@ -88,8 +130,59 @@ class LandingOutbox:
         self.founding.bus.catch_up()
 
 
+def arrange_earlier_package(files: ModuleFiles, identifier: uuid.UUID) -> None:
+    """Keep version 1.0 of the season's survey, as an earlier export left it in Publication's file.
+
+    Args:
+        files: The test's files.
+        identifier: The package's identifier, which a new version names as its earlier package.
+    """
+    files.arrange(
+        Module.PUBLICATION,
+        "published_package",
+        {
+            "id": identifier,
+            "version_number": "1.0",
+            "title": TITLE,
+            "sampling_design": SamplingDesign.SIMPLE_RANDOM,
+            "surveys": [SEASON.survey],
+            "observation_tags": [],
+        },
+    )
+
+
+def arrange_export_reads(files: ModuleFiles, *, record_files: int = 3) -> None:
+    """Give Annotation a consensus rule in force and Synchronisation some accepted files.
+
+    Args:
+        files: The test's files.
+        record_files: How many record files this computer has read and accepted.
+    """
+    files.arrange(
+        Module.ANNOTATION,
+        "consensus_rule",
+        {
+            "number": RULE_VERSION,
+            "organisation": ORGANISATION,
+            "organisation_ruled": ORGANISATION,
+            "in_force": Interval(dt.datetime(2025, 1, 1, tzinfo=dt.UTC), None),
+        },
+    )
+    for number in range(record_files):
+        files.arrange(
+            Module.SYNCHRONISATION,
+            "received_file",
+            {
+                "path": f"records/{number}.jsonl",
+                "fingerprint": f"{number:064x}",
+                "state": "accepted",
+                "seen_at": dt.datetime(2025, 4, 1, tzinfo=dt.UTC),
+            },
+        )
+
+
 @dataclasses.dataclass
-class PublicationWorld:
+class PublicationWorld:  # pylint: disable=too-many-instance-attributes  # One per part that a test reads or arranges.
     """Publication and analysis in one test: the founder's computer, the service and the views.
 
     Attributes:
@@ -101,6 +194,11 @@ class PublicationWorld:
         people: Synchronisation's view of each person's status and roles.
         files: The helper that writes rows into the files of the other modules, in the same
             folder as Synchronisation's file.
+        own: Publication's own file, which its subscriber writes.
+        staging: The staging folder of the export.
+        destination: The destination that the export writes to.
+        shell: The Desktop shell's own file, which lists the background work.
+        out: The folder that a request of the world names as its destination.
     """
 
     founding: FoundingWorld
@@ -110,24 +208,49 @@ class PublicationWorld:
     organisations: OrganisationView
     people: PeopleView
     files: ModuleFiles
+    own: OwnFile
+    staging: Staging
+    destination: ExportDestinationPort
+    shell: OwnFile
+    out: Path
 
     @classmethod
     @contextlib.contextmanager
-    def open(cls, folder: Path, *, accepting: bool = False) -> Iterator["PublicationWorld"]:
+    # pylint: disable-next=too-many-locals  # One local per part that the world wires and keeps.
+    def open(
+        cls,
+        folder: Path,
+        *,
+        accepting: bool = False,
+        destination: Callable[[Staging], ExportDestinationPort] = FolderDestination,
+        work: Callable[[ShellWork], BackgroundWork] | None = None,
+        apart: WorkApart | None = None,
+    ) -> Iterator["PublicationWorld"]:
         """Open a fresh world in a folder, found the organisation, and close the files at the end.
 
         The founding's records arrive and count before the world opens, so the organisation and
-        the founder's grant are part of the arrival order that later records follow.
+        the founder's grant are part of the arrival order that later records follow. Publication's
+        own file and the Desktop shell's own file open beside it, and Publication's real
+        subscriber takes its records from the same bus.
 
         Args:
             folder: A folder of the test's own.
             accepting: Whether the cloud store accepts each act at once.
+            destination: Makes the destination from the staging folder; the real adapter by default.
+            work: Makes the list of background work from the shell's real list; the real list by
+                default.
+            apart: The runner of the export's long work; one that runs it at once, on the calling
+                thread, by default.
 
         Yields:
             The world.
         """
         folder.mkdir(parents=True, exist_ok=True)
-        with founded_world(folder) as (founding, founder):
+        with contextlib.ExitStack() as stack:
+            founding, founder = stack.enter_context(founded_world(folder))
+            own = stack.enter_context(open_publication_file(folder))
+            shell = stack.enter_context(open_shell_file(folder))
+            founding.bus.subscribe(PublicationSubscriber(own).subscriber)
             outbox = LandingOutbox(founding, accepting=accepting)
             outbox.land(founding.outbox.records_for(SHARED))
             synchronisation = OwnerFile.of(folder, Module.SYNCHRONISATION)
@@ -135,11 +258,28 @@ class PublicationWorld:
             founding_body = records.read_body(
                 records.FoundingBody, waiting_records(founding)[records.FOUNDING_RECORD]
             )
+            staging = Staging(folder / STAGING_FOLDER)
+            written = destination(staging)
+            shell_work = ShellWork(shell, founding.clock)
+            out = folder / "destination"
             ports = PublicationPorts(
                 outbox=outbox,
                 clock=founding.clock,
                 key=founding_body.computer_key,
                 organisations=organisations,
+                export=export_ports(
+                    folder,
+                    files=AnalysisFiles(
+                        folder,
+                        [Module.FIELD_REGISTER, Module.MEDIA, Module.ANNOTATION],
+                        extensions_folder(),
+                    ),
+                    staging=staging,
+                    destination=written,
+                    work=shell_work if work is None else work(shell_work),
+                    apart=apart,
+                    media_store=folder / MEDIA_STORE_FOLDER,
+                ),
             )
             yield cls(
                 founding,
@@ -149,6 +289,11 @@ class PublicationWorld:
                 organisations,
                 PeopleView(synchronisation, founding.clock),
                 ModuleFiles(folder),
+                own,
+                staging,
+                written,
+                shell,
+                out,
             )
 
     def arrive(self, verdict: Verdict = Verdict.COUNTS) -> None:
@@ -169,6 +314,94 @@ class PublicationWorld:
             The identifiers of the season.
         """
         return arrange_season(self.files)
+
+    def arrange_export(self, *, record_files: int = 3) -> None:
+        """Give Annotation a consensus rule in force and Synchronisation some accepted files.
+
+        An export names the version of the rule and the files it read in its release record, so
+        a state that exports needs both (D-587).
+
+        Args:
+            record_files: How many record files this computer has read and accepted.
+        """
+        arrange_export_reads(self.files, record_files=record_files)
+
+    def request(self, **changes: object) -> ExportRequest:
+        """Make the request of an internal package of the season, with references only.
+
+        Args:
+            **changes: The fields to change, such as ``purpose`` or ``earlier_package``.
+
+        Returns:
+            The request, which names the world's destination folder.
+        """
+        request = plain_request(self.out)
+        return request.model_copy(update=changes)
+
+    def packages(self) -> list[PackageKept]:
+        """Read the package records that Publication's file keeps.
+
+        Returns:
+            One entry for each published package, in the order of its version and title.
+        """
+        rows = self.own.connection.execute(
+            "SELECT id, version_number, sampling_design, title, surveys, observation_tags,"
+            " new_version_of FROM published_package ORDER BY version_number, title"
+        ).fetchall()
+        return [
+            PackageKept(
+                id=str(identifier),
+                version=str(version),
+                design=str(design),
+                title=str(title),
+                surveys=frozenset(json.loads(surveys)),
+                tags=frozenset(json.loads(tags)),
+                earlier=None if earlier is None else str(earlier),
+            )
+            for identifier, version, design, title, surveys, tags, earlier in rows
+        ]
+
+    def change(self, module: Module, table: str, identifier: object, **columns: object) -> None:
+        """Change columns of one row that a module's file holds, as a later act would.
+
+        Args:
+            module: The module that owns the file.
+            table: The table, such as ``deployment``.
+            identifier: The row's ``id``.
+            **columns: Each column to change with its new value.
+        """
+        sets = ", ".join(f'"{name}" = ?' for name in columns)
+        values = [to_column(value) for value in columns.values()]
+        with closing(sqlite3.connect(self.files.path(module))) as connection:
+            # The table and the column names are the test's own literals; the values bind below.
+            sql = f'UPDATE "{table}" SET {sets} WHERE "id" = ?'  # noqa: S608  # nosec B608  # Fixed names only.
+            connection.execute(sql, (*values, str(identifier)))
+            connection.commit()
+
+    def releases(self) -> list[tuple[int, list[str]]]:
+        """Read the rule version and the record files of each release record kept.
+
+        Returns:
+            One pair for each record, in the order of the files' texts.
+        """
+        rows = self.own.connection.execute(
+            "SELECT consensus_rule_version, record_files_read FROM release_record"
+        ).fetchall()
+        return [(int(version), list(json.loads(files))) for version, files in rows]
+
+    def survey_exists(self, survey: object) -> bool:
+        """Tell whether the Field register's file holds a survey.
+
+        Args:
+            survey: The survey, as a call's argument gives it.
+
+        Returns:
+            Whether the file holds it.
+        """
+        found = self.files.owner_file(Module.FIELD_REGISTER).rows(
+            'SELECT 1 FROM "survey" WHERE "id" = ?', (str(survey),)
+        )
+        return bool(found)
 
     def analysis_files(self, extensions: Path) -> AnalysisFiles:
         """Name the files that an export reads, which DuckDB opens read-only (D-1050).

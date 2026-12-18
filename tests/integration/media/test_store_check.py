@@ -381,6 +381,9 @@ class _HandsBack:
     def hand_back(self, step: Callable[[], None]) -> None:
         self.steps.append(step)
 
+    def hand_back_conclusion(self, step: Callable[[], None]) -> None:
+        self.steps.append(step)
+
 
 def test_the_check_apart_only_lists_the_store_and_hands_back_every_write(
     scene: StoreScene,

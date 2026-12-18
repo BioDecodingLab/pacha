@@ -4,9 +4,11 @@ A test plugs a fake in behind each protocol, and an adapter serves it in PACHA (
 """
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Protocol
 
 from pacha.publication.domain import ExportDestination
+from pacha.publication.staging import Staging
 from pacha.shared_kernel.dtos import (
     AnalysisInputFile,
     DefaultLicences,
@@ -16,6 +18,15 @@ from pacha.shared_kernel.dtos import (
 from pacha.shared_kernel.identifiers import ComputerKeyId
 from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.services import TrustedClock
+from pacha.shared_kernel.views import (
+    AnalysisFiles,
+    ConsensusRuleView,
+    DeploymentView,
+    FieldView,
+    PackageView,
+    RecordFileView,
+)
+from pacha.shared_kernel.work import BackgroundWork, WorkApart
 
 
 class ExportDestinationPort(Protocol):
@@ -100,6 +111,42 @@ class Organisations(Protocol):
 
 
 @dataclass(frozen=True, kw_only=True)
+class ExportPorts:  # pylint: disable=too-many-instance-attributes  # One per outside part that an export reads or writes.
+    """What an export needs beyond the outbox: the files it reads and the places it writes.
+
+    Attributes:
+        files: The files of the Field register, Media and Annotation, and Models and datasets for
+            the level «models only», which DuckDB reads together and read-only (D-1050, D-1057).
+        deployments: The Field register's view of deployments, which groups the surveys of a
+            scope by sampling design (D-766).
+        fields: Annotation's view of observation fields, which names the fields that a package
+            carries as tags.
+        packages: Publication's own view of its packages, which numbers the next version.
+        rules: Annotation's view of the consensus rule in force.
+        record_files: Synchronisation and membership's view of the record files that count.
+        staging: The folder where an export builds and checks its packages before they leave.
+        media_store: Media's local store, which holds each file under its relative path.
+        destination: The only door to the folder where a package is written.
+        work: The Desktop shell's list of background work, where a long export shows its progress
+            (D-1055, D-1059).
+        apart: The core's way to run the long part of an export on a thread of its own, so the
+            core's thread keeps answering the window while the export runs (D-1055, D-1059).
+    """
+
+    files: AnalysisFiles
+    deployments: DeploymentView
+    fields: FieldView
+    packages: PackageView
+    rules: ConsensusRuleView
+    record_files: RecordFileView
+    staging: Staging
+    media_store: Path
+    destination: ExportDestinationPort
+    work: BackgroundWork
+    apart: WorkApart
+
+
+@dataclass(frozen=True, kw_only=True)
 class PublicationPorts:
     """What the service of Publication and analysis needs from outside its own file.
 
@@ -108,9 +155,11 @@ class PublicationPorts:
         clock: The trusted clock, which dates each record (D-371).
         key: This computer's key, by its full fingerprint, which signs each record (D-580).
         organisations: Synchronisation and membership's view of the organisation.
+        export: What an export reads and writes beyond the outbox.
     """
 
     outbox: Outbox
     clock: TrustedClock
     key: ComputerKeyId
     organisations: Organisations
+    export: ExportPorts

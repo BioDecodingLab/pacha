@@ -9,7 +9,8 @@ from collections.abc import Mapping
 from types import MappingProxyType
 from typing import Final
 
-from pacha.shared_kernel.bus import DerivedRows, HandlerFactory, Subscriber
+from pacha.publication.records import PackageHandler, RecordType, ReleaseHandler
+from pacha.shared_kernel.bus import EVERY_ROW, DerivedRows, HandlerFactory, Subscriber
 from pacha.shared_kernel.files import Module, OwnFile
 from pacha.shared_kernel.values import ArrivalKey
 
@@ -19,14 +20,18 @@ from pacha.shared_kernel.values import ArrivalKey
 # keeps the class of each type's handler and an edit inside the earlier class would go unseen.
 # At the next start, the subscriber finds the changed declaration, clears the rows of REBUILT and
 # replays every record (pacha.shared_kernel.bus).
-HANDLERS: Final[Mapping[str, HandlerFactory[OwnFile]]] = MappingProxyType({})
+HANDLERS: Final[Mapping[str, HandlerFactory[OwnFile]]] = MappingProxyType(
+    {RecordType.PACKAGE: PackageHandler, RecordType.RELEASE: ReleaseHandler}
+)
 
 # The rows that the handlers derive from records, by table. A table that only the handlers
 # write maps to EVERY_ROW; a table that also holds rows that no record gives maps to
 # DerivedRows.where, with the column and the values that mark the derived rows. When a record
 # lands before the checkpoint, the subscriber clears these rows and replays every arrived
 # record, and every other row stays (pacha.shared_kernel.bus).
-REBUILT: Final[Mapping[str, DerivedRows]] = MappingProxyType({})
+REBUILT: Final[Mapping[str, DerivedRows]] = MappingProxyType(
+    dict.fromkeys(("published_package", "release_record"), EVERY_ROW)
+)
 
 
 class PublicationSubscriber:

@@ -310,6 +310,10 @@ class InlineApart(WorkApart, ThreadApart):
         """Run the step at once."""
         step()
 
+    def hand_back_conclusion(self, step: Callable[[], None]) -> None:
+        """Run the step at once, as a step of ``hand_back``."""
+        step()
+
 
 class DeferredApart(InlineApart):
     """Runs the upload's work at once and keeps its steps until the test runs them.
@@ -330,6 +334,10 @@ class DeferredApart(InlineApart):
 
     def hand_back(self, step: Callable[[], None]) -> None:
         """Keep the step for ``run_waiting``."""
+        self.steps.append(step)
+
+    def hand_back_conclusion(self, step: Callable[[], None]) -> None:
+        """Keep the step for ``run_waiting``, as a step of ``hand_back``."""
         self.steps.append(step)
 
     def run_waiting(self) -> None:
