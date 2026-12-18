@@ -1567,6 +1567,48 @@ The code decides the following points that the design leaves open. The planner m
 | Scenarios of other tasks | UC-07 V7 waits for task #460, V4 and E1 to E7 for task #245, and E8 for `list_media_shortfalls`, still a skeleton. |
 | Warning of V3 | The contract of `list_finality_warnings` returns the fields of the review batch that are Final. The step «PACHA warns, without blocking, that Petra alone cannot make those 8 fields Final» asks for the fields that still need two experts, so V3 reports pending there until the planner decides which reading it keeps ([D-1114](../decisions.md#how-the-coding-runs)). |
 
+## How a coordinator consults sequences, the review queue and what to start
+
+The eight queries of [UC-52](../use-cases/UC-52.md), of [UC-51](../use-cases/UC-51.md) V4 and of [UC-33](../use-cases/UC-33.md) E6 read Annotation's own file and change nothing ([D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The sequences, their media and the places come from the other modules through the port `ConsultReads`, which `ConsultViews` serves over their read-only views ([D-1038](../decisions.md#technology-of-the-modules)). The pure rules sit in `pacha.annotation.consulting` and the reads of the file in `consult_reads`. The enforcement point checks who asks ([D-190](../decisions.md#phase-2-requirements-september-to-november-2026)), so each query checks only the identifiers beyond her. The following table says what each query reads:
+
+| Query | What it reads |
+|---|---|
+| `get_sequence_listing` | The sequences of the scope, each with its fields, proposals, batches, queue entries and answers, filtered and ordered by the rules. |
+| `get_sequence_view` | One sequence with its media, boxes, place, proposals, fields, batches, doubts and history. |
+| `get_review_queue` | The entries that still wait in the review queue, with the open review batch that holds each field. |
+| `list_uncarried_filters` | Nothing: the filters that a partition cannot carry follow from the filters and the kind of partition. |
+| `get_batch_progress` | The fields that the batch asks, with the state of each in the sequences or the doubtful fields that the batch counts. |
+| `list_conversation_messages` | The messages of one row of a field of a sequence. |
+| `get_what_to_start` | The batches on offer to the person, with the recommendation of the offer ([UC-01](../use-cases/UC-01.md), [D-414](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| `list_answered_sequences` | The sequences of a request to run models that carry a current answer of a person. |
+
+The code decides the following points that the design leaves open. The planner may reopen each ([D-1114](../decisions.md#how-the-coding-runs)):
+
+| Point | What the code does |
+|---|---|
+| The port | The class diagrams give `MediaView.sequencesInScope`, `describe` and `ModelView.currentIsUntested` no signature that fits a listing's scope, so `ConsultReads` states them ([C12 of D-1066](../decisions.md#rules-of-the-code)). `SequenceView.rows_of` and `of_cards`, `DeploymentView.place_of` and `ModelsView.current_is_untested` serve it. |
+| The code of a sequence | Media keeps no code for a sequence. The code is the label of its card and its place among the card's sequences in the camera's order, from 1, such as `KUY03_R1-0415`. |
+| The scope | The levels of a scope join as alternatives: a survey covers its deployments, a station every deployment that stood there, and a released set its sequences. A period then bounds the day each was taken, and a deleted deployment covers nothing. |
+| The filters | A listing keeps the sequences that pass every filter set. A code matches without case or edge spaces, the filter for an unverified medium counts an unverified or unreadable medium, and day or night follows the partition's rule ([D-981](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| Filters that wait | The species, the type of observation, the basis of the species, the field state and the difficulty need answers that other tasks write, so the listing raises `NotImplementedError` as the partition does. [UC-52](../use-cases/UC-52.md) E1 therefore reports pending for the difficulty. |
+| Nothing matches | Each filter that is set is dropped alone, and the one whose absence brings back the most sequences is named with that count; among equals the first in a fixed order wins, so every computer names the same one. When none brings a sequence back, the scope itself is named with 0. |
+| The orders | Every order breaks its ties in the camera's order. A sequence that no model has run on comes last when the confidence sorts lowest first. |
+| The best proposal | The highest confidence wins, then the smaller model identifier, then the smaller value. A proposal with no probability counts as 0 and a proposal with no value shows the model's own category. |
+| A field with several rows | A field answered for each animal has a row for each track. The field is Final when every row is, Unannotated when none has an answer, and Open otherwise. |
+| What the view hides | The view always gives the count of counted answers, and it gives who answered only where `readable` allows ([D-744](../decisions.md#phase-2-requirements-september-to-november-2026), [D-1018](../decisions.md#phase-2-requirements-september-to-november-2026)). Whether the answers agree shows only while the coordinator is not a blind expert. |
+| The history | The history holds the camera's shot, the import, one run of a model, each entry into a batch, each answer that arrived with the reason it does not count, and each opened reply ([D-717](../decisions.md#phase-2-requirements-september-to-november-2026)). Two events at one instant keep a fixed order. |
+| The authors in the history | The history reads the same `readable` result as the fields. An answer or a reply on a field whose authors she may not read keeps its time and its batch and leaves its person empty. |
+| Media and the model | `media_unavailable` is true while this computer lacks a file of the sequence ([UC-52](../use-cases/UC-52.md) E3), and `no_proposals_reason` stays empty until a view reads the runs of models, so V9 reports pending ([D-833](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| The place | The height is the station's altitude to the nearest 100 m, a half rounding up ([D-874](../decisions.md#phase-2-requirements-september-to-november-2026)). A station with no altitude has no height and one with no position has no coordinates, and the rest of the view stays ([UC-21](../use-cases/UC-21.md) E2). |
+| The model's mark | The screens say «sin probar» while the current model of a job that makes proposals is untested. A detector draws boxes and makes no proposal, so its mark does not count ([D-851](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| The speed | Each read runs once for the whole scope, and the listing groups its rows by sequence in one pass, so the time grows with the rows and never with their square. A nightly benchmark holds the listing of 4,000 sequences to the 2 s of QA-6, and a larger scope takes longer, since the design does not say whether the 2 s covers a whole survey or one page of it. |
+| The review queue | The lines come oldest first, and the wait is never negative. A field held by an open review batch reads as held whatever else it needs, then «necesita otro experto» ([D-941](../decisions.md#phase-2-requirements-september-to-november-2026)), then waiting outside a batch. |
+| The batch of a line | Several open review batches may hold one field, and the line names the one with the smallest code, so every computer names the same one. |
+| The progress | A field is Done when every counted sequence has it Final, Answered when one has an answer, and Missing otherwise. An annotation batch counts the sequences it holds and those it freed as complete, and a review batch counts its held doubtful fields. |
+| The conversation | The messages of one row of a field come together, since a flag names one field of one animal ([D-749](../decisions.md#phase-2-requirements-september-to-november-2026)); a refused message stays out, and an erased one shows no text ([D-957](../decisions.md#phase-2-requirements-september-to-november-2026)). `readable` judges that row alone, and `ConversationNotReadable` refuses a coordinator whose answers on it stay hidden. |
+| What to start | A review batch counts as on offer and is never the recommended one, since it has no priority. The annotation batches follow the offer's recommendation. |
+| Scenarios that pass | [UC-52](../use-cases/UC-52.md) main, V2 to V7 and [UC-51](../use-cases/UC-51.md) V4 pass. V1, V9, E1, E2 and E3 of [UC-52](../use-cases/UC-52.md) report pending, as the table of `uc_52.py` names. |
+
 ## How a person and a coordinator read hand-backs, batch changes, agreement and priorities
 
 Fourteen queries of UC-05, UC-06, UC-09, UC-20 and UC-42 read Annotation's own file and, for the ranking and the offer, the Media and Models views. They change nothing ([D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The rules that shape a result live in `annotation/assignment_reports.py` and `agreement.py`, and the reads in `assignment_reports.py`, `batch_changes.py`, `prioritising.py` and `agreement_report.py`. The code decides the following points, which the design leaves open:

@@ -19209,6 +19209,10 @@ export interface components {
         /**
          * DeploymentView
          * @description Holds the deployment view, a part of the sequence view.
+         *
+         *     The height and the coordinates stay empty while the station has no altitude or no position,
+         *     as at a station whose visit's entry is not yet read (UC-21 E2). SequencePlace and
+         *     StationPlace leave their height band empty in the same way (D-874).
          */
         DeploymentView: {
             /**
@@ -19216,7 +19220,7 @@ export interface components {
              * Format: uuid
              */
             camera: string;
-            coordinates: components["schemas"]["Position"];
+            coordinates: components["schemas"]["Position"] | null;
             /**
              * Deployment
              * Format: uuid
@@ -19225,7 +19229,7 @@ export interface components {
             /** Habitat Name */
             habitat_name: string;
             /** Height */
-            height: number;
+            height: number | null;
             /** Locality Name */
             locality_name: string;
             /**

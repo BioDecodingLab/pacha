@@ -80,6 +80,7 @@ from tests.support.annotation_media import FakeMedia
 from tests.support.annotation_models import FakeModels
 from tests.support.bus import History, Waiting, arrival
 from tests.support.clock import FakeClock
+from tests.support.consult_reads import FakeConsult
 from tests.support.fake_people import FakePeople
 
 KEY: Final = ComputerKeyId("ab" * 32)
@@ -664,6 +665,7 @@ class PartitionWorld:  # pylint: disable=too-many-instance-attributes  # One mod
         outbox: The outbox the service writes to.
         key: This computer's key, which every record carries.
         reads: The fake reads.
+        consult: The fake reads of Consult sequences.
         heartbeats: The fake lock marks.
         work: The fake unsaved work.
         people: The fake people view.
@@ -689,6 +691,7 @@ class PartitionWorld:  # pylint: disable=too-many-instance-attributes  # One mod
     outbox: HandingOutbox
     key: ComputerKeyId = KEY
     reads: FakeReads = field(default_factory=FakeReads)
+    consult: FakeConsult = field(default_factory=FakeConsult)
     heartbeats: FakeHeartbeats = field(default_factory=FakeHeartbeats)
     work: FakeWork = field(default_factory=FakeWork)
     people: FakePeople = field(default_factory=FakePeople)
@@ -741,6 +744,7 @@ class PartitionWorld:  # pylint: disable=too-many-instance-attributes  # One mod
             clock=self.clock,
             key=self.key,
             reads=self.reads,
+            consult=self.consult,
             heartbeats=self.heartbeats,
             work=self.work if work is None else work,
             people=self.people,

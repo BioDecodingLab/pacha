@@ -21,6 +21,7 @@ D-1066). The following adapters exist:
 """
 
 import datetime as dt
+import json
 import shutil
 from collections.abc import Callable, Collection
 from dataclasses import dataclass
@@ -30,17 +31,21 @@ from typing import Final, Self
 from uuid import UUID
 
 from pacha.annotation.consensus.experts import ExpertsOnHand
+from pacha.annotation.consulting import MediumDescription, SequenceDescription
 from pacha.annotation.domain import LocalWork, MediumFacts, SequenceFacts
 from pacha.annotation.ports import BackupPort, LocalStore
 from pacha.shared_kernel.dtos import (
     AgreementScope,
+    ConsultScope,
     HeightBand,
+    InferenceScope,
     PartitionRequest,
     PartitionScope,
     PrioritisationScope,
     SequenceAnswer,
     UnsavedWork,
 )
+from pacha.shared_kernel.dtos import DeploymentView as DeploymentPlace
 from pacha.shared_kernel.enumerations import BatchKind, Role, ScopeLevel
 from pacha.shared_kernel.errors import InvalidInputError, UnknownIdentifierError
 from pacha.shared_kernel.files import Module, OwnFile
@@ -53,6 +58,7 @@ from pacha.shared_kernel.identifiers import (
     OrganisationId,
     PartitionLockId,
     PersonId,
+    PrioritisedSetId,
     SequenceId,
     SurveyId,
 )
@@ -381,7 +387,7 @@ class PartitionViews:
         covered |= self._answered_by(scope.people)
         if scope.period_start is None and scope.period_end is None:
             return frozenset(covered)
-        return frozenset(self._taken_within(covered, scope.period_start, scope.period_end))
+        return frozenset(self.taken_within(covered, scope.period_start, scope.period_end))
 
     def sequences_prioritised(self, scope: PrioritisationScope) -> frozenset[SequenceId]:
         """List the sequences that a scope of prioritisation covers, bounded by its period.
@@ -541,7 +547,7 @@ class PartitionViews:
         rows = self._own.connection.execute(_ANSWERED_BY, (identifier_list(people),))
         return {SequenceId(UUID(str(sequence))) for (sequence,) in rows}
 
-    def _taken_within(
+    def taken_within(
         self, sequences: set[SequenceId], start: dt.date | None, end: dt.date | None
     ) -> set[SequenceId]:
         """Keep the sequences taken from the first day to the last, by their place's calendar."""
@@ -792,3 +798,141 @@ class ExpertsInForceView:
             experts=self._people.with_role_on_arrival(organisation, Role.EXPERT, arrival),
             specialists=self._people.with_role_on_arrival(organisation, Role.SPECIALIST, arrival),
         )
+
+
+class ConsultViews:
+    """Serves ``ConsultReads``: what Consult sequences reads of the data that other modules own.
+
+    Media owns the sequences, their codes and their media; the Field register owns surveys,
+    stations, deployments and their places; Models and datasets owns the models. Annotation owns
+    the released prioritised sets, which this adapter reads from its own file (D-1038, D-1057).
+    """
+
+    def __init__(self, own: OwnFile, views: OwnerViews) -> None:
+        """Keep Annotation's own file and the owners' views.
+
+        Args:
+            own: Annotation's own file, which holds the prioritised sets.
+            views: The views of the other modules.
+        """
+        self._own = own
+        self._views = views
+        self._partition = PartitionViews(own, views)
+
+    def sequences_in_scope(self, scope: ConsultScope) -> frozenset[SequenceId]:
+        """List the sequences of a listing's scope, bounded by its period (UC-52 main.1).
+
+        A survey covers the sequences of its deployments, a station those of every deployment that
+        stood there, a deployment its own, and a released prioritised set its sequences. A deleted
+        deployment covers nothing (D-390).
+
+        Args:
+            scope: The surveys, stations, deployments or released set, and the period.
+
+        Returns:
+            Every sequence of the scope.
+        """
+        stations = self._views.deployments.deployments_at(set(scope.stations))
+        covered = set(
+            self._partition.sequences_in(
+                AgreementScope(
+                    surveys=scope.surveys,
+                    deployments=scope.deployments | stations,
+                    batches=frozenset(),
+                    people=frozenset(),
+                    period_start=None,
+                    period_end=None,
+                )
+            )
+        )
+        if scope.prioritised_set is not None:
+            covered |= self._released(scope.prioritised_set)
+        return frozenset(
+            self._partition.taken_within(covered, scope.period_start, scope.period_end)
+        )
+
+    def sequences_of_request(self, scope: InferenceScope) -> frozenset[SequenceId]:
+        """List the sequences that a request to run models covers (UC-33 E6).
+
+        Args:
+            scope: The cards, deployments, survey and batches of the request.
+
+        Returns:
+            Every sequence of the scope.
+        """
+        covered = set(
+            self._partition.sequences_in(
+                AgreementScope(
+                    surveys=frozenset() if scope.survey is None else frozenset({scope.survey}),
+                    deployments=scope.deployments,
+                    batches=scope.batches,
+                    people=frozenset(),
+                    period_start=None,
+                    period_end=None,
+                )
+            )
+        )
+        return frozenset(covered | self._views.sequences.of_cards(set(scope.cards)))
+
+    def describe(self, sequences: Collection[SequenceId]) -> dict[SequenceId, SequenceDescription]:
+        """Give what a listing and a view show of each sequence outside Annotation's file.
+
+        Args:
+            sequences: The sequences to describe.
+
+        Returns:
+            Their descriptions.
+
+        Raises:
+            UnknownIdentifierError: When Media's file lacks one of them.
+        """
+        rows = self._views.sequences.rows_of(set(sequences))
+        places = self._views.deployments.readings_of({row.deployment for row in rows.values()})
+        return {
+            sequence: SequenceDescription(
+                sequence=sequence,
+                code=row.code,
+                station=places[row.deployment].station,
+                camera=places[row.deployment].camera,
+                deployment=row.deployment,
+                card=row.card,
+                captured_at=row.captured_at,
+                media=tuple(
+                    MediumDescription(m.medium, m.state, m.is_night, m.erase_reason)
+                    for m in row.media
+                ),
+                confidence=row.confidence,
+                imported_at=row.imported_at,
+                imported_by=row.imported_by,
+            )
+            for sequence, row in rows.items()
+        }
+
+    def place_of(self, deployment: DeploymentId) -> DeploymentPlace:
+        """Read a deployment's place through the Field register's view.
+
+        Args:
+            deployment: The deployment of the sequence.
+
+        Returns:
+            Its station, camera, locality, habitat, height and coordinates; the last two stay
+            empty while the station lacks an altitude or a position (UC-21 E2).
+        """
+        return self._views.deployments.place_of(deployment)
+
+    def current_is_untested(self) -> bool:
+        """Tell whether the current model that proposes answers is marked untested (D-851).
+
+        Returns:
+            True while it is marked «sin probar».
+        """
+        return self._views.models.current_is_untested()
+
+    def _released(self, released: PrioritisedSetId) -> set[SequenceId]:
+        row = self._own.connection.execute(
+            "SELECT sequences FROM prioritised_set WHERE id = ?", (str(released),)
+        ).fetchone()
+        if row is None:
+            message = f"no prioritised set has the identifier {released}"
+            raise UnknownIdentifierError(message)
+        return {SequenceId(UUID(str(sequence))) for sequence in json.loads(str(row[0]))}

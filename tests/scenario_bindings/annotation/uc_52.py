@@ -1,8 +1,8 @@
-"""The scenario binding of UC-52, Consult sequences, for the flow that reads one person's answers.
+"""The scenario binding of UC-52, Consult sequences.
 
-Flow V8 calls only ``list_person_answers``, which has a body, so the harness runs it. The other
-flows read sequences, their listing and their conversations, whose operations are still skeletons,
-so they report pending until the tasks that build them add their steps here.
+Flow V8 reads one person's answers, and its steps live here. The flows main, V2, V3, V4, V5, V6 and
+V7 read the list, a sequence, the review queue, a batch and a conversation, and their steps live in
+``consult_flows``. The other flows wait for what the table below names.
 
 The world wires the real service, outbox, bus and subscriber over a file of its own, and plays the
 cloud store, which receives each record that the people sign (tests/acceptance/steps/scenario.py).
@@ -24,6 +24,7 @@ from pacha.shared_kernel.enumerations import AssignmentState, Role
 from pacha.shared_kernel.files import database_digest
 from pacha.shared_kernel.identifiers import AssignmentId, FieldValueId
 from tests.acceptance.steps.scenario import PENDING, Step
+from tests.scenario_bindings.annotation.consult_flows import ConsultFlows
 from tests.support.annotation import PartitionWorld
 from tests.support.assign_queries import give_value, seed_vote
 from tests.support.offer_scene import OfferScene
@@ -33,10 +34,18 @@ _SEQUENCES: Final = 10
 _DIFFERING: Final = 6
 """How many of the batch's ten sequences the answer of the person differs on, as flow V8 says."""
 _NAMES: Final = ("tapir", "deer")
+_FLOWS: Final = frozenset({"main", "V2", "V3", "V4", "V5", "V6", "V7"})
+_WAITING: Final = {
+    "V1": "list_imports, still a skeleton",
+    "V9": "the view of the runs of models, which tells why a sequence has no proposal (UC-33)",
+    "E1": "the filter by difficulty, which waits for the tasks that record answers",
+    "E2": "the fetch of a medium again, which no task builds yet",
+    "E3": "the cloud store's reach, which no view reads yet",
+}
 
 
 @dataclass
-class ReadingWorld:
+class ReadingWorld:  # pylint: disable=too-many-instance-attributes  # One scene of flow V8.
     """A world for flow V8, in which a coordinator reads one person's answers before a cancellation.
 
     Attributes:
@@ -55,6 +64,7 @@ class ReadingWorld:
     values: dict[str, FieldValueId] = field(default_factory=dict)
     read: list[AnswerComparison] = field(default_factory=list)
     assignments: dict[str, AssignmentId] = field(default_factory=dict)
+    flows: ConsultFlows | None = None
 
     @classmethod
     @contextmanager
@@ -79,9 +89,15 @@ class ReadingWorld:
         message = f"the binding of UC-52 has no {step.keyword.value} step «{step.text}»"
         raise AssertionError(message)
 
+    def _consult(self) -> ConsultFlows:
+        if self.flows is None:
+            self.flows = ConsultFlows(self.scene)
+        return self.flows
+
     def _only_v8(self, step: Step) -> None:
         if step.flow != "V8":
-            pytest.skip(f"{PENDING} UC-52 flow {step.flow} waits for the operations of its steps")
+            reason = _WAITING.get(step.flow, "the operations of its steps")
+            pytest.skip(f"{PENDING} UC-52 flow {step.flow} waits for {reason}")
 
     # --- Given
 
@@ -91,6 +107,9 @@ class ReadingWorld:
         Args:
             step: The step to arrange.
         """
+        if step.flow in _FLOWS:
+            self._consult().given(step)
+            return
         self._only_v8(step)
         text = step.text
         if (
@@ -166,6 +185,9 @@ class ReadingWorld:
         Args:
             step: The step to perform.
         """
+        if step.flow in _FLOWS:
+            self._consult().when(step)
+            return
         self._only_v8(step)
         text = step.text
         if re.fullmatch(
@@ -196,6 +218,8 @@ class ReadingWorld:
         Returns:
             True when it holds.
         """
+        if step.flow in _FLOWS:
+            return self._consult().then(step)
         self._only_v8(step)
         text = step.text
         if re.fullmatch(

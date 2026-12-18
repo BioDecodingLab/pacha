@@ -13607,7 +13607,7 @@
       },
       "DeploymentView": {
         "additionalProperties": false,
-        "description": "Holds the deployment view, a part of the sequence view.",
+        "description": "Holds the deployment view, a part of the sequence view.\n\nThe height and the coordinates stay empty while the station has no altitude or no position,\nas at a station whose visit's entry is not yet read (UC-21 E2). SequencePlace and\nStationPlace leave their height band empty in the same way (D-874).",
         "properties": {
           "camera": {
             "format": "uuid",
@@ -13615,7 +13615,14 @@
             "type": "string"
           },
           "coordinates": {
-            "$ref": "#/components/schemas/Position"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Position"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "deployment": {
             "format": "uuid",
@@ -13627,8 +13634,15 @@
             "type": "string"
           },
           "height": {
-            "title": "Height",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Height"
           },
           "locality_name": {
             "title": "Locality Name",
