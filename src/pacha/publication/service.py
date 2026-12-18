@@ -19,9 +19,11 @@ from typing import Final
 from pydantic import JsonValue
 
 from pacha.publication import domain
+from pacha.publication.analysis_files import files_for, species_name
 from pacha.publication.checks import Problem, scan_for_exact_coordinates
 from pacha.publication.domain import (
     Detection,
+    ExportDestination,
     Grouping,
     LicenceRecord,
     Metric,
@@ -51,6 +53,14 @@ from pacha.publication.places import (
     protect,
 )
 from pacha.publication.ports import PublicationPorts
+from pacha.publication.preview import preview_of
+from pacha.publication.problems import (
+    LastRuns,
+    coordinate_problems,
+    metadata_problems,
+    stopped_problem,
+    validation_problems,
+)
 from pacha.publication.records import (
     RECORD_VERSION,
     RecordType,
@@ -61,6 +71,7 @@ from pacha.publication.records import (
 from pacha.publication.rows import PackageSources
 from pacha.publication.sources import read_packages
 from pacha.publication.staging import FileCopy, StagedExport
+from pacha.publication.survey_reads import read_surveys
 from pacha.shared_kernel import dtos
 from pacha.shared_kernel.dtos import (
     ActivityPattern,
@@ -79,10 +90,10 @@ from pacha.shared_kernel.dtos import (
     ExportPreview,
     ExportProblem,
     ExportRequest,
+    ExportScope,
     HeightBandMetrics,
     HumanDisturbance,
     IndividualHistory,
-    LeftOut,
     LevelDetectionCount,
     MetricMap,
     ModelOnlyAnalysis,
@@ -105,7 +116,7 @@ from pacha.shared_kernel.enumerations import (
     TaskKind,
     TimeGrouping,
 )
-from pacha.shared_kernel.errors import InvalidInputError
+from pacha.shared_kernel.errors import InvalidInputError, UnknownIdentifierError
 from pacha.shared_kernel.identifiers import (
     DeploymentId,
     ObservationFieldId,
@@ -121,6 +132,13 @@ from pacha.shared_kernel.work import TaskProgress, ThreadApart
 
 _SCOPE_INPUT: Final = "request"
 """The input of ``export_package`` that a refused scope names."""
+_DESTINATION_INPUT: Final = "destination"
+"""The input of ``get_analysis_inputs`` that a folder without analysis files names."""
+
+
+def _names_any(scope: ExportScope) -> bool:
+    """Tell whether a scope names a survey or a deployment."""
+    return bool(scope.surveys or scope.deployments)
 
 
 @dataclass(frozen=True, slots=True)
@@ -193,6 +211,8 @@ class Publication:
             ports: The outbox, the clock, this computer's key and the views of other modules.
         """
         self._ports = ports
+        # The last run of each request, which the list of problems reads (UC-11 E3.1, E6.1, E8.1).
+        self._last_runs = LastRuns()
 
     def export_package(self, coordinator: PersonId, request: ExportRequest) -> None:
         """Writes the Camtrap DP package of the request to the destination.
@@ -397,7 +417,10 @@ class Publication:
             evidence_level: request.evidence_level.
             script: the short R script that reads the file (UC-11 V3.2).
         """
-        raise NotImplementedError
+        # The local API lets only a coordinator call it, so the query reads no role (QA-5).
+        del coordinator
+        self._refuse_unknown(request.scope, None)
+        return self._build_input_files(request)
 
     def get_analysis_inputs(self, coordinator: PersonId, destination: str) -> AnalysisInputs:
         """Returns the analysis input files written to the destination.
@@ -423,7 +446,18 @@ class Publication:
             release_record: the signed release record: the rule version, the record files read, the
                 last cloud connection and who signed (D-587).
         """
-        raise NotImplementedError
+        # The local API lets only a coordinator call it, so the query reads no role (QA-5).
+        del coordinator
+        port = self._ports.export.destination
+        place = ExportDestination(destination)
+        files = port.analysis_files_at(place)
+        record = port.release_record_at(place)
+        # A folder without files, or without the record that signs them, holds no analysis input
+        # that this computer wrote, which the precondition P3 assures (UC-11 V3.2, D-587).
+        if not files or record is None:
+            problem = "no analysis input file was written to this destination"
+            raise InvalidInputError(_DESTINATION_INPUT, problem)
+        return AnalysisInputs(files=tuple(files), release_record=record)
 
     def get_behaviour_and_structure(
         self, expert: PersonId, filters: AnalysisFilters, species: str
@@ -468,7 +502,9 @@ class Publication:
             data_licence: Organisation.defaultDataLicence (C20.defaultDataLicence), as stored.
             media_licence: Organisation.defaultMediaLicence (C20.defaultMediaLicence), as stored.
         """
-        raise NotImplementedError
+        # The local API lets only a coordinator call it, so the query reads no role (QA-5).
+        del coordinator
+        return self._ports.organisations.default_licences()
 
     def get_detection_rate_report(
         self, expert: PersonId, rate_request: RateRequest, included_deployments: set[DeploymentId]
@@ -594,7 +630,10 @@ class Publication:
             package_marks: InternalPeople or InternalExactCoordinates, when the package carries the
                 people files or the exact places (D-961, D-1005).
         """
-        raise NotImplementedError
+        # The local API lets only a coordinator call it, so the query reads no role (QA-5).
+        del coordinator
+        self._refuse_unknown(request.scope, request.earlier_package)
+        return self._preview(request)
 
     def get_human_disturbance(self, expert: PersonId, filters: AnalysisFilters) -> HumanDisturbance:
         """Returns the people and vehicle detections of the scope.
@@ -692,7 +731,9 @@ class Publication:
             version: the published versions of the package she names, in order: 1.0, then 1.1, 1.2
                 (C78.versionNumber, A176).
         """
-        raise NotImplementedError
+        # The local API lets only a coordinator call it, so the query reads no role (QA-5).
+        del coordinator
+        return self._ports.export.packages.next_version_number(new_version_of, None)
 
     def get_opened_view(self, expert: PersonId, name: str) -> OpenedView:
         """Returns a kept view with the filters that no longer apply.
@@ -926,7 +967,10 @@ class Publication:
             field: the field or the metadata that holds it.
             message: the cause, as PACHA says it.
         """
-        raise NotImplementedError
+        # The local API lets only a coordinator call it, so the query reads no role (QA-5).
+        del coordinator
+        self._refuse_unknown(request.scope, request.earlier_package)
+        return [*self._check_metadata(request), *self._last_run_problems(request)]
 
     def list_exported_packages(
         self, coordinator: PersonId, destination: str
@@ -953,7 +997,9 @@ class Publication:
             validated_against: the Camtrap DP version it validated against, 1.0.2 (QA-7).
             locked: whether the package is locked with a password (D-951, D-1005).
         """
-        raise NotImplementedError
+        # The local API lets only a coordinator call it, so the query reads no role (QA-5).
+        del coordinator
+        return self._ports.export.destination.packages_at(ExportDestination(destination))
 
     def list_height_band_metrics(
         self, expert: PersonId, filters: AnalysisFilters
@@ -1154,6 +1200,7 @@ class Publication:
         try:
             made = self._build_and_write(job, run)
         except ExportStopped:
+            self._last_runs.note(job.request, [stopped_problem(None)])
             run.stopped()
             return
         except Exception as error:
@@ -1185,18 +1232,25 @@ class Publication:
         request = job.request
         with self._ports.export.staging.export_for(request) as staged:
             made = self._build_packages(job, staged, run)
+            # A refusal keeps its problems for the list that the coordinator reads next, and a
+            # run that gets past both checks and writes clears them (UC-11 E3.1, E8.1).
             if not self._validates_against_camtrap_dp(request):
-                raise PackageFailsValidation(refusal_text(self._problems_of(request)))
+                found = self._problems_of(request)
+                self._last_runs.note(request, validation_problems(found))
+                raise PackageFailsValidation(refusal_text(found))
             # A package for publication that asks for exact places carries them rounded, so its
             # scan runs too (QA-0).
             if not carries_exact_places(request) and self._scan_finds_exact_coordinate(request):
-                raise ExactCoordinateFound(refusal_text(self._exact_coordinates_in(request)))
+                found = self._exact_coordinates_in(request)
+                self._last_runs.note(request, coordinate_problems(found))
+                raise ExactCoordinateFound(refusal_text(found))
             # A quit of PACHA during the validation or the scan stops the export here, before the
             # long copy to the destination starts, and a quit during the build stopped it at its
             # next unit (UC-50 E2; D-1059). The copy itself runs to its end, and its records then
             # follow through the conclusion handed back below.
             run.stop_when_asked()
             self._write_package(request, staged)
+            self._last_runs.note(request, [])
         return made
 
     def _conclude(self, job: _Job, progress: TaskProgress, made: list[PublishedPackage]) -> None:
@@ -1309,7 +1363,8 @@ class Publication:
             ports.destination.write_package(request)
             if marks_of(request):
                 ports.destination.lock_package(request)
-        except OSError:
+        except OSError as error:
+            self._last_runs.note(request, [stopped_problem(error)])
             # The destination could not take the finished files. They stay in the staging folder
             # of the data folder, `export-staging/kept/`, beside the copy of the coordinators'
             # folder, and nothing stays at the destination (UC-11 E6, B1 of export_package; D-880).
@@ -1343,33 +1398,119 @@ class Publication:
         """
         raise NotImplementedError
 
-    def _left_out(self, request: ExportRequest) -> list[LeftOut]:
-        """Derived query: computes its answer from stored data and changes nothing.
+    def _preview(self, request: ExportRequest) -> ExportPreview:
+        """Count what the request's packages would hold and leave out, as the export builds them.
 
-        Steps that call it: get_export_preview 5.
+        Steps that call it: get_export_preview 2 to 5.
+
+        Args:
+            request: The export's request.
+
+        Returns:
+            The preview. A scope that reaches no survey with a sampling design holds nothing.
+
+        Raises:
+            InvalidInputError: When a protected station of a package for publication has no random
+                code, so the package could not hide its name.
         """
-        raise NotImplementedError
+        ports = self._ports.export
+        designs = ports.deployments.sampling_designs_of(request.scope)
+        # A scope that reaches no survey with a sampling design holds nothing, and no file is read.
+        read = {}
+        if designs:
+            read = read_packages(
+                ports.files,
+                request.scope,
+                designs,
+                level=request.evidence_level,
+                automated=NO_AUTOMATION,
+            )
+        try:
+            return preview_of(
+                read, request, self._choices(), ports.fields.observation_tags(request)
+            )
+        except ProtectedStationWithoutCodeError as error:
+            raise InvalidInputError(_SCOPE_INPUT, str(error)) from error
+
+    def _refuse_unknown(
+        self, scope: ExportScope, earlier_package: PublishedPackageId | None
+    ) -> None:
+        """Refuse a scope or an earlier package that names what does not exist (P3 of the queries).
+
+        Args:
+            scope: The scope that the request names.
+            earlier_package: The package that the request is a new version of, or None.
+
+        Raises:
+            UnknownIdentifierError: When a survey, a deployment or the earlier package does not
+                exist.
+        """
+        ports = self._ports.export
+        surveys, deployments = ports.deployments.missing_in(scope)
+        named = sorted([*(str(item) for item in surveys), *(str(item) for item in deployments)])
+        if named:
+            message = f"no survey or deployment has the identifier {named[0]}"
+            raise UnknownIdentifierError(message)
+        if earlier_package is not None:
+            # A package that the file does not hold makes this call raise UnknownIdentifierError,
+            # which is the refusal wanted here; the number that it returns is not used.
+            ports.packages.next_version_number(earlier_package, None)
+
+    def _choices(self) -> OrganisationChoices:
+        """Read the organisation's two signed choices that decide which files may leave."""
+        return OrganisationChoices(
+            people_media=self._ports.organisations.includes_people_media(),
+            clip_sound=self._ports.organisations.allows_clip_sound(),
+        )
 
     def _check_metadata(self, request: ExportRequest) -> list[ExportProblem]:
-        """Derived query: computes its answer from stored data and changes nothing.
+        """List what the request and its surveys lack before any file is built (UC-11 E4, D-385).
 
         Steps that call it: list_export_problems 2.
+
+        Args:
+            request: The export's request.
+
+        Returns:
+            The problems of the metadata, empty when they are complete and right.
         """
-        raise NotImplementedError
+        scope = request.scope
+        # A scope that names nothing reaches no survey, and no file is read for it.
+        surveys = read_surveys(self._ports.export.files, scope) if _names_any(scope) else []
+        return metadata_problems(request, surveys, self._choices())
 
     def _last_run_problems(self, request: ExportRequest) -> list[ExportProblem]:
-        """Derived query: computes its answer from stored data and changes nothing.
+        """List what stopped the last export of this request on this computer (UC-11 E3, E6, E8).
 
         Steps that call it: list_export_problems 3.
-        """
-        raise NotImplementedError
 
-    def _build_input_files(self, request: ExportRequest) -> list[AnalysisInputFile]:
-        """Derived query: computes its answer from stored data and changes nothing.
+        Args:
+            request: The export's request.
+
+        Returns:
+            The problems that the last run met; empty when it never ran or it finished.
+        """
+        return self._last_runs.of(request)
+
+    def _build_input_files(self, request: AnalysisInputsRequest) -> list[AnalysisInputFile]:
+        """List the files that the request makes, each with its R script (UC-11 V3.1).
 
         Steps that call it: get_analysis_input_files 4.
+
+        Args:
+            request: The request for analysis inputs.
+
+        Returns:
+            The files in the order that the script reads them.
+
+        Raises:
+            InvalidInputError: When detection or capture histories are asked for without a species.
+            UnknownIdentifierError: When Annotation holds no species of the request's identifier.
         """
-        raise NotImplementedError
+        name = None
+        if request.species is not None:
+            name = species_name(self._ports.export.files, request.species)
+        return files_for(request, name)
 
     def _independent_detections(
         self, sequences: list[Sequence], interval: dt.timedelta

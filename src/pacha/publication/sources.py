@@ -20,7 +20,7 @@ import dataclasses
 import datetime as dt
 import json
 import uuid
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Final, cast
 
@@ -40,6 +40,7 @@ from pacha.publication.rows import (
     DeploymentRow,
     FieldFacts,
     FieldValues,
+    LeftOutFacts,
     MediumRow,
     PackageSources,
     SequenceRow,
@@ -52,7 +53,6 @@ from pacha.publication.scope import (
     cut_to_period,
     deployments_by_design,
     other_designs,
-    period_window,
 )
 from pacha.shared_kernel.dtos import ExportScope, Period, Position
 from pacha.shared_kernel.enumerations import (
@@ -83,6 +83,7 @@ from pacha.shared_kernel.identifiers import (
     SurveyId,
     TrackId,
 )
+from pacha.shared_kernel.periods import period_window
 from pacha.shared_kernel.values import Interval
 from pacha.shared_kernel.views import AnalysisFiles
 
@@ -130,6 +131,20 @@ _ANSWERED: Final = """
 SELECT DISTINCT o.sequence AS id FROM annotation.observation o
 JOIN annotation.answer a ON a.id = o.id
 WHERE a.state = ? AND list_contains(?::VARCHAR[], o.sequence)
+"""
+# A medium in «Papelera» or erased goes into no package, so the preview counts them apart (D-956).
+_TRASHED: Final = """
+SELECT cm.deployment, cm.timestamp FROM media.card_medium cm
+JOIN media.media m ON m.id = cm.id
+WHERE list_contains(?::VARCHAR[], cm.deployment) AND m.file_state IN (?, ?)
+"""
+# One row for each field of a sequence, with who may read it, so the preview counts the fields that
+# gave no value and the restricted fields that stay out (D-360, D-955).
+_FIELD_ROWS: Final = """
+SELECT f.sequence, fld.id AS field, fld.readers
+FROM annotation.field_of_a_sequence f
+JOIN annotation.observation_field fld ON fld.id = f.field
+WHERE list_contains(?::VARCHAR[], f.sequence)
 """
 _TRACKS: Final = """
 SELECT t.id, t.sequence, t."number", t.kind, i.code AS individual
@@ -210,7 +225,7 @@ WHERE list_contains(?::VARCHAR[], ov.observation)
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
-class _Reads:
+class _Reads:  # pylint: disable=too-many-instance-attributes  # One per read that a package picks from.
     """Everything that one session read, which the package of each design picks from.
 
     Attributes:
@@ -222,6 +237,9 @@ class _Reads:
         fields: What each field of those sequences gives at the export's level.
         unclassified: The sequences that the level covers and no field classifies, which go out as
             unclassified.
+        trashed: The media in «Papelera» or erased of each deployment, inside the period.
+        readable: The readable fields of each sequence.
+        restricted: The restricted fields of each sequence.
     """
 
     designs_of: Mapping[DeploymentId, frozenset[SamplingDesign]]
@@ -231,6 +249,9 @@ class _Reads:
     tracks: Sequence[TrackRow]
     fields: Sequence[FieldValues]
     unclassified: frozenset[SequenceId]
+    trashed: Mapping[DeploymentId, int]
+    readable: Mapping[SequenceId, int]
+    restricted: Mapping[SequenceId, frozenset[ObservationFieldId]]
 
 
 def read_packages(
@@ -271,7 +292,7 @@ def read_packages(
         by_design = deployments_by_design(designs, holders, scope)
         reads = _read(connection, by_design, scope.period, level, automated)
     return {
-        design: _package(reads, design, designs[design], found)
+        design: _package(reads, design, designs[design], found, level)
         for design, found in by_design.items()
     }
 
@@ -289,6 +310,7 @@ def _read(
     media = _media(connection, deployments, period)
     sequences = _sequences(media)
     fields, unclassified = _fields_at(connection, sequences, level, automated)
+    readable, restricted = _field_counts(connection, sequences)
     return _Reads(
         designs_of=other_designs(by_design),
         deployments=deployments,
@@ -297,6 +319,9 @@ def _read(
         tracks=_tracks(connection, sequences),
         fields=fields,
         unclassified=unclassified,
+        trashed=_trashed(connection, deployments, period),
+        readable=readable,
+        restricted=restricted,
     )
 
 
@@ -305,6 +330,7 @@ def _package(
     design: SamplingDesign,
     surveys: frozenset[SurveyId],
     found: Iterable[DeploymentId],
+    level: EvidenceLevel,
 ) -> PackageSources:
     """Pick from the reads what one design's package holds, and name its other packages."""
     own = [
@@ -328,6 +354,65 @@ def _package(
         media=tuple(own_media),
         sequences=tuple(own_sequences),
         observations=tuple(observations),
+        left_out=_left_out(reads, held, own_sequences, level),
+    )
+
+
+def _trashed(
+    connection: duckdb.DuckDBPyConnection,
+    deployments: Mapping[DeploymentId, DeploymentRow],
+    days: Period | None,
+) -> dict[DeploymentId, int]:
+    """Count the media in «Papelera» or erased that each deployment holds inside the period."""
+    without_file = [FileState.IN_THE_RECYCLE_BIN.value, FileState.ERASED.value]
+    counts: dict[DeploymentId, int] = defaultdict(int)
+    for row in _named(connection, _TRASHED, _listed(deployments), *without_file):
+        deployment = DeploymentId(_uuid(row["deployment"]))
+        if days is not None:
+            first, last = period_window(days, deployments[deployment].utc_offset)
+            if not first <= _instant(row["timestamp"]) <= last:
+                continue
+        counts[deployment] += 1
+    return dict(counts)
+
+
+def _field_counts(
+    connection: duckdb.DuckDBPyConnection, sequences: Iterable[SequenceRow]
+) -> tuple[dict[SequenceId, int], dict[SequenceId, frozenset[ObservationFieldId]]]:
+    """Count the readable fields of each sequence, and name its restricted fields."""
+    readable: dict[SequenceId, int] = defaultdict(int)
+    restricted: dict[SequenceId, set[ObservationFieldId]] = defaultdict(set)
+    for row in _named(connection, _FIELD_ROWS, _listed(item.id for item in sequences)):
+        sequence = SequenceId(_uuid(row["sequence"]))
+        if str(row["readers"]) == FieldReaders.EVERY_MEMBER.value:
+            readable[sequence] += 1
+        else:
+            restricted[sequence].add(ObservationFieldId(_uuid(row["field"])))
+    return dict(readable), {sequence: frozenset(found) for sequence, found in restricted.items()}
+
+
+def _left_out(
+    reads: _Reads,
+    held: set[DeploymentId],
+    sequences: Iterable[SequenceRow],
+    level: EvidenceLevel,
+) -> LeftOutFacts:
+    """Say what one package's reads kept out and no row of the package shows (UC-11 main.2)."""
+    own = {item.id for item in sequences}
+    # The level «models only» reads no field of the answers, so no field falls below it.
+    below = 0
+    if level is not EvidenceLevel.MODELS_ONLY:
+        # Each field that gives a value is one readable row of its sequence, so a sequence holds a
+        # field below the level when it has more readable rows than rows that gave a value. The
+        # preview counts the sequences and not the rows, as UC-11 main.2 shows them.
+        given = Counter(item.sequence for item in reads.fields if item.sequence in own)
+        below = sum(1 for sequence in own if reads.readable.get(sequence, 0) > given[sequence])
+    return LeftOutFacts(
+        trashed_media=sum(reads.trashed.get(deployment, 0) for deployment in held),
+        restricted_fields=frozenset(
+            field for sequence in own for field in reads.restricted.get(sequence, ())
+        ),
+        sequences_below_level=below,
     )
 
 

@@ -10,6 +10,7 @@ import uuid
 from collections.abc import Callable
 from pathlib import Path
 
+from pacha.publication.destination import no_room_error
 from pacha.publication.domain import ExportDestination
 from pacha.publication.ports import ExportDestinationPort, ExportPorts
 from pacha.publication.staging import Staging
@@ -18,6 +19,7 @@ from pacha.shared_kernel.dtos import (
     ExportedPackage,
     ExportRequest,
     ExportScope,
+    ReleaseRecord,
 )
 from pacha.shared_kernel.enumerations import MediaContent, TaskKind
 from pacha.shared_kernel.files import Module
@@ -44,20 +46,29 @@ from tests.support.package_sources import request
 
 
 @dataclasses.dataclass
-class FakeDestination:
+class FakeDestination:  # pylint: disable=too-many-instance-attributes  # One per fact that a test of the export arranges or reads.
     """A destination that keeps the names it was told to write, and fills up when told to.
 
     Attributes:
         staging: The staging folder, where the service builds the packages that it writes.
         full: Whether the destination refuses every write for lack of room.
+        room: The bytes that a full destination says it has free, and the bytes that the package
+            needs; None says no figure, as a destination that cannot measure its room.
         written: The name of each package written, in order.
         locked: The requests that were locked, in order.
+        listed: The packages that every folder holds, as the test arranges them.
+        analysis: The analysis input files that every folder holds.
+        release: The signed record beside those files, or None while the folder holds none.
     """
 
     staging: Staging
     full: bool = False
+    room: tuple[int, int] | None = None
     written: list[str] = dataclasses.field(default_factory=list)
     locked: list[ExportRequest] = dataclasses.field(default_factory=list)
+    listed: list[ExportedPackage] = dataclasses.field(default_factory=list)
+    analysis: list[AnalysisInputFile] = dataclasses.field(default_factory=list)
+    release: ReleaseRecord | None = None
 
     def write_package(self, request: ExportRequest) -> None:
         """Keep the names of the staged packages, or refuse for lack of room.
@@ -66,10 +77,13 @@ class FakeDestination:
             request: The export's request.
 
         Raises:
-            OSError: When ``full`` is set.
+            OSError: When ``full`` is set; it gives the room in gigabytes when ``room`` is set.
         """
         if self.full:
-            raise OSError(errno.ENOSPC, "the destination has no room")
+            if self.room is None:
+                raise OSError(errno.ENOSPC, "the destination has no room")
+            free, needed = self.room
+            raise no_room_error(Path(request.destination), free, needed)
         self.written.extend(package.name for package in self.staging.staged(request).packages)
 
     def lock_package(self, request: ExportRequest) -> None:
@@ -81,28 +95,40 @@ class FakeDestination:
         self.locked.append(request)
 
     def packages_at(self, destination: ExportDestination) -> list[ExportedPackage]:
-        """List nothing, since this fake holds no folder.
+        """List the packages that the test arranged, whatever the folder.
 
         Args:
             destination: The folder.
 
         Returns:
-            An empty list.
+            The packages of ``listed``.
         """
         del destination
-        return []
+        return list(self.listed)
 
     def analysis_files_at(self, destination: ExportDestination) -> list[AnalysisInputFile]:
-        """List nothing, since this fake holds no folder.
+        """List the analysis input files that the test arranged, whatever the folder.
 
         Args:
             destination: The folder.
 
         Returns:
-            An empty list.
+            The files of ``analysis``.
         """
         del destination
-        return []
+        return list(self.analysis)
+
+    def release_record_at(self, destination: ExportDestination) -> ReleaseRecord | None:
+        """Give the record that the test arranged beside the analysis files.
+
+        Args:
+            destination: The folder.
+
+        Returns:
+            The record, or None.
+        """
+        del destination
+        return self.release
 
 
 @dataclasses.dataclass

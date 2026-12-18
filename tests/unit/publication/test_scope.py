@@ -17,11 +17,11 @@ from pacha.publication.scope import (
     cut_to_period,
     deployments_by_design,
     other_designs,
-    period_window,
 )
 from pacha.shared_kernel.dtos import ExportScope, Period
 from pacha.shared_kernel.enumerations import SamplingDesign
 from pacha.shared_kernel.identifiers import DeploymentId, SurveyId
+from pacha.shared_kernel.periods import period_window
 from pacha.shared_kernel.values import Interval
 
 OFFSET = dt.timedelta(hours=-5)

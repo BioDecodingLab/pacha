@@ -151,7 +151,10 @@ def test_a_destination_without_room_gets_nothing(
     asked = request(destination=str(out))
     monkeypatch.setattr(shutil, "disk_usage", lambda _: _Usage(10, 10, 0))
 
-    with _staged(tmp_path, asked) as (written, _), pytest.raises(OSError, match="free") as refused:
+    with (
+        _staged(tmp_path, asked) as (written, _),
+        pytest.raises(OSError, match=r"has 0\.0 GB free and the package needs 0\.0 GB") as refused,
+    ):
         written.write_package(asked)
 
     assert refused.value.errno == errno.ENOSPC

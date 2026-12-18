@@ -154,6 +154,7 @@ from pacha.shared_kernel.identifiers import (
 )
 from pacha.shared_kernel.package_lines import FIRST_VERSION, PublishedFacts, next_number
 from pacha.shared_kernel.paths import inside
+from pacha.shared_kernel.periods import period_window
 from pacha.shared_kernel.records import Verdict, card_named
 from pacha.shared_kernel.role_grants import role_grant_at
 from pacha.shared_kernel.services import TrustedClock
@@ -1839,6 +1840,71 @@ class DeploymentView(ReadOnlyView):
             designs.setdefault(SamplingDesign(str(design)), set()).add(SurveyId(UUID(str(survey))))
         return {design: frozenset(designs[design]) for design in sorted(designs)}
 
+    def missing_in(self, scope: ExportScope) -> tuple[frozenset[SurveyId], frozenset[DeploymentId]]:
+        """Name the surveys and the deployments of an export's scope that the file does not hold.
+
+        A deleted survey or deployment still has its row, so it counts as held: it reaches nothing,
+        and the caller's precondition is that the coordinator picked what the screen lists.
+
+        Steps that call it: get_export_preview, list_export_problems and get_analysis_input_files,
+        which refuse a scope that names what does not exist (UC-11 main.1).
+
+        Args:
+            scope: The surveys, deployments and period that the coordinator chose.
+
+        Returns:
+            The surveys, then the deployments, that the file lacks; both empty when it holds all.
+        """
+        surveys = {
+            str(row[0])
+            for row in self._owner_file.rows(
+                'SELECT "id" FROM "survey" WHERE "id" IN (SELECT "value" FROM json_each(?))',
+                (identifier_list(scope.surveys),),
+            )
+        }
+        deployments = {
+            str(row[0])
+            for row in self._owner_file.rows(
+                'SELECT "id" FROM "deployment" WHERE "id" IN (SELECT "value" FROM json_each(?))',
+                (identifier_list(scope.deployments),),
+            )
+        }
+        return (
+            frozenset(survey for survey in scope.surveys if str(survey) not in surveys),
+            frozenset(item for item in scope.deployments if str(item) not in deployments),
+        )
+
+    def offsets_in_scope(self, scope: ExportScope) -> dict[DeploymentId, dt.timedelta]:
+        """Give the deployments that an export's scope reaches, each with the offset of its clock.
+
+        The scope reaches a deployment that the coordinator chose by itself and each deployment of
+        a survey that the coordinator chose. A deployment that a coordinator deleted stays out, and
+        so does a deployment of a deleted survey (D-390). The offset lets the caller cut the
+        scope's period at the deployment's own midnights (D-764).
+
+        Steps that call it: count_media_showing_people 2 and list_media_not_on_this_computer 2,
+        through Annotation's MediaReads and Media's CardVisits.
+
+        Args:
+            scope: The surveys, deployments and period that the coordinator chose.
+
+        Returns:
+            The offset from UTC of each deployment's clock, by deployment.
+        """
+        # The two lists travel as parameters of one fixed statement (identifier_list).
+        rows = self._owner_file.rows(
+            'SELECT d."id", d."utc_offset" FROM "deployment" d WHERE d."deleted_at" IS NULL'
+            ' AND (d."id" IN (SELECT "value" FROM json_each(?))'
+            ' OR d."id" IN (SELECT sd."deployment" FROM "survey_deployments" sd'
+            ' JOIN "survey" s ON s."id" = sd."survey"'
+            ' WHERE s."deleted_at" IS NULL AND sd."survey" IN (SELECT "value" FROM json_each(?))))',
+            (identifier_list(scope.deployments), identifier_list(scope.surveys)),
+        )
+        return {
+            DeploymentId(UUID(str(deployment))): dt.timedelta(microseconds=int(str(offset)))
+            for deployment, offset in rows
+        }
+
     def in_scope(self, scope: ExportRequest | AnalysisFilters) -> list[Deployment]:
         """Reads data that another module offers through this read-only view.
 
@@ -2645,19 +2711,66 @@ class MediaView(ReadOnlyView):
         raise NotImplementedError
 
     def sequences_in_scope(self, scope: ExportScope) -> set[SequenceId]:
-        """Reads data that another module offers through this read-only view.
+        """Give the sequences that hold a medium of an export's scope.
+
+        A medium that lies in «Papelera» or is erased goes into no package, so it does not put its
+        sequence in the scope (D-956, D-968).
 
         Steps that call it: count_media_showing_people 2, list_scope_species 2,
         get_agreement_figures 2, get_field_disagreements 2 and get_sequence_listing 2.
-        """
-        raise NotImplementedError
 
-    def count_in_scope(self, media: MediaId, scope: ExportScope) -> int:
-        """Reads data that another module offers through this read-only view.
+        Args:
+            scope: The surveys, deployments and period that the coordinator chose.
+
+        Returns:
+            The sequences of the media in the scope.
+        """
+        return {sequence for _, sequence in self._media_in_scope(scope)}
+
+    def count_in_scope(self, media: frozenset[MediaId], scope: ExportScope) -> int:
+        """Count how many of the media lie in an export's scope.
 
         Steps that call it: count_media_showing_people 6.
+
+        Args:
+            media: The media to test.
+            scope: The surveys, deployments and period that the coordinator chose.
+
+        Returns:
+            How many of the media the scope holds; a medium that Media does not hold counts none.
         """
-        raise NotImplementedError
+        return len(media & {medium for medium, _ in self._media_in_scope(scope)})
+
+    def _media_in_scope(self, scope: ExportScope) -> list[tuple[MediaId, SequenceId]]:
+        """List the media of the scope, each with its sequence.
+
+        The period cuts each deployment at its own clock's midnights, and the media of a
+        deployment taken inside it stay (D-764).
+        """
+        offsets = self._deployments.offsets_in_scope(scope)
+        if not offsets:
+            return []
+        rows = self._owner_file.rows(
+            'SELECT cm."id", cm."sequence", cm."timestamp", cm."deployment"'
+            ' FROM "card_medium" cm JOIN "media" m ON m."id" = cm."id"'
+            ' WHERE m."file_state" NOT IN (?, ?)'
+            ' AND cm."deployment" IN (SELECT "value" FROM json_each(?))',
+            (
+                FileState.IN_THE_RECYCLE_BIN.value,
+                FileState.ERASED.value,
+                identifier_list(offsets),
+            ),
+        )
+        found = []
+        for medium, sequence, moment, deployment in rows:
+            if scope.period is not None:
+                first, last = period_window(
+                    scope.period, offsets[DeploymentId(UUID(str(deployment)))]
+                )
+                if not first <= dt.datetime.fromisoformat(str(moment)) <= last:
+                    continue
+            found.append((MediaId(UUID(str(medium))), SequenceId(UUID(str(sequence)))))
+        return found
 
     def describe(self, sequence: SequenceId) -> SequenceFacts:
         """Reads data that another module offers through this read-only view.

@@ -1647,6 +1647,18 @@ Fourteen queries of UC-05, UC-06, UC-09, UC-20 and UC-42 read Annotation's own f
 | Scenarios that wait | UC-06 V6 waits for the notice's audience of a reopened field and for the command that counts discarded answers again. UC-09 main, V1 to V3 wait for the figure recorded on a dataset version, the keep-or-fix alpha and the record of a reveal. |
 | More scenarios that wait | UC-20 main, V1 and E4 wait for `set_current_model` of Models and datasets, and UC-42 V2 for a step of the Assign batch window. UC-42 E2 waits for the stand-in of Synchronisation in this world, which gives no last synchronisation time; the other flows of UC-05, UC-06 and UC-20 have no world yet. |
 
+## How the export screen reads who shows and which species
+
+Two queries of [UC-11](../use-cases/UC-11.md) belong to Annotation: `count_media_showing_people` (E2.1) and `list_scope_species` (V1.1). `pacha.annotation.scope_reads` holds their two fixed statements over Annotation's own file, and Media's view gives the sequences and the media of the scope through `MediaReads` ([D-1038](../decisions.md#technology-of-the-modules), [D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The enforcement point lets only a coordinator call them, so neither reads a role ([D-190](../decisions.md#phase-2-requirements-september-to-november-2026)). The code decides the following points:
+
+| Point | What the code does |
+|---|---|
+| Who shows | A medium shows people when a track of kind person draws a box on it, whoever made the track: an answer and a proposal both count. The count asks Media which of those media lie in the scope, so a period that cuts a sequence apart counts only the media it keeps. |
+| The mark not public | The count reads tracks and ignores the lift of a mark, since the contract's definition names the tracks alone. UC-11 says more: an answer that holds a person marks every medium of its sequence, and a proposal made before a lift does not count (V5, [D-966](../decisions.md#phase-2-requirements-september-to-november-2026)), so the planner may reconcile the contract with the use case ([D-1114](../decisions.md#how-the-coding-runs)). |
+| Media that never leave | A medium in «Papelera» or erased puts no sequence in the scope and counts none ([D-956](../decisions.md#phase-2-requirements-september-to-november-2026), [D-968](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| The species | A species counts once a species field of a sequence of the scope is Final on it, and each species comes once, in the alphabetical order of its scientific name, with the mark that its row holds. |
+| New reads of Media's view | `MediaView.sequences_in_scope` and `count_in_scope` are built, and `DeploymentView.offsets_in_scope` gives the deployments of the scope with their clocks' offsets; a deployment or a survey that a coordinator deleted stays out ([D-390](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+
 ## How a query travels
 
 A query reads the module's read models and changes nothing. The following steps follow `get_open_assignment` (UC-01):

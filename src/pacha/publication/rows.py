@@ -369,6 +369,28 @@ class ObservationRow:  # pylint: disable=too-many-instance-attributes  # One per
 
 
 @dataclass(frozen=True, slots=True)
+class LeftOutFacts:
+    """What the reads kept out of one package, and that no row of the package shows.
+
+    The preview of an export counts these beside the files that stay out (UC-11 main.2).
+
+    Attributes:
+        trashed_media: The media of the package's deployments that lie in «Papelera» or are
+            erased, which go into no package (D-956, D-968).
+        restricted_fields: The restricted fields that the package's sequences hold, each named
+            once, whose values stay out of every package (D-360, D-955). The preview counts the
+            union over the packages, so a field that two packages hold counts once.
+        sequences_below_level: How many sequences of the package hold at least one readable field
+            that gives no value at the export's level, such as a field that is not yet Final
+            (UC-11 main.2).
+    """
+
+    trashed_media: int = 0
+    restricted_fields: frozenset[ObservationFieldId] = frozenset()
+    sequences_below_level: int = 0
+
+
+@dataclass(frozen=True, slots=True)
 class PackageSources:
     """Everything that the builder of one package reads, for the surveys of one sampling design.
 
@@ -381,6 +403,7 @@ class PackageSources:
         sequences: The sequences of those media, in the order of their moments.
         observations: The observations at the level that the reads made, in the order of their
             sequences.
+        left_out: What the reads kept out of the package, which the preview counts.
     """
 
     design: SamplingDesign
@@ -389,6 +412,7 @@ class PackageSources:
     media: tuple[MediumRow, ...]
     sequences: tuple[SequenceRow, ...]
     observations: tuple[ObservationRow, ...]
+    left_out: LeftOutFacts = LeftOutFacts()
 
     @property
     def tag_fields(self) -> frozenset[ObservationFieldId]:

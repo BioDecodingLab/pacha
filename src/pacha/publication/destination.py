@@ -41,7 +41,12 @@ from pacha.publication.domain import ExportDestination
 from pacha.publication.package import Mark, marks_of
 from pacha.publication.staging import StagedPackage, Staging
 from pacha.publication.standard import VERSION as CAMTRAP_DP_VERSION
-from pacha.shared_kernel.dtos import AnalysisInputFile, ExportedPackage, ExportRequest
+from pacha.shared_kernel.dtos import (
+    AnalysisInputFile,
+    ExportedPackage,
+    ExportRequest,
+    ReleaseRecord,
+)
 from pacha.shared_kernel.enumerations import SamplingDesign
 
 SIDECAR: Final = "pacha-package.json"
@@ -304,6 +309,33 @@ def _copy_locked(source: Path, target: Path, password: str) -> None:
         lock_file(path, locked, key, salt, cost=DEFAULT_COST)
 
 
+# A coordinator reads the free room as a drive shows it, in gigabytes of 1024^3 bytes, the unit that
+# D-593 takes for the room that PACHA keeps free (annotation.domain.ROOM_FLOOR_BYTES).
+_GIGABYTE: Final = 1024**3
+
+
+def no_room_error(parent: Path, free: int, needed: int) -> OSError:
+    """Make the error of a destination that cannot take a package, with the room in gigabytes.
+
+    The message gives each size in gigabytes with one decimal, so the coordinator reads «the
+    destination has 5.9 GB free and the package needs 14.0 GB» and can pick a drive with room
+    (UC-11 E6.1). The error carries the code «no space left», which ``stopped_problem`` reads.
+
+    Args:
+        parent: The folder that was to hold the package.
+        free: The bytes that the destination has free.
+        needed: The bytes that the package needs.
+
+    Returns:
+        The error, to raise.
+    """
+    message = (
+        f"the destination has {free / _GIGABYTE:.1f} GB free"
+        f" and the package needs {needed / _GIGABYTE:.1f} GB"
+    )
+    return OSError(errno.ENOSPC, message, str(parent))
+
+
 def _free_name(parent: Path, name: str) -> str:
     """Give a name that no folder of the destination takes yet, so no earlier package is lost."""
     candidate, number = name, 1
@@ -387,8 +419,7 @@ class FolderDestination:
         needed = sum(_size(package.folder, locked=locked) for package in packages)
         free = shutil.disk_usage(parent).free
         if free < needed:
-            message = f"the destination has {free} bytes free and the package needs {needed}"
-            raise OSError(errno.ENOSPC, message, str(parent))
+            raise no_room_error(parent, free, needed)
         made: list[_Hidden] = []
         try:
             for package in packages:
@@ -478,3 +509,17 @@ class FolderDestination:
         """
         del destination  # No analysis input file has been written to any folder yet.
         return []
+
+    # pylint: disable-next=useless-return,redundant-returns-doc  # The port's type allows a record, which the task that writes the files will give.
+    def release_record_at(self, destination: ExportDestination) -> ReleaseRecord | None:
+        """Give the signed record beside a folder's analysis files; no operation writes one yet.
+
+        Args:
+            destination: The folder.
+
+        Returns:
+            Never a record yet, since no folder holds analysis input files until the task that
+            writes them.
+        """
+        del destination  # No analysis input file, and no record beside it, exists yet.
+        return None  # The port's type allows a record, which the writer will give.

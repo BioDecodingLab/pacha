@@ -8,7 +8,7 @@ import datetime as dt
 from dataclasses import dataclass, field
 from typing import Final
 
-from pacha.shared_kernel.dtos import ExclusionCount, MediaSummary, MediaView
+from pacha.shared_kernel.dtos import ExclusionCount, ExportScope, MediaSummary, MediaView
 from pacha.shared_kernel.enumerations import (
     FileState,
     MediaFileStatus,
@@ -36,6 +36,8 @@ class FakeMedia:  # pylint: disable=too-many-instance-attributes  # One fake ser
         here: The sequences whose media this computer holds.
         unrankable: The sequences whose media leave them out of a ranking.
         left_out: The sequences that the media view leaves out of a ranking, for each reason.
+        scope_sequences: The sequences that every export scope reaches, whatever its surveys.
+        scope_media: The media that every export scope reaches, whatever its surveys.
     """
 
     sizes: dict[BatchId, int] = field(default_factory=dict)
@@ -47,6 +49,8 @@ class FakeMedia:  # pylint: disable=too-many-instance-attributes  # One fake ser
     here: set[SequenceId] = field(default_factory=set)
     unrankable: set[SequenceId] = field(default_factory=set)
     left_out: dict[RankingExclusionReason, set[SequenceId]] = field(default_factory=dict)
+    scope_sequences: set[SequenceId] = field(default_factory=set)
+    scope_media: set[MediaId] = field(default_factory=set)
 
     def rankable(self, sequences: list[SequenceId]) -> set[SequenceId]:
         """Keep the sequences that the test did not mark as left out of a ranking."""
@@ -116,6 +120,16 @@ class FakeMedia:  # pylint: disable=too-many-instance-attributes  # One fake ser
             )
             for medium in self.orders.get(sequence, ())
         ]
+
+    def sequences_in_scope(self, scope: ExportScope) -> set[SequenceId]:
+        """Give the sequences that the test put in every scope."""
+        del scope  # The fake reaches the same sequences for every scope.
+        return set(self.scope_sequences)
+
+    def count_in_scope(self, media: frozenset[MediaId], scope: ExportScope) -> int:
+        """Count the media that the test put in every scope."""
+        del scope  # The fake reaches the same media for every scope.
+        return len(media & self.scope_media)
 
     def holds_here(self, sequence: SequenceId) -> bool:
         """Tell whether the test put this sequence's media on this computer."""
