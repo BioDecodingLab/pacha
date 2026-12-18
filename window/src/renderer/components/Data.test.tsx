@@ -296,4 +296,19 @@ describe('StatCard and EmptyState', () => {
 
     expect(screen.getByRole('heading', { level: 4, name: 'Sin lotes' })).toBeInTheDocument();
   });
+
+  it('draws the picture of a frame in place of the green circle, and hides it from a reader', () => {
+    const { container } = render(
+      <EmptyState illustration={<span>imagen</span>} title="Sin modelos" headingLevel={2}>
+        Importa uno.
+      </EmptyState>,
+    );
+
+    expect(container.querySelector('.empty-state__icon')).toBeNull();
+    expect(container.querySelector('.empty-state__illustration')).toHaveAttribute(
+      'aria-hidden',
+      'true',
+    );
+    expect(screen.getByText('imagen')).toBeInTheDocument();
+  });
 });

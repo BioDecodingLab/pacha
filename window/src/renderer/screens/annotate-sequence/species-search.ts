@@ -7,6 +7,7 @@
  */
 
 import type { components } from '../../../shared/api/schema.ts';
+import { foldText } from '../../text/fold-text.ts';
 import { choiceName, type ChoiceView, type TaxonRank } from './answer-draft.ts';
 import { RANK_WORDS } from './answer-texts.ts';
 
@@ -17,17 +18,6 @@ export const RESULT_LIMIT = 30;
 
 /** The most recent answers that the panel offers as chips. */
 export const RECENT_LIMIT = 5;
-
-/**
- * Writes a text the way the search compares it: without capitals and without accents, so
- * «Águila» matches «aguila» and «Tapir» matches «TAPIR».
- *
- * @param text - Any text.
- * @returns The text in lower case, without diacritical marks.
- */
-export function foldText(text: string): string {
-  return text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
-}
 
 function wordsOf(choice: ChoiceView): string {
   const names = [

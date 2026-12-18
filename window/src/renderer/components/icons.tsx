@@ -19,6 +19,10 @@ const GLYPH_PATHS = {
   'arrow-u-up-left': 'M9 14L4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3',
   'arrows-clockwise':
     'M16.5 9.75H21v-4.5M21 9.75l-2.64-2.64a9 9 0 0 0-12.72 0M7.5 14.25H3v4.5M3 14.25l2.64 2.64a9 9 0 0 0 12.72 0',
+  'bounding-box':
+    'M7 7h10v10H7zM3.5 3.5h3v3h-3zM17.5 3.5h3v3h-3zM3.5 17.5h3v3h-3zM17.5 17.5h3v3h-3z',
+  brain:
+    'M12 5v14M12 5a3 3 0 0 0-5.5-1.5A3 3 0 0 0 4 8.5a3 3 0 0 0-1 3.5 3 3 0 0 0 1.5 2.5A3 3 0 0 0 7 19a3 3 0 0 0 5 0M12 5a3 3 0 0 1 5.5-1.5A3 3 0 0 1 20 8.5a3 3 0 0 1 1 3.5 3 3 0 0 1-1.5 2.5A3 3 0 0 1 17 19a3 3 0 0 1-5 0',
   calendar: 'M4 6h16v14H4zM4 10h16M8 3v5M16 3v5',
   camera: 'M4 8h3l2-3h6l2 3h3v11H4zM12 17a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z',
   'caret-down': 'M6 9l6 6 6-6',
@@ -33,6 +37,7 @@ const GLYPH_PATHS = {
   clock: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3.5 2',
   close: 'M6 6l12 12M18 6L6 18',
   'corners-out': 'M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5',
+  cpu: 'M7 7h10v10H7zM10 10h4v4h-4zM9 3v4M15 3v4M9 17v4M15 17v4M3 9h4M3 15h4M17 9h4M17 15h4',
   download: 'M12 4v12M7 11l5 5 5-5M4 16v4h16v-4',
   eye: 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
   film: 'M4 5h16v14H4zM8 5v14M16 5v14M4 9h4M4 15h4M16 9h4M16 15h4',

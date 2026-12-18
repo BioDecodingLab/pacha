@@ -1,0 +1,126 @@
+/*
+ * The models screen of Figma frames 60:4739, 249:42604 and 136:13650 (D-1117). Every colour is a
+ * token of the design system, so the dark mode follows by itself.
+ */
+
+.models {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  padding: 28px 32px 40px;
+}
+
+/* The narrow window of D-403 keeps one column with the Figma's 16 px margins. */
+@media (width < 1024px) {
+  .models {
+    padding: 20px 16px 32px;
+  }
+}
+
+.models__loading {
+  margin: 0;
+  font: var(--text-cuerpo-14-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+.models__failure {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: flex-start;
+}
+
+.models__tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+
+.models__search {
+  width: 240px;
+}
+
+/* The frame's rows are 54 px high with a second line, against the design system's 62 px. */
+.models__list .data-table__cell {
+  height: 54px;
+  padding-block: 7px;
+}
+
+/* The model's name and its kind are one button, so one press chooses the row. */
+.models__open {
+  display: block;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  color: var(--color-neutros-tinta);
+  background: none;
+  text-align: start;
+  cursor: pointer;
+}
+
+.models__open[aria-pressed='true'] .data-cell__main {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.models__open:focus-visible {
+  outline: 2px solid var(--color-marca-bosque);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* The card of frame 136:13650, 400 px high, whose picture starts 72 px below its top edge: 24 px
+   here and the empty state's own 48 px. */
+.models__empty {
+  min-height: 400px;
+  padding-block: 24px;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: var(--radius-card);
+  background: var(--color-neutros-superficie);
+  box-shadow: var(--shadow-sombra-tarjeta);
+}
+
+/* The explanation of frame 136:13650 runs 513 px on its first line and breaks after «lleguen
+   con», so this card widens the design system's column of 460 px to 520 px (D-1117). */
+.models__empty .empty-state__text {
+  max-width: 520px;
+}
+
+/* Three tiles of 62 px that overlap by 14 px, as the frame draws the detector, the box and the
+   species. Each tone pairs a pale fill with an ink of at least 3:1 (D-1106). */
+.models__tiles {
+  display: inline-flex;
+}
+
+.models__tile {
+  display: inline-flex;
+  flex: none;
+  width: 62px;
+  height: 62px;
+  /* The stand-in strokes fill 20 of the 24 units of their view box, so a box of 32 px gives the
+     chip the 27 px of ink that frame 136:13650 draws. */
+  padding: 15px;
+  border-radius: var(--radius-card);
+  color: var(--tile-ink);
+  background: var(--tile-bg);
+}
+
+.models__tile + .models__tile {
+  margin-inline-start: -14px;
+}
+
+.models__tile--violet {
+  --tile-bg: var(--color-estados-violeta-suave);
+  --tile-ink: var(--color-estados-violeta-tinta);
+}
+
+.models__tile--info {
+  --tile-bg: var(--color-estados-informacion-suave);
+  --tile-ink: var(--color-estados-informacion-tinta);
+}
+
+.models__tile--success {
+  --tile-bg: var(--color-estados-exito);
+  --tile-ink: var(--color-estados-exito-tinta);
+}

@@ -50,7 +50,7 @@ The following table lists the components. A screen gives each one its icon as a 
 | Slider | `Slider.tsx`, `slider.css` | «Deslizador» [72:620] | Label, value, bounds, step, how the value is written. A Radix slider. |
 | Figure card, progress bar | `StatCard.tsx`, `stat-card.css`, `ProgressBar.tsx`, `progress-bar.css` | «Sistema de diseño · Datos» [73:218] | Label, icon and tone, figure, note; a bar's label, count, whole and tone. |
 | Data table, pages, filter menu | `DataTable.tsx`, `data-table.css`, `FilterMenu.tsx` | «tabla» [73:370] | Title, tools, columns with their Figma widths, rows, empty state, foot; current page; ticked values. The filter is a Radix menu. |
-| Empty state | `EmptyState.tsx`, `empty-state.css` | «estado vacío» [73:443] | Icon, title and its heading level, explanation, action. |
+| Empty state | `EmptyState.tsx`, `empty-state.css` | «estado vacío» [73:443] | Icon or a picture of the frame's own, title and its heading level, explanation, action. |
 | Dialog | `ConfirmDialog.tsx`, `dialog.css` | «Sistema de diseño · Diálogos y avisos» [78:9970] | Plain or destructive, icon, title, consequence, decision, the name to type, busy. A Radix dialog. |
 | Band | `Banner.tsx`, `banner.css` | «Avisos breves y bandas» [78:10045] | Four tones, icon, text, role. |
 | Brief notices | `BriefNotices.tsx`, `notice.css` | «Aviso breve · guardado» [178:15231] | `useBriefNotices().show` with a text, an icon and an optional action. Radix toasts. |

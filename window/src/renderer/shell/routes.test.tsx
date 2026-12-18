@@ -94,6 +94,23 @@ describe('trailOf', () => {
     ]);
   });
 
+  it('names the screen by its own crumb when the route sets one, as «Modelos › Registro»', () => {
+    const models = { ...route('modelos', ScreenGroup.Models, 'Modelos'), crumb: 'Registro' };
+
+    expect(trailOf(models)).toEqual([{ label: 'Modelos' }, { label: 'Registro' }]);
+  });
+
+  it('gives the models screen its entry in the group «Modelos» and its crumb (frame 60:4739)', () => {
+    const models = new RouteTable(ROUTES).find(screenId('modelos'));
+
+    expect(models?.group).toBe(ScreenGroup.Models);
+    expect(models?.label).toBe('Modelos');
+    expect(models === undefined ? [] : trailOf(models)).toEqual([
+      { label: 'Modelos' },
+      { label: 'Registro' },
+    ]);
+  });
+
   it('keeps an unlisted screen out of the sidebar and off the start, yet finds it by address', () => {
     const notices = { ...route('avisos', ScreenGroup.MyWork, 'Avisos'), listed: false };
     const table = new RouteTable([notices, route('inicio', ScreenGroup.MyWork, 'Inicio')]);
