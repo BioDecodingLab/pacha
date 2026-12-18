@@ -452,34 +452,60 @@ def fit_of(
     """
     if period.end <= period.start:
         return PeriodFit.NO_NIGHT
-    first = local_date(deployment.start, utc_offset)
-    last = local_date(deployment.end or now, utc_offset)
-    if period.start < first or period.end > last:
+    if falls_outside(period, deployment, utc_offset, now):
         return PeriodFit.OUTSIDE
     return PeriodFit.INSIDE
+
+
+def falls_outside(
+    period: Period, deployment: Interval[dt.datetime], utc_offset: dt.timedelta, now: dt.datetime
+) -> bool:
+    """Tell whether a day of a period falls before a deployment's placement or after its end.
+
+    The answer reads the days alone, whatever the nights they cover, so a period of one day, or one
+    whose last day comes before its first, still falls outside a deployment that its days miss
+    (I-09, UC-13 E12.1).
+
+    Args:
+        period: The days that the coordinator gave.
+        deployment: The deployment's period; an open one runs up to now.
+        utc_offset: The deployment's offset from UTC.
+        now: The trusted clock's time.
+
+    Returns:
+        True when the first day comes before the placement's day or the last day comes after the
+        end's day, or after today while the deployment runs.
+    """
+    first = local_date(deployment.start, utc_offset)
+    last = local_date(deployment.end or now, utc_offset)
+    return period.start < first or period.end > last
 
 
 def stay_in(
     period: Period, deployment: Interval[dt.datetime], utc_offset: dt.timedelta
 ) -> Interval[dt.datetime]:
-    """Give the instants of a period of days that fits its deployment (see fit_of).
+    """Give the instants of the days that a coordinator typed for a deployment's period.
 
     The instants run from the place's midnight that starts the first day to the one that starts
-    the last day, so nights_in gives the period's nights. They start no earlier than the
-    deployment: a camera placed at 09:00 on a day that another deployment of it ended at 08:00
-    leaves that earlier deployment's morning out of the period (I-06).
+    the last day, so nights_in gives the period's nights. A period that lies outside the
+    deployment keeps its days whole, so one that runs past the end still meets the camera's next
+    deployment (UC-13 E12.1). A period that starts on the deployment's first day or later starts
+    no earlier than the deployment: a camera placed at 09:00 on a day that another deployment of
+    it ended at 08:00 leaves that earlier deployment's morning out of the period (I-06).
 
     Args:
-        period: The days, which fit_of found INSIDE the deployment.
+        period: The days, whatever their fit (see fit_of); the last day comes after the first.
         deployment: The deployment's period.
         utc_offset: The deployment's offset from UTC.
 
     Returns:
-        The period's instants, which end at or before the deployment's end.
+        The period's instants.
     """
     zone = dt.timezone(utc_offset)
     start = dt.datetime.combine(period.start, dt.time(), tzinfo=zone)
     end = dt.datetime.combine(period.end, dt.time(), tzinfo=zone)
+    if period.start < local_date(deployment.start, utc_offset):
+        return Interval(start, end)
     return Interval(max(start, deployment.start), end)
 
 
@@ -652,6 +678,10 @@ class UndoChange(StrEnum):
     IDENTIFIER_RETURNS = "identifier_returns"
     DEPLOYMENTS_STOP_COUNTING = "deployments_stop_counting"
     TRAP_NIGHTS_STOP_COUNTING = "trap_nights_stop_counting"
+    # A deployment's restore may have given it an end and another code (UC-13 E13, D-711).
+    END_RETURNS = "end_returns"
+    END_RETURNS_OPEN = "end_returns_open"
+    CODE_RETURNS = "code_returns"
 
 
 class UndoBlocker(StrEnum):

@@ -2,9 +2,12 @@
 
 Flows V8, V15, E9, E10 and E11 run against the register's own file and a fake Epicollect project.
 E8 runs to the step that reads the connected form while the project cannot be reached, and
-reports pending there (point QFR4-12 of docs/design/field-register.md). Every other flow of UC-13
-waits for an operation that no merged task has built, such as get_deployment, and the scenario
-rules report it pending before any step reaches this binding.
+reports pending there (point QFR4-12 of docs/design/field-register.md). The flows that read
+deployments, their checks and their restores run through uc_13_deployments.py. Each flow in
+``_WAITING`` reports pending with what it waits for: main-retrieve waits for the nights marked
+«hora no recuperable», and the other flows for the tasks that bind their steps. The scenario
+rules report a flow pending before any step reaches this binding when it names a skeleton
+operation, as V1, V5, V7 and V12 do with the effort report and the camera operation matrix.
 """
 
 # pylint: disable=duplicate-code  # Every binding reads its steps in the same shape.
@@ -52,6 +55,7 @@ from tests.contract_bindings.field_register.epicollect import (
     visit_entry,
 )
 from tests.contract_bindings.field_register.import_queries import FORM
+from tests.scenario_bindings.field_register.uc_13_deployments import FLOWS, DeploymentFlows
 from tests.support.field_register import (
     COORDINATOR,
     KEY,
@@ -60,6 +64,21 @@ from tests.support.field_register import (
     typed_time,
 )
 
+_WAITING: Final = {
+    "main-retrieve": "the nights marked «hora no recuperable», which no merged task derives",
+    "V3": "its steps, which a later task binds",
+    "V4": "its steps, which a later task binds",
+    "V6": "its steps, which a later task binds",
+    "V9": "its steps, which a later task binds",
+    "V11": "its steps, which a later task binds",
+    "V13": "its steps, which a later task binds",
+    "V14": "its steps, which a later task binds",
+    "V16": "its steps, which a later task binds",
+    "E6": "the card import of Media, which no merged task binds",
+    "E14": "its steps, which a later task binds",
+    "E15": "its steps, which a later task binds",
+}
+"""The flows that this binding leaves pending, each with what it waits for (FRQ3-10)."""
 _REGISTRY: Final[list[tuple[Keyword, re.Pattern[str], Callable[..., None]]]] = []
 _OFFSET: Final = dt.timedelta(hours=-5)
 _MATCHED: Final = frozenset(
@@ -95,9 +114,11 @@ class ManageDeploymentsWorld:
             other spellings.
         matrix: The spreadsheet that the coordinator gave.
         export: The export of the project that the coordinator gave.
+        flows: The steps of the flows that read deployments, in uc_13_deployments.py.
     """
 
     register: RegisterWorld
+    flows: DeploymentFlows
     refused: Exception | None = None
     preview: ImportPreview | None = None
     lists: tuple[int, int, int, int] = (0, 0, 0, 0)
@@ -122,6 +143,13 @@ class ManageDeploymentsWorld:
         return self.register.snapshot()
 
     def _run(self, keyword: Keyword, step: Step) -> None:
+        if step.flow in FLOWS:
+            self.flows.run(keyword, step)
+            return
+        if step.flow in _WAITING:
+            pytest.skip(
+                f"{PENDING} UC-13 flow {step.flow} waits for {_WAITING[step.flow]} (uc_13.py)"
+            )
         for registered, pattern, method in _REGISTRY:
             found = pattern.fullmatch(step.text)
             if registered is keyword and found is not None:
@@ -612,4 +640,4 @@ def open_world(folder: Path) -> Iterator[ManageDeploymentsWorld]:
         The world.
     """
     with RegisterWorld.open(folder) as register:
-        yield ManageDeploymentsWorld(register)
+        yield ManageDeploymentsWorld(register, DeploymentFlows(register))

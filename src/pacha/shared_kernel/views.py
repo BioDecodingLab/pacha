@@ -2729,13 +2729,23 @@ class MediaView(ReadOnlyView):
         raise NotImplementedError
 
     def media_count(self, deployment: DeploymentId) -> int:
-        """Reads data that another module offers through this read-only view.
+        """Count the photos and videos that the deployment holds.
+
+        Every medium counts whatever the state of its file, since a file in the recycle bin or
+        erased keeps its record and its link to the deployment (D-956). The Field register reads
+        the count to warn before a deletion and to decide what an undo may change.
 
         Steps that call it: undo_last_camera_event 7, delete_deployment 3, get_undo_preview 3.2,
         get_undo_refusal 3.1, get_deployment 4.1, get_reopen_offer 3.1, get_restore_outcome 4.1 and
         get_active_deployment 4.1.
+
+        Args:
+            deployment: The deployment.
+
+        Returns:
+            The number of its media, zero while none is imported.
         """
-        raise NotImplementedError
+        return self._counted(deployment, None, None)
 
     def first_medium_time(self, deployment: DeploymentId) -> dt.datetime:
         """Reads data that another module offers through this read-only view.
@@ -2815,25 +2825,110 @@ class MediaView(ReadOnlyView):
         )
 
     def photo_count(self, deployment: DeploymentId) -> int:
-        """Reads data that another module offers through this read-only view.
+        """Count the photos that the deployment holds, whatever the state of their files.
 
         Steps that call it: get_deployment_deletion_warning 3.
+
+        Args:
+            deployment: The deployment.
+
+        Returns:
+            The number of photos, zero while none is imported.
         """
-        raise NotImplementedError
+        return self._counted(deployment, MediaKind.STILL, None)
 
     def video_count(self, deployment: DeploymentId) -> int:
-        """Reads data that another module offers through this read-only view.
+        """Count the videos that the deployment holds, whatever the state of their files.
 
         Steps that call it: get_deployment_deletion_warning 4.
+
+        Args:
+            deployment: The deployment.
+
+        Returns:
+            The number of videos, zero while none is imported.
         """
-        raise NotImplementedError
+        return self._counted(deployment, MediaKind.CLIP, None)
 
     def media_count_in(self, deployment: DeploymentId, period: Interval[dt.datetime]) -> int:
-        """Reads data that another module offers through this read-only view.
+        """Count the photos and videos of a deployment whose time falls inside a period.
+
+        The period runs up to its end and leaves the end out, so a medium taken at the end belongs
+        to the next period (UC-13 E12, D-667).
 
         Steps that call it: get_period_without_work_check 3.1.
+
+        Args:
+            deployment: The deployment.
+            period: The period; an open end counts every medium from the start.
+
+        Returns:
+            The number of media, zero when none falls inside.
         """
-        raise NotImplementedError
+        return self._counted(deployment, None, period)
+
+    def photo_count_in(self, deployment: DeploymentId, period: Interval[dt.datetime]) -> int:
+        """Count the photos of a deployment whose time falls inside a period.
+
+        The class diagram gives the check of a period one count of media, while its result has
+        two figures, photos and videos, so the view counts each kind apart (UC-13 E12.1,
+        FRQ3-2 of docs/design/field-register.md).
+
+        Steps that call it: get_period_without_work_check 3.1.
+
+        Args:
+            deployment: The deployment.
+            period: The period, as media_count_in reads it.
+
+        Returns:
+            The number of photos.
+        """
+        return self._counted(deployment, MediaKind.STILL, period)
+
+    def video_count_in(self, deployment: DeploymentId, period: Interval[dt.datetime]) -> int:
+        """Count the videos of a deployment whose time falls inside a period.
+
+        Steps that call it: get_period_without_work_check 3.1.
+
+        Args:
+            deployment: The deployment.
+            period: The period, as media_count_in reads it.
+
+        Returns:
+            The number of videos.
+        """
+        return self._counted(deployment, MediaKind.CLIP, period)
+
+    def _counted(
+        self,
+        deployment: DeploymentId,
+        kind: MediaKind | None,
+        period: Interval[dt.datetime] | None,
+    ) -> int:
+        """Count a deployment's media, narrowed to a kind and to the times inside a period.
+
+        Each instant keeps a fixed text form in UTC that sorts as the instant does
+        (files.to_column), so the text of a time compares as the time does. A narrowing that
+        the caller does not give reads a null parameter, which the statement ignores, so one
+        fixed statement serves every count.
+        """
+        start = None if period is None else to_column(period.start)
+        end = None if period is None or period.end is None else to_column(period.end)
+        ((count,),) = self._owner_file.rows(
+            'SELECT COUNT(*) FROM "card_medium" AS m JOIN "media" AS f ON f."id" = m."id"'
+            ' WHERE m."deployment" = ? AND (? IS NULL OR f."kind" = ?)'
+            ' AND (? IS NULL OR m."timestamp" >= ?) AND (? IS NULL OR m."timestamp" < ?)',
+            (
+                to_column(deployment),
+                None if kind is None else to_column(kind),
+                None if kind is None else to_column(kind),
+                start,
+                start,
+                end,
+                end,
+            ),
+        )
+        return int(count or 0)
 
     def unrecoverable_spans(
         self, deployment: DeploymentId, period: Interval[dt.datetime] | None

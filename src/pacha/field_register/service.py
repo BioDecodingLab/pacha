@@ -33,6 +33,18 @@ from pacha.field_register.camera_views import (
     state_after_undo,
     station_place,
 )
+from pacha.field_register.deployment_views import (
+    camera_settings_of,
+    detection_geometry_of,
+    effort_exclusions,
+    generalised_place,
+    group_of,
+    nights_between_not_counted,
+    period_gone_with_camera,
+    reopen_offered,
+    restore_conflict_list,
+    undo_changes,
+)
 from pacha.field_register.domain import (
     Camera,
     CameraEvent,
@@ -124,6 +136,7 @@ from pacha.field_register.imports import (
     rebuilt_period,
 )
 from pacha.field_register.ports import RegisterPorts
+from pacha.field_register.reactions import worked_without_data
 from pacha.field_register.reads import ReadRecords, TableRegistrations
 from pacha.field_register.records import (
     NOTES_ANSWER,
@@ -142,6 +155,7 @@ from pacha.field_register.rules import (
     RETRIEVALS,
     DatedEvent,
     PeriodFit,
+    StationDeployment,
     UndoBlocker,
     UndoChange,
     allowed_dates,
@@ -154,6 +168,7 @@ from pacha.field_register.rules import (
     end_of_day,
     events_that_stand,
     extent_of,
+    falls_outside,
     fit_of,
     free_name_like,
     generalise_protected,
@@ -169,6 +184,7 @@ from pacha.field_register.rules import (
     nights_inside,
     overlaps,
     owner_code,
+    proposed_previous,
     restore_conflicts,
     stay_in,
     survey_code,
@@ -181,6 +197,7 @@ from pacha.field_register.tables import (
     CameraMakeRow,
     CameraModelRow,
     CameraSpellingRow,
+    CarcassRow,
     ContributorRow,
     DeploymentRow,
     EpicollectConnectionRow,
@@ -214,6 +231,7 @@ from pacha.shared_kernel.dtos import (
     CameraRow,
     CameraStatus,
     CameraSummary,
+    CarcassView,
     CardVisit,
     ChangedQuestion,
     ConflictFix,
@@ -257,6 +275,7 @@ from pacha.shared_kernel.dtos import (
     NewDeployment,
     NewStation,
     NewVisit,
+    OpenBatchHold,
     Period,
     PeriodCheck,
     Position,
@@ -282,7 +301,9 @@ from pacha.shared_kernel.dtos import (
     SurveyDeletionWarning,
     SurveyDeployment,
     SurveyDetail,
+    SurveyEffort,
     SurveyListItem,
+    SurveyPeriod,
     SurveyPeriodCheck,
     SurveyRestoreConflict,
     SurveyRestoreUndoPreview,
@@ -297,6 +318,7 @@ from pacha.shared_kernel.dtos import (
 )
 from pacha.shared_kernel.enumerations import (
     AnswerSource,
+    BlockReason,
     CameraEventKind,
     CameraListKind,
     CameraState,
@@ -1606,7 +1628,11 @@ class FieldRegister:
             set_up_by: x.setupBy (C2.setupBy), coordinators only.
             no_media_reason: x.noMediaReason (C2.noMediaReason).
         """
-        raise NotImplementedError
+        del coordinator  # The local API offers the act only to a coordinator (P1, D-190).
+        with self._own.bound():
+            self._find_camera(camera)
+            active = self._find_active_deployment(camera)
+            return None if active is None else self._detail_of(active, {Role.COORDINATOR})
 
     def get_allowed_event_dates(self, coordinator: PersonId, camera: CameraId) -> AllowedDates:
         """Returns the earliest and latest dates that a new event of the camera may take.
@@ -1749,7 +1775,9 @@ class FieldRegister:
             since: the start of the Active deployment, else the date of the camera's last event
                 (C30.date), empty without either.
         """
-        raise NotImplementedError
+        del coordinator  # The local API offers the act only to a coordinator (P1, D-190).
+        with self._own.bound():
+            return self._camera_status(camera)
 
     def get_card_visit(self, coordinator: PersonId, card_folder: str) -> CardVisit:
         """Returns the visit that the card folder belongs to.
@@ -1862,7 +1890,14 @@ class FieldRegister:
             set_up_by: x.setupBy (C2.setupBy), coordinators only.
             no_media_reason: x.noMediaReason (C2.noMediaReason).
         """
-        raise NotImplementedError
+        roles = self._ports.people.roles_in_force(member)
+        with self._own.bound():
+            current = self._find_deployment(deployment)
+            detail = self._detail_of(current, roles)
+        # Her next change of the deployment compares with the version she reads here, so a change
+        # that another coordinator saved meanwhile is shown first (UC-13 E7).
+        self._reads.note(member, deployment, current.record)
+        return detail
 
     def get_deployment_deletion_warning(
         self, coordinator: PersonId, deployment: DeploymentId
@@ -1887,7 +1922,16 @@ class FieldRegister:
             open_batch_holds: for each open batch, its code and how many of the deployment's
                 sequences it holds (BC1 view, D-671).
         """
-        raise NotImplementedError
+        del coordinator  # The local API offers the act only to a coordinator (P1, D-190).
+        with self._own.bound():
+            self._find_deployment(deployment)
+        media, work = self._ports.media, self._ports.work
+        return DeploymentDeletionWarning(
+            photo_count=media.photo_count(deployment),
+            video_count=media.video_count(deployment),
+            answer_count=work.answer_count(deployment),
+            open_batch_holds=tuple(sorted(work.open_batch_holds(deployment), key=_by_batch)),
+        )
 
     def get_deployment_group(
         self, coordinator: PersonId, deployment: DeploymentId
@@ -1912,7 +1956,10 @@ class FieldRegister:
             nights_between_not_counted: the nights between one deployment of the group and the next,
                 which do not count (UC-13 V1.4).
         """
-        raise NotImplementedError
+        roles = self._ports.people.roles_in_force(coordinator)
+        with self._own.bound():
+            group = self._group_of(self._find_deployment(deployment))
+            return self._group_view(group, roles)
 
     def get_deployment_status(self, member: PersonId, deployment: DeploymentId) -> DeploymentStatus:
         """Returns the deployment as it is now: its state, its dates and whether it was deleted.
@@ -2301,7 +2348,38 @@ class FieldRegister:
             video_count: the videos inside the period (BC5 view, D-667).
             nights_left_out: the nights the period covers, which leave the effort (D-667).
         """
-        raise NotImplementedError
+        roles = self._ports.people.roles_in_force(coordinator)
+        with self._own.bound():
+            current = self._find_deployment(deployment)
+            now = self._ports.clock.now()
+            outside = falls_outside(period, current.period, current.utc_offset, now)
+            if fit_of(period, current.period, current.utc_offset, now) is PeriodFit.NO_NIGHT:
+                # A period whose last day does not come after its first holds no instant, so it
+                # meets no deployment, covers no medium and leaves no night out (UC-13 E12). Its
+                # days still lie inside the deployment or outside it, which the contract reports
+                # whatever the nights, so the screen warns of days outside before the coordinator
+                # corrects the end (UC-13 E12.1).
+                return PeriodCheck(
+                    outside_deployment=outside,
+                    overlapping_deployment=None,
+                    photo_count=0,
+                    video_count=0,
+                    nights_left_out=0,
+                )
+            # Each figure reads the days as typed, whatever their fit, so a period that runs past
+            # the end names the camera's next deployment, which I-06 keeps clear of the days
+            # inside this one (UC-13 E12.1).
+            stay = stay_in(period, current.period, current.utc_offset)
+            overlapped = self._overlapped_by(current.camera, stay, current.id)
+            return PeriodCheck(
+                outside_deployment=outside,
+                overlapping_deployment=(
+                    None if overlapped is None else self._deployment_summary(overlapped, roles)
+                ),
+                photo_count=self._ports.media.photo_count_in(deployment, stay),
+                video_count=self._ports.media.video_count_in(deployment, stay),
+                nights_left_out=nights_in(stay, current.utc_offset),
+            )
 
     def get_proposed_previous_deployment(
         self, coordinator: PersonId, camera: CameraId, station: StationId, start: dt.datetime
@@ -2328,7 +2406,30 @@ class FieldRegister:
                 D-979).
             station_deployments: the station's deployments (A31), each as a DeploymentSummary.
         """
-        raise NotImplementedError
+        roles = self._ports.people.roles_in_force(coordinator)
+        with self._own.bound():
+            self._find_camera(camera)
+            self._find_station(station)
+            just_recorded = self._find_deployment_at(camera, station, start)
+            if just_recorded is None:
+                # The contract has no precondition for it, yet the result names the deployment
+                # just recorded, so a call without one answers 404 as an unknown identifier does.
+                message = f"no deployment of camera {camera} at station {station} starts at {start}"
+                raise UnknownIdentifierError(message)
+            others = sorted(
+                (x for x in self._live_deployments_at(station) if x.id != just_recorded.id),
+                key=_by_start,
+            )
+            chosen = proposed_previous(
+                camera, start, [StationDeployment(x.id, x.camera, x.period) for x in others]
+            )
+            return ProposedPreviousDeployment(
+                new_deployment=just_recorded.id,
+                proposed=next(
+                    (self._deployment_summary(x, roles) for x in others if x.id == chosen), None
+                ),
+                station_deployments=tuple(self._deployment_summary(x, roles) for x in others),
+            )
 
     def get_register_erasure_preview(self, coordinator: PersonId) -> RegisterErasurePreview:
         """Returns what erasing the notes of the register would remove.
@@ -2396,7 +2497,25 @@ class FieldRegister:
             replaced_camera_status: the camera's state and station, as get_camera_status gives them
                 (UC-13 E1.1, V17.1).
         """
-        raise NotImplementedError
+        roles = self._ports.people.roles_in_force(coordinator)
+        with self._own.bound():
+            current = self._find_deployment(deployment)
+            replaced = self._find_previous_deployment(deployment)
+            media = self._ports.media.media_count(deployment)
+            last = None if replaced is None else last_event(self._camera_events(replaced.camera))
+            status = None if replaced is None else self._camera_status(replaced.camera)
+            free = replaced is None or self._find_active_deployment(replaced.camera) is None
+            shown = None if replaced is None else self._deployment_summary(replaced, roles)
+        offered = reopen_offered(
+            deployment=current,
+            media_count=media,
+            replaced=replaced,
+            last_event_of_replaced_camera=None if last is None else last.id,
+            replaced_camera_free=free,
+        )
+        return ReopenOffer(
+            replaced_deployment=shown, offer_available=offered, replaced_camera_status=status
+        )
 
     def get_restore_outcome(
         self, coordinator: PersonId, deployment: DeploymentId
@@ -2423,7 +2542,27 @@ class FieldRegister:
             undo_blocked_by: the acts that block the undo, such as a period without work recorded
                 since (D-674).
         """
-        raise NotImplementedError
+        del coordinator  # The local API offers the act only to a coordinator (P1, D-190).
+        with self._own.bound():
+            current = self._find_deployment(deployment)
+            detail = self._detail_of(current, {Role.COORDINATOR})
+            standing = None
+            if current.standing_restore is not None:
+                standing = StandingRestore.from_text(current.standing_restore)
+            blocked = standing is not None and self._deployment_restore_has_dependents(deployment)
+        if standing is None:
+            # A deployment that no restore stands behind has nothing to undo (UC-13 V10.2).
+            return RestoreOutcome(
+                deployment=detail, undo_available=False, undo_changes=(), undo_blocked_by=()
+            )
+        return RestoreOutcome(
+            deployment=detail,
+            undo_available=not blocked,
+            undo_changes=undo_changes(standing, current),
+            # BlockReason names one act, the period without work of V10.3, so every record made
+            # after the restore shows as that act (FRQ3-9 of docs/design/field-register.md).
+            undo_blocked_by=(BlockReason.PERIOD_WITHOUT_WORK_RECORDED,) if blocked else (),
+        )
 
     def get_restore_undo_preview(
         self, coordinator: PersonId, camera: CameraId
@@ -2684,7 +2823,17 @@ class FieldRegister:
             nights_outside_all_surveys: the nights between start and end that fall outside every
                 survey's period (D-609).
         """
-        raise NotImplementedError
+        del coordinator  # The local API offers the act only to a coordinator (P1, D-190).
+        with self._own.bound():
+            found = sorted(self._find_surveys(surveys), key=_by_name)
+            outside = self._nights_outside(start, end, surveys)
+        return SurveyPeriodCheck(
+            survey_periods=tuple(
+                SurveyPeriod(survey=x.id, survey_name=x.name, period=_shown_period(x.period))
+                for x in found
+            ),
+            nights_outside_all_surveys=outside,
+        )
 
     def get_survey_restore_undo_preview(
         self, coordinator: PersonId, survey: SurveyId
@@ -3083,7 +3232,9 @@ class FieldRegister:
             distance: the distance to the nearest other deployment of the surveys, for the far case
                 only.
         """
-        raise NotImplementedError
+        del coordinator  # The local API offers the act only to a coordinator (P1, D-190).
+        with self._own.bound():
+            return self._coordinate_problems(coordinates, surveys)
 
     def list_date_conflicts(self, coordinator: PersonId, dates: DatesToCheck) -> list[DateConflict]:
         """Lists the clashes between the given dates and the camera's other deployments.
@@ -3102,7 +3253,27 @@ class FieldRegister:
             conflicting_deployment: the other deployment of the camera that the period overlaps, as
                 a DeploymentSummary, empty for the other kinds.
         """
-        raise NotImplementedError
+        roles = self._ports.people.roles_in_force(coordinator)
+        with self._own.bound():
+            found = self._date_conflicts(dates)
+            overlapped = None
+            if dates.start is not None:
+                wanted = Interval(dates.start, dates.end)
+                overlapped = self._overlapped_by(dates.camera, wanted, dates.deployment)
+            # The commands only need to know that a clash exists; the screen names the deployment
+            # that the period overlaps (UC-13 E2.1).
+            return [
+                DateConflict(
+                    kind=conflict.kind,
+                    conflicting_deployment=(
+                        self._deployment_summary(overlapped, roles)
+                        if conflict.kind is DateConflictKind.OVERLAPS_OTHER_DEPLOYMENT
+                        and overlapped is not None
+                        else None
+                    ),
+                )
+                for conflict in found
+            ]
 
     def list_deleted_cameras(self, coordinator: PersonId) -> list[DeletedCameraOffer]:
         """Lists the deleted cameras that can be restored, each marked when the restore needs a fix.
@@ -3148,7 +3319,16 @@ class FieldRegister:
                 lost or retired, the period overlaps another deployment, or another deployment uses
                 the code (D-674).
         """
-        raise NotImplementedError
+        roles = self._ports.people.roles_in_force(coordinator)
+        with self._own.bound():
+            deleted = sorted(self._find_deleted_deployments(), key=_latest_deleted_deployment)
+            return [
+                DeletedDeploymentOffer(
+                    deployment=self._deployment_summary(x, roles),
+                    needs_fix=bool(self._deployment_restore_conflicts(x)),
+                )
+                for x in deleted
+            ]
 
     def list_deleted_surveys(self, coordinator: PersonId) -> list[DeletedSurveyItem]:
         """Lists the surveys that were deleted and can be restored.
@@ -3251,7 +3431,14 @@ class FieldRegister:
             proposed_fix: an end of the restored deployment before the conflict, or another code
                 (D-674).
         """
-        raise NotImplementedError
+        del coordinator  # The local API offers the act only to a coordinator (P1, D-190).
+        with self._own.bound():
+            found = self._find_deployment(deployment)
+            if found.deleted_at is None:
+                # P2 offers only a deleted deployment. One that came back has no conflict, since
+                # nothing stops it from being there (UC-13 V10).
+                return []
+            return self._deployment_restore_conflicts(found)
 
     def list_deployments(
         self,
@@ -3281,7 +3468,10 @@ class FieldRegister:
             state: x.state (C2.state, derived).
             trap_nights: x.trapNights (C2.trapNights, derived).
         """
-        raise NotImplementedError
+        roles = self._ports.people.roles_in_force(member)
+        with self._own.bound():
+            found = sorted(self._find_deployments(filter), key=_by_start)
+            return [self._shown_summary(x, roles) for x in found]
 
     def list_deployments_naming_camera(
         self, coordinator: PersonId, camera: CameraId
@@ -5263,12 +5453,7 @@ class FieldRegister:
                 found.append(DateConflictKind.VISIT_AFTER_END)
         if dates.start is not None:
             wanted = Interval(dates.start, dates.end)
-            others = DeploymentRow.select().where(
-                (DeploymentRow.camera == str(dates.camera))
-                & DeploymentRow.deleted_at.is_null()
-                & (DeploymentRow.id != str(dates.deployment))
-            )
-            if any(overlaps(wanted, entity_of(Deployment, row).period) for row in others):
+            if self._overlapped_by(dates.camera, wanted, dates.deployment) is not None:
                 found.append(DateConflictKind.OVERLAPS_OTHER_DEPLOYMENT)
         # The summary of the conflicting deployment belongs to the queries of UC-13, which the
         # window calls; a command only needs to know that a conflict exists.
@@ -5767,7 +5952,8 @@ class FieldRegister:
     def _find_entry_of(self, visit: VisitId) -> EpicollectEntry | None:
         """Basic query: returns stored data and changes nothing.
 
-        Steps that call it: confirm_visit_changes 7.
+        Steps that call it: confirm_visit_changes 7. get_deployment also calls it, through
+        _visit_view_for, for each visit that it shows.
         """
         found = EpicollectEntryRow.get_or_none(EpicollectEntryRow.visit == str(visit))
         return None if found is None else entity_of(EpicollectEntry, found)
@@ -5933,9 +6119,19 @@ class FieldRegister:
     def _nights_inside(self, deployment: Deployment, period: Interval[dt.date]) -> int:
         """Count the worked nights of one deployment that fall inside a survey's period (D-609).
 
-        A period without work leaves its nights out (D-648). The other nights that UC-22 leaves
-        out wait for the effort task (FR8-4 of docs/design/field-register.md). An open deployment
-        counts up to today, as FR1-9 does.
+        The nights that the effort leaves out do not count: a period without work (D-648), the
+        period of a lost or unreadable card, and that of a card gone with a lost camera (D-668).
+        The nights marked «hora no recuperable» wait for the task that marks them (FRQ3-4 of
+        docs/design/field-register.md). An open deployment counts up to today, as FR1-9 does.
+        """
+        return nights_inside(self._worked_nights(deployment), period)
+
+    def _worked_nights(self, deployment: Deployment) -> list[dt.date]:
+        """Give the nights of a deployment on which the camera worked and the effort counts.
+
+        Each night is the local day on whose evening it starts. A deployment's trap-nights are
+        the number of these nights (C2.trapNights), and the register derives them whenever
+        a query asks, because no record keeps them.
         """
         offset = deployment.utc_offset
         end = deployment.period.end or self._ports.clock.now()
@@ -5947,8 +6143,12 @@ class FieldRegister:
             # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
             for row in idle
         ]
+        days += [_local_days(x.period, offset) for x in worked_without_data(deployment.id)]
+        gone = period_gone_with_camera(deployment, self._visits_of(deployment))
+        if gone is not None:
+            days.append(_local_days(gone, offset))
         first = local_date(deployment.period.start, offset)
-        return nights_inside(working_nights(first, local_date(end, offset), days), period)
+        return working_nights(first, local_date(end, offset), days)
 
     def _deleted_among(self, surveys: frozenset[SurveyId]) -> frozenset[SurveyId]:
         """Give the surveys of a set that this computer holds as deleted (D-228).
@@ -6216,7 +6416,7 @@ class FieldRegister:
             start=deployment.period.start,
             end=deployment.period.end,
             state=deployment.state,
-            trap_nights=deployment.trap_nights,
+            trap_nights=len(self._worked_nights(deployment)),
         )
 
     def _place_of(self, station: Station) -> StationPlace:
@@ -6231,6 +6431,246 @@ class FieldRegister:
             exact=station.position,
             location_name=station.location_name,
             habitat=habitat,
+        )
+
+    def _camera_status(self, camera: CameraId) -> CameraStatus:
+        """Give a camera's state and where it stands, or when it last changed (UC-13 E1.1).
+
+        A camera with an Active deployment stands at that deployment's station since the local
+        day it started. Any other camera shows the date of its last event that stands, which
+        the registration gives every camera.
+        """
+        a_camera = self._find_camera(camera)
+        active = self._find_active_deployment(camera)
+        if active is not None:
+            station = self._find_station(active.station).code
+            started = local_date(active.period.start, active.utc_offset)
+            return CameraStatus(camera=camera, state=a_camera.state, station=station, since=started)
+        last = last_event(self._camera_events(camera))
+        since = None if last is None else last.date
+        return CameraStatus(camera=camera, state=a_camera.state, station=None, since=since)
+
+    def _place_for(self, station: Station, roles: set[Role]) -> StationPlace:
+        """Give a station's place as a member with these roles sees it; the widest role wins.
+
+        A coordinator sees the whole place, an expert or a specialist the code, the generalised
+        position and the height band, and any other member the code only (D-354, D-672, D-675).
+        """
+        match _sight_of(roles):
+            case _Sight.EXACT:
+                return self._place_of(station)
+            case _Sight.GENERALISED:
+                return generalised_place(
+                    station.code,
+                    generalised=station.generalised_position,
+                    protected=station.protected_since is not None,
+                    altitude_metres=station.altitude_metres,
+                )
+            case _Sight.NONE:
+                return code_only_place(station.code)
+
+    def _shown_summary(self, deployment: Deployment, roles: set[Role]) -> DeploymentSummary:
+        """Give one deployment as the list of UC-13 shows it to a member with these roles.
+
+        It differs from _deployment_summary, which UC-12's camera page shows, in the place: an
+        expert or a specialist sees the generalised position there too (D-672).
+        """
+        summary = self._deployment_summary(deployment, roles)
+        place = self._place_for(self._find_station(deployment.station), roles)
+        return summary.model_copy(update={"place": place})
+
+    def _live_deployments_at(self, station: StationId) -> list[Deployment]:
+        """Give the deployments at a station that are not deleted."""
+        rows = DeploymentRow.select().where(
+            (DeploymentRow.station == str(station)) & DeploymentRow.deleted_at.is_null()
+        )
+        # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+        return [entity_of(Deployment, row) for row in rows]
+
+    def _overlapped_by(
+        self, camera: CameraId, period: Interval[dt.datetime], own: DeploymentId | None
+    ) -> Deployment | None:
+        """Find the camera's other deployment, not deleted, that a period overlaps (I-06).
+
+        Args:
+            camera: The camera.
+            period: The period that the coordinator typed.
+            own: The deployment that the period belongs to, which never overlaps itself.
+
+        Returns:
+            The earliest such deployment, or None.
+        """
+        others = DeploymentRow.select().where(
+            (DeploymentRow.camera == str(camera))
+            & DeploymentRow.deleted_at.is_null()
+            & (DeploymentRow.id != str(own))
+        )
+        # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+        found = [entity_of(Deployment, row) for row in others]
+        return min((x for x in found if overlaps(period, x.period)), key=_by_start, default=None)
+
+    def _group_of(self, deployment: Deployment) -> list[Deployment]:
+        """Give the deployment group of a deployment, itself included, in the order of time."""
+        station = {x.id: x for x in self._live_deployments_at(deployment.station)}
+        station[deployment.id] = deployment
+        return group_of(deployment.id, station.values())
+
+    def _group_view(self, group: Sequence[Deployment], roles: set[Role]) -> DeploymentGroupView:
+        """Show a deployment group with the nights it records and the nights between (D-198)."""
+        return DeploymentGroupView(
+            deployments=tuple(self._shown_summary(x, roles) for x in group),
+            recording_nights=sum(len(self._worked_nights(x)) for x in group),
+            nights_between_not_counted=nights_between_not_counted(group),
+        )
+
+    def _detail_of(self, deployment: Deployment, roles: set[Role]) -> DeploymentDetail:
+        """Give one deployment as a member with these roles reads it (UC-13 Retrieve, D-672).
+
+        Only a coordinator sees the exact place, the habitat, the answers that the field team
+        typed and who set the camera up. An expert or a specialist reads the visits' standard
+        answers without them (D-650).
+        """
+        station = self._find_station(deployment.station)
+        a_camera = self._find_camera(deployment.camera)
+        coordinator = Role.COORDINATOR in roles
+        key = str(deployment.id)
+        surveys = sorted(self._find_surveys(set(deployment.surveys)), key=_by_name)
+        idle_rows = PeriodWithoutWorkRow.select().where(PeriodWithoutWorkRow.deployment == key)
+        # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+        idle = [entity_of(PeriodWithoutWork, row) for row in idle_rows]
+        visits = self._visits_of(deployment)
+        group = self._group_of(deployment)
+        return DeploymentDetail(
+            deployment=deployment.id,
+            code=deployment.code,
+            camera=deployment.camera,
+            camera_state=a_camera.state,
+            station=deployment.station,
+            place=self._place_for(station, roles),
+            start=deployment.period.start,
+            end=deployment.period.end,
+            end_cause=deployment.end_cause,
+            utc_offset=deployment.utc_offset,
+            state=deployment.state,
+            survey_efforts=tuple(
+                SurveyEffort(
+                    survey=x.id,
+                    survey_name=x.name,
+                    trap_nights=self._nights_inside(deployment, x.period),
+                )
+                for x in surveys
+            ),
+            trap_nights=len(self._worked_nights(deployment)),
+            camera_settings=camera_settings_of(deployment),
+            detection_geometry=detection_geometry_of(deployment),
+            group=self._group_view(group, roles) if len(group) > 1 else None,
+            media_count=self._ports.media.media_count(deployment.id),
+            sequence_counts=tuple(self._ports.work.sequence_counts(deployment.id)),
+            visits=tuple(
+                self._visit_view_for(x, deployment, coordinator=coordinator) for x in visits
+            ),
+            effort_exclusions=effort_exclusions(
+                idle,
+                worked_without_data(deployment.id),
+                deployment.utc_offset,
+                period_gone_with_camera(deployment, visits),
+            ),
+            purposes=self._purposes_of(visits),
+            carcass=self._carcass_of(visits),
+            set_up_by=self._set_up_by(deployment) if coordinator else None,
+            no_media_reason=deployment.no_media_reason,
+        )
+
+    def _visits_of(self, deployment: Deployment) -> list[Visit]:
+        """Give a deployment's visits in the order of their time, the earliest first."""
+        rows = VisitRow.select().where(VisitRow.deployment == str(deployment.id))
+        # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+        return sorted((entity_of(Visit, row) for row in rows), key=lambda x: (x.moment, str(x.id)))
+
+    def _visit_view_for(
+        self, visit: Visit, deployment: Deployment, *, coordinator: bool
+    ) -> VisitView:
+        """Show a visit; the answers that the team typed go to a coordinator only (D-650, D-672).
+
+        Every role sees whether the visit's entry has left Epicollect, since the register keeps
+        a visit that the coordinator kept after the entry's deletion and marks it so (UC-13 V16.5,
+        D-678).
+        """
+        entry = self._find_entry_of(visit.id)
+        shown = _visit_view(
+            visit,
+            deployment.camera,
+            no_longer_in_epicollect=entry is not None and entry.no_longer_in_epicollect,
+        )
+        if not coordinator:
+            return shown
+        rows = KeptAnswerRow.select().where(KeptAnswerRow.visit == str(visit.id))
+        # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+        answers = sorted((row.question, row.text or "") for row in rows)
+        return shown.model_copy(
+            update={
+                "answers": tuple(
+                    EntryAnswer(question=question, answer=text, kept_as_written=True)
+                    for question, text in answers
+                )
+            }
+        )
+
+    def _purposes_of(self, visits: Sequence[Visit]) -> frozenset[str]:
+        """Give the names of the purposes that the visits mark (D-655)."""
+        wanted = [str(visit.id) for visit in visits]
+        links = PurposeVisitsRow.select(PurposeVisitsRow.purpose).where(
+            PurposeVisitsRow.visit.in_(wanted)
+        )
+        named = PurposeRow.select(PurposeRow.name).where(PurposeRow.id.in_(links))
+        # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+        return frozenset(row.name for row in named)
+
+    def _carcass_of(self, visits: Sequence[Visit]) -> CarcassView | None:
+        """Give the carcass of the latest visit that has one, or None (D-655)."""
+        for visit in reversed(visits):
+            row = CarcassRow.get_or_none(CarcassRow.visit == str(visit.id))
+            if row is not None:
+                weight = None if row.weight is None else f"{row.weight:g}"
+                return CarcassView(
+                    supplied=row.supplied, animal=row.animal, weight=weight, state=row.state
+                )
+        return None
+
+    def _set_up_by(self, deployment: Deployment) -> frozenset[str]:
+        """Give the names of who set the camera up, as the register keeps them joined (D-672)."""
+        if deployment.setup_by is None:
+            return frozenset()
+        return frozenset(deployment.setup_by.split("; "))
+
+    def _deployment_restore_conflicts(
+        self, deployment: Deployment
+    ) -> list[DeploymentRestoreConflict]:
+        """Name what keeps a deleted deployment from coming back, each with a fix (D-674).
+
+        The rule that restore_deployment applies after the fixes reads the deployment as it
+        stands, so the list is empty exactly when a restore without fixes succeeds.
+        """
+        a_camera = self._find_camera(deployment.camera)
+        # The deployment is deleted, so it is not among its camera's live deployments.
+        others = self._live_deployments(deployment.camera)
+        taken = _live_codes()
+        kinds = restore_conflicts(
+            deployment.period,
+            deployment.code,
+            camera_registered=a_camera.state is CameraState.REGISTERED,
+            camera_periods=[x.period for x in others],
+            taken=taken,
+        )
+        blocking = self._overlapped_by(deployment.camera, deployment.period, deployment.id)
+        return restore_conflict_list(
+            kinds,
+            deployment=deployment,
+            taken_codes=taken,
+            camera_status=self._camera_status(deployment.camera),
+            blocking=(
+                None if blocking is None else self._deployment_summary(blocking, {Role.COORDINATOR})
+            ),
         )
 
     def _replacing_with_media(self, ended: Deployment | None) -> Deployment | None:
@@ -6300,7 +6740,9 @@ class FieldRegister:
 
         Steps that call it: list_deleted_deployments 2.
         """
-        raise NotImplementedError
+        rows = DeploymentRow.select().where(DeploymentRow.deleted_at.is_null(is_null=False))
+        # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+        return {entity_of(Deployment, row) for row in rows}
 
     def _find_stations(self) -> set[Station]:
         """Basic query: returns stored data and changes nothing.
@@ -7439,9 +7881,31 @@ def _by_identifier(a_camera: Camera) -> tuple[str, str]:
     return (a_camera.identifier, str(a_camera.id))
 
 
-def _by_start(deployment: Deployment) -> tuple[dt.datetime, str]:
-    """Order deployments by their start, the oldest first."""
-    return (deployment.period.start, str(deployment.id))
+def _by_start(deployment: Deployment) -> tuple[dt.datetime, str, str]:
+    """Order deployments by their start, the oldest first, and two that start together by code.
+
+    Two deployments that start together list by code, which the coordinator reads, and not by
+    their random identifiers, whose order she cannot predict.
+    """
+    return (deployment.period.start, deployment.code, str(deployment.id))
+
+
+def _by_name(a_survey: Survey) -> str:
+    """Order surveys by their name, the order in which the screens list them."""
+    return a_survey.name
+
+
+def _by_batch(hold: OpenBatchHold) -> str:
+    """Order the open batches that hold a deployment's sequences by their code."""
+    return str(hold.batch)
+
+
+def _latest_deleted_deployment(deployment: Deployment) -> tuple[float, str]:
+    """Order deleted deployments from the latest deletion back, since she restores a recent one."""
+    if deployment.deleted_at is None:
+        message = f"the deployment {deployment.code} is not deleted"
+        raise ValueError(message)
+    return (-deployment.deleted_at.timestamp(), deployment.code)
 
 
 def _latest_offset(condition: peewee.Expression) -> dt.timedelta | None:
@@ -8612,8 +9076,10 @@ def _entry_view(visit: EntryVisit, camera: CameraId, utc_offset: dt.timedelta) -
     )
 
 
-def _visit_view(visit: Visit, camera: CameraId) -> VisitView:
-    """Show a registered visit whose entry Epicollect still held at the last check."""
+def _visit_view(
+    visit: Visit, camera: CameraId, *, no_longer_in_epicollect: bool = False
+) -> VisitView:
+    """Show a registered visit; its entry is taken to be still in Epicollect unless said so."""
     return VisitView(
         visit=visit.id,
         action=visit.action,
@@ -8626,7 +9092,7 @@ def _visit_view(visit: Visit, camera: CameraId) -> VisitView:
         cards_in=frozenset({str(visit.card_put_in)} if visit.card_put_in else ()),
         camera_brought=None,
         added_by_hand=visit.added_by_hand,
-        no_longer_in_epicollect=False,
+        no_longer_in_epicollect=no_longer_in_epicollect,
         answers=(),
     )
 
