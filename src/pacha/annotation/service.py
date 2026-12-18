@@ -188,6 +188,7 @@ from pacha.annotation.field_rules import (
 from pacha.annotation.frames import FrameOrder
 from pacha.annotation.guide import guide_parts
 from pacha.annotation.individual_reads import IndividualReads
+from pacha.annotation.job_values import job_values
 from pacha.annotation.merges import individual_kept
 from pacha.annotation.offers import (
     Candidate,
@@ -7342,7 +7343,11 @@ class Annotation:
 
         Current and retired values both come, so that a model's category mapped to a retired value
         still shows that value's name. A restricted field that does not admit the ML practitioner
-        gives no value (D-955). Use-case steps: UC-28 main.1, UC-28 E5.2, UC-28 V4.1.
+        gives no value (D-955). A field that Annotation's file does not hold raises the kernel's
+        UnknownIdentifierError, which the local API answers with 404. Before the query runs, the
+        role matrix refuses a person whom the people view does not hold with 403 ActOutsideRole,
+        since she holds no role. Called directly, the query raises UnknownIdentifierError for her.
+        Use-case steps: UC-28 main.1, UC-28 E5.2, UC-28 V4.1.
 
         Args:
             ml_practitioner: A person with this identifier exists and holds the ML practitioner role
@@ -7361,7 +7366,15 @@ class Annotation:
             rank: v.rank of a species (C43.rank); None for another value.
             status: Retired when v.retired (C42.retired), otherwise Current.
         """
-        raise NotImplementedError
+        roles = (
+            self._need(self._people, "the people view").get_person(ml_practitioner).roles_in_force
+        )
+        a_field = self._find_observation_field(job)
+        # get_observation_field hides a restricted field from a person whom its readers do not
+        # admit, and this query lists no value of that field to her either (D-955).
+        if not may_answer(a_field.readers, roles):
+            return []
+        return job_values(a_field.values, FieldReads(self._own.connection).taxa_of(job))
 
     def list_known_individuals(
         self, annotator: PersonId, sequence: SequenceId, track: TrackId

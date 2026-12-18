@@ -12,6 +12,7 @@ from collections import Counter
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Final
+from uuid import UUID
 
 from pacha.annotation.domain import may_answer
 from pacha.shared_kernel.dtos import (
@@ -399,10 +400,30 @@ def _letters_of(name: str) -> str:
     return bare.casefold()
 
 
+def name_order(name: str, identifier: UUID) -> tuple[str, str, str]:
+    """Give the key that puts names in order: by their letters, then accents, then identifier.
+
+    The annotation screen orders fields by it, and the import of a model orders the values of a
+    job's field by it, so the two lists never order names differently (D-1114).
+
+    Example: «Águila» and «aguila» share their letters, so the accent breaks the tie, and two
+    values with the same name keep the order of their identifiers on every computer.
+
+    Args:
+        name: The name as its author wrote it.
+        identifier: The identifier of what carries the name.
+
+    Returns:
+        A key that sorts by the name's letters, without case and accents, then by the name as
+        written, then by the identifier.
+    """
+    # Every computer holds the name as written and the identifier, so a tie of letters falls to
+    # the first and a tie of names to the second, and all computers list the same order (D-1114).
+    return (_letters_of(name), name, str(identifier))
+
+
 def _by_name(each: FieldToPlace) -> tuple[str, str, str]:
-    # The name with its accents breaks a tie of letters, and the identifier breaks a tie of names,
-    # so two fields of one name keep one order on every computer (D-1114).
-    return (_letters_of(each.name), each.name, str(each.field))
+    return name_order(each.name, each.field)
 
 
 def fields_in_order(fields: Iterable[FieldToPlace]) -> tuple[ObservationFieldId, ...]:
