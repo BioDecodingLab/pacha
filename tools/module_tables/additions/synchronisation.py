@@ -18,7 +18,23 @@ _WEIGHTS: Final = (
     "design leaves to the code which weights a computer holds and what the cloud store lists"
 )
 
+_BUNDLES: Final = (
+    "task S11 under D-1114: a file counts by a weekly bundle only once its Bundle record counts "
+    "(D-370, D-596), and the design leaves to the code which record delivered each file"
+)
+
 ADDITIONS: Final[tuple[Addition, ...]] = (
+    # The row outlives the receiving turn, so a turn cut short, or a record judged again, still
+    # leaves the next turn to take from the store each file whose record does not count (D-694).
+    Addition(
+        "bundled_file",
+        _BUNDLES,
+        (
+            required("path", "TEXT", "the file's path in the cloud store"),
+            required("record", "TEXT", "RecordId: the Bundle record whose bundle delivered it"),
+        ),
+        key=("path",),
+    ),
     # Media's record of a card file notes its card, and the upload reads only the noted
     # cards, so a season whose files are all up costs the exchange no read (D-1056, D-379).
     Addition(

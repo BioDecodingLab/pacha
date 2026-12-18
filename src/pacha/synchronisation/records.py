@@ -68,6 +68,10 @@ COMPUTER_KEY_REVOCATION: Final = "ComputerKeyRevocation"
 # imported of the card lies in the cloud store with its fingerprint (UC-10 V3.2, D-584). The
 # exchange's upload writes it, so the contract of synchronise lists it.
 CARD_UPLOAD: Final = "CardUpload"
+# The type of the record that pack_bundles writes: one week's bundle of one folder, with its hash
+# and the fingerprint of every file inside (D-596). The record holds no record's content, so it
+# goes to the shared folder, where every new computer reads it.
+BUNDLE: Final = "Bundle"
 # The type of the record that remove_misplaced_copy writes (UC-10 E22, D-970). The record names a
 # copy of a record file that a coordinator's computer removed from a folder where the copy must not
 # stay.
@@ -302,6 +306,52 @@ class MisplacedCopyRemovalBody(FrozenModel):
     folder: Annotated[str, Field(min_length=1)]
     number: Annotated[int, Field(ge=1)]
     found_in: FolderKind
+
+
+class BundledFile(FrozenModel):
+    """One record file inside a weekly bundle, as the bundle record lists it (D-596).
+
+    Attributes:
+        path: The file's path from its folder, such as ``records/2030-01-07/name.jsonl``. The
+            bundle keeps the file under this name, and the store keeps it at the folder's path
+            joined to this one.
+        fingerprint: The file's own fingerprint: the SHA-256 of its signed first line and list,
+            which every computer that accepted the file keeps (D-953, D-581).
+    """
+
+    path: Annotated[str, Field(min_length=1)]
+    fingerprint: Annotated[str, Field(pattern=SHA256_HEX)]
+
+
+class BundleBody(FrozenModel):
+    """The body of a Bundle record: where one week's bundle of one folder lies, and what it holds.
+
+    A new computer downloads the bundle at ``path``, compares its SHA-256 with ``hash`` and
+    takes from it only the files listed here (UC-10 V2.3, E25). A coordinator's computer
+    compares the bundle in the store with the strongest of the four hashes that the storage
+    reports, since OneDrive reports QuickXorHash alone (D-584).
+
+    Attributes:
+        week: The Monday that starts the week whose files the bundle packs, in UTC.
+        folder: The folder whose files the bundle packs, by the text that the storage gives it.
+        path: The bundle's path in the cloud store, inside that folder.
+        hash: The SHA-256 of the bundle's bytes, in lower-case hexadecimal.
+        quick_xor: OneDrive's QuickXorHash of the bundle's bytes, in lower-case hexadecimal.
+        sha1: The SHA-1 of the bundle's bytes, in lower-case hexadecimal.
+        md5: The MD5 of the bundle's bytes, in lower-case hexadecimal.
+        size: The bundle's length in bytes, which the store's listing gives too.
+        files: Every file inside, ordered by path.
+    """
+
+    week: dt.date
+    folder: Annotated[str, Field(min_length=1)]
+    path: Annotated[str, Field(min_length=1)]
+    hash: Annotated[str, Field(pattern=SHA256_HEX)]
+    quick_xor: Annotated[str, Field(pattern=r"^[0-9a-f]{40}$")]
+    sha1: Annotated[str, Field(pattern=r"^[0-9a-f]{40}$")]
+    md5: Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]
+    size: Annotated[int, Field(ge=1)]
+    files: Annotated[tuple[BundledFile, ...], Field(min_length=1)]
 
 
 class Audience(StrEnum):

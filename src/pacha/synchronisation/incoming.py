@@ -22,6 +22,13 @@ of all files reach the bus in the order of their arrival, never in the order thi
 downloaded them (D-694). A countersignature that the judgement counts trusts its key, so the turn
 then retries the files that wait for a key and judges again (UC-10 V6.2).
 
+A file of a past week that a weekly bundle holds comes out of that bundle once the bundle
+matches its signed record, and goes through the same checks; a bundle that fails is set aside,
+and its files arrive one by one (``bundles``, UC-10 V2.3, E25, D-596). The module's file keeps
+which Bundle record delivered each such file. Once a turn judged the acts, it takes as the store
+holds it each file whose record does not count, a file of an earlier turn cut short included
+(D-370, D-694).
+
 A file that counted while its predecessor was missing gets the rule of its series once the
 predecessor arrives (UC-10 E14.2, D-581). The turn gives back what it listed, so the exchange's
 repair compares the listing with the files this computer holds (``repairs``, D-267). The copy of
@@ -30,7 +37,7 @@ judges it (UC-10 E13.1, E16.1).
 """
 
 import datetime as dt
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Final
 
@@ -41,6 +48,7 @@ from pacha.shared_kernel.services import TrustedClock
 from pacha.shared_kernel.values import Fingerprint
 from pacha.synchronisation.act_check import ActCheck, KeyHolders
 from pacha.synchronisation.arrival_check import Checked, FileCheck
+from pacha.synchronisation.bundles import BundledArrivals, RepeatedBundleCheck
 from pacha.synchronisation.exchange_parts import FolderPlan, SigningKeys
 from pacha.synchronisation.exchange_store import (
     ExchangeStore,
@@ -79,6 +87,10 @@ _UNREADABLE_RECORD: Final = "a record line of the file does not read as a record
 _NOT_UTF8: Final = "the file is not UTF-8 text"
 _NO_STAMPS: Final = "the file waits for the stamps of two notaries"
 _NO_KEY: Final = "this computer holds no registration of the file's key yet"
+_UNVOUCHED: Final = (
+    "a bundle delivered the file on a Bundle record that did not count, and the store holds"
+    " other bytes"
+)
 # The coordinators hear of a file rejected for one of these reasons as a misplaced file, with the
 # folder that its first line names, and of any other rejected file by its reason (UC-10 E22).
 MISPLACEMENT_REASONS: Final = frozenset({_OTHER_ORGANISATION, OTHER_FOLDER})
@@ -115,6 +127,7 @@ class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per
         organisation: OrganisationId,
         acts: ActCheck,
         holders: KeyHolders,
+        bundles: BundledArrivals | None = None,
     ) -> None:
         """Set the receiving half over its services.
 
@@ -127,8 +140,12 @@ class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per
             stamps: The check of a notary's stamp.
             clock: The trusted clock, which dates the sight of each file (D-371).
             organisation: The organisation whose files this computer applies (UC-10 E22).
-            acts: The arrival check of each act (D-370).
+            acts: The arrival check of each act (D-370). The half wraps it in
+                ``RepeatedBundleCheck``, so only the earliest Bundle record of a week counts on
+                every computer (D-601).
             holders: The holder of each key that the chain of trust names (D-954).
+            bundles: The weekly bundles, which deliver the files of past weeks; None downloads
+                every file one by one.
         """
         self._store = store
         self._cloud = cloud
@@ -138,8 +155,9 @@ class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per
         self._stamps = stamps
         self._clock = clock
         self._organisation = organisation
-        self._acts = acts
+        self._acts = RepeatedBundleCheck(acts)
         self._holders = holders
+        self._bundles = bundles
 
     def receive(self) -> Received:
         """Look at the readable folders, judge each new file and retry the files that wait.
@@ -160,10 +178,10 @@ class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per
             # (UC-10 E22.1, D-970). The arrival check kept none of its lines.
             seen = self._store.known_paths()
             self._store.forget_rejected(sorted(seen - listed.keys()), OTHER_FOLDER)
-            for path in sorted(listed.keys() - seen):
-                judged = self._admit(path, self._cloud.read_file(path), None)
+            new = sorted(listed.keys() - seen)
+            for path, content in self._new_files(new, listed):
+                records += self._admit(path, content, None)
                 files += 1
-                records += judged
             records += self._retry_waiting()
         finally:
             # The turn keeps every new file before it judges any act, so while no file waits for
@@ -171,6 +189,7 @@ class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per
             # (QA-4, D-694). The judgement also takes the records that a turn cut short by a
             # power cut left waiting (D-577).
             self._judge_acts()
+        records += self._take_unvouched()
         return Received(files=files, records=records, listed=listed)
 
     def judge_again(self, paths: Sequence[str]) -> Received:
@@ -207,6 +226,73 @@ class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per
             if files:
                 self._judge_acts()
         return Received(files=files, records=records)
+
+    def _new_files(
+        self, paths: list[str], listed: Mapping[str, StoredFile]
+    ) -> Iterator[tuple[str, bytes]]:
+        """Give each new file's bytes, from its week's bundle where one delivers it.
+
+        The generator opens a week's bundle only after the turn admitted the files given before,
+        since one of those carries the week's Bundle record (D-596).
+        """
+        if self._bundles is None:
+            for path in paths:
+                yield path, self._cloud.read_file(path)
+            return
+        lengths = {path: listed[path].size for path in paths}
+        for batch in self._bundles.batches(paths):
+            for path, content in self._bundles.deliver(batch, lengths):
+                yield path, self._cloud.read_file(path) if content is None else content
+
+    def _take_unvouched(self) -> int:
+        """Take from the store each delivered file whose Bundle record does not count.
+
+        A turn opens a bundle on a Bundle record that the arrival check of acts judges only at the
+        turn's end, and a file counts by that bundle only once the record counts (D-370). The
+        module's file keeps each delivery until a turn reads the file from the store, so a turn
+        that the store or a power cut stopped leaves its files to the next turn. A record that
+        counted and is judged again may stop counting too (D-694).
+
+        Returns:
+            The records that arrived for the first time.
+
+        Raises:
+            CloudStoreError: When the cloud store did not answer. The files taken before stay
+                taken, and the next turn takes the others.
+        """
+        if self._bundles is None:
+            return 0
+        unvouched = self._bundles.unvouched()
+        fresh = 0
+        for path in unvouched:
+            fresh += self._take_from_store(path)
+            self._bundles.forget(path)
+        if unvouched:
+            self._judge_acts()
+        return fresh
+
+    def _take_from_store(self, path: str) -> int:
+        """Judge the store's copy of a file in place of the one that a bundle delivered.
+
+        A file whose bytes equal the store's stays as it is, since the download would bring the
+        same file. Any other file leaves, as a file withdrawn from its series does, and the store's
+        copy is judged in its place, as on a computer without bundles.
+
+        Returns:
+            The records that arrived for the first time.
+        """
+        file = self._store.file_at(path)
+        try:
+            stored: bytes | None = self._cloud.read_file(path)
+        except StoredFileMissingError:
+            stored = None
+        if file is not None and file.state is FileState.ACCEPTED and file.fingerprint:
+            if stored == self._store.held.content_of(file.fingerprint):
+                return 0
+            self._store.withdraw(file, _UNVOUCHED)
+        # A file that the store no longer holds leaves with nothing in its place, as on a
+        # computer that read the store after the file went.
+        return 0 if stored is None else self._admit(path, stored, file)
 
     def _retry_waiting(self) -> int:
         """Apply the files whose key the records of this turn made trusted; return their records.

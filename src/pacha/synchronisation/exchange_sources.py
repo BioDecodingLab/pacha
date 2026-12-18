@@ -30,6 +30,11 @@ from pacha.shared_kernel.work import BackgroundWork
 from pacha.synchronisation.access_check import AccessAlert, AccessCheck
 from pacha.synchronisation.act_check import MembershipCheck
 from pacha.synchronisation.arrival_check import rust_file_check
+from pacha.synchronisation.bundles import (
+    BundledArrivals,
+    BundleServices,
+    Bundling,
+)
 from pacha.synchronisation.domain import COORDINATORS_FOLDER, SHARED_FOLDER
 from pacha.synchronisation.exchange import Exchange
 from pacha.synchronisation.exchange_parts import FolderPlan, SigningKeys, ThisComputer
@@ -385,6 +390,20 @@ class ExchangeRun(Protocol):
             found_in: The folder that holds the copy.
         """
 
+    def pack_bundles(self, coordinator: PersonId) -> None:
+        """Pack each folder's record files of every past week not yet bundled (UC-10 V4).
+
+        Args:
+            coordinator: The coordinator in whose name the Bundle records go.
+        """
+
+    def packs_for(self, member: PersonId) -> bool:
+        """Tell whether this computer packs the past weeks after the exchange that just ran.
+
+        Args:
+            member: The person of this computer.
+        """
+
 
 @dataclass(frozen=True, slots=True)
 class ExchangeServices:  # pylint: disable=too-many-instance-attributes  # One field per outside service.
@@ -517,6 +536,7 @@ class FoundedExchange(ExchangeRun):
             organisation=computer.organisation,
             acts=MembershipCheck(),
             holders=ChainHolders(parts.own),
+            bundles=BundledArrivals(parts.own, services.cloud, parts.clock),
         )
         Exchange(
             computer=computer,
@@ -540,6 +560,7 @@ class FoundedExchange(ExchangeRun):
             if parts.notices is None
             else FileFindings(parts.own, clock=parts.clock, notices=parts.notices),
             copies=self._copy_removal(computer),
+            bundles=self._bundling(computer),
             access=self._access_check(computer),
         ).run(member, trigger, scope)
         if carries_media(scope, store.last_outcome(computer.key)):
@@ -560,6 +581,49 @@ class FoundedExchange(ExchangeRun):
                 store did not remove the copy.
         """
         self._copy_removal(self._this_computer()).remove(coordinator, misplaced_copy, found_in)
+
+    def pack_bundles(self, coordinator: PersonId) -> None:
+        """Pack each folder's record files of every past week not yet bundled (UC-10 V4).
+
+        Args:
+            coordinator: The coordinator in whose name the Bundle records go.
+
+        Raises:
+            CloudStoreError: When this computer belongs to no organisation, or when the cloud
+                store did not answer or refused a write.
+        """
+        self._bundling(self._this_computer()).pack(coordinator)
+
+    def packs_for(self, member: PersonId) -> bool:
+        """Tell whether this computer packs the past weeks after the exchange that just ran.
+
+        The rule lives in ``Bundling.packs_now``, which the tests' exchange asks too.
+
+        Args:
+            member: The person of this computer.
+
+        Returns:
+            What ``Bundling.packs_now`` says; False on a computer of no organisation.
+        """
+        computer = this_computer(self._parts.own, self._parts.secrets)
+        return computer is not None and self._bundling(computer).packs_now(member)
+
+    def _bundling(self, computer: ThisComputer) -> Bundling:
+        """Give the weekly bundles over the folders that this computer reads (D-596)."""
+        parts = self._parts
+        return Bundling(
+            BundleServices(
+                own=parts.own,
+                cloud=parts.services.cloud,
+                hashes=parts.services.hashes,
+                folders=parts.services.folders,
+                outbox=parts.outbox,
+                bus=parts.bus,
+                maker=RecordMaker(parts.clock, computer.key),
+                clock=parts.clock,
+                notices=parts.notices,
+            )
+        )
 
     def _this_computer(self) -> ThisComputer:
         """Give this computer's key in its organisation, which every act on the store needs.

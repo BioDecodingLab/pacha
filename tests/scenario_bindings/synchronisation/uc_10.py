@@ -15,7 +15,8 @@ tests decide when a task is done (D-1114). Each step waits for the following tas
 
 The steps of E20 and E24 that tell the coordinators about what the check of the store found run in
 uc_10_store, and the steps of E10, the access check, run in uc_10_access; both read the alerts
-through the shell's ``list_notices``.
+through the shell's ``list_notices``. The steps of V4 and E25, which pack and receive the weekly
+bundles, run in uc_10_bundles.
 """
 
 import datetime as dt
@@ -35,6 +36,7 @@ from pacha.synchronisation.schedule import ExchangeTimer
 from tests.acceptance.steps.scenario import Step
 from tests.scenario_bindings.synchronisation import (
     uc_10_access,
+    uc_10_bundles,
     uc_10_refusals,
     uc_10_status,
     uc_10_store,
@@ -42,11 +44,13 @@ from tests.scenario_bindings.synchronisation import (
     uc_10_update,
 )
 from tests.scenario_bindings.synchronisation.uc_10_access import ACCESS_FLOWS, AccessEpisode
+from tests.scenario_bindings.synchronisation.uc_10_bundles import BUNDLE_FLOWS, BundleEpisode
 from tests.scenario_bindings.synchronisation.uc_10_refusals import REFUSAL_FLOWS
 from tests.scenario_bindings.synchronisation.uc_10_status import STATUS_FLOWS
 from tests.scenario_bindings.synchronisation.uc_10_store import STORE_FLOWS, StoreEpisode
 from tests.scenario_bindings.synchronisation.uc_10_tamper import TAMPER_FLOWS
 from tests.scenario_bindings.synchronisation.uc_10_update import UPDATE_FLOWS, UpdateEpisode
+from tests.support.bundles import ReadingStore
 from tests.support.clock import START
 from tests.support.exchange_world import SHARED, Computer, HalfWritingStore, World, world_in
 from tests.support.synchronisation import (
@@ -71,6 +75,7 @@ _FLOWS: Final = (
     | REFUSAL_FLOWS
     | TAMPER_FLOWS
     | ACCESS_FLOWS
+    | BUNDLE_FLOWS
 )
 _DAY: Final = START.replace(hour=0, minute=0)
 # Seven seconds after the world's clock, so a time read from the servers differs from it.
@@ -148,6 +153,7 @@ class Uc10World:  # pylint: disable=too-many-instance-attributes  # One scenario
         self.forged_path = ""
         self.update: UpdateEpisode | None = None
         self.store: StoreEpisode | None = None
+        self.bundles: BundleEpisode | None = None
         self.access: AccessEpisode | None = None
         self.sent: dict[str, list[Record]] = {}
         self.sent_paths: tuple[str, ...] = ()
@@ -167,11 +173,13 @@ class Uc10World:  # pylint: disable=too-many-instance-attributes  # One scenario
     def open_episode(self, start: dt.datetime, *names: str) -> None:
         """Open an episode for the steps of another module of the binding.
 
+        The episode's store notes every read, which the steps of the bundles count.
+
         Args:
             start: The first instant of the episode's clock.
             *names: The names of its computers.
         """
-        self._episode(start, *names)
+        self._episode(start, *names, store=ReadingStore())
 
     def keep_open[T](self, context: AbstractContextManager[T]) -> T:
         """Enter a context that stays open until the scenario ends.
@@ -222,10 +230,12 @@ class Uc10World:  # pylint: disable=too-many-instance-attributes  # One scenario
 
     # Episodes ----------------------------------------------------------------------------
 
-    def _episode(self, start: dt.datetime, *names: str) -> None:
+    def _episode(
+        self, start: dt.datetime, *names: str, store: HalfWritingStore | None = None
+    ) -> None:
         self._episodes += 1
         self.world = self._stack.enter_context(
-            world_in(self._folder / f"episode-{self._episodes}", start=start)
+            world_in(self._folder / f"episode-{self._episodes}", store, start=start)
         )
         self.computers = {name: self.world.computer(name) for name in names}
         self.timers = {
@@ -417,6 +427,11 @@ class Uc10World:  # pylint: disable=too-many-instance-attributes  # One scenario
         shared = uc_10_refusals.SHARED_THEN if step.flow in REFUSAL_FLOWS else uc_10_store.THEN
         return shared[step.text](self, step)
 
+    def _greta_is_told(self, step: Step) -> bool:
+        # E25 tells Greta of a bundle, and the flows of tampering of a file.
+        shared = uc_10_bundles.THEN if step.flow in BUNDLE_FLOWS else uc_10_tamper.THEN
+        return shared[step.text](self, step)
+
     # Reading helpers -------------------------------------------------------------------
 
     def _store(self) -> HalfWritingStore:
@@ -449,6 +464,7 @@ class Uc10World:  # pylint: disable=too-many-instance-attributes  # One scenario
         "2,412 photos are not yet in the store": _the_outbox_holds_answers_and_imports,
         **uc_10_update.GIVEN,
         **uc_10_store.GIVEN,
+        **uc_10_bundles.GIVEN,
         **uc_10_access.GIVEN,
         **uc_10_status.GIVEN,
         **uc_10_refusals.GIVEN,
@@ -467,6 +483,7 @@ class Uc10World:  # pylint: disable=too-many-instance-attributes  # One scenario
         "the card also holds videos": _the_card_also_holds_videos,
         **uc_10_update.WHEN,
         **uc_10_store.WHEN,
+        **uc_10_bundles.WHEN,
         **uc_10_access.WHEN,
         **uc_10_status.WHEN,
         **uc_10_refusals.WHEN,
@@ -498,11 +515,13 @@ class Uc10World:  # pylint: disable=too-many-instance-attributes  # One scenario
         "video has reached the store too": _the_media_record_waits_for_the_last_video,
         **uc_10_update.THEN,
         **uc_10_store.THEN,
+        **uc_10_bundles.THEN,
         **uc_10_access.THEN,
         **uc_10_status.THEN,
         **uc_10_refusals.THEN,
         **uc_10_tamper.THEN,
         "PACHA tells the coordinators": _the_coordinators_are_told,
+        "PACHA tells Greta": _greta_is_told,
     }
 
 

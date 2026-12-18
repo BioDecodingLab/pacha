@@ -49,6 +49,11 @@ from pacha.synchronisation.act_check import ActCheck, ActRefusal, ArrivedAct
 from pacha.synchronisation.adapters.notaries import NotaryList
 from pacha.synchronisation.adapters.rclone import RcloneStorageProvider
 from pacha.synchronisation.arrival_check import FileCheck, rust_file_check
+from pacha.synchronisation.bundles import (
+    BundledArrivals,
+    BundleServices,
+    Bundling,
+)
 from pacha.synchronisation.domain import LocalSettings, StampAnswer
 from pacha.synchronisation.exchange import Exchange
 from pacha.synchronisation.exchange_parts import FolderPlan, ThisComputer
@@ -68,6 +73,7 @@ from pacha.synchronisation.outgoing import Outgoing
 from pacha.synchronisation.ports import (
     CloudStore,
     CloudStoreUnreachableError,
+    ProviderHashes,
     StampChecker,
     StorageProviderPort,
 )
@@ -582,6 +588,8 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
         room: RoomWatchParts | None = None,
         notices: StoreNotices | None = None,
         kinds: Mapping[str, FolderKind] | None = None,
+        bundles: bool = False,
+        hashes: ProviderHashes | None = None,
         sharing: StorageProviderPort | None = None,
         backup: Path | None = None,
     ) -> Computer:
@@ -605,6 +613,10 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
                 fail the arrival check; None tells no one.
             kinds: The kind of each folder by its text, which lets the computer remove the
                 misplaced copies that it finds; None removes none.
+            bundles: Whether the computer receives past weeks from their weekly bundles and,
+                as a coordinator's, packs them, as the running core does (D-596).
+            hashes: The hashes that the storage reports, which check each uploaded bundle; None
+                reads each bundle back (D-584).
             sharing: The storage that the access check reads, with ``kinds`` and ``notices``;
                 None runs no access check (UC-10 E10).
             backup: A folder that ``back_up`` wrote, whose files the computer opens as a restore
@@ -677,6 +689,7 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
             organisation=organisation,
             acts=self.acts,
             holders=ChainHolders(own),
+            bundles=BundledArrivals(own, self.cloud, clock) if bundles else None,
         )
         exchange = Exchange(
             computer=this,
@@ -703,6 +716,21 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
                 bus=bus,
                 maker=RecordMaker(clock, key),
                 clock=clock,
+            ),
+            bundles=None
+            if not bundles
+            else Bundling(
+                BundleServices(
+                    own=own,
+                    cloud=self.cloud,
+                    hashes=hashes,
+                    folders=plan,
+                    outbox=outbox,
+                    bus=bus,
+                    maker=RecordMaker(clock, key),
+                    clock=clock,
+                    notices=notices,
+                )
             ),
             access=None
             if sharing is None or kinds is None or notices is None

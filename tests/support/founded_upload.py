@@ -38,6 +38,7 @@ from pacha.synchronisation.room_ports import StoreRoom
 from pacha.synchronisation.service import Collaborators, Synchronisation
 from pacha.synchronisation.subscriber import SynchronisationSubscriber
 from pacha.synchronisation.tables import open_own_file
+from tests.support.clock import FakeClock
 from tests.support.exchange_world import SHARED, FakeStampChecker, RecordingWork, world_in
 from tests.support.founding import DETAILS, PLACE, FakeActivity, FakeOpenAssignments, access
 from tests.support.media_upload import FakeMediaFiles, StoreHashes, note_cards
@@ -64,6 +65,7 @@ class FoundedUploader[S: FakeCloudStore]:
         store: The cloud store, which the test gave.
         work: Its list of background work.
         outbox: Its outbox.
+        clock: The trusted clock, which a test advances to the next Monday.
     """
 
     own: OwnFile
@@ -71,6 +73,7 @@ class FoundedUploader[S: FakeCloudStore]:
     store: S
     work: RecordingWork
     outbox: RecordOutbox
+    clock: FakeClock
 
     def person(self) -> PersonId:
         """Give the founder, the one person of the organisation."""
@@ -160,4 +163,4 @@ def founded_uploader[S: FakeCloudStore](
             ),
         )
         service.found_organisation(access(), PLACE, DETAILS)
-        yield FoundedUploader(own, service, store, work, outbox)
+        yield FoundedUploader(own, service, store, work, outbox, world.clock)
