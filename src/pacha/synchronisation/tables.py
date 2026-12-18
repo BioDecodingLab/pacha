@@ -98,6 +98,17 @@ TABLES: Final = Tables(
             ") STRICT"
         ),
         (
+            'CREATE TABLE "display_name_record" (\n'
+            "  -- RecordId: the Person record that gives the name\n"
+            '  "record" TEXT NOT NULL PRIMARY KEY,\n'
+            '  "person" TEXT NOT NULL, -- PersonId: the person whom the record names\n'
+            '  "arrived_at" TEXT, -- Optional[DateTime] (D-371): empty while it waits\n'
+            "  -- bool: the arrival check refused the record (D-370)\n"
+            '  "refused" INTEGER NOT NULL\n'
+            '    CHECK ("refused" IN (0, 1))\n'
+            ") STRICT"
+        ),
+        (
             'CREATE TABLE "exchange_log" (\n'
             '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the ExchangeLog\n'
             '  "computer_key" TEXT NOT NULL, -- ComputerKeyId: this computer\'s key\n'

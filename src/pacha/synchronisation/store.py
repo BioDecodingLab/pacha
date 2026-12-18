@@ -81,11 +81,29 @@ _PERSON_COLUMNS: Final = (
 # The first person in the order of her identifier, a UUID version 7 that starts with the time.
 _PERSON_BY_ID: Final = _PERSON_COLUMNS + ' WHERE "id" = ?'
 _PERSON_BY_CONTACT: Final = _PERSON_COLUMNS + ' WHERE "contact" = ? ORDER BY "id" LIMIT 1'
-_PERSON_BY_DISPLAY_NAME: Final = _PERSON_COLUMNS + ' WHERE "display_name" = ? ORDER BY "id" LIMIT 1'
-_PERSON_BY_DISPLAY_NAME_OF_ANOTHER: Final = (
-    _PERSON_COLUMNS + ' WHERE "display_name" = ? AND "id" <> ? ORDER BY "id" LIMIT 1'
-)
 _PERSON_BY_FULL_NAME: Final = _PERSON_COLUMNS + ' WHERE "full_name" = ? ORDER BY "id" LIMIT 1'
+# Of the people who hold a display name, the one whose record of it comes first in the record
+# series counts (D-933). A person's place is the arrival key of her latest Person record that gave
+# a display name and was not refused (D-1091). A record that waits for its stamp has no place yet,
+# nor has a refused one, so its author comes after every person whose record arrived. Two people
+# without a place keep a fixed order that no rule needs, since a computer holds no other person's
+# record before it arrives. A NULL person to leave out leaves nobody out.
+_PERSON_BY_DISPLAY_NAME: Final = """\
+WITH "name_place" AS (
+  SELECT "person", "arrived_at", "record", ROW_NUMBER() OVER (
+    PARTITION BY "person" ORDER BY "arrived_at" IS NULL DESC, "arrived_at" DESC, "record" DESC
+  ) AS "latest"
+  FROM "display_name_record" WHERE "refused" = 0
+)
+SELECT "person"."id", "full_name", "contact", "display_name", "language", "specialties",
+  "status", "anonymised"
+FROM "person" LEFT JOIN "name_place"
+  ON "name_place"."person" = "person"."id" AND "name_place"."latest" = 1
+WHERE "display_name" = :display_name AND "person"."id" IS NOT :other_than
+ORDER BY "name_place"."arrived_at" IS NULL, "name_place"."arrived_at", "name_place"."record",
+  "person"."id"
+LIMIT 1
+"""
 # The acts that change a person's access, among the records that arrived and count: a grant's
 # removal, a status set to Inactive and a revocation of one of her keys (UC-36 E12.2). The latest
 # by arrival comes first, as every computer orders arrivals (D-694, D-1091).
@@ -509,17 +527,19 @@ class MembershipRows:
     def person_with_display_name(
         self, display_name: str, *, other_than: PersonId | None = None
     ) -> Person | None:
-        """Read the person who uses a display name, or None.
+        """Read the person who uses a display name and whose record of it counts first, or None.
+
+        Of two people who hold the name, the one whose record of it comes first in the record
+        series counts, on every computer alike (D-933, UC-44 E13.1).
 
         Args:
             display_name: The display name as it was written.
             other_than: A person to leave out, such as the one who asks for the name; None leaves
                 nobody out.
         """
-        if other_than is None:
-            return self._read_one(_PERSON_BY_DISPLAY_NAME, (display_name,))
+        other = None if other_than is None else to_column(other_than)
         return self._read_one(
-            _PERSON_BY_DISPLAY_NAME_OF_ANOTHER, (display_name, to_column(other_than))
+            _PERSON_BY_DISPLAY_NAME, {"display_name": display_name, "other_than": other}
         )
 
     def is_removed(self, person: PersonId) -> bool:
@@ -750,7 +770,9 @@ class MembershipRows:
         ).fetchall()
         return frozenset((PersonId(_uuid(row[0])), ComputerKeyId(row[1])) for row in rows)
 
-    def _read_one(self, query: str, arguments: tuple[object, ...]) -> Person | None:
+    def _read_one(
+        self, query: str, arguments: tuple[object, ...] | Mapping[str, object]
+    ) -> Person | None:
         """Read the first person that a query selects, with her grants."""
         row = self._connection.execute(query, arguments).fetchone()
         organisation = self.organisation()

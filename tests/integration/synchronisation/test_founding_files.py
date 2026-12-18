@@ -90,7 +90,12 @@ def test_a_second_computer_builds_the_same_rows_from_the_records_of_the_file(
             bus.subscribe(SynchronisationSubscriber(second).subscriber)
             for minute, record in enumerate(_records_of(content)):
                 history.land(arrival(record, minute))
+                first.arrivals.land(arrival(record, minute))
             bus.catch_up()
+            # The founder's computer handed its records as waiting, and its exchange lands the
+            # same file, so a row that keeps a record's place in the series holds the same stamp
+            # on both computers (D-1091, C52 of D-1079).
+            first.bus.catch_up()
 
             for table in sorted(REBUILT):
                 assert _rows_of(second, table) == _rows_of(first.own, table), table
