@@ -43,3 +43,50 @@ in_advisory_queue() {
     "$@"
   ) 9>"$folder/pacha-queue.lock"
 }
+
+# cargo-deny downloads the advisory database from github.com before it reads any crate, and a
+# failed download ends the run. Between 19:48 and 20:00 on 17 December 2026, four check runs of
+# the node, the check of main among them, failed cargo-deny on «Failed to connect to github.com
+# port 443 after 130 s». A fifth run, which ended at 20:18, downloaded the database, and a sixth
+# failed at 20:19. A failing command whose output names a failed download therefore runs again
+# after a pause, at most ADVISORY_FETCH_ATTEMPTS times in all.
+#
+# A retried command passes only through an attempt that downloads the database and finds
+# nothing in the crates it reads, so a retry never turns a finding into a pass (D-1119). The
+# hook cargo-deny reads in one attempt every crate that its list holds, so a failed download
+# for rust/fuzz/ also repeats the check of rust/. A check that passed hides no failure when it
+# runs again. While github.com stays out of reach, a turn of one crate lasts about 7.5 minutes,
+# three attempts of 130 s and two pauses, and a turn of the hook over both crates about 14.
+ADVISORY_FETCH_ATTEMPTS=${ADVISORY_FETCH_ATTEMPTS:-3}
+ADVISORY_FETCH_PAUSE_SECONDS=${ADVISORY_FETCH_PAUSE_SECONDS:-30}
+# cargo-deny 0.20.2 prints this text when git cannot download the database, and then checks
+# nothing.
+ADVISORY_FETCH_FAILURE="failed to fetch advisory database"
+
+# Run a cargo-deny command, and run it again while it fails on the download of the advisory
+# database, up to ADVISORY_FETCH_ATTEMPTS times; print its output and return its last status.
+# A run of these scripts calls it inside the queue, as `in_advisory_queue with_fetch_retries
+# cargo deny ...`, so the attempts share one turn and one wait.
+with_fetch_retries() {
+  local output attempt=1 status
+  output=$(mktemp) || return 1
+  while true; do
+    # The output goes to a file first, since only its text tells a failed download apart from
+    # a finding.
+    if "$@" >"$output" 2>&1; then status=0; else status=$?; fi
+    cat "$output"
+    if [ "$status" -eq 0 ] || ! grep -q -F "$ADVISORY_FETCH_FAILURE" "$output"; then
+      break
+    fi
+    if [ "$attempt" -ge "$ADVISORY_FETCH_ATTEMPTS" ]; then
+      echo "cargo-deny could not download its advisory database in $attempt attempts"
+      break
+    fi
+    echo "cargo-deny could not download its advisory database in attempt $attempt of" \
+      "$ADVISORY_FETCH_ATTEMPTS; the next attempt starts in $ADVISORY_FETCH_PAUSE_SECONDS s"
+    sleep "$ADVISORY_FETCH_PAUSE_SECONDS"
+    attempt=$((attempt + 1))
+  done
+  rm -f "$output"
+  return "$status"
+}

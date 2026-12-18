@@ -21,11 +21,12 @@
 # window-tests' tests, so a run's three turns last about 3 minutes at the median, 9 at that
 # percentile and 18 at worst. A wait of 60 minutes therefore leaves room for about 6 runs ahead
 # at that percentile, or 19 at the median. The program stops a check run after 240 minutes.
-# A run whose hook vitest and journeys each wait the whole hour still ends within about 225
+# A run whose hook vitest and journeys each wait the whole hour still ends within about 235
 # minutes. That sum holds 51 minutes for the other hooks, 64 for the hook vitest's wait and
-# turn, 32 for the hook cargo-deny's in the queue of scripts/lib/advisories.sh, 70 for the
-# journeys' and 6 for the benchmarks. scripts/nightly.sh sets a shorter wait before it sources
-# this file, since its steps in a row take about 75 minutes before any wait.
+# turn, 44 for the hook cargo-deny's in the queue of scripts/lib/advisories.sh with three failed
+# downloads of its database, 70 for the journeys' and 6 for the benchmarks. scripts/nightly.sh
+# sets a shorter wait before it sources this file, since its steps in a row take about 75
+# minutes before any wait.
 BROWSER_QUEUE_SECONDS=${BROWSER_QUEUE_SECONDS:-3600}
 
 # A run of the program is a run whose environment sets PACHA_CHECK_JOBS; the program sets it on

@@ -6,7 +6,10 @@ November 2026, all three in the hook cargo-deny of the check «pre-commit», whi
 «cargo-deny» of each run passed (D-1119). scripts/lib/advisories.sh holds the queue,
 `in_advisory_queue`. tests/integration/checks/test_advisory_queue.py runs the queue, and
 test_check_pre_commit.py beside it runs the check «pre-commit». These tests keep every
-cargo-deny of the two scripts inside the queue.
+cargo-deny of the two scripts inside the queue. Each one also runs through
+`with_fetch_retries`, inside its turn, since four check runs failed on 17 December 2026 when
+cargo-deny could not download its advisory database from github.com;
+test_advisory_fetch_retries.py beside test_advisory_queue.py runs that retry.
 """
 
 import re
@@ -18,6 +21,9 @@ ROOT = Path(__file__).resolve().parents[3]
 SCRIPTS = ROOT / "scripts"
 HOOKS_FILE = ROOT / ".pre-commit-config.yaml"
 QUEUE = "in_advisory_queue"
+RETRIED_IN_THE_QUEUE = "in_advisory_queue with_fetch_retries "
+# A command runs cargo-deny itself, or through the hook of that id.
+CARGO_DENY_RUNS = ("cargo deny", "pre-commit run cargo-deny")
 SOURCE_LINE = ". scripts/lib/advisories.sh"
 # The hooks file gives each hook its id on one line and its command on a later «entry:» line.
 HOOK = re.compile(
@@ -59,6 +65,19 @@ def test_every_cargo_deny_of_the_script_waits_in_the_queue(script: str) -> None:
     assert SOURCE_LINE in commands
     assert deny_runs
     assert unqueued == []
+
+
+@pytest.mark.parametrize("script", ["check.sh", "nightly.sh"])
+def test_every_cargo_deny_of_the_script_retries_a_failed_download_within_its_turn(
+    script: str,
+) -> None:
+    commands = _commands((SCRIPTS / script).read_text(encoding="utf-8"))
+
+    deny_runs = [command for command in commands if any(run in command for run in CARGO_DENY_RUNS)]
+    unretried = [command for command in deny_runs if RETRIED_IN_THE_QUEUE not in command]
+
+    assert deny_runs
+    assert unretried == []
 
 
 def test_the_hooks_file_still_runs_cargo_deny_in_exactly_one_hook() -> None:
