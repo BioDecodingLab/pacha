@@ -32,6 +32,13 @@ TABLES: Final = Tables(
             ") STRICT"
         ),
         (
+            'CREATE TABLE "bundled_file" (\n'
+            '  "path" TEXT NOT NULL PRIMARY KEY, -- the file\'s path in the cloud store\n'
+            "  -- RecordId: the Bundle record whose bundle delivered it\n"
+            '  "record" TEXT NOT NULL\n'
+            ") STRICT"
+        ),
+        (
             'CREATE TABLE "card_upload" (\n'
             '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the CardUpload\n'
             '  "card" TEXT NOT NULL -- CardId\n'

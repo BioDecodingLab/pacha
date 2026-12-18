@@ -9,6 +9,7 @@ behind it. A body raises NotImplementedError until the task that builds the oper
 # pylint: disable=duplicate-code  # Every skeleton has the same body until its task fills it.
 # pylint: disable=too-many-lines  # The generator writes every item of the design here.
 
+import contextlib
 import datetime as dt
 import uuid
 from collections.abc import Mapping
@@ -2197,7 +2198,13 @@ class Synchronisation:
         Args:
             coordinator: A person with this identifier exists in the organisation (UC-10 pre).
         """
-        raise NotImplementedError
+        # A store that does not answer stops the act, as for every act on the store (B1). A
+        # bundle that fails its check after upload goes up again, three times at most (B2,
+        # D-971). After the third failure the next exchange packs the week again, until the task
+        # of UC-10 E29 (issue #252) builds the stop and the notice.
+        # The exchange holds the cloud store and the folders, and each exchange of a
+        # coordinator's computer packs the same way, so the act lives in one place (D-596).
+        self._collaborators.exchange.pack_bundles(coordinator)
 
     def register_computer_key(
         self,
@@ -2567,12 +2574,20 @@ class Synchronisation:
             KeyFilesNotRemembered: The cloud store holds a record file of this computer's key that
                 this computer does not remember sending (UC-10 E12).
         """
+        exchange = self._collaborators.exchange
         try:
-            self._collaborators.exchange.run(member, trigger, scope)
+            exchange.run(member, trigger, scope)
         except KeyFilesNotRemembered:
             self._new_key_needed = True
             raise
         self._new_key_needed = False
+        # Each Monday the first coordinator's computer to synchronise packs every past week not
+        # yet bundled, after the records of this exchange told it which weeks another computer
+        # packed first (UC-10 V4.1, D-596). A store that fails meanwhile leaves the weeks for the
+        # next exchange, as a failed exchange leaves its records (D-590).
+        if exchange.packs_for(member):
+            with contextlib.suppress(CloudStoreError):
+                self.pack_bundles(member)
 
     def update_person(
         self, coordinator: PersonId, person: PersonId, changes: PersonChanges
@@ -3126,16 +3141,17 @@ class Synchronisation:
         raise NotImplementedError
 
     def _unbundled_weeks(self) -> list[Week]:
-        """Derived query: computes its answer from stored data and changes nothing.
+        """Derived query of the design for pack_bundles 2, which nothing calls.
 
-        Steps that call it: pack_bundles 2.
+        ``Bundling._unbundled_weeks`` answers that step beside the cloud store and the folders
+        that the exchange holds (D-596).
         """
         raise NotImplementedError
 
     def _hash_of(self, week: Week, folder: SharedFolder) -> BundleHash:
-        """Derived query: computes its answer from stored data and changes nothing.
+        """Derived query of the design for pack_bundles 3, which nothing calls.
 
-        Steps that call it: pack_bundles 3.
+        ``Bundling.pack`` answers that step with ``BundleHash.of`` over the packed bytes.
         """
         raise NotImplementedError
 

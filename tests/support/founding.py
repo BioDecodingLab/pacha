@@ -104,6 +104,25 @@ class NoExchange:
         message = "this test composes no exchange; tests/support/exchange_world.py composes one"
         raise AssertionError(message)
 
+    def pack_bundles(self, coordinator: PersonId) -> None:
+        """Fail, since the test composed no exchange, which holds the cloud store.
+
+        Raises:
+            AssertionError: Always.
+        """
+        del coordinator  # No bundle is packed.
+        message = "this test composes no exchange; tests/support/exchange_world.py composes one"
+        raise AssertionError(message)
+
+    def packs_for(self, member: PersonId) -> bool:
+        """Pack nothing, since the test composed no exchange.
+
+        Returns:
+            False.
+        """
+        del member  # No exchange ran.
+        return False
+
 
 @dataclass
 class FakeOpenAssignments(OpenAssignments):

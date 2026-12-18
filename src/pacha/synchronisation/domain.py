@@ -72,7 +72,7 @@ from pacha.shared_kernel.identifiers import (
     TaxonomicGroupId,
 )
 from pacha.shared_kernel.record_files import FingerprintText, computer_key_of
-from pacha.shared_kernel.records import Record
+from pacha.shared_kernel.records import SHA256_HEX, Record
 from pacha.shared_kernel.role_grants import role_grant_at
 from pacha.shared_kernel.services import TrustedClock
 from pacha.shared_kernel.values import Fingerprint, Interval, Schedule
@@ -90,10 +90,40 @@ class Audience:
 
 @dataclass(frozen=True, slots=True)
 class BundleHash:
-    """The class diagrams name this type without its fields.
+    """The SHA-256 of a weekly bundle's bytes, which the bundle record signs (D-596).
 
-    Bundle and Synchronisation use it. The task that first needs its fields gives them.
+    A new computer hashes the bundle it downloads and compares the result with this value, so a
+    bundle that someone replaced never delivers a file (UC-10 E25). For example, the bundle of
+    an empty ZIP has the hash «8739c76e681f900923b900c9df0ef75cf421d39cabb54650c4b9ad19b6a76d85».
+
+    Attributes:
+        digest: The hash in 64 lower-case hexadecimal characters.
+
+    Raises:
+        ValueError: When the digest is not 64 lower-case hexadecimal characters.
     """
+
+    digest: str
+
+    def __post_init__(self) -> None:
+        """Refuse a digest that no SHA-256 gives."""
+        if re.fullmatch(SHA256_HEX, self.digest) is None:
+            message = (
+                f"a bundle's hash is 64 lower-case hexadecimal characters, not {self.digest!r}"
+            )
+            raise ValueError(message)
+
+    @classmethod
+    def of(cls, content: bytes) -> Self:
+        """Hash a bundle's bytes.
+
+        Args:
+            content: The bundle as packed or as downloaded.
+
+        Returns:
+            The bundle's hash.
+        """
+        return cls(hashlib.sha256(content).hexdigest())
 
 
 @dataclass(frozen=True, slots=True)
@@ -152,12 +182,41 @@ class StorageProvider:
     """
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, order=True)
 class Week:
-    """The class diagrams name this type without its fields.
+    """One week of uploads, from Monday 00:00 to the next Monday 00:00 in UTC (D-596).
 
-    Bundle and Synchronisation use it. The task that first needs its fields gives them.
+    A record file's path names the day of its upload (D-582), so every computer puts a file in
+    the same week, whatever its own time zone. For example, the files uploaded from Monday 6
+    October to Sunday 12 October 2025 form the week whose ``monday`` is 6 October 2025. Weeks
+    sort in time order.
+
+    Attributes:
+        monday: The week's first day.
+
+    Raises:
+        ValueError: When the day is not a Monday.
     """
+
+    monday: dt.date
+
+    def __post_init__(self) -> None:
+        """Refuse a first day that is not a Monday, since two weeks must never overlap."""
+        if self.monday.weekday() != 0:
+            message = f"a week starts on a Monday, and {self.monday.isoformat()} is no Monday"
+            raise ValueError(message)
+
+    @classmethod
+    def of(cls, day: dt.date) -> Self:
+        """Give the week that holds a day.
+
+        Args:
+            day: Any day, such as the day that names a record file's folder.
+
+        Returns:
+            The week whose Monday is that day or the last Monday before it.
+        """
+        return cls(day - dt.timedelta(days=day.weekday()))
 
 
 @dataclass(frozen=True, slots=True)
@@ -1598,13 +1657,21 @@ class WitnessRecord:
     """
 
 
+@dataclass(frozen=True, slots=True)
 class Bundle:
-    """One week's record files of one folder, packed unchanged into one ZIP.
+    """One week's record files of one folder, packed unchanged into one ZIP (D-596).
 
     The first coordinator's computer to synchronise each Monday makes the bundle. A new computer
-    receives a season as bundles.
+    receives a season as bundles. The class diagram gives the bundle its folder and its hash;
+    the week enters through ``create`` too, since the bundle record names the week it packs.
+
+    Attributes:
+        week: The week whose files the bundle packs.
+        folder: The folder whose files the bundle packs.
+        hash: The SHA-256 of the bundle's bytes.
     """
 
+    week: Week
     folder: SharedFolder
     hash: BundleHash
 
@@ -1615,11 +1682,19 @@ class Bundle:
         folder: SharedFolder,
         hash: BundleHash,  # noqa: A002  # pylint: disable=redefined-builtin  # The class diagram fixes this method's parameters.
     ) -> Self:
-        """Creates an object of this class with its mandatory attributes and links.
+        """Create the bundle of one week and one folder with its hash.
 
         Steps that call it: pack_bundles 4.
+
+        Args:
+            week: The week whose files the bundle packs.
+            folder: The folder whose files the bundle packs.
+            hash: The SHA-256 of the bundle's bytes.
+
+        Returns:
+            The bundle.
         """
-        raise NotImplementedError
+        return cls(week=week, folder=folder, hash=hash)
 
 
 @dataclass(frozen=True, slots=True)

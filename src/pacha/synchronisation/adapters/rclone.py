@@ -833,7 +833,7 @@ class RcloneStorageProvider(StorageProviderPort):
         raise NotImplementedError
 
     def write_bundle(self, bundle: Bundle) -> None:
-        """Waits for the task of pack_bundles, step 5."""
+        """Unused: ``Bundling.pack`` writes each bundle through ``CloudStore.write_file``."""
         raise NotImplementedError
 
     def folders_shared_with(self, storage_account: StorageAccountId) -> list[SharedFolderReading]:

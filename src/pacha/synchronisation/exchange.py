@@ -21,7 +21,10 @@ Once the records apply, a coordinator's computer removes each misplaced copy tha
 check found and sends the removal at once, as an urgent act (UC-10 E22.1, D-970). At its end,
 ``FileFindings`` tells a coordinator of each record file that failed the arrival check (UC-10 E13
 to E16, E21, E22). On a coordinator's computer, ``AccessCheck`` then reads who can open each folder,
-removes what the rule removes and alerts every coordinator (UC-10 E10).
+removes what the rule removes and alerts every coordinator (UC-10 E10). Last, a coordinator's
+computer hears of each weekly bundle that no longer matches its record (``bundles``, UC-10 E25).
+The service then packs every past week not yet bundled, once ``packs_for`` allows it (UC-10 V4,
+D-596).
 """
 
 import datetime as dt
@@ -42,6 +45,7 @@ from pacha.shared_kernel.services import RecordOutbox, TrustedClock
 from pacha.shared_kernel.values import SentFile
 from pacha.shared_kernel.work import BackgroundWork, TaskProgress
 from pacha.synchronisation.access_check import AccessCheck
+from pacha.synchronisation.bundles import Bundling
 from pacha.synchronisation.errors import KeyFilesNotRemembered
 from pacha.synchronisation.exchange_parts import FolderPlan, ThisComputer
 from pacha.synchronisation.exchange_store import (
@@ -98,6 +102,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         room: RoomWatch | None = None,
         findings: FileFindings | None = None,
         copies: CopyRemoval | None = None,
+        bundles: Bundling | None = None,
         access: AccessCheck | None = None,
     ) -> None:
         """Set the exchange over its two halves and the services it shares with them.
@@ -117,6 +122,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
             room: The watch over the store's room; None sends every record and keeps no state.
             findings: The notices of the files that failed the arrival check; None tells no one.
             copies: The removal of the misplaced copies; None removes none.
+            bundles: The weekly bundles of a coordinator's computer; None packs none.
             access: The access check of the organisation's folders; None checks none.
         """
         self._computer = computer
@@ -134,6 +140,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         self._findings = findings
         self._repair = StoreRepair(store=store, cloud=cloud, folders=folders, clock=clock)
         self._copies = copies
+        self._bundles = bundles
         self._access = access
 
     def run(
@@ -205,6 +212,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         # exchange as well, since an extra access must leave at once (D-877).
         if self._access is not None:
             self._access.run(member)
+        outcome, reason = self._watch_bundles(member, (outcome, reason))
         self._tell(
             member=member,
             progress=progress,
@@ -233,6 +241,34 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
             message = "this exchange knows no folders of the organisation, so it removes no copy"
             raise CloudStoreError(message)
         self._copies.remove(coordinator, misplaced_copy, found_in)
+
+    def pack_bundles(self, coordinator: PersonId) -> None:
+        """Pack each folder's record files of every past week not yet bundled (UC-10 V4).
+
+        Args:
+            coordinator: The coordinator in whose name the Bundle records go.
+
+        Raises:
+            CloudStoreError: When the cloud store did not answer or refused a write, or when
+                this exchange packs no bundles.
+        """
+        if self._bundles is None:
+            message = "this exchange knows no folders of the organisation, so it packs no bundle"
+            raise CloudStoreError(message)
+        self._bundles.pack(coordinator)
+
+    def packs_for(self, member: PersonId) -> bool:
+        """Tell whether this computer packs the past weeks after the exchange that just ran.
+
+        The rule lives in ``Bundling.packs_now``, which the running core's exchange asks too.
+
+        Args:
+            member: The person of this computer.
+
+        Returns:
+            True when this exchange packs bundles and ``Bundling.packs_now`` allows it.
+        """
+        return self._bundles is not None and self._bundles.packs_now(member)
 
     def minutes_since_last_send(self) -> int | None:
         """Count the whole minutes since the start of this computer's last exchange that sent.
@@ -282,6 +318,23 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
             self._send(SynchronisationTrigger.URGENT_ACT, started, tally)
         except CloudStoreError as error:
             # The removal itself reached the store, so a lost connection stops the send halfway.
+            return _outcome_of(error, reached=True), str(error)
+        return ended
+
+    def _watch_bundles(
+        self, member: PersonId, ended: tuple[ExchangeOutcome, str | None]
+    ) -> tuple[ExchangeOutcome, str | None]:
+        """Tell a coordinator of each bundle that no longer matches, once the exchange completed.
+
+        The watch follows the records of this exchange, which may bring a newer Bundle record.
+        """
+        if self._bundles is None or ended[0] is not ExchangeOutcome.COMPLETED:
+            return ended
+        try:
+            self._bundles.watch(member)
+        except CloudStoreError as error:
+            # The exchange reached the store before the watch, so a lost connection stops it
+            # halfway (UC-10 E2.1).
             return _outcome_of(error, reached=True), str(error)
         return ended
 

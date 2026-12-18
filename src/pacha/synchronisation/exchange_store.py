@@ -144,7 +144,9 @@ class ExchangeEntry:  # pylint: disable=too-many-instance-attributes  # One fiel
 
 # The reason of a kept record until the arrival check of acts judges it. Its verdict reads not
 # counted meanwhile, so an act never counts unjudged (D-370).
-_UNJUDGED: Final = "the arrival check of acts has not judged it yet"
+UNJUDGED: Final = "the arrival check of acts has not judged it yet"
+"""The reason of a record that arrived and waits for the arrival check of acts (D-370)."""
+_UNJUDGED: Final = UNJUDGED
 _COUNTS: Final = Verdict.COUNTS.value
 _NOT_COUNTED: Final = Verdict.NOT_COUNTED.value
 
