@@ -17,7 +17,7 @@ import math
 import sqlite3
 import uuid
 from collections.abc import Iterable
-from typing import Final
+from typing import Any, Final
 
 from pydantic import BaseModel, ConfigDict, JsonValue, TypeAdapter, ValidationError
 
@@ -69,6 +69,17 @@ _RULING: Final = (
     " annotators_beside_one_expert,individual_needs_expert,count_tolerance_share,"
     " blank_audit_share,random_check_share,audit_line,box_match_overlap"
     " FROM consensus_rule WHERE organisation_ruled = ?"
+)
+# The values of the version that a version replaced, read by the identifier of the version that
+# replaced it (A205).
+_REPLACED: Final = (
+    "SELECT id, number, signed_at, signed_by, ordinary_target,sensitive_target,"
+    " annotator_starting_reliability,expert_starting_reliability,minimum_agreeing_people,"
+    " animal_answer_weight,blank_answer_weight,blank_minimum_annotators,"
+    " detector_blank_weight,answers_before_experts,sensitive_species_experts,"
+    " annotators_beside_one_expert,individual_needs_expert,count_tolerance_share,"
+    " blank_audit_share,random_check_share,audit_line,box_match_overlap"
+    " FROM consensus_rule WHERE id = (SELECT replaces FROM consensus_rule WHERE id = ?)"
 )
 # The span of the version replaced ends where the new version's span starts (C12, D-1095).
 _STOP_RULING: Final = (
@@ -441,8 +452,22 @@ class RuleReads:
             its founding record has not reached this computer (D-1098).
         """
         row = self._connection.execute(_RULING, (str(organisation),)).fetchone()
-        if row is None:
-            return None
+        return None if row is None else self._version(row, organisation)
+
+    def replaced(self, rule: ConsensusRule) -> ConsensusRule | None:
+        """Read the version that one version replaced, with every setting it gives (A205).
+
+        Args:
+            rule: The version.
+
+        Returns:
+            The version it replaced; None for version 1, which replaced none.
+        """
+        row = self._connection.execute(_REPLACED, (str(rule.id),)).fetchone()
+        return None if row is None else self._version(row, rule.organisation)
+
+    # A row of the file holds the columns of _RULING, whose types SQLite gives at run time.
+    def _version(self, row: tuple[Any, ...], organisation: OrganisationId) -> ConsensusRule:
         rule = str(row[0])
         values = RuleValues(
             **{
@@ -502,6 +527,26 @@ class RuleReads:
                 ),
             ),
         )
+
+    def sensitive_species(self, organisation: OrganisationId) -> frozenset[SpeciesId]:
+        """Read the species that the version in force marks sensitive.
+
+        Species.sensitive follows the version that rules now (D-696, D-948), so the species
+        table holds the marks of that version.
+
+        Args:
+            organisation: The organisation, whose species field lists the species.
+
+        Returns:
+            The sensitive species.
+        """
+        rows = self._connection.execute(
+            "SELECT s.id FROM species s JOIN field_value v ON v.id = s.id"
+            " JOIN observation_field o ON o.id = v.field"
+            " WHERE o.organisation = ? AND s.sensitive = 1",
+            (str(organisation),),
+        )
+        return frozenset(SpeciesId(uuid.UUID(str(row[0]))) for row in rows)
 
     def _number_fields(self, rule: str) -> Iterable[NumberFieldLimits]:
         # A number field created without a highest value keeps an open end, which the setting

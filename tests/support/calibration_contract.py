@@ -402,22 +402,28 @@ def clause_number(clause: Clause) -> str:
 
 
 def calibration_of(
-    scene: CalibrationScene, people: list[PersonId], value: float, replaced: CalibrationId | None
+    scene: CalibrationScene,
+    people: list[PersonId],
+    value: float,
+    replaced: CalibrationId | None,
+    *,
+    field_role: FieldRole = FieldRole.SEX,
 ) -> Record:
-    """Sign a calibration that sets one sex-field figure for each person, outside the service.
+    """Sign a calibration that sets one figure on one field for each person, outside the service.
 
     Args:
         scene: The scene.
         people: The people it weighs.
         value: The figure of each.
         replaced: The calibration it replaces.
+        field_role: The default field that the figures weigh; the sex by default.
 
     Returns:
         Its record, which waits for its arrival.
     """
     rule = RuleReads(scene.world.own.connection).in_force(scene.world.people.organisation)
     assert rule is not None
-    sex = scene.rules.field(FieldRole.SEX)
+    weighed = scene.rules.field(field_role)
     values = domain.CalibrationValues(
         field_reliabilities=tuple(
             domain.FieldReliability(
@@ -426,7 +432,7 @@ def calibration_of(
                 easy_score=value,
                 hard_score=value,
                 at_bound=False,
-                field=sex,
+                field=weighed,
             )
             for person in people
         )

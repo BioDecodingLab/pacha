@@ -129,6 +129,37 @@ def range_violations(parameters: RuleParameters, in_force: RuleValues) -> list[R
     return found
 
 
+def range_of(name: str, values: RuleValues) -> str:
+    """Write the range of one parameter as the values of a version set it.
+
+    The rule page shows each parameter beside its range (UC-37 main.1). A dependent range reads
+    the value it depends on, so the detector's vote at the target of 0.95 runs from 0 to
+    1.472219 points.
+
+    Args:
+        name: The parameter, as RuleValues names it.
+        values: The values of the version, inside their ranges.
+
+    Returns:
+        The range, such as «0.51 to 0.995»; «0 to 1» for the yes-or-no parameter, whose 1 means
+        yes.
+    """
+    if name in FIXED_RANGES:
+        low, high = FIXED_RANGES[name]
+        return _violation(name, low, high).range
+    ends: dict[str, tuple[Number, Number]] = {
+        "sensitive_target": (values.ordinary_target, HIGHEST_TARGET),
+        "detector_blank_weight": (0, detector_cap(values.ordinary_target) / MILLIONTHS),
+        "answers_before_experts": (
+            max(ANSWERS_BEFORE_EXPERTS[0], values.minimum_agreeing_people),
+            ANSWERS_BEFORE_EXPERTS[1],
+        ),
+        "individual_needs_expert": (0, 1),
+    }
+    low, high = ends[name]
+    return _violation(name, low, high).range
+
+
 def detector_cap(ordinary_target: float) -> int:
     """Give the highest vote of the detector at a target, in whole millionths of a point.
 

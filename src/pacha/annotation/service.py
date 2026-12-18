@@ -60,6 +60,7 @@ from pacha.annotation.catalogue import CatalogueRows
 from pacha.annotation.checked_answers import CheckedAnswers, LearnedCalibration
 from pacha.annotation.closing_records import REASSIGNED_KEY, ReassignmentMark
 from pacha.annotation.consensus.field_states import FieldStates
+from pacha.annotation.consensus.finality import finality_requirements
 from pacha.annotation.consensus.ranges import describe, dropped_sensitive, range_violations
 from pacha.annotation.consensus.rule import Points
 from pacha.annotation.consult_reads import ConsultRows, by_sequence
@@ -269,6 +270,8 @@ from pacha.annotation.ports import (
 from pacha.annotation.private_data import holds_private_data
 from pacha.annotation.review_reads import ReviewReads
 from pacha.annotation.reviewing import AnswerRow, HeldRow, MessageRow
+from pacha.annotation.rule_effect import RuleEffects
+from pacha.annotation.rule_reading import values_of
 from pacha.annotation.rule_records import RuleReads
 from pacha.annotation.subscriber import find_field_of_a_sequence
 from pacha.annotation.value_replacements import refuse_replacing
@@ -4146,7 +4149,14 @@ class Annotation:
             replaced: each parameter that differs from the version it replaces (A205), with its
                 value before and after.
         """
-        raise NotImplementedError
+        the_organisation = self._need(self._people, "the people view").organisation_of(coordinator)
+        a_rule = self._find_rule_in_force(the_organisation)
+        reads = RuleReads(self._own.connection)
+        return a_rule.describe(
+            self._need(self._people, "the people view").display_name_of(a_rule.signed_by),
+            reads.replaced(a_rule),
+            reads.sensitive_species(the_organisation),
+        )
 
     def get_conversation(self, member: PersonId, sequence: SequenceId) -> ConversationView:
         """Returns the messages on the sequence that the person may read.
@@ -5801,8 +5811,19 @@ class Annotation:
             fields_waiting_for_expert: the fields that would wait for an expert.
             fields_waiting_on_coordinators_list: the fields that would wait on the coordinators'
                 list «necesita otro experto o un especialista».
+
+        Raises:
+            ParameterOutsideRange: A value lies outside its range, which the vote cannot read
+                (UC-37 E1, D-700).
         """
-        raise NotImplementedError
+        the_organisation = self._need(self._people, "the people view").organisation_of(coordinator)
+        rule_in_force = self._find_rule_in_force(the_organisation)
+        # The warning judges the values as the preview does, so a value outside its range meets
+        # the preview's refusal instead of the vote's arithmetic (UC-37 E1).
+        violations = self._check_ranges(parameters, rule_in_force)
+        if violations:
+            raise ParameterOutsideRange(describe(violations))
+        return self._check_feasibility(parameters, rule_in_force)
 
     def get_rule_preview(self, coordinator: PersonId, parameters: RuleParameters) -> RulePreview:
         """Returns how many people each kind of field would need to become Final.
@@ -5832,7 +5853,9 @@ class Annotation:
             SensitiveSpeciesStaysSensitive: A species that the species table lists as vulnerable or
                 worse is not among the sensitive species of the parameters (UC-37 E5, I-62, D-696).
         """
-        raise NotImplementedError
+        the_organisation = self._need(self._people, "the people view").organisation_of(coordinator)
+        rule_in_force = self._find_rule_in_force(the_organisation)
+        return self._derive_under(parameters, rule_in_force)
 
     def get_sequence_listing(
         self,
@@ -6089,7 +6112,25 @@ class Annotation:
             national: its national category in rule_in_force (C91.nationalCategory).
             sensitive: a_species.sensitive (C43.sensitive, derived).
         """
-        raise NotImplementedError
+        the_organisation = self._need(self._people, "the people view").organisation_of(coordinator)
+        rule_in_force = self._find_rule_in_force(the_organisation)
+        # The categories belong to the version in force (C91), and the species row keeps the
+        # sensitive mark of that version (D-696), so the two give the answer together.
+        row = self._own.connection.execute(
+            "SELECT sensitive FROM species WHERE id = ?", (str(species),)
+        ).fetchone()
+        if row is None:
+            message = f"the species {species} is not on this computer"
+            raise UnknownIdentifierError(message)
+        setting = next(
+            (each for each in rule_in_force.settings.species if each.species == species), None
+        )
+        return SpeciesThreat(
+            species=species,
+            iucn=None if setting is None else setting.iucn,
+            national=None if setting is None else setting.national,
+            sensitive=bool(row[0]),
+        )
 
     def get_take_result(self, holder: PersonId, batch: BatchId) -> TakeResult:
         """Returns whether the person's take of the batch counted, or why it did not.
@@ -8412,7 +8453,8 @@ class Annotation:
             range: the range it should lie in, given the other values.
             dependent_on: the other parameter that sets the range; empty when the range is fixed.
         """
-        raise NotImplementedError
+        the_organisation = self._need(self._people, "the people view").organisation_of(coordinator)
+        return self._check_ranges(parameters, self._find_rule_in_force(the_organisation))
 
     def list_ready_replies(self, author: PersonId) -> list[ReadyReply]:
         """Lists the ready-made replies that the author may send.
@@ -8626,7 +8668,8 @@ class Annotation:
             effect: what it does to the vote.
             range: its range, which can depend on another value (I-36).
         """
-        raise NotImplementedError
+        the_organisation = self._need(self._people, "the people view").organisation_of(coordinator)
+        return self._find_rule_in_force(the_organisation).describe_parameters()
 
     def list_rule_violations(
         self, annotator: PersonId, sequence: SequenceId, answer: SequenceAnswer
@@ -8884,7 +8927,12 @@ class Annotation:
             proposed_by: the display name of p.proposedBy (A70).
             proposed_at: the time in the envelope of the proposal's record (D-580).
         """
-        raise NotImplementedError
+        people = self._need(self._people, "the people view")
+        pending = self._find_pending_proposals(people.organisation_of(coordinator))
+        return [
+            a_proposal.to_view(people.display_name_of(a_proposal.proposed_by))
+            for a_proposal in sorted(pending, key=lambda each: each.id)
+        ]
 
     def list_tracks(self, annotator: PersonId, sequence: SequenceId) -> list[TrackView]:
         """Lists the tracks of the sequence with their boxes and the annotator's answers.
@@ -10869,9 +10917,7 @@ class Annotation:
             raise RuleChangedMeanwhile(message)
         dropped = self._find_dropped_sensitive(parameters, a_rule)
         if dropped:
-            listed = ", ".join(sorted(str(each) for each in dropped))
-            message = f"the species {listed} are listed as Vulnerable or worse and stay sensitive"
-            raise SensitiveSpeciesStaysSensitive(message)
+            raise _stays_sensitive(dropped)
         signed_at = self._clock.now()
         new_rule = ConsensusRule.create(
             the_organisation, coordinator, signed_at, a_rule, parameters
@@ -16211,12 +16257,27 @@ class Annotation:
         """
         raise NotImplementedError
 
-    def _find_pending_proposals(self) -> set[ThreatCategoryProposal]:
+    def _find_pending_proposals(self, organisation: OrganisationId) -> set[ThreatCategoryProposal]:
         """Derived query: computes its answer from stored data and changes nothing.
 
         Steps that call it: list_threat_category_proposals 2.
+
+        Args:
+            organisation: The organisation, whose species field lists the proposals' species.
+
+        Returns:
+            The proposals that no coordinator accepted or rejected on this computer. Her own
+            rejection that waits already shows (D-577), so its proposal leaves the list at once.
         """
-        raise NotImplementedError
+        rows = self._own.connection.execute(
+            "SELECT p.id FROM threat_category_proposal p JOIN field_value v ON v.id = p.species"
+            " JOIN observation_field o ON o.id = v.field WHERE o.organisation = ? AND p.state = ?",
+            (str(organisation), ThreatCategoryProposalState.PENDING.value),
+        )
+        return {
+            self._find_threat_category_proposal(ThreatCategoryProposalId(UUID(str(row[0]))))
+            for row in rows.fetchall()
+        }
 
     def _derive_under(
         self, parameters: RuleParameters, rule_in_force: ConsensusRule
@@ -16224,15 +16285,55 @@ class Annotation:
         """Derived query: computes its answer from stored data and changes nothing.
 
         Steps that call it: get_rule_preview 3.
-        """
-        raise NotImplementedError
 
-    def _check_feasibility(self, parameters: RuleParameters) -> FeasibilityWarning | None:
+        Args:
+            parameters: The values she is setting.
+            rule_in_force: The version in force, whose values set a dependent range while the
+                value it depends on lies outside its own range, and whose species settings are
+                the species table (UC-37 E1, E5).
+
+        Returns:
+            What each case of finality asks under the values, and what they would change.
+
+        Raises:
+            ParameterOutsideRange: A value lies outside its range (UC-37 E1, D-700).
+            SensitiveSpeciesStaysSensitive: The parameters leave out of the sensitive species a
+                species listed as Vulnerable or worse (UC-37 E5, D-696).
+        """
+        violations = self._check_ranges(parameters, rule_in_force)
+        if violations:
+            raise ParameterOutsideRange(describe(violations))
+        dropped = self._find_dropped_sensitive(parameters, rule_in_force)
+        if dropped:
+            raise _stays_sensitive(dropped)
+        effects = RuleEffects(self._own.connection, None)
+        return RulePreview(
+            requirements=finality_requirements(values_of(parameters)),
+            effect=effects.effect(
+                rule_in_force.organisation,
+                parameters,
+                self._clock.now(),
+                self._need(self._people, "the people view").display_name_of,
+            ),
+        )
+
+    def _check_feasibility(
+        self, parameters: RuleParameters, rule_in_force: ConsensusRule
+    ) -> FeasibilityWarning | None:
         """Derived query: computes its answer from stored data and changes nothing.
 
         Steps that call it: get_rule_feasibility_warning 3.
+
+        Args:
+            parameters: The values she is setting.
+            rule_in_force: The version in force, which names the organisation.
+
+        Returns:
+            The warning when the active people could no longer meet the values; None otherwise.
         """
-        raise NotImplementedError
+        active = self._need(self._people, "the people view").get_active_people()
+        effects = RuleEffects(self._own.connection, None)
+        return effects.warning(rule_in_force.organisation, parameters, self._clock.now(), active)
 
     def _find_animals_waiting(self, member: PersonId) -> list[Track]:
         """Derived query: computes its answer from stored data and changes nothing.
@@ -16655,3 +16756,10 @@ def _shown(row: dtos.GroupReliability | dtos.FieldReliability) -> tuple[object, 
 
 def _rounded(value: float | None) -> float | None:
     return None if value is None else round(value, 9)
+
+
+def _stays_sensitive(dropped: Iterable[SpeciesId]) -> SensitiveSpeciesStaysSensitive:
+    # The command and the preview refuse a dropped listed species with one message (UC-37 E5).
+    listed = ", ".join(sorted(str(each) for each in dropped))
+    message = f"the species {listed} are listed as Vulnerable or worse and stay sensitive"
+    return SensitiveSpeciesStaysSensitive(message)
