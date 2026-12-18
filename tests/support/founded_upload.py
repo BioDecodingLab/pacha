@@ -45,6 +45,7 @@ from tests.support.media_upload import FakeMediaFiles, StoreHashes, note_cards
 from tests.support.secret_stores import FakeComputerKeyStore
 from tests.support.storage_console import ConsoleScript, ScriptedStorage
 from tests.support.synchronisation import (
+    EveryFieldVersionCounts,
     FakeCloudStore,
     FakeDiskLock,
     FakeInterfaceLocale,
@@ -144,6 +145,7 @@ def founded_uploader[S: FakeCloudStore](
             secrets,
             services,
             folder / "outgoing",
+            EveryFieldVersionCounts(),
             UploadParts(media=media, shared_copy_of=lambda _content: None, apart=apart),
         )
         service = Synchronisation(

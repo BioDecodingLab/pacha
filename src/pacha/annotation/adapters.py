@@ -41,6 +41,7 @@ from pacha.shared_kernel.dtos import (
     InferenceScope,
     PartitionRequest,
     PartitionScope,
+    PrioritisationScope,
     SequenceAnswer,
     UnsavedWork,
 )
@@ -387,6 +388,32 @@ class PartitionViews:
         if scope.period_start is None and scope.period_end is None:
             return frozenset(covered)
         return frozenset(self.taken_within(covered, scope.period_start, scope.period_end))
+
+    def sequences_prioritised(self, scope: PrioritisationScope) -> frozenset[SequenceId]:
+        """List the sequences that a scope of prioritisation covers, bounded by its period.
+
+        A prioritisation names a survey, stations and deployments, as an agreement scope names
+        surveys and deployments, so the stations become their deployments and one rule reads both
+        (UC-20 main.1, UC-09 main.1).
+
+        Args:
+            scope: The survey, stations and deployments of the ranking, and its period.
+
+        Returns:
+            Every sequence of the scope.
+        """
+        period = scope.period
+        return self.sequences_in(
+            AgreementScope(
+                surveys=frozenset() if scope.survey is None else frozenset({scope.survey}),
+                deployments=scope.deployments
+                | self._views.deployments.deployments_at(set(scope.stations)),
+                batches=frozenset(),
+                people=frozenset(),
+                period_start=None if period is None else period.start,
+                period_end=None if period is None else period.end,
+            )
+        )
 
     def survey_code(self, survey: SurveyId) -> str:
         """Give the code that starts the readable code of the survey's batches (D-348).

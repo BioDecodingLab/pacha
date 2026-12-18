@@ -35,7 +35,7 @@ from pacha.synchronisation.bundles import (
     BundleServices,
     Bundling,
 )
-from pacha.synchronisation.domain import COORDINATORS_FOLDER, SHARED_FOLDER
+from pacha.synchronisation.domain import COORDINATORS_FOLDER, SHARED_FOLDER, THIRD_FOLDER
 from pacha.synchronisation.exchange import Exchange
 from pacha.synchronisation.exchange_parts import FolderPlan, SigningKeys, ThisComputer
 from pacha.synchronisation.exchange_store import (
@@ -63,6 +63,11 @@ from pacha.synchronisation.ports import (
     TimeSourceError,
 )
 from pacha.synchronisation.records import FOUNDING_RECORD, RecordMaker
+from pacha.synchronisation.restricted_fields import (
+    FieldVersionsSource,
+    ThirdFolder,
+    ThirdFolderMaker,
+)
 from pacha.synchronisation.room_ports import StoreNotices, StoreRoom
 from pacha.synchronisation.room_watch import RoomWatch
 
@@ -102,16 +107,17 @@ class FolderList(FolderPlan):
 
 
 def folders_in(root: str) -> Mapping[FolderKind, SharedFolder]:
-    """Name the organisation's two folders inside its folder «PACHA · name» (D-354, D-779).
+    """Name the organisation's three folders inside its folder «PACHA · name» (D-354, D-955).
 
     A network drive reports nobody who shared a folder, as ``folder_in_place`` reads it, and only
-    the folder's text tells two folders apart.
+    the folder's text tells the folders apart. The store holds the third folder only once a field
+    admits experts and specialists, so a reader of the store asks ``folders_held`` instead.
 
     Args:
         root: The path of «PACHA · name» from the store's root.
 
     Returns:
-        The shared folder and the coordinators' folder, by kind.
+        The shared folder, the coordinators' folder and the third folder, by kind.
     """
     return MappingProxyType(
         {
@@ -119,8 +125,33 @@ def folders_in(root: str) -> Mapping[FolderKind, SharedFolder]:
             FolderKind.COORDINATORS_FOLDER: SharedFolder(
                 folder=f"{root}/{COORDINATORS_FOLDER}", shared_by=""
             ),
+            FolderKind.THIRD_FOLDER: SharedFolder(folder=f"{root}/{THIRD_FOLDER}", shared_by=""),
         }
     )
+
+
+def folders_held(
+    own: OwnFile, root: str, fields: FieldVersionsSource
+) -> Mapping[FolderKind, SharedFolder]:
+    """Name the organisation's folders that the store holds, as far as this computer knows.
+
+    Founding makes the shared folder and the coordinators' folder (D-779). The third folder joins
+    them once an act that admits experts and specialists to a field arrives here and Annotation
+    counts it (D-955), so a reader of the store skips it before then. The signer of that act makes
+    the folder at its next exchange, so until then a reader may still find no third folder there.
+
+    Args:
+        own: The module's own file, which keeps the acts that admit experts and specialists.
+        root: The path of «PACHA · name» from the store's root.
+        fields: Which versions of a field Annotation counts.
+
+    Returns:
+        The folders by kind, the third folder only once such an act counts.
+    """
+    folders = folders_in(root)
+    if ThirdFolder(own.connection, fields).admitted():
+        return folders
+    return MappingProxyType({k: f for k, f in folders.items() if k is not FolderKind.THIRD_FOLDER})
 
 
 class KeptFolders(FolderPlan):
@@ -454,6 +485,8 @@ class ExchangeParts:  # pylint: disable=too-many-instance-attributes  # One fiel
         secrets: The secure store, which signs each file with this computer's key (D-885).
         services: The services outside PACHA.
         outgoing: The folder where a packed file waits until the store holds it whole (D-590).
+        fields: Which versions of a field Annotation counts, through Annotation's ``FieldView``,
+            so the third folder follows only an act that counts (D-955, D-1057).
         uploads: The parts that the upload of a card's files uses beyond the module's own, or
             None for a core that uploads no media, such as one whose tests exchange records
             alone.
@@ -469,6 +502,7 @@ class ExchangeParts:  # pylint: disable=too-many-instance-attributes  # One fiel
     secrets: SecretStore
     services: ExchangeServices
     outgoing: Path
+    fields: FieldVersionsSource
     uploads: UploadParts | None = None
     notices: StoreNotices | None = None
 
@@ -562,6 +596,7 @@ class FoundedExchange(ExchangeRun):
             copies=self._copy_removal(computer),
             bundles=self._bundling(computer),
             access=self._access_check(computer),
+            third=self._third_folder(computer),
         ).run(member, trigger, scope)
         if carries_media(scope, store.last_outcome(computer.key)):
             self._upload_media(member, computer)
@@ -657,12 +692,27 @@ class FoundedExchange(ExchangeRun):
             clock=parts.clock,
         )
 
+    def _third_folder(self, computer: ThisComputer) -> ThirdFolderMaker | None:
+        """Give the making of the third folder in the kept root, or None while the root is unknown.
+
+        The maker reads which acts Annotation counts, so this computer makes the folder only when
+        its key signed the first counted act that admits experts and specialists (UC-43 V5.2,
+        D-955).
+        """
+        parts = self._parts
+        kept = parts.services.kept
+        root = None if kept is None else kept.last()
+        if root is None:
+            return None
+        return ThirdFolderMaker(parts.own, parts.fields, parts.services.cloud, root, computer.key)
+
     def _access_check(self, computer: ThisComputer) -> AccessCheck | None:
         """Give the access check over the organisation's folders, when the core can run it.
 
         The check needs the storage, the kept folder and the shell's notices, so a core that
-        lacks one of them checks no access (UC-10 E10). ``folders_in`` names the shared folder
-        and the coordinators' folder, the two that founding makes, so the check reads those two.
+        lacks one of them checks no access (UC-10 E10). The check reads the folders that
+        ``folders_held`` names, so it skips the third folder until a field admits experts and
+        specialists.
         """
         parts = self._parts
         services = parts.services
@@ -672,7 +722,9 @@ class FoundedExchange(ExchangeRun):
         return AccessCheck(
             parts.own,
             storage=services.sharing,
-            kinds=folder_kinds({k: f.folder for k, f in folders_in(root).items()}),
+            kinds=folder_kinds(
+                {k: f.folder for k, f in folders_held(parts.own, root, parts.fields).items()}
+            ),
             clock=parts.clock,
             alert=AccessAlert(
                 notices=parts.notices,

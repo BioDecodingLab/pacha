@@ -36,6 +36,7 @@ from pacha.shared_kernel.identifiers import (
     BatchId,
     FieldOfASequenceId,
     ObservationId,
+    PersonId,
     RecordId,
     SequenceId,
 )
@@ -194,13 +195,15 @@ class ActJudge:
         """
         self._connection = connection
 
-    def counts(self, mark: ActMark, arrival: ArrivalKey) -> bool:
+    def counts(self, mark: ActMark, arrival: ArrivalKey, author: PersonId | None = None) -> bool:
         """Tell whether the act is the earliest on each batch it names.
 
         Args:
             mark: The mark that every record of the act carries.
             arrival: The arrival of the record in hand; the act sits at its stamp, and its records
                 share one file and so one stamp.
+            author: The coordinator who wrote the record, kept with the verdict so that her screen
+                reads the act's result (UC-06 V2.2).
 
         Returns:
             True when the act counts.
@@ -217,8 +220,15 @@ class ActJudge:
             mark.kind, (self._sight(batch, mark, reference) for batch in mark.batches)
         )
         self._connection.execute(
-            "INSERT OR IGNORE INTO batch_act (id, counts, batches) VALUES (?, ?, ?)",
-            (str(mark.act), int(verdict), identifier_list(mark.batches)),
+            "INSERT OR IGNORE INTO batch_act (id, counts, batches, author, mark)"
+            " VALUES (?, ?, ?, ?, ?)",
+            (
+                str(mark.act),
+                int(verdict),
+                identifier_list(mark.batches),
+                None if author is None else str(author),
+                json.dumps(mark.body()),
+            ),
         )
         return verdict
 
@@ -349,7 +359,7 @@ class _ActHandler:
         # only once its record arrived as the earliest (UC-06 V2.2, V6.2, V8.2, V9.4).
         if arrival is None or record.verdict is Verdict.NOT_COUNTED:
             return False
-        return act is None or self._judge.counts(act.mark(), arrival)
+        return act is None or self._judge.counts(act.mark(), arrival, record.author)
 
 
 class BatchRecordHandler(_ActHandler):

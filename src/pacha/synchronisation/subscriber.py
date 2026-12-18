@@ -26,6 +26,7 @@ from pacha.synchronisation import (
     commitments,
     licences,
     records,
+    restricted_fields,
     transfer_restarts,
     weights,
 )
@@ -222,6 +223,9 @@ HANDLERS: Final[Mapping[str, AnyHandlerFactory[OwnFile]]] = MappingProxyType(
         # The commitment that each member accepts at sign-up keeps one row per record, and the
         # latest that arrived gives its text (pacha.synchronisation.commitments, D-959).
         **commitments.HANDLERS,
+        # Annotation's record of a field's version that admits experts and specialists names
+        # the computer that makes the third folder (pacha.synchronisation.restricted_fields).
+        **restricted_fields.HANDLERS,
     }
 )
 
@@ -238,6 +242,8 @@ HANDLERS: Final[Mapping[str, AnyHandlerFactory[OwnFile]]] = MappingProxyType(
 # replay could rebuild. A replay notes every card again, which costs one read of each card.
 # The table upload_task stays out as well: the upload writes its rows, and each row keeps the
 # arrival key of its last restart, so a replay restarts no upload twice.
+# The table third_folder_act stays out too: its rows name the computer that makes the third
+# folder and whether this computer made it, so a replay makes no folder twice.
 _DERIVED_TABLES: Final = (
     "organisation",
     "role_grant",

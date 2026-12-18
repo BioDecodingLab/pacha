@@ -13,9 +13,15 @@ from pacha.shared_kernel import dtos
 from pacha.shared_kernel.dtos import (
     AgreementScope,
     ConsultScope,
+    ExclusionCount,
     InferenceScope,
+    ModelSummary,
     PartitionRequest,
     PartitionScope,
+    PrioritisationScope,
+    RankedSequence,
+    RankingCriterion,
+    RankingModelSummary,
     SequenceAnswer,
     UnsavedWork,
 )
@@ -28,6 +34,7 @@ from pacha.shared_kernel.identifiers import (
     FieldOfASequenceId,
     MediaId,
     MessageId,
+    ModelId,
     OrganisationId,
     PartitionLockId,
     PersonId,
@@ -243,6 +250,19 @@ class PartitionReads(Protocol):
 
         Returns:
             Every sequence of the scope.
+        """
+
+    def sequences_prioritised(self, scope: PrioritisationScope) -> frozenset[SequenceId]:
+        """List the sequences that a scope of prioritisation covers, bounded by its period.
+
+        Steps that call it: get_sequence_ranking 2.
+
+        Args:
+            scope: The survey, stations and deployments of the ranking, and its period (UC-20
+                main.1).
+
+        Returns:
+            Every sequence of the scope, annotated or not; the level names join as alternatives.
         """
 
     def survey_code(self, survey: SurveyId) -> str:
@@ -609,6 +629,31 @@ class MediaReads(Protocol):
             True for a sequence with at least one medium whose every file lies in the store.
         """
 
+    def rankable(self, sequences: list[SequenceId]) -> set[SequenceId]:
+        """Keep the sequences that PACHA can rank: those whose media are verified and readable.
+
+        Steps that call it: get_sequence_ranking 4.
+
+        Args:
+            sequences: The unannotated sequences of the scope.
+
+        Returns:
+            The ones that no medium state, withdrawal or erasure leaves out (UC-20 E6).
+        """
+
+    def excluded_sequences(self, sequences: list[SequenceId]) -> list[ExclusionCount]:
+        """Count the sequences of the scope that the ranking leaves out, for each reason.
+
+        Steps that call it: list_excluded_sequence_counts 2.
+
+        Args:
+            sequences: The sequences of the scope, which Annotation reads through the Field
+                register's view, since only that view knows what a survey or a station holds.
+
+        Returns:
+            One count for each reason, including the reasons that no sequence has (D-956, D-968).
+        """
+
     def local_size(self, batch: BatchId) -> int:
         """Give the bytes of a batch's media that this computer holds in its local store.
 
@@ -620,6 +665,75 @@ class MediaReads(Protocol):
 
         Returns:
             The bytes that leave this computer once its assignment ends (UC-02 V12.3).
+        """
+
+
+class ModelReads(Protocol):
+    """Reads the current models and their stored results, from Models and datasets.
+
+    The read-only view of the Models module serves it, and each method keeps the signature that
+    the class diagrams give the method of ``ModelsView`` with its name (D-1038, D-1057). The
+    ranking asks what the current species model scored, never the model itself (D-868).
+    """
+
+    def current_species_model(self) -> ModelSummary | None:
+        """Give the species model that the organisation set as current.
+
+        Steps that call it: get_sequence_ranking 2.
+
+        Returns:
+            Its summary, or None while no species model is current (UC-20 E1).
+        """
+
+    def comparison_model(self) -> ModelSummary | None:
+        """Give the model that the current one is compared with, when the expert set one.
+
+        Steps that call it: get_sequence_ranking 3.
+
+        Returns:
+            Its summary, or None when none is set (D-965).
+        """
+
+    def usual_detection_threshold(self) -> float | None:
+        """Give the detection threshold that the expert set for the current detector.
+
+        Steps that call it: the result of get_sequence_ranking, for its detection_threshold.
+
+        Returns:
+            The threshold of the current detector, or None while it has none; a species model
+            carries none (D-965).
+        """
+
+    def ranking_scores(
+        self,
+        sequences: list[SequenceId],
+        criterion: RankingCriterion | None,
+        *,
+        with_proposals_only: bool,
+    ) -> list[RankedSequence]:
+        """Rank the sequences that carry a stored result of the current models.
+
+        Steps that call it: get_sequence_ranking 5.
+
+        Args:
+            sequences: The rankable sequences.
+            criterion: What the ranking favours, or None for the model's uncertainty.
+            with_proposals_only: Whether to keep only the sequences that hold a proposal.
+
+        Returns:
+            The sequences with a result, best rank first; one without a result is left out.
+        """
+
+    def summary(self, ranked_by: ModelId) -> RankingModelSummary:
+        """Give the name of a model and whether it was never tested.
+
+        Steps that call it: get_sequence_ranking 2 and get_latest_prioritised_set 3.
+
+        Args:
+            ranked_by: The model.
+
+        Returns:
+            Its identifier, name and untested mark.
         """
 
 

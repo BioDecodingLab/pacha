@@ -163,11 +163,13 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         "D-370 and D-1091: a coordinator's act on batches writes several records into "
         "one file, which sort at random, so the first record handled judges the act once "
         "and each other record of it reads that verdict, and a later act reads which "
-        "acts counted on its batches",
+        "acts counted on its batches, and the coordinator's screen reads what an act did",
         (
             required("id", "TEXT", "ActId: the act that each of its records names"),
             flag("counts", "bool: 1 when the act was the earliest on each batch it names"),
             required("batches", "TEXT", "JSON list of BatchId: the batches the act names"),
+            optional("author", "TEXT", "Optional[PersonId]: the coordinator who wrote the act"),
+            required("mark", "TEXT", "JSON: the act's mark, which get_batch_change_result reads"),
         ),
     ),
     Addition(
