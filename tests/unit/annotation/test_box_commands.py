@@ -263,6 +263,38 @@ def test_a_removal_of_another_persons_box_leaves_no_trace(scene: BoxScene) -> No
     assert not scene.world.rows("SELECT 1 FROM removal_record WHERE id = ?", str(forged.identifier))
 
 
+def test_a_stretch_with_none_of_her_boxes_inside_writes_only_the_refill_that_names_its_ends(
+    scene: BoxScene,
+) -> None:
+    """Models and datasets starts the fill from this record, since no removal reaches it (V7.4)."""
+    _, clip = _filled_stretch(scene)
+
+    (refill,) = _last_act(scene)
+
+    assert refill.type == "StretchRefill"
+    assert refill.body == {
+        "sequence": str(scene.answers.sequence),
+        "track": str(scene.answers.track),
+        "first": {"medium": str(clip), "instant": 1_000_000},
+        "last": {"medium": str(clip), "instant": 3_000_000},
+    }
+    assert refill.author == scene.answers.holder
+
+
+def test_a_stretch_with_her_boxes_inside_writes_their_removals_and_then_the_refill(
+    scene: BoxScene,
+) -> None:
+    answers = scene.answers
+    scene.place(answers.track, scene.media[1])
+
+    scene.world.service.fill_stretch(answers.holder, answers.sequence, scene.stretch(0, 2))
+
+    types = [record.type for record in _last_act(scene)]
+    assert types[-1] == "StretchRefill"
+    assert types[:-1] == ["RemovalRecord"] * (len(types) - 1)
+    assert len(types) > 1
+
+
 def test_a_filled_box_joins_her_answer_and_track_between_the_two_ends(
     scene: BoxScene, tmp_path: Path
 ) -> None:

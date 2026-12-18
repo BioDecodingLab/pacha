@@ -55,6 +55,9 @@ WRITTEN_AS: Final[Mapping[str, tuple[str, ...]]] = MappingProxyType(
             "Track removal",
         ),
         "SequenceRemoval": ("Sequence",),
+        # The refill of a stretch is one act of fill_stretch, which the contract records through
+        # the removals of the boxes inside, and a stretch with none inside writes only this one.
+        "StretchRefill": ("BoundingBox removal",),
         "StationForCoordinators": ("Station",),
         "SurveyForCoordinators": ("Survey",),
         "TrainingRunRemoval": ("TrainingRun removal",),

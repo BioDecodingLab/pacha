@@ -27,7 +27,7 @@ from pacha.shared_kernel.identifiers import (
 from pacha.shared_kernel.records import Verdict, new_record_id
 from tests.support.annotation import PartitionWorld
 from tests.support.coordinators import FakeCoordinators
-from tests.support.marks import MarkScene, proposal_mark
+from tests.support.marks import MarkScene, brought_photo_mark, proposal_mark
 from tests.support.review_answers import ReviewScene
 
 
@@ -112,6 +112,39 @@ def test_two_marks_on_one_medium_are_lifted_together(marked: MarkScene) -> None:
     assert len(written) == 2
     assert {r.superseded_record for r in written} >= {marked.marks[0].identifier}
     assert [lifted for lifted, _ in marked.mark_rows().values()].count(1) == 2
+
+
+def test_a_mark_that_no_answer_set_is_kept_with_no_setter_and_lifted_with_the_others(
+    marked: MarkScene,
+) -> None:
+    """UC-49 main-create.2: the detector's check of a brought photo names no answer (A61)."""
+    medium = marked.medium_of(marked.marks[0])
+    brought = brought_photo_mark(marked.world, medium, marked.scene.expert)
+    marked.world.arrive(brought)
+    assert marked.world.rows(
+        "SELECT set_by FROM not_public_mark WHERE id = ?", str(brought.identifier)
+    ) == [(None,)]
+
+    written = marked.lift(medium)
+
+    (lifted,) = (each for each in written if each.superseded_record == brought.identifier)
+    assert lifted.body == {
+        "medium": str(medium),
+        "set_by": None,
+        "lifted_by": str(marked.coordinator),
+    }
+    assert marked.mark_rows()[str(brought.identifier)] == (1, str(marked.coordinator))
+
+
+def test_a_mark_whose_body_lacks_the_key_set_by_leaves_no_row(marked: MarkScene) -> None:
+    """A mark writes `set_by` even when no answer set it, so a body without the key is damaged."""
+    medium = marked.medium_of(marked.marks[0])
+    brought = brought_photo_mark(marked.world, medium, marked.scene.expert)
+    damaged = brought.model_copy(update={"body": {"medium": str(medium)}})
+
+    marked.world.arrive(damaged)
+
+    assert str(damaged.identifier) not in marked.mark_rows()
 
 
 def test_the_lift_changes_only_the_marks_of_its_medium(marked: MarkScene) -> None:

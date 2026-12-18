@@ -1,11 +1,13 @@
 """The runners of the job kinds that this worker runs, each one medium or batch per step.
 
-A sheet of Recompute or Inference finds the boxes of each of its media, and a sheet of Timing
-measures how long its model takes on them. A sheet of Training trains a classifier with PyTorch
-from the training pack, and a sheet of Evaluation scores its media with ONNX Runtime. A sheet of
-Resume continues a training run from its checkpoint, an evaluation after its last medium scored, or
-an inference run over the media that its sheet still lists. The function runners gives each kind its
-runner, so the task that adds a kind adds a runner and one line (C13 of D-1066).
+A sheet of Recompute, Inference or CheckPhoto finds the boxes of each of its media, and a sheet of
+Timing measures how long its model takes on them. A sheet of Training trains a classifier with
+PyTorch from the training pack, and a sheet of Evaluation scores its media with ONNX Runtime. A
+sheet of Resume continues a training run from its checkpoint, an evaluation after its last medium
+scored, or an inference run over the media that its sheet still lists. A sheet of FillTrack follows
+an animal from the boxes that a person placed and fills the track between them with the filling
+model (pacha_worker.filling). The function runners gives each kind its runner, so the task that
+adds a kind adds a runner and one line (C13 of D-1066).
 """
 
 import time
@@ -33,6 +35,7 @@ from pacha_worker.detection import (
     open_photo,
     usable_cores,
 )
+from pacha_worker.filling import Fill, Trackers
 from pacha_worker.pack import InstalledPack, TrainingPack, TrainingPackError
 from pacha_worker.scheduler import JobError, Runner, Steps
 from pacha_worker.scoring import Scoring
@@ -245,6 +248,7 @@ class Resume:
 def runners(
     detectors: Detectors | None = None,
     training: Training | None = None,
+    trackers: Trackers | None = None,
 ) -> dict[JobKind, Runner]:
     """Give the runner of each kind of job that this worker runs.
 
@@ -252,6 +256,7 @@ def runners(
         detectors: The detectors to share among the runners; a fresh set when none is given.
         training: The runner of training; one that loads the installed training pack when none
             is given.
+        trackers: The filling models to share; a fresh set when none is given.
 
     Returns:
         The runner of each kind. A sheet of a kind without a runner, PrepareModel so far, is
@@ -264,8 +269,10 @@ def runners(
     return {
         JobKind.RECOMPUTE: detection,
         JobKind.INFERENCE: detection,
+        JobKind.CHECK_PHOTO: detection,
         JobKind.TIMING: Timing(shared),
         JobKind.TRAINING: trainer,
         JobKind.EVALUATION: scoring,
         JobKind.RESUME: Resume(trainer, scoring),
+        JobKind.FILL_TRACK: Fill(Trackers() if trackers is None else trackers),
     }

@@ -8,6 +8,7 @@ module, so it imports nothing beyond the kernel's identifiers, its values and Py
 would load the database libraries into the worker.
 """
 
+import datetime as dt
 import math
 from dataclasses import dataclass, replace
 from enum import StrEnum
@@ -37,7 +38,9 @@ class JobKind(StrEnum):
     fixed sample (time_models), and Recompute finds the proposals of one sequence (UC-02).
     Training, Evaluation and Inference each start a run of that kind. Resume retries a training
     run, an evaluation or an inference run from its checkpoint, under the subject of the run it
-    retries (retry_training_run, retry_evaluation and retry_inference_run).
+    retries (retry_training_run, retry_evaluation and retry_inference_run). FillTrack follows an
+    animal from the boxes that a person placed and fills the track between them (UC-02 V1, V14).
+    CheckPhoto runs the detector on one reference photo of an individual (UC-49 main-create.2).
     """
 
     PREPARE_MODEL = "PrepareModel"
@@ -47,19 +50,23 @@ class JobKind(StrEnum):
     RESUME = "Resume"
     EVALUATION = "Evaluation"
     INFERENCE = "Inference"
+    FILL_TRACK = "FillTrack"
+    CHECK_PHOTO = "CheckPhoto"
 
     @property
     def quick(self) -> bool:
         """Tell whether a job of this kind runs ahead of the long runs (S7 of D-1061).
 
-        A quick job answers a person who waits at the screen: an annotator who opens a sequence,
-        or an expert who times models. Every other kind is a long run, which keeps its place
-        while a quick job passes it.
+        A quick job answers a person who waits at the screen: an annotator who opens a sequence or
+        draws a box, an expert who gives a photo, or an expert who times models. Every other kind
+        is a long run, which keeps its place while a quick job passes it.
         """
         return self in _QUICK_KINDS
 
 
-_QUICK_KINDS: Final = frozenset({JobKind.RECOMPUTE, JobKind.TIMING})
+_QUICK_KINDS: Final = frozenset(
+    {JobKind.RECOMPUTE, JobKind.TIMING, JobKind.FILL_TRACK, JobKind.CHECK_PHOTO}
+)
 
 
 DEFAULT_PATIENCE: Final = 10
@@ -235,6 +242,59 @@ class RunSettings:
             raise ValueError(problem)
 
 
+CLIP_SUFFIXES: Final = frozenset(
+    {".3gp", ".avi", ".m2ts", ".m4v", ".mkv", ".mov", ".mp4", ".mts", ".webm", ".wmv"}
+)
+"""The extensions that name a clip, the same set that Media reads with PyAV (MR8).
+
+Media's own table cannot be imported here, since the worker loads this module and no database
+code (D-1058).
+"""
+
+
+def is_clip(medium: Path) -> bool:
+    """Tell whether a medium's file is a clip, which the filling model reads frame by frame.
+
+    Args:
+        medium: The medium's path.
+
+    Returns:
+        True for a clip, False for a photo.
+    """
+    return medium.suffix.lower() in CLIP_SUFFIXES
+
+
+@dataclass(frozen=True, slots=True)
+class SheetFrame:
+    """One frame of a job's media: a photo, or the moment of a clip.
+
+    Attributes:
+        medium: The path of the medium that holds the frame.
+        instant: How far into a clip the frame lies; None for a photo.
+    """
+
+    medium: Path
+    instant: dt.timedelta | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class KnownBox:
+    """A box that a person placed or the detector proposed, from which the filling model works.
+
+    Attributes:
+        frame: The frame that holds the box.
+        box: The rectangle relative to the medium.
+        follow: Whether the model follows the animal outward from this box until it loses it: back
+            from the first known box, or forward from the last one. A box that another known box
+            bounds on that side sets it False, so the model fills nothing beyond that box
+            (UC-02 V14.2).
+    """
+
+    frame: SheetFrame
+    box: Box
+    follow: bool = False
+
+
 @dataclass(frozen=True, slots=True)
 class JobSheet:
     """The list of everything that one job of the models worker needs.
@@ -242,6 +302,9 @@ class JobSheet:
     The sheet names the job's kind, the run or model that the job serves, the weights, the paths of
     the media, the settings and, for a classifier, the crops with their labels. The worker reads the
     media files and never opens a database (D-1058, S6 of D-1061).
+
+    A sheet of FillTrack lists the media of one sequence in the camera's order and, in ``known``,
+    the boxes in time order that the filling model starts from and ends at.
     """
 
     kind: JobKind
@@ -250,6 +313,7 @@ class JobSheet:
     media_paths: tuple[Path, ...]
     settings: RunSettings
     crops: tuple[Crop, ...] = ()
+    known: tuple[KnownBox, ...] = ()
 
     def __post_init__(self) -> None:
         """Refuse a sheet without its subject, since the worker reports and stops jobs by it.
@@ -297,6 +361,23 @@ class JobSheet:
             A sheet equal to this one but for its crops.
         """
         return replace(self, crops=tuple(crops))
+
+    def with_known(self, known: list[KnownBox]) -> Self:
+        """Give this sheet with the boxes that the filling model starts from and ends at.
+
+        Args:
+            known: The boxes of one animal's track in time order, at least one.
+
+        Returns:
+            A sheet equal to this one but for its known boxes.
+
+        Raises:
+            ValueError: No box is given, since the model has nothing to follow.
+        """
+        if not known:
+            problem = "a sheet of FillTrack starts from at least one box"
+            raise ValueError(problem)
+        return replace(self, known=tuple(known))
 
 
 class RunJob(FrozenModel):
@@ -352,6 +433,26 @@ class Detected(FrozenModel):
     subject: str
     medium: Path
     boxes: tuple[DetectedBox, ...]
+
+
+class Filled(FrozenModel):
+    """Gives one box that the filling model found on one frame of a track.
+
+    Attributes:
+        message: The name that tells this message from the others on the pipe.
+        subject: The subject of the job sheet.
+        medium: The path of the medium, as the job sheet gave it.
+        instant: How far into a clip the frame lies; None for a photo.
+        box: The rectangle relative to the medium.
+        score: The model's confidence in the box, between the sheet's lowest score and 1.
+    """
+
+    message: Literal["filled"] = "filled"
+    subject: str
+    medium: Path
+    instant: dt.timedelta | None
+    box: Box
+    score: float
 
 
 class MediumUnread(FrozenModel):
@@ -562,7 +663,7 @@ type ToWorker = Annotated[RunJob | StopJob, Field(discriminator="message")]
 """A message that the core sends the worker."""
 
 type FromWorker = Annotated[
-    Detected | MediumUnread | Timed | Checkpointed | Trained | Scored | Ended,
+    Detected | Filled | MediumUnread | Timed | Checkpointed | Trained | Scored | Ended,
     Field(discriminator="message"),
 ]
 """A message that the worker sends the core."""

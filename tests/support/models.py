@@ -576,15 +576,20 @@ class ModelsWorld:
         self.service = Models(self.own, self.ports)
 
     def record(
-        self, record_type: str, body: dict[str, JsonValue], *, key: ComputerKeyId = KEY
+        self,
+        record_type: str,
+        body: dict[str, JsonValue],
+        *,
+        key: ComputerKeyId = KEY,
+        author: PersonId = PRACTITIONER,
     ) -> Record:
-        """Make a record of the practitioner, dated by the world's clock, for a card's import."""
+        """Make a record dated by the world clock, by the practitioner unless a test names one."""
         self.clock.advance(dt.timedelta(milliseconds=1))
         return make_record(
             self.clock,
             record_type=record_type,
             version=1,
-            author=PRACTITIONER,
+            author=author,
             key=key,
             body=body,
         )

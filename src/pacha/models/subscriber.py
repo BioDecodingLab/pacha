@@ -14,6 +14,11 @@ The handlers serve the run after a card's import (D-833, pacha.models.classifica
   out of the runs still to start (D-302).
 - ``ScopedRunRecorded`` applies the module's own InferenceRun records to its rows.
 
+The handlers of ``pacha.models.follow_records`` serve the filling model and the check of a
+reference photo (UC-02 V1, V14; UC-49 main-create.2): ``BoxMirrored`` and ``BoxRemovalMirrored``
+keep the boxes of each track, ``StretchRefilled`` keeps the stretch that fill_stretch asked to
+fill, and ``ReferencePhotoGiven`` keeps the photo that an expert gave on this computer.
+
 Each handler leaves the same rows after a second handing (C52 of D-1079): the first keeps the
 record that ranks highest, the second writes on the record's identifiers, and the last keeps the
 later of two records of one row (D-1091).
@@ -32,6 +37,12 @@ from typing import Final, Literal
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
+from pacha.models.follow_records import (
+    BoxMirrored,
+    BoxRemovalMirrored,
+    ReferencePhotoGiven,
+    StretchRefilled,
+)
 from pacha.models.records import (
     DELETIONS,
     REMOVALS,
@@ -341,6 +352,10 @@ HANDLERS: Final[Mapping[str, HandlerFactory[OwnFile]]] = MappingProxyType(
         "CardMedium": MediumImported,
         "Sequence": SequenceRecorded,
         "InferenceRun": ScopedRunRecorded,
+        "BoundingBox": BoxMirrored,
+        "RemovalRecord": BoxRemovalMirrored,
+        "StretchRefill": StretchRefilled,
+        "ReferencePhoto": ReferencePhotoGiven,
     }
 )
 
@@ -349,7 +364,8 @@ HANDLERS: Final[Mapping[str, HandlerFactory[OwnFile]]] = MappingProxyType(
 # DerivedRows.where, with the column and the values that mark the derived rows. When a record
 # lands before the checkpoint, the subscriber clears these rows and replays every arrived
 # record, and every other row stays (pacha.shared_kernel.bus).
-# The owed sequences stay out: their run marks them taken, a change that no record gives.
+# The owed sequences, boxes and photos stay out: their job marks them taken, a change that no
+# record gives.
 _DERIVED_TABLES: Final = (
     "model_record",
     "model",
@@ -363,6 +379,8 @@ _DERIVED_TABLES: Final = (
     "inference_run",
     "model_use",
     "run_sequence",
+    "track_box",
+    "removed_box",
     "line_of_versions",
     "dataset_version",
     *PART_TABLES,

@@ -12,7 +12,9 @@ import pytest
 
 from pacha.models.local_models import (
     DESCRIPTION_FILE,
+    FILLING_FOLDER,
     INCOMING_FOLDER,
+    LocalFillingModel,
     LocalModelFiles,
     ModelFolders,
 )
@@ -162,3 +164,40 @@ def test_a_description_that_names_a_file_outside_the_folder_is_refused(
 
     with pytest.raises(ValueError, match="outside its folder"):
         LocalModelFiles(tmp_path / "models").runnable(model)
+
+
+def _filling_folder(models: Path, description: str | None) -> Path:
+    """Place the folder that a release ships for the filling model, with or without its text."""
+    folder = models / FILLING_FOLDER
+    folder.mkdir(parents=True)
+    (folder / "tracker.onnx").write_bytes(b"weights")
+    if description is not None:
+        (folder / DESCRIPTION_FILE).write_text(description, encoding="utf-8")
+    return folder
+
+
+def test_a_computer_whose_release_placed_no_filling_folder_has_no_filling_model(
+    tmp_path: Path,
+) -> None:
+    assert LocalFillingModel(tmp_path / "models").filling_model() is None
+
+
+def test_the_filling_folder_gives_its_weights_and_the_side_of_its_input(tmp_path: Path) -> None:
+    description = '{"weights": "tracker.onnx", "input_size": 256, "categories": []}'
+    folder = _filling_folder(tmp_path / "models", description)
+
+    model = LocalFillingModel(tmp_path / "models").filling_model()
+
+    assert model is not None
+    assert model.weights == (folder / "tracker.onnx",)
+    assert model.settings.input_size == 256
+    assert not model.categories
+
+
+def test_a_filling_folder_without_its_description_is_a_fault_and_no_missing_model(
+    tmp_path: Path,
+) -> None:
+    _filling_folder(tmp_path / "models", None)
+
+    with pytest.raises(FileNotFoundError, match="the filling model"):
+        LocalFillingModel(tmp_path / "models").filling_model()

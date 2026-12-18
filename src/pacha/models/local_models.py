@@ -156,26 +156,80 @@ class LocalModelFiles:
                 file of the model, such as before the cloud store's copy arrives.
             ValueError: When the description is no valid text or names a file outside the folder.
         """
-        folder = self._folders.folder_of(model)
-        try:
-            text = (folder / DESCRIPTION_FILE).read_text(encoding="utf-8")
-        except FileNotFoundError as error:
-            message = f"this computer holds no description of the weights of model {model}"
-            raise FileNotFoundError(message) from error
-        try:
-            stored = StoredDescription.model_validate_json(text)
-        except ValidationError as error:
-            message = f"the description of the weights of model {model} is damaged"
-            raise ValueError(message) from error
-        if PurePosixPath(stored.weights).name != stored.weights:
-            message = f"the description of model {model} names a file outside its folder"
-            raise ValueError(message)
-        weights = folder / stored.weights
-        if not weights.is_file():
-            message = f"this computer holds no weights file of model {model}"
-            raise FileNotFoundError(message)
-        return RunnableModel(
-            weights=(weights,),
-            settings=RunSettings(input_size=stored.input_size),
-            categories=stored.categories,
-        )
+        return runnable_in(self._folders.folder_of(model), f"model {model}")
+
+
+FILLING_FOLDER: Final = "filling"
+"""The folder of the folder of models that holds the filling model, which a release ships (D-469).
+
+Synchronisation moves only the folders of the models that records list, so no record names this
+one, and the release places the files there, as the installer carries them (S6 of D-1061).
+"""
+
+
+class LocalFillingModel:
+    """Serves FillingModelPort from the folder ``filling`` of the folder of models (D-469).
+
+    The folder holds the ONNX file of the filling model and a ``model.json`` that names the file,
+    gives the side of the model's input and lists no categories, since a tracker names none.
+    """
+
+    def __init__(self, root: Path) -> None:
+        """Keep the folder of models.
+
+        Args:
+            root: This computer's folder of models.
+        """
+        self._folder = root / FILLING_FOLDER
+
+    def filling_model(self) -> RunnableModel | None:
+        """Give the filling model's weights and settings, or None when this computer has none.
+
+        Returns:
+            The model, or None when the release placed no folder, which leaves tracks as they are.
+
+        Raises:
+            ValueError: When the folder's description is damaged or names a file outside it.
+            FileNotFoundError: When the folder holds a description but not the weights file.
+        """
+        if not self._folder.is_dir():
+            return None
+        return runnable_in(self._folder, "the filling model")
+
+
+def runnable_in(folder: Path, label: str) -> RunnableModel:
+    """Read what the worker needs of a model from its folder.
+
+    Args:
+        folder: The folder of a model, with its weights file and ``model.json``.
+        label: What the folder holds, for the message of a failure.
+
+    Returns:
+        The model's weights file, the settings of its jobs and its categories.
+
+    Raises:
+        FileNotFoundError: When the folder holds no description or no weights file.
+        ValueError: When the description is no valid text or names a file outside the folder.
+    """
+    try:
+        text = (folder / DESCRIPTION_FILE).read_text(encoding="utf-8")
+    except FileNotFoundError as error:
+        message = f"this computer holds no description of the weights of {label}"
+        raise FileNotFoundError(message) from error
+    try:
+        stored = StoredDescription.model_validate_json(text)
+    except ValidationError as error:
+        message = f"the description of the weights of {label} is damaged"
+        raise ValueError(message) from error
+    if PurePosixPath(stored.weights).name != stored.weights:
+        message = f"the description of {label} names a file outside its folder"
+        raise ValueError(message)
+    weights = folder / stored.weights
+    if not weights.is_file():
+        message = f"this computer holds no weights file of {label}"
+        raise FileNotFoundError(message)
+    return RunnableModel(
+        weights=(weights,),
+        settings=RunSettings(input_size=stored.input_size),
+        categories=stored.categories,
+    )

@@ -202,6 +202,22 @@ class ModelFilesPort(Protocol):
         """
 
 
+class FillingModelPort(Protocol):
+    """Gives the files of the filling model, EdgeTAM, so a test plugs in a fake (C12 of D-1066).
+
+    Design source: D-469, which names EdgeTAM as the model that fills a track. The release ships
+    the model, so it is no registered model: it has no record, no mapping and no job.
+    LocalFillingModel serves the port from the folder ``filling`` of the folder of models.
+    """
+
+    def filling_model(self) -> RunnableModel | None:
+        """Give the filling model's weights and settings.
+
+        Returns:
+            The model, or None when this computer holds none, which leaves every track as it is.
+        """
+
+
 class Outbox(Protocol):
     """The outbox of Synchronisation and membership, where each act's records wait to be sent.
 
