@@ -25,10 +25,12 @@ Once the records apply, a coordinator's computer removes each misplaced copy tha
 check found and sends the removal at once, as an urgent act (UC-10 E22.1, D-970). At its end,
 ``FileFindings`` tells a coordinator of each record file that failed the arrival check (UC-10 E13
 to E16, E21, E22). On a coordinator's computer, ``AccessCheck`` then reads who can open each folder,
-removes what the rule removes and alerts every coordinator (UC-10 E10). Last, a coordinator's
-computer hears of each weekly bundle that no longer matches its record (``bundles``, UC-10 E25).
-The service then packs every past week not yet bundled, once ``packs_for`` allows it (UC-10 V4,
-D-596).
+removes what the rule removes and alerts every coordinator (UC-10 E10). A coordinator's computer
+also witnesses each received file that waits for its stamps while no notary answers, and tells its
+coordinator of the files still without their two stamps a day after it first saw them
+(``witnesses``, UC-10 E11, D-908). Last, a coordinator's computer hears of each weekly bundle that
+no longer matches its record (``bundles``, UC-10 E25). The service then packs every past week not
+yet bundled, once ``packs_for`` allows it (UC-10 V4, D-596).
 """
 
 import datetime as dt
@@ -76,6 +78,7 @@ from pacha.synchronisation.repairs import StoreRepair
 from pacha.synchronisation.restricted_fields import ThirdFolderMaker
 from pacha.synchronisation.room_watch import RoomWatch
 from pacha.synchronisation.schedule import ExchangePolicy
+from pacha.synchronisation.witnesses import Witnessing
 
 _KEY_PREFIX = 16
 _LOG: Final = logging.getLogger(__name__)
@@ -112,6 +115,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         copies: CopyRemoval | None = None,
         bundles: Bundling | None = None,
         access: AccessCheck | None = None,
+        witnessing: Witnessing | None = None,
         third: ThirdFolderMaker | None = None,
     ) -> None:
         """Set the exchange over its two halves and the services it shares with them.
@@ -133,6 +137,8 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
             copies: The removal of the misplaced copies; None removes none.
             bundles: The weekly bundles of a coordinator's computer; None packs none.
             access: The access check of the organisation's folders; None checks none.
+            witnessing: The witness of the files that wait for their stamps; None witnesses
+                none (D-908).
             third: The making of the third folder; None makes none.
         """
         self._computer = computer
@@ -152,6 +158,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         self._copies = copies
         self._bundles = bundles
         self._access = access
+        self._witnessing = witnessing
         self._third = third
 
     def run(
@@ -196,6 +203,11 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
             received = self._incoming.receive()
             tally.received = _sum(tally.received, received)
             self._outgoing.carry_stamps(member)
+            # The witness follows the receiving, so a file marked stamp pending is witnessed in
+            # the exchange that received it. It follows the send and the stamps too, whose
+            # requests tell whether a notary answers (D-908, D-371).
+            if self._witnessing is not None:
+                self._witnessing.witness(member)
             # The repair comes last, so a store that fails it still lets the exchange apply what
             # arrived and queue the stamps; the file stays named missing for the next exchange,
             # as a file left half sent goes up at the next one (D-590). The room's test holds a
@@ -223,6 +235,8 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         # them decides who is a coordinator in force and hears of the files (D-591).
         if self._findings is not None:
             self._findings.tell(member)
+        if self._witnessing is not None:
+            self._witnessing.tell(member)
         # The check follows the records too, for the same reason, and it runs after a failed
         # exchange as well, since an extra access must leave at once (D-877).
         if self._access is not None:

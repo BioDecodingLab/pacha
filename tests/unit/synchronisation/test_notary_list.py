@@ -129,3 +129,14 @@ def test_a_query_of_more_than_127_bytes_writes_its_length_in_two_bytes() -> None
 
     assert query[1] == 0x81
     assert parse_timestamp_request(query).nonce == nonce
+
+
+def test_a_file_that_holds_one_stamp_asks_only_the_next_notary_for_the_second() -> None:
+    notaries = _notaries([False, False, False, False])
+
+    answers = NotaryList(notaries, FakeStopwatch()).stamp_fingerprint(
+        FINGERPRINT, besides=frozenset({notaries[0].name})
+    )
+
+    assert [answer.notary for answer in answers] == [notaries[1].name]
+    assert [len(notary.asked) for notary in notaries] == [0, 1, 0, 0]

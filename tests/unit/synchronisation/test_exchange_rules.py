@@ -17,10 +17,10 @@ from pacha.shared_kernel.enumerations import SynchronisationTrigger
 from pacha.shared_kernel.records import Verdict, encode_record, fingerprint_of
 from pacha.synchronisation.adapters.notaries import NotaryList
 from pacha.synchronisation.exchange_sources import OwnKey
-from pacha.synchronisation.exchange_store import FileState, ReadRecord
+from pacha.synchronisation.exchange_store import Dating, FileState, ReadRecord
 from pacha.synchronisation.file_parts import last_line_of, with_stamps
 from pacha.synchronisation.records import FILE_STAMPS
-from pacha.synchronisation.stamps import encode_stamp
+from pacha.synchronisation.stamps import decode_stamp, encode_stamp
 from tests.support.clock import START, FakeClock
 from tests.support.exchange_world import (
     SHARED,
@@ -298,7 +298,7 @@ def test_an_exchange_judges_only_the_files_it_has_not_judged(tmp_path: Path) -> 
         assert _received_files(iker) == [1, 0]
 
 
-def test_a_file_with_one_stamp_keeps_it_and_waits_for_the_second(tmp_path: Path) -> None:
+def test_a_file_with_one_stamp_keeps_it_and_counts_provisionally_from_it(tmp_path: Path) -> None:
     with world_in(tmp_path) as world:
         iker = world.computer("iker")
         nadia = world.computer("nadia")
@@ -310,10 +310,12 @@ def test_a_file_with_one_stamp_keeps_it_and_waits_for_the_second(tmp_path: Path)
         nadia.synchronise(REQUEST)
 
         (path,) = _stored(world)
-        # UC-10 E11 counts the file provisionally from its one stamp, so the stamp goes up.
-        assert len(last_line_of(world.store.files[path]).stamps) == 1
-        assert len(nadia.store.files_in(FileState.WAITING_FOR_STAMPS)) == 1
-        assert not nadia.arrived()
+        # UC-10 E11.2 counts the file provisionally from its one stamp, so the stamp goes up.
+        (stamp,) = last_line_of(world.store.files[path]).stamps
+        (counted,) = nadia.store.files_in(FileState.ACCEPTED)
+        assert counted.provisional is Dating.ONE_STAMP
+        assert counted.arrived_at == decode_stamp(stamp).stamped_at
+        assert len(nadia.arrived()) == 2
 
 
 def test_no_stamps_record_is_queued_until_two_notaries_answer(tmp_path: Path) -> None:

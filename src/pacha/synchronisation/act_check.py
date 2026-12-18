@@ -47,9 +47,10 @@ _ABOUT_HERSELF: Final = frozenset(
         "disconnect_computer",
     }
 )
-# PACHA itself writes the record that carries a pending file's stamps, with no operation, so
-# only the key rules judge it (D-597).
-_WITHOUT_OPERATION: Final = frozenset({records.FILE_STAMPS})
+# PACHA itself writes the record that carries a pending file's stamps and a coordinator's witness
+# of such a file, with no operation, so only the key rules judge them (D-597, D-908). The witness
+# checks its author's coordinator role itself (pacha.synchronisation.witnesses).
+_WITHOUT_OPERATION: Final = frozenset({records.FILE_STAMPS, records.WITNESS_RECORD})
 
 _REVOKED: Final = "the key that signed it was revoked before it arrived"
 _OTHER_KEY: Final = "the key that signed it is registered to another person"

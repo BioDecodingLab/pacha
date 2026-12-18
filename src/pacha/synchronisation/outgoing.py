@@ -19,7 +19,7 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Final
+from typing import TYPE_CHECKING, Final
 
 from pacha.shared_kernel.dtos import SharedFolder
 from pacha.shared_kernel.identifiers import PersonId, RecordId
@@ -28,7 +28,7 @@ from pacha.shared_kernel.records import Record, decode_record, make_record
 from pacha.shared_kernel.services import RecordOutbox, TrustedClock
 from pacha.shared_kernel.values import Fingerprint
 from pacha.synchronisation.exchange_parts import FolderPlan, SignerSource, ThisComputer
-from pacha.synchronisation.exchange_store import ExchangeStore, FileState
+from pacha.synchronisation.exchange_store import ExchangeStore, FileState, ReceivedFile
 from pacha.synchronisation.file_parts import (
     FILE_SUFFIX,
     first_line_of,
@@ -40,7 +40,10 @@ from pacha.synchronisation.file_parts import (
 )
 from pacha.synchronisation.ports import CloudStore, NotaryPort
 from pacha.synchronisation.records import FILE_STAMPS
-from pacha.synchronisation.stamps import STAMPS_NEEDED, encode_stamp
+from pacha.synchronisation.stamps import STAMPS_NEEDED, decode_stamp, encode_stamp
+
+if TYPE_CHECKING:
+    from pydantic import JsonValue
 
 _LOCAL_TIME: Final = "%Y%m%dT%H%M%S"
 _TOKEN_LENGTH: Final = 8
@@ -195,9 +198,9 @@ class Outgoing:  # pylint: disable=too-many-instance-attributes  # The sending h
     def carry_stamps(self, person: PersonId) -> int:
         """Ask the notaries for the stamps of this computer's pending files and queue them.
 
-        A file of this computer that waits for its stamps gets a ``FileStamps`` record once both
-        notaries answer, and the next file carries it (D-597). A record that the outbox already
-        holds for the file is not made twice.
+        A file of this computer that waits for its stamps, or counts before two stamps prove it,
+        gets a ``FileStamps`` record once both notaries answer, and the next file carries it
+        (D-597, D-908). A record that the outbox already holds for the file is not made twice.
 
         Args:
             person: The person whose act this exchange is, who authors the record.
@@ -207,7 +210,7 @@ class Outgoing:  # pylint: disable=too-many-instance-attributes  # The sending h
         """
         queued = 0
         written = {folder.folder: folder for folder in self._folders.written()}
-        for file in self._store.files_in(FileState.WAITING_FOR_STAMPS):
+        for file in self._unstamped_files():
             folder = None if file.folder is None else written.get(file.folder)
             if (
                 file.key != self._computer.key
@@ -216,8 +219,14 @@ class Outgoing:  # pylint: disable=too-many-instance-attributes  # The sending h
                 or self._queued(folder, file.fingerprint)
             ):
                 continue
-            answers = self._notary.stamp_fingerprint(file.fingerprint)
-            if len(answers) < STAMPS_NEEDED:
+            # A file that counts from a witness keeps its bytes in the held files only.
+            content = file.content or self._store.held.content_of(file.fingerprint)
+            # A lone stamp of the file stays one of its two, and the list asks the next notary
+            # for the second; the later of the two then fixes the arrival (UC-10 E11.2, D-597).
+            held = _lone_stamps(content)
+            answers = self._notary.stamp_fingerprint(file.fingerprint, frozenset(held))
+            stamps: list[JsonValue] = [*held.values(), *map(encode_stamp, answers)]
+            if len(stamps) < STAMPS_NEEDED:
                 continue
             self._outbox.append(
                 make_record(
@@ -226,14 +235,20 @@ class Outgoing:  # pylint: disable=too-many-instance-attributes  # The sending h
                     version=1,
                     author=person,
                     key=self._computer.key,
-                    body={
-                        "file": file.fingerprint,
-                        "stamps": [encode_stamp(answer) for answer in answers],
-                    },
+                    body={"file": file.fingerprint, "stamps": stamps},
                 )
             )
             queued += 1
         return queued
+
+    def _unstamped_files(self) -> list[ReceivedFile]:
+        """List the files that wait for their stamps, and those that count before two prove them."""
+        provisional = [
+            file
+            for file in self._store.files_in(FileState.ACCEPTED)
+            if file.key == self._computer.key and file.provisional is not None
+        ]
+        return [*self._store.files_in(FileState.WAITING_FOR_STAMPS), *provisional]
 
     def _queued(self, folder: SharedFolder, fingerprint: Fingerprint) -> bool:
         return any(
@@ -245,6 +260,19 @@ class Outgoing:  # pylint: disable=too-many-instance-attributes  # The sending h
         return {
             record.identifier for path in self.waiting_files() for record in self.records_in(path)
         }
+
+
+def _lone_stamps(content: bytes | None) -> dict[str, str]:
+    """Give the stamps that a waiting file's last line carries, one per notary, by its name."""
+    held: dict[str, str] = {}
+    if content is None:
+        return held
+    for text in last_line_of(content).stamps:
+        try:
+            held.setdefault(decode_stamp(text).notary, text)
+        except ValueError:  # Pydantic's ValidationError is a ValueError.
+            continue
+    return held
 
 
 def _carries_stamps(content: bytes) -> bool:

@@ -9,9 +9,12 @@ A file counts only after the following, in this order (D-370, D-581, D-590):
 4. The Rust check passes the file's signature, each record against its own fingerprint and the
    file's place in its key's series (D-1046, UC-10 E13, E15).
 5. Every stamp it carries verifies, and two notaries' stamps fix the file's arrival (D-371,
-   UC-10 E16). Until two stamps check out the file waits, and its author's next file carries
-   them (D-597). A file that comes back after that next file, such as one restored from a
-   backup, takes the stamps that the next file carried (UC-15 V5.4).
+   UC-10 E16). A file with one valid stamp counts provisionally from it, and a file without one
+   waits; its author's next file carries the missing stamps (D-597, UC-10 E11.2). A file that
+   comes back after that next file, such as one restored from a backup, takes the stamps that
+   the next file carried (UC-15 V5.4). A coordinator's valid witness also proves the arrival,
+   and the file counts from its earliest valid proof, so a witness of 10:41 moves a file
+   stamped at 10:45:21 to 10:41 (``witnesses``, D-908).
 6. No accepted file with the same fingerprint arrived as early. A copy of an accepted file is
    kept, marked repeated or rejected, and adds nothing, unless its stamps give the earlier
    arrival: then it takes that file's place (UC-10 E16, E17, D-601).
@@ -51,6 +54,7 @@ from pacha.synchronisation.arrival_check import Checked, FileCheck
 from pacha.synchronisation.bundles import BundledArrivals, RepeatedBundleCheck
 from pacha.synchronisation.exchange_parts import FolderPlan, SigningKeys
 from pacha.synchronisation.exchange_store import (
+    Dating,
     ExchangeStore,
     FileState,
     ReadRecord,
@@ -71,7 +75,13 @@ from pacha.synchronisation.ports import (
     StoredFileMissingError,
 )
 from pacha.synchronisation.records import FILE_STAMPS
-from pacha.synchronisation.stamps import arrival_of, forged_stamps
+from pacha.synchronisation.stamps import arrival_of, forged_stamps, lone_stamp
+from pacha.synchronisation.witnesses import (
+    CoordinatorRoles,
+    SignedWitness,
+    earliest_proof,
+    valid_witnesses,
+)
 
 _EDITED: Final = "a record of the file no longer matches the fingerprint that its author signed"
 _FORGED_STAMP: Final = "a stamp of the file does not verify against its notary's certificate"
@@ -127,6 +137,7 @@ class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per
         organisation: OrganisationId,
         acts: ActCheck,
         holders: KeyHolders,
+        coordinators: CoordinatorRoles | None = None,
         bundles: BundledArrivals | None = None,
     ) -> None:
         """Set the receiving half over its services.
@@ -144,6 +155,8 @@ class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per
                 ``RepeatedBundleCheck``, so only the earliest Bundle record of a week counts on
                 every computer (D-601).
             holders: The holder of each key that the chain of trust names (D-954).
+            coordinators: Who held the coordinator role, and when, which decides whether a
+                witness is valid (D-908); None counts no witness.
             bundles: The weekly bundles, which deliver the files of past weeks; None downloads
                 every file one by one.
         """
@@ -157,6 +170,7 @@ class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per
         self._organisation = organisation
         self._acts = RepeatedBundleCheck(acts)
         self._holders = holders
+        self._coordinators = coordinators
         self._bundles = bundles
 
     def receive(self) -> Received:
@@ -183,6 +197,8 @@ class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per
                 records += self._admit(path, content, None)
                 files += 1
             records += self._retry_waiting()
+            if files or self._store.files_in(FileState.WAITING_FOR_STAMPS):
+                records += self._prove_by_witnesses()
         finally:
             # The turn keeps every new file before it judges any act, so while no file waits for
             # its key, each record is judged once per turn, whatever order the files came in
@@ -222,6 +238,8 @@ class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per
                     continue
                 records += self._admit(path, content, self._store.file_at(path))
                 files += 1
+            if files:
+                records += self._prove_by_witnesses()
         finally:
             if files:
                 self._judge_acts()
@@ -268,6 +286,10 @@ class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per
             fresh += self._take_from_store(path)
             self._bundles.forget(path)
         if unvouched:
+            # A withdrawn delivery can take a witness with it, and the turn proved the witnesses
+            # before this step. The proof runs again, so a file that the witness dated falls back
+            # here as on a computer that read the store's copy (D-908, D-694).
+            fresh += self._prove_by_witnesses()
             self._judge_acts()
         return fresh
 
@@ -318,6 +340,125 @@ class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per
 
     def _judge_acts(self) -> None:
         self._store.judge_acts(self._acts, self._holders.holders())
+
+    def _prove_by_witnesses(self) -> int:
+        """Count each witnessed file from its earliest valid proof; return the records that arrived.
+
+        A witness counts only once its own record counts, so the acts are judged first (D-603).
+        A file that waits for its stamps counts from its earliest valid witness. An accepted file
+        moves when its earliest proof changes, as a late record moves (D-694): to an earlier
+        valid witness, or back to its stamps when the witness that dated it no longer counts.
+        A file that a witness dated is checked again even when the witness's own file left,
+        such as a file that failed its series, since that witness no longer shows (UC-10 E14.2).
+        The witness records arrive in any order, and each turn reads them all again, so every
+        computer reaches the same time (D-908).
+        """
+        if self._coordinators is None:
+            return 0
+        self._judge_acts()
+        carried = self._store.carried_witnesses()
+        witnessed = valid_witnesses(carried, self._holders.holders(), self._coordinators)
+        visited = {file.fingerprint for file in self._store.files_by_witness() if file.fingerprint}
+        for record in carried:
+            witness = SignedWitness.read(record)
+            if witness is not None:
+                visited.add(witness.file)
+        fresh = 0
+        for fingerprint in sorted(visited):
+            fresh += self._count_from_witnesses(fingerprint, witnessed.get(fingerprint, []))
+        return fresh
+
+    def _count_from_witnesses(self, fingerprint: Fingerprint, times: Sequence[dt.datetime]) -> int:
+        """Date a file by the times of its valid witnesses."""
+        waiting = [file for file in self._store.waiting_with(fingerprint) if file.content]
+        if waiting and waiting[0].content is not None:
+            # A waiting file has no valid stamp, so its witnesses are its only proofs.
+            if not times:
+                return 0
+            return self._release(waiting[0], waiting[0].content, min(times), Dating.WITNESSED)
+        accepted = self._store.accepted_with(fingerprint)
+        if accepted is None or accepted.arrived_at is None:
+            return 0
+        return self._redate(accepted, accepted.arrived_at, times)
+
+    def _redate(
+        self, accepted: ReceivedFile, arrived_at: dt.datetime, times: Sequence[dt.datetime]
+    ) -> int:
+        """Move an accepted file to its earliest proof, given the times of its valid witnesses."""
+        dating = accepted.dating
+        if dating is None:
+            # Two stamps dated the file, so only an earlier witness moves it, and a witness made
+            # after the stamps changes nothing (UC-10 E16).
+            earliest = earliest_proof(arrived_at, times)
+            return self._move(accepted, earliest, _witness_mark(earliest, arrived_at))
+        if dating is Dating.ONE_STAMP:
+            unchanged = not times
+        else:
+            unchanged = bool(times) and min(times) == arrived_at
+        # Otherwise the file's proofs changed, so its stamps are read again from its bytes and
+        # from the records that carried them; the bytes are read only then.
+        content = (
+            None
+            if unchanged
+            else self._store.held.content_of(accepted.fingerprint or Fingerprint(""))
+        )
+        if content is None:
+            return 0
+        stamped, stamp_mark = self._stamp_proof(accepted, content)
+        arrival: dt.datetime | None
+        mark: Dating | None
+        if stamped is not None and stamp_mark is None:
+            arrival = earliest_proof(stamped, times)
+            mark = _witness_mark(arrival, stamped)
+        elif times:
+            # A lone stamp proves nothing yet, so a witness dates the file, even a later one.
+            arrival, mark = min(times), Dating.WITNESSED
+        else:
+            arrival, mark = stamped, stamp_mark
+        return self._move(accepted, arrival, mark, content)
+
+    def _stamp_proof(
+        self, file: ReceivedFile, content: bytes
+    ) -> tuple[dt.datetime | None, Dating | None]:
+        """Give the arrival that a file's stamps alone give, and its mark while one is missing."""
+        fingerprint = file.fingerprint or Fingerprint("")
+        stamps = last_line_of(content).stamps
+        stamped = arrival_of(self._stamps, fingerprint, stamps)
+        if stamped is None and file.key is not None:
+            stamped = self._carried_arrival(fingerprint, file.key)
+        if stamped is not None:
+            return stamped, None
+        alone = lone_stamp(self._stamps, fingerprint, stamps)
+        return alone, None if alone is None else Dating.ONE_STAMP
+
+    def _move(
+        self,
+        accepted: ReceivedFile,
+        arrival: dt.datetime | None,
+        mark: Dating | None,
+        content: bytes | None = None,
+    ) -> int:
+        """Date an accepted file anew, or let it wait again when ``arrival`` is None (D-694)."""
+        if arrival == accepted.arrived_at:
+            if mark is not accepted.dating:
+                self._store.note_file(replace(accepted, reason=mark))
+            return 0
+        held = content or self._store.held.content_of(accepted.fingerprint or Fingerprint(""))
+        if held is None:
+            return 0
+        if arrival is None:
+            row = replace(
+                accepted,
+                state=FileState.WAITING_FOR_STAMPS,
+                reason=_NO_STAMPS,
+                arrived_at=None,
+                content=held,
+            )
+            self._store.move(accepted, row, ())
+            return 0
+        records = [ReadRecord.read(line) for line in record_lines_of(held)]
+        self._store.move(accepted, replace(accepted, reason=mark, arrived_at=arrival), records)
+        return 0
 
     def _listing(self) -> dict[str, StoredFile]:
         return {
@@ -393,6 +534,18 @@ class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per
             # arrived, so the file counts from those stamps, as on a computer that read the two
             # files in order.
             arrival = self._carried_arrival(fingerprint, base.key)
+        alone = (
+            None
+            if arrival is not None
+            else lone_stamp(self._stamps, fingerprint, parts.last.stamps)
+        )
+        if alone is not None:
+            # A file with one valid stamp counts provisionally from it, marked stamp pending,
+            # until the second stamp moves it to the later of the two (UC-10 E11.2, D-694).
+            fresh = self._settle(
+                replace(base, content=content), records, alone, mark=Dating.ONE_STAMP
+            )
+            return fresh + self._release_stamped([read.record for read in records], parts.first.key)
         if arrival is None:
             # A file without stamps counts provisionally from its time in the store (UC-10
             # E11.1), so it holds its place in its series, and the next file is checked against it
@@ -485,13 +638,14 @@ class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per
         records: Sequence[ReadRecord],
         arrival: dt.datetime,
         replaced: ReceivedFile | None = None,
+        mark: Dating | None = None,
     ) -> int:
         """Settle a file whose content it carries, and mark each other copy that waits."""
         # The next file of the series is withdrawn before this file counts. A power cut between
         # the two leaves this file uncounted, so the next exchange judges it again and finds the
         # next file already rejected; the other order would leave that file counting (D-577).
         self._check_successor(file)
-        fresh = self._store.settle(file, records, arrival, replaced)
+        fresh = self._store.settle(file, records, arrival, replaced, mark)
         # Each other copy that waits for stamps adds nothing now: one with the same bytes is the
         # same file sent twice, and one with other bytes had its stamps removed (UC-10 E16, E17).
         for copy in self._store.waiting_with(file.fingerprint or Fingerprint("")):
@@ -509,25 +663,36 @@ class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per
         return fresh
 
     def _check_successor(self, file: ReceivedFile) -> None:
-        """Check the next file of the series against this one, when it counted without it.
+        """Check the next file of the series against this one, when it passed without it.
 
         The next file names the fingerprint of this one in its signed first line, and the check
         skipped that rule while this file was missing (UC-10 E14.2, D-581). Two events start the
         check: this file is accepted, or it arrives waiting for its stamps, since such a file
         already holds its place in the series (UC-10 E11.1). The Rust check runs again with this
         file's fingerprint, so the rule exists once (D-1046). A next file that fails it is
-        rejected and its records withdrawn, as on a computer that read the two files in order.
+        rejected, as on a computer that read the two files in order: an accepted one with its
+        records withdrawn, and a waiting one with the witnesses that it carries (D-908).
         """
-        successor = self._store.successor_of(file)
-        if successor is None or successor.fingerprint is None or successor.key is None:
-            return
-        content = self._store.held.content_of(successor.fingerprint)
-        public_key = self._keys.public_key_of(successor.key)
-        if content is None or public_key is None:
-            return
-        checked = self._check(content, public_key, file.fingerprint)
-        if checked.reason is not None:
-            self._store.withdraw(successor, checked.reason)
+        for successor in self._store.successors_of(file):
+            if successor.fingerprint is None or successor.key is None:
+                continue
+            waiting = successor.state is FileState.WAITING_FOR_STAMPS
+            content = (
+                successor.content if waiting else self._store.held.content_of(successor.fingerprint)
+            )
+            public_key = self._keys.public_key_of(successor.key)
+            if content is None or public_key is None:
+                continue
+            checked = self._check(content, public_key, file.fingerprint)
+            if checked.reason is None:
+                continue
+            if waiting:
+                rejected = replace(
+                    successor, state=FileState.REJECTED, reason=checked.reason, content=None
+                )
+                self._store.note_file(rejected)
+            else:
+                self._store.withdraw(successor, checked.reason)
 
     def _previous(self, file: ReceivedFile) -> Fingerprint | None:
         if file.key is None or file.folder is None or file.number is None:
@@ -563,9 +728,24 @@ class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per
             ]
             if copies and copies[0].content is not None:
                 fresh += self._release(copies[0], copies[0].content, arrival)
+            counted = self._store.accepted_with(Fingerprint(fingerprint))
+            if counted is not None and counted.key == carrier and counted.provisional is not None:
+                # The two stamps prove the arrival. A witness's earlier time stays, since the
+                # stamps only confirm it, and a lone stamp gives way to the later of the two
+                # (UC-10 E11.2, E11.3, D-908).
+                proven = arrival
+                if counted.provisional is Dating.WITNESSED and counted.arrived_at is not None:
+                    proven = earliest_proof(arrival, [counted.arrived_at])
+                fresh += self._move(counted, proven, _witness_mark(proven, arrival))
         return fresh
 
-    def _release(self, waiting: ReceivedFile, content: bytes, arrival: dt.datetime) -> int:
+    def _release(
+        self,
+        waiting: ReceivedFile,
+        content: bytes,
+        arrival: dt.datetime,
+        mark: Dating | None = None,
+    ) -> int:
         # The check runs again over the stored lines, since the records' verdicts come from it
         # and a waiting file kept only its bytes. The file's own key checks it, as at its
         # first sight.
@@ -583,7 +763,7 @@ class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per
             )
             return 0
         records = [ReadRecord.read(line) for line in record_lines_of(content)]
-        return self._settle(replace(waiting, content=content), records, arrival)
+        return self._settle(replace(waiting, content=content), records, arrival, mark=mark)
 
 
 @dataclass(frozen=True, slots=True)
@@ -606,6 +786,13 @@ class _Parts:
             ValueError: When the file is no record file.
         """
         return cls(first_line_of(content), last_line_of(content), record_lines_of(content))
+
+
+def _witness_mark(proven: dt.datetime, stamped: dt.datetime) -> Dating | None:
+    # A witness earlier than the two stamps dates the file, and the mark lets each exchange
+    # check that witness again, so the file falls back to its stamps once the witness goes
+    # (D-908, D-694).
+    return Dating.WITNESS_BEFORE_STAMPS if proven < stamped else None
 
 
 def _earlier(arrival: dt.datetime | None, applied: ReceivedFile) -> bool:

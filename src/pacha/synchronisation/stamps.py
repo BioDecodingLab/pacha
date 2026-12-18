@@ -17,7 +17,8 @@ from pacha.synchronisation.domain import StampAnswer
 from pacha.synchronisation.ports import StampChecker
 
 # Two notaries stamp each file, and the file counts as stamped once two valid stamps show (D-371,
-# D-597). A file with fewer waits, and its author's next file carries its stamps.
+# D-597). A file with one counts provisionally from it, a file with none waits until a witness
+# dates it, and the author's next file carries both stamps (UC-10 E11, D-908).
 STAMPS_NEEDED: Final = 2
 
 
@@ -67,8 +68,9 @@ def arrival_of(
     """Find when a file arrived: the later time of its stamps, once two of them check out.
 
     A stamp that is no stamp or fails the check counts for nothing, and a notary that stamped
-    twice counts once, by its first stamp that checks out. With fewer than two notaries, the file
-    waits for its author's next file, which carries its stamps (D-597).
+    twice counts once, by its first stamp that checks out. With fewer than two notaries, the
+    stamps fix no arrival: the file counts from a lone stamp (``lone_stamp``) or a witness, or
+    waits, until its author's next file carries both stamps (D-597, D-908).
 
     Args:
         checker: The check of a stamp against the file's fingerprint.
@@ -79,6 +81,38 @@ def arrival_of(
         The later certified time in UTC, or None when fewer than two stamps of different
         notaries check out.
     """
+    certified = _certified(checker, fingerprint, stamps)
+    if len(certified) < STAMPS_NEEDED:
+        return None
+    return max(certified.values())
+
+
+def lone_stamp(
+    checker: StampChecker, fingerprint: Fingerprint, stamps: Sequence[str]
+) -> dt.datetime | None:
+    """Give the time of a file's one valid stamp, from which the file counts provisionally.
+
+    A file that only one notary stamped stays marked stamp pending and counts from that stamp
+    until the second comes (UC-10 E11.2, D-371). For example, Sectigo's stamp of 10:40 alone
+    makes the file count from 10:40.
+
+    Args:
+        checker: The check of a stamp against the file's fingerprint.
+        fingerprint: The file's fingerprint, which the notary stamped.
+        stamps: The stamps that the file's last line carries.
+
+    Returns:
+        The certified time in UTC, or None unless exactly one notary's stamp checks out.
+    """
+    certified = _certified(checker, fingerprint, stamps)
+    if len(certified) != 1:
+        return None
+    return next(iter(certified.values()))
+
+
+def _certified(
+    checker: StampChecker, fingerprint: Fingerprint, stamps: Sequence[str]
+) -> dict[str, dt.datetime]:
     certified: dict[str, dt.datetime] = {}
     for text in stamps:
         try:
@@ -88,9 +122,7 @@ def arrival_of(
         time = checker.certified_time(fingerprint, answer)
         if time is not None:
             certified.setdefault(answer.notary, time)
-    if len(certified) < STAMPS_NEEDED:
-        return None
-    return max(certified.values())
+    return certified
 
 
 def forged_stamps(checker: StampChecker, fingerprint: Fingerprint, stamps: Sequence[str]) -> bool:

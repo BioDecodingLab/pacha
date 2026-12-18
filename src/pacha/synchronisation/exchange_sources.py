@@ -70,6 +70,7 @@ from pacha.synchronisation.restricted_fields import (
 )
 from pacha.synchronisation.room_ports import StoreNotices, StoreRoom
 from pacha.synchronisation.room_watch import RoomWatch
+from pacha.synchronisation.witnesses import ClockErrorCheck, NotaryWatch, RoleRows, Witnessing
 
 _NO_KEY: Final = ComputerKeyId("")
 
@@ -456,6 +457,9 @@ class ExchangeServices:  # pylint: disable=too-many-instance-attributes  # One f
             that uploads no media.
         room: The reading of the store's room and items (D-890, D-891); None for a store that
             gives none, whose writes alone tell that it is full.
+        clock_error: The check of this computer's clock against the cloud's, which a
+            coordinator's computer passes before it witnesses a file (D-602); None witnesses
+            no file.
         sharing: The storage that reports and removes the accesses of each folder (D-595);
             None for a core that runs no access check.
     """
@@ -470,6 +474,7 @@ class ExchangeServices:  # pylint: disable=too-many-instance-attributes  # One f
     kept: OrganisationFolderStore | None = None
     room: StoreRoom | None = None
     sharing: StorageProviderPort | None = None
+    clock_error: ClockErrorCheck | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -548,6 +553,9 @@ class FoundedExchange(ExchangeRun):
             parts.secrets.signer_of(computer.key),
             services.extra_keys,
         )
+        # The send, the author's stamps and the witness share one watch of the notaries, so the
+        # witness learns from their answers whether a notary answers (D-908).
+        notary = NotaryWatch(services.notary)
         outgoing = Outgoing(
             computer=computer,
             outbox=parts.outbox,
@@ -555,7 +563,7 @@ class FoundedExchange(ExchangeRun):
             folders=services.folders,
             signers=parts.secrets,
             cloud=services.cloud,
-            notary=services.notary,
+            notary=notary,
             clock=parts.clock,
             outgoing=parts.outgoing,
         )
@@ -570,6 +578,7 @@ class FoundedExchange(ExchangeRun):
             organisation=computer.organisation,
             acts=MembershipCheck(),
             holders=ChainHolders(parts.own),
+            coordinators=RoleRows(parts.own.connection),
             bundles=BundledArrivals(parts.own, services.cloud, parts.clock),
         )
         Exchange(
@@ -596,6 +605,20 @@ class FoundedExchange(ExchangeRun):
             copies=self._copy_removal(computer),
             bundles=self._bundling(computer),
             access=self._access_check(computer),
+            witnessing=None
+            if services.clock_error is None
+            else Witnessing(
+                computer=computer,
+                store=store,
+                outbox=parts.outbox,
+                folders=services.folders,
+                notary=notary,
+                clock=parts.clock,
+                roles=RoleRows(parts.own.connection),
+                clock_error=services.clock_error,
+                holders=ChainHolders(parts.own),
+                notices=parts.notices,
+            ),
             third=self._third_folder(computer),
         ).run(member, trigger, scope)
         if carries_media(scope, store.last_outcome(computer.key)):

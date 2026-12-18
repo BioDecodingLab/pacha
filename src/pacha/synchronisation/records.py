@@ -61,6 +61,10 @@ PERSON_FILE_ERASURE: Final = "PersonFileErasure"
 # The type of the record that carries the stamps of a file that went up stamp pending. Its body
 # names the file by its fingerprint and lists the stamps as the last line writes them (D-597).
 FILE_STAMPS: Final = "FileStamps"
+# The type of the record by which a coordinator's computer witnesses a file that went up stamp
+# pending while no notary answered. Its body names the file by its fingerprint and gives the
+# time that computer received it (D-908, D-602).
+WITNESS_RECORD: Final = "WitnessRecord"
 # The type of the record that revokes a computer's key, which revoke_computer_key and
 # disconnect_computer write (D-361, D-600).
 COMPUTER_KEY_REVOCATION: Final = "ComputerKeyRevocation"

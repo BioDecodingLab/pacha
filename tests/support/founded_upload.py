@@ -28,7 +28,6 @@ from pacha.synchronisation.exchange_sources import (
     ExchangeServices,
     FolderList,
     FoundedExchange,
-    NoExtraKeys,
     ThisComputersWaiting,
 )
 from pacha.synchronisation.exchange_store import ArrivalHistory
@@ -38,8 +37,15 @@ from pacha.synchronisation.room_ports import StoreRoom
 from pacha.synchronisation.service import Collaborators, Synchronisation
 from pacha.synchronisation.subscriber import SynchronisationSubscriber
 from pacha.synchronisation.tables import open_own_file
+from pacha.synchronisation.witnesses import ClockErrorCheck
 from tests.support.clock import FakeClock
-from tests.support.exchange_world import SHARED, FakeStampChecker, RecordingWork, world_in
+from tests.support.exchange_world import (
+    SHARED,
+    FakeStampChecker,
+    RecordingWork,
+    World,
+    world_in,
+)
 from tests.support.founding import DETAILS, PLACE, FakeActivity, FakeOpenAssignments, access
 from tests.support.media_upload import FakeMediaFiles, StoreHashes, note_cards
 from tests.support.secret_stores import FakeComputerKeyStore
@@ -66,6 +72,7 @@ class FoundedUploader[S: FakeCloudStore]:
         store: The cloud store, which the test gave.
         work: Its list of background work.
         outbox: Its outbox.
+        world: The world whose clock and notaries the computer uses.
         clock: The trusted clock, which a test advances to the next Monday.
     """
 
@@ -74,6 +81,7 @@ class FoundedUploader[S: FakeCloudStore]:
     store: S
     work: RecordingWork
     outbox: RecordOutbox
+    world: World
     clock: FakeClock
 
     def person(self) -> PersonId:
@@ -92,13 +100,14 @@ class FoundedUploader[S: FakeCloudStore]:
 
 
 @contextmanager
-def founded_uploader[S: FakeCloudStore](
+def founded_uploader[S: FakeCloudStore](  # noqa: PLR0913  # pylint: disable=too-many-arguments,too-many-locals  # A test sets the room or the clock's check by keyword.
     folder: Path,
     media: FakeMediaFiles,
     apart: WorkApart,
     store: S,
     *,
     room: StoreRoom | None = None,
+    clock_error: ClockErrorCheck | None = None,
 ) -> Iterator[FoundedUploader[S]]:
     """Found an organisation on a computer whose exchange uploads the fake's finished cards.
 
@@ -109,6 +118,8 @@ def founded_uploader[S: FakeCloudStore](
         store: The cloud store, which also computes the storage's hashes.
         room: The reading of the store's room (D-891); None for a store that gives none, whose
             writes alone tell that it is full.
+        clock_error: The check of the computer's clock, with which the founder, a coordinator,
+            witnesses the files that wait for their stamps (D-908); None witnesses none.
 
     Yields:
         The founder's computer, once its founding is saved.
@@ -130,11 +141,15 @@ def founded_uploader[S: FakeCloudStore](
             folders=folders,
             notary=NotaryList(world.notaries, world.stopwatch),
             stamps=FakeStampChecker(),
-            extra_keys=NoExtraKeys(),
+            # The founder's computer knows the keys of the world's computers, as their
+            # countersignatures would make them trusted (D-954), so a test can send it their
+            # files. The world holds no computer until a test adds one.
+            extra_keys=world.registry,
             time=world.clock,
             hashes=StoreHashes(store),
             kept=FakeOrganisationFolders(ROOT),
             room=room,
+            clock_error=clock_error,
         )
         parts = ExchangeParts(
             own,
@@ -165,4 +180,4 @@ def founded_uploader[S: FakeCloudStore](
             ),
         )
         service.found_organisation(access(), PLACE, DETAILS)
-        yield FoundedUploader(own, service, store, work, outbox, world.clock)
+        yield FoundedUploader(own, service, store, work, outbox, world, world.clock)

@@ -4,8 +4,9 @@ Three computers of one founded organisation write records and exchange them thro
 cloud store that loses its connection halfway through a file, refuses writes, goes silent,
 hands out a file twice, holds a file back and gives it late, and receives altered copies. Files
 are also deleted, edited or stripped of their stamps in place, and a computer that holds the
-original uploads it again (D-267). The coordinator may revoke another computer's key. When the
-faults end and each computer has exchanged a few more times, every computer holds the same
+original uploads it again (D-267). The coordinator may revoke another computer's key. While no
+notary answers, the coordinator's computer, when online, witnesses the files that wait (D-908).
+When the faults end and each computer has exchanged a few more times, every computer holds the same
 records with the same verdicts in the same arrival order, nothing is lost and nothing counts twice
 (D-585, level 1; UC-10 E13 to E18).
 """
@@ -20,13 +21,21 @@ from hypothesis import settings
 from hypothesis import strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, invariant, precondition, rule
 
-from pacha.shared_kernel.enumerations import Role, SynchronisationTrigger
+from pacha.shared_kernel.enumerations import Role, SynchronisationScope, SynchronisationTrigger
 from pacha.shared_kernel.record_files import Ed25519Signer
 from pacha.synchronisation.act_check import MembershipCheck
 from pacha.synchronisation.exchange_store import FileState
 from pacha.synchronisation.file_parts import with_stamps
 from pacha.synchronisation.ports import CloudStoreFullError
-from tests.support.exchange_world import SHARED, Computer, HalfWritingStore, World, world_in
+from tests.support.exchange_world import (
+    SHARED,
+    Computer,
+    FixedCoordinators,
+    HalfWritingStore,
+    SetClockError,
+    World,
+    world_in,
+)
 from tests.support.membership import found, grant, person_of, revoke, sign_up
 
 NAMES = ("iker", "nadia", "olga")
@@ -70,8 +79,17 @@ class ExchangeHistory(RuleBasedStateMachine):
         folder = self._stack.enter_context(tempfile.TemporaryDirectory())
         self._world: World = self._stack.enter_context(world_in(Path(folder)))
         self._world.acts = MembershipCheck()
+        # The founder is the coordinator, whose computer witnesses the files that wait for their
+        # stamps, and every computer counts her witnesses (D-908).
+        coordinators = FixedCoordinators({person_of(FOUNDER): self._world.clock.now()})
         self._computers: dict[str, Computer] = {
-            name: self._world.computer(name, author=person_of(name), signer=_signer_of(name))
+            name: self._world.computer(
+                name,
+                author=person_of(name),
+                signer=_signer_of(name),
+                coordinators=coordinators,
+                clock_error=SetClockError() if name == FOUNDER else None,
+            )
             for name in NAMES
         }
         self._written: set[object] = set()
@@ -106,7 +124,9 @@ class ExchangeHistory(RuleBasedStateMachine):
     def exchange(self, name: str, trigger: SynchronisationTrigger) -> None:
         """A computer exchanges, after some minutes."""
         self._world.advance(5)
-        self._computers[name].synchronise(trigger)
+        computer = self._computers[name]
+        # Each computer exchanges as its own person, who signs its witnesses.
+        computer.service.synchronise(computer.author, trigger, SynchronisationScope.RECORDS_ONLY)
 
     @rule(name=st.sampled_from(NAMES))
     def send_while_no_notary_answers(self, name: str) -> None:
@@ -114,6 +134,17 @@ class ExchangeHistory(RuleBasedStateMachine):
         self._world.silence_notaries(silent=True)
         self.write(name, 2)
         self.exchange(name, SynchronisationTrigger.REQUEST)
+        self._world.silence_notaries(silent=False)
+
+    @rule(name=st.sampled_from(NAMES[1:]), online=st.booleans())
+    def send_while_the_coordinator_witnesses(self, name: str, *, online: bool) -> None:
+        """A file goes up stamp pending; the coordinator's computer, when online, witnesses it."""
+        self._world.silence_notaries(silent=True)
+        self.write(name, 2)
+        self.exchange(name, SynchronisationTrigger.REQUEST)
+        if online:
+            self.exchange(FOUNDER, SynchronisationTrigger.REQUEST)
+            self.exchange(name, SynchronisationTrigger.REQUEST)
         self._world.silence_notaries(silent=False)
 
     @rule()
@@ -238,8 +269,7 @@ class ExchangeHistory(RuleBasedStateMachine):
                 self._store.files.setdefault(path, content)
             for _ in range(HEALING_ROUNDS):
                 for computer in self._computers.values():
-                    self._world.advance(20)
-                    computer.synchronise(SynchronisationTrigger.URGENT_ACT)
+                    self.exchange(computer.name, SynchronisationTrigger.URGENT_ACT)
                 if self._settled():
                     break
             self._compare()
