@@ -10,10 +10,9 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 
 from pacha.annotation.calibration_records import CalibrationReads
-from pacha.annotation.domain import CalibrationValues, OrganisationSettings
+from pacha.annotation.domain import CalibrationValues
 from pacha.annotation.rule_records import RuleReads
 from pacha.shared_kernel.dtos import CalibrationPreview
-from pacha.shared_kernel.enumerations import CalibrationFrequency
 from pacha.shared_kernel.files import to_column
 from pacha.shared_kernel.identifiers import CalibrationId
 from pacha.shared_kernel.records import Record
@@ -25,6 +24,7 @@ from tests.support.calibration_contract import (
     confirmed_exists,
     preview_parts_exist,
 )
+from tests.support.experts_check_contract import MONDAY_AT_SIX
 
 
 def _number(clause: Clause) -> int:
@@ -295,18 +295,9 @@ class PrepareCalibrationBinding(_Binding):
         """
         del clause  # The contract states no exception, so one state serves every clause.
         scene = self.scene
-        # set_calibration_schedule keeps its skeleton body, so the coordinator's settings record
-        # gains a schedule in the form of OrganisationSettings.body(), and its arrival turns the
-        # Clock on through the settings handler (D-712).
-        starting = OrganisationSettings.starting(scene.world.people.organisation)
-        scene.world.service.set_assignment_idle_days(
-            scene.rules.coordinator, starting.assignment_idle_days
-        )
-        (setting,) = scene.world.outbox.appended[-1]
-        weekly = {"frequency": CalibrationFrequency.EVERY_WEEK.value, "day": 0, "hour": "06:00:00"}
-        scene.world.arrive(
-            setting.model_copy(update={"body": {**setting.body, "calibration_schedule": weekly}})
-        )
+        # The coordinator's schedule turns the Clock on once its record arrives (D-712).
+        scene.world.service.set_calibration_schedule(scene.rules.coordinator, MONDAY_AT_SIX)
+        scene.world.arrive(*scene.world.outbox.appended[-1])
         # The Clock runs on a coordinator's own computer, whose key she holds (UC-47 V1.2).
         scene.world.people.keys[scene.world.key] = scene.rules.coordinator
         return call_of(scene, "prepare_calibration", organisation=scene.world.people.organisation)

@@ -784,6 +784,20 @@ class ExpertsInForceView:
         """
         self._people = people
 
+    def organisation_of(self, person: PersonId) -> OrganisationId | None:
+        """Give the organisation of a person, whose grant of a role arrived.
+
+        Args:
+            person: The person.
+
+        Returns:
+            Her organisation, or None when the people's file lacks her.
+        """
+        try:
+            return self._people.organisation_of(person)
+        except UnknownIdentifierError:
+            return None
+
     def experts_at(self, organisation: OrganisationId, arrival: ArrivalKey) -> ExpertsOnHand:
         """Give the organisation's experts and specialists on hand when a record arrived.
 

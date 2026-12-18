@@ -82,6 +82,7 @@ from pacha.shared_kernel.dtos import (
     EscalatedField,
     EscalationRecord,
     ExcludedBatch,
+    ExpertsCheckSetting,
     ExportScope,
     FieldAlphaFigure,
     FieldAnswer,
@@ -179,11 +180,13 @@ from pacha.shared_kernel.enumerations import (
     BatchKind,
     BatchState,
     BoxKind,
+    CalibrationFrequency,
     ClassificationMethod,
     ConfidenceBand,
     DayOrNight,
     DeletionReach,
     Direction,
+    ExpertsCheckTrigger,
     FieldKind,
     FieldReaders,
     FieldState,
@@ -204,6 +207,7 @@ from pacha.shared_kernel.enumerations import (
     RefusalReason,
     ReviewReason,
     Role,
+    ScheduleFrequency,
     ScopeLevel,
     TaxonRank,
     ThreatCategory,
@@ -9259,6 +9263,85 @@ class NumberField(ObservationField):
 
 
 @dataclass(frozen=True)
+class ExpertsCheckChoice:
+    """When the experts' check runs and who takes part, beside its size in OrganisationSettings.
+
+    The experts answer the same Final sequences blind to measure their own error (UC-47 V6). The
+    check runs once at the start, when the organisation's Final sequences first reach
+    ``final_needed``, and then at each cause in ``when`` (D-726). By default every active expert
+    takes part (D-742). A coordinator's record carries the whole choice, which the conceptual
+    model leaves out, so Annotation keeps it with the size in its own file (D-1114).
+
+    Attributes:
+        when: The causes beyond the start: an expert joins or leaves, every campaign, or both.
+        final_needed: The Final sequences that the organisation, or a campaign's survey, must
+            hold before its first check; at least 1.
+        experts: The experts and specialists she chose, or None while every active expert
+            takes part, as in the starting settings.
+    """
+
+    when: frozenset[ExpertsCheckTrigger]
+    final_needed: int
+    experts: frozenset[PersonId] | None
+
+    def __post_init__(self) -> None:
+        """Refuse a start at no Final sequence, since a check then draws from nothing.
+
+        Raises:
+            ValueError: When ``final_needed`` is below 1 (C9 of D-1066).
+        """
+        if self.final_needed < 1:
+            message = f"the check waits for at least 1 Final sequence, not {self.final_needed}"
+            raise ValueError(message)
+
+    @classmethod
+    def starting(cls) -> Self:
+        """Give the choice of an organisation whose coordinators changed nothing yet.
+
+        Every active expert checks at the start, once 100 Final sequences exist, and whenever an
+        expert joins or leaves (D-726, D-742, D-743).
+
+        Returns:
+            The starting choice.
+        """
+        return cls(
+            frozenset({ExpertsCheckTrigger.EXPERT_JOINS_OR_LEAVES}), final_needed=100, experts=None
+        )
+
+    @classmethod
+    def from_body(cls, body: Mapping[str, JsonValue]) -> Self:
+        """Read the choice back from the part of a settings record that ``body`` writes.
+
+        Args:
+            body: The choice's JSON object.
+
+        Returns:
+            The choice.
+        """
+        when = body["when"]
+        experts = body["experts"]
+        return cls(
+            frozenset(ExpertsCheckTrigger(str(cause)) for cause in _items(when)),
+            final_needed=int(str(body["final_needed"])),
+            experts=None
+            if experts is None
+            else frozenset(PersonId(uuid.UUID(str(person))) for person in _items(experts)),
+        )
+
+    def body(self) -> dict[str, JsonValue]:
+        """Write the choice as JSON, each list sorted so every computer writes the same text.
+
+        Returns:
+            The causes, the Final sequences needed and the chosen experts, or None for all.
+        """
+        return {
+            "when": [cause.value for cause in sorted(self.when)],
+            "final_needed": self.final_needed,
+            "experts": None if self.experts is None else _id_list(self.experts),
+        }
+
+
+@dataclass(frozen=True)
 class OrganisationSettings:  # pylint: disable=too-many-instance-attributes  # One per setting.
     """The settings of the organisation that Annotation owns and keeps in its own file (D-1057).
 
@@ -9273,7 +9356,9 @@ class OrganisationSettings:  # pylint: disable=too-many-instance-attributes  # O
         reminder_field_count: The doubtful fields outside any review batch that bring a reminder.
         reminder_wait_days: The days one doubtful field may wait before a reminder.
         national_threat_list: The national red list the organisation follows, or None.
-        experts_check_size: The sequences the experts answer together to measure their error.
+        experts_check_size: The sequences the experts answer together to measure their error, at
+            least 1 (D-743).
+        experts_check: When the experts' check runs and who takes part (D-726, D-742).
         calibration_clock_on: Whether the Clock prepares calibrations; derived from the schedule.
         has_active_expert: Whether an active person holds an expert grant; derived from the
             people, and no record carries it.
@@ -9288,6 +9373,7 @@ class OrganisationSettings:  # pylint: disable=too-many-instance-attributes  # O
     reminder_wait_days: int
     national_threat_list: str | None
     experts_check_size: int
+    experts_check: ExpertsCheckChoice
     calibration_clock_on: bool
     has_active_expert: bool
     calibration_schedule: Schedule | None
@@ -9296,13 +9382,20 @@ class OrganisationSettings:  # pylint: disable=too-many-instance-attributes  # O
     record_type: ClassVar[str] = "OrganisationSettings"
 
     def __post_init__(self) -> None:
-        """Refuse idle days below 1, since a notice after zero days tells of every assignment.
+        """Refuse idle days below 1, and an experts' check of no sequence.
+
+        A notice after zero days tells of every assignment, and a check of no sequence measures
+        nothing.
 
         Raises:
-            ValueError: When the idle days are below 1 (UC-07 E9, C9 of D-1066).
+            ValueError: When the idle days or the check's size are below 1 (UC-07 E9, C9 of
+                D-1066).
         """
         if self.assignment_idle_days < 1:
             message = f"the idle days are {self.assignment_idle_days}, and they start at 1"
+            raise ValueError(message)
+        if self.experts_check_size < 1:
+            message = f"the experts check {self.experts_check_size} sequences, and they start at 1"
             raise ValueError(message)
 
     @classmethod
@@ -9310,8 +9403,8 @@ class OrganisationSettings:  # pylint: disable=too-many-instance-attributes  # O
         """Give the settings that an organisation has before any coordinator changes one.
 
         The values are the initial values of the conceptual model: 14 idle days (UC-07 V7.1),
-        a reminder at 50 waiting fields or after 3 days, an experts' check of 100 sequences, no
-        national list and the Clock off (D-712).
+        a reminder at 50 waiting fields or after 3 days, an experts' check of 100 sequences with
+        its starting choice, no national list and the Clock off (D-712).
 
         Args:
             organisation: The organisation.
@@ -9326,6 +9419,7 @@ class OrganisationSettings:  # pylint: disable=too-many-instance-attributes  # O
             reminder_wait_days=3,
             national_threat_list=None,
             experts_check_size=100,
+            experts_check=ExpertsCheckChoice.starting(),
             calibration_clock_on=False,
             has_active_expert=False,
             calibration_schedule=None,
@@ -9348,6 +9442,7 @@ class OrganisationSettings:  # pylint: disable=too-many-instance-attributes  # O
             "reminder_wait_days": self.reminder_wait_days,
             "national_threat_list": self.national_threat_list,
             "experts_check_size": self.experts_check_size,
+            "experts_check": self.experts_check.body(),
             "calibration_schedule": None
             if schedule is None
             else {
@@ -9360,18 +9455,65 @@ class OrganisationSettings:  # pylint: disable=too-many-instance-attributes  # O
     def change_calibration_schedule(
         self, schedule: CalibrationSchedule | None
     ) -> "OrganisationSettings":
-        """Basic command: changes one attribute or one link of this object.
+        """Give the settings with a new schedule of the Clock, or with the Clock off (D-712).
 
         Steps that call it: set_calibration_schedule 4.
-        """
-        raise NotImplementedError
 
-    def change_experts_check(self, sequences: int) -> "OrganisationSettings":
-        """Basic command: changes one attribute or one link of this object.
+        Args:
+            schedule: When the Clock prepares a calibration, every week or every month, on a day
+                and at a whole hour; None turns the Clock off, as the frequency «never» does.
+
+        Returns:
+            The revised settings, which still name the record of the version they revise.
+
+        Raises:
+            ValueError: When a schedule says never, lacks its day or its hour, or sets an hour
+                with minutes (UC-47 V4.1, P2 of set_calibration_schedule).
+        """
+        if schedule is None:
+            return replace(self, calibration_schedule=None, calibration_clock_on=False)
+        if schedule.frequency is ScheduleFrequency.NEVER:
+            message = "a schedule that says never turns the Clock off, so it passes None instead"
+            raise ValueError(message)
+        day, hour = schedule.day, schedule.hour
+        if day is None or hour is None:
+            message = f"a schedule {schedule.frequency} needs its day and its hour"
+            raise ValueError(message)
+        # The conceptual model keeps the hour alone, so a time with minutes would lose them.
+        if hour != dt.time(hour.hour):
+            message = f"the Clock runs on the hour, not at {hour.isoformat()}"
+            raise ValueError(message)
+        # The window's choice and the stored schedule name each frequency alike, apart from
+        # «never», which the stored settings keep as no schedule (D-712).
+        frequency = CalibrationFrequency[schedule.frequency.name]
+        return replace(
+            self,
+            calibration_schedule=Schedule(frequency, day, hour.hour),
+            calibration_clock_on=True,
+        )
+
+    def change_experts_check(self, setting: ExpertsCheckSetting) -> "OrganisationSettings":
+        """Give the settings with a new experts' check: its size, when it runs and who takes part.
+
+        The class diagram passes the size alone; the record carries the whole setting, so every
+        computer runs the check alike (D-1114).
 
         Steps that call it: set_experts_check 4.
+
+        Args:
+            setting: The sequences that the experts check, the Final sequences needed before the
+                first check, the causes that start one and the experts who take part.
+
+        Returns:
+            The revised settings, which still name the record of the version they revise.
+
+        Raises:
+            ValueError: When the setting asks for no sequence or waits for no Final sequence.
         """
-        raise NotImplementedError
+        choice = ExpertsCheckChoice(
+            setting.triggers, final_needed=setting.final_sequences_needed, experts=setting.experts
+        )
+        return replace(self, experts_check_size=setting.sequences, experts_check=choice)
 
     def change_assignment_idle_days(self, days: int) -> "OrganisationSettings":
         """Give the settings with new idle days, for the whole organisation (UC-07 V7.1).

@@ -118,6 +118,7 @@ from pacha.annotation.domain import (
     Characteristic,
     ConsensusRule,
     Escalation,
+    ExpertsCheckChoice,
     FieldHolders,
     FieldOfASequence,
     FieldReliability,
@@ -527,6 +528,7 @@ from pacha.shared_kernel.enumerations import (
     ReopenCause,
     ReviewReason,
     Role,
+    ScheduleFrequency,
     SequenceOrder,
     TakeResult,
     TaxonRank,
@@ -10481,21 +10483,7 @@ class Annotation:
             )
             raise IdleDaysBelowOne(message)
         revised = a_settings.change_assignment_idle_days(assignment_idle_days)
-        now = self._clock.now()
-        # A change of the settings is a new record that supersedes the version in force; the
-        # starting settings have no record, so the first change supersedes none (D-265, D-580).
-        self._outbox.append(
-            Record(
-                identifier=RecordId(new_record_id(now)),
-                type=OrganisationSettings.record_type,
-                version=1,
-                author=coordinator,
-                key=self._key,
-                time=now,
-                superseded_record=a_settings.record,
-                body=revised.body(),
-            )
-        )
+        self._outbox.append(self._settings_record(coordinator, revised))
 
     def set_calibration_schedule(
         self, coordinator: PersonId, schedule: CalibrationSchedule
@@ -10521,8 +10509,17 @@ class Annotation:
             coordinator: A person with this identifier exists and holds the coordinator role (UC-47
                 pre).
             schedule: The contract states no precondition on this argument.
+
+        Raises:
+            ValueError: When a schedule other than never lacks its day or its hour, or sets a
+                day or an hour outside its range; the screen offers only whole days and hours.
         """
-        raise NotImplementedError
+        people = self._need(self._people, "the people view")
+        a_settings = self._find_settings(people.organisation_of(coordinator))
+        # «Never» turns the Clock off, so the organisation keeps no schedule (Q1, D-712).
+        kept = None if schedule.frequency is ScheduleFrequency.NEVER else schedule
+        revised = a_settings.change_calibration_schedule(kept)
+        self._outbox.append(self._settings_record(coordinator, revised))
 
     def set_experts_check(self, coordinator: PersonId, setting: ExpertsCheckSetting) -> None:
         """Sets when and how many sequences the experts check.
@@ -10546,8 +10543,17 @@ class Annotation:
             coordinator: A person with this identifier exists and holds the coordinator role (UC-47
                 pre).
             setting: Every expert or specialist of the setting exists (UC-47 V6.1).
+
+        Raises:
+            ValueError: When the setting asks for no sequence or waits for no Final sequence.
         """
-        raise NotImplementedError
+        # P2 and P3 hold by the screen, which offers the active experts and specialists and keeps
+        # three chosen (UC-47 V6.1). A chosen person who leaves takes no part in the next check,
+        # which reads the experts on hand at its start (pacha.annotation.experts_check).
+        people = self._need(self._people, "the people view")
+        a_settings = self._find_settings(people.organisation_of(coordinator))
+        revised = a_settings.change_experts_check(setting)
+        self._outbox.append(self._settings_record(coordinator, revised))
 
     def split_value(
         self,
@@ -15350,7 +15356,8 @@ class Annotation:
         row = self._own.connection.execute(
             "SELECT id, assignment_idle_days, reminder_field_count, reminder_wait_days,"
             " national_threat_list, experts_check_size, calibration_clock_on, has_active_expert,"
-            " calibration_schedule FROM organisation_settings WHERE organisation = ?",
+            " calibration_schedule, experts_check FROM organisation_settings"
+            " WHERE organisation = ?",
             (str(organisation),),
         ).fetchone()
         if row is None:
@@ -15363,6 +15370,7 @@ class Annotation:
             reminder_wait_days=int(row[3]),
             national_threat_list=None if row[4] is None else str(row[4]),
             experts_check_size=int(row[5]),
+            experts_check=ExpertsCheckChoice.from_body(json.loads(str(row[9]))),
             calibration_clock_on=bool(row[6]),
             has_active_expert=bool(row[7]),
             calibration_schedule=None
@@ -15371,6 +15379,32 @@ class Annotation:
                 CalibrationFrequency(schedule["frequency"]), schedule["day"], schedule["hour"]
             ),
             record=RecordId(UUID(str(row[0]))),
+        )
+
+    def _settings_record(self, coordinator: PersonId, revised: OrganisationSettings) -> Record:
+        """Write the record of a change of the settings, signed by the coordinator.
+
+        A change of the settings is a new record that carries every setting and supersedes the
+        version in force. The starting settings have no record, so the first change supersedes
+        none (D-265, D-580).
+
+        Args:
+            coordinator: The coordinator who changed a setting.
+            revised: The settings after her change, naming the record of the version they revise.
+
+        Returns:
+            The record, which counts once it arrives (UC-07 V7.2, UC-47 V4.2, V6.2).
+        """
+        now = self._clock.now()
+        return Record(
+            identifier=RecordId(new_record_id(now)),
+            type=OrganisationSettings.record_type,
+            version=1,
+            author=coordinator,
+            key=self._key,
+            time=now,
+            superseded_record=revised.record,
+            body=revised.body(),
         )
 
     def _check_ranges(
