@@ -27,6 +27,11 @@ weights of each model ([S6 and S12 of D-1061][d-1061]): `model_source.py` and
 `local_models.py` serve the source of models and the folders where each model
 keeps its weights, and `downloads.py`, `model_reader.py` and `public_models.py`
 bring the bytes, read a model's file and list the public models of a release.
+Six more files answer the queries of the dataset screens: `previews.py` counts
+the preview and the proposals of fixes, `version_reads.py` and
+`version_reports.py` read and build the reports of versions, `result_reads.py`
+and `results.py` read what the runs left for a card, and `scope_facts.py` holds
+the facts that only the other modules' views count.
 The worker itself lives in the package
 [`pacha_worker`](../../pacha_worker/README.md).
 

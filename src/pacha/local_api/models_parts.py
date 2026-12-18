@@ -8,6 +8,7 @@ changes this file alone, so ``core.py`` stays under Pylint's limit of 1,000 line
 from pacha.local_api.composed_module import ComposedModule
 from pacha.local_api.handing_outbox import HandingOutbox
 from pacha.local_api.media_parts import media_view
+from pacha.local_api.models_stand_ins import ModelsViewsNotBuilt
 from pacha.local_api.stand_ins import ModelsPartsNotBuilt
 from pacha.models.adapters import ADAPTERS as MODELS_ADAPTERS
 from pacha.models.local_models import MODELS_FOLDER
@@ -27,6 +28,7 @@ def models_wiring(parts: ComposedModule) -> Models:
         The service, with a stand-in for each part that a later task builds.
     """
     unbuilt = ModelsPartsNotBuilt()
+    views = ModelsViewsNotBuilt()
     ports = ModelsPorts(
         outbox=HandingOutbox(parts.outbox, parts.bus),
         clock=parts.clock,
@@ -42,5 +44,7 @@ def models_wiring(parts: ComposedModule) -> Models:
         hardware=unbuilt,
         people=parts.people,
         datasets=unbuilt,
+        versions=views,
+        sequences=views,
     )
     return Models(parts.own, ports)

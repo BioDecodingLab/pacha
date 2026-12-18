@@ -1,0 +1,165 @@
+"""The stand-in for the reads of Models and datasets that the views of other modules will serve.
+
+The reads of a dataset version's author, fields, stations, answers and media, and the reads of the
+sequences, cards and batches behind a result, wait for the tasks that build the views of
+Synchronisation and membership, Annotation, the Field register and Media (D-1038). Until then
+each call refuses with NotImplementedError, which the local API answers as an operation that its
+task has not built (501, D-1114).
+"""
+
+import datetime as dt
+from collections.abc import Collection, Mapping
+
+from pacha.local_api.stand_ins import not_built
+from pacha.models.ports import HeldMediaReading, SequenceFacts, StationTexts, VersionAuthor
+from pacha.shared_kernel.dtos import CategoryCount, PrioritisationScope, SequenceLabel
+from pacha.shared_kernel.identifiers import (
+    BatchId,
+    CardId,
+    InferenceRunId,
+    MediaId,
+    ObservationFieldId,
+    ObservationId,
+    PersonId,
+    SequenceId,
+    StationId,
+)
+
+
+class ModelsViewsNotBuilt:
+    """Serves ``VersionViews`` and ``SequenceViews`` until the views of the owners exist."""
+
+    def places_of(
+        self, stations: Collection[StationId], reader: PersonId
+    ) -> Mapping[StationId, StationTexts]:
+        """Refuse to read the stations, since no view of the Field register serves them yet.
+
+        Args:
+            stations: The stations of a dataset version, each of which the Field register holds.
+            reader: The person who asks, whose role decides which texts she may read.
+
+        Raises:
+            NotImplementedError: Always.
+        """
+        del stations, reader  # No view reads the stations' codes and places.
+        not_built("the stations of a dataset version")
+
+    def author_of(self, person: PersonId, when: dt.datetime) -> VersionAuthor:
+        """Refuse to read a person's name and role, since no view serves them yet.
+
+        Args:
+            person: The person who generated a version.
+            when: The instant at which the version was saved, which fixes the role she held.
+
+        Raises:
+            NotImplementedError: Always.
+        """
+        del person, when  # No view reads a person's name and the role she held.
+        not_built("the people who generated dataset versions")
+
+    def field_names(
+        self, fields: Collection[ObservationFieldId]
+    ) -> Mapping[ObservationFieldId, str]:
+        """Refuse to read the names of fields, since no view of Annotation serves them yet.
+
+        Args:
+            fields: The fields that a version targets or carries, each of which Annotation holds.
+
+        Raises:
+            NotImplementedError: Always.
+        """
+        del fields  # No view reads the fields' names.
+        not_built("the fields of a dataset version")
+
+    def restricted_among(
+        self, fields: Collection[ObservationFieldId], since: dt.datetime
+    ) -> frozenset[ObservationFieldId]:
+        """Refuse to read the fields' marks, since no view of Annotation serves them yet.
+
+        Args:
+            fields: The fields that a version holds.
+            since: The instant at which the version was saved, so that only a later mark counts.
+
+        Raises:
+            NotImplementedError: Always.
+        """
+        del fields, since  # No view reads when a field was marked restricted.
+        not_built("the restricted fields of a dataset version")
+
+    def category_counts(
+        self, observations: Collection[ObservationId], fields: Collection[ObservationFieldId]
+    ) -> tuple[CategoryCount, ...]:
+        """Refuse to count the categories of answers, since no view of Annotation serves them yet.
+
+        Args:
+            observations: The answers that a version holds.
+            fields: The fields whose values the categories come from.
+
+        Raises:
+            NotImplementedError: Always.
+        """
+        del observations, fields  # No view reads the value of an answer.
+        not_built("the answers of a dataset version")
+
+    def held_media(self, held: Mapping[MediaId, StationId]) -> HeldMediaReading:
+        """Refuse to read the held media, since no view of Media serves them yet.
+
+        Args:
+            held: The media that a version holds, each with the station that it was saved at.
+
+        Raises:
+            NotImplementedError: Always.
+        """
+        del held  # No view reads where the held media stand today.
+        not_built("the media of a dataset version")
+
+    def in_scope(self, scope: PrioritisationScope) -> list[SequenceFacts]:
+        """Refuse to list the sequences of a scope, since no view of Media serves them yet.
+
+        Args:
+            scope: The scope of a request, whose surveys, stations and deployments exist.
+
+        Raises:
+            NotImplementedError: Always.
+        """
+        del scope  # No view lists the sequences of a scope with their cards.
+        not_built("the sequences of a scope")
+
+    def of_card(self, card: CardId) -> list[SequenceId]:
+        """Refuse to list the sequences of a card, since no view of Media serves them yet.
+
+        Args:
+            card: A card that Media holds.
+
+        Raises:
+            NotImplementedError: Always.
+        """
+        del card  # No view lists the sequences of a card.
+        not_built("the sequences of a card")
+
+    def holding(self, sequences: Collection[SequenceId]) -> frozenset[BatchId]:
+        """Refuse to find the batches of sequences, since no view of Annotation serves them yet.
+
+        Args:
+            sequences: The sequences whose batches the caller wants.
+
+        Raises:
+            NotImplementedError: Always.
+        """
+        del sequences  # No view tells which batches hold a sequence.
+        not_built("the batches that hold sequences")
+
+    def proposals_of(
+        self, runs: Collection[InferenceRunId], sequences: Collection[SequenceId]
+    ) -> list[SequenceLabel]:
+        """Refuse to read the proposals of runs, since no view of Annotation serves them yet.
+
+        Args:
+            runs: The finished inference runs that proposed the labels.
+            sequences: The sequences whose proposals the caller wants.
+
+        Raises:
+            NotImplementedError: Always.
+        """
+        del runs, sequences  # No view reads the proposals that a run wrote.
+        not_built("the proposals of inference runs")

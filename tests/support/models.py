@@ -76,6 +76,7 @@ from tests.support.bus import History, Waiting, arrival
 from tests.support.classification import ImportedCard, card_records
 from tests.support.clock import FakeClock
 from tests.support.desktop_shell import ShellSetup, shell_in
+from tests.support.version_views import FakeSequenceViews, FakeVersionViews
 from tests.support.worker import FakeWorker
 
 KEY: Final = ComputerKeyId("b" * 64)
@@ -421,6 +422,8 @@ class _Fakes:
     fields: FakeFields = dataclasses.field(default_factory=FakeFields)
     hardware: FakeHardware = dataclasses.field(default_factory=FakeHardware)
     sources: FakeSources = dataclasses.field(default_factory=FakeSources)
+    versions: FakeVersionViews = dataclasses.field(default_factory=FakeVersionViews)
+    sequence_views: FakeSequenceViews = dataclasses.field(default_factory=FakeSequenceViews)
 
 
 def _recording(own: OwnFile, *, accepting: bool) -> tuple[History, FakeOutbox, FakeClock]:
@@ -475,6 +478,8 @@ class ModelsWorld:
         fields: The fields of the organisation and the names of their values.
         hardware: What each model size needs of the hardware.
         sources: The settings and the scope content of the dataset versions.
+        versions: The views that a version's reads take: authors, fields, stations and media.
+        sequence_views: The sequences, cards, batches and proposals behind the results.
     """
 
     folder: Path
@@ -497,6 +502,8 @@ class ModelsWorld:
     fields: FakeFields
     hardware: FakeHardware
     sources: FakeSources
+    versions: FakeVersionViews
+    sequence_views: FakeSequenceViews
 
     @classmethod
     @contextlib.contextmanager
@@ -541,6 +548,8 @@ class ModelsWorld:
                 hardware=fakes.hardware,
                 people=FakePeople(people),
                 datasets=fakes.sources,
+                versions=fakes.versions,
+                sequences=fakes.sequence_views,
             )
             yield cls(
                 folder,
@@ -563,6 +572,8 @@ class ModelsWorld:
                 fakes.fields,
                 fakes.hardware,
                 fakes.sources,
+                fakes.versions,
+                fakes.sequence_views,
             )
 
     def restart(self) -> None:

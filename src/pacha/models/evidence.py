@@ -10,10 +10,18 @@ from dataclasses import dataclass
 from typing import Final
 
 from pacha.shared_kernel.enumerations import EvidenceLevel, FieldState
-from pacha.shared_kernel.identifiers import ObservationFieldId, ObservationId, SequenceId
+from pacha.shared_kernel.identifiers import (
+    DeploymentId,
+    FieldValueId,
+    ObservationFieldId,
+    ObservationId,
+    SequenceId,
+    TrackId,
+)
 
 
 @dataclass(frozen=True, slots=True)
+# pylint: disable-next=too-many-instance-attributes  # One field for each fact that a rule reads.
 class AnswerFact:
     """What the rule needs to know about one answer that a person gave.
 
@@ -26,6 +34,15 @@ class AnswerFact:
         leads: Whether the answer carries the value that the consensus rule puts ahead in the
             field of the sequence. No answer leads in a tie, so the field stays out (D-530).
         depends_on_species: Whether the field depends on the species (D-510).
+        value: The value of a list field that the answer carries, or None for a field that takes
+            none, such as a count. The preview counts a category from it (UC-08 main.2).
+        track: The track that the answer is about, or None for an answer about the sequence.
+        deployment: The deployment that the answer's sequence belongs to.
+        frames: The frames of the answer's track at the organisation's settings; each frame of a
+            photo is the photo itself.
+        night_frames: How many of those frames were taken at night.
+        frames_without_hour: How many of those frames carry no recoverable hour, which the share
+            of the night leaves out (UC-08 main.2).
     """
 
     answer: ObservationId
@@ -35,6 +52,12 @@ class AnswerFact:
     by_expert: bool
     leads: bool
     depends_on_species: bool
+    value: FieldValueId | None = None
+    track: TrackId | None = None
+    deployment: DeploymentId | None = None
+    frames: int = 0
+    night_frames: int = 0
+    frames_without_hour: int = 0
 
 
 _FieldOfSequence = Sequence[AnswerFact]
