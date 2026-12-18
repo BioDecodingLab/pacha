@@ -1290,10 +1290,20 @@ Two queries give the import of [UC-28](../use-cases/UC-28.md) its job, the obser
 | Name | The name as its author wrote it, with each translation beside it ([D-806](../decisions.md#phase-2-requirements-september-to-november-2026), [D-807](../decisions.md#phase-2-requirements-september-to-november-2026), [D-808](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | Species | The scientific name and rank of a species; another value carries neither. |
 | Status | Current or Retired, so the mapping dialog offers only the current values. |
-| Order | By name, compared without case and accents first, as `list_fields_to_answer` orders its fields. |
+| Order | By name, compared without case and accents first, as `list_fields_to_answer` orders its fields. The name with its accents and then the identifier break a tie. |
 | Restricted field | A field whose readers do not admit the ML practitioner gives no value ([D-955](../decisions.md#privacy-and-storage)). |
 
-The query exists because a mapping line holds a value's identifier alone, and `get_observation_field` admits only experts and coordinators. The planner decided both changes on 3 December 2026, and each stays reopenable ([D-1114](../decisions.md#how-the-coding-runs)). The role matrix admits ML practitioners alone to `list_job_values` ([D-190](../decisions.md#phase-2-requirements-september-to-november-2026)). The query has no body yet, so its address answers 501 and its contract test reports pending until a later task writes the body.
+The query exists because a mapping line holds a value's identifier alone, and `get_observation_field` admits only experts and coordinators. The planner decided both changes on 3 December 2026, and each stays reopenable ([D-1114](../decisions.md#how-the-coding-runs)). The role matrix admits ML practitioners alone to `list_job_values` ([D-190](../decisions.md#phase-2-requirements-september-to-november-2026)), and the local API serves it at its own address (S1 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The task that binds the query to the scenarios of UC-28 is still to come, so none of them calls it yet.
+
+The following table gives how the body works:
+
+| Point | What the code does |
+| --- | --- |
+| Reading | `FieldReads.find` gives the field with its values, retired ones included and a value whose deletion waits to be sent left out. `FieldReads.taxa_of` gives the taxon of each species, and `job_values` of `annotation/job_values.py` builds the list. |
+| Order | `name_order` of `annotation/answering.py` gives the key, and `list_fields_to_answer` uses it too. Its last part is the identifier, so two values of one name keep one order on every computer. |
+| Who reads | Step 3 of the contract calls `PeopleView.may_read`, whose body is still to come and which Annotation's port `PeopleReads` does not offer, so the query applies `may_answer` to her roles ([D-955](../decisions.md#privacy-and-storage)). A practitioner who also holds an admitted role, such as coordinator, reads a restricted field, and the query can call `may_read` once the view has its body. |
+| Unknown field | A field that Annotation's file does not hold raises `UnknownIdentifierError`, which the local API answers with 404. |
+| Unknown person | Before the query runs, the role matrix refuses a person whom the people view does not hold with 403 `ActOutsideRole`, since she holds no role. Called directly, the query raises `UnknownIdentifierError` for her. |
 
 ## How the observation fields keep their versions
 

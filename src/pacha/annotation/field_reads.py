@@ -21,6 +21,7 @@ from typing import Any, Final
 from pacha.annotation.domain import FieldValue, NumberField, ObservationField, wording_from_json
 from pacha.annotation.field_records import REMOVED, VALUE_TYPES, FieldRows, listed_ids
 from pacha.annotation.field_rules import SpeciesName, holds_name, names_of
+from pacha.annotation.job_values import Taxon
 from pacha.annotation.versions import CatalogueVersion, normal_wording
 from pacha.shared_kernel.enumerations import (
     AnswerGranularity,
@@ -253,6 +254,25 @@ class FieldReads:
                 TaxonomicGroupId(uuid.UUID(str(identifier))),
             )
         return listed
+
+    def taxa_of(self, field: ObservationFieldId) -> dict[FieldValueId, Taxon]:
+        """Give the scientific name and rank of each value of a field that is a species.
+
+        Args:
+            field: The field.
+
+        Returns:
+            The taxon of each species among the field's values, retired ones too; a value that is
+            no species has no entry (C43).
+        """
+        return {
+            FieldValueId(uuid.UUID(str(identifier))): Taxon(str(scientific), TaxonRank(str(rank)))
+            for identifier, scientific, rank in self._connection.execute(
+                "SELECT s.id, s.scientific_name, s.rank FROM species s"
+                " JOIN field_value v ON v.id = s.id WHERE v.field = ? ORDER BY s.id",
+                (str(field),),
+            )
+        }
 
     def answers_of(self, field: ObservationFieldId) -> tuple[ObservationId, ...]:
         """Give the answers to a field that no blanking has covered yet, waiting ones included.
