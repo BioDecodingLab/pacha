@@ -1437,12 +1437,18 @@ class AudienceOption(FrozenModel):
 
 
 class AuditFinding(FrozenModel):
-    """Holds the audit finding, a part of the calibration preview."""
+    """Holds the audit finding, a part of the calibration preview.
+
+    The field ``preferred_value`` goes beyond the class's design: it gives the value that the
+    model prefers, which the saved disagreement names (A131) and the contracts of
+    accept_calibration and decline_calibration read as preferredValueOf(a) (Q37, Q9).
+    """
 
     field: FieldOfASequenceId
     sentence: str
     found_by: AuditModel
     confidence: float
+    preferred_value: FieldValueId
 
 
 class AutomationWithdrawalView(FrozenModel):

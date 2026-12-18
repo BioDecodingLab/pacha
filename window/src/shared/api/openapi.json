@@ -3236,7 +3236,7 @@
       },
       "AuditFinding": {
         "additionalProperties": false,
-        "description": "Holds the audit finding, a part of the calibration preview.",
+        "description": "Holds the audit finding, a part of the calibration preview.\n\nThe field ``preferred_value`` goes beyond the class's design: it gives the value that the\nmodel prefers, which the saved disagreement names (A131) and the contracts of\naccept_calibration and decline_calibration read as preferredValueOf(a) (Q37, Q9).",
         "properties": {
           "confidence": {
             "title": "Confidence",
@@ -3250,6 +3250,11 @@
           "found_by": {
             "$ref": "#/components/schemas/AuditModel"
           },
+          "preferred_value": {
+            "format": "uuid",
+            "title": "Preferred Value",
+            "type": "string"
+          },
           "sentence": {
             "title": "Sentence",
             "type": "string"
@@ -3259,7 +3264,8 @@
           "field",
           "sentence",
           "found_by",
-          "confidence"
+          "confidence",
+          "preferred_value"
         ],
         "title": "AuditFinding",
         "type": "object"

@@ -115,7 +115,6 @@ from pacha.shared_kernel.dtos import (
     MergeRefusal,
     MessageDraft,
     MessageView,
-    ModelPrecisionFigure,
     NameHolder,
     NumberFieldLimits,
     ObservationFieldChange,
@@ -129,7 +128,6 @@ from pacha.shared_kernel.dtos import (
     PartitionScope,
     Period,
     PersonOrVehicleAnswer,
-    PersonWeights,
     PhotoUpload,
     PhotoView,
     PrioritisedSetSummary,
@@ -249,7 +247,7 @@ from pacha.shared_kernel.identifiers import (
     ThreatCategoryProposalId,
     TrackId,
 )
-from pacha.shared_kernel.records import Record, new_record_id
+from pacha.shared_kernel.records import new_record_id
 from pacha.shared_kernel.values import (
     ArrivalKey,
     Interval,
@@ -419,12 +417,24 @@ class AnswerPoint:
     """
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class CalibrationValues:
-    """The class diagrams name this type without its fields.
+    """The values that one calibration sets, which a return to it copies (UC-47 V5.3, D-711).
 
-    Calibration and ConsensusRule use it. The task that first needs its fields gives them.
+    Attributes:
+        group_reliabilities: Each person's reliability per species group (C108).
+        field_reliabilities: Each person's reliability per field other than the species (C109).
+        drawing_weights: Each person's box weight and behaviour-span weight (A239).
+        model_precisions: Each model's precision per category, which weighs no vote (D-938).
+        role_averages: The annotators' and the experts' averages and pull (A123); empty for the
+            roles' starting values, which learned nothing.
     """
+
+    group_reliabilities: tuple["GroupReliability", ...] = ()
+    field_reliabilities: tuple["FieldReliability", ...] = ()
+    drawing_weights: tuple[dtos.PersonWeights, ...] = ()
+    model_precisions: tuple[dtos.ModelPrecisionFigure, ...] = ()
+    role_averages: tuple["RoleAverage", ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -8162,6 +8172,17 @@ class SpeciesConsensusSetting:
         }
 
 
+class ReliabilityParts(TypedDict):
+    """The attributes that every kind of Reliability shares, which each kind's reader fills."""
+
+    person: PersonId
+    value: float
+    easy_score: float | None
+    hard_score: float | None
+    at_bound: bool
+
+
+@dataclass(frozen=True, kw_only=True)
 class Reliability:
     """The probability that one person's answer is right, as one calibration learned it.
 
@@ -8169,13 +8190,20 @@ class Reliability:
 
     The kinds of Reliability are FieldReliability and GroupReliability. Every reliability is one of
     these kinds.
+
+    Attributes:
+        person: The person it describes (A120).
+        value: The reliability that the rule uses, inside her role's range (D-708).
+        easy_score: Her score on easy fields; None in the roles' starting values (D-738).
+        hard_score: Her score on hard fields; None in the roles' starting values.
+        at_bound: Whether a bound of her role's range holds the value (UC-47 E4).
     """
 
+    person: PersonId
     value: float
     easy_score: float | None
     hard_score: float | None
     at_bound: bool
-    person: PersonId
 
 
 class SpeciesGroup:
@@ -8730,31 +8758,19 @@ class Individual:
         raise NotImplementedError
 
 
+@dataclass(frozen=True, kw_only=True)
 class FieldReliability(Reliability):
     """The probability that one person's answer to a field other than the species is right.
 
     One calibration learned the probability.
 
     A kind of Reliability, which it can replace everywhere (C11 of D-1066).
+
+    Attributes:
+        field: The field it concerns (A122).
     """
 
-    @classmethod
-    def create(  # noqa: PLR0913, PLR0917  # pylint: disable=too-many-arguments,too-many-positional-arguments  # The class diagram fixes this method's parameters.
-        cls,
-        calibration: "Calibration",
-        person: PersonId,
-        field: ObservationFieldId,
-        value: float,
-        easy_score: float | None,
-        hard_score: float | None,
-        *,
-        at_bound: bool,
-    ) -> Self:
-        """Creates an object of this class with its mandatory attributes and links.
-
-        Steps that call it: accept_calibration 8.3.2 and return_to_calibration 6.3.2.
-        """
-        raise NotImplementedError
+    field: ObservationFieldId
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -9503,19 +9519,53 @@ class ThreatCategoryProposal:
         raise NotImplementedError
 
 
+@dataclass(frozen=True)
 class CalibrationPrepared:
-    """The record that a calibration awaits (D-265 (every act is a record); UC-47 V1.2)."""
+    """The record that a calibration awaits (D-265 (every act is a record); UC-47 V1.2).
 
+    The record carries no values: the coordinator who opens the calibration has it computed
+    afresh on her computer (UC-47 V1.3).
+
+    Attributes:
+        id: The identifier, which is that of its record.
+        organisation: The organisation whose Clock prepared it.
+        coordinators: The coordinators whom the Desktop shell tells.
+    """
+
+    record_type: ClassVar[str] = "CalibrationPrepared"
+
+    id: RecordId
     organisation: OrganisationId
     coordinators: frozenset[PersonId]
 
     @classmethod
-    def create(cls, organisation: OrganisationId, coordinators: set[PersonId]) -> Self:
-        """Creates an object of this class with its mandatory attributes and links.
+    def create(
+        cls, organisation: OrganisationId, coordinators: set[PersonId], *, made_at: dt.datetime
+    ) -> Self:
+        """Create the record of the Clock's preparation.
 
         Steps that call it: prepare_calibration 3.
+
+        Args:
+            organisation: The organisation whose Clock reached its time.
+            coordinators: The coordinators in force.
+            made_at: The trusted time of the act, which starts the new identifier (D-580).
+
+        Returns:
+            The preparation.
         """
-        raise NotImplementedError
+        return cls(RecordId(new_record_id(made_at)), organisation, frozenset(coordinators))
+
+    def body(self) -> dict[str, JsonValue]:
+        """Write the preparation as the body of its record.
+
+        Returns:
+            The organisation and the coordinators.
+        """
+        return {
+            "organisation": str(self.organisation),
+            "coordinators": _texts(self.coordinators),
+        }
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -9760,31 +9810,19 @@ class RemovalRecord:
         raise NotImplementedError
 
 
+@dataclass(frozen=True, kw_only=True)
 class GroupReliability(Reliability):
     """The probability that one person's species answer is right, for one species group.
 
     One calibration learned the probability.
 
     A kind of Reliability, which it can replace everywhere (C11 of D-1066).
+
+    Attributes:
+        species_group: The species group it concerns (A121).
     """
 
-    @classmethod
-    def create(  # noqa: PLR0913, PLR0917  # pylint: disable=too-many-arguments,too-many-positional-arguments  # The class diagram fixes this method's parameters.
-        cls,
-        calibration: "Calibration",
-        person: PersonId,
-        species_group: SpeciesGroupId,
-        value: float,
-        easy_score: float | None,
-        hard_score: float | None,
-        *,
-        at_bound: bool,
-    ) -> Self:
-        """Creates an object of this class with its mandatory attributes and links.
-
-        Steps that call it: accept_calibration 8.3.1 and return_to_calibration 6.3.1.
-        """
-        raise NotImplementedError
+    species_group: SpeciesGroupId
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -9987,43 +10025,49 @@ class ModelPrecision:
         raise NotImplementedError
 
 
+@dataclass(frozen=True, kw_only=True)
 class RoleAverage:
     """One role's average reliability in a calibration.
 
-    Each person's learned value is pulled toward this average.
+    Each person's learned value is pulled toward this average. The calibration keeps one for the
+    annotator role and one for the expert role, which a specialist reads (A123, D-722).
+
+    Attributes:
+        role: The annotator or the expert role.
+        average: The share of right answers over every checked answer of the role.
+        easy_average: The same over the random checks.
+        hard_average: The same over the escalated checks.
+        pull_strength: K, the imaginary answers at the average.
+        box_miss: The role's average box miss; None until a calibration learns boxes (D-709).
+        span_weight: The role's behaviour-span weight; None until a calibration learns spans.
     """
 
+    role: Role
     average: float
     easy_average: float
     hard_average: float
     pull_strength: float
-    box_miss: float | None
-    span_weight: float | None
+    box_miss: float | None = None
+    span_weight: float | None = None
 
 
+@dataclass(frozen=True, kw_only=True)
 class AuditDisagreement:
     """A field of a sequence that the audit sends to the experts.
 
     One of the audit's two models is surer of another value than the rule on that field.
+
+    Attributes:
+        found_by: The model that found it (D-739).
+        confidence: How sure that model is of its value.
+        field_of_a_sequence: The field it doubts (A130).
+        preferred_value: The value the model prefers (A131).
     """
 
     found_by: AuditModel
     confidence: float
-
-    @classmethod
-    def create(
-        cls,
-        audit: "Audit",
-        found_by: AuditModel,
-        confidence: float,
-        field_of_a_sequence: FieldOfASequenceId,
-        preferred_value: FieldValueId,
-    ) -> Self:
-        """Creates an object of this class with its mandatory attributes and links.
-
-        Steps that call it: accept_calibration 7.4.1 and decline_calibration 3.4.1.
-        """
-        raise NotImplementedError
+    field_of_a_sequence: FieldOfASequenceId
+    preferred_value: FieldValueId
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -10358,50 +10402,158 @@ class ConsensusRule:
         return draw(sequence, self.number, last_final_arrival)
 
 
+@dataclass(frozen=True, kw_only=True)
 class Audit:
     """One run of the audit of the rule.
 
     PACHA keeps the run whether the coordinator accepts the calibration or keeps the values in use.
+    The run's record goes to every computer, while the flagged annotators go in a record of their
+    own, AuditFlags, which only coordinators read (UC-47 main.4, D-960).
+
+    Attributes:
+        id: The identifier, which is that of its record.
+        organisation: The organisation whose rule it audited.
+        made_at: When it was made.
+        ran_under: The rule version it ran under (A236).
+        disagreements: The fields it sends to the experts (A129).
     """
 
+    record_type: ClassVar[str] = "Audit"
+
+    id: RecordId
+    organisation: OrganisationId
     made_at: dt.datetime
-    flagged_annotators: frozenset[PersonId]
+    ran_under: RecordId
+    disagreements: tuple[AuditDisagreement, ...]
 
     @classmethod
-    def create(cls, rule: ConsensusRule, made_at: dt.datetime) -> Self:
-        """Creates an object of this class with its mandatory attributes and links.
+    def create(
+        cls, rule: ConsensusRule, made_at: dt.datetime, findings: Iterable[AuditFinding]
+    ) -> Self:
+        """Create the audit of a preview with one disagreement per finding.
 
-        Steps that call it: accept_calibration 7.2 and decline_calibration 3.2.
+        Steps that call it: accept_calibration 7.2 and 7.4, and decline_calibration 3.2 and 3.4.
+
+        Args:
+            rule: The rule version in force, which the audit ran under.
+            made_at: The trusted time of the act, which starts the new identifier (D-580).
+            findings: The preview's findings, each a field above the audit line (I-71).
+
+        Returns:
+            The audit.
         """
-        raise NotImplementedError
+        return cls(
+            id=RecordId(new_record_id(made_at)),
+            organisation=rule.organisation,
+            made_at=made_at,
+            ran_under=rule.id,
+            disagreements=tuple(
+                AuditDisagreement(
+                    found_by=finding.found_by,
+                    confidence=finding.confidence,
+                    field_of_a_sequence=finding.field,
+                    preferred_value=finding.preferred_value,
+                )
+                for finding in findings
+            ),
+        )
 
-    def flag_annotators(self, annotators: set[PersonId]) -> Record:
-        """Basic command: changes one attribute or one link of this object.
+    def flag_annotators(self, annotators: Collection[PersonId]) -> "AuditFlags":
+        """Name the annotators that the calibration flags, in a record of their own.
 
         Steps that call it: accept_calibration 7.3 and decline_calibration 3.3.
+
+        Args:
+            annotators: The flagged annotators; possibly none.
+
+        Returns:
+            The flags, which name this audit.
         """
-        raise NotImplementedError
+        return AuditFlags(self.id, self.ran_under, frozenset(annotators))
 
-    def add_disagreements(self, findings: list[AuditFinding]) -> list[AuditDisagreement]:
-        """Delegated step: carries out part of an operation on the data this object holds.
+    def body(self) -> dict[str, JsonValue]:
+        """Write the audit as the body of its record.
 
-        Steps that call it: accept_calibration 7.4 and decline_calibration 3.4.
+        Returns:
+            The organisation, the rule version and each disagreement.
         """
-        raise NotImplementedError
+        return {
+            "organisation": str(self.organisation),
+            "ran_under": str(self.ran_under),
+            "disagreements": [
+                {
+                    "found_by": each.found_by.value,
+                    "confidence": each.confidence,
+                    "field_of_a_sequence": str(each.field_of_a_sequence),
+                    "preferred_value": str(each.preferred_value),
+                }
+                for each in self.disagreements
+            ],
+        }
 
 
-class Calibration:
+@dataclass(frozen=True)
+class AuditFlags:
+    """The annotators that one audit flags for agreeing with the experts too often (A118, D-960).
+
+    The record goes in the coordinators' folder, which no annotator's computer receives, and
+    the flag weighs nothing in the vote.
+
+    Attributes:
+        audit: The audit whose flags it carries.
+        ran_under: The rule version the audit ran under, so the flags may arrive first.
+        annotators: The flagged annotators.
+    """
+
+    record_type: ClassVar[str] = "AuditFlags"
+
+    audit: RecordId
+    ran_under: RecordId
+    annotators: frozenset[PersonId]
+
+    def body(self) -> dict[str, JsonValue]:
+        """Write the flags as the body of their record.
+
+        Returns:
+            The audit and the annotators.
+        """
+        return {
+            "audit": str(self.audit),
+            "ran_under": str(self.ran_under),
+            "annotators": _texts(self.annotators),
+        }
+
+
+@dataclass(frozen=True, kw_only=True)
+class Calibration:  # pylint: disable=too-many-instance-attributes  # The links of C59.
     """The signed record that sets each person's reliability and each model's precision.
 
     The reliability holds per species group and field, the precision per category, and both come
-    from the fields that an expert confirmed.
+    from the fields that an expert confirmed. The calibration counts from its arrival, when it is
+    the first of those that replace the same one and no newer rule version arrived before it
+    (D-710, UC-47 E7). Its number, one above the number it replaces, follows from that.
+
+    Attributes:
+        id: The calibration's identifier, which the preview made (UC-47 notes).
+        organisation: The organisation whose rule it calibrates.
+        signed_at: When the coordinator signed it.
+        accepted_by: The coordinator who signed it (A117).
+        computed_under: The rule version it was computed under (A115).
+        replaced: The calibration it replaces (A116); None for the first.
+        audit: The audit saved with it (A237); None for a return, which carries no audit.
+        values: The values it sets.
     """
 
+    record_type: ClassVar[str] = "Calibration"
+
+    id: CalibrationId
+    organisation: OrganisationId
     signed_at: dt.datetime
-    arrived_at: dt.datetime
-    number: int
     accepted_by: PersonId
-    weighed_people: frozenset[PersonId]
+    computed_under: RecordId
+    replaced: CalibrationId | None
+    audit: RecordId | None
+    values: CalibrationValues
 
     def get_replacement(self) -> "Calibration | None":
         """Basic query: returns stored data and changes nothing.
@@ -10411,47 +10563,92 @@ class Calibration:
         raise NotImplementedError
 
     @classmethod
-    def create(
+    def create(  # noqa: PLR0913, PLR0917  # pylint: disable=too-many-arguments,too-many-positional-arguments  # The links of C59.
         cls,
         rule: ConsensusRule,
         accepted_by: PersonId,
         signed_at: dt.datetime,
-        replaced: "Calibration | None",
-        audit: Audit | None,
+        replaced: CalibrationId | None,
+        audit: "Audit | None",
+        values: CalibrationValues,
+        *,
+        identifier: CalibrationId | None = None,
     ) -> Self:
-        """Creates an object of this class with its mandatory attributes and links.
+        """Create a calibration that the coordinator signs.
 
         Steps that call it: accept_calibration 8.2 and return_to_calibration 6.2.
+
+        Args:
+            rule: The rule version in force, which it was computed under.
+            accepted_by: The coordinator who signs it.
+            signed_at: The trusted time of her signature (D-371).
+            replaced: The calibration counted now; None when none is.
+            audit: The audit saved with it; None for a return.
+            values: The values it sets.
+            identifier: The preview's identifier; None makes a new one that starts with the time.
+
+        Returns:
+            The calibration.
         """
-        raise NotImplementedError
-
-    def add_reliabilities(self, values: CalibrationValues) -> list[Reliability]:
-        """Delegated step: carries out part of an operation on the data this object holds.
-
-        Steps that call it: accept_calibration 8.3 and return_to_calibration 6.3.
-        """
-        raise NotImplementedError
-
-    def weigh_people(self, weights: list[PersonWeights]) -> "list[DrawingWeight]":
-        """Delegated step: carries out part of an operation on the data this object holds.
-
-        Steps that call it: accept_calibration 8.4 and return_to_calibration 6.4.
-        """
-        raise NotImplementedError
-
-    def add_precisions(self, precisions: list[ModelPrecisionFigure]) -> list[ModelPrecision]:
-        """Delegated step: carries out part of an operation on the data this object holds.
-
-        Steps that call it: accept_calibration 8.5 and return_to_calibration 6.5.
-        """
-        raise NotImplementedError
+        return cls(
+            id=CalibrationId(new_record_id(signed_at)) if identifier is None else identifier,
+            organisation=rule.organisation,
+            signed_at=signed_at,
+            accepted_by=accepted_by,
+            computed_under=rule.id,
+            replaced=replaced,
+            audit=None if audit is None else audit.id,
+            values=values,
+        )
 
     def get_values(self) -> CalibrationValues:
-        """Basic query: returns stored data and changes nothing.
+        """Give the values that this calibration sets, which a return copies.
 
         Steps that call it: return_to_calibration 4.
+
+        Returns:
+            The values.
         """
-        raise NotImplementedError
+        return self.values
+
+    def body(self) -> dict[str, JsonValue]:
+        """Write the calibration as the body of its record.
+
+        Every computer uses these values as they are and never computes them again (TC-12).
+
+        Returns:
+            The calibration's identifier, its links and its values.
+        """
+        values = self.values
+        return {
+            "calibration": str(self.id),
+            "organisation": str(self.organisation),
+            "computed_under": str(self.computed_under),
+            "replaced": None if self.replaced is None else str(self.replaced),
+            "audit": None if self.audit is None else str(self.audit),
+            "group_reliabilities": [
+                {**_reliability_body(each), "species_group": str(each.species_group)}
+                for each in values.group_reliabilities
+            ],
+            "field_reliabilities": [
+                {**_reliability_body(each), "field": str(each.field)}
+                for each in values.field_reliabilities
+            ],
+            "drawing_weights": [each.model_dump(mode="json") for each in values.drawing_weights],
+            "model_precisions": [each.model_dump(mode="json") for each in values.model_precisions],
+            "role_averages": [
+                {
+                    "role": each.role.value,
+                    "average": each.average,
+                    "easy_average": each.easy_average,
+                    "hard_average": each.hard_average,
+                    "pull_strength": each.pull_strength,
+                    "box_miss": each.box_miss,
+                    "span_weight": each.span_weight,
+                }
+                for each in values.role_averages
+            ],
+        }
 
     def to_preview(self, first_computed_at: dt.datetime | None) -> CalibrationPreview:
         """Delegated step: carries out part of an operation on the data this object holds.
@@ -10480,6 +10677,22 @@ class Calibration:
         Steps that call it: get_return_warning 3.
         """
         raise NotImplementedError
+
+
+def _texts(people: Iterable[PersonId]) -> list[JsonValue]:
+    # A body lists people in the order of their identifiers, the same on every computer.
+    return [str(person) for person in sorted(people, key=str)]
+
+
+def _reliability_body(each: Reliability) -> dict[str, JsonValue]:
+    # The two scores stay None in the roles' starting values, which learned nothing (D-711).
+    return {
+        "person": str(each.person),
+        "value": each.value,
+        "easy_score": each.easy_score,
+        "hard_score": each.hard_score,
+        "at_bound": each.at_bound,
+    }
 
 
 @dataclass(frozen=True, kw_only=True)

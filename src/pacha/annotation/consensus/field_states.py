@@ -22,6 +22,8 @@ through Synchronisation and membership's view, the experts on hand when each ans
 its answers no vote while the species field of its track is not Final (UC-48 E9, D-286).
 """
 
+# pylint: disable=too-many-lines  # The judge's readers and selectors share the row helpers below.
+
 import datetime as dt
 import json
 import sqlite3
@@ -32,6 +34,7 @@ from types import MappingProxyType
 from typing import Any, Final
 
 from pacha.annotation.batch_recount import CompleteSequences
+from pacha.annotation.consensus.calibrated import Calibrations, VersionArrival, Weights
 from pacha.annotation.consensus.experts import ExpertsInForce, ExpertsOnHand
 from pacha.annotation.consensus.judgement import (
     Detector,
@@ -205,6 +208,7 @@ class FieldStates:
         self._experts = experts
         self._readings: dict[ObservationFieldId, tuple[FieldShape, RuleVersions] | None] = {}
         self._versions: dict[OrganisationId, list[_Version]] = {}
+        self._calibrations = Calibrations(connection)
 
     def derive(self, field: FieldOfASequenceId) -> FieldJudgement | None:
         """Judge one field of a sequence again and write its state.
@@ -431,7 +435,9 @@ class FieldStates:
         if observation_field not in self._readings:
             versions = self._versions_of(organisation)
             self._readings[observation_field] = (
-                None if not versions else self._read(observation_field, kind, several, versions)
+                None
+                if not versions
+                else self._read(observation_field, kind, several, versions, organisation)
             )
         return self._readings[observation_field]
 
@@ -441,6 +447,7 @@ class FieldStates:
         kind: object,
         several: object,
         versions: list["_Version"],
+        organisation: OrganisationId,
     ) -> tuple[FieldShape, RuleVersions]:
         text = str(observation_field)
         shape = FieldShape(
@@ -463,10 +470,16 @@ class FieldStates:
             )
             for version in versions
         ]
-        later = tuple(
-            (version.arrival, each) for version, each in zip(versions[1:], read[1:], strict=True)
+        # Each calibration that counted rules from its arrival too, in the same line (D-731).
+        arrivals = [
+            VersionArrival(
+                version.arrival, each, version.weights, RecordId(uuid.UUID(version.identifier))
+            )
+            for version, each in zip(versions, read, strict=True)
+        ]
+        return shape, self._calibrations.follow(
+            organisation, observation_field, shape.kind, arrivals
         )
-        return shape, RuleVersions(read[0], later)
 
     def _sensitive(self, statement: str, *values: str) -> frozenset[FieldValueId]:
         rows = self._connection.execute(statement, values).fetchall()
@@ -633,12 +646,15 @@ class _Version:
         arrival: The arrival of its record, from which it ruled.
         ruling: Whether it rules the organisation now.
         rule: Its parameters, in points of the vote.
+        weights: The weights of an animal and a blank answer, which turn a calibration's
+            figures into points (D-731).
     """
 
     identifier: str
     arrival: ArrivalKey
     ruling: bool
     rule: Rule
+    weights: Weights
 
     @classmethod
     def of(cls, row: tuple[object, ...]) -> "_Version":
@@ -659,6 +675,7 @@ class _Version:
             _arrival(arrived_at, arrived_record),
             bool(ruling),
             Rule.of(RuleValues(**named)),
+            Weights(float(named["animal_answer_weight"]), float(named["blank_answer_weight"])),
         )
 
 
