@@ -6,7 +6,8 @@ computer opens over the same fake cloud store, through a scripted storage that s
 organisation's shared folder with the person's account (C12 of D-1066). Records travel between
 computers through each computer's bus, as the exchange hands them on (D-1056). For V5 and V6,
 Iván Rueda founds «Red Bosque Seco» over the same store, and a person's computer runs one core
-for each organisation that she joins.
+for each organisation that she joins. For E3, Rut Campos founds «Asociación Llano Alto» on a
+network drive without accounts, whose computers share a fake store of their own.
 
 Each part of the binding, a module ``uc_44_<part>.py``, fills a ``Steps`` table with the handlers
 of its flows, and ``uc_44.py`` hands every table to the world. A When step acts through the
@@ -26,6 +27,7 @@ import pytest
 
 from pacha.shared_kernel.dtos import (
     FoundingDetails,
+    NetworkDriveLogin,
     OrganisationFound,
     PersonData,
     SharedFolder,
@@ -59,7 +61,9 @@ from pacha.synchronisation.records import (
     COMPUTER_KEY_REGISTRATION,
     COUNTERSIGNATURE,
     FOUNDING_RECORD,
+    PERSON,
     CountersignatureBody,
+    PersonBody,
     read_body,
 )
 from pacha.synchronisation.store import MembershipRows
@@ -67,9 +71,11 @@ from tests.acceptance.steps.scenario import PENDING, Keyword, Step
 from tests.support.computers import arrive
 from tests.support.founding import CLIENT, PLACE, SHARED, FoundingWorld, founding_world
 from tests.support.key_registrations import keep_arrived_in_file, keep_waiting_records
-from tests.support.network_drive import record_path
+from tests.support.network_drive import PASSWORD, record_path
 from tests.support.people import deliver, key_of, organisation_of, person_row
-from tests.support.storage_console import ConsoleScript
+from tests.support.storage_console import NETWORK_FOLDER, ConsoleScript
+from tests.support.store_room import KeptNotices
+from tests.support.synchronisation import FakeCloudStore
 
 ORGANISATION: Final = "Fundación Monte Sol"
 """The organisation that Celia founds, an invented name."""
@@ -82,11 +88,20 @@ COMMITMENT: Final = (
     "Guardo en reserva a las personas que vea en las fotos y los videos de la organización."
 )
 """The commitment that Celia writes and every invited person accepts (D-959, D-992)."""
+DRIVE_ORGANISATION: Final = "Asociación Llano Alto"
+"""The organisation that Rut founds on the network drive of its office, an invented name."""
+DRIVE_ROOT: Final = f"{NETWORK_FOLDER.place}/{folder_name_of(DRIVE_ORGANISATION)}"
+"""The organisation's folder «PACHA · Asociación Llano Alto» on the drive."""
+RUT: Final = "Rut Campos"
+"""The coordinator who founds the organisation on the network drive."""
+RUT_CONTACT: Final = "rut.campos@example.org"
+RUT_LOGIN: Final = NetworkDriveLogin(user_name="rcampos", password=PASSWORD)
+"""The user name and password that PACHA keeps for Rut, since the drive has no accounts (D-812)."""
 
 
 @dataclass(frozen=True, slots=True)
 class Invitee:
-    """A person whom Celia records and who signs up on her own computer.
+    """A person who signs up on her own computer, or whom Celia records, with her Google account.
 
     Attributes:
         full_name: The full name that Celia records.
@@ -106,10 +121,11 @@ INVITEES: Final[Mapping[str, Invitee]] = {
     "Nuria": Invitee("Nuria Bosch", StorageAccountId("nuria.bosch@example.org"), "Nuria B."),
     "Óscar": Invitee("Óscar Font", StorageAccountId("oscar.font@example.org"), "Óscar F."),
     "Alba": Invitee("Alba Ferrer", StorageAccountId("alba.ferrer@example.org"), "Alba F."),
+    "Teo": Invitee("Teo Salgado", StorageAccountId("teo.salgado@example.org"), "Teo"),
     "Hugo": Invitee("Hugo Lara", StorageAccountId("hugo.lara@example.org"), "Hugo L."),
     "Irene": Invitee("Irene Moll", StorageAccountId("irene.moll@example.org"), "Irene M."),
 }
-"""Each invited person by the first name that the steps give her."""
+"""Each person with a Google account by the first name that the steps give her."""
 
 OTHER_ORGANISATION: Final = "Red Bosque Seco"
 """The second organisation, which shares its folder with a member of the first; an invented name."""
@@ -130,8 +146,8 @@ FIRST_EXCHANGE: Final = (
     "task S-JOIN (#712), whose first exchange of the shared folder ends a computer's sign-up"
 )
 WRITER: Final = (
-    "P3 of countersign_key_registration, which no merged code checks; task Q-S7-REFUSE (#749)"
-    " needs the same check for E15"
+    "P3 of countersign_key_registration, the check that the registration's writer is the contact"
+    " in the coordinators' folder, which no merged code makes and no task on the board builds"
 )
 THIRD_FOLDER: Final = (
     "task SW2 (#253), which keeps the folders of V8 under PACHA's own lock (D-880), as V4 and V7"
@@ -228,6 +244,7 @@ class SignUpWorld:  # pylint: disable=too-many-instance-attributes,too-many-publ
         state_before_stamp: The state that the member's computer gave each new key before
             Celia's countersignature arrived there.
         signing: The first name of the person who signed up last.
+        notices: The notices that the exchanges of Celia's computer hand to the shell.
     """
 
     def __init__(self, folder: Path, parts: Sequence[Steps], waiting: Callable[[str], str]) -> None:
@@ -253,6 +270,7 @@ class SignUpWorld:  # pylint: disable=too-many-instance-attributes,too-many-publ
         self.rows: dict[str, dict[str, object] | None] = {}
         self.state_before_stamp: dict[str, KeyState] = {}
         self.signing = ""
+        self.notices = KeptNotices()
 
     @classmethod
     @contextmanager
@@ -423,6 +441,47 @@ class SignUpWorld:  # pylint: disable=too-many-instance-attributes,too-many-publ
         organisation = organisation_of(other.office)
         _sign_up_on(core, INVITEES[name].account, organisation, OTHER_COMMITMENT, display_name)
 
+    # The network drive without accounts, where Rut founds an organisation of her own ---------
+
+    @property
+    def drive_office(self) -> FoundingWorld:
+        """Rut's computer, which founds the organisation on the network drive at its first use."""
+        if RUT not in self._computers:
+            self._found_on_drive()
+        return self._computers[RUT]
+
+    def drive_computer(self, name: str) -> FoundingWorld:
+        """Give a computer that opens the drive's folder, which opens at its first use.
+
+        The drive has no accounts, so the computer signs in with no storage account (D-812).
+
+        Args:
+            name: The full name of the person who uses the computer, or of its place.
+
+        Returns:
+            The computer.
+        """
+        if name not in self._computers:
+            self._open(name, ConsoleScript(), root=DRIVE_ROOT, cloud=self.drive_office.cloud)
+        return self._computers[name]
+
+    def _found_on_drive(self) -> None:
+        """Found the organisation on the drive from Rut's computer and write its commitment."""
+        office = self._open(RUT, ConsoleScript(), root=None, cloud=FakeCloudStore())
+        details = FoundingDetails(
+            organisation_name=DRIVE_ORGANISATION,
+            full_name=RUT,
+            display_name="Rut C.",
+            contact=RUT_CONTACT,
+        )
+        access = StorageAccess(
+            storage=StorageKind.NETWORK_DRIVE, client=None, account=None, login=RUT_LOGIN
+        )
+        office.service.found_organisation(access, NETWORK_FOLDER.place, details)
+        self.people[RUT] = _person_with_contact(office, StorageAccountId(RUT_CONTACT))
+        _send_first_file(office, self.people[RUT], DRIVE_ROOT)
+        office.service.write_confidentiality_commitment(self.people[RUT], COMMITMENT)
+
     # The computers that join ----------------------------------------------------------------
 
     def open_laptop(
@@ -517,8 +576,8 @@ class SignUpWorld:  # pylint: disable=too-many-instance-attributes,too-many-publ
         arrive(laptop, *self.waiting(CELIA))
         arrive(laptop, *self.waiting(name))
 
-    def sign_up(self, name: str, display_name: str) -> None:
-        """Sign a person up with the full name that Celia recorded, accepting the commitment.
+    def sign_up(self, name: str, display_name: str, *, full_name: str | None = None) -> None:
+        """Sign a person up, accepting the commitment, with the full name a coordinator recorded.
 
         The step reads the form first, as the screen does, and the person accepts the text that
         the form shows. The world then keeps her result and her row, which later steps compare.
@@ -526,11 +585,18 @@ class SignUpWorld:  # pylint: disable=too-many-instance-attributes,too-many-publ
         Args:
             name: The person's first name.
             display_name: The display name that she writes.
+            full_name: The full name that she types when no coordinator recorded her; None keeps
+                the name that the form fills in.
         """
         laptop = self.computer(name)
         account = INVITEES[name].account
-        _sign_up_on(laptop, account, self.organisation, COMMITMENT, display_name)
+        _sign_up_on(
+            laptop, account, self.organisation, COMMITMENT, display_name, full_name=full_name
+        )
         self.signing = name
+        # A person whom nobody recorded receives her identifier from her own Person record.
+        if name not in self.people:
+            self.people[name] = self.signed_up_person(name)
         self.results[name] = laptop.service.get_sign_up_result(account, self.organisation)
         self.rows[name] = person_row(laptop, self.people[name])
 
@@ -627,6 +693,22 @@ class SignUpWorld:  # pylint: disable=too-many-instance-attributes,too-many-publ
         """
         return list(self._computers[name].outbox.records_for(SHARED))
 
+    def signed_up_person(self, name: str) -> PersonId:
+        """Give the person whom a computer's own sign-up created, from her waiting Person record.
+
+        Args:
+            name: The name under which the world keeps the computer.
+
+        Returns:
+            The person's identifier.
+        """
+        (person,) = {
+            read_body(PersonBody, record).person
+            for record in self.waiting(name)
+            if record.type == PERSON
+        }
+        return person
+
     def _key_here(self, name: str) -> ComputerKeyId:
         """Give the key of a coordinator's own computer, which signs her countersignatures."""
         return key_of(self._computers[name], self.people[name]).computer_key
@@ -636,16 +718,17 @@ class SignUpWorld:  # pylint: disable=too-many-instance-attributes,too-many-publ
             return {}
         return {INVITEES[name].account: list(self._shared[name])}
 
-    def _open(
+    def _open(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One per part that differs.
         self,
         name: str,
         console: ConsoleScript,
         *,
         locale: str = "es_ES",
         root: str | None = ROOT,
+        cloud: FakeCloudStore | None = None,
         beside: FoundingWorld | None = None,
     ) -> FoundingWorld:
-        """Open one core of PACHA over Celia's cloud store, in a folder of its own.
+        """Open one core of PACHA over an organisation's cloud store, in a folder of its own.
 
         Args:
             name: The name under which the world keeps the core.
@@ -653,6 +736,8 @@ class SignUpWorld:  # pylint: disable=too-many-instance-attributes,too-many-publ
             locale: The locale that the computer reports.
             root: The folder of the organisation that the core joins; None for a core that
                 founds one.
+            cloud: The store that the core reads, such as the network drive's; None for the
+                store that Celia's founding makes.
             beside: Another core of the same computer, whose secure store and clock the new core
                 shares; None for a computer of its own.
 
@@ -661,8 +746,9 @@ class SignUpWorld:  # pylint: disable=too-many-instance-attributes,too-many-publ
         """
         folder = self._folder / hashlib.sha256(name.encode()).hexdigest()[:12]
         folder.mkdir()
-        # Celia's founding makes the store, and every other computer reads it.
-        cloud = None if name == CELIA else self.office.cloud
+        if cloud is None and name != CELIA:
+            # Celia's founding makes the store, and every core that names no other store reads it.
+            cloud = self.office.cloud
         opened = self._stack.enter_context(
             founding_world(
                 folder,
@@ -748,14 +834,16 @@ def _send_first_file(office: FoundingWorld, founder: PersonId, root: str) -> Non
     office.cloud.write_file(record_path(root), write_record_file(first, lines, signer).content)
 
 
-def _sign_up_on(
+def _sign_up_on(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One per answer of the form.
     core: FoundingWorld,
     account: StorageAccountId,
     organisation: OrganisationId,
     commitment: str,
     display_name: str,
+    *,
+    full_name: str | None = None,
 ) -> None:
-    """Sign a person up with the full name that a coordinator recorded, accepting the commitment.
+    """Sign a person up, accepting the commitment, with the full name a coordinator recorded.
 
     The step reads the form first, as the screen does, and the person accepts the text that the
     form shows, which her organisation wrote (D-959).
@@ -766,13 +854,17 @@ def _sign_up_on(
         organisation: The organisation that she joins.
         commitment: The commitment that the organisation's founder wrote.
         display_name: The display name that she writes.
+        full_name: The full name that she types when no coordinator recorded her; None keeps the
+            name that the form fills in.
     """
     prefill = core.service.get_sign_up_prefill(account, organisation)
     assert prefill.commitment_text == commitment, "she accepts the text that her organisation wrote"
-    assert prefill.suggested_full_name is not None, "a coordinator recorded her full name"
+    if full_name is None:
+        assert prefill.suggested_full_name is not None, "a coordinator recorded her full name"
+        full_name = prefill.suggested_full_name
     request = SignUpRequest(
         organisation=organisation,
-        full_name=prefill.suggested_full_name,
+        full_name=full_name,
         display_name=display_name,
         language=InterfaceLanguage.SPANISH,
         commitment_accepted=True,

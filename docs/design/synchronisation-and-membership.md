@@ -668,33 +668,48 @@ The following points are the code's own, each reopenable under [D-1114](../decis
 
 The adapter answers `folder_at` for a network drive. `folders_shared_with` waits for the sign-in of Google Drive and OneDrive, and tests script it in `ScriptedStorage`.
 
-The scenarios of UC-44 run on the world of `tests/scenario_bindings/synchronisation/uc_44_world.py`. Celia, a coordinator, founds the organisation on one computer, and every person who signs up opens her own computer over the same fake store. The world writes the founding records into the store as the first file of Celia's key, so a joining computer reads them through the real reading of a shared folder. Each part of the binding, a module `uc_44_<part>.py`, gives the handlers of its flows, and `uc_44.py` lists the parts. The following tasks bind the flows:
+The scenarios of UC-44 run on the world of `tests/scenario_bindings/synchronisation/uc_44_world.py`. Celia, a coordinator, founds the organisation on one computer, and every person who signs up opens her own computer over the same fake store. The world writes the founding records into the store as the first file of Celia's key, so a joining computer reads them through the real reading of a shared folder. For E3, Rut, another coordinator, founds an organisation of her own on a network drive without accounts, whose computers share a store of their own. Each part of the binding, a module `uc_44_<part>.py`, gives the handlers of its flows, and `uc_44.py` lists the parts. The following tasks bind the flows:
 
 | Task | Flows of UC-44 |
 |---|---|
 | Q-S7-WORLD | Main flow and V7, in `uc_44_invited.py`. Each runs until its first pending step, listed below. |
 | Q-S7-JOIN | V4, V5 and V6, in `uc_44_join.py`. Iván, a coordinator, founds «Red Bosque Seco» over the same store, and a person's computer runs one core for each organisation, over one secure store. |
-| Q-S7-REFUSE | E2, E3 and E15. |
+| Q-S7-REFUSE | E2, E3 and E15, in `uc_44_refusals.py`. Each runs until its first pending step, listed below. |
 | Q-S7-FOLDERS | E5 and E12, in `uc_44_folders.py`, which pass every step; `tests/support/sign_up_queries.py` writes the forged folder and the look-alike's folder. PACHA names the forged folder as failing its check and the look-alike's among the folders that hold a founding record, and opens neither ([D-268](../decisions.md#phase-2-requirements-september-to-november-2026), [D-772](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | Q-S7-NAMES | E13. |
 | SW2 | The other flows. |
 
-The steps of the main flow, V4, V5, V6 and V7 whose claim no merged code makes stay pending. With every wait lifted, each scenario passes its other steps, except the second laptop on a network drive at the end of V4. The following table names what each pending step waits for:
+The steps of the main flow, V4 to V7, E2, E3 and E15 whose claim no merged code makes stay pending. With every wait lifted, every scenario but two passes its other steps. V4 fails at its last When step, where Lidia adds a second laptop on a network drive. E15 fails at its When step on the network drive, because its handler only waits and calls no `reject_key_registration`, which the step's row names. The following table names what each pending step waits for:
 
 | Steps | Waits for |
 |---|---|
 | The start in Spanish with its language switch, the two sentences on the log of record files, and the sentence on what other members read (main) | Task WS3 (#256), the sign-up screen. No operation of the core carries these texts. |
 | Google's warning for a client that Google has not verified (main) | A Google test account (choice 6 of the test strategy). No fake plays Google's consent screen. |
-| PACHA copies the shared folder (main, V7), and her review batch arrives at the first synchronisation (V4) | Task S-JOIN (#712), whose first exchange of the shared folder ends a sign-up. Until then the world hands Celia's records over. |
+| PACHA copies the shared folder (main, V7, E2), and her review batch arrives at the first synchronisation (V4) | Task S-JOIN (#712), whose first exchange of the shared folder ends a sign-up. Until then the world hands Celia's records over. |
 | PACHA tells the coordinators that Nuria added a computer (V4) | Task S-KEY-NOTICE (#863), which makes a coordinator's computer tell its coordinator of a new key that waits. On main, the shell lists `ComputerAdded` only once a stamp makes the registration count, after this step. |
-| Celia's computer checks that his contact wrote the registration (main), and Óscar's computer checks Nuria's (V4) | P3 of `countersign_key_registration`, which no merged code checks. Task Q-S7-REFUSE (#749) needs the same check for E15. |
+| Celia's computer checks who wrote a registration (main, E2, E15), and Óscar's computer checks who wrote Nuria's (V4) | P3 of `countersign_key_registration`: the writer must be the contact in the coordinators' folder. No merged code checks it, and no task on the board builds it. |
+| Celia's computer writes the account of a sign-up into the person file of the one who signs up, in the coordinators' folder (E2) | A coordinator's computer that writes that file on receiving a sign-up (UC-44 main.3). Only `create_person` writes it, and no task on the board builds the rest. |
+| No computer stamps a key while its sign-up on a network drive waits (E3) | The rule of [D-1003](../decisions.md#phase-2-requirements-september-to-november-2026): a coordinator's computer stamps a first sign-up there only once a coordinator confirms her. No merged code makes the rule. |
+| Every coordinator hears of a rejected registration, with the person, the account and the computer (E15) | A notice of the Desktop shell for a `RegistrationRejection` record (UC-44 E15.1). No merged reaction lists one, and task S-KEY-NOTICE (#863) leaves a refused key out. |
 | The coordinators' folder and the third folder stay closed to him (main) | The third folder, which no merged code makes. The access check of task S8 (#851) covers the shared folder and the coordinators' folder alone. |
 | The restricted field (V4, V7) | `restrict_observation_field` of task A16 (#196), still a skeleton. |
 | The third folder under PACHA's own lock (V4, V7) | Task SW2 (#253), which keeps the folders of V8 under PACHA's own lock ([D-880](../decisions.md#phase-2-requirements-september-to-november-2026)). |
-| The second laptop on a network drive, and its stamp (V4) | `register_computer_key` on a network drive, which finds nobody while no record keeps her PACHA user name ([D-1003](../decisions.md#phase-2-requirements-september-to-november-2026)). No task on the board builds it yet. |
+| The second laptop on a network drive and its stamp (V4), and Bruno's key under Lidia's record, which Rut's computer refuses (E15) | `register_computer_key` on a network drive, which finds nobody while no record keeps her PACHA user name, and its proof of her PACHA password ([D-1003](../decisions.md#phase-2-requirements-september-to-november-2026)). No task on the board builds either. |
 | The switch that names the organisation she works in (V5, V6) | Task SH-ORGS (#545), which runs a core for each organisation of a computer, and task W-SWITCH (#546), the switch itself. |
 
 The main flow therefore pends at its first Then step, and V7 at the step that saves Noa's record, after its checks of her role and key. V4 pends at its restricted field, its second step. V5 and V6 pass every step before the switch, their last.
+
+E2 pends where Teo's PACHA copies the shared folder, after its checks of his disk, key and empty roles. E3 runs Bruno's sign-up in Lidia's name, its removal and Lidia's own sign-up, then pends at the step where no computer stamps her key. E15 pends where Celia's computer finds Hugo's account, after Hugo's computer registers a key under Nuria's record and Celia's computer rejects it.
+
+The following points of the bindings of E2, E3 and E15 are the binding's own:
+
+| Point | What the binding does | Why |
+|---|---|---|
+| Who answers a sign-up or a key registration | The When step of a sign-up or of a key registration also runs what Celia's or Rut's computer does in answer: it countersigns, rejects or runs the access check of its exchange. | A Then step only reads ([D-1047](../decisions.md#rules-of-the-code)), and no exchange runs between the computers of the world. |
+| The alert of a member awaiting a role | Celia's computer runs the access check after Teo's sign-up arrives and again after she gives him a role. The Then steps read the notice of the latest check. | The access check lists the `MemberAwaitingRole` notice at every exchange while a member waits for a role (UC-44 E2, UC-10 E10). No task builds the Desktop shell's subscriber that alerts the coordinators as soon as a sign-up's records arrive (UC-44 E2.4, [D-774](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| A sign-up made in another person's name | Bruno signs up with the display name «lidia», which Rut's computer shows among the members awaiting a role, and Rut deletes that person. | `sign_up` keeps no user name on a network drive, so the display name is the only name that reaches Rut. |
+| The forged key's files | Hugo's computer writes each file of the forged key into the store, stamped by two notaries. Celia's and the member's computers read both files through the receiving half of the exchange, and the Then step checks that both still wait there for their key. | Only the trust in the key then holds the files back, so a computer that trusted the key before or after the rejection would fail the step (UC-10 V6, [D-371](../decisions.md#records-and-trust)). |
+| Nuria's own key | Nuria signs up on her own laptop, and Celia's computer countersigns her key. Celia's and the member's computers hold the founding record and that countersignature as arrived before Hugo acts. | UC-44 E15 says that the rejection leaves her own keys as they are, so Nuria needs a key. Each computer then judges Hugo's registration with a chain of trust that already names Nuria's key ([D-954](../decisions.md#records-and-trust)). |
 
 UC-50 V3 waits for task D-RESTART, which binds a power cut across modules.
 
