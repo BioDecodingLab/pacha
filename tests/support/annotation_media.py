@@ -8,8 +8,13 @@ import datetime as dt
 from dataclasses import dataclass, field
 from typing import Final
 
-from pacha.shared_kernel.dtos import MediaSummary, MediaView
-from pacha.shared_kernel.enumerations import FileState, MediaFileStatus, MediaKind
+from pacha.shared_kernel.dtos import ExclusionCount, MediaSummary, MediaView
+from pacha.shared_kernel.enumerations import (
+    FileState,
+    MediaFileStatus,
+    MediaKind,
+    RankingExclusionReason,
+)
 from pacha.shared_kernel.identifiers import BatchId, MediaId, SequenceId
 
 MEDIA_TIME: Final = dt.datetime(2030, 1, 7, 9, 30, tzinfo=dt.UTC)
@@ -17,7 +22,7 @@ MEDIA_TIME: Final = dt.datetime(2030, 1, 7, 9, 30, tzinfo=dt.UTC)
 
 
 @dataclass
-class FakeMedia:
+class FakeMedia:  # pylint: disable=too-many-instance-attributes  # One fake serves each read.
     """Fakes the media view: the total size of each batch's media.
 
     Attributes:
@@ -29,6 +34,8 @@ class FakeMedia:
         states: The state of the file of each medium that the test marked; the others have none,
             as a medium whose file never changed.
         here: The sequences whose media this computer holds.
+        unrankable: The sequences whose media leave them out of a ranking.
+        left_out: The sequences that the media view leaves out of a ranking, for each reason.
     """
 
     sizes: dict[BatchId, int] = field(default_factory=dict)
@@ -38,6 +45,19 @@ class FakeMedia:
     statuses: dict[MediaId, MediaFileStatus] = field(default_factory=dict)
     states: dict[MediaId, FileState] = field(default_factory=dict)
     here: set[SequenceId] = field(default_factory=set)
+    unrankable: set[SequenceId] = field(default_factory=set)
+    left_out: dict[RankingExclusionReason, set[SequenceId]] = field(default_factory=dict)
+
+    def rankable(self, sequences: list[SequenceId]) -> set[SequenceId]:
+        """Keep the sequences that the test did not mark as left out of a ranking."""
+        return {each for each in sequences if each not in self.unrankable}
+
+    def excluded_sequences(self, sequences: list[SequenceId]) -> list[ExclusionCount]:
+        """Count, for each reason that the test arranged, the asked sequences that it left out."""
+        return [
+            ExclusionCount(reason=reason, count=len(held.intersection(sequences)))
+            for reason, held in self.left_out.items()
+        ]
 
     def media_order(self, sequence: SequenceId) -> tuple[MediaId, ...]:
         """Give the media of a sequence in the camera's order.

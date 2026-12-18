@@ -30,6 +30,10 @@ requires-python = ">=3.12,<3.13"
 # uvicorn serves the local API on the socket that the core binds, and websockets carries its
 # WebSocket (D-1050); their releases of 25 September and 30 October 2026 fall within the twelve
 # months. uvicorn brings h11 0.16.0, whose last release dates from 24 April 2025.
+# networkx pairs the left-over tracks of a sequence in the box score of UC-09 main.2. Its maximum
+# matching takes time that grows with the cube of the tracks, where a search over the pairings
+# doubles with each track (D-1051). Its release 3.7 dates from 21 September 2026, within the
+# twelve months, and the training pack already brings it through PyTorch.
 dependencies = [
   "av>=19.0.2",
   "cryptography>=50.0.2",
@@ -38,6 +42,7 @@ dependencies = [
   "frictionless>=5.21.0",
   "jsonschema>=4.26.0",
   "keyring>=25.7.0",
+  "networkx>=3.7",
   "onnxruntime>=1.32.0",
   "pacha-loops",
   "peewee>=4.5.3",

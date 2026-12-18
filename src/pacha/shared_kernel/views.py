@@ -40,6 +40,7 @@ from pacha.shared_kernel.dtos import (
     AssignmentSummary,
     BackupHeld,
     CardVisit,
+    CategoryMapping,
     ClassificationTask,
     ControlPhotoOffer,
     DatasetVersionMark,
@@ -62,7 +63,6 @@ from pacha.shared_kernel.dtos import (
     PendingItem,
     Period,
     PreparationStage,
-    PrioritisationScope,
     QueuePosition,
     RankedSequence,
     RankingCriterion,
@@ -95,7 +95,9 @@ from pacha.shared_kernel.enumerations import (
     InterfaceLanguage,
     MediaFileStatus,
     MediaKind,
+    ModelState,
     PersonStatus,
+    RankingExclusionReason,
     Role,
     RoleGrantState,
     SamplingDesign,
@@ -103,6 +105,7 @@ from pacha.shared_kernel.enumerations import (
     TaskKind,
     TaskState,
     TaxonRank,
+    TrainingAnswer,
     VisitAction,
 )
 from pacha.shared_kernel.errors import UnknownIdentifierError
@@ -287,6 +290,79 @@ class OwnerFile:
         """
         with self.reading() as connection:
             return database_digest(connection)
+
+
+def _declared_training_of(
+    learned: object, version: object, stations: object
+) -> dtos.DeclaredTraining:
+    """Read what a model declared of its training from its row, as Models' own summary gives it.
+
+    A model's column says whether it learned from the organisation's photos: 1, 0, or empty when
+    nobody knows.
+    """
+    if learned:
+        return dtos.DeclaredTraining(
+            training_answer=TrainingAnswer.LEARNED_FROM_ORGANISATION_PHOTOS,
+            dataset_version=None if version is None else DatasetVersionId(UUID(str(version))),
+            stations=frozenset(StationId(UUID(str(each))) for each in json.loads(str(stations))),
+        )
+    return dtos.DeclaredTraining(
+        training_answer=TrainingAnswer.NOBODY_KNOWS
+        if learned is None
+        else TrainingAnswer.DID_NOT_LEARN,
+        dataset_version=None,
+        stations=frozenset(),
+    )
+
+
+_HELD_BACK_STATES: Final = {
+    FileState.IN_THE_RECYCLE_BIN: RankingExclusionReason.EVERY_MEDIUM_IN_PAPELERA,
+    FileState.ERASED: RankingExclusionReason.EVERY_MEDIUM_ERASED,
+    FileState.RETAINED: RankingExclusionReason.EVERY_MEDIUM_RETAINED,
+}
+"""The reason that a sequence stays out of a ranking when every medium is in one of these states.
+
+The order of the entries settles a sequence whose media are in more than one of them.
+"""
+
+
+def _reasons_of(
+    owner_file: "OwnerFile", sequences: collections.abc.Collection[SequenceId]
+) -> dict[SequenceId, RankingExclusionReason]:
+    """Give the reason that each sequence stays out of a ranking, for those that stay out.
+
+    A withdrawn sequence is counted as withdrawn and nothing else. Then a medium that is
+    unverified or unreadable counts, and last a sequence whose every medium lies in the recycle
+    bin, was erased or is retained, so that each sequence has one reason (UC-20 E6, D-956, D-968).
+    Media in more than one of these three states leave the sequence nothing to show, and the
+    contract names no reason for the mix, so the first state in the order of ``_HELD_BACK_STATES``
+    that any medium has gives the reason: «Papelera», then erased, then retained.
+    """
+    states: dict[str, list[FileState]] = {}
+    withdrawn: set[str] = set()
+    for sequence, flag, state in owner_file.rows(
+        "SELECT s.id, s.withdrawn, m.file_state FROM sequence s"
+        " LEFT JOIN card_medium c ON c.sequence = s.id LEFT JOIN media m ON m.id = c.id"
+        " WHERE s.id IN (SELECT value FROM json_each(?))",
+        (identifier_list(sequences),),
+    ):
+        states.setdefault(str(sequence), [])
+        if flag:
+            withdrawn.add(str(sequence))
+        if state is not None:
+            states[str(sequence)].append(FileState(str(state)))
+    left_out: dict[SequenceId, RankingExclusionReason] = {}
+    for sequence, held in states.items():
+        reason = None
+        if sequence in withdrawn:
+            reason = RankingExclusionReason.WITHDRAWN_FROM_ANNOTATION
+        elif FileState.UNVERIFIED in held or FileState.UNREADABLE in held:
+            reason = RankingExclusionReason.MEDIUM_UNVERIFIED_OR_UNREADABLE
+        elif held and all(each in _HELD_BACK_STATES for each in held):
+            reason = next(why for state, why in _HELD_BACK_STATES.items() if state in held)
+        if reason is not None:
+            left_out[SequenceId(UUID(sequence))] = reason
+    return left_out
 
 
 def identifier_list(identifiers: collections.abc.Iterable[object]) -> str:
@@ -2399,18 +2475,48 @@ class MediaView(ReadOnlyView):
         return None if self._file_lies_here(store_path) else MediaFileStatus.NOT_ON_THIS_COMPUTER
 
     def rankable(self, sequences: list[SequenceId]) -> set[SequenceId]:
-        """Reads data that another module offers through this read-only view.
+        """Give the sequences that a ranking may take, among the ones asked.
+
+        A sequence stays out of the ranking for one of the reasons of UC-20 E6: withdrawn from
+        annotation, a medium that is unverified or unreadable, or every medium in the recycle bin,
+        erased or retained (D-956, D-968).
 
         Steps that call it: get_sequence_ranking 4.
-        """
-        raise NotImplementedError
 
-    def excluded_sequences(self, scope: PrioritisationScope) -> list[ExclusionCount]:
-        """Reads data that another module offers through this read-only view.
+        Args:
+            sequences: The sequences to test.
+
+        Returns:
+            The sequences that no reason of ``excluded_sequences`` leaves out. A sequence that
+            Media does not hold has no reason to stay out, so the answer keeps it.
+        """
+        left_out = _reasons_of(self._owner_file, sequences)
+        return {each for each in sequences if each not in left_out}
+
+    def excluded_sequences(self, sequences: list[SequenceId]) -> list[ExclusionCount]:
+        """Count the sequences left out of a ranking for each reason (UC-20 E6.1).
+
+        The reasons come from the file states that Media owns (D-956, D-968). The service reads
+        the sequences of the scope through the Field register's view, since only that view knows
+        which deployments a survey and a station hold, and asks this view about them.
 
         Steps that call it: list_excluded_sequence_counts 2.
+
+        Args:
+            sequences: The sequences of the scope.
+
+        Returns:
+            One count for each reason, in the order of the reasons; a reason that left nothing out
+            counts 0.
         """
-        raise NotImplementedError
+        found = _reasons_of(self._owner_file, sequences)
+        return [
+            ExclusionCount(
+                reason=reason,
+                count=sum(1 for each in found.values() if each is reason),
+            )
+            for reason in RankingExclusionReason
+        ]
 
     def heading(self, sequence: SequenceId, member: PersonId) -> SequenceHeading:
         """Reads data that another module offers through this read-only view.
@@ -2830,11 +2936,120 @@ class ModelsView(ReadOnlyView):
         return bool(rows)
 
     def current_species_model(self) -> ModelSummary | None:
-        """Reads data that another module offers through this read-only view.
+        """Give the species model that the first job with a classifier has as current.
+
+        The file keeps no mark that names the species job, so the first job, in the order of the
+        jobs' identifiers, whose current model is a classifier stands for it, as Models' own
+        reading of the current detector does (D-127).
 
         Steps that call it: get_sequence_ranking 2.
+
+        Returns:
+            Its summary, or None while no job has a classifier as its current model (UC-20 E1).
         """
-        raise NotImplementedError
+        rows = self._owner_file.rows(
+            'SELECT job_setting.current_model FROM "job_setting"'
+            ' JOIN "classifier" ON classifier.id = job_setting.current_model'
+            " WHERE job_setting.current_model NOT IN (SELECT model FROM model_removal"
+            " WHERE counted) ORDER BY job_setting.job LIMIT 1",
+            (),
+        )
+        return self._summary_of(str(rows[0][0])) if rows else None
+
+    def comparison_model(self) -> ModelSummary | None:
+        """Give the model that the current species model is compared with, when one is set.
+
+        Steps that call it: get_sequence_ranking 3.
+
+        Returns:
+            Its summary, or None when the job of the current species model has no comparison
+            model (D-965).
+        """
+        rows = self._owner_file.rows(
+            'SELECT job_setting.comparison_model FROM "job_setting"'
+            ' JOIN "classifier" ON classifier.id = job_setting.current_model'
+            " WHERE job_setting.current_model NOT IN (SELECT model FROM model_removal"
+            " WHERE counted) ORDER BY job_setting.job LIMIT 1",
+            (),
+        )
+        return None if not rows or rows[0][0] is None else self._summary_of(str(rows[0][0]))
+
+    def _summary_of(  # pylint: disable=too-many-locals  # One column of the row for each field.
+        self, model: str
+    ) -> ModelSummary:
+        """Read the summary of a model that the file holds, as Models and datasets gives it."""
+        rows = self._owner_file.rows(
+            "SELECT model.id, model.state, model.name, model.version, model.model_size,"
+            " model.provenance, model.licence, model.local_use_only, model.mapped_value,"
+            " model.learned_from_own_photos, model.declared_version,"
+            " model.stations_may_have_seen, model.architecture, detector.detection_threshold,"
+            " (SELECT MIN(recorded_at) FROM model_record WHERE model_record.model = model.id)"
+            " FROM model LEFT JOIN detector USING (id) WHERE model.id = ?",
+            (model,),
+        )
+        if not rows:
+            message = f"no model {model} is registered"
+            raise UnknownIdentifierError(message)
+        (
+            identifier,
+            state,
+            name,
+            version,
+            size,
+            provenance,
+            licence,
+            local_only,
+            mapped,
+            learned,
+            declared_version,
+            stations,
+            architecture,
+            threshold,
+            registered,
+        ) = rows[0]
+        return ModelSummary(
+            model=ModelId(UUID(str(identifier))),
+            model_name=str(name),
+            model_version=str(version),
+            model_size=str(size),
+            state=ModelState(str(state)),
+            registered_on=dt.datetime.fromisoformat(str(registered)).date(),
+            # An optional column of a row that another task wrote reads as an empty text.
+            provenance=str(provenance or ""),
+            licence=str(licence or ""),
+            local_use_only=bool(local_only),
+            mapping=tuple(
+                CategoryMapping(
+                    model_category=category, mapped_value=FieldValueId(UUID(str(value)))
+                )
+                for category, value in sorted(json.loads(str(mapped)).items())
+            ),
+            declared_training=_declared_training_of(learned, declared_version, stations),
+            training_can_start=architecture is not None,
+            detection_threshold=None if threshold is None else float(threshold),
+        )
+
+    def usual_detection_threshold(self) -> float | None:
+        """Give the detection threshold that the expert set for the current detector.
+
+        D-965 makes the threshold a setting of each detector, so a species model has none. The
+        detector is the one of the first job, in the order of the jobs' identifiers, whose current
+        model is a detector (D-127).
+
+        Steps that call it: the result of get_sequence_ranking, for its detection_threshold.
+
+        Returns:
+            The threshold, or None while no current detector has one set; the screen then shows
+            the usual 0.2.
+        """
+        rows = self._owner_file.rows(
+            'SELECT detector.detection_threshold FROM "job_setting"'
+            ' JOIN "detector" ON detector.id = job_setting.current_model'
+            " WHERE detector.id NOT IN (SELECT model FROM model_removal WHERE counted)"
+            " ORDER BY job_setting.job LIMIT 1",
+            (),
+        )
+        return None if not rows or rows[0][0] is None else float(rows[0][0])
 
     def ranking_scores(
         self,
@@ -2843,18 +3058,48 @@ class ModelsView(ReadOnlyView):
         *,
         with_proposals_only: bool,
     ) -> list[RankedSequence]:
-        """Reads data that another module offers through this read-only view.
+        """Rank the sequences that carry a stored result of the current models.
+
+        The file of Models and datasets keeps which sequences a run covered, but no table keeps
+        the probability that a run gave to a sequence: the proposal records that carry it await
+        the task that turns a species model's guesses into proposals. No sequence therefore has a
+        result to rank yet, and the answer is empty, which the service reports as «no stored
+        result» (UC-20 E3). This method gives the same answer for every criterion.
 
         Steps that call it: get_sequence_ranking 5.
+
+        Args:
+            sequences: The rankable sequences.
+            criterion: What the ranking favours, or None for the model's uncertainty.
+            with_proposals_only: Whether to keep only the sequences that hold a proposal.
+
+        Returns:
+            The sequences with a stored result, best rank first; none while no table keeps one.
         """
-        raise NotImplementedError
+        del sequences, criterion, with_proposals_only  # No stored result can match them yet.
+        return []
 
     def summary(self, ranked_by: ModelId) -> RankingModelSummary:
-        """Reads data that another module offers through this read-only view.
+        """Give the name of a model and whether it was never tested.
 
-        Steps that call it: get_latest_prioritised_set 3.1.
+        Steps that call it: get_sequence_ranking 2 and get_latest_prioritised_set 3.1.
+
+        Args:
+            ranked_by: The model, which a ranking or a released set names.
+
+        Returns:
+            Its identifier, name and untested mark.
+
+        Raises:
+            UnknownIdentifierError: When no such model is registered.
         """
-        raise NotImplementedError
+        rows = self._owner_file.rows(
+            "SELECT name, untested FROM model WHERE id = ?", (str(ranked_by),)
+        )
+        if not rows:
+            message = f"no model {ranked_by} is registered"
+            raise UnknownIdentifierError(message)
+        return RankingModelSummary(model=ranked_by, name=str(rows[0][0]), untested=bool(rows[0][1]))
 
     def started_by_and_accepted_by(self, person: PersonId) -> int:
         """Reads data that another module offers through this read-only view.

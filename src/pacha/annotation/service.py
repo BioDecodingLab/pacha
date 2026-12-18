@@ -22,7 +22,16 @@ from uuid import UUID
 
 from pydantic import JsonValue
 
-from pacha.annotation import domain, reviewing
+from pacha.annotation import (
+    agreement_report,
+    assignment_reports,
+    batch_changes,
+    box_agreement,
+    domain,
+    prioritising,
+    reviewing,
+)
+from pacha.annotation.agreement import REFERENCE_OVERLAP
 from pacha.annotation.answering import (
     COUNT_COLUMN,
     SPECIES_COLUMN,
@@ -41,6 +50,7 @@ from pacha.annotation.answering import (
     translations_of,
 )
 from pacha.annotation.batch_acts import ActId, ActMark, BatchAct
+from pacha.annotation.batch_changes import BatchChangeReads
 from pacha.annotation.batch_needs import BatchNeeds
 from pacha.annotation.batch_parts import parts_of
 from pacha.annotation.batch_reads import BatchActReads
@@ -50,7 +60,7 @@ from pacha.annotation.closing_records import REASSIGNED_KEY, ReassignmentMark
 from pacha.annotation.consensus.field_states import FieldStates
 from pacha.annotation.consensus.ranges import describe, dropped_sensitive, range_violations
 from pacha.annotation.consensus.rule import Points
-from pacha.annotation.disagreement_reads import disagreeing_fields
+from pacha.annotation.disagreement_reads import disagreeing_fields, species_taxa
 from pacha.annotation.distribution import (
     AnswerKey,
     Tally,
@@ -126,6 +136,7 @@ from pacha.annotation.errors import (
     AnswererLostRole,
     AnswerHoldsPersonOrVehicle,
     AnswerLocked,
+    AssignmentAlreadyComplete,
     AssignmentNoLongerOpen,
     AssignmentStillOpen,
     BatchNoLongerOnOffer,
@@ -149,9 +160,12 @@ from pacha.annotation.errors import (
     MessageCarriesPrivateData,
     NameAlreadyHeld,
     NobodyCanTakeBatches,
+    NoCurrentSpeciesModel,
     NoRoomForAnswers,
     NoRoomForBatchMedia,
     NothingCanEnterBatch,
+    NothingToMeasure,
+    NothingToPrioritise,
     ParameterOutsideRange,
     PartitionLockLapsed,
     PersonAlreadyHoldsBatch,
@@ -163,6 +177,7 @@ from pacha.annotation.errors import (
     RuleChangedMeanwhile,
     SensitiveSpeciesStaysSensitive,
     SequenceNoLongerInBatch,
+    SequencesLackResults,
     TooManyPeopleForBatch,
     ValueTableLacksColumn,
 )
@@ -211,6 +226,7 @@ from pacha.annotation.ports import (
     LocalWorkStore,
     LockHeartbeats,
     MediaReads,
+    ModelReads,
     Outbox,
     PartitionReads,
     PeopleReads,
@@ -253,6 +269,7 @@ from pacha.shared_kernel.dtos import (
     AssignablePerson,
     AssignmentFilter,
     AssignmentNotice,
+    AssignmentProgress,
     AssignmentRow,
     AssignmentSummary,
     BatchChange,
@@ -296,6 +313,7 @@ from pacha.shared_kernel.dtos import (
     DoubtfulFieldView,
     EscalatedField,
     EscalationCandidate,
+    EscalationEntry,
     EscalationOutcome,
     EscalationRecord,
     EvidenceLevelCount,
@@ -322,6 +340,7 @@ from pacha.shared_kernel.dtos import (
     FlaggedDoubt,
     FrameRef,
     GuidePart,
+    HandBackEntry,
     HandBackPreview,
     HandBackResult,
     HeldSequence,
@@ -468,6 +487,7 @@ from pacha.shared_kernel.enumerations import (
     NotCountedReason,
     PartitionKind,
     PersonStatus,
+    ReadBy,
     RefusalReason,
     ReopenCause,
     ReviewReason,
@@ -480,6 +500,7 @@ from pacha.shared_kernel.enumerations import (
     ThreatList,
     TrackKind,
     TrackOrigin,
+    WithheldItem,
 )
 from pacha.shared_kernel.errors import InvalidInputError, UnknownIdentifierError
 from pacha.shared_kernel.files import OwnFile, from_column
@@ -504,6 +525,7 @@ from pacha.shared_kernel.identifiers import (
     OrganisationId,
     PartitionLockId,
     PersonId,
+    PrioritisedSetId,
     RecordId,
     RuleVersionNumber,
     SequenceId,
@@ -516,7 +538,7 @@ from pacha.shared_kernel.identifiers import (
 from pacha.shared_kernel.records import Record, new_record_id
 from pacha.shared_kernel.services import TrustedClock
 from pacha.shared_kernel.values import Interval, MultilingualText, PersonReading, Schedule
-from pacha.shared_kernel.views import HELD_SEQUENCES
+from pacha.shared_kernel.views import HELD_SEQUENCES, identifier_list
 
 # The batch size that the screen offers the first time a coordinator partitions: 100 sequences for
 # an annotation batch (UC-06 main.1, D-498) and 30 doubtful fields for a review batch (UC-06 V5.2).
@@ -543,6 +565,11 @@ _ANSWERS_OF_E12: Final = 2
 _TRACK_INPUT: Final = "track"
 # The input of hand_back_assignment that names who hands the assignment back.
 _HOLDER_INPUT: Final = "holder"
+_ASSIGNMENT_INPUT: Final = "assignment"
+_SIZE_INPUT: Final = "size"
+_RANK_INPUT: Final = "taxon_rank"
+_EXPERT_INPUT: Final = "expert"
+_FILTER_INPUT: Final = "filter"
 # The input of cancel_assignment and discard_assignment_answers that names the fields to discard.
 _FIELDS_INPUT: Final = "discarded_fields"
 _ROLE_INPUT: Final = "role"
@@ -657,6 +684,12 @@ def _period_of(facts: list[SequenceFacts]) -> Period:
     return Period(
         start=min(f.captured_at for f in facts).date(), end=max(f.captured_at for f in facts).date()
     )
+
+
+def _rectangle_of(stored: str) -> box_agreement.Rectangle:
+    """Read a box from the column that keeps it as a JSON list of four numbers."""
+    left, top, width, height = json.loads(stored)
+    return (float(left), float(top), float(width), float(height))
 
 
 def _refuse_same_track(track: TrackId, other: TrackId) -> None:
@@ -950,6 +983,7 @@ class Annotation:
         work: LocalWorkStore,
         people: PeopleReads | None = None,
         media: MediaReads | None = None,
+        models: ModelReads | None = None,
         store: LocalStore | None = None,
         limits: BatchLimits | None = None,
         time_limits: TimeLimitReads | None = None,
@@ -978,6 +1012,7 @@ class Annotation:
             work: This computer's unsaved work.
             people: The standing and roles of a person, read through the people view.
             media: The size of a batch's media, read through the media view.
+            models: The current models and their stored results, read through the models view.
             store: The free space of this computer's disk.
             limits: How many people may hold a batch at once.
             time_limits: The days that a specialist's role grant gives her to answer an
@@ -993,6 +1028,7 @@ class Annotation:
         self._work = work
         self._people = people
         self._media = media
+        self._models = models
         self._store = store
         self._limits = limits
         self._time_limits = time_limits
@@ -3188,8 +3224,56 @@ class Annotation:
             NothingToMeasure: No sequence of the scope has answers from more than one person in
                 annotation batches on the fields chosen, once each discarded answer is left out
                 (UC-09 E1).
+            shared_kernel.errors.InvalidInputError: The rank is none that the species list holds,
+                which breaks P4; the screen offers only the ranks of list_species_list_ranks
+                (UC-09 E2).
         """
-        raise NotImplementedError
+        roles = set(
+            self._need(self._people, "the people view").get_person(coordinator).roles_in_force
+        )
+        if taxon_rank is not None and taxon_rank not in self.list_species_list_ranks(coordinator):
+            message = "the species list holds no species or taxon of that rank (UC-09 E2)"
+            raise InvalidInputError(_RANK_INPUT, message)
+        connection = self._own.connection
+        sequences = self._reads.sequences_in(scope)
+        readings = []
+        for each in sorted(fields, key=str):
+            self._find_observation_field(each)
+            readings.append(agreement_report.read_field(connection, each, sequences))
+        if not any(agreement_report.has_pairs(reading) for reading in readings):
+            left_out = sum(agreement_report.left_out_of(reading) for reading in readings)
+            message = (
+                f"no sequence has answers from more than one person; {left_out} answers left out"
+            )
+            raise NothingToMeasure(message)
+        taxa = {reading.field: species_taxa(connection, reading.field) for reading in readings}
+        # An expert who is also a coordinator sees no answer of anyone else on a field not yet
+        # Final, so the lists that name the answers wait until she shows a field (UC-09 V3, D-744).
+        withheld = frozenset(WithheldItem) if Role.EXPERT in roles else frozenset()
+        found = [
+            agreement_report.disagreements(reading, taxon_rank, taxa[reading.field])
+            for reading in readings
+        ]
+        return AgreementReport(
+            fields=tuple(
+                figure
+                for reading in readings
+                for figure in agreement_report.alpha_figures(
+                    reading, taxon_rank, taxa[reading.field]
+                )
+                # The line of a value that every answer or no answer gives tells every sequence's
+                # answer, so it waits with the other lists until she shows the field (UC-09 V3.1).
+                if WithheldItem.VALUE_LINES not in withheld
+                or not (figure.value is not None and figure.no_alpha_reason is not None)
+            ),
+            box_agreement=self._box_agreement(sequences),
+            track_agreement=None,
+            disagreements=None if withheld else tuple(each for lists, _ in found for each in lists),
+            confused_pairs=None
+            if withheld
+            else tuple(each for _, pairs in found for each in pairs),
+            withheld=withheld,
+        )
 
     def get_animal_preview(
         self, annotator: PersonId, sequence: SequenceId, track: TrackId
@@ -3497,7 +3581,22 @@ class Annotation:
             reason: the reason of the closing: HandBack.reason, Reassignment.reason or
                 Cancellation.reason (C85, C86, C87); empty for a Complete assignment.
         """
-        raise NotImplementedError
+        a_assignment = self._find_assignment(assignment)
+        _refuse_another_holder(a_assignment, holder)
+        closing = assignment_reports.AssignmentReads(self._own.connection).closing_of(assignment)
+        # A Complete assignment has no closing row, so its own moment of completion answers; an
+        # assignment that still works has neither, and asking how it closed is a mistake of the
+        # screen, which asks after the refusal of E1 or E2 (UC-05 E1.1, E2.1).
+        closed_at = closing.closed_at if closing is not None else a_assignment.completed_at
+        if closed_at is None:
+            message = f"assignment {assignment} is {a_assignment.state.value} and has not closed"
+            raise InvalidInputError(_ASSIGNMENT_INPUT, message)
+        return ClosingView(
+            assignment=assignment,
+            state=a_assignment.state,
+            closed_at=closed_at,
+            reason=None if closing is None else closing.reason,
+        )
 
     def get_assignment_notice(
         self, annotator: PersonId, assignment: AssignmentId
@@ -3579,7 +3678,33 @@ class Annotation:
             earlier_act: the act that came first, when hers did not count (UC-06 V2.2, V6.2, V8.2,
                 V9.4).
         """
-        raise NotImplementedError
+        self._refuse_unknown_batch(batch)
+        reads = BatchChangeReads(self._own.connection)
+        acts = reads.acts_on(batch)
+        # Her act is her latest act on the batch; an act kept without its author is hers too, since
+        # one coordinator's screen asks only after her own act (UC-06 V2.2).
+        hers = [each for each in acts if each.author in {None, coordinator}]
+        mine = hers[-1] if hers else None
+        counted = reads.shows_a_change(batch) if mine is None else mine.counts
+        # An act that lost changed nothing of hers, so it reports nothing done and names the act
+        # that came first (UC-06 V6.2); a change with no judged act reports what its rows show.
+        effects = batch_changes.Effects((), 0, 0, 0) if not counted else reads.effects_on(batch)
+        made = reads.created_from(batch) if counted and reads.deleted(batch) else []
+        return BatchChangeResult(
+            batches=tuple(self._summarise_batch(each) for each in made or [batch]),
+            assignments_closed=tuple(
+                self._summarise_assignment(each) for each in effects.assignments_closed
+            ),
+            sequences_freed=effects.sequences_freed,
+            answers_discarded=effects.answers_discarded,
+            fields_reopened=effects.fields_reopened,
+            counted=counted,
+            earlier_act=(
+                next((each.kind.value for each in acts if each.counts), None)
+                if mine is not None and not mine.counts
+                else None
+            ),
+        )
 
     def get_batch_progress(self, coordinator: PersonId, batch: BatchId) -> BatchProgress:
         """Returns how far each field of the batch has got and who holds it.
@@ -4137,7 +4262,19 @@ class Annotation:
             hidden_value_lines: the alpha line of each value that every answer or no answer gives
                 (UC-09 V2); computed (operations catalog, UC-09 main.1).
         """
-        raise NotImplementedError
+        # The screen asks for a coordinator who is also an expert, so she is known (P1, UC-09 V3).
+        del coordinator
+        self._find_observation_field(field)
+        connection = self._own.connection
+        reading = agreement_report.read_field(connection, field, self._reads.sequences_in(scope))
+        taxa = species_taxa(connection, field)
+        listed, pairs = agreement_report.disagreements(reading, taxon_rank, taxa)
+        return FieldDisagreements(
+            field=field,
+            disagreeing_sequences=listed,
+            confused_pairs=pairs,
+            hidden_value_lines=agreement_report.hidden_value_lines(reading, taxon_rank, taxa),
+        )
 
     def get_field_holding(
         self, member: PersonId, field_of_a_sequence: FieldOfASequenceId
@@ -4272,7 +4409,32 @@ class Annotation:
             AssignmentNoLongerOpen: Her assignment is Reassigned, Handed back or Cancelled, or its
                 batch is Cancelled (UC-05 E2).
         """
-        raise NotImplementedError
+        a_assignment = self._find_assignment(assignment)
+        _refuse_another_holder(a_assignment, holder)
+        # The refusals come in the order of the contract: a Complete assignment first, since her
+        # batch may be cancelled too (UC-05 E1, E2).
+        if a_assignment.state is AssignmentState.COMPLETE:
+            message = f"assignment {assignment} is already Complete"
+            raise AssignmentAlreadyComplete(message)
+        if not a_assignment.is_open():
+            message = (
+                f"assignment {assignment} is {a_assignment.state.value}"
+                f"{', and its batch is cancelled' if a_assignment.batch_cancelled else ''}"
+            )
+            raise AssignmentNoLongerOpen(message)
+        mine = assignment_reports.AssignmentReads(self._own.connection).answers_of(assignment)
+        work = self._work.open_work(assignment)
+        return HandBackPreview(
+            answered=assignment_reports.sequences_answered(
+                mine, review=a_assignment.kind is not AssignmentKind.ANNOTATION
+            ),
+            open_sequence=work.open_sequence,
+            set_aside=work.set_aside,
+            open_field=work.open_field,
+            set_aside_fields=work.set_aside_fields,
+            outbox_warning=assignment_reports.waits_in_the_outbox(mine),
+            reasons=assignment_reports.offered_reasons(a_assignment.time_limit),
+        )
 
     def get_hand_back_result(self, holder: PersonId, assignment: AssignmentId) -> HandBackResult:
         """Returns the closing of the assignment and the sequences that went back to the batch.
@@ -4297,7 +4459,16 @@ class Annotation:
             space_freed: the media of the batch that leave her local store, in bytes; storage data
                 outside the conceptual model.
         """
-        raise NotImplementedError
+        a_assignment = self._find_assignment(assignment)
+        _refuse_another_holder(a_assignment, holder)
+        reads = assignment_reports.AssignmentReads(self._own.connection)
+        return HandBackResult(
+            assignment=assignment,
+            state=a_assignment.state,
+            answers_kept=sum(1 for each in reads.answers_of(assignment) if each.counted),
+            batch_on_offer=reads.batch_on_offer(a_assignment.batch),
+            space_freed=self._need(self._media, "the media view").local_size(a_assignment.batch),
+        )
 
     def get_held_sequences(self, coordinator: PersonId, request: PartitionRequest) -> HeldSequences:
         """Returns the sequences that other open batches already hold.
@@ -4592,7 +4763,16 @@ class Annotation:
             released_by: the releasing expert's display name through the people view (A108).
             released_on: the date of latest.releasedAt (C57.releasedAt).
         """
-        raise NotImplementedError
+        latest = self._find_latest_set(expert)
+        return PrioritisedSetSummary(
+            set=PrioritisedSetId(latest.id),
+            count=latest.size,
+            model=self._need(self._models, "the models view").summary(latest.ranked_by),
+            released_by=self._need(self._people, "the people view").display_name_of(
+                latest.released_by
+            ),
+            released_on=latest.released_at.date(),
+        )
 
     def get_latest_rule_change(self, coordinator: PersonId) -> RuleChange:
         """Returns the last change of the consensus rule: its version, who changed it and when.
@@ -5506,7 +5686,7 @@ class Annotation:
         """
         raise NotImplementedError
 
-    def get_sequence_ranking(
+    def get_sequence_ranking(  # pylint: disable=too-many-locals  # One ranking: models, scope, sets.
         self,
         expert: PersonId,
         scope: PrioritisationScope,
@@ -5547,8 +5727,51 @@ class Annotation:
             NothingToPrioritise: The scope holds no unannotated sequence (UC-20 E2).
             SequencesLackResults: Some sequences of the scope have no stored result of the current
                 models, and with_proposals_only is false (UC-20 E3).
+            shared_kernel.errors.InvalidInputError: The size is under 1, which breaks P3; the
+                screen refuses it first (UC-20 E7.1).
         """
-        raise NotImplementedError
+        # The expert is identified before the use case starts (P1, UC-20 pre), so the ranking reads
+        # nothing of her; the screen shows the same ranking to every expert (UC-20 main.1).
+        del expert
+        if size < 1:
+            message = "a ranking proposes at least one sequence"
+            raise InvalidInputError(_SIZE_INPUT, message)
+        models = self._need(self._models, "the models view")
+        current = models.current_species_model()
+        if current is None:
+            message = "no species model is current, so nothing ranks the sequences (UC-20 E1)"
+            raise NoCurrentSpeciesModel(message)
+        unannotated = prioritising.unannotated_among(
+            self._own.connection, self._reads.sequences_prioritised(scope)
+        )
+        if not unannotated:
+            message = "the scope holds no unannotated sequence (UC-20 E2)"
+            raise NothingToPrioritise(message)
+        rankable = self._need(self._media, "the media view").rankable(sorted(unannotated, key=str))
+        scored = models.ranking_scores(
+            sorted(rankable, key=str), criterion, with_proposals_only=with_proposals_only
+        )
+        # A sequence that the view leaves out has no stored result of the current models. Asked
+        # for every sequence, the ranking refuses and names the counts, and the screen then asks
+        # again for the sequences with proposals alone (UC-20 E3.1, E3.2; D-833).
+        lacking = rankable - {each.sequence for each in scored}
+        if lacking and not with_proposals_only:
+            message = f"{len(lacking)} of {len(rankable)} sequences have no stored result"
+            raise SequencesLackResults(message)
+        ranked = tuple(sorted(scored, key=lambda each: each.rank))
+        comparison = models.comparison_model()
+        # D-965 makes the threshold a setting of each detector, so the species model carries none
+        # and the current detector's threshold is the one that the screen shows.
+        threshold = models.usual_detection_threshold()
+        return SequenceRanking(
+            model=models.summary(current.model),
+            comparison_model=None if comparison is None else models.summary(comparison.model),
+            detection_threshold=(
+                prioritising.DEFAULT_DETECTION_THRESHOLD if threshold is None else threshold
+            ),
+            ranked=ranked,
+            proposed_set=tuple(each.sequence for each in ranked[:size]),
+        )
 
     def get_sequence_view(self, coordinator: PersonId, sequence: SequenceId) -> SequenceView:
         """Returns one sequence with its media, proposals, fields, batches and history.
@@ -6416,7 +6639,49 @@ class Annotation:
             time_left: a specialist's days left of her time limit (C8.timeLimit; D-270).
             escalated_from: the review batch that an escalation left (A94, A93).
         """
-        raise NotImplementedError
+        reads = assignment_reports.AssignmentReads(self._own.connection)
+        self._refuse_unknown_filter(coordinator, filter)
+        now = self._clock.now()
+        idle = reads.idle_days()
+        lines = [
+            line
+            for line in reads.lines(filter.person, filter.state)
+            if (filter.batch is None or line.batch == filter.batch)
+            and (
+                filter.period is None
+                or filter.period.start <= line.reached_at.date() <= filter.period.end
+            )
+        ]
+        # The contract sorts by the holder's identifier when read by person and by the batch's code
+        # when read by batch; the issue order breaks a tie, and so does the holder (UC-42 main.1).
+        coded = assignment_reports.in_report_order(
+            [(line, reads.code_of(line.batch) if line.batch is not None else "") for line in lines],
+            by_person=filter.read_by is ReadBy.PERSON,
+        )
+        people = self._need(self._people, "the people view")
+        rows = []
+        for line, code in coded:
+            answered, total = reads.progress(line)
+            rows.append(
+                AssignmentRow(
+                    batch=BatchCode(code),
+                    person=people.display_name_of(line.holder),
+                    kind=line.kind,
+                    state=line.state,
+                    progress=AssignmentProgress(answered=answered, total=total),
+                    issued_by=people.display_name_of(line.issued_by),
+                    issued_on=line.issued_at.date(),
+                    last_answer_on=None
+                    if line.last_answer_at is None
+                    else line.last_answer_at.date(),
+                    past_notice=assignment_reports.is_past_notice(line, now, idle),
+                    time_left=assignment_reports.time_left(line, now),
+                    escalated_from=(
+                        BatchCode(code) if line.kind is AssignmentKind.ESCALATION and code else None
+                    ),
+                )
+            )
+        return rows
 
     def list_batch_field_needs(self, coordinator: PersonId, batch: BatchId) -> list[BatchFieldNeed]:
         """Lists the fields of the batch with the agreeing answers each still needs.
@@ -6481,7 +6746,51 @@ class Annotation:
             escalations: the escalations of fields of the batch with who escalated to whom (A94,
                 A93).
         """
-        raise NotImplementedError
+        reads = assignment_reports.AssignmentReads(self._own.connection)
+        self._refuse_unknown_filter(coordinator, filter)
+        people = self._need(self._people, "the people view")
+
+        def named(person: PersonId) -> str:
+            return people.display_name_of(person)
+
+        escalations = [
+            line for line in reads.lines(None, None) if line.kind is AssignmentKind.ESCALATION
+        ]
+        histories = []
+        # A batch shows when some assignment of it fits the person and the state, but its history
+        # lists every hand-back, whatever state or period she asked for (UC-42 main.2).
+        for batch, code in reads.shown_batches(
+            filter.batch,
+            filter.person,
+            filter.state,
+        ):
+            histories.append(
+                BatchHistory(
+                    batch=BatchCode(code),
+                    hand_backs=tuple(
+                        HandBackEntry(
+                            person=named(each.holder),
+                            handed_back_on=each.handed_back_at.date(),
+                            reason=each.reason,
+                            note=each.note,
+                        )
+                        for each in reads.hand_backs_of(batch)
+                    ),
+                    people_replaced=tuple(named(holder) for holder in reads.replaced_on(batch)),
+                    escalations=tuple(
+                        EscalationEntry(
+                            assigned_by=named(line.issued_by),
+                            holder=named(line.holder),
+                            escalated_on=line.issued_at.date(),
+                            progress=AssignmentProgress(answered=progress[0], total=progress[1]),
+                        )
+                        for line in escalations
+                        if line.batch == batch
+                        for progress in [reads.progress(line)]
+                    ),
+                )
+            )
+        return histories
 
     def list_batch_needs(self, coordinator: PersonId, batches: set[BatchId]) -> list[BatchNeed]:
         """Lists how many people each batch still needs.
@@ -6565,7 +6874,31 @@ class Annotation:
                 computed (UC-06 main.4).
             holders: the holders of the batch's unfinished assignments (A7, A8; UC-06 main.4).
         """
-        raise NotImplementedError
+        del coordinator
+        reads = BatchActReads(self._own.connection)
+        old = [self._find_batch(each) for each in change.batches]
+        for a_batch in old:
+            if (
+                a_batch.state is not BatchState.OPEN
+                or a_batch.holders
+                or reads.has_answers(a_batch.id)
+            ):
+                message = f"batch {a_batch.id} is held, has answers or is not open (P3, D-518)"
+                raise ValueError(message)
+        if change.kind in {ChangeKind.SPLIT, ChangeKind.MERGE}:
+            # The new batches get their identifiers and codes only when the change is confirmed, so
+            # the preview shows provisional ones, made by the rule that makes the real ones (D-348).
+            now = self._clock.now()
+            return [
+                self._projected_summary(old[0].id, group, self._new_identity(old[0], now))
+                for group in parts_of(change, old)
+            ]
+        moved = set(self._freed_sequences(change, old))
+        stays = {each.id: sorted(each.held_sequences, key=str) for each in old}
+        shown = [(old[0].id, [each for each in stays[old[0].id] if each not in moved])]
+        if change.kind is ChangeKind.MOVE:
+            shown.append((old[1].id, [*stays[old[1].id], *sorted(moved, key=str)]))
+        return [self._projected_summary(each, held) for each, held in shown]
 
     def list_batches_to_distribute(self, coordinator: PersonId) -> list[BatchToDistribute]:
         """Lists the batches that wait for people.
@@ -7026,7 +7359,15 @@ class Annotation:
             count: the sequences of the scope left out for that reason, from the file states that
                 the Media module owns (BC5).
         """
-        raise NotImplementedError
+        # The expert is identified before the use case starts (P1, UC-20 pre) and reads the counts
+        # that every expert reads.
+        del expert
+        # Media owns the file states that leave a sequence out, so it counts for each reason; the
+        # screen shows only the reasons that left something out (UC-20 E6.1).
+        counts = self._need(self._media, "the media view").excluded_sequences(
+            sorted(self._reads.sequences_prioritised(scope), key=str)
+        )
+        return [each for each in counts if each.count > 0]
 
     def list_field_needs(self, annotator: PersonId, sequence: SequenceId) -> list[FieldNeed]:
         """Lists the fields of the sequence with their state and the answers each still needs.
@@ -7238,7 +7579,10 @@ class Annotation:
             held_by: the open annotation batch that holds it (A6, C52.state).
             in_set: the released set not yet cut that holds it (A106; D-493).
         """
-        raise NotImplementedError
+        # The expert is identified before the use case starts (P1, UC-20 pre) and sees what every
+        # expert sees (UC-20 E4.1).
+        del expert
+        return self._find_holders(sequences)
 
     def list_individual_sightings(
         self, member: PersonId, individual: IndividualId
@@ -8197,7 +8541,14 @@ class Annotation:
             coordinator: A person with this identifier exists and holds the coordinator role (UC-09
                 E2.1, UC-09 pre).
         """
-        raise NotImplementedError
+        # The coordinator is identified before the use case starts (P1, UC-09 pre), and the species
+        # list is the organisation's, so every coordinator reads the same ranks.
+        del coordinator
+        held = {
+            TaxonRank(str(row[0]))
+            for row in self._own.connection.execute("SELECT DISTINCT rank FROM species")
+        }
+        return [rank for rank in TaxonRank if rank in held]
 
     def list_target_fields(self, ml_practitioner: PersonId) -> list[TargetFieldOffer]:
         """Lists the observation fields that a retraining may target.
@@ -10811,6 +11162,15 @@ class Annotation:
             message = f"no batch {batch} exists"
             raise UnknownIdentifierError(message)
 
+    def _refuse_unknown_filter(self, coordinator: PersonId, filter_: AssignmentFilter) -> None:
+        # The screen picks them from its lists, so one that the file or the people view does not
+        # know breaks P2, which the local API answers as unknown (UC-42 main.1).
+        del coordinator
+        if filter_.batch is not None:
+            self._refuse_unknown_batch(filter_.batch)
+        if filter_.person is not None:
+            self._need(self._people, "the people view").get_person(filter_.person)
+
     def _agreements(
         self, reads: DistributionReads, row: AssignmentReading, fields: list[FieldOfASequenceId]
     ) -> tuple[FieldAgreement, ...]:
@@ -12690,8 +13050,15 @@ class Annotation:
         ).fetchall()
         return sum(1 for row in rows if row[0] in covered)
 
-    def _summarise_batch(self, batch: BatchId) -> BatchSummary:
+    def _summarise_batch(  # pylint: disable=too-many-locals  # One read of a batch's figures.
+        self, batch: BatchId, *, held: Collection[SequenceId] | None = None
+    ) -> BatchSummary:
         """Read a batch with its progress, as the screens show it (UC-06 main.4).
+
+        Args:
+            batch: The batch.
+            held: The sequences the batch would hold, to show it as a change would leave it
+                (UC-06 V9.1); None reads the sequences it holds now.
 
         Raises:
             LookupError: When no batch has the identifier.
@@ -12709,9 +13076,9 @@ class Annotation:
             "SELECT blind, priority FROM annotation_batch WHERE id = ?", (str(batch),)
         ).fetchone()
         if annotation is not None:
-            fields, members, progress = self._annotation_figures(batch)
+            fields, members, progress = self._annotation_figures(batch, held)
         else:
-            fields, members, progress = self._review_figures(batch)
+            fields, members, progress = self._review_figures(batch, held)
         facts = [*self._reads.facts_of(members.shown).values()]
         reasons = (
             frozenset({SET_BY_COORDINATOR})
@@ -12757,12 +13124,16 @@ class Annotation:
         return frozenset(PersonId(UUID(row[0])) for row in rows)
 
     def _annotation_figures(
-        self, batch: BatchId
+        self, batch: BatchId, held: Collection[SequenceId] | None = None
     ) -> tuple[frozenset[ObservationFieldId], _Members, tuple[FieldProgressFigure, ...]]:
         rows = self._own.connection.execute(
             "SELECT sequence, held, freed_because FROM batch_membership WHERE batch = ?",
             (str(batch),),
         ).fetchall()
+        if held is not None:
+            # A change that nobody holds and that has no answers leaves every sequence it names
+            # held and free of an ending (UC-06 V9.1).
+            rows = [(str(each), 1, None) for each in held]
         held = [SequenceId(UUID(r[0])) for r in rows if r[1]]
         # A membership ends when its sequence becomes complete, so the sequences that count in the
         # batch's progress are the ones it still holds and the ones it freed as complete. A
@@ -12809,7 +13180,7 @@ class Annotation:
         return asked, members, progress
 
     def _review_figures(
-        self, batch: BatchId
+        self, batch: BatchId, held: Collection[SequenceId] | None = None
     ) -> tuple[frozenset[ObservationFieldId], _Members, tuple[FieldProgressFigure, ...]]:
         rows = self._own.connection.execute(
             "SELECT f.sequence, f.field, f.state, f.answers_still_needed, COALESCE(("
@@ -12819,6 +13190,9 @@ class Annotation:
             " WHERE h.review_batch = ? AND h.held = 1 ORDER BY f.sequence, f.field",
             (ReviewReason.FLAG.value, str(batch)),
         ).fetchall()
+        if held is not None:
+            kept = {str(each) for each in held}
+            rows = [row for row in rows if row[0] in kept]
         doubtful = tuple(
             DoubtfulFieldView(
                 sequence=SequenceId(UUID(r[0])),
@@ -13041,22 +13415,61 @@ class Annotation:
         )
         return [self._record_in_act(new, act), *(self._record_in_act(h, act) for h in held)]
 
+    @staticmethod
+    def _freed_sequences(change: BatchChange, old: list[Batch]) -> tuple[SequenceId, ...]:
+        # A move names two batches and a take-out one (UC-06 V9.3). The reason is no part of the
+        # check, since the preview that shows the change comes before she gives it (UC-06 V9.1).
+        if len(old) != (2 if change.kind is ChangeKind.MOVE else 1):
+            message = "a move names two batches and a take-out one, and both carry a reason"
+            raise ValueError(message)
+        sequences = tuple(dict.fromkeys(change.sequences))
+        # A move never leaves a batch empty, and a batch that would be emptied is deleted instead.
+        if len(sequences) >= len(old[0].held_sequences):
+            message = f"the change would leave batch {old[0].id} empty; delete the batch instead"
+            raise ValueError(message)
+        return sequences
+
+    def _projected_summary(
+        self,
+        template: BatchId,
+        held: Collection[SequenceId],
+        identity: tuple[BatchId, BatchCode] | None = None,
+    ) -> BatchSummary:
+        """Read a batch as a change would leave it, with the sequences it would hold.
+
+        Args:
+            template: The batch whose survey, fields, kind and blindness the result keeps.
+            held: The sequences the result would hold.
+            identity: The identifier and code of a batch that does not exist yet, or None for the
+                template itself, whose code a move or a take-out keeps (UC-06 V9).
+
+        Returns:
+            The summary, with no holder and no answer, since the change needs neither (P3).
+        """
+        summary = self._summarise_batch(template, held=held)
+        if identity is None:
+            return summary
+        return summary.model_copy(
+            update={
+                "batch": identity[0],
+                "code": identity[1],
+                "state": BatchState.OPEN,
+                "holders": frozenset(),
+            }
+        )
+
     def _freed_records(
         self, act: _ChangeAct, change: BatchChange, old: list[Batch]
     ) -> list[Record]:
         # A move or a take-out keeps the codes of the batches it touches, and the history records
         # which sequences moved or left, when and why, as for a freeing (UC-06 V9.4, V8).
         move = change.kind is ChangeKind.MOVE
-        if change.reason is None or len(old) != (2 if move else 1):  # A move names two batches.
-            message = "a move names two batches and a take-out one, and both carry a reason"
+        if change.reason is None:
+            message = "a move and a take-out carry a reason"
             raise ValueError(message)
-        sequences = tuple(dict.fromkeys(change.sequences))
+        sequences = self._freed_sequences(change, old)
         source, _ = self._find_annotation_batch(old[0].id)
         memberships = BatchActReads(self._own.connection).memberships(source.id)
-        # A move never leaves a batch empty, and a batch that would be emptied is deleted instead.
-        if len(sequences) >= len(old[0].held_sequences):
-            message = f"the change would leave batch {source.id} empty; delete the batch instead"
-            raise ValueError(message)
         freeing = source.free(sequences, change.reason, freed_at=act.now, memberships=memberships)
         records = [self._record_in_act(freeing, act)]
         if move:
@@ -14048,14 +14461,18 @@ class Annotation:
 
         Steps that call it: list_held_sequences 2.
         """
-        raise NotImplementedError
+        return prioritising.held_among(self._own.connection, sorted(sequences, key=str))
 
     def _find_latest_set(self, expert: PersonId) -> PrioritisedSet:
         """Basic query: returns stored data and changes nothing.
 
         Steps that call it: get_latest_prioritised_set 2.
         """
-        raise NotImplementedError
+        latest = prioritising.latest_set(self._own.connection, expert)
+        if latest is None:
+            message = "she has released no set that waits to be cut"
+            raise InvalidInputError(_EXPERT_INPUT, message)
+        return latest
 
     def _find_sequence_fields(self, sequence: SequenceId) -> set[FieldOfASequence]:
         """Basic query: returns stored data and changes nothing.
@@ -15479,12 +15896,78 @@ class Annotation:
         """
         raise NotImplementedError
 
-    def _box_agreement(self, sequences: set[SequenceId]) -> BoxAgreement:
+    def _box_agreement(self, sequences: AbstractSet[SequenceId]) -> BoxAgreement:
         """Derived query: computes its answer from stored data and changes nothing.
 
         Steps that call it: get_agreement_figures 6.
+
+        Args:
+            sequences: The sequences of the scope.
+
+        Returns:
+            The box agreement, with no score and no share, and whether the scope has a blind batch.
         """
-        raise NotImplementedError
+        # The scope holds a blind batch when a batch that hides every proposal holds one of its
+        # sequences (UC-06 V7). The score reads the boxes that people placed in those batches and
+        # nothing else (UC-09 main.2, D-797, D-798). The keep-or-fix alpha and the shares of boxes
+        # kept and corrected compare the detector's boxes that two people saw, and no merged
+        # operation stores which box was the detector's when a person confirmed it, so they stay
+        # empty until the task that records a confirmation builds them (D-799).
+        connection = self._own.connection
+        blind = {
+            BatchId(UUID(str(row[0])))
+            for row in connection.execute(
+                "SELECT DISTINCT a.id FROM annotation_batch a JOIN batch_membership m"
+                " ON m.batch = a.id WHERE a.blind = 1"
+                " AND m.sequence IN (SELECT value FROM json_each(?))",
+                (identifier_list(sequences),),
+            )
+        }
+        figures = box_agreement.figures_of(
+            [
+                box_agreement.PlacedBox(
+                    batch=BatchId(UUID(str(batch))),
+                    sequence=SequenceId(UUID(str(sequence))),
+                    person=PersonId(UUID(str(person))),
+                    track=TrackId(UUID(str(track))),
+                    medium=MediaId(UUID(str(medium))),
+                    rectangle=_rectangle_of(str(box)),
+                )
+                for batch, sequence, person, track, medium, box in connection.execute(
+                    "SELECT g.batch, o.sequence, a.classified_by, b.track, b.medium, b.box"
+                    " FROM bounding_box b JOIN observation o ON o.id = b.observation"
+                    " JOIN answer a ON a.id = b.observation"
+                    " JOIN batch_assignment g ON g.id = a.assignment"
+                    " WHERE b.kind = ? AND a.counted = 1 AND a.state = ?"
+                    " AND g.batch IN (SELECT value FROM json_each(?))"
+                    " AND o.sequence IN (SELECT value FROM json_each(?))"
+                    " AND a.id NOT IN (SELECT answer FROM discard_discarded_answers)"
+                    " AND b.id NOT IN (SELECT removed FROM removal_record)"
+                    " AND b.track NOT IN (SELECT removed FROM removal_record)"
+                    " ORDER BY b.id",
+                    (
+                        BoxKind.PLACED.value,
+                        AnswerState.CURRENT.value,
+                        identifier_list(blind),
+                        identifier_list(sequences),
+                    ),
+                )
+            ]
+        )
+        return BoxAgreement(
+            box_score=figures.score,
+            no_blind_batch=not blind,
+            blind_batch_scores=figures.batches,
+            mean_overlap=figures.mean_overlap,
+            reference_overlap=REFERENCE_OVERLAP,
+            animals_left_out=figures.left_out,
+            keep_or_fix_alpha=None,
+            boxes_kept_share=0.0,
+            boxes_corrected_share=0.0,
+            both_kept_share=0.0,
+            both_corrected_share=0.0,
+            split_share=0.0,
+        )
 
     def _track_agreement(self, sequences: set[SequenceId]) -> TrackAgreement:
         """Derived query: computes its answer from stored data and changes nothing.

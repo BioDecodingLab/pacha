@@ -1,13 +1,20 @@
-"""The scenario binding of UC-05, Hand back a batch, for the flow of a specialist's time limit.
+"""The scenario binding of UC-05, Hand back a batch.
 
-Flow V4 calls ``hand_back_overdue_assignments`` and ``synchronise``, which both have bodies, so
-the harness runs it. Its third Given has the specialist answer doubtful fields of a review batch,
-which ``record_answer`` of task A6 (#86) records, so V4 reports pending at that step until A6
-builds it and adds the answers here. The other flows also call ``get_hand_back_preview``, which
-task Q-A7 (#162) builds, and the harness reports them pending until then.
+Three worlds run, each in a folder of its own, and each wires the real service, outbox, bus and
+subscriber over a file, and plays the cloud store, which receives each record that the people sign
+(tests/acceptance/steps/scenario.py):
 
-The world wires the real service, outbox, bus and subscriber over a file of its own, and plays the
-cloud store, which receives each record that the people sign (tests/acceptance/steps/scenario.py).
+- The main flow and E3, in ``HandBackMain``: an annotator hands back a batch for lack of time, and
+  the preview and the result read her answers, her open sequence and the sequences she set aside;
+  in E3 another reason needs its note.
+- V4, in ``HandBackWorld``: PACHA hands back a specialist's review batch at her time limit. Its
+  third Given has the specialist answer doubtful fields of a review batch, and this world does not
+  arrange those answers, so V4 reports pending at that step.
+- V2, V5 and E2, in ``HandBackOthers``: experts hand back review batches, a media problem holds an
+  annotation batch, and a hand-back meets an assignment that closed another way. V5 reports pending
+  at the hold, which no merged operation writes.
+
+E1 waits for the summary of an annotator's answers (task Q-A6, #161). V1 and V3 have no world yet.
 """
 
 import datetime as dt
@@ -25,6 +32,8 @@ from pacha.shared_kernel.dtos import BatchNaming, NamedPerson
 from pacha.shared_kernel.enumerations import Role
 from pacha.shared_kernel.files import database_digest
 from tests.acceptance.steps.scenario import PENDING, Step
+from tests.scenario_bindings.annotation.hand_back_flows import HandBackMain
+from tests.scenario_bindings.annotation.hand_back_others import HandBackOthers
 from tests.support.annotation import PartitionWorld
 from tests.support.take import Scene
 
@@ -34,9 +43,18 @@ _NAMED: Final = re.compile(
 )
 _HOLDS: Final = re.compile(r"the batch holds (?P<fields>\d+) doubtful fields")
 _WAITING: Final = {
-    "answered 5 of them and then travelled": "record_answer of task A6 (#86)",
+    "answered 5 of them and then travelled": (
+        "the specialist's 5 answers on the review batch, which this world does not record yet"
+    ),
 }
-"""The Given steps that need answers on a review batch, with the operation that records them."""
+"""The Given steps that need answers on a review batch, with what they wait for."""
+
+
+_OTHERS: Final = frozenset({"V2", "V5", "E2"})
+_WAITS: Final = {
+    "E1": "get_answer_summary and list_person_answers of task Q-A6 (#161)",
+}
+_NOT_WRITTEN: Final = "its world is not written"
 
 
 @dataclass
@@ -136,5 +154,82 @@ class HandBackWorld:
         raise AssertionError(message)
 
 
-open_world = HandBackWorld.open
-__all__ = ["HandBackWorld", "open_world"]
+@dataclass
+class HandBackWorlds:
+    """The worlds of the flows that run, each in a folder of its own.
+
+    Attributes:
+        main: The world of the main flow.
+        time_limit: The world of V4.
+        others: The world of V2, V5 and E2.
+    """
+
+    main: HandBackMain
+    time_limit: HandBackWorld
+    others: HandBackOthers
+
+    @classmethod
+    @contextmanager
+    def open(cls, folder: Path) -> Iterator[Self]:
+        """Open both worlds, and close their files at the end of the with block.
+
+        Args:
+            folder: A folder of the scenario's own.
+
+        Yields:
+            The worlds.
+        """
+        for name in ("main", "v4", "others"):
+            (folder / name).mkdir()
+        with (
+            HandBackMain.open(folder / "main") as main,
+            HandBackWorld.open(folder / "v4") as time_limit,
+            PartitionWorld.open(folder / "others") as world,
+        ):
+            yield cls(main, time_limit, HandBackOthers(world))
+
+    def _world(self, step: Step) -> HandBackMain | HandBackWorld | HandBackOthers:
+        if step.flow in _WAITS:
+            pytest.skip(f"{PENDING} UC-05 flow {step.flow} waits for {_WAITS[step.flow]}")
+        if step.flow not in {"main", "E3", "V4", *_OTHERS}:
+            pytest.skip(f"{PENDING} UC-05 flow {step.flow}: {_NOT_WRITTEN}")
+        if step.flow in _OTHERS:
+            return self.others
+        return self.time_limit if step.flow == "V4" else self.main
+
+    def given(self, step: Step) -> None:
+        """Build the state that a Given step states, in the world of the step's flow.
+
+        Args:
+            step: The step to arrange.
+        """
+        self._world(step).given(step)
+
+    def when(self, step: Step) -> None:
+        """Carry out the act that a When step states, in the world of the step's flow.
+
+        Args:
+            step: The step to perform.
+        """
+        self._world(step).when(step)
+
+    def then(self, step: Step) -> bool:
+        """Tell whether a Then step holds, in the world of the step's flow.
+
+        Args:
+            step: The step to read.
+
+        Returns:
+            True when it holds.
+        """
+        return self._world(step).then(step)
+
+    def snapshot(self) -> bytes:
+        """Digest the state of both worlds."""
+        return hashlib.sha256(
+            self.main.snapshot() + self.time_limit.snapshot() + self.others.snapshot()
+        ).digest()
+
+
+open_world = HandBackWorlds.open
+__all__ = ["HandBackWorld", "HandBackWorlds", "open_world"]

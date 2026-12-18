@@ -39,6 +39,7 @@ from pacha.shared_kernel.dtos import (
     PartitionRequest,
     PartitionScope,
     Period,
+    PrioritisationScope,
     ProposedBatch,
     SequenceAnswer,
     SharedFolder,
@@ -76,6 +77,7 @@ from pacha.shared_kernel.records import Record, Verdict, new_record_id
 from pacha.shared_kernel.services import OneFolder, RecordOutbox
 from pacha.shared_kernel.values import MultilingualText
 from tests.support.annotation_media import FakeMedia
+from tests.support.annotation_models import FakeModels
 from tests.support.bus import History, Waiting, arrival
 from tests.support.clock import FakeClock
 from tests.support.fake_people import FakePeople
@@ -221,6 +223,7 @@ class FakeReads:  # pylint: disable=too-many-instance-attributes  # One fake ser
     Attributes:
         covered: The sequences of each scope; a scope the test did not give reads the registries.
         agreed: The sequences of each scope of agreement; a scope the test did not give has none.
+        prioritised: The sequences of each scope of prioritisation; a scope not given has none.
         by_station: The sequences of each station.
         by_deployment: The sequences of each deployment.
         by_set: The sequences of each prioritised set.
@@ -234,6 +237,7 @@ class FakeReads:  # pylint: disable=too-many-instance-attributes  # One fake ser
 
     covered: dict[PartitionScope, frozenset[SequenceId]] = field(default_factory=dict)
     agreed: dict[AgreementScope, frozenset[SequenceId]] = field(default_factory=dict)
+    prioritised: dict[PrioritisationScope, frozenset[SequenceId]] = field(default_factory=dict)
     by_station: dict[StationId, set[SequenceId]] = field(default_factory=dict)
     by_deployment: dict[DeploymentId, set[SequenceId]] = field(default_factory=dict)
     by_set: dict[PrioritisedSetId, set[SequenceId]] = field(default_factory=dict)
@@ -288,6 +292,17 @@ class FakeReads:  # pylint: disable=too-many-instance-attributes  # One fake ser
             Its sequences, none for a scope that the test did not give.
         """
         return self.agreed.get(scope, frozenset())
+
+    def sequences_prioritised(self, scope: PrioritisationScope) -> frozenset[SequenceId]:
+        """Give the sequences of a scope of prioritisation that the test arranged.
+
+        Args:
+            scope: The scope.
+
+        Returns:
+            Its sequences, none for a scope that the test did not give.
+        """
+        return self.prioritised.get(scope, frozenset())
 
     def survey_code(self, survey: SurveyId) -> str:
         """Give the code of every survey.
@@ -640,6 +655,7 @@ class PartitionWorld:  # pylint: disable=too-many-instance-attributes  # One mod
         work: The fake unsaved work.
         people: The fake people view.
         media: The fake media view.
+        models: The fake models view that the ranking reads.
         store: The fake disk.
         backups: The fake backups.
         limits: The fake limits of people for each batch.
@@ -664,6 +680,7 @@ class PartitionWorld:  # pylint: disable=too-many-instance-attributes  # One mod
     work: FakeWork = field(default_factory=FakeWork)
     people: FakePeople = field(default_factory=FakePeople)
     media: FakeMedia = field(default_factory=FakeMedia)
+    models: FakeModels = field(default_factory=FakeModels)
     store: FakeStore = field(default_factory=FakeStore)
     backups: FakeBackups = field(default_factory=FakeBackups)
     limits: FakeLimits = field(default_factory=FakeLimits)
@@ -715,6 +732,7 @@ class PartitionWorld:  # pylint: disable=too-many-instance-attributes  # One mod
             work=self.work if work is None else work,
             people=self.people,
             media=media,
+            models=self.models,
             store=self.store,
             limits=self.limits,
             time_limits=self.time_limits,
