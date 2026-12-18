@@ -9,7 +9,15 @@
 import type { components } from '../../../shared/api/schema.ts';
 import type { PersonId } from '../../api/current-person.tsx';
 import { CallOutcome, type LocalApi, type OperationResult } from '../../api/local-api.ts';
-import { type BatchFilter, type BatchOffer, chipCounts, type ChipCounts } from './take-flow.ts';
+import {
+  type BatchFilter,
+  type BatchOffer,
+  chipCounts,
+  type ChipCounts,
+  type ReviewOffer,
+  reviewOrder,
+  type TakeKind,
+} from './take-flow.ts';
 
 type Schemas = components['schemas'];
 
@@ -91,6 +99,11 @@ export type Reading =
       readonly counts: ChipCounts | undefined;
     }
   | {
+      readonly kind: 'review-offers';
+      /** The review batches, those that nobody holds first (UC-01 V1.2). */
+      readonly offers: readonly ReviewOffer[];
+    }
+  | {
       readonly kind: 'open';
       /** The unfinished assignment, or undefined when the core could not read it. */
       readonly assignment: Schemas['AssignmentSummary'] | undefined;
@@ -124,27 +137,52 @@ export async function readOffers(
     };
   }
   if (list.outcome === CallOutcome.Refused && list.refusal.status === 409) {
-    const open = await readOpenAssignment(api, person);
+    const open = await readOpenAssignment(api, person, 'annotation');
     return { kind: 'open', assignment: open };
   }
   return { kind: 'problem', problem: problemOf(list) };
 }
 
 /**
- * Reads the unfinished annotation assignment of the person.
+ * Reads the review batches that an expert can take (UC-01 V1.1).
+ *
+ * The list asks for batches whose media this computer does not hold yet, because taking a batch
+ * is what brings its media (V1.4). A refusal that names an unfinished review assignment (E1) reads
+ * that assignment, so the screen can say which batch is still open.
+ *
+ * @param api - The core.
+ * @param person - The expert who takes the batch.
+ * @returns The review batches, the open assignment or the problem.
+ */
+export async function readReviewOffers(api: LocalApi, person: PersonId): Promise<Reading> {
+  const list = await api.call('/annotation/list_offered_review_batches', {
+    expert: person,
+    local_media_only: false,
+  });
+  if (list.outcome === CallOutcome.Done) {
+    return { kind: 'review-offers', offers: reviewOrder(list.answer) };
+  }
+  if (list.outcome === CallOutcome.Refused && list.refusal.status === 409) {
+    return { kind: 'open', assignment: await readOpenAssignment(api, person, 'review') };
+  }
+  return { kind: 'problem', problem: problemOf(list) };
+}
+
+/**
+ * Reads the unfinished assignment of one kind that the person holds. An annotation batch and a
+ * review batch count apart (UC-01 E1).
  *
  * @param api - The core.
  * @param person - The person who holds it.
+ * @param kind - The kind of batch that she took.
  * @returns The assignment, or undefined when she holds none or the core could not read it.
  */
 export async function readOpenAssignment(
   api: LocalApi,
   person: PersonId,
+  kind: TakeKind,
 ): Promise<Schemas['AssignmentSummary'] | undefined> {
-  const open = await api.call('/annotation/get_open_assignment', {
-    holder: person,
-    kind: 'annotation',
-  });
+  const open = await api.call('/annotation/get_open_assignment', { holder: person, kind });
   return open.outcome === CallOutcome.Done ? (open.answer ?? undefined) : undefined;
 }
 
@@ -167,6 +205,14 @@ export async function readMediaWait(
   return wait.outcome === CallOutcome.Done ? wait.answer : undefined;
 }
 
+/** What an offer says of its survey and cameras, whichever kind of batch it offers. */
+export interface Nameable {
+  /** The survey's identifier; a review offer may carry none. */
+  readonly survey: string | null;
+  /** The cameras' identifiers; a review offer carries none. */
+  readonly cameras?: readonly string[];
+}
+
 /**
  * Reads the names that the offers need and the screen does not know yet.
  *
@@ -182,11 +228,13 @@ export async function readMediaWait(
 export async function readNames(
   api: LocalApi,
   person: PersonId,
-  offers: readonly BatchOffer[],
+  offers: readonly Nameable[],
   known: Names,
 ): Promise<Names> {
-  const surveyIds = new Set(offers.map((offer) => offer.survey));
-  const cameraIds = new Set(offers.flatMap((offer) => offer.cameras));
+  const surveyIds = new Set(
+    offers.map((offer) => offer.survey).filter((survey): survey is string => survey !== null),
+  );
+  const cameraIds = new Set(offers.flatMap((offer) => offer.cameras ?? []));
   const surveys = new Map(known.surveys);
   const cameras = new Map(known.cameras);
   await Promise.all([
@@ -225,9 +273,15 @@ export type TakeRead =
  * @param api - The core.
  * @param person - The person who took the batch.
  * @param batch - The batch she took.
+ * @param kind - The kind of batch, which tells the unfinished assignment to read when it counted.
  * @returns Counted with her new assignment, another person's take that came first, or waiting.
  */
-export async function readTake(api: LocalApi, person: PersonId, batch: string): Promise<TakeRead> {
+export async function readTake(
+  api: LocalApi,
+  person: PersonId,
+  batch: string,
+  kind: TakeKind,
+): Promise<TakeRead> {
   const result: OperationResult<'/annotation/get_take_result'> = await api.call(
     '/annotation/get_take_result',
     { holder: person, batch },
@@ -237,7 +291,7 @@ export async function readTake(api: LocalApi, person: PersonId, batch: string): 
   }
   switch (result.answer) {
     case 'Counted':
-      return { kind: 'counted', assignment: await readOpenAssignment(api, person) };
+      return { kind: 'counted', assignment: await readOpenAssignment(api, person, kind) };
     case 'AnotherTakeCameFirst':
       return { kind: 'another' };
     case 'NeverReachedCloudStore':

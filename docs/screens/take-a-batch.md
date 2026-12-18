@@ -4,7 +4,9 @@
 
 ## Overview
 
-The screen «Elige tu próximo lote» is the first screen of the group «Mi trabajo», at the address `#/anotar` under the sidebar entry «Anotar». An annotator sees the batches that still hold sequences she has not answered, with the one PACHA recommends and the reasons, filters them by day, night and proposals (UC-01 V3), takes one and reads her new assignment. The screen covers the main flow of UC-01 and its exceptions E1 to E9; the review batches of V1 belong to another task. Each exception ends in a stage or a banner of its own, and a take that the cloud store has not confirmed shows «PACHA aún no sabe si tu toma contó» and reads again by itself ([D-901](../decisions.md#phase-2-requirements-september-to-november-2026)). The page of the new assignment shows how much of its media has arrived and offers «Empezar a anotar», and the dialog of E1 offers «Ir a mi lote»; both open the [annotation canvas](annotate-a-sequence.md). The screen follows frames 48:1817, 48:2109, 51:2738 and 51:2767 of the Figma, with the refinements that the table below records ([D-1117](../decisions.md#how-the-coding-runs)). Four case frames draw the filter, missing room, E8 and E9 differently; the screen keeps those states as first built until tasks W3b and W3c bring them to their frames ([D-1114](../decisions.md#how-the-coding-runs)).
+The screen «Elige tu próximo lote» is the first screen of the group «Mi trabajo», at the address `#/anotar` under the sidebar entry «Anotar». An annotator sees the batches that still hold sequences she has not answered, with the one PACHA recommends and the reasons, filters them by day, night and proposals (UC-01 V3), takes one and reads her new assignment. An expert takes a review batch on the same screen ([UC-01](../use-cases/UC-01.md) V1): `TakeABatch` takes the kind of batch, and no route row mounts the review kind yet. The screen covers the main flow of UC-01, its variants V1 to V3 and the exceptions E1 to E9.
+
+Each exception ends in a stage or a banner of its own. A take that the cloud store has not confirmed keeps the list under the banner «Aún no sabemos si tu toma de … contó» and reads again by itself ([D-901](../decisions.md#phase-2-requirements-september-to-november-2026)). The page of the new assignment offers «Empezar a anotar» or «Empezar a revisar», and the dialog of E1 offers «Ir a mi lote»; each opens the work once a screen can start it. The screen follows frames 48:1817, 48:2109, 51:2738, 51:2767, 237:16511, 237:16622, 730:100216, 908:120023 and 908:120510 of the Figma, with the refinements that the table below records ([D-1117](../decisions.md#how-the-coding-runs)). The frames of the filter and of missing room still differ, and task W3c (#576) brings them ([D-1114](../decisions.md#how-the-coding-runs)).
 
 ## Background
 
@@ -17,27 +19,32 @@ The following table defines each term that this page relies on, with one example
 | take | The record that issues the assignment to the annotator herself. The take counts only when it is among the first that the batch's limit allows ([D-901](../decisions.md#phase-2-requirements-september-to-november-2026)). | Two annotators take the last place within a second; the cloud store orders the records, and the later one loses. |
 | room above the floor | The free space of this computer minus the 2 GB that PACHA keeps free; below that floor no media arrive ([D-593](../decisions.md#phase-2-requirements-september-to-november-2026)). | With 3.0 GB free, 1.0 GB lies above the floor, so a batch of 1.8 GB does not fit. |
 | filter chip | One of five choices that narrow the list: all, day, night, with proposals and without. A batch is a night batch when more than half of its media were taken at night (UC-01 V3). | The chip «De noche 5» lists the five night batches. |
+| review batch | A batch of doubtful fields, not of whole sequences, that an expert takes (UC-01 V1). | «RIV25-2001-c4d1» holds 62 doubtful fields. |
+| doubtful field | A field of a sequence that needs an expert's answer. The core names it by identifier only. | A species field that two annotators answered differently. |
+| answers still needed | The answers that the consensus rule still lacks before a field becomes Final. | 40 fields of a batch still need one answer, and 22 need two. |
+| holder | A person with an unfinished assignment on the batch. | The batch «RIV25-2002-9e0a» has one holder. |
 | current person | The person whose identifier every call carries, given to the screens by `CurrentPersonProvider`. | The take names her as `holder`. |
 | media that has arrived | The bytes of the assignment's media already on this computer: the media size of the assignment minus the room that the missing media need (`get_media_wait`). | A batch of 0.6 GB with 0.2 GB still to come shows 0.4 of 0.6 GB. |
 | background work | The tasks that PACHA runs apart from the screen, such as the copy of media; the core announces each change of the list over its socket ([D-1059](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). | A copy that finishes another file announces a change, and the page reads the media again. |
 
-## The screen opens at `#/anotar` and calls nine operations
+## The screen opens at `#/anotar` and calls ten operations
 
 The route table holds one row for the screen, in the group «Mi trabajo», and the row opens `StartToAnnotate` (`window/src/renderer/screens/start-to-annotate/`). That component shows this screen until the person starts to annotate and then shows the canvas, so the canvas has no address of its own. The code of this screen lives in `window/src/renderer/screens/take-a-batch/`, with its Spanish texts in `texts.ts` and its rules in `take-flow.ts`. Because the group comes first and no «Inicio» screen exists yet, this screen becomes the start screen. The following table lists the operations that the screen calls:
 
 | Operation | When | Use-case step |
 | --- | --- | --- |
 | `list_offered_batches` | At the start and at each change of chip, and again after an exception returns her to step 1 | main.1, V3.1, E2.2, E7.1, E8.2 |
+| `list_offered_review_batches` | The review kind's version of the list, with `local_media_only` false, at the start and after an exception | V1.1, V1.2, E7.2, E8.2 |
 | `get_offer_counts` | With each list, for the numbers of the chips and the total | V3.1 |
-| `get_room_check` | When a batch is chosen, for its media size and the room above the floor; again when `take_batch` refuses with E5 | E5.1 |
-| `take_batch` | When she presses «Tomar este lote» | main.3 |
-| `get_take_result` | 3 seconds after a take, and every 10 seconds while the cloud store has not confirmed it | main.4, E8.1, E9.2 |
-| `get_open_assignment` | When the list answers E1, and when the take counted, for the figures of the new assignment | E1.1, main.4 |
+| `get_room_check` | When an annotation batch is chosen, for its media size and the room above the floor; again when `take_batch` refuses with E5, for either kind | E5.1 |
+| `take_batch` | When she presses «Tomar este lote» | main.3, V1.3 |
+| `get_take_result` | 3 seconds after a take, and every 10 seconds while the cloud store has not confirmed it | main.4, V1.4, E8.1, E9.2 |
+| `get_open_assignment` | When the list answers E1, and when the take counted, for the figures of the new assignment; the kind is `annotation` or `review` | E1.1, main.4, V1.4 |
 | `get_media_wait` | When «Lote tomado» shows, and again at each change of the background work | main.4 (UC-02 E3.2, E11.1) |
-| `get_survey` | Once for each survey on the list, for the row's name; the roles of an annotator allow it | main.2 |
+| `get_survey` | Once for each survey on the list, for the row's name; the roles of an annotator and of an expert allow it | main.2, V1.2 |
 | `get_camera` | Once for each camera on the list, for the row's code | main.2 |
 
-## The screen moves through fourteen states
+## The screen moves through sixteen states
 
 Each state is a Storybook story of `Screens/Take a batch`, checked by axe in both colour modes. The following table lists them:
 
@@ -54,11 +61,13 @@ Each state is a Storybook story of `Screens/Take a batch`, checked by axe in bot
 | Role lost | «Ya no puedes tomar lotes» (E4) | None |
 | No room | The dialog «Falta espacio en esta computadora», with the two figures and a bar (E5) | «Falta espacio» [51:2767], and «Queda espacio libre por encima de los 2 GB» [907:120709] |
 | Cloud down | «Tomar un lote necesita la nube», with «Volver a intentarlo» (E6) | None |
-| Banner on the list | A warning above the list for E2, E7 and E8, and for a failed take | [728:99369] for E2 and E7, and «Otra persona tomó el último lugar» [908:120023] for E8 |
-| Waiting | «PACHA aún no sabe si tu toma contó», with «Revisar ahora» and «Volver a la lista» (E9) | «Aún no sabemos si tu toma contó» [908:120510], which draws E9 as a warning above the list |
+| Banner on the list | A warning above the list for E2, E7 and E8, and for a failed take; «Entendido» removes it | [728:99369] for E2, [730:100216] for E7 and [908:120023] for E8 |
+| Waiting | The list under the banner «Aún no sabemos si tu toma de … contó», with the take button and the chips off and no button in the banner (E9) | [908:120510] |
+| Review offer | The review batches, those that nobody holds first, and the detail of the chosen one (V1) | None; see the refinements |
+| Review taken | The assignment, Issued, the fields that wait and «Empezar a revisar» (V1) | «Una experta toma un lote de revisión» [237:16511] |
 | No person | «Falta saber quién eres» in place of the list, before anybody signs in | None |
 
-A stage that replaces the page moves the focus to the page's heading, so a screen reader announces it. A banner keeps the list and the choice of chip, and «Entendido» removes it.
+A stage that replaces the page moves the focus to the page's heading, so a screen reader announces it. A banner keeps the list and the choice of chip, and «Entendido» removes it, except the banner of E9, which states what is true until the cloud store answers. The review kind shows the banners of E7, E8 and E9, the dialogs of E1 and E5 and the page of E3 with the same rules, and its stories carry the name «Review …».
 
 ## How the page shows the media that arrive
 
@@ -70,7 +79,13 @@ The page reads the media again at each change of the background work that the co
 
 ## Why the screen reads the take's result by itself
 
-`take_batch` answers when the record is on this computer, and the batch's limit is judged when the record reaches the cloud store. The screen therefore waits 3 seconds, reads `get_take_result` and acts on the three answers: `Counted` shows the assignment, `AnotherTakeCameFirst` returns her to the list under a banner (E8), and `NeverReachedCloudStore` shows the waiting page and reads again every 10 seconds. The core answers `NeverReachedCloudStore` both while the record waits and when it never arrives, so the page never says that the take was lost. When her take counted meanwhile and she presses «Volver a la lista», the list answers E1 and shows the open assignment.
+`take_batch` answers when the record is on this computer, and the batch's limit is judged when the record reaches the cloud store. The screen therefore waits 3 seconds, reads `get_take_result` and acts on the three answers: `Counted` shows the assignment, `AnotherTakeCameFirst` returns her to the list under a banner (E8), and `NeverReachedCloudStore` keeps the list under the banner of E9 and reads again every 10 seconds. The core answers `NeverReachedCloudStore` both while the record waits and when it never arrives, so the page never says that the take was lost. While the banner of E9 shows, the take button and the chips are off, because no step of E9 names an act and a second take would break E1 ([D-370](../decisions.md#records-and-trust)). A choice of another row restarts no wait, and a take that counted ends the reads. When her take counted meanwhile and she returns to the row «Anotar», the list answers E1 and shows the open assignment.
+
+## How an expert takes a review batch
+
+With the kind `review`, the screen reads `list_offered_review_batches` with `local_media_only` false, because taking a batch is what brings its media (UC-01 V1.4). The list has no chips and no recommendation, and the batches that nobody holds come first ([D-503](../decisions.md#phase-2-requirements-september-to-november-2026)). The screen sorts them itself, so the order never depends on the core's. A row gives the code, the survey and the period, the count of doubtful fields and how many people hold the batch. The detail adds the fields grouped by the answers that each still needs, such as «40 campos piden 1 respuesta más» and «22 campos piden 2 respuestas más», and names the method in plain words.
+
+The take, E1, E3, E5, E7, E8 and E9 follow the rules of the annotation kind, with three differences. E1 reads the unfinished assignment of kind `review`, since an annotation batch and a review batch count apart. E3 says that no review batch holds a doubtful field left for her. A batch whose code the core left empty shows the first eight characters of its identifier, so no banner writes «null». V2 needs no state of its own: frame [237:16622] draws the list unchanged beside the prototype card «No toma ningún lote», and leaving the list issues nothing.
 
 ## How the recommendation is worded
 
@@ -93,7 +108,7 @@ The following table records where the screen departs from its frames ([D-1117](.
 | «Lote tomado» writes «A tu nombre: la anotas tú y la emitiste tú.» where the frame writes «A tu nombre, como anotadora y como quien la emitió.». | «anotadora» is a feminine noun, and the page speaks to every person who takes a batch. |
 | «Lote tomado» writes «Unos 20 min a tu ritmo» where the frame writes «Unos 20 minutos a tu ritmo». | Frame 48:1817 writes the same time «Unos 20 min» in the detail, so the time she chose reads alike after the take. |
 | The chip «1,1 GB libres en esta computadora» reads «1,1 GB libres sobre los 2 GB reservados», and the detail adds the same figure under the media size. | `get_room_check` returns the room above the floor, never below zero, so the free space of the disk is unknown. |
-| The key tag «A» on «Tomar este lote», «Empezar a anotar» and «Ir a mi lote» is left out. | A shortcut of one character would break criterion 2.1.4 of WCAG 2.2 ([D-1106](../decisions.md#rules-of-the-code)). |
+| The key tag «A» on «Tomar este lote», «Empezar a anotar», «Ir a mi lote» and the «Entendido» of a banner is left out. | A shortcut of one character would break criterion 2.1.4 of WCAG 2.2 ([D-1106](../decisions.md#rules-of-the-code)). |
 | «24 × tu mediana de 44 s con propuestas» reads «Las secuencias que te quedan × tu mediana por secuencia…». | The core returns the duration and not the medians. |
 | The line above the bar reads «Descargando 0,4 de 0,6 GB» and the step reads «0,4 de 0,6 GB. Puedes empezar con las secuencias que ya llegaron.», where the frame adds «· unos 40 s» to both. | The time left stays out by the planner's ruling of 26 November 2026: a background task of the kind Download carries a time left and names no assignment ([D-1114](../decisions.md#how-the-coding-runs), reopenable). |
 | Once every medium has arrived, the bar is full, the line reads «Llegaron los 0,6 GB de fotos y videos», the step reads «Fotos y videos llegaron» with a tick, and the lead says «ya están en esta computadora». | The frame draws only the arriving state, and a page that says «ya están llegando» beside a full bar would contradict itself ([D-1117](../decisions.md#how-the-coding-runs)). |
@@ -101,10 +116,20 @@ The following table records where the screen departs from its frames ([D-1117](.
 | The dialog of E1 has the single action «Ir a mi lote» in place of «Devolver mi lote» and «Ir a mi lote». Its close button, Escape and a click outside close it, and when no start handler or no assignment exists, the action reads «Entendido». | The hand-back screen (UC-05) does not exist yet, so «Devolver mi lote» waits for task W3-LINKS (#578). |
 | The page behind the dialog of E1 holds «Ir a mi lote» too. | The frame draws only the dialog, and after the close button the page would hold no way to her batch. |
 | The dialog of E5 writes the two cases of UC-01 E5, draws a bar of the room above the floor against the media's size, and offers «Entendido» in place of «Cómo liberar espacio». | The frame's disk line («Disco C: …») needs the disk's size, and the screen that frees space (UC-15) does not exist yet. |
-| E2 and E7 are warnings above the list, built from the design system's notice with the button «Entendido» in its chip style. | The frames draw E2 and E7 only as prototype cards; the revision of 22 October gives their words ([728:99800], [730:100646]). Amber stays with the one primary action. |
-| The warning of E2 names two causes: nothing is left, or the batch already has its people. | The core refuses both cases with `BatchNothingLeftForHolder`. |
-| E8 is a warning above the list with the button «Entendido», and the list is the same one under it. | Frame [908:120023] draws the same warning, with the batch's code and the line «Esta es la lista otra vez», above the full list and a prototype card below it. Task W3b (#486) brings E8 to that frame. |
-| E9 is a page built from the design system's empty state, with «Revisar ahora» and «Volver a la lista». | Frame [908:120510] draws E9 as a warning above the list, with the top bar's «Sin conexión» mark, where the screen shows a page that reads again by itself. Task W3b (#486) brings E9 to that frame. |
+| E2 and a failed take are warnings above the list that look like the banners of E7, E8 and E9, which the next rows describe. | Frame [728:99369] draws E2 as the same warning, and the revision of 22 October gives its words ([728:99800]). A failed take has no frame, and one kind of banner reads alike across the screen. |
+| The warning of E2 names its two causes in one sentence: nothing is left, or the batch already has its people. Frame [728:99369] writes a paragraph for each and adds chips that mark the prototype's decisions. | The core refuses both cases with `BatchNothingLeftForHolder`, so the screen cannot tell them apart. The chips belong to the prototype's review layer. |
+| E7, E8 and E9 are warnings above the list, built from the design system's notice, and a class of the screen sets the frames' values over it: a 1 px line in «Estados/aviso línea», a radius of 12 px, padding of 12 by 16 px, an 18 px icon and 14 px text. | The notice draws its warning with no line, a 13 px semibold text and a 16 px icon, and a notice without a button takes less padding. Frames [730:100216], [908:120023] and [908:120510] draw all three exceptions larger, so the banners follow them and keep the notice's fill, ink and live region ([D-1117](../decisions.md#how-the-coding-runs)). |
+| The batch's code or the lead sentence of a banner is bold (weight 700), and the rest is regular. «Entendido» is the soft button of 109 by 40 px with a 15 px label. | The notice sets its text in semibold and its action as a 24 px chip. The three frames set the lead apart in bold and draw the button as the soft one. |
+| Under the banner of E7, E8 and E9 the screen keeps the two-pane list of frame [48:1817]. The three frames draw the steps «Pedir los lotes», «Tomar uno» and «Tu asignación», the title «Lotes que puedes tomar» with its explanation, «Volver al inicio» and one-column rows that each carry «Tomar». | Frame [48:1817] draws the offer, and no other frame of the screen draws the steps or one-column rows. One list for every state returns her to the list that she just left, and «Volver al inicio» waits for task W3-LINKS (#578). |
+| E7 names no coordinator and no new recommendation, where frame [730:100216] names the coordinator who cancelled the batch. The two chips that the frame draws under the text, «Decidido el 14/10» and «Decidido el 06/10», are left out. | The refusal of `take_batch` gives neither the person who acted nor the cause, and the list read again carries the new recommendation. The chips mark the prototype's decisions, which the product does not show. |
+| The banner of E8 leaves out the prototype card that frame [908:120023] draws below the list, with «Volver al paso 1». | The card belongs to the prototype's review layer, and the screen returns to step 1 by itself. |
+| The banner of E9 has no «Entendido», and the list under it keeps the take button and the chips off. The frame [908:120510] draws the button and an active list. | UC-01 E9 names no act of the person, so the banner states what is true until the cloud store answers. A second take while the first may count would break E1 ([D-370](../decisions.md#records-and-trust)). |
+| The banner of E9 does not draw the top bar's «Sin conexión» mark of frame [908:120510]. | The mark belongs to the synchronisation pill of the application frame ([application-frame.md](application-frame.md)). |
+| The list of review batches has no frame. The list takes the layout of the annotation list without the chips, the recommendation, the difficulty and the media size. | UC-01 V1.2 lists only the survey, the period, the doubtful fields, the answers needed and the holders. |
+| A review batch shows its doubtful fields as counts grouped by the answers they still need, and its holders as a count, where V1.2 says «who holds each». | `ReviewBatchOffer` names fields and holders by identifier only, and the role matrix gives an expert no read of a person's name. |
+| The page of a review take leaves out «Descargando…» with its bar, «Volver al inicio» and the large photo of frame [237:16511]. The page writes «A tu nombre: la revisas tú y la emitiste tú.» where the frame writes «A tu nombre, como experta y como quien la emitió.». | Only the annotator role may call `get_media_wait`, the home does not exist, and no operation gives a photo. «experta» is a feminine noun, and the page speaks to every expert. |
+| «Empezar a revisar» shows only when the window gives a start handler and the core could read the assignment. | The review canvas of UC-16 does not exist yet, as for «Empezar a anotar». |
+| The review kind has no route row. Its stories mount the screen under a row «Revisar» of their own. | The row «Revisar» belongs to the review screens, which tasks #99 and #488 build. |
 | E3, E4 and E6 are pages built from the design system's empty state and buttons. | No frame draws them as screens of the application. |
 | The fills `#FFF8E6` of the chosen row and `#FFFBF0` of the reasons take «Estados/aviso 2». | The Figma has no variable for either, and «Estados/aviso 2» is the nearest pale amber. |
 | Secondary texts take «Neutros/tinta 2» where the frames use «Neutros/tinta 3». | «Neutros/tinta 3» reaches 2.8 to 1 on the mist background and never colours a text ([D-1106](../decisions.md#rules-of-the-code)). |
@@ -121,8 +146,9 @@ The following points wait for other tasks, each named by its key and issue:
 - **Waits.** UC-01 leaves the wait of «a few seconds» before the second read without a figure, to be measured on each kind of cloud store. The screen uses 3 seconds, then 10 between reads (`SETTLE_MS`, `RETRY_MS`), and both stay provisional until that measure exists.
 - **A take whose assignment cannot be read.** When `get_open_assignment` fails right after a counted take, the page shows the size from the offer, no bar and no «Empezar a anotar». She continues from the row «Anotar», whose dialog of E1 leads to the batch. No task closes this yet.
 - **A lost take.** Task S-VERDICT (#558) makes `get_take_result` tell a take that never reached the cloud store from a take that still waits, and task W3-LOST (#577) then words «tu toma no llegó» as UC-01 E9.3 does.
-- **E8 and E9.** Task W3b (#486) brings both states to frames [908:120023] and [908:120510], which draw warnings above the list.
-- **Review batches.** UC-01 V1 needs `list_offered_review_batches` and its own page of the same screen; task W3b (#486) builds them.
+- **The row «Revisar».** No route row mounts `TakeABatch` with the kind `review`. The review screens (tasks #99 and #488) add the row and give `onStart` the review canvas, and «Empezar a revisar» then shows outside a story.
+- **Names of holders and fields.** The planner must give `ReviewBatchOffer` the holders' names and the fields' names, or let an expert read them. The role matrix lets an expert call `list_observation_fields`, never `get_person`, and a later task then names both in the row and the detail.
+- **What E9 says of the connection.** Frame [908:120510] says «Se cortó tu conexión», while `NeverReachedCloudStore` does not say why the record is unconfirmed. Task W3-LOST (#577) words the case that the take never arrived.
 - **Links to other screens.** «Volver al inicio», «Ver la guía (2 min)», «Devolver mi lote» and «Cómo liberar espacio» belong to task W3-LINKS (#578), once tasks WS1 (#254), WS14 (#268), WS11 (#265) and WS18 (#272) have built their screens.
 - **The filter, the room dialog and the trail.** Task W3c (#576) brings the filter to frame [237:16733], the dialog of missing room to [907:120709] and the top bar's trail to «Anotar > Tomar un lote».
 - **Deployments of a batch.** UC-01 main.2 shows each batch's deployments, but an annotator may not call `get_deployment`, and `BatchOffer` carries the deployments as identifiers only. No task closes this yet: the planner must either give `BatchOffer` the deployments' codes or let an annotator read them, and a later task then adds them to the row and the detail.

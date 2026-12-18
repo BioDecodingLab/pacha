@@ -1,12 +1,14 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { type ReactNode, useState } from 'react';
-import { expect, userEvent, within } from 'storybook/test';
+import { expect, fn, userEvent, within } from 'storybook/test';
 
 import { CurrentPersonProvider } from '../../api/current-person.tsx';
 import type { LocalApi } from '../../api/local-api.ts';
 import { AvatarTone } from '../../components/Avatar.tsx';
+import { Glyph } from '../../components/icons.tsx';
 import { ApplicationFrame } from '../../shell/ApplicationFrame.tsx';
-import { ROUTES, RouteTable } from '../../shell/routes.tsx';
+import { screenId } from '../../shell/navigation.ts';
+import { ROUTES, RouteTable, ScreenGroup } from '../../shell/routes.tsx';
 import {
   ANNOTATOR,
   assignmentOf,
@@ -16,8 +18,10 @@ import {
   OFFERS,
   offerOf,
   RECOMMENDED,
+  REVIEW_NOBODY,
 } from './fixtures.ts';
 import { StartToAnnotate } from '../start-to-annotate/StartToAnnotate.tsx';
+import { TakeABatch } from './TakeABatch.tsx';
 
 const GIB = 1024 ** 3;
 
@@ -32,12 +36,35 @@ function PatientTake(): ReactNode {
   return <StartToAnnotate settleMs={0} retryMs={3_600_000} />;
 }
 
-const routes = (patient: boolean): RouteTable =>
-  new RouteTable(
-    ROUTES.map((route) =>
+// The review variant has no row in the window's route table yet: the review task adds the row
+// «Revisar», and the stories give the screen one of their own so it shows in its frame.
+// The button «Empezar a revisar» shows because the frame draws it; the review canvas of UC-16 does
+// not exist yet, so a press does nothing in a story.
+function InstantReview(): ReactNode {
+  return <TakeABatch kind="review" settleMs={0} retryMs={0} onStart={fn()} />;
+}
+
+function PatientReview(): ReactNode {
+  return <TakeABatch kind="review" settleMs={0} retryMs={3_600_000} onStart={fn()} />;
+}
+
+const routes = (patient: boolean, review: boolean): RouteTable =>
+  new RouteTable([
+    ...ROUTES.map((route) =>
       route.id === 'anotar' ? { ...route, Screen: patient ? PatientTake : InstantTake } : route,
     ),
-  );
+    ...(review
+      ? [
+          {
+            id: screenId('revisar'),
+            group: ScreenGroup.MyWork,
+            label: 'Revisar',
+            icon: <Glyph name="flag" />,
+            Screen: patient ? PatientReview : InstantReview,
+          },
+        ]
+      : []),
+  ]);
 
 interface ScreenStoryProps {
   /** Makes the fake core behind the screen, once for each time the story mounts. */
@@ -46,18 +73,24 @@ interface ScreenStoryProps {
   readonly signedIn: boolean;
   /** Whether the screen waits long between its reads of an unconfirmed take. */
   readonly patient: boolean;
+  /** Whether the story opens the review variant of the screen, for an expert (UC-01 V1). */
+  readonly review: boolean;
 }
 
 // The screen inside the application frame, at its own address, as the window shows it.
-function ScreenStory({ makeApi, signedIn, patient }: ScreenStoryProps): ReactNode {
+function ScreenStory({ makeApi, signedIn, patient, review }: ScreenStoryProps): ReactNode {
   // A take changes what the core holds, so every mount of a story starts with a core of its own.
   const [api] = useState(makeApi);
   return (
     <CurrentPersonProvider person={signedIn ? ANNOTATOR : undefined}>
       <ApplicationFrame
-        routes={routes(patient)}
+        routes={routes(patient, review)}
         api={api}
-        person={{ name: 'Nora Salcedo', roles: 'Anotadora voluntaria', tone: AvatarTone.Amber }}
+        person={{
+          name: 'Nora Salcedo',
+          roles: review ? 'Experta' : 'Anotadora voluntaria',
+          tone: AvatarTone.Amber,
+        }}
       />
     </CurrentPersonProvider>
   );
@@ -66,9 +99,9 @@ function ScreenStory({ makeApi, signedIn, patient }: ScreenStoryProps): ReactNod
 const meta = {
   title: 'Screens/Take a batch',
   component: ScreenStory,
-  args: { makeApi: () => new BatchesCore(), signedIn: true, patient: false },
-  beforeEach: () => {
-    window.location.hash = '#/anotar';
+  args: { makeApi: () => new BatchesCore(), signedIn: true, patient: false, review: false },
+  beforeEach: ({ args }) => {
+    window.location.hash = args.review ? '#/revisar' : '#/anotar';
     return () => {
       window.location.hash = '';
     };
@@ -275,11 +308,11 @@ export const AnotherTookIt: Story = {
   play: async ({ canvasElement }) => {
     await listShown(canvasElement);
     await takeBatch(canvasElement);
-    await within(canvasElement).findByText(/La toma de otra persona llegó antes a la nube/u);
+    await within(canvasElement).findByText(/la toma de otra persona llegó antes a la nube/u);
   },
 };
 
-/** E9: the cloud store has not yet confirmed her take, and PACHA says so. */
+/** E9: the cloud store has not yet confirmed her take, and a banner over the list says so. */
 export const WaitingForTheCloud: Story = {
   args: {
     makeApi: () => core((setup) => (setup.takeResults = ['NeverReachedCloudStore'])),
@@ -288,9 +321,85 @@ export const WaitingForTheCloud: Story = {
   play: async ({ canvasElement }) => {
     await listShown(canvasElement);
     await takeBatch(canvasElement);
+    await within(canvasElement).findByText(
+      `Aún no sabemos si tu toma de ${RECOMMENDED.code} contó.`,
+    );
+  },
+};
+
+// The review stories open the screen as an expert, with the review batches of the fake core.
+async function reviewListShown(canvasElement: HTMLElement): Promise<void> {
+  const canvas = within(canvasElement);
+  await canvas.findByRole('radiogroup', { name: 'Lotes de revisión que puedes tomar' });
+  await canvas.findAllByText('62 campos con duda');
+}
+
+/** V1 steps 1 and 2: the review batches, the one that nobody holds first, with the answers each field needs. */
+export const ReviewOffer: Story = {
+  args: { review: true },
+  play: async ({ canvasElement }) => {
+    await reviewListShown(canvasElement);
+    await expect(
+      within(canvasElement).getByRole('heading', { level: 2, name: REVIEW_NOBODY.code ?? '' }),
+    ).toBeVisible();
+  },
+};
+
+/** V1 step 4: the new review assignment, Issued, with the fields that wait for the expert. */
+export const ReviewTaken: Story = {
+  args: { review: true },
+  play: async ({ canvasElement }) => {
+    await reviewListShown(canvasElement);
+    await takeBatch(canvasElement);
     await within(canvasElement).findByRole('heading', {
-      name: 'PACHA aún no sabe si tu toma contó',
+      level: 1,
+      name: `El lote ${REVIEW_NOBODY.code ?? ''} es tuyo`,
     });
+    await expect(
+      within(canvasElement).getByRole('button', { name: 'Empezar a revisar' }),
+    ).toBeVisible();
+  },
+};
+
+/** E7 in a review take: a coordinator cancelled or changed the batch while the expert chose. */
+export const ReviewLeftTheOffer: Story = {
+  args: {
+    review: true,
+    makeApi: () => core((setup) => (setup.takeRefusal = 'BatchNoLongerOnOffer')),
+  },
+  play: async ({ canvasElement }) => {
+    await reviewListShown(canvasElement);
+    await takeBatch(canvasElement);
+    await within(canvasElement).findByText(/ya no está en la oferta/u);
+  },
+};
+
+/** E8 in a review take: another expert's take reached the cloud store first. */
+export const ReviewAnotherTookIt: Story = {
+  args: {
+    review: true,
+    makeApi: () => core((setup) => (setup.takeResults = ['AnotherTakeCameFirst'])),
+  },
+  play: async ({ canvasElement }) => {
+    await reviewListShown(canvasElement);
+    await takeBatch(canvasElement);
+    await within(canvasElement).findByText(/la toma de otra persona llegó antes a la nube/u);
+  },
+};
+
+/** E9 in a review take: the cloud store has not yet confirmed the expert's take. */
+export const ReviewWaitingForTheCloud: Story = {
+  args: {
+    review: true,
+    patient: true,
+    makeApi: () => core((setup) => (setup.takeResults = ['NeverReachedCloudStore'])),
+  },
+  play: async ({ canvasElement }) => {
+    await reviewListShown(canvasElement);
+    await takeBatch(canvasElement);
+    await within(canvasElement).findByText(
+      `Aún no sabemos si tu toma de ${REVIEW_NOBODY.code ?? ''} contó.`,
+    );
   },
 };
 

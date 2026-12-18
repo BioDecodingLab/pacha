@@ -648,11 +648,13 @@ describe('the exceptions that return her to the list', () => {
 
     await take(user);
 
-    expect(
-      await screen.findByText(
-        `${RECOMMENDED.code} ya no está en la oferta: la coordinación lo borró, canceló o cambió, o lo está cambiando. Esta es la lista otra vez.`,
-      ),
-    ).toBeInTheDocument();
+    // The batch's code leads the banner in bold, and the rest follows in regular weight.
+    expect(await screen.findByText(`${RECOMMENDED.code} ya no está en la oferta:`)).toHaveClass(
+      'take-notice__lead',
+    );
+    expect(screen.getByRole('status')).toHaveTextContent(
+      `${RECOMMENDED.code} ya no está en la oferta: la coordinación lo borró, canceló o cambió, o lo está cambiando. Esta es la lista otra vez.`,
+    );
     expect(core.callsTo('/annotation/list_offered_batches')).toBe(2);
   });
 
@@ -666,12 +668,18 @@ describe('the exceptions that return her to the list', () => {
 
     expect(
       await screen.findByText(
-        /La toma de otra persona llegó antes a la nube y RIV25-1003-a71f ya tiene/u,
+        `${RECOMMENDED.code} ya tiene las personas que su regla de consenso necesita:`,
       ),
-    ).toBeInTheDocument();
-    expect(screen.getByText(/no emitió tu asignación ni envió fotos/u)).toBeInTheDocument();
+    ).toHaveClass('take-notice__lead');
+    expect(screen.getByRole('status')).toHaveTextContent(
+      `${RECOMMENDED.code} ya tiene las personas que su regla de consenso necesita: la toma de otra persona llegó antes a la nube. No se emitió ninguna asignación y no llegó ninguna foto a esta computadora. Esta es la lista otra vez.`,
+    );
     expect(screen.queryByRole('heading', { name: /es tuyo/u })).toBeNull();
     expect(screen.getByRole('radiogroup', { name: 'Lotes que puedes tomar' })).toBeInTheDocument();
+    // The batch that another person's take filled is still the fake core's offer, so the test
+    // checks the one thing that E8 changes: she holds nothing and has no media coming.
+    expect(core.callsTo('/media/get_media_wait')).toBe(0);
+    expect(core.callsTo('/annotation/get_open_assignment')).toBe(0);
   });
 
   it('dismisses a banner with «Entendido» and keeps the list', async () => {
@@ -990,7 +998,10 @@ describe('E6: the cloud store does not answer', () => {
 });
 
 describe('E9: the connection drops after her take left the computer', () => {
-  it('says that PACHA cannot yet tell, then shows the assignment once the cloud store confirms', async () => {
+  const WAITING_TEXT = (code: string): string =>
+    `Aún no sabemos si tu toma de ${code} contó. Se cortó tu conexión. No te emitimos nada ni te enviamos fotos todavía. Cuando vuelva la conexión, PACHA lo revisa.`;
+
+  it('says that PACHA cannot yet tell above the list, then shows the assignment once the cloud store confirms', async () => {
     const core = new BatchesCore();
     core.setup.takeResults = ['NeverReachedCloudStore', 'NeverReachedCloudStore', 'Counted'];
     const user = show(core, { settleMs: 0, retryMs: 5 });
@@ -999,13 +1010,13 @@ describe('E9: the connection drops after her take left the computer', () => {
     await take(user);
 
     expect(
-      await screen.findByRole('heading', { level: 1, name: 'PACHA aún no sabe si tu toma contó' }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText(/salió de esta computadora, pero la nube aún no la confirma/u),
-    ).toBeInTheDocument();
+      await screen.findByText(`Aún no sabemos si tu toma de ${RECOMMENDED.code} contó.`),
+    ).toHaveClass('take-notice__lead');
+    expect(screen.getByRole('status')).toHaveTextContent(WAITING_TEXT(RECOMMENDED.code));
+    expect(screen.getByRole('radiogroup', { name: 'Lotes que puedes tomar' })).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: /es tuyo/u })).toBeNull();
     await screen.findByRole('heading', { level: 1, name: `El lote ${RECOMMENDED.code} es tuyo` });
+    expect(screen.queryByText(/Aún no sabemos si tu toma/u)).toBeNull();
     expect(core.callsTo('/annotation/get_take_result')).toBe(3);
   });
 
@@ -1018,38 +1029,117 @@ describe('E9: the connection drops after her take left the computer', () => {
     await take(user);
 
     expect(
-      await screen.findByText(/La toma de otra persona llegó antes a la nube/u),
+      await screen.findByText(
+        `${RECOMMENDED.code} ya tiene las personas que su regla de consenso necesita:`,
+      ),
     ).toBeInTheDocument();
+    expect(screen.queryByText(/Aún no sabemos si tu toma/u)).toBeNull();
     expect(screen.getByRole('radiogroup', { name: 'Lotes que puedes tomar' })).toBeInTheDocument();
   });
 
-  it('reads again at once when she asks, without waiting for the next read', async () => {
+  it('offers no button in the banner, since no step of E9 names an act', async () => {
     const core = new BatchesCore();
-    core.setup.takeResults = ['NeverReachedCloudStore', 'Counted'];
+    core.setup.takeResults = ['NeverReachedCloudStore'];
     const user = show(core, { settleMs: 0, retryMs: 3_600_000 });
     await listShown();
+
     await take(user);
-    await screen.findByRole('heading', { level: 1, name: 'PACHA aún no sabe si tu toma contó' });
 
-    await user.click(screen.getByRole('button', { name: 'Revisar ahora' }));
-
-    await screen.findByRole('heading', { level: 1, name: /es tuyo/u });
-    expect(core.callsTo('/annotation/get_take_result')).toBe(2);
+    const banner = await screen.findByRole('status');
+    expect(within(banner).queryByRole('button')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Revisar ahora' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Volver a la lista' })).toBeNull();
   });
 
-  it('shows the list again when she goes back, and E1 when her take counted meanwhile', async () => {
+  it('keeps the take button and the chips off while the wait lasts, so no second take starts', async () => {
     const core = new BatchesCore();
     core.setup.takeResults = ['NeverReachedCloudStore'];
     const user = show(core, { settleMs: 0, retryMs: 3_600_000 });
     await listShown();
     await take(user);
-    await screen.findByRole('heading', { level: 1, name: 'PACHA aún no sabe si tu toma contó' });
+    await screen.findByRole('status');
 
-    await user.click(screen.getByRole('button', { name: 'Volver a la lista' }));
+    await user.click(screen.getByRole('button', { name: 'Tomar este lote' }));
+    await user.click(screen.getByRole('radio', { name: /^De noche/u }));
 
-    expect(
-      await screen.findByRole('dialog', { name: 'Ya tienes un lote abierto' }),
-    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Tomar este lote' })).toHaveAttribute(
+      'aria-busy',
+      'true',
+    );
+    expect(screen.getByRole('radio', { name: /^De noche/u })).toBeDisabled();
+    expect(core.callsTo('/annotation/take_batch')).toBe(1);
+    expect(core.callsTo('/annotation/list_offered_batches')).toBe(1);
+  });
+
+  it('frees the take button when the take did not count, so she can take another batch', async () => {
+    const core = new BatchesCore();
+    core.setup.takeResults = ['NeverReachedCloudStore', 'AnotherTakeCameFirst'];
+    const user = show(core, { settleMs: 0, retryMs: 5 });
+    await listShown();
+    await take(user);
+    await screen.findByText(/ya tiene las personas que su regla de consenso necesita/u);
+
+    expect(screen.getByRole('button', { name: 'Tomar este lote' })).not.toHaveAttribute(
+      'aria-busy',
+    );
+    expect(screen.getByRole('radio', { name: /^De noche/u })).toBeEnabled();
+  });
+
+  it('reads again when the wait is over and not before, whatever she chooses meanwhile', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const core = new BatchesCore();
+    core.setup.takeResults = ['NeverReachedCloudStore', 'Counted'];
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    render(
+      <CurrentPersonProvider person={ANNOTATOR}>
+        <LocalApiProvider api={core}>
+          <TakeABatch settleMs={0} retryMs={1_000} />
+        </LocalApiProvider>
+      </CurrentPersonProvider>,
+    );
+    await listShown();
+    await take(user);
+    await screen.findByRole('status');
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(600);
+    });
+    expect(core.callsTo('/annotation/get_take_result')).toBe(1);
+
+    // A choice of another batch restarts nothing: the read comes 1,000 ms after the last one.
+    await user.click(screen.getByRole('radio', { name: /RIV25-1008-d21c/u }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(600);
+    });
+
+    expect(core.callsTo('/annotation/get_take_result')).toBe(2);
+    await screen.findByRole('heading', { level: 1, name: /es tuyo/u });
+  });
+
+  it('stops reading once her take counted', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const core = new BatchesCore();
+    core.setup.takeResults = ['NeverReachedCloudStore', 'Counted'];
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    render(
+      <CurrentPersonProvider person={ANNOTATOR}>
+        <LocalApiProvider api={core}>
+          <TakeABatch settleMs={0} retryMs={1_000} />
+        </LocalApiProvider>
+      </CurrentPersonProvider>,
+    );
+    await listShown();
+    await take(user);
+    await screen.findByRole('status');
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_000);
+    });
+    await screen.findByRole('heading', { level: 1, name: /es tuyo/u });
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000);
+    });
+
+    expect(core.callsTo('/annotation/get_take_result')).toBe(2);
   });
 });
 
@@ -1267,19 +1357,6 @@ describe('what a choice, a banner and a stale room do', () => {
     expect(
       within(dialog).getByText(/no queda espacio libre sobre los 2 GB que PACHA guarda/u),
     ).toBeInTheDocument();
-  });
-
-  it('moves the focus to the heading of the waiting page', async () => {
-    const core = new BatchesCore();
-    core.setup.takeResults = ['NeverReachedCloudStore'];
-    const user = show(core, { settleMs: 0, retryMs: 3_600_000 });
-    await listShown();
-
-    await take(user);
-
-    expect(
-      await screen.findByRole('heading', { level: 1, name: 'PACHA aún no sabe si tu toma contó' }),
-    ).toHaveFocus();
   });
 
   it('marks the take button busy while the take runs and frees it after a refusal', async () => {

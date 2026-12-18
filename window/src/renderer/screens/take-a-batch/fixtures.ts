@@ -7,7 +7,8 @@
  * GB of room above the floor. `BatchesCore` answers the operations of the screen as the real
  * core does: a list refused while an assignment is open, a take refused by one of four
  * exceptions, a result that the cloud store confirms after some reads, and the media of the new
- * assignment that still wait.
+ * assignment that still wait. The review batches of UC-01 V1 are three, one that nobody holds
+ * and two that other experts hold.
  */
 
 import type { components } from '../../../shared/api/schema.ts';
@@ -26,6 +27,15 @@ type Schemas = components['schemas'];
 
 /** The invented annotator who takes the batches. */
 export const ANNOTATOR = personId('4d2c9a71-6b3e-4f08-a5d1-7c8e0b2f9a63');
+
+/** The same invented person when she holds the expert role and takes review batches (UC-01 V1). */
+export const EXPERT = ANNOTATOR;
+
+/** The invented experts who hold review batches. */
+export const HOLDERS = [
+  '5e3dab82-7c4f-4a19-b6e2-8d9f1c3a0b74',
+  '6f4ebc93-8d50-4b2a-87f3-9ea02d4b1c85',
+] as const;
 
 const GIB = 1024 ** 3;
 
@@ -118,6 +128,72 @@ export const OFFERS: readonly Schemas['BatchOffer'][] = [
 ];
 
 /**
+ * Builds the doubtful fields of a review batch: one field for each number in the list, which is
+ * the answers that the field still needs.
+ *
+ * @param seed - Tells the batches apart in the identifiers.
+ * @param needs - The answers that each field still needs.
+ * @returns The fields, each on a sequence of its own.
+ */
+function doubtfulOf(seed: number, needs: readonly number[]): Schemas['DoubtfulFieldNeed'][] {
+  const tail = (index: number): string =>
+    `${String(seed)}${String(index).padStart(3, '0')}`.padStart(12, '0');
+  return needs.map((answers, index) => ({
+    sequence: `00000000-0000-4000-8000-${tail(index)}`,
+    field: `ffffffff-0000-4000-8000-${tail(index)}`,
+    answers_still_needed: answers,
+  }));
+}
+
+/**
+ * Builds a review offer from the few fields that a scene changes.
+ *
+ * @param code - The batch's code.
+ * @param seed - Tells the batches apart in their identifiers.
+ * @param needs - The answers that each doubtful field still needs.
+ * @param holders - The experts who hold the batch.
+ * @returns The offer.
+ */
+export function reviewOfferOf(
+  code: string,
+  seed: number,
+  needs: readonly number[],
+  holders: readonly string[] = [],
+): Schemas['ReviewBatchOffer'] {
+  const doubtful = doubtfulOf(seed, needs);
+  return {
+    batch: `dddddddd-0000-4000-8000-${String(seed).padStart(12, '0')}`,
+    code,
+    survey: SURVEY_ID,
+    period: { start: '2025-07-01', end: '2025-07-20' },
+    doubtful_fields: doubtful,
+    holders: [...holders],
+    assignment:
+      holders.length === 0 ? null : `eeeeeeee-1111-4000-8000-${String(seed).padStart(12, '0')}`,
+    fields_left: doubtful.length,
+  };
+}
+
+/** The review batch that nobody holds: 62 doubtful fields, 40 needing one answer and 22 two. */
+export const REVIEW_NOBODY = reviewOfferOf('RIV25-2001-c4d1', 1, [
+  ...Array.from({ length: 40 }, () => 1),
+  ...Array.from({ length: 22 }, () => 2),
+]);
+
+/** A review batch that one other expert holds. */
+export const REVIEW_HELD = reviewOfferOf('RIV25-2002-9e0a', 2, [1, 1, 2], [HOLDERS[0]]);
+
+/** A review batch that two other experts hold, with one doubtful field that needs no answer. */
+export const REVIEW_TWO = reviewOfferOf('RIV25-2003-77b2', 3, [0], HOLDERS);
+
+/** The review batches as the core gives them, with the held ones first: the screen sorts them. */
+export const REVIEW_OFFERS: readonly Schemas['ReviewBatchOffer'][] = [
+  REVIEW_HELD,
+  REVIEW_TWO,
+  REVIEW_NOBODY,
+];
+
+/**
  * Counts the offers of each chip as the core does: a night batch has more than half of its media
  * at night, and every other batch is a day batch.
  *
@@ -176,8 +252,12 @@ const DEFAULT_MEDIA = Math.round(0.6 * GIB);
 export interface CoreSetup {
   /** The batches on offer, with no filter. */
   offers: readonly Schemas['BatchOffer'][];
+  /** The review batches on offer (UC-01 V1). */
+  reviewOffers: readonly Schemas['ReviewBatchOffer'][];
   /** The unfinished annotation assignment of the person, which refuses the list (E1). */
   open: Schemas['AssignmentSummary'] | undefined;
+  /** The unfinished review assignment of the person, which refuses the review list (E1). */
+  openReview: Schemas['AssignmentSummary'] | undefined;
   /** Whether every call is an act outside the person's roles (E4 at the list). */
   refuseRole: boolean;
   /** Whether the cloud store does not answer, which refuses the list and the take (E6). */
@@ -202,7 +282,9 @@ export interface CoreSetup {
 export function mainFlowSetup(): CoreSetup {
   return {
     offers: OFFERS,
+    reviewOffers: REVIEW_OFFERS,
     open: undefined,
+    openReview: undefined,
     refuseRole: false,
     cloudDown: false,
     takeRefusal: undefined,
@@ -237,6 +319,25 @@ export function assignmentOf(
   };
 }
 
+/** The assignment that a take of a review batch issues. */
+export function reviewAssignmentOf(
+  offer: Schemas['ReviewBatchOffer'],
+  mediaSize: number = DEFAULT_MEDIA,
+): Schemas['AssignmentSummary'] {
+  const sequences = new Set(offer.doubtful_fields.map((field) => field.sequence)).size;
+  return {
+    assignment: ASSIGNMENT_ID,
+    batch: offer.batch,
+    code: offer.code,
+    holder: EXPERT,
+    kind: 'review',
+    media_size: mediaSize,
+    sequence_count: sequences,
+    sequences_left: sequences,
+    state: 'Issued',
+  };
+}
+
 function done<P extends OperationPath>(answer: unknown): OperationResult<P> {
   return { outcome: CallOutcome.Done, answer } as OperationResult<P>;
 }
@@ -249,7 +350,7 @@ function refused<P extends OperationPath>(status: number, body: unknown): Operat
 }
 
 /**
- * A fake core that answers the six operations of the screen from a setup that a test may change.
+ * A fake core that answers the operations of the screen from a setup that a test may change.
  *
  * The core keeps what the real one keeps: the batch the person took, which later reads of her
  * open assignment return, and the number of reads of the take's result.
@@ -260,6 +361,7 @@ export class BatchesCore implements LocalApi {
   readonly #calls: RecordedCall[] = [];
   readonly #listeners = new Set<(list: ShellList) => void>();
   #taken: Schemas['BatchOffer'] | undefined;
+  #takenReview: Schemas['ReviewBatchOffer'] | undefined;
   #results = 0;
 
   /**
@@ -314,6 +416,18 @@ export class BatchesCore implements LocalApi {
         const filter = input['filter'] as Schemas['BatchFilter'];
         return done(recommended(setup.offers.filter((offer) => matches(offer, filter))));
       }
+      case '/annotation/list_offered_review_batches': {
+        if (setup.refuseRole) {
+          return refused(403, { exception: 'ActOutsideRole' });
+        }
+        if (setup.cloudDown) {
+          return refused(503, { exception: 'CloudStoreUnavailable' });
+        }
+        if (setup.openReview !== undefined || this.#takenReview !== undefined) {
+          return refused(409, { exception: 'AssignmentStillOpen' });
+        }
+        return done(setup.reviewOffers);
+      }
       case '/annotation/get_offer_counts':
         return done(countsOf(setup.offers));
       case '/annotation/get_room_check': {
@@ -331,6 +445,7 @@ export class BatchesCore implements LocalApi {
           return refused(409, { exception: setup.takeRefusal });
         }
         this.#taken = setup.offers.find((offer) => offer.batch === input['batch']);
+        this.#takenReview = setup.reviewOffers.find((offer) => offer.batch === input['batch']);
         return done(undefined);
       }
       case '/annotation/get_take_result': {
@@ -341,10 +456,19 @@ export class BatchesCore implements LocalApi {
         // she holds no assignment (UC-01 E8).
         if (results[index] === 'AnotherTakeCameFirst') {
           this.#taken = undefined;
+          this.#takenReview = undefined;
         }
         return done(results[index]);
       }
       case '/annotation/get_open_assignment': {
+        if (input['kind'] === 'review') {
+          if (setup.openReview !== undefined) {
+            return done(setup.openReview);
+          }
+          return done(
+            this.#takenReview === undefined ? null : reviewAssignmentOf(this.#takenReview),
+          );
+        }
         if (setup.open !== undefined) {
           return done(setup.open);
         }

@@ -12,6 +12,7 @@ import type { components } from '../../../shared/api/schema.ts';
 import { Badge, BadgeTone } from '../../components/Badge.tsx';
 import { Button, ButtonSize, ButtonVariant } from '../../components/Button.tsx';
 import { Glyph } from '../../components/icons.tsx';
+import { Figure } from './Figure.tsx';
 import type { Names } from './reading.ts';
 import {
   type BatchOffer,
@@ -41,23 +42,6 @@ const DIFFICULTY_TONES = {
   Medium: BadgeTone.Warning,
   Hard: BadgeTone.Error,
 } as const;
-
-interface FigureProps {
-  readonly label: string;
-  readonly children: ReactNode;
-  readonly note?: string | undefined;
-}
-
-// One label over one value, with an optional line of 12 px under it.
-function Figure({ label, children, note }: FigureProps): ReactNode {
-  return (
-    <div className="offer-figure">
-      <dt className="offer-figure__label">{label}</dt>
-      <dd className="offer-figure__value">{children}</dd>
-      {note === undefined ? null : <dd className="offer-figure__note">{note}</dd>}
-    </div>
-  );
-}
 
 /** What the pane shows and does. */
 export interface OfferDetailProps {
