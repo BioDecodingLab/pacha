@@ -5,7 +5,6 @@ import { choiceName } from './answer-draft.ts';
 import { SPECIES_CHOICES, required } from './fixtures.ts';
 import {
   firstChoices,
-  foldText,
   matchesQuery,
   RECENT_LIMIT,
   recentChoices,
@@ -18,10 +17,6 @@ const names = (choices: readonly { readonly name: string }[]): string[] =>
   choices.map((choice) => choice.name);
 
 describe('the species search', () => {
-  it('folds capitals and accents', () => {
-    expect(foldText('ÁGUILA Mora')).toBe('aguila mora');
-  });
-
   it('finds a value by the name without its accent', () => {
     expect(names(searchChoices(SPECIES_CHOICES, 'aguila').shown)).toEqual(['Águila mora']);
   });

@@ -23,6 +23,11 @@
   background: var(--color-estados-exito);
 }
 
+/* A picture of the frame's own takes the circle's place and has no fill of its own. */
+.empty-state__illustration {
+  display: inline-flex;
+}
+
 .empty-state__title,
 .empty-state__text {
   margin: 0;

@@ -7,10 +7,7 @@ import type { ReactNode } from 'react';
 
 import './empty-state.css';
 
-/** What an empty state shows. */
-export interface EmptyStateProps {
-  /** The icon in the green circle; the title carries the meaning. */
-  readonly icon: ReactNode;
+interface EmptyStateBase {
   /** What is missing, such as «Por ahora no hay lotes para ti». */
   readonly title: string;
   /** The level of the title in the screen's outline of headings. */
@@ -22,14 +19,32 @@ export interface EmptyStateProps {
 }
 
 /**
+ * What an empty state shows: the icon in the green circle, or a picture of the frame's own, such
+ * as the three tiles of «Todavía no hay modelos» [136:13650], never both.
+ */
+export type EmptyStateProps =
+  | (EmptyStateBase & {
+      /** The icon in the green circle; the title carries the meaning. */
+      readonly icon: ReactNode;
+      readonly illustration?: never;
+    })
+  | (EmptyStateBase & {
+      /** The picture that replaces the circle; it is decorative, and the title carries the meaning. */
+      readonly illustration: ReactNode;
+      readonly icon?: never;
+    });
+
+/**
  * Draws the empty state, centred in its card.
  *
- * @param props - The icon, the title and its level, the explanation and the action. A title of
- *     level 1 serves a screen that holds nothing else, such as the frame's wait for the core.
+ * @param props - The icon or the illustration, the title and its level, the explanation and the
+ *     action. A title of level 1 serves a screen that holds nothing else, such as the frame's wait
+ *     for the core.
  * @returns A centred column.
  */
 export function EmptyState({
   icon,
+  illustration,
   title,
   headingLevel,
   children,
@@ -38,9 +53,15 @@ export function EmptyState({
   const Heading = `h${String(headingLevel)}` as 'h1' | 'h2' | 'h3' | 'h4';
   return (
     <div className="empty-state">
-      <span className="empty-state__icon" aria-hidden="true">
-        {icon}
-      </span>
+      {illustration === undefined ? (
+        <span className="empty-state__icon" aria-hidden="true">
+          {icon}
+        </span>
+      ) : (
+        <span className="empty-state__illustration" aria-hidden="true">
+          {illustration}
+        </span>
+      )}
       <Heading className="empty-state__title">{title}</Heading>
       <p className="empty-state__text">{children}</p>
       {action}

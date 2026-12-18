@@ -15,6 +15,7 @@ import { NOTICES_SCREEN } from '../screens/background-work/BackgroundWorkTools.t
 import { NoticesScreen } from '../screens/background-work/NoticesScreen.tsx';
 import { CamerasScreen } from '../screens/cameras/Cameras.tsx';
 import { ImportCardScreen } from '../screens/import-card/ImportCardScreen.tsx';
+import { ModelsScreen } from '../screens/models/Models.tsx';
 import { SurveysScreen } from '../screens/surveys/Surveys.tsx';
 import { StartToAnnotate } from '../screens/start-to-annotate/StartToAnnotate.tsx';
 import { ROUTE_LABEL } from '../screens/take-a-batch/texts.ts';
@@ -47,6 +48,11 @@ export interface ScreenRoute {
   readonly group: ScreenGroup;
   /** The entry's Spanish label, which the breadcrumbs and the window's title repeat. */
   readonly label: string;
+  /**
+   * The screen's last crumb when it differs from the label, as the Figma's «Modelos › Registro»
+   * for the entry «Modelos» (frame 60:4739); the label serves when absent.
+   */
+  readonly crumb?: string | undefined;
   /** A decorative icon of 20 by 20 px; the label carries the meaning. */
   readonly icon: ReactNode;
   /** The screen, which reaches the core through useLocalApi. */
@@ -87,6 +93,14 @@ export const ROUTES: readonly ScreenRoute[] = [
     label: 'Tarjetas y medios',
     icon: <Glyph name="stack" />,
     Screen: ImportCardScreen,
+  },
+  {
+    id: screenId('modelos'),
+    group: ScreenGroup.Models,
+    label: 'Modelos',
+    crumb: 'Registro',
+    icon: <Glyph name="brain" />,
+    Screen: ModelsScreen,
   },
   // The bell of the top bar opens the notices, and the Figma's sidebar has no entry for them
   // (frame 128:13338).
@@ -156,12 +170,13 @@ export class RouteTable {
  *
  * The Figma's top bars show the group before the screen, as in «Coordinar › Lotes», except for
  * the person's own work, where «Inicio» and «Anotar» stand alone. A group has no screen of its
- * own, so its crumb is text, never a link.
+ * own, so its crumb is text, never a link. A route that sets `crumb` names its screen by it,
+ * as «Modelos › Registro» does.
  *
  * @param route - The screen on view.
  * @returns The crumbs, the screen's own last.
  */
 export function trailOf(route: ScreenRoute): readonly Crumb[] {
-  const screen: Crumb = { label: route.label };
+  const screen: Crumb = { label: route.crumb ?? route.label };
   return route.group === ScreenGroup.MyWork ? [screen] : [{ label: route.group }, screen];
 }
