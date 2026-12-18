@@ -65,6 +65,7 @@ export function offerOf(
     code,
     survey: SURVEY_ID,
     deployments: ['22222222-3333-4444-8555-666666666601'],
+    deployment_codes: ['RIV03 CAM 031 2025-06-20'],
     cameras: [CAMERA_IDS.RIV03],
     period: { start: '2025-06-20', end: '2025-06-25' },
     sequences_left: 24,

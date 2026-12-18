@@ -15267,6 +15267,8 @@ export interface components {
             carries_proposals: boolean;
             /** Code */
             code: string;
+            /** Deployment Codes */
+            deployment_codes: string[];
             /** Deployments */
             deployments: string[];
             /** Difficulty */

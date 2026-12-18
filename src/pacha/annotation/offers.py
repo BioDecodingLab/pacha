@@ -14,6 +14,7 @@ from typing import Final
 from pacha.shared_kernel.dtos import BatchOffer
 from pacha.shared_kernel.enumerations import BatchFilter, RecommendationCriterion
 from pacha.shared_kernel.identifiers import AssignmentId, BatchCode, BatchId, PersonId
+from pacha.shared_kernel.values import alphabetical_key
 
 OWN_MEDIAN_FROM: Final = 30
 """The timed sequences of one kind after which her own median replaces the organisation's."""
@@ -90,6 +91,23 @@ def held_here(total_size: int, local_size: int) -> bool:
         True when the batch has media and the local store keeps all of them.
     """
     return 0 < total_size == local_size
+
+
+def sort_alphabetically(codes: Iterable[str]) -> tuple[str, ...]:
+    """Put the codes of a batch's deployments in alphabetical order (UC-01 main.2).
+
+    The window shows the codes as a list, and every computer must show one batch's deployments in
+    the same order, whatever order the files gave them. Case and accents do not decide, so
+    «st09» stands beside «ST09», and the code's own text orders two codes that otherwise tie.
+    A code that comes twice stays twice.
+
+    Args:
+        codes: The code of each deployment of the batch.
+
+    Returns:
+        The codes in alphabetical order.
+    """
+    return tuple(sorted(codes, key=lambda code: (alphabetical_key(code), code)))
 
 
 @dataclass(frozen=True)

@@ -8,7 +8,7 @@ tasks will (D-1056).
 
 import datetime as dt
 import uuid
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Final
 
@@ -30,6 +30,12 @@ from tests.support.take import Offer, Scene
 SURVEY: Final = SurveyId(uuid.UUID(int=26))
 """The survey of every sequence that a scene describes, the one of proposed_annotation."""
 
+DEPLOYMENT: Final = DeploymentId(uuid.UUID(int=8))
+"""The deployment of every sequence that a scene describes, unless a test names others."""
+
+DEPLOYMENT_CODE: Final = "ST07 CAM 009 2030-01-01"
+"""The code of that deployment."""
+
 MEDIA_BYTES: Final = 1_000_000
 """The size of each batch's media, unless a test gives another."""
 
@@ -48,7 +54,12 @@ class OfferScene:
     scene: Scene
 
     def describe(
-        self, sequences: Iterable[SequenceId], *, night: bool = False, proposals: bool = False
+        self,
+        sequences: Iterable[SequenceId],
+        *,
+        night: bool = False,
+        proposals: bool = False,
+        deployments: Mapping[DeploymentId, str] | None = None,
     ) -> None:
         """Tell the fake reads the facts of some sequences, one medium each.
 
@@ -56,14 +67,20 @@ class OfferScene:
             sequences: The sequences.
             night: Whether their media were taken at night.
             proposals: Whether the model ran on them, so that they carry a proposal.
+            deployments: The deployments that the sequences come from, each with its code, in the
+                order that the sequences take them in turn; without it, every sequence comes from
+                one deployment.
         """
+        stood = deployments or {DEPLOYMENT: DEPLOYMENT_CODE}
+        self.scene.world.reads.codes.update(stood)
+        turns = list(stood)
         for number, sequence in enumerate(sequences):
             self.scene.world.reads.facts[sequence] = SequenceFacts(
                 sequence=sequence,
                 survey=SURVEY,
                 station=StationId(uuid.UUID(int=7)),
                 station_code="ST07",
-                deployment=DeploymentId(uuid.UUID(int=8)),
+                deployment=turns[number % len(turns)],
                 camera=CameraId(uuid.UUID(int=9)),
                 card="ST07_R1",
                 card_id=CardId(uuid.UUID(int=10)),

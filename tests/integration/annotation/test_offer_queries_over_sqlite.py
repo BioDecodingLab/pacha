@@ -34,11 +34,12 @@ def test_a_counted_take_reads_back_from_the_reopened_file(tmp_path: Path) -> Non
         offer = scene.batch(sequences=3)
         other = scene.batch(sequences=2)
         scene.take(ada, offer)
-        facts = dict(world.reads.facts)
+        facts, codes = dict(world.reads.facts), dict(world.reads.codes)
     # Act: a second opening of the same folder answers from the file's rows.
     with PartitionWorld.open(tmp_path) as reopened:
         reopened.people.give(ada, Role.ANNOTATOR)
         reopened.reads.facts.update(facts)
+        reopened.reads.codes.update(codes)
         service = reopened.service
         held = service.get_open_assignment(ada, AssignmentKind.ANNOTATION)
         result = service.get_take_result(ada, offer.batch)

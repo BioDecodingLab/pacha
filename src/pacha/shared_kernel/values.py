@@ -9,6 +9,7 @@ tools/skeletons writes this file from the conceptual model and the class diagram
 """
 
 import datetime as dt
+import unicodedata
 from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -38,6 +39,23 @@ from pacha.shared_kernel.identifiers import (
 
 HEIGHT_BAND_METRES: Final = 500
 """The width of the height band that every member sees of a station's altitude (D-874)."""
+
+
+def alphabetical_key(name: str) -> str:
+    """Give the key that sorts a name alphabetically, with case and accents ignored.
+
+    The decomposed form splits «Á» into «A» and its accent, which the key drops, so «Ámbito norte»
+    sorts as «ambito norte». Two names with the same key keep a fixed order only when the caller
+    adds the name itself as a second key.
+
+    Args:
+        name: A name or a code that a person reads in a list.
+
+    Returns:
+        The name without accents and in lower case.
+    """
+    letters = unicodedata.normalize("NFKD", name)
+    return "".join(letter for letter in letters if not unicodedata.combining(letter)).casefold()
 
 
 def height_band_of_altitude(altitude_metres: float | None) -> HeightBand | None:

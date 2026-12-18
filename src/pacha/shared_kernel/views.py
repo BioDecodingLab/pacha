@@ -21,7 +21,6 @@ import datetime as dt
 import json
 import shutil
 import sqlite3
-import unicodedata
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from functools import cache
@@ -181,6 +180,7 @@ from pacha.shared_kernel.values import (
     SequenceFacts,
     SequenceReading,
     TaskInfo,
+    alphabetical_key,
     height_band_of_altitude,
     most_carried,
 )
@@ -490,16 +490,6 @@ def copy_of[M: FrozenModel](kind: type[M], row: Mapping[str, ColumnValue]) -> M:
 def _no_deployment(deployment: DeploymentId) -> str:
     """Say that the Field register's file lacks a deployment, for an UnknownIdentifierError."""
     return f"the Field register holds no deployment {deployment}"
-
-
-def _alphabetical(name: str) -> str:
-    """Give the key that sorts a name alphabetically, with case and accents ignored.
-
-    The decomposed form splits «Á» into «A» and its accent, which the key drops, so «Ámbito norte»
-    sorts as «ambito norte».
-    """
-    letters = unicodedata.normalize("NFKD", name)
-    return "".join(letter for letter in letters if not unicodedata.combining(letter)).casefold()
 
 
 # Each instant keeps a fixed text form in UTC that sorts as the instant does (files.to_column), so
@@ -1595,11 +1585,33 @@ class DeploymentView(ReadOnlyView):
         raise NotImplementedError
 
     def get_code(self, deployment: DeploymentId) -> str:
-        """Reads data that another module offers through this read-only view.
+        """Give the readable code of a deployment, such as ``ST22 CAM 207 2026-10-19``.
 
-        Steps that call it: list_files_in_other_deployment 4.
+        A code names a deployment without its station's place, which an annotator may not read
+        (QA-0), so Annotation's offer names the deployments of each batch by their codes
+        (UC-01 main.2, D-1114). A deleted deployment keeps its code, since the sequences that
+        came from it still name it.
+
+        Steps that call it: list_files_in_other_deployment 4 and, through Annotation's
+        PartitionReads.deployment_code, list_offered_batches 3 and get_offer_counts 3.
+
+        Args:
+            deployment: The deployment, which the Field register holds.
+
+        Returns:
+            The deployment's code, as the Field register's file holds it.
+
+        Raises:
+            UnknownIdentifierError: When the file holds no such deployment, because the caller
+                broke the precondition that it exists.
         """
-        raise NotImplementedError
+        rows = self._owner_file.rows(
+            'SELECT "code" FROM "deployment" WHERE "id" = ?', (to_column(deployment),)
+        )
+        if not rows:
+            raise UnknownIdentifierError(_no_deployment(deployment))
+        ((code,),) = rows
+        return str(code)
 
     def get_deployments(self, deployments: set[DeploymentId] | DeploymentScope) -> list[Deployment]:
         """Reads data that another module offers through this read-only view.
@@ -4314,7 +4326,7 @@ class SurveyView(ReadOnlyView):
         # «Ámbito» after «Bosque», so Python sorts the names alphabetically (MV3 in
         # docs/design/media.md). The name as written, then the identifier, break a tie, so every
         # computer picks the same survey.
-        first = min(named, key=lambda pair: (_alphabetical(pair[0]), *pair))
+        first = min(named, key=lambda pair: (alphabetical_key(pair[0]), *pair))
         return first[0]
 
     def exist(self, filters: AnalysisFilters) -> tuple[object, ...]:
