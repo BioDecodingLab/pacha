@@ -8,7 +8,8 @@ while the core runs (UC-46 main.1, UC-44 main.1). The following parts make that 
 - One ``StoreClock`` asks the three time servers and keeps the computer's error (D-371).
 - This computer's key comes from the secure store before each act (D-580, D-885).
 - The folder rule files each record into the organisation's folders once this computer keeps
-  their folder, and keeps the coordinators' records out of the shared folder (D-354).
+  their folder, keeps the coordinators' records out of the shared folder (D-354), and files each
+  answer to a restricted field into the folder that the field's readers admit (D-955).
 """
 
 from collections.abc import Mapping
@@ -29,8 +30,9 @@ from pacha.local_api.outside import OutsideServices
 from pacha.local_api.shell_releases import UNBUILT
 from pacha.shared_kernel.dtos import SharedFolder
 from pacha.shared_kernel.enumerations import FolderKind
-from pacha.shared_kernel.files import OwnFile
+from pacha.shared_kernel.files import Module, OwnFile
 from pacha.shared_kernel.records import Record
+from pacha.shared_kernel.views import FieldView, OwnerFile
 from pacha.synchronisation.adapters import ADAPTERS
 from pacha.synchronisation.adapters.clock import (
     KeptClockError,
@@ -50,6 +52,7 @@ from pacha.synchronisation.exchange_sources import (
     folders_in,
 )
 from pacha.synchronisation.ports import OrganisationFolderStore
+from pacha.synchronisation.restricted_fields import AnswerFolderRule, FieldReadersSource
 
 
 class KeptFolderRule:
@@ -58,32 +61,38 @@ class KeptFolderRule:
     The rule reads the kept folder at each record, since a founding keeps it while the core runs.
     """
 
-    def __init__(self, kept: OrganisationFolderStore) -> None:
+    def __init__(self, kept: OrganisationFolderStore, fields: FieldReadersSource) -> None:
         """Read the organisation's folder from the module's file.
 
         Args:
             kept: The kept path of «PACHA · name».
+            fields: The readers of each field, which Annotation's ``FieldView`` gives.
         """
         self._kept = kept
+        self._fields = fields
 
     def folders(self) -> Mapping[FolderKind, SharedFolder] | None:
         """Name the organisation's folders by kind.
 
         Returns:
-            The shared and the coordinators' folder, or None before this computer founded or
-            joined an organisation.
+            The shared, the coordinators' and the third folder, or None before this computer
+            founded or joined an organisation.
         """
         root = self._kept.last()
         return None if root is None else folders_in(root)
 
     def folder_of(self, record: Record) -> SharedFolder:
-        """Name the folder of a record by the rule of ``folder_rule_of`` (D-354).
+        """Name the folder of an answer by its field's readers, and of any other record by type.
+
+        ``AnswerFolderRule`` files the answers (D-955) and hands every other record to the rule
+        of ``folder_rule_of`` (D-354).
 
         Args:
             record: The record to file.
 
         Returns:
-            The coordinators' folder for a type that only coordinators read, the shared folder
+            The folder that the field's readers admit for an answer; for any other record, the
+            coordinators' folder for a type that only coordinators read and the shared folder
             otherwise.
 
         Raises:
@@ -93,15 +102,16 @@ class KeptFolderRule:
         if folders is None:
             message = f"record {record.identifier} has no folder before an organisation exists"
             raise OrganisationFolderUnknownError(message)
-        return folder_rule_of(folders).folder_of(record)
+        return AnswerFolderRule(folders, self._fields, folder_rule_of(folders)).folder_of(record)
 
 
-def running_parts(outside: OutsideServices, control: RcloneControl | None) -> PartsOf:
+def running_parts(outside: OutsideServices, control: RcloneControl | None, folder: Path) -> PartsOf:
     """Give the maker of the running core's parts over Synchronisation and membership's file.
 
     Args:
         outside: The services outside PACHA.
         control: The control of the rclone that runs with the core, or None when none runs.
+        folder: PACHA's data folder, whose Annotation file gives the readers of each field.
 
     Returns:
         The maker, which the core calls once that file is open.
@@ -142,7 +152,10 @@ def running_parts(outside: OutsideServices, control: RcloneControl | None) -> Pa
             # every exchange of a coordinator's computer (UC-10 E10, D-595).
             sharing=storage,
         )
-        ports = KernelPorts(None, None, KeptFolderRule(kept), clock, NO_COMPUTER_KEY)
+        # The folder rule reads each field's readers from Annotation's file, opened read-only,
+        # since only Annotation writes its fields (D-1038, D-1057).
+        fields = FieldView(OwnerFile.of(folder, Module.ANNOTATION))
+        ports = KernelPorts(None, None, KeptFolderRule(kept, fields), clock, NO_COMPUTER_KEY)
         keys = ThisComputersKey(own, secrets)
         # Media calls rclone itself for its cloud store and its backup places, so the one store
         # also names each folder for rclone, by the sign-in of the call (D-1050, D-263).
@@ -170,4 +183,4 @@ def open_running_core(  # pylint: disable=too-many-arguments  # One per part tha
     Returns:
         The core, with every subscriber caught up from its checkpoint.
     """
-    return Core.compose(folder, changes, running_parts(outside, control), running)
+    return Core.compose(folder, changes, running_parts(outside, control, folder), running)

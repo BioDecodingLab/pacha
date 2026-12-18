@@ -213,6 +213,24 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
             optional("items_high_since", "TEXT", "Optional[DateTime] (D-890): told"),
         ),
     ),
+    # The first act in arrival order that admits experts and specialists to a field and that
+    # Annotation counts names the computer that makes the third folder. The rows stay through a
+    # replay, so that computer makes the folder once (C52 of D-1079).
+    Addition(
+        "third_folder_act",
+        "the planner's ruling of 17 December 2026 under D-1114: the computer whose key "
+        "signed the first act that admits experts and specialists makes the third folder "
+        "(D-955)",
+        (
+            required("record", "TEXT", "RecordId: an act that admits experts and specialists"),
+            required("computer_key", "TEXT", "ComputerKeyId: the key that signed it"),
+            # The act's arrival stamp, which with its record orders it beside an act that
+            # lands late (D-1091).
+            required("arrival_stamp", "TEXT", "DateTime (D-371): the later stamp of its file"),
+            flag("made", "bool: this computer made the folder while this act named its maker"),
+        ),
+        key=("record",),
+    ),
     # The list of background work keeps each task; this row ties a card to its task, so
     # the next run goes on with the same task and a cancelled card waits for its restart
     # (UC-50 V1.2, V5; D-575, D-936).

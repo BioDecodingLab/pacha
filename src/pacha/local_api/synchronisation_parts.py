@@ -12,7 +12,7 @@ from pacha.local_api.media_parts import media_view
 from pacha.local_api.stand_ins import PersonActivityNotBuilt
 from pacha.media.shared_copies import shared_copy_of
 from pacha.shared_kernel.files import Module
-from pacha.shared_kernel.views import AssignmentView, OwnerFile
+from pacha.shared_kernel.views import AssignmentView, FieldView, OwnerFile
 from pacha.synchronisation.adapters import ADAPTERS as SYNCHRONISATION_ADAPTERS
 from pacha.synchronisation.adapters.disk_lock import OsDiskLock
 from pacha.synchronisation.domain import LocalSettings
@@ -51,6 +51,9 @@ def synchronisation_wiring(parts: ComposedModule) -> Synchronisation:
             secrets=secrets,
             services=parts.exchange,
             outgoing=parts.folder / OUTGOING_FOLDER,
+            # The third folder follows only an act that Annotation counts, so the exchange reads
+            # Annotation's judgement from its file, opened read-only (D-955, D-1057).
+            fields=FieldView(OwnerFile.of(parts.folder, Module.ANNOTATION)),
             notices=parts.notices,
             # The upload reads the card files through Media's view and writes a GPS photo's
             # shared copy with Media's own function, so both modules make the same bytes

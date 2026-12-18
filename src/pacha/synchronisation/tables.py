@@ -357,6 +357,18 @@ TABLES: Final = Tables(
             ") STRICT"
         ),
         (
+            'CREATE TABLE "third_folder_act" (\n'
+            "  -- RecordId: an act that admits experts and specialists\n"
+            '  "record" TEXT NOT NULL PRIMARY KEY,\n'
+            '  "computer_key" TEXT NOT NULL, -- ComputerKeyId: the key that signed it\n'
+            "  -- DateTime (D-371): the later stamp of its file\n"
+            '  "arrival_stamp" TEXT NOT NULL,\n'
+            "  -- bool: this computer made the folder while this act named its maker\n"
+            '  "made" INTEGER NOT NULL\n'
+            '    CHECK ("made" IN (0, 1))\n'
+            ") STRICT"
+        ),
+        (
             'CREATE TABLE "upload_task" (\n'
             "  -- CardId: the card whose files the task uploads\n"
             '  "card" TEXT NOT NULL PRIMARY KEY,\n'

@@ -7,6 +7,7 @@ room of the drive that holds the folder from that drive's root, as the store rea
 """
 
 import dataclasses
+import uuid
 from collections.abc import Mapping
 from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 from typing import Final
@@ -17,6 +18,8 @@ from pacha.local_api.core import FOLDER_TABLE
 from pacha.local_api.no_record_file_read import OrganisationFolderUnknownError
 from pacha.local_api.running import KeptFolderRule, running_parts
 from pacha.shared_kernel.dtos import SharedFolder
+from pacha.shared_kernel.enumerations import FieldReaders
+from pacha.shared_kernel.identifiers import ObservationFieldId
 from pacha.synchronisation.adapters.key_store import KeyringSecretStore
 from pacha.synchronisation.adapters.organisation_folder import KeptOrganisationFolder
 from pacha.synchronisation.adapters.rclone import RcloneControl
@@ -26,33 +29,49 @@ from pacha.synchronisation.tables import open_own_file
 from tests.support.network_drive import FakeNetworkDrives
 from tests.support.outside import NO_OUTSIDE
 from tests.support.records import sample_record
-from tests.support.synchronisation import FakeOrganisationFolders, InMemoryKeyring
+from tests.support.synchronisation import (
+    FakeFieldReaders,
+    FakeOrganisationFolders,
+    InMemoryKeyring,
+)
 
 _ROOT: Final = "mnt/office/Proyectos/PACHA · Invented Cloud Forest Group"
 _SHARED: Final = SharedFolder(folder=f"{_ROOT}/shared", shared_by="")
 _COORDINATORS: Final = SharedFolder(folder=f"{_ROOT}/coordinators", shared_by="")
+_NO_FIELDS: Final = FakeFieldReaders()
 
 
 def test_no_record_has_a_folder_before_this_computer_founds_or_joins() -> None:
-    rule = KeptFolderRule(FakeOrganisationFolders())
+    rule = KeptFolderRule(FakeOrganisationFolders(), _NO_FIELDS)
 
     with pytest.raises(OrganisationFolderUnknownError, match="no folder"):
         rule.folder_of(sample_record())
 
 
 def test_a_record_for_coordinators_goes_to_their_folder_and_any_other_to_the_shared() -> None:
-    rule = KeptFolderRule(FakeOrganisationFolders(root=_ROOT))
+    rule = KeptFolderRule(FakeOrganisationFolders(root=_ROOT), _NO_FIELDS)
     for_coordinators = min(FOLDER_TABLE)
 
     assert rule.folder_of(sample_record(record_type=for_coordinators)) == _COORDINATORS
-    assert rule.folder_of(sample_record(record_type="Answer")) == _SHARED
+    assert rule.folder_of(sample_record(record_type="Person")) == _SHARED
+
+
+def test_an_answer_to_a_field_kept_to_coordinators_goes_to_their_folder() -> None:
+    field = ObservationFieldId(uuid.UUID("0190f2a4-7c3e-7d1a-9b2c-3d4e5f607182"))
+    rule = KeptFolderRule(
+        FakeOrganisationFolders(root=_ROOT),
+        FakeFieldReaders({field: FieldReaders.COORDINATORS_ONLY}),
+    )
+    answer = sample_record().model_copy(update={"body": {"field": str(field)}})
+
+    assert rule.folder_of(answer) == _COORDINATORS
 
 
 @pytest.mark.parametrize("record_type", ["MisplacedCopyRemoval", "FolderAccessRemoval"])
 def test_a_removal_from_the_store_goes_to_the_coordinators_folder(record_type: str) -> None:
     # A removed copy names a file of the coordinators' folder, and a removed access names who
     # could open it; only coordinators read that folder (D-877, D-970).
-    rule = KeptFolderRule(FakeOrganisationFolders(root=_ROOT))
+    rule = KeptFolderRule(FakeOrganisationFolders(root=_ROOT), _NO_FIELDS)
 
     removal = sample_record(record_type=record_type)
 
@@ -61,7 +80,7 @@ def test_a_removal_from_the_store_goes_to_the_coordinators_folder(record_type: s
 
 def test_the_rule_reads_the_folder_that_a_founding_kept_while_the_core_ran() -> None:
     kept = FakeOrganisationFolders()
-    rule = KeptFolderRule(kept)
+    rule = KeptFolderRule(kept, _NO_FIELDS)
 
     kept.keep(_ROOT)
 
@@ -92,7 +111,7 @@ def test_the_exchange_checks_uploaded_media_with_the_store_s_hashes_in_the_kept_
 ) -> None:
     monkeypatch.setattr("keyring.get_keyring", InMemoryKeyring)
     with open_own_file(tmp_path) as own:
-        exchange = running_parts(NO_OUTSIDE, None)(own).exchange
+        exchange = running_parts(NO_OUTSIDE, None, tmp_path)(own).exchange
 
     # The one store answers both for the files and for their hashes, and the media go into the
     # organisation's folder that the founding or the joining kept (D-584, D-227).
@@ -139,7 +158,7 @@ def test_the_exchange_reads_the_room_of_the_folder_from_the_root_of_its_drive(
     control = _RoomControl()
     outside = dataclasses.replace(NO_OUTSIDE, drives=FakeNetworkDrives([drive]))
     with open_own_file(tmp_path) as own:
-        room = running_parts(outside, control)(own).exchange.room
+        room = running_parts(outside, control, tmp_path)(own).exchange.room
 
     # Windows reads «/» as the root of the current drive only, so rclone must read the room of
     # drive Z: from «Z:/», or the reserve never holds an answer back there (D-891).
@@ -159,7 +178,7 @@ def test_the_exchange_reads_who_can_open_a_folder_from_the_drive_s_own_permissio
         NO_OUTSIDE, drives=FakeNetworkDrives([PurePath(tmp_path / "drive")])
     )
     with open_own_file(tmp_path) as own:
-        sharing = running_parts(outside, None)(own).exchange.sharing
+        sharing = running_parts(outside, None, tmp_path)(own).exchange.sharing
 
     # The access check of every exchange reads the storage that the core hands it, so a folder
     # open to everyone else on the office's drive reaches the check (UC-10 E10, D-812).

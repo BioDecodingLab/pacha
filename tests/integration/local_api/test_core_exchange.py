@@ -58,7 +58,7 @@ from tests.support.core_founding import found_on_network_drive, world_services
 from tests.support.exchange_world import Computer, World, world_in
 from tests.support.membership import person_of, put
 from tests.support.module_files import ModuleFiles
-from tests.support.synchronisation import InMemoryKeyring
+from tests.support.synchronisation import FakeFieldReaders, InMemoryKeyring
 
 if TYPE_CHECKING:
     from pydantic import JsonValue
@@ -218,7 +218,9 @@ def _with_kept_folder(services: ExchangeServices) -> tuple[ExchangeServices, Fol
     # folder alone until task S2-LIST, and files a record that only coordinators read into the
     # coordinators' folder (D-354, D-970).
     kept = _KeptRoot(_ROOT)
-    return dataclasses.replace(services, folders=KeptFolders(kept), kept=kept), KeptFolderRule(kept)
+    return dataclasses.replace(services, folders=KeptFolders(kept), kept=kept), KeptFolderRule(
+        kept, FakeFieldReaders()
+    )
 
 
 def test_the_core_sends_the_founding_and_hands_on_what_another_computer_sent(
