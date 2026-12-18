@@ -76,6 +76,22 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         ),
         key=("record",),
     ),
+    # Each Person record that gives a display name keeps one row with its place in the record
+    # series, so that of two equal names the one whose record comes first counts on every
+    # computer (D-933, D-1091). A refused record keeps its row, marked refused, so that handing
+    # it again as waiting gives it no place back (D-370, C52 of D-1079).
+    Addition(
+        "display_name_record",
+        "task Q-S7-NAMES under D-1114: get_display_name_conflict orders two equal display names "
+        "by the record series (D-933)",
+        (
+            required("record", "TEXT", "RecordId: the Person record that gives the name"),
+            required("person", "TEXT", "PersonId: the person whom the record names"),
+            optional("arrived_at", "TEXT", "Optional[DateTime] (D-371): empty while it waits"),
+            flag("refused", "bool: the arrival check refused the record (D-370)"),
+        ),
+        key=("record",),
+    ),
     Addition(
         "exchange_log",
         _EXCHANGE,

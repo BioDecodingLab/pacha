@@ -29,6 +29,7 @@ from pacha.synchronisation import (
     transfer_restarts,
     weights,
 )
+from pacha.synchronisation.display_names import PersonHandler
 from pacha.synchronisation.store import MembershipRows
 
 
@@ -182,9 +183,7 @@ HANDLERS: Final[Mapping[str, AnyHandlerFactory[OwnFile]]] = MappingProxyType(
         records.ORGANISATION: _handler(
             records.OrganisationBody, lambda rows, _record, body: rows.put_organisation(body)
         ),
-        records.PERSON: _handler(
-            records.PersonBody, lambda rows, _record, body: rows.put_person(body)
-        ),
+        records.PERSON: PersonHandler,
         records.ROLE_GRANT: _handler(
             records.RoleGrantBody,
             lambda rows, record, body: rows.put_role_grant(
@@ -253,6 +252,7 @@ _DERIVED_TABLES: Final = (
     "blanking_act",
     "model_weights",
     "confidentiality_commitment",
+    "display_name_record",
 )
 REBUILT: Final[Mapping[str, DerivedRows]] = MappingProxyType(
     dict.fromkeys(_DERIVED_TABLES, EVERY_ROW)

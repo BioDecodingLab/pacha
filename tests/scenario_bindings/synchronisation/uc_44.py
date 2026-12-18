@@ -12,13 +12,10 @@ more flows adds its part's import and its table to ``_PARTS``. The following par
   E15, her key registration comes from an account that is not her contact.
 - uc_44_folders binds E5, the founding record carries no valid signature of its founder; and E12,
   no shared folder with a founding record matches her join code.
-
-Every other flow reports pending and names the task that binds it, each flow named by its title
-in UC-44:
-
-- Q-S7-NAMES binds E13, two members took the same display name, and orders the clash by the
+- uc_44_names binds E13, two members took the same display name, and orders the clash by the
   record series (D-933).
-- SW2 binds the other flows.
+
+Every other flow reports pending and names SW2, the task that binds it.
 """
 
 from collections.abc import Iterator
@@ -30,6 +27,7 @@ from tests.scenario_bindings.synchronisation import (
     uc_44_folders,
     uc_44_invited,
     uc_44_join,
+    uc_44_names,
     uc_44_refusals,
 )
 from tests.scenario_bindings.synchronisation.uc_44_world import SignUpWorld, Steps
@@ -39,15 +37,14 @@ _PARTS: Final[tuple[Steps, ...]] = (
     uc_44_join.JOIN,
     uc_44_refusals.REFUSALS,
     uc_44_folders.FOLDERS,
+    uc_44_names.NAMES,
 )
 """The tables of the parts of the binding."""
 
 # The task that binds each flow that no part binds yet, as the planner split UC-44 (D-1114). A
 # flow absent from the table waits for SW2, so a flow that the QA agent adds later still names a
 # task.
-_TASK_OF_FLOW: Final[dict[str, str]] = {
-    "E13": "Q-S7-NAMES",
-}
+_TASK_OF_FLOW: Final[dict[str, str]] = {}
 _OTHER_FLOWS_TASK: Final = "SW2"
 
 
@@ -58,7 +55,7 @@ def _task_of_flow(flow: str) -> str:
         flow: The flow of the scenario's tag, such as V4 or E13.
 
     Returns:
-        The task's key on the board, such as Q-S7-NAMES.
+        The task's key on the board, such as SW2.
     """
     return _TASK_OF_FLOW.get(flow, _OTHER_FLOWS_TASK)
 

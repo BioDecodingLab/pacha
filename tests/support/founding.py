@@ -41,7 +41,7 @@ from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.services import OUTBOX_FILE, OneFolder, RecordOutbox
 from pacha.synchronisation.assignments import OpenAssignments
 from pacha.synchronisation.domain import LocalSettings
-from pacha.synchronisation.exchange_sources import FolderList, ThisComputersWaiting
+from pacha.synchronisation.exchange_sources import ExchangeRun, FolderList, ThisComputersWaiting
 from pacha.synchronisation.records import FOUNDING_RECORD
 from pacha.synchronisation.service import Collaborators, Synchronisation
 from pacha.synchronisation.subscriber import SynchronisationSubscriber
@@ -255,7 +255,7 @@ class FoundingWorld:  # pylint: disable=too-many-instance-attributes  # One hand
 
 
 @contextmanager
-def founding_world(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One argument for each part of a computer that a test may prepare.
+def founding_world(  # noqa: PLR0913  # pylint: disable=too-many-arguments,too-many-locals  # One argument for each part of a computer that a test may prepare.
     folder: Path,
     *,
     locale: str | None = "en_US",
@@ -265,6 +265,7 @@ def founding_world(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # On
     organisation_root: str | None = None,
     console: ConsoleScript | None = None,
     clock: FakeClock | None = None,
+    exchange: ExchangeRun | None = None,
 ) -> Iterator[FoundingWorld]:
     """Open a computer in a folder, and close its files when the block ends.
 
@@ -279,6 +280,8 @@ def founding_world(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # On
         console: What the provider answers; the default script has no account, no folder and a
             storage that answers.
         clock: The trusted clock; the default starts at the clock's invented instant.
+        exchange: The exchange that ``synchronise`` runs; the default fails the test, since most
+            tests compose none.
 
     Yields:
         The world.
@@ -302,7 +305,7 @@ def founding_world(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # On
             bus=bus,
             assignments=FakeOpenAssignments() if assignments is None else assignments,
             disk_lock=disk_lock,
-            exchange=NoExchange(),
+            exchange=NoExchange() if exchange is None else exchange,
             activity=activity,
             # The queries read this computer's records that have not arrived from the outbox
             # and the module's file, as the composed core does (D-1091).

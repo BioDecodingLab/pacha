@@ -992,16 +992,14 @@ class Synchronisation:
         mine = self._find_person(person).display_name
         if mine is None:
             return None
-        # Two computers may each let one member take a name before either hears of the other, and
-        # the member whose record comes first counts (I-01). The rows order people by identifier,
-        # a UUID version 7 that starts with the time of her record, and give the first other
-        # member who holds the name, so only an earlier one clashes with hers (UC-44 E13). A person
-        # who adopts a name after her record keeps her earlier identifier, so task Q-S7-NAMES
-        # replaces this order with the order of the record series that D-933 gives.
-        other = self._find_person_with_display_name(mine, other_than=person)
-        if other is None or other.id.bytes > person.bytes:
+        # Two computers may each let one member take a name before either hears of the other.
+        # The member whose record of the name comes first in the record series counts, so only
+        # she keeps it without a clash (D-933, UC-44 E13.1). Every computer orders the records
+        # alike, by the later notary stamp of their files (D-1091).
+        counted = self._find_person_with_display_name(mine)
+        if counted is None or counted.id == person:
             return None
-        return other.display_name
+        return counted.display_name
 
     def get_exchange_report(self, member: PersonId) -> ExchangeReport:
         """Returns what the last synchronisation sent, received and refused.
@@ -3037,8 +3035,10 @@ class Synchronisation:
 
         Steps that call it: sign_up 3, change_display_name 2 and get_display_name_conflict 3.
 
-        The person who asks for the name may hold it already, as after a clash of two display
-        names (UC-44 E13), so change_display_name leaves her out and looks for another member.
+        Of two people who hold the name, it returns the one whose record of it comes first in
+        the record series (D-933). The person who asks for the name may hold it already, as
+        after a clash of two display names (UC-44 E13), so change_display_name leaves her out
+        and looks for another member.
         """
         with self._own.transaction() as connection:
             return MembershipRows(connection).person_with_display_name(
