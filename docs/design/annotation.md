@@ -612,6 +612,30 @@ The following table gives the points that the code decides beyond the design ([D
 
 The flags travel in their own record, which the core's folder table sends to the coordinators' folder ([D-354](../decisions.md#privacy-and-storage), [D-960](../decisions.md#phase-2-requirements-september-to-november-2026)). The audit still goes to the shared folder with the preferred value of each disagreement; a later task must keep a restricted field's values in the folder that holds them ([D-360](../decisions.md#phase-2-requirements-september-to-november-2026), [D-955](../decisions.md#privacy-and-storage)). The class diagram's `Calibration`, `Audit` and the two kinds of `Reliability` are frozen data classes in `domain.py`; the links of a reliability to its calibration live in the record, so they take no `create` method.
 
+## How the Clock's schedule and the experts' check are set and run
+
+A coordinator sets when the Clock prepares a calibration and how the experts check the same Final sequences blind ([UC-47](../use-cases/UC-47.md) V4, V6). `set_calibration_schedule` and `set_experts_check` each write an `OrganisationSettings` record that carries every setting, and a setting counts once its record arrives. The Clock stays off until a schedule arrives, and «never» turns it off again ([D-712](../decisions.md#phase-2-requirements-september-to-november-2026)). No code calls `prepare_calibration` at the scheduled hour yet.
+
+`experts_check.py` starts each check at one arrival and writes its rows, so every computer derives the same check and no record carries it. A Final sequence is one whose fields are all Final, as the random check reads it. The check starts in the following cases ([D-726](../decisions.md#phase-2-requirements-september-to-november-2026)):
+
+- the start: the judged record that first brings the organisation's Final sequences to the number set, 100 by default;
+- an expert's grant or its removal, once the start has run, unless the coordinator turned that cause off;
+- a campaign, when she asks for it: the judged record that first brings one survey's Final sequences to that number.
+
+The draw leaves out every sequence with a Final field whose answers an expert taking part showed as coordinator ([D-782](../decisions.md#phase-2-requirements-september-to-november-2026)). Each expert taking part receives one review batch, marked as an experts' check, that holds every Final field of the drawn sequences ([D-742](../decisions.md#phase-2-requirements-september-to-november-2026), [D-743](../decisions.md#phase-2-requirements-september-to-november-2026)). The following table gives the points that the code decides beyond the design ([D-1114](../decisions.md#how-the-coding-runs)):
+
+| Point | What the code does |
+|---|---|
+| The whole setting | The record carries the causes, the Final sequences needed and the experts chosen beside the size, which the class diagram's `change_experts_check(sequences)` lacks. Annotation keeps them in `organisation_settings.experts_check`. |
+| The draw | Each sequence hashes its identifier, the arrival stamp of the settings in force and the arrival stamp of the record that started the check, joined by «\|», and the lowest hashes enter ([D-1085](../decisions.md#design-points-fixed-before-the-code), [D-1092](../decisions.md#design-points-fixed-before-the-code)). Starting settings take the founding's arrival. |
+| Who takes part | By default every expert on hand at the start. Once she chooses, her chosen experts and specialists still on hand take part, with every expert whose grant arrived after her setting, since she could not choose them. |
+| Fewer than two | One expert measures no error, so the check keeps its row and draws nothing ([D-742](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| A campaign | A survey's sequences are those that its annotation batches hold. |
+| The batch | The batch is never on offer, names its expert in `review_batch.checked_by`, and holds Final fields, so it is easy ([D-738](../decisions.md#phase-2-requirements-september-to-november-2026)). Its code starts with «EXP» where a cut batch shows its survey's code ([D-348](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| The schedule | The Clock runs on a whole hour, on day 1 to 7 of a week or 1 to 28 of a month, since every month holds day 28. |
+
+The queries that show the setting, the precision of its size and the experts' batches belong to task Q-A10 and the review tasks, which read `experts_check` and `review_batch.checked_by`.
+
 ## How an expert answers, escalates and sets aside a doubtful field
 
 The commands `record_answer`, `escalate_fields` and `set_aside_field` of [UC-16](../use-cases/UC-16.md) and [UC-19](../use-cases/UC-19.md) are built. An expert or specialist holds a doubtful field through a review batch or through an escalation, and every act is a record ([D-235](../decisions.md#phase-2-requirements-september-to-november-2026)). The following table gives the records of each command:

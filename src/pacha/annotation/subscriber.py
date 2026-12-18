@@ -163,6 +163,7 @@ from pacha.annotation.escalation_records import (
     GiveBackHandler,
     NoFirstVersion,
 )
+from pacha.annotation.experts_check import ROLE_GRANT, ExpertGrantHandler
 from pacha.annotation.field_records import (
     FIELD_CONSENSUS_SETTING,
     FIELD_TABLES,
@@ -1392,11 +1393,14 @@ class OrganisationSettingsHandler:
         # The two derived settings follow from other data: the Clock is on while a schedule
         # exists (D-712), and no handler reads the people, so the column of an active expert
         # keeps 0 until the task of D-273's waiver derives it.
+        # The row keeps its record's arrival, whose stamp the draw of the experts' check hashes
+        # (pacha.annotation.experts_check).
         self._connection.execute(
             "INSERT INTO organisation_settings (id, organisation, assignment_idle_days,"
             " reminder_field_count, reminder_wait_days, national_threat_list, experts_check_size,"
-            " calibration_clock_on, has_active_expert, calibration_schedule)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)",
+            " calibration_clock_on, has_active_expert, calibration_schedule, experts_check,"
+            " arrived_at, arrived_record)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)",
             (
                 str(record.identifier),
                 organisation,
@@ -1407,6 +1411,9 @@ class OrganisationSettingsHandler:
                 int(str(body["experts_check_size"])),
                 int(schedule is not None),
                 None if schedule is None else json.dumps(schedule, sort_keys=True),
+                json.dumps(body["experts_check"], sort_keys=True),
+                to_column(arrival.stamp),
+                str(arrival.record),
             ),
         )
 
@@ -1516,6 +1523,8 @@ HANDLERS: Final[Mapping[str, HandlerFactory[OwnFile]]] = MappingProxyType(
         # (UC-05 E2.1; D-370).
         HAND_BACK: HandBackHandler,
         OrganisationSettings.record_type: OrganisationSettingsHandler,
+        # An expert who joins or leaves may start the experts' check (UC-47 V6, D-726).
+        ROLE_GRANT: ExpertGrantHandler,
         # A coordinator's field whose answers she showed leaves her review work, and her answers
         # on a sequence she showed close (UC-52, UC-09 V3; D-744, D-1018).
         SHOWN_FIELD: ShownFieldHandler,
@@ -1582,6 +1591,8 @@ REBUILT: Final[Mapping[str, DerivedRows]] = MappingProxyType(
                 "discard",
                 "discard_discarded_answers",
                 "organisation_settings",
+                # The experts' checks derive from arrivals, as the review queue does (UC-47 V6).
+                "experts_check",
                 # Only the judge writes these values, and it writes them again as each field's
                 # answers replay, so a replay may clear them (C52 of D-1079).
                 "field_of_a_sequence_final_values",
@@ -1644,10 +1655,11 @@ class AnnotationSubscriber:
                 and then no lift counts. A lift asks only about its author (UC-11 V5), so this
                 reader takes no organisation.
         """
-        # Five kinds of handler read outside services, so they get their ports here (C12 of D-1066):
+        # Six kinds of handler read outside services, so they get their ports here (C12 of D-1066):
         # - the takes;
         # - the reassignments, which issue a take that waits for them;
         # - the consensus rule;
+        # - the experts' grants, which may start the experts' check;
         # - the threat category proposals;
         # - the lifts of the not-public mark.
         # Every other handler comes from the table as it is.
@@ -1664,6 +1676,7 @@ class AnnotationSubscriber:
             # coordinator at the arrival, since the arrival check admits the types from every role
             # that writes them (UC-43 V5, V7, QA-5, D-190).
             OBSERVATION_FIELD: partial(ObservationFieldHandler, coordinators=coordinators),
+            ROLE_GRANT: partial(ExpertGrantHandler, experts=experts),
         }
         self.subscriber: Final = Subscriber.over(Module.ANNOTATION, own, factories, REBUILT)
 

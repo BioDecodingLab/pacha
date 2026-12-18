@@ -204,6 +204,22 @@ class Schedule:
     day: int
     hour: int
 
+    def __post_init__(self) -> None:
+        """Refuse a day or an hour outside its range, so no Clock waits for a day that never comes.
+
+        Raises:
+            ValueError: When the day falls outside 1 to 7 for every week or 1 to 28 for every
+                month, or the hour outside 0 to 23 (C9 of D-1066).
+        """
+        # Day 28 is the last that every month holds, so a monthly Clock never skips a month.
+        last_day = 7 if self.frequency is CalibrationFrequency.EVERY_WEEK else 28
+        if not 1 <= self.day <= last_day:
+            message = f"the day of {self.frequency} runs from 1 to {last_day}, not {self.day}"
+            raise ValueError(message)
+        if self.hour not in range(24):
+            message = f"the hour runs from 0 to 23, not {self.hour}"
+            raise ValueError(message)
+
 
 class GroupingSurvey(FrozenModel):
     """One survey that groups a deployment, with the days that it counts (D-609).

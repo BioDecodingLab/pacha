@@ -66,6 +66,16 @@ class ExpertsOnHand:
 class ExpertsInForce(Protocol):
     """Reads which experts and specialists an organisation had at an arrival (C12 of D-1066)."""
 
+    def organisation_of(self, person: PersonId) -> OrganisationId | None:
+        """Give the organisation of a person, whose grant of a role arrived.
+
+        Args:
+            person: The person.
+
+        Returns:
+            Her organisation, or None when the people's file lacks her.
+        """
+
     def experts_at(self, organisation: OrganisationId, arrival: ArrivalKey) -> ExpertsOnHand:
         """Give the organisation's experts and specialists on hand when a record arrived.
 

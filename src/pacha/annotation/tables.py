@@ -361,6 +361,17 @@ TABLES: Final = Tables(
             ") STRICT"
         ),
         (
+            'CREATE TABLE "experts_check" (\n'
+            '  "id" TEXT NOT NULL PRIMARY KEY, -- the check, the same on every computer\n'
+            '  "organisation" TEXT NOT NULL, -- OrganisationId\n'
+            '  "survey" TEXT, -- Optional[SurveyId]: the campaign; none for the whole\n'
+            '  "started_at" TEXT NOT NULL, -- DateTime (D-371): the arrival that started it\n'
+            '  "started_record" TEXT NOT NULL, -- RecordId: the record of that arrival\n'
+            '  "experts" TEXT NOT NULL, -- JSON list of PersonId: the experts taking part\n'
+            '  "sequences" TEXT NOT NULL -- JSON list of SequenceId: the sequences drawn\n'
+            ") STRICT"
+        ),
+        (
             'CREATE TABLE "field_consensus_setting" (\n'
             '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the FieldConsensusSetting\n'
             '  "agreeing_answers" INTEGER NOT NULL, -- int\n'
@@ -672,7 +683,10 @@ TABLES: Final = Tables(
             '    CHECK ("calibration_clock_on" IN (0, 1)), -- bool\n'
             '  "has_active_expert" INTEGER NOT NULL\n'
             '    CHECK ("has_active_expert" IN (0, 1)), -- bool\n'
-            '  "calibration_schedule" TEXT -- Optional[Schedule]\n'
+            '  "calibration_schedule" TEXT, -- Optional[Schedule]\n'
+            '  "experts_check" TEXT NOT NULL, -- JSON: when the check runs and who takes part\n'
+            '  "arrived_at" TEXT NOT NULL, -- DateTime (D-371): the arrival of its record\n'
+            '  "arrived_record" TEXT NOT NULL -- RecordId: the record of that arrival\n'
             ") STRICT"
         ),
         (
@@ -754,7 +768,8 @@ TABLES: Final = Tables(
             '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of its Batch row\n'
             '  "is_experts_check" INTEGER NOT NULL\n'
             '    CHECK ("is_experts_check" IN (0, 1)), -- bool\n'
-            '  "cut_by" TEXT -- A110: SpeciesGroup\n'
+            '  "cut_by" TEXT, -- A110: SpeciesGroup\n'
+            '  "checked_by" TEXT -- Optional[PersonId]: the expert of an experts\' check\n'
             ") STRICT"
         ),
         (
@@ -960,6 +975,7 @@ TABLES: Final = Tables(
             'CREATE INDEX "escalation_escalated_fields_by_field_of_a_sequence"\n'
             '  ON "escalation_escalated_fields" ("field_of_a_sequence")'
         ),
+        ('CREATE INDEX "experts_check_by_organisation"\n  ON "experts_check" ("organisation")'),
         (
             'CREATE INDEX "field_consensus_setting_by_consensus_rule"\n'
             '  ON "field_consensus_setting" ("consensus_rule")'
