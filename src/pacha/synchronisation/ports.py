@@ -895,14 +895,23 @@ class NotaryPort(Protocol):
         Steps that call it: synchronise 7.
         """
 
-    def stamp_fingerprint(self, fingerprint: Fingerprint) -> list[StampAnswer]:
+    def stamp_fingerprint(
+        self, fingerprint: Fingerprint, besides: frozenset[str] = frozenset()
+    ) -> list[StampAnswer]:
         """Ask two notaries to stamp a fingerprint, as ``stamp`` does for a file's fingerprint.
 
         A file sent stamp pending gets its stamps later from its fingerprint alone, on its
-        author's computer or on a coordinator's (D-597).
+        author's computer or on a coordinator's (D-597). A file that holds one stamp asks only
+        for the second, from the next notary of the list (UC-10 E11.2).
+
+        Args:
+            fingerprint: The SHA-256 to stamp, in hexadecimal.
+            besides: The names of the notaries whose stamps the file already holds; the list
+                skips them, and each such stamp counts toward the two.
 
         Returns:
-            One answer per notary that stamped, at most two; none when no notary answered.
+            One answer per notary that stamped, at most two less the notaries ``besides``
+            names; none when no notary answered.
         """
 
 

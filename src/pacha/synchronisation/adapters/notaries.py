@@ -315,20 +315,28 @@ class NotaryList(NotaryPort):
         """
         return self.stamp_fingerprint(file.fingerprint)
 
-    def stamp_fingerprint(self, fingerprint: Fingerprint) -> list[StampAnswer]:
+    def stamp_fingerprint(
+        self, fingerprint: Fingerprint, besides: frozenset[str] = frozenset()
+    ) -> list[StampAnswer]:
         """Ask two notaries to stamp a fingerprint.
 
         Args:
             fingerprint: The SHA-256 to stamp, in hexadecimal.
+            besides: The notaries whose stamps the file already holds, by name. The list skips
+                them, so a file with Sectigo's stamp asks the next notary for the second
+                (UC-10 E11.2, D-597).
 
         Returns:
-            One answer per notary that stamped, at most two; none when no notary answered,
-            and the file then goes up stamp pending (D-597).
+            One answer per notary that stamped, at most two less the notaries ``besides``
+            names; none when no notary answered, and the file then goes up stamp pending.
         """
         answers: list[StampAnswer] = []
+        wanted = STAMPS_PER_FILE - len(besides)
         for position, notary in enumerate(self._notaries):
-            if len(answers) == STAMPS_PER_FILE:
+            if len(answers) >= wanted:
                 break
+            if notary.name in besides:
+                continue
             now = self._stopwatch.seconds()
             asked_at = self._asked_at.get(position)
             if asked_at is not None and now - asked_at < NOTARY_PAUSE:

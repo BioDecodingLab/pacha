@@ -44,6 +44,7 @@ from pacha.synchronisation.adapters.notaries import NotaryList, Rfc3161StampChec
 from pacha.synchronisation.adapters.organisation_folder import KeptOrganisationFolder
 from pacha.synchronisation.adapters.rclone import RcloneControl, RcloneStorageProvider
 from pacha.synchronisation.adapters.signed_in_store import SignedInStore
+from pacha.synchronisation.clock_rule import ClockEpisodes
 from pacha.synchronisation.exchange_sources import (
     ExchangeServices,
     KeptFolders,
@@ -53,6 +54,7 @@ from pacha.synchronisation.exchange_sources import (
 )
 from pacha.synchronisation.ports import OrganisationFolderStore
 from pacha.synchronisation.restricted_fields import AnswerFolderRule, FieldReadersSource
+from pacha.synchronisation.witnesses import CheckedClockError
 
 
 class KeptFolderRule:
@@ -123,7 +125,10 @@ def running_parts(outside: OutsideServices, control: RcloneControl | None, folde
         # One stopwatch carries the checked time and the notaries' pause, so both count the
         # same seconds (D-371).
         stopwatch = MonotonicStopwatch()
-        clock = StoreClock(outside.time, stopwatch, SystemClock(), KeptClockError(own))
+        # Every check keeps its error through the episodes of a clock that is off, so one
+        # ClockOff notice covers one episode (D-602, UC-10 E19.2).
+        errors = ClockEpisodes(KeptClockError(own))
+        clock = StoreClock(outside.time, stopwatch, SystemClock(), errors)
         store = SignedInStore(control, outside.drives)
         # The core hands the storage adapter the kept folder at every start, so a person keeps
         # her session after a restart without a new sign-in (D-361).
@@ -151,6 +156,9 @@ def running_parts(outside: OutsideServices, control: RcloneControl | None, folde
             # The storage adapter reads who can open each folder, so the access check runs at
             # every exchange of a coordinator's computer (UC-10 E10, D-595).
             sharing=storage,
+            # A coordinator's computer checks its clock against the cloud's before it witnesses
+            # a file marked stamp pending (D-602).
+            clock_error=CheckedClockError(clock, errors),
         )
         # The folder rule reads each field's readers from Annotation's file, opened read-only,
         # since only Annotation writes its fields (D-1038, D-1057).

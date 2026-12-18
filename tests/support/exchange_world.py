@@ -45,7 +45,7 @@ from pacha.shared_kernel.services import (
 from pacha.shared_kernel.values import ArrivalKey, Fingerprint
 from pacha.shared_kernel.work import BackgroundWork, HardwareUse, Progress, TaskProgress
 from pacha.synchronisation.access_check import AccessAlert, AccessCheck
-from pacha.synchronisation.act_check import ActCheck, ActRefusal, ArrivedAct
+from pacha.synchronisation.act_check import ActCheck, ActRefusal, ArrivedAct, KeyHolders
 from pacha.synchronisation.adapters.notaries import NotaryList
 from pacha.synchronisation.adapters.rclone import RcloneStorageProvider
 from pacha.synchronisation.arrival_check import FileCheck, rust_file_check
@@ -54,6 +54,7 @@ from pacha.synchronisation.bundles import (
     BundleServices,
     Bundling,
 )
+from pacha.synchronisation.clock_rule import ClockEpisodes, MeasuredError
 from pacha.synchronisation.domain import LocalSettings, StampAnswer
 from pacha.synchronisation.exchange import Exchange
 from pacha.synchronisation.exchange_parts import FolderPlan, ThisComputer
@@ -83,6 +84,12 @@ from pacha.synchronisation.room_watch import RoomWatch
 from pacha.synchronisation.service import Collaborators, Synchronisation
 from pacha.synchronisation.subscriber import SynchronisationSubscriber
 from pacha.synchronisation.tables import open_own_file
+from pacha.synchronisation.witnesses import (
+    ClockErrorCheck,
+    CoordinatorRoles,
+    NotaryWatch,
+    Witnessing,
+)
 from tests.support.clock import START, FakeClock
 from tests.support.founding import FakeActivity, FakeOpenAssignments
 from tests.support.records import signer_for_test
@@ -592,6 +599,9 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
         hashes: ProviderHashes | None = None,
         sharing: StorageProviderPort | None = None,
         backup: Path | None = None,
+        coordinators: CoordinatorRoles | None = None,
+        clock_error: ClockErrorCheck | None = None,
+        named_holders: Mapping[ComputerKeyId, PersonId] | None = None,
     ) -> Computer:
         """Add a computer with its own folder, key, files and exchange.
 
@@ -621,6 +631,12 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
                 None runs no access check (UC-10 E10).
             backup: A folder that ``back_up`` wrote, whose files the computer opens as a restore
                 leaves them (UC-10 E12); None gives new files.
+            coordinators: Who held the coordinator role, which decides whether a witness counts
+                (D-908); None counts no witness.
+            clock_error: The check of the computer's clock; with ``coordinators``, the computer
+                witnesses the files that wait for their stamps when its person is a coordinator.
+            named_holders: Keys that the test adds to the chain of trust with their holders, as
+                a coordinator's countersignature would; None adds none (D-954).
 
         Returns:
             The computer.
@@ -662,7 +678,10 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
             )
         work = RecordingWork()
         secrets = FakeComputerKeyStore()
-        notary = NotaryList(self.notaries, self.stopwatch)
+        notary = NotaryWatch(NotaryList(self.notaries, self.stopwatch))
+        chain: KeyHolders = ChainHolders(own)
+        if named_holders is not None:
+            chain = NamedHolders(chain, named_holders)
         outgoing = Outgoing(
             computer=this,
             outbox=outbox,
@@ -688,7 +707,8 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
             clock=clock,
             organisation=organisation,
             acts=self.acts,
-            holders=ChainHolders(own),
+            holders=chain,
+            coordinators=coordinators,
             bundles=BundledArrivals(own, self.cloud, clock) if bundles else None,
         )
         exchange = Exchange(
@@ -741,6 +761,20 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
                 clock=clock,
                 alert=AccessAlert(notices=notices, maker=RecordMaker(clock, key), outbox=outbox),
                 waiting=waiting,
+            ),
+            witnessing=None
+            if coordinators is None or clock_error is None
+            else Witnessing(
+                computer=this,
+                store=store,
+                outbox=outbox,
+                folders=plan,
+                notary=notary,
+                clock=clock,
+                roles=coordinators,
+                clock_error=clock_error,
+                holders=chain,
+                notices=notices,
             ),
         )
         made = Computer(
@@ -829,6 +863,93 @@ def waiting_file(name: str, fingerprint: str) -> ReceivedFile:
         seen_at=START,
         content=None,
     )
+
+
+@dataclass(frozen=True)
+class FixedCoordinators(CoordinatorRoles):
+    """Names the coordinators of a test, each with the instant from which she holds the role.
+
+    Attributes:
+        since: Each coordinator's first instant in the role.
+    """
+
+    since: Mapping[PersonId, dt.datetime]
+
+    def is_coordinator(self, person: PersonId, at: dt.datetime) -> bool:
+        """Tell whether the person held the role at the instant.
+
+        Args:
+            person: The person.
+            at: The instant.
+
+        Returns:
+            True from her first instant in the role on.
+        """
+        first = self.since.get(person)
+        return first is not None and at >= first
+
+
+@dataclass(frozen=True)
+class NamedHolders(KeyHolders):
+    """Adds the keys that a test names to the chain of trust, as a countersignature would.
+
+    Attributes:
+        chain: The chain that the computer's own records give.
+        named: The keys that the test adds, with their holders.
+    """
+
+    chain: KeyHolders
+    named: Mapping[ComputerKeyId, PersonId]
+
+    def holders(self) -> Mapping[ComputerKeyId, PersonId]:
+        """Give the chain's holders and the named ones.
+
+        Returns:
+            Each key's holder.
+        """
+        return {**self.chain.holders(), **self.named}
+
+
+@dataclass
+class _KeptError:
+    """Keeps the last error in memory, as the module's file keeps it."""
+
+    error: dt.timedelta | None = None
+
+    def keep(self, error: dt.timedelta, measured_at: dt.datetime) -> None:
+        del measured_at  # The test reads only the error.
+        self.error = error
+
+    def last(self) -> dt.timedelta | None:
+        return self.error
+
+
+@dataclass
+class SetClockError(ClockErrorCheck):
+    """Gives the error of the computer's clock that a test sets, or no time at all.
+
+    Each check keeps the error through the module's own episodes (``ClockEpisodes``), so a test
+    sees one episode open and end as on a real computer.
+
+    Attributes:
+        error: The error that each check measures; None when no source answers.
+        clock: The clock that dates each check, which names its episode.
+    """
+
+    error: dt.timedelta | None = dt.timedelta(0)
+    clock: TrustedClock | None = None
+    episodes: ClockEpisodes = field(default_factory=lambda: ClockEpisodes(_KeptError()))
+
+    def measure(self) -> MeasuredError | None:
+        """Keep the error that the test set, as a check would.
+
+        Returns:
+            The error with its episode, or None.
+        """
+        if self.error is None:
+            return None
+        self.episodes.keep(self.error, START if self.clock is None else self.clock.now())
+        return MeasuredError(self.error, self.episodes.off_since)
 
 
 def _files_digest(cloud: FakeCloudStore) -> bytes:

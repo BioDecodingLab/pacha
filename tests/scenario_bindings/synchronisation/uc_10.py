@@ -42,6 +42,7 @@ from tests.scenario_bindings.synchronisation import (
     uc_10_store,
     uc_10_tamper,
     uc_10_update,
+    uc_10_witness,
 )
 from tests.scenario_bindings.synchronisation.uc_10_access import ACCESS_FLOWS, AccessEpisode
 from tests.scenario_bindings.synchronisation.uc_10_bundles import BUNDLE_FLOWS, BundleEpisode
@@ -50,6 +51,7 @@ from tests.scenario_bindings.synchronisation.uc_10_status import STATUS_FLOWS
 from tests.scenario_bindings.synchronisation.uc_10_store import STORE_FLOWS, StoreEpisode
 from tests.scenario_bindings.synchronisation.uc_10_tamper import TAMPER_FLOWS
 from tests.scenario_bindings.synchronisation.uc_10_update import UPDATE_FLOWS, UpdateEpisode
+from tests.scenario_bindings.synchronisation.uc_10_witness import WITNESS_FLOWS
 from tests.support.bundles import ReadingStore
 from tests.support.clock import START
 from tests.support.exchange_world import SHARED, Computer, HalfWritingStore, World, world_in
@@ -75,6 +77,7 @@ _FLOWS: Final = (
     | REFUSAL_FLOWS
     | TAMPER_FLOWS
     | ACCESS_FLOWS
+    | WITNESS_FLOWS
     | BUNDLE_FLOWS
 )
 _DAY: Final = START.replace(hour=0, minute=0)
@@ -104,7 +107,6 @@ _FLOWS_WAITING: Final = {
         "pack_bundles of task S11 (#181), still a skeleton, whose bundles the first exchange "
         "receives"
     ),
-    "E11": "the coordinator's witness of a file stamped late, task S2-WITNESS (#347)",
     "E19": (
         "task S-KEPT-NOTICES (#858), which writes the notice ClockOff that reminds Olga that her "
         "clock is off"
@@ -469,6 +471,7 @@ class Uc10World:  # pylint: disable=too-many-instance-attributes  # One scenario
         **uc_10_status.GIVEN,
         **uc_10_refusals.GIVEN,
         **uc_10_tamper.GIVEN,
+        **uc_10_witness.GIVEN,
     }
     _WHEN: Final[Mapping[str, Callable[["Uc10World", Step], bool]]] = {
         "the clock reaches 10:00, 10:05 and 10:10": _the_clock_reaches_ten_oclock_to_ten_ten,
@@ -488,6 +491,7 @@ class Uc10World:  # pylint: disable=too-many-instance-attributes  # One scenario
         **uc_10_status.WHEN,
         **uc_10_refusals.WHEN,
         **uc_10_tamper.WHEN,
+        **uc_10_witness.WHEN,
     }
     _THEN: Final[Mapping[str, Callable[["Uc10World", Step], bool]]] = {
         "Iker's computer receives at 10:00, at 10:05 and at 10:10": _iker_receives_at_each_tick,
@@ -520,6 +524,7 @@ class Uc10World:  # pylint: disable=too-many-instance-attributes  # One scenario
         **uc_10_status.THEN,
         **uc_10_refusals.THEN,
         **uc_10_tamper.THEN,
+        **uc_10_witness.THEN,
         "PACHA tells the coordinators": _the_coordinators_are_told,
         "PACHA tells Greta": _greta_is_told,
     }

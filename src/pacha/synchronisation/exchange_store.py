@@ -54,15 +54,17 @@ from pacha.shared_kernel.values import ArrivalKey, Fingerprint
 from pacha.synchronisation.act_check import ActCheck, ArrivedAct
 from pacha.synchronisation.file_parts import record_lines_of, store_name_matches
 from pacha.synchronisation.held_files import HeldFile, HeldFiles
-from pacha.synchronisation.records import FILE_STAMPS
+from pacha.synchronisation.records import COMPUTER_KEY_REVOCATION, FILE_STAMPS, WITNESS_RECORD
 
 
 class FileState(StrEnum):
     """Where a received file stands.
 
     A file counts only once its signed last line has arrived whole (D-590), its signature and
-    place in its series check out (D-581), and two notaries' stamps fix its arrival (D-371). A
-    byte-for-byte copy of an accepted file stays marked repeated and adds nothing (D-601).
+    place in its series check out (D-581), and a proof fixes its arrival: two notaries' stamps
+    (D-371), one stamp until the second comes (UC-10 E11.2), or a coordinator's valid witness
+    (D-908). A file without a proof waits for its stamps. A byte-for-byte copy of an accepted
+    file stays marked repeated and adds nothing (D-601).
     """
 
     ACCEPTED = "accepted"
@@ -70,6 +72,26 @@ class FileState(StrEnum):
     REPEATED = "repeated"
     WAITING_FOR_STAMPS = "waiting for stamps"
     WAITING_FOR_KEY = "waiting for key"
+
+
+class Dating(StrEnum):
+    """What dates an accepted file when two stamps alone do not (UC-10 E11.2, E11.4, D-908).
+
+    The row keeps the mark in its reason. Each exchange checks again the witness of a file marked
+    ``WITNESSED`` or ``WITNESS_BEFORE_STAMPS``, so a file whose witness stops counting, or leaves
+    with the file that carried it, falls back to its stamps or waits again (D-694). The lone
+    stamp of a file marked ``ONE_STAMP`` sits in the file's own bytes and cannot leave. A file
+    marked ``WITNESSED`` or ``ONE_STAMP`` counts provisionally: its author still obtains the
+    stamps, its next file carries them (D-597), and every coordinator hears of it after a day
+    (D-599).
+    """
+
+    WITNESSED = "the file counts from a coordinator's witness, without its stamps"
+    ONE_STAMP = "the file counts provisionally from its one stamp, marked stamp pending"
+    WITNESS_BEFORE_STAMPS = "the file counts from a coordinator's witness made before its stamps"
+
+
+_BY_WITNESS: Final = (Dating.WITNESSED, Dating.WITNESS_BEFORE_STAMPS)
 
 
 class ExchangeOutcome(StrEnum):
@@ -93,8 +115,10 @@ class ReceivedFile:  # pylint: disable=too-many-instance-attributes  # One field
         number: Its place in its key's series, or None when the line does not read.
         fingerprint: Its own fingerprint, once the check passed it.
         state: Where the file stands.
-        reason: Why the file was rejected or waits, or None for an accepted file.
-        arrived_at: The later stamp of the file, once two stamps check out.
+        reason: Why the file was rejected or waits. An accepted file has none, unless something
+            other than two stamps dates it (``Dating``).
+        arrived_at: When the file counts from: the later of two stamps, an earlier valid
+            witness, or a lone stamp (D-908, UC-10 E11.2); None while the file has no proof.
         seen_at: When this computer first saw the file, by the trusted clock.
         content: The file's bytes while it waits; None otherwise.
     """
@@ -109,6 +133,45 @@ class ReceivedFile:  # pylint: disable=too-many-instance-attributes  # One field
     arrived_at: dt.datetime | None
     seen_at: dt.datetime
     content: bytes | None
+
+    @property
+    def dating(self) -> Dating | None:
+        """What dates an accepted file besides two stamps, or None for any other file."""
+        if self.state is not FileState.ACCEPTED or self.reason is None:
+            return None
+        try:
+            return Dating(self.reason)
+        except ValueError:
+            return None
+
+    @property
+    def provisional(self) -> Dating | None:
+        """Why an accepted file counts before two stamps prove it, or None once they do."""
+        dating = self.dating
+        return None if dating is Dating.WITNESS_BEFORE_STAMPS else dating
+
+
+@dataclass(frozen=True, slots=True)
+class CarriedWitness:
+    """A witness record as a received file carries it (D-908).
+
+    Attributes:
+        author: The person whose computer signed the witness.
+        key: The key that the record's envelope names.
+        body: The record's body, which ``witnesses.SignedWitness`` reads.
+        signed_by: The key that signed the file that carries the record.
+        witnessed_by: The key that signed the witnessed file, or None when this computer holds
+            no such file.
+        counts: Whether the record itself counts: the arrival check of acts passed it, or its
+            file waits for its stamps and no counted revocation names that file's key (D-603).
+    """
+
+    author: PersonId
+    key: ComputerKeyId
+    body: Mapping[str, object]
+    signed_by: ComputerKeyId
+    witnessed_by: ComputerKeyId | None
+    counts: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -156,6 +219,10 @@ _FILES_IN_STATE: Final = (
     "SELECT path, file_key, folder, number, fingerprint, state, reason, arrived_at, seen_at,"
     " content FROM received_file WHERE state = ? ORDER BY path"
 )
+_FILES_BY_WITNESS: Final = (
+    "SELECT path, file_key, folder, number, fingerprint, state, reason, arrived_at, seen_at,"
+    " content FROM received_file WHERE state = ? AND reason IN (?, ?) ORDER BY path"
+)
 _FILE_AT_PATH: Final = (
     "SELECT path, file_key, folder, number, fingerprint, state, reason, arrived_at, seen_at,"
     " content FROM received_file WHERE path = ?"
@@ -175,6 +242,24 @@ _CARRIED_STAMPS: Final = (
     "SELECT record.body FROM record JOIN received_file ON received_file.fingerprint = record.file"
     " AND received_file.state = ? WHERE record.type = ? AND received_file.file_key = ?"
     " AND json_extract(record.body, '$.file') = ? ORDER BY record.arrived_at, record.identifier"
+)
+# The witness records of the accepted files, with the key that signed each file, the key that
+# signed the witnessed file and the record's verdict (D-908, D-603).
+_ACCEPTED_WITNESSES: Final = (
+    "SELECT record.author, record.key, record.body, received_file.file_key,"
+    " (SELECT witnessed.file_key FROM received_file AS witnessed"
+    " WHERE witnessed.fingerprint = json_extract(record.body, '$.file')"
+    " AND witnessed.file_key IS NOT NULL LIMIT 1), record.verdict = ?"
+    " FROM record JOIN received_file ON received_file.fingerprint = record.file"
+    " AND received_file.state = ? WHERE record.type = ?"
+    " ORDER BY record.arrived_at, record.identifier"
+)
+_KEY_OF_FILE: Final = (
+    "SELECT file_key FROM received_file WHERE fingerprint = ? AND file_key IS NOT NULL LIMIT 1"
+)
+_REVOKED_KEY: Final = (
+    "SELECT 1 FROM record WHERE type = ? AND verdict = ?"
+    " AND json_extract(body, '$.computer_key') = ? LIMIT 1"
 )
 # A held file's paths are those of the rows that hold it whole: the accepted file and each copy
 # marked repeated. A rejected row of the same fingerprint holds no whole copy. Such a row shows a
@@ -327,7 +412,7 @@ class _KeptCopy:
 
     Attributes:
         read: The record with the fingerprint of its line.
-        stamp: The later stamp of its file, in the form that the record table writes.
+        stamp: The arrival of its file, in the form that the record table writes.
         file: The fingerprint of its file.
     """
 
@@ -360,6 +445,20 @@ class ExchangeStore:
         """
         rows = self._own.connection.execute("SELECT path FROM received_file").fetchall()
         return {str(path) for (path,) in rows}
+
+    def files_by_witness(self) -> list[ReceivedFile]:
+        """List the accepted files that count from a coordinator's witness, ordered by path.
+
+        Each exchange checks their witness again, even after the file that carried it left
+        (D-908, D-694).
+
+        Returns:
+            The files marked ``Dating.WITNESSED`` or ``Dating.WITNESS_BEFORE_STAMPS``.
+        """
+        rows = self._own.connection.execute(
+            _FILES_BY_WITNESS, (to_column(FileState.ACCEPTED), *_BY_WITNESS)
+        ).fetchall()
+        return [_received(row) for row in rows]
 
     def files_in(self, state: FileState) -> list[ReceivedFile]:
         """List the files in one state, ordered by path.
@@ -448,6 +547,60 @@ class ExchangeStore:
                 carried.append([text for text in stamps if isinstance(text, str)])
         return carried
 
+    def carried_witnesses(self) -> list["CarriedWitness"]:
+        """Give the witness records carried by the files that passed the arrival check.
+
+        A coordinator's computer witnesses a file while no notary answers, and its own file may
+        wait for its stamps too, so a witness may come from a waiting file as well as from an
+        accepted one (D-908). A waiting file passed the check of its signature and of its place
+        in its series, and a rejected file carries no witness. Each record says whether it
+        counts, as ``CarriedWitness.counts`` defines it.
+
+        Returns:
+            The witnesses of the accepted files in arrival order, then those of the waiting
+            files, each with the key that signed its file.
+        """
+        connection = self._own.connection
+        rows = connection.execute(
+            _ACCEPTED_WITNESSES, (_COUNTS, to_column(FileState.ACCEPTED), WITNESS_RECORD)
+        ).fetchall()
+        carried = [
+            CarriedWitness(
+                author=PersonId(uuid.UUID(str(author))),
+                key=ComputerKeyId(str(key)),
+                body=json.loads(str(body)),
+                signed_by=ComputerKeyId(str(signed_by)),
+                witnessed_by=None if witnessed_by is None else ComputerKeyId(str(witnessed_by)),
+                counts=bool(counts),
+            )
+            for author, key, body, signed_by, witnessed_by, counts in rows
+        ]
+        for file in self.files_in(FileState.WAITING_FOR_STAMPS):
+            if file.content is None or file.key is None:
+                continue
+            # A waiting file has no arrival yet, so once a revocation of its key counts, none of
+            # its records counts, its witnesses included, until a proof dates it (D-603, TC-9).
+            revoked = connection.execute(
+                _REVOKED_KEY, (COMPUTER_KEY_REVOCATION, _COUNTS, file.key)
+            ).fetchone()
+            for line in record_lines_of(file.content):
+                record = decode_record(line)
+                if record.type == WITNESS_RECORD:
+                    witnessed = connection.execute(
+                        _KEY_OF_FILE, (str(record.body.get("file")),)
+                    ).fetchone()
+                    carried.append(
+                        CarriedWitness(
+                            author=record.author,
+                            key=record.key,
+                            body=record.body,
+                            signed_by=file.key,
+                            witnessed_by=None if witnessed is None else ComputerKeyId(witnessed[0]),
+                            counts=revoked is None,
+                        )
+                    )
+        return carried
+
     def previous_in_series(
         self, key: ComputerKeyId, folder: str, number: int
     ) -> Fingerprint | None:
@@ -506,6 +659,7 @@ class ExchangeStore:
         records: Sequence[ReadRecord],
         arrived_at: dt.datetime,
         replaced: ReceivedFile | None = None,
+        mark: Dating | None = None,
     ) -> int:
         """Accept a file and keep its records as arrived, in one transaction.
 
@@ -517,9 +671,10 @@ class ExchangeStore:
         Args:
             file: The file as it stands, whatever its state was.
             records: The file's records with the fingerprints of their lines.
-            arrived_at: The later stamp of the file, which orders its records (D-694).
+            arrived_at: The time that the file counts from, which orders its records (D-694).
             replaced: The new row of an accepted copy that this file replaces, since this file's
                 stamps give the earlier arrival (D-601); None when it replaces none.
+            mark: What dates the file besides two stamps; None when two stamps do.
 
         Returns:
             The number of records that arrived for the first time.
@@ -531,7 +686,7 @@ class ExchangeStore:
             number=file.number,
             fingerprint=file.fingerprint,
             state=FileState.ACCEPTED,
-            reason=None,
+            reason=mark,
             arrived_at=arrived_at,
             seen_at=file.seen_at,
             content=None,
@@ -627,38 +782,42 @@ class ExchangeStore:
                 _REPLACE_FILE, _file_row(replace(_received(row), path=path, seen_at=seen))
             )
 
-    def successor_of(self, file: ReceivedFile) -> ReceivedFile | None:
-        """Give the accepted file that follows a file in its key's series, if one arrived.
+    def successors_of(self, file: ReceivedFile) -> list[ReceivedFile]:
+        """List the files that follow a file in its key's series and passed their check.
+
+        A file that waits for its stamps is listed too, since its witness records may already
+        date other files (D-908).
 
         Args:
             file: A file whose first line was read.
 
         Returns:
-            The accepted file with the next number of the same key and folder, or None.
+            The accepted files and those that wait for their stamps, with the next number of the
+            same key and folder, ordered by path.
         """
         if file.key is None or file.folder is None or file.number is None:
-            return None
-        row = self._own.connection.execute(
+            return []
+        rows = self._own.connection.execute(
             "SELECT path, file_key, folder, number, fingerprint, state, reason, arrived_at,"
             " seen_at, content FROM received_file WHERE file_key = ? AND folder = ?"
-            " AND number = ? AND state = ? ORDER BY path LIMIT 1",
-            (file.key, file.folder, file.number + 1, to_column(FileState.ACCEPTED)),
-        ).fetchone()
-        return None if row is None else _received(row)
+            " AND number = ? AND state IN (?, ?) ORDER BY path",
+            (
+                file.key,
+                file.folder,
+                file.number + 1,
+                to_column(FileState.ACCEPTED),
+                to_column(FileState.WAITING_FOR_STAMPS),
+            ),
+        ).fetchall()
+        return [_received(row) for row in rows]
 
     def withdraw(self, file: ReceivedFile, reason: str) -> None:
         """Reject an accepted file and leave the history of a computer that never accepted it.
 
         A file that arrived before its predecessor counted without the rule of its series, and
         fails it once the predecessor arrives (UC-10 E14, D-581). A computer that read the two
-        files in order rejected it at once, so this one keeps what that computer keeps. The
-        records and reused copies that the file brought leave, with every vacated place of
-        their identifiers. Each record whose counted copy left counts from its earliest copy in
-        a file that still counts, at that copy's stamp, and each line that lost its reused copy
-        takes its earliest one there (D-601, UC-10 E17.1). The first record after the file
-        then waits for the arrival check of acts, which judges every later record again, since
-        a withdrawn act may have allowed them (D-370, D-694). The history adds two to every
-        count for each arrival that left, so every module replays (``ArrivalHistory``).
+        files in order rejected it at once, so this one keeps what that computer keeps: the
+        file's records leave as ``_take_out`` describes, and none comes back.
 
         Args:
             file: The accepted file.
@@ -667,11 +826,47 @@ class ExchangeStore:
         Raises:
             ValueError: When the file has no fingerprint or arrival, as no accepted file lacks.
         """
-        if file.fingerprint is None or file.arrived_at is None:
-            message = "only an accepted file, with its fingerprint and arrival, is withdrawn"
-            raise ValueError(message)
-        fingerprint = file.fingerprint
         rejected = replace(file, state=FileState.REJECTED, reason=reason, content=None)
+        self._take_out(file, rejected, ())
+        self.held.forget(_counted(file)[0])
+
+    def move(self, file: ReceivedFile, row: ReceivedFile, records: Sequence[ReadRecord]) -> None:
+        """Count an accepted file from another arrival, or let it wait again (D-694, D-908).
+
+        A proof that comes or goes changes when a file arrived: a witness earlier than the
+        stamps, a second stamp later than the first, or a witness that no longer counts. The
+        file's records leave their places and come back at the new arrival in one transaction,
+        as a late record moves, and the acts from the earlier of the two times are judged again
+        (D-370). A file that waits again keeps its bytes in its row, as any waiting file does.
+
+        Args:
+            file: The accepted file as it stands.
+            row: Its new row: accepted with the new arrival, or waiting with its bytes.
+            records: The file's records, which come back only when the new row is accepted.
+
+        Raises:
+            ValueError: When the file has no fingerprint or arrival, as no accepted file lacks.
+        """
+        self._take_out(file, row, records if row.state is FileState.ACCEPTED else ())
+        if row.state is not FileState.ACCEPTED:
+            self.held.forget(_counted(file)[0])
+
+    def _take_out(
+        self, file: ReceivedFile, row: ReceivedFile, records: Sequence[ReadRecord]
+    ) -> None:
+        """Take out the records that a counted file brought, write its new row, keep ``records``.
+
+        The records and reused copies that the file brought leave, with every vacated place of
+        their identifiers. Each record whose counted copy left counts from its earliest copy in
+        a file that still counts, at that copy's stamp, and each line that lost its reused copy
+        takes its earliest one there (D-601, UC-10 E17.1). ``records`` then come back at the
+        arrival of the new row, unjudged. The arrival check of acts judges again every record
+        from the earlier of the two arrivals on, since an act that moved may allow or refuse
+        them: the first record at the old arrival waits for the check, and the records that come
+        back wait too (D-370, D-694). The history adds two to every count for each arrival that
+        left, so every module replays (``ArrivalHistory``).
+        """
+        fingerprint, arrived_at = _counted(file)
         connection = self.held.connection()
         identifiers = [str(row[0]) for row in connection.execute(_BROUGHT_BY, (fingerprint,))]
         brought = json.dumps(identifiers)
@@ -682,7 +877,7 @@ class ExchangeStore:
         # modules, and leaves at most a copy that a rejected row names (D-577, C52 of D-1079).
         self.held.note_withdrawn(fingerprint, int(leaving))
         with self._own.transaction() as connection:
-            connection.execute(_REPLACE_FILE, _file_row(rejected))
+            connection.execute(_REPLACE_FILE, _file_row(row))
             connection.execute(
                 "DELETE FROM refused_act WHERE id IN (SELECT id FROM record WHERE file = ?)",
                 (fingerprint,),
@@ -695,8 +890,11 @@ class ExchangeStore:
             )
             for identifier in identifiers:
                 _count_again(connection, identifier, copies.get(identifier, []))
-            _judge_again_from(connection, str(to_column(file.arrived_at)))
-        self.held.forget(fingerprint)
+            if records and row.arrived_at is not None:
+                stamp = str(to_column(row.arrived_at))
+                for read in records:
+                    _keep_record(connection, read, stamp, fingerprint)
+            _judge_again_from(connection, str(to_column(arrived_at)))
 
     def _kept_copies(
         self, identifiers: AbstractSet[str], withdrawn: Fingerprint
@@ -1001,6 +1199,13 @@ class OwnWaitingRecords(WaitingRecords):
                         read.record.identifier, WaitingRecord(read.record, read.fingerprint)
                     )
         return sorted(found.values(), key=lambda item: (item.record.time, item.record.identifier))
+
+
+def _counted(file: ReceivedFile) -> tuple[Fingerprint, dt.datetime]:
+    if file.fingerprint is None or file.arrived_at is None:
+        message = "only an accepted file, with its fingerprint and arrival, leaves its place"
+        raise ValueError(message)
+    return file.fingerprint, file.arrived_at
 
 
 def _keep_record(
