@@ -1,11 +1,13 @@
 """The scenario binding of UC-02, Annotate sequence, for the flows whose every operation has a body.
 
-The flows main, V2, V3, V5, V11, V13, V18, V19, V20, E1, E5, E8, E12 and E14 run now. V3 stops at
-its fourth step, which counts a coarser rank at every rank above it (D-272, D-702). The consensus
-rule of issue #83 votes on the values as given and has no ranks yet, so the task that adds the
-ranks adds V3's later steps. V5, V13 and V18 have their steps in ``uc_02_proposals.py``,
-``uc_02_stretch.py`` and ``uc_02_guide.py``. Every other flow reports pending with its reason from
-``uc_02_waiting.py``, and the task that binds a flow's steps adds the flow to ``_MINE``.
+The flows main, V1, V2, V3, V5, V7, V11, V13, V14, V18, V19, V20, E1, E5, E8, E12 and E14 run
+now. V3 stops at its fourth step, which counts a coarser rank at every rank above it (D-272,
+D-702). The consensus rule of issue #83 votes on the values as given and has no ranks yet, so the
+task that adds the ranks adds V3's later steps. V1, V7 and V14 have their steps in
+``uc_02_following.py``, where Models and datasets fills the boxes. V5, V13 and V18 have their steps
+in ``uc_02_proposals.py``, ``uc_02_stretch.py`` and ``uc_02_guide.py``. Every other flow reports
+pending with its reason from ``uc_02_waiting.py``, and the task that binds a flow's steps adds the
+flow to ``_MINE``.
 
 The world wires the real service, outbox, bus and subscriber over a file of its own, and fakes
 what other modules do (tests/support/answers.py). Its batch asks a list field that plays the
@@ -19,6 +21,8 @@ fields beside the next sequence, and the steps that read a name or a definition 
 Setting a sequence aside opens the next one without the list, as V11.1 calls no such query. The
 world stores each name and definition as a wording, the form that query reads (D-807).
 """
+
+# pylint: disable=too-many-lines  # One binding holds every step of the use case.
 
 import datetime as dt
 import hashlib
@@ -73,6 +77,7 @@ from pacha.shared_kernel.identifiers import (
 from pacha.shared_kernel.records import Record
 from tests.acceptance.steps.scenario import PENDING, Step
 from tests.scenario_bindings.annotation.uc_02_complete import SEQUENCES, CompleteSteps
+from tests.scenario_bindings.annotation.uc_02_following import FollowingSteps
 from tests.scenario_bindings.annotation.uc_02_guide import GuideSteps
 from tests.scenario_bindings.annotation.uc_02_proposals import ProposalSteps
 from tests.scenario_bindings.annotation.uc_02_repair import SEQUENCES as REPAIR_SEQUENCES
@@ -89,7 +94,25 @@ _BAND: Final = HeightBand(from_metres=3500, to_metres=4000)
 # The dictionary gives the ready doubt in English; the screen and the record carry its Spanish.
 _READY_TEXTS: Final = {"I don't know": READY_DOUBT}
 _MINE: Final = frozenset(
-    {"main", "V2", "V3", "V5", "V11", "V13", "V18", "V19", "V20", "E1", "E5", "E8", "E12", "E14"}
+    {
+        "main",
+        "V1",
+        "V2",
+        "V3",
+        "V5",
+        "V7",
+        "V11",
+        "V13",
+        "V14",
+        "V18",
+        "V19",
+        "V20",
+        "E1",
+        "E5",
+        "E8",
+        "E12",
+        "E14",
+    }
 )
 """The flows whose steps this binding performs; every other flow reports pending."""
 _STEPS_WAIT: Final = "its steps wait for the task that builds the rest of UC-02's operations"
@@ -136,6 +159,7 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
         stack: Closes the worlds that a step opens, at the scenario's end.
         guides: The steps of V18, which read the guide.
         stretch: The steps of V13, which mark a stretch of a clip.
+        following: The steps of V1, V7 and V14, where the filling model follows an animal.
         proposals: The steps of V5, which accept proposals and remove an animal.
     """
 
@@ -156,6 +180,7 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
     stack: ExitStack | None = None
     guides: GuideSteps = field(init=False)
     stretch: StretchSteps = field(init=False)
+    following: FollowingSteps = field(init=False)
     proposals: ProposalSteps = field(init=False)
     complete: CompleteSteps = field(init=False)
     repair: RepairSteps = field(init=False)
@@ -167,6 +192,7 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
         self.proposals = ProposalSteps(self)
         self.guides = GuideSteps(self)
         self.stretch = StretchSteps(self)
+        self.following = FollowingSteps(self)
 
     @classmethod
     @contextmanager
@@ -238,12 +264,8 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
             step: The step to arrange.
         """
         _refuse_other_flows(step)
-        if (
-            self.complete.given(step)
-            or self.repair.given(step)
-            or self.proposals.given(step)
-            or self.stretch.given(step)
-        ):
+        parts = (self.complete, self.repair, self.proposals, self.stretch, self.following)
+        if any(part.given(step) for part in parts):
             return
         text = step.text
         arrange: dict[str, Callable[[Step], None]] = {
@@ -485,13 +507,15 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
             step: The step to perform.
         """
         _refuse_other_flows(step)
-        if (
-            self.complete.when(step)
-            or self.repair.when(step)
-            or self.guides.when(step)
-            or self.stretch.when(step)
-            or self.proposals.when(step)
-        ):
+        parts = (
+            self.complete,
+            self.repair,
+            self.guides,
+            self.stretch,
+            self.following,
+            self.proposals,
+        )
+        if any(part.when(step) for part in parts):
             return
         text = step.text
         acts: dict[str, Callable[[Step], None]] = {
@@ -680,7 +704,14 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
             pytest.skip.Exception: The step reads a rule that a later task builds.
         """
         _refuse_other_flows(step)
-        for steps in (self.complete, self.guides, self.stretch, self.proposals, self.repair):
+        for steps in (
+            self.complete,
+            self.guides,
+            self.stretch,
+            self.following,
+            self.proposals,
+            self.repair,
+        ):
             read = steps.then(step)
             if read is not None:
                 return read

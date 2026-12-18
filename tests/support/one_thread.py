@@ -24,7 +24,12 @@ from typing import Final
 
 import pytest
 
-WORKER_MODULES: Final = ("pacha_worker.detection", "pacha_worker.runners", "pacha_worker.scoring")
+WORKER_MODULES: Final = (
+    "pacha_worker.detection",
+    "pacha_worker.filling",
+    "pacha_worker.runners",
+    "pacha_worker.scoring",
+)
 """The models worker's modules that call ``usable_cores()``, each through a name of its own."""
 
 DUCKDB_LIMITS: Final = {"threads": "1", "async_threads": "1"}

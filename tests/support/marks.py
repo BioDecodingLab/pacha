@@ -30,13 +30,33 @@ def proposal_mark(world: PartitionWorld, medium: MediaId, author: PersonId) -> R
     Returns:
         The mark's record. It names a proposal, which no row of an answer holds, as its setter.
     """
+    return _mark_record(world, medium, author, ObservationId(uuid.uuid4()))
+
+
+def brought_photo_mark(world: PartitionWorld, medium: MediaId, author: PersonId) -> Record:
+    """Write the record of a mark that the detector's check of a brought photo sets (UC-49).
+
+    Args:
+        world: The wired module, whose clock dates the record.
+        medium: The brought photo.
+        author: The expert who gave the photo.
+
+    Returns:
+        The mark's record, which names no answer as its setter (A61).
+    """
+    return _mark_record(world, medium, author, None)
+
+
+def _mark_record(
+    world: PartitionWorld, medium: MediaId, author: PersonId, set_by: ObservationId | None
+) -> Record:
     now = world.clock.now()
     mark = NotPublicMark(
         id=NotPublicMarkId(new_record_id(now)),
         lifted=False,
         medium=medium,
         lifted_by=None,
-        set_by=ObservationId(uuid.uuid4()),
+        set_by=set_by,
     )
     return Record(
         identifier=RecordId(mark.id),

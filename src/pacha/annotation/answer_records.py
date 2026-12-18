@@ -154,7 +154,7 @@ class _MarkBody(_Body):
     """The keys of a not-public mark's body, as NotPublicMark.body writes them."""
 
     medium: MediaId
-    set_by: ObservationId
+    set_by: ObservationId | None
     lifted_by: PersonId | None = None
 
 

@@ -1,5 +1,6 @@
 """Tests of the rules of the job sheet and of the messages between the core and the worker."""
 
+import datetime as dt
 import math
 from collections.abc import Callable
 from dataclasses import replace
@@ -24,22 +25,26 @@ from pacha.models.worker_messages import (
     DetectedBox,
     Ended,
     FieldMetricFigures,
+    Filled,
     FromWorker,
     JobKind,
     JobOutcome,
     JobSheet,
+    KnownBox,
     LearnedField,
     MediumUnread,
     RankedCategory,
     RunJob,
     RunSettings,
     Scored,
+    SheetFrame,
     StopJob,
     Timed,
     ToWorker,
     Trained,
     TrainingSettings,
     TrainingStop,
+    is_clip,
 )
 from pacha.shared_kernel.dtos import Box, CategoryMetricFigure
 from pacha.shared_kernel.enumerations import StopReason
@@ -73,6 +78,13 @@ _CROPS = st.builds(
     role=st.sampled_from(CropRole),
     answers=st.lists(st.none() | st.integers(0, 8), max_size=2).map(tuple),
 )
+_INSTANTS = st.none() | st.integers(0, 10**9).map(lambda each: dt.timedelta(microseconds=each))
+_KNOWN = st.builds(
+    KnownBox,
+    frame=st.builds(SheetFrame, medium=_PATHS, instant=_INSTANTS),
+    box=_BOX,
+    follow=st.booleans(),
+)
 _SHEETS = st.builds(
     JobSheet,
     kind=st.sampled_from(JobKind),
@@ -81,6 +93,7 @@ _SHEETS = st.builds(
     media_paths=st.lists(_PATHS, max_size=3).map(tuple),
     settings=_SETTINGS,
     crops=st.lists(_CROPS, max_size=3).map(tuple),
+    known=st.lists(_KNOWN, max_size=3).map(tuple),
 )
 _BOXES = st.builds(DetectedBox, box=_BOX, category=st.integers(0, 2), score=_SHARES)
 _ENDS = st.one_of(
@@ -149,6 +162,7 @@ _TRAINING_RESULTS = st.one_of(
 )
 _FROM_WORKER: st.SearchStrategy[FromWorker] = st.one_of(
     st.builds(Detected, subject=_SUBJECTS, medium=_PATHS, boxes=st.lists(_BOXES).map(tuple)),
+    st.builds(Filled, subject=_SUBJECTS, medium=_PATHS, instant=_INSTANTS, box=_BOX, score=_SHARES),
     st.builds(MediumUnread, subject=_SUBJECTS, medium=_PATHS, reason=st.text()),
     st.builds(
         Timed,
@@ -176,11 +190,18 @@ def test_the_kinds_are_those_that_the_sequence_diagrams_create_sheets_of() -> No
         "Resume",
         "Evaluation",
         "Inference",
+        "FillTrack",
+        "CheckPhoto",
     }
 
 
-def test_only_the_proposals_of_a_sequence_and_a_timing_are_quick() -> None:
-    assert {kind for kind in JobKind if kind.quick} == {JobKind.RECOMPUTE, JobKind.TIMING}
+def test_only_the_jobs_that_answer_a_person_at_the_screen_are_quick() -> None:
+    assert {kind for kind in JobKind if kind.quick} == {
+        JobKind.RECOMPUTE,
+        JobKind.TIMING,
+        JobKind.FILL_TRACK,
+        JobKind.CHECK_PHOTO,
+    }
 
 
 def test_a_detector_result_keeps_boxes_down_to_the_proposed_lowest_score() -> None:
@@ -334,3 +355,20 @@ def test_a_sheet_with_crops_keeps_everything_else() -> None:
         sheet.settings,
     )
     assert not sheet.crops
+
+
+def test_a_sheet_that_starts_from_no_box_is_refused() -> None:
+    sheet = JobSheet.create(JobKind.FILL_TRACK, "fill", [Path("t.onnx")], [], _settings())
+
+    with pytest.raises(ValueError, match="at least one box"):
+        sheet.with_known([])
+
+
+@pytest.mark.parametrize("name", ["walk.mp4", "WALK.MP4", "walk.Avi"])
+def test_a_clip_is_known_by_the_extension_of_its_file_in_any_case(name: str) -> None:
+    assert is_clip(Path(name))
+
+
+@pytest.mark.parametrize("name", ["walk.jpg", "walk"])
+def test_a_photo_is_no_clip(name: str) -> None:
+    assert not is_clip(Path(name))

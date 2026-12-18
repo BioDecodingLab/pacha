@@ -7,19 +7,7 @@ A flow absent from the table waits for the task of its own operations (``_STEPS_
 from typing import Final
 
 WAITING: Final = {
-    "V1": (
-        "the detector found nothing, and the following of the animal from its first box is the"
-        " reaction of Models and datasets that no merged task builds"
-    ),
-    "V7": (
-        "filling the gap of a stretch needs the boxes of the filling model, which Models and"
-        " datasets has not built"
-    ),
     "V8": "its package steps call export_package of Publication and analysis, still a skeleton",
-    "V14": (
-        "the boxes between two ends come from the filling model, which Models and datasets has"
-        " not built"
-    ),
     "V15": (
         "one individual on two tracks is refused by record_individual_answer"
         " (IndividualOnTwoTracks, UC-48 E4), a skeleton, and record_sequence_answers refuses"

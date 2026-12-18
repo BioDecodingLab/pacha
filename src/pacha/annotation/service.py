@@ -139,6 +139,7 @@ from pacha.annotation.domain import (
     ReviewBatch,
     SequenceFacts,
     Species,
+    StretchRefill,
     TaxonomicGroup,
     ThreatCategoryProposal,
     Track,
@@ -3142,8 +3143,12 @@ class Annotation:
         a_track = self._need_track(sequence, stretch.track)
         removals = a_track.delete_between(annotator, stretch)
         made_at = self._clock.now()
+        # The refill is a record of its own, since a stretch that holds none of her boxes ends no
+        # box and still asks Models and datasets to fill it (UC-02 V14.4, D-469).
+        refill = StretchRefill(sequence, stretch)
         self._outbox.append(
-            *(self._record_of(r.record_type, r.body(), annotator, made_at) for r in removals)
+            *(self._record_of(r.record_type, r.body(), annotator, made_at) for r in removals),
+            self._record_of(refill.record_type, refill.body(), annotator, made_at),
         )
 
     def free_unanswered_sequences(
@@ -16086,7 +16091,7 @@ class Annotation:
                 lifted=False,
                 medium=medium,
                 lifted_by=None,
-                set_by=ObservationId(UUID(str(set_by))),
+                set_by=None if set_by is None else ObservationId(UUID(str(set_by))),
             )
             for identifier, set_by in rows
         }

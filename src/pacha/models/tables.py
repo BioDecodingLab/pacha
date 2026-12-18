@@ -275,6 +275,23 @@ TABLES: Final = Tables(
             ") STRICT"
         ),
         (
+            'CREATE TABLE "fill_owed" (\n'
+            "  -- the placed box's record, or the StretchRefill record\n"
+            '  "id" TEXT NOT NULL PRIMARY KEY,\n'
+            '  "kind" TEXT NOT NULL, -- placement or stretch\n'
+            '  "sequence" TEXT NOT NULL, -- SequenceId\n'
+            '  "track" TEXT NOT NULL, -- TrackId\n'
+            '  "author" TEXT NOT NULL, -- PersonId: the annotator whose boxes the job reads\n'
+            '  "box" TEXT, -- RecordId: the placed box, for a placement\n'
+            '  "first_medium" TEXT, -- MediaId of the stretch\'s first end\n'
+            '  "first_instant" INTEGER, -- microseconds into the first end\'s clip\n'
+            '  "last_medium" TEXT, -- MediaId of the stretch\'s last end\n'
+            '  "last_instant" INTEGER, -- microseconds into the last end\'s clip\n'
+            '  "taken" INTEGER NOT NULL\n'
+            '    CHECK ("taken" IN (0, 1)) -- bool: a job of the filling model took the order\n'
+            ") STRICT"
+        ),
+        (
             'CREATE TABLE "held_medium" (\n'
             '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the HeldMedium\n'
             '  "station_when_saved" TEXT NOT NULL, -- StationId\n'
@@ -409,6 +426,18 @@ TABLES: Final = Tables(
             ") STRICT"
         ),
         (
+            'CREATE TABLE "photo_owed" (\n'
+            "  -- RecordId: the reference photo's first record\n"
+            '  "record" TEXT NOT NULL PRIMARY KEY,\n'
+            '  "individual" TEXT NOT NULL, -- IndividualId\n'
+            '  "author" TEXT NOT NULL, -- PersonId: the expert who gave the photo\n'
+            '  "medium" TEXT NOT NULL, -- MediaId: the brought photo that Media keeps\n'
+            '  "file" TEXT NOT NULL, -- the file she gave, on this computer\n'
+            '  "taken" INTEGER NOT NULL\n'
+            '    CHECK ("taken" IN (0, 1)) -- bool: a job of the detector took the photo\n'
+            ") STRICT"
+        ),
+        (
             'CREATE TABLE "predicted_category" (\n'
             '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the PredictedCategory\n'
             '  "model_category" TEXT NOT NULL, -- str\n'
@@ -429,6 +458,13 @@ TABLES: Final = Tables(
             'CREATE TABLE "rejection" (\n'
             '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of its ModelDecision row\n'
             '  "reasons" TEXT NOT NULL -- str\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "removed_box" (\n'
+            "  -- RecordId: the removal or the move that hides the box\n"
+            '  "record" TEXT NOT NULL PRIMARY KEY,\n'
+            '  "box" TEXT NOT NULL -- RecordId: the hidden box\n'
             ") STRICT"
         ),
         (
@@ -494,6 +530,26 @@ TABLES: Final = Tables(
             '  "follows" TEXT, -- A227: StationPlacement\n'
             '  "dataset_version" TEXT NOT NULL, -- A170: DatasetVersionId\n'
             '  "station" TEXT NOT NULL -- A170: StationId\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "track_box" (\n'
+            '  "record" TEXT NOT NULL PRIMARY KEY, -- RecordId: the box\'s record\n'
+            '  "sequence" TEXT NOT NULL, -- SequenceId\n'
+            '  "track" TEXT NOT NULL, -- TrackId\n'
+            '  "observation" TEXT NOT NULL, -- ObservationId: the answer that holds the box\n'
+            "  -- AssignmentId: the assignment that judges the box\n"
+            '  "assignment" TEXT NOT NULL,\n'
+            '  "author" TEXT NOT NULL, -- PersonId: the annotator who made the answer\n'
+            '  "medium" TEXT NOT NULL, -- MediaId: the medium of the box\'s frame\n'
+            '  "instant" INTEGER, -- microseconds into a clip; NULL for a photo\n'
+            '  "x" REAL NOT NULL, -- relative left edge\n'
+            '  "y" REAL NOT NULL, -- relative top edge\n'
+            '  "width" REAL NOT NULL, -- relative width\n'
+            '  "height" REAL NOT NULL, -- relative height\n'
+            '  "kind" TEXT NOT NULL, -- BoxKind: placed, detected or filled\n'
+            '  "score" REAL, -- the model\'s score; NULL for a box a person placed\n'
+            '  "recorded_at" TEXT NOT NULL -- DateTime (D-371): when the record was made\n'
             ") STRICT"
         ),
         (
@@ -630,6 +686,7 @@ TABLES: Final = Tables(
             '  ON "predicted_category" ("prediction")'
         ),
         ('CREATE INDEX "prediction_by_evaluation"\n  ON "prediction" ("evaluation")'),
+        ('CREATE INDEX "removed_box_by_box"\n  ON "removed_box" ("box")'),
         ('CREATE INDEX "request_withdrawal_by_request"\n  ON "request_withdrawal" ("request")'),
         ('CREATE INDEX "retraining_request_by_concerns"\n  ON "retraining_request" ("concerns")'),
         ('CREATE INDEX "retraining_scope_by_request"\n  ON "retraining_scope" ("request")'),
@@ -640,6 +697,7 @@ TABLES: Final = Tables(
             '  ON "station_placement" ("dataset_version")'
         ),
         ('CREATE INDEX "station_placement_by_follows"\n  ON "station_placement" ("follows")'),
+        ('CREATE INDEX "track_box_by_track"\n  ON "track_box" ("track")'),
         ('CREATE INDEX "training_run_by_base_model"\n  ON "training_run" ("base_model")'),
         ('CREATE INDEX "training_run_by_continued_from"\n  ON "training_run" ("continued_from")'),
         ('CREATE INDEX "training_run_by_dataset_version"\n  ON "training_run" ("dataset_version")'),

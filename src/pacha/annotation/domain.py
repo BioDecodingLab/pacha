@@ -3098,7 +3098,8 @@ class NotPublicMark:
         lifted: Whether a coordinator lifted it; a new mark is never lifted.
         medium: The medium that shows the person or the vehicle.
         lifted_by: The coordinator who lifted it, or None.
-        set_by: The answer that set it (A61).
+        set_by: The answer that set it, or None when the detector's check of a photo brought from
+            outside set it and no answer did (A61, UC-49 main-create.2).
     """
 
     record_type: ClassVar[str] = "NotPublicMark"
@@ -3107,7 +3108,7 @@ class NotPublicMark:
     lifted: bool
     medium: MediaId
     lifted_by: PersonId | None
-    set_by: ObservationId
+    set_by: ObservationId | None
 
     @classmethod
     def create(cls, medium: MediaId, set_by: Answer) -> Self:
@@ -3137,9 +3138,13 @@ class NotPublicMark:
         mark plus ``lifted_by`` and supersedes the record that set the mark (D-966, D-580).
 
         Returns:
-            The medium and the answer that set the mark, and the coordinator when it is lifted.
+            The medium and the answer that set the mark, which is None for a mark that no answer
+            set, and the coordinator when it is lifted.
         """
-        body: dict[str, JsonValue] = {"medium": str(self.medium), "set_by": str(self.set_by)}
+        body: dict[str, JsonValue] = {
+            "medium": str(self.medium),
+            "set_by": None if self.set_by is None else str(self.set_by),
+        }
         if self.lifted_by is not None:
             body["lifted_by"] = str(self.lifted_by)
         return body
@@ -9764,6 +9769,44 @@ class Characteristic:
         Steps that call it: list_characteristics 3 and list_known_individuals 5.1.
         """
         raise NotImplementedError
+
+
+@dataclass(frozen=True)
+class StretchRefill:
+    """The act of asking the filling model to refill a stretch between two boxes of a track.
+
+    fill_stretch writes it beside the removals of her boxes inside the stretch. Models and
+    datasets reacts to this record and to no removal, because delete_boxes ends boxes too and
+    PACHA fills no gap by itself (UC-02 V14.4, D-469), and because a stretch that holds none of
+    her boxes ends none and still asks for a fill (UC-02 V14.4). The two ends stay.
+
+    Attributes:
+        sequence: The sequence of the track.
+        stretch: The track and the frames that end the stretch.
+    """
+
+    record_type: ClassVar[str] = "StretchRefill"
+
+    sequence: SequenceId
+    stretch: TrackStretch
+
+    def body(self) -> dict[str, JsonValue]:
+        """Write the stretch as the body of its record; an instant is in microseconds.
+
+        Returns:
+            The sequence, the track and the two ends.
+        """
+        return {
+            "sequence": str(self.sequence),
+            "track": str(self.stretch.track),
+            "first": _frame_body(self.stretch.first),
+            "last": _frame_body(self.stretch.last),
+        }
+
+
+def _frame_body(frame: FrameRef) -> dict[str, JsonValue]:
+    instant = None if frame.instant is None else frame.instant // _MICROSECOND
+    return {"medium": str(frame.medium), "instant": instant}
 
 
 class RemovalRecord:

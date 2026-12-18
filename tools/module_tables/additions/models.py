@@ -95,6 +95,25 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         ),
     ),
     Addition(
+        "fill_owed",
+        "UC-02 V1 and V14: the placed box or the stretch whose track the filling model follows; "
+        "this computer's own acts, which their job marks taken (D-469)",
+        (
+            required("id", "TEXT", "the placed box's record, or the StretchRefill record"),
+            required("kind", "TEXT", "placement or stretch"),
+            required("sequence", "TEXT", "SequenceId"),
+            required("track", "TEXT", "TrackId"),
+            required("author", "TEXT", "PersonId: the annotator whose boxes the job reads"),
+            optional("box", "TEXT", "RecordId: the placed box, for a placement"),
+            optional("first_medium", "TEXT", "MediaId of the stretch's first end"),
+            optional("first_instant", "INTEGER", "microseconds into the first end's clip"),
+            optional("last_medium", "TEXT", "MediaId of the stretch's last end"),
+            optional("last_instant", "INTEGER", "microseconds into the last end's clip"),
+            flag("taken", "bool: a job of the filling model took the order"),
+        ),
+        key=("id",),
+    ),
+    Addition(
         "held_medium",
         "A172: the association class's two ends, the version and the medium",
         (
@@ -167,6 +186,31 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         indexes=(("model",),),
     ),
     Addition(
+        "photo_owed",
+        "UC-49 main-create.2: the reference photo that this computer's expert gave, which the "
+        "detector checks once for a person (D-966)",
+        (
+            required("record", "TEXT", "RecordId: the reference photo's first record"),
+            required("individual", "TEXT", "IndividualId"),
+            required("author", "TEXT", "PersonId: the expert who gave the photo"),
+            required("medium", "TEXT", "MediaId: the brought photo that Media keeps"),
+            required("file", "TEXT", "the file she gave, on this computer"),
+            flag("taken", "bool: a job of the detector took the photo"),
+        ),
+        key=("record",),
+    ),
+    Addition(
+        "removed_box",
+        "D-228 and D-370: a removal, or a move to another animal, hides a box of the track from "
+        "the filling model while its record waits or counts",
+        (
+            required("record", "TEXT", "RecordId: the removal or the move that hides the box"),
+            required("box", "TEXT", "RecordId: the hidden box"),
+        ),
+        key=("record",),
+        indexes=(("box",),),
+    ),
+    Addition(
         "run_sequence",
         "sequence sent to a run (D-833)",
         (
@@ -197,6 +241,30 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
             required("station", "TEXT", "A170: StationId"),
         ),
         indexes=(("dataset_version",),),
+    ),
+    Addition(
+        "track_box",
+        "D-265 and D-1056: each box record of Annotation, mirrored because this module never reads "
+        "Annotation's file (D-1057); the filling model starts from the boxes of a track",
+        (
+            required("record", "TEXT", "RecordId: the box's record"),
+            required("sequence", "TEXT", "SequenceId"),
+            required("track", "TEXT", "TrackId"),
+            required("observation", "TEXT", "ObservationId: the answer that holds the box"),
+            required("assignment", "TEXT", "AssignmentId: the assignment that judges the box"),
+            required("author", "TEXT", "PersonId: the annotator who made the answer"),
+            required("medium", "TEXT", "MediaId: the medium of the box's frame"),
+            optional("instant", "INTEGER", "microseconds into a clip; NULL for a photo"),
+            required("x", "REAL", "relative left edge"),
+            required("y", "REAL", "relative top edge"),
+            required("width", "REAL", "relative width"),
+            required("height", "REAL", "relative height"),
+            required("kind", "TEXT", "BoxKind: placed, detected or filled"),
+            optional("score", "REAL", "the model's score; NULL for a box a person placed"),
+            required("recorded_at", "TEXT", "DateTime (D-371): when the record was made"),
+        ),
+        key=("record",),
+        indexes=(("track",),),
     ),
     Addition(
         "training_run",
