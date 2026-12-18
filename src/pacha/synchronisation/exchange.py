@@ -13,10 +13,14 @@ A failure of the cloud store ends the exchange without an error for the caller, 
 keeps its outcome: the records still wait in the outbox, and the next exchange sends them whole
 (D-590, D-591). A store that refuses the computer or is full ends the exchange in the same way.
 ``RoomWatch`` reads the store's room before the exchange sends and keeps the state that the local
-API's enforcement point reads (D-594). While the store counts as full, the exchange packs only
-the records of the reserve. While only the reserve is left, it sends only the files that hold an
-act of the reserve, and the other files stay local, so their answers wait in the outbox (D-891).
-An exchange that ends while only the reserve is left logs the outcome ``full`` (UC-10 E3.1).
+API's enforcement point reads (D-594). Next, the exchange makes the third folder when this
+computer's key signed the first counted act that admits experts and specialists to a field
+(``restricted_fields``, D-955); a refusal of the store stops no sending. While the store counts
+as full, the exchange packs only the records of the reserve. While only the reserve is left, it
+sends only the files that hold an act of the reserve, and the other files stay local, so their
+answers wait in the outbox (D-891). An exchange that ends while only the reserve is left logs the
+outcome ``full`` (UC-10 E3.1).
+
 Once the records apply, a coordinator's computer removes each misplaced copy that the arrival
 check found and sends the removal at once, as an urgent act (UC-10 E22.1, D-970). At its end,
 ``FileFindings`` tells a coordinator of each record file that failed the arrival check (UC-10 E13
@@ -28,8 +32,10 @@ D-596).
 """
 
 import datetime as dt
+import logging
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from typing import Final
 
 from pacha.shared_kernel.bus import RecordBus
 from pacha.shared_kernel.dtos import RecordFileRef
@@ -67,10 +73,12 @@ from pacha.synchronisation.ports import (
     CloudStoreUnreachableError,
 )
 from pacha.synchronisation.repairs import StoreRepair
+from pacha.synchronisation.restricted_fields import ThirdFolderMaker
 from pacha.synchronisation.room_watch import RoomWatch
 from pacha.synchronisation.schedule import ExchangePolicy
 
 _KEY_PREFIX = 16
+_LOG: Final = logging.getLogger(__name__)
 
 
 @dataclass
@@ -104,6 +112,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         copies: CopyRemoval | None = None,
         bundles: Bundling | None = None,
         access: AccessCheck | None = None,
+        third: ThirdFolderMaker | None = None,
     ) -> None:
         """Set the exchange over its two halves and the services it shares with them.
 
@@ -124,6 +133,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
             copies: The removal of the misplaced copies; None removes none.
             bundles: The weekly bundles of a coordinator's computer; None packs none.
             access: The access check of the organisation's folders; None checks none.
+            third: The making of the third folder; None makes none.
         """
         self._computer = computer
         self._store = store
@@ -142,6 +152,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         self._copies = copies
         self._bundles = bundles
         self._access = access
+        self._third = third
 
     def run(
         self, member: PersonId, trigger: SynchronisationTrigger, scope: SynchronisationScope
@@ -177,6 +188,10 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
             self._drop_stored_records(tally)
             if self._room is not None:
                 self._room.measure()
+            # The third folder comes before the sending, so no answer reaches the store before
+            # the folder that holds it (UC-43 V5.2, D-955).
+            if self._third is not None:
+                _make_third_folder(self._third)
             self._send(trigger, started, tally)
             received = self._incoming.receive()
             tally.received = _sum(tally.received, received)
@@ -461,6 +476,18 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
             progress.finish()
         else:
             progress.fail(reason or outcome.value)
+
+
+def _make_third_folder(maker: ThirdFolderMaker) -> None:
+    """Make the third folder, and let the exchange go on when the store refuses it.
+
+    Only the answers of the third folder need the folder, so after a refusal the exchange still
+    sends the records of the other folders, and the next exchange tries the folder again (D-955).
+    """
+    try:
+        maker.make()
+    except CloudStoreError as error:
+        _LOG.warning("the exchange could not make the third folder: %s", error)
 
 
 def _sum(first: Received, second: Received) -> Received:

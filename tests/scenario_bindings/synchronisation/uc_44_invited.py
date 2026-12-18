@@ -51,8 +51,8 @@ _GOOGLE: Final = (
     " (choice 6 of the test strategy)"
 )
 _ACCESS: Final = (
-    "the third folder, which no merged code makes; the access check of task S8 (#851) covers the"
-    " shared folder and the coordinators' folder alone"
+    "a third folder in this world's store; PACHA makes it once a field admits experts and"
+    " specialists, and no step of this world restricts a field"
 )
 
 

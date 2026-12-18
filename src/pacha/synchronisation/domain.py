@@ -260,10 +260,12 @@ _BASE32_PADDED_LENGTH: Final = 56
 
 
 # PACHA creates the folder «PACHA · name» in the place the founder picks, with two folders inside:
-# the shared folder, which every member reads, and the coordinators' folder (D-779, D-354).
+# the shared folder, which every member reads, and the coordinators' folder (D-779, D-354). The
+# third folder joins them once a field admits experts and specialists (D-955).
 FOLDER_PREFIX: Final = "PACHA · "
 SHARED_FOLDER: Final = "shared"
 COORDINATORS_FOLDER: Final = "coordinators"
+THIRD_FOLDER: Final = "third"
 
 
 def folder_name_of(organisation_name: str) -> str:

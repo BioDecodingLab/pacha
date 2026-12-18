@@ -1823,6 +1823,47 @@ class FieldView(ReadOnlyView):
         )
         return frozenset(ObservationFieldId(UUID(str(field))) for (field,) in rows)
 
+    def readers_of(self, field: ObservationFieldId) -> FieldReaders | None:
+        """Name who may read a field's answers, as this computer holds the field now.
+
+        Synchronisation and membership files each new answer by these readers (UC-43 V5.2,
+        D-955). The row follows another computer's mark once that mark arrived, and the author's
+        own mark from the moment she saved it (D-577).
+
+        Args:
+            field: The field that an answer names.
+
+        Returns:
+            The field's readers, or None for a field that this computer does not hold.
+        """
+        rows = self._owner_file.rows(
+            'SELECT "readers" FROM "observation_field" WHERE "id" = ?', (to_column(field),)
+        )
+        return FieldReaders(str(rows[0][0])) if rows else None
+
+    def version_counts(self, version: RecordId) -> bool:
+        """Tell whether a field's version arrived on this computer and counts.
+
+        Synchronisation and membership names the computer that makes the third folder from the
+        first counted version that admits experts and specialists (D-955). Annotation judges a
+        version once, at its arrival: it forgets a change of readers whose author was no
+        coordinator then (QA-5), and marks a version that a rival overtook as not counted
+        (UC-43 E10, D-370). A version that only waits shows to its author alone (D-577).
+
+        Args:
+            version: The record of the field's version.
+
+        Returns:
+            True when the version arrived and counts; False while it waits, after it lost, and
+            for a version that this computer forgot or never received.
+        """
+        rows = self._owner_file.rows(
+            'SELECT 1 FROM "field_version"'
+            ' WHERE "id" = ? AND "arrived_stamp" IS NOT NULL AND "counts" = 1',
+            (to_column(version),),
+        )
+        return bool(rows)
+
     def values_at_level(self, request: ExportRequest) -> list[FieldValue]:
         """Reads data that another module offers through this read-only view.
 

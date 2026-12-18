@@ -67,7 +67,12 @@ from tests.support.founding import CLIENT, DETAILS, PLACE, FakeActivity, FakeOpe
 from tests.support.secret_stores import FakeComputerKeyStore
 from tests.support.storage_console import ConsoleScript, ScriptedStorage
 from tests.support.store_room import KeptNotices
-from tests.support.synchronisation import FakeCloudStore, FakeDiskLock, FakeInterfaceLocale
+from tests.support.synchronisation import (
+    EveryFieldVersionCounts,
+    FakeCloudStore,
+    FakeDiskLock,
+    FakeInterfaceLocale,
+)
 
 REQUEST: Final = SynchronisationTrigger.REQUEST
 RECORDS_ONLY: Final = SynchronisationScope.RECORDS_ONLY
@@ -138,6 +143,7 @@ def _founder_computer(
             secrets,
             services,
             folder / "outgoing",
+            EveryFieldVersionCounts(),
             notices=notices,
         )
         collaborators = Collaborators(
