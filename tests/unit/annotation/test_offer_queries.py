@@ -30,6 +30,7 @@ from pacha.shared_kernel.errors import UnknownIdentifierError
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
     BatchId,
+    DeploymentId,
     ObservationFieldId,
     PartitionLockId,
     PersonId,
@@ -92,6 +93,50 @@ def test_an_offer_describes_the_batch_for_her(scene: OfferScene) -> None:
     assert shown.expected_duration == dt.timedelta(seconds=200)
     assert shown.recommended_by is RecommendationCriterion.SHORTEST_TIME
     assert shown.people_count == 0
+
+
+def test_an_offer_names_the_deployments_of_its_batch_by_code_in_alphabetical_order(
+    scene: OfferScene,
+) -> None:
+    # The first deployment comes first by identifier and by the sequences' turns, and its code
+    # sorts last, so only the order of the codes puts the second deployment ahead.
+    ada = _annotator(scene)
+    first, second, third = (DeploymentId(uuid.UUID(int=n)) for n in (8, 18, 28))
+    spanning, alone = scene.batch(sequences=4), scene.batch(sequences=2)
+    scene.describe(
+        spanning.sequences,
+        deployments={first: "ST22 CAM 207 2030-01-01", second: "ST07 CAM 031 2030-01-01"},
+    )
+    scene.describe(alone.sequences, deployments={third: "ST15 CAM 012 2030-01-01"})
+
+    offers = scene.scene.world.service.list_offered_batches(ada, BatchFilter.ALL)
+    shown = {offer.batch: offer for offer in offers}
+
+    assert shown[spanning.batch].deployment_codes == (
+        "ST07 CAM 031 2030-01-01",
+        "ST22 CAM 207 2030-01-01",
+    )
+    assert shown[spanning.batch].deployments == {first, second}
+    assert shown[alone.batch].deployment_codes == ("ST15 CAM 012 2030-01-01",)
+
+
+def test_an_offer_lists_a_code_twice_when_two_of_its_deployments_share_it(
+    scene: OfferScene,
+) -> None:
+    # A coordinator may delete a deployment that keeps its media and give its code to a new one
+    # (UC-13 E3, D-390), so the batch's sequences name two deployments with one code.
+    ada = _annotator(scene)
+    first, second = (DeploymentId(uuid.UUID(int=n)) for n in (8, 18))
+    spanning = scene.batch(sequences=4)
+    scene.describe(
+        spanning.sequences,
+        deployments={first: "ST22 CAM 207 2030-01-01", second: "ST22 CAM 207 2030-01-01"},
+    )
+
+    (offer,) = scene.scene.world.service.list_offered_batches(ada, BatchFilter.ALL)
+
+    assert offer.deployments == {first, second}
+    assert offer.deployment_codes == ("ST22 CAM 207 2030-01-01", "ST22 CAM 207 2030-01-01")
 
 
 def test_a_sequence_takes_the_longest_time_among_one_persons_answers_on_it(

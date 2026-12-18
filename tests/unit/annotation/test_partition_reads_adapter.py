@@ -21,6 +21,7 @@ from pacha.shared_kernel.errors import InvalidInputError
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import (
     BatchId,
+    DeploymentId,
     ObservationFieldId,
     PrioritisedSetId,
     SequenceId,
@@ -249,6 +250,18 @@ def test_the_survey_code_and_the_untested_mark_come_from_their_owners(
     code, untested = reads.survey_code(survey), reads.model_untested(request)
 
     assert (code, untested) == ("S26", True)
+
+
+def test_the_code_of_a_deployment_comes_from_the_register(
+    module_files: ModuleFiles, reads: PartitionViews
+) -> None:
+    (row,) = module_files.arrange(
+        Module.FIELD_REGISTER, "deployment", {"code": "ST22 CAM 207 2030-01-01"}
+    )
+
+    code = reads.deployment_code(DeploymentId(uuid.UUID(row)))
+
+    assert code == "ST22 CAM 207 2030-01-01"
 
 
 def test_the_band_of_a_sequence_comes_from_its_stations_altitude_in_the_register(

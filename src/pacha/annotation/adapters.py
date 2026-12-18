@@ -473,6 +473,17 @@ class PartitionViews:
             )
         return facts
 
+    def deployment_code(self, deployment: DeploymentId) -> str:
+        """Read the code of a deployment through the Field register's view.
+
+        Args:
+            deployment: The deployment of a sequence that a batch holds.
+
+        Returns:
+            The deployment's code.
+        """
+        return self._views.deployments.get_code(deployment)
+
     def height_band_of(self, deployment: DeploymentId) -> HeightBand | None:
         """Read the band of the deployment's station through the Field register's view.
 

@@ -272,6 +272,23 @@ class PartitionReads(Protocol):
             The survey's code, such as ``S26``.
         """
 
+    def deployment_code(self, deployment: DeploymentId) -> str:
+        """Give the code that names a deployment on screen, such as ``ST22 CAM 207 2026-10-19``.
+
+        The offer names the deployments of each batch by their codes, since an annotator may not
+        read a deployment's place (UC-01 main.2, QA-0).
+
+        Steps that call it: list_offered_batches 3 and get_offer_counts 3, which share the summary
+        of an offer.
+
+        Args:
+            deployment: A deployment of one of the batch's sequences; the Field register holds it.
+
+        Returns:
+            The deployment's code, which the register keeps after a coordinator deletes the
+            deployment.
+        """
+
     def facts_of(self, sequences: Collection[SequenceId]) -> Mapping[SequenceId, SequenceFacts]:
         """Give what a partition cuts by, for each sequence: card, station, camera, time, media.
 

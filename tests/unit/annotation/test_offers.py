@@ -21,6 +21,7 @@ from pacha.annotation.offers import (
     median_time,
     offer_times,
     recommend,
+    sort_alphabetically,
 )
 from pacha.shared_kernel.enumerations import BatchFilter, RecommendationCriterion
 from pacha.shared_kernel.identifiers import BatchCode, BatchId, PersonId
@@ -199,3 +200,16 @@ def test_a_batch_with_media_is_held_here_only_once_no_byte_is_missing(
 ) -> None:
     assert held_here(total, total)
     assert not held_here(total, max(total - missing, 0))
+
+
+def test_codes_come_in_alphabetical_order_whatever_their_case_and_accents() -> None:
+    codes = ["ST10 CAM 2", "st09 CAM 7", "ÁB01 CAM 1", "ST09 CAM 7", "AB02 CAM 1"]
+
+    # «ÁB01» sorts as «ab01», and two codes that differ only in case keep a fixed order.
+    assert sort_alphabetically(codes) == (
+        "ÁB01 CAM 1",
+        "AB02 CAM 1",
+        "ST09 CAM 7",
+        "st09 CAM 7",
+        "ST10 CAM 2",
+    )

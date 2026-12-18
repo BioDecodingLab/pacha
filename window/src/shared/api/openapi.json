@@ -4307,6 +4307,13 @@
             "title": "Code",
             "type": "string"
           },
+          "deployment_codes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Deployment Codes",
+            "type": "array"
+          },
           "deployments": {
             "items": {
               "format": "uuid",
@@ -4361,6 +4368,7 @@
           "code",
           "survey",
           "deployments",
+          "deployment_codes",
           "cameras",
           "period",
           "sequences_left",

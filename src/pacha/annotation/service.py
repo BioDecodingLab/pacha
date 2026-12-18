@@ -218,6 +218,7 @@ from pacha.annotation.offers import (
     matches,
     offer_times,
     recommend,
+    sort_alphabetically,
 )
 from pacha.annotation.ports import (
     BackupPort,
@@ -512,6 +513,7 @@ from pacha.shared_kernel.identifiers import (
     CalibrationId,
     CharacteristicId,
     ComputerKeyId,
+    DeploymentId,
     FieldOfASequenceId,
     FieldValueId,
     IndividualId,
@@ -7888,6 +7890,8 @@ class Annotation:
             survey: b.survey.id (A109, derived).
             deployments: the deployments that the batch's sequences come from, read through the
                 Field register's view (D-1038).
+            deployment_codes: the code of each of those deployments, in alphabetical order, read
+                through the Field register's view (D-1038, D-1114).
             cameras: the cameras of those deployments, read through the Field register's view
                 (D-1038).
             period: the period that the batch's sequences cover, read through the Media view
@@ -11448,6 +11452,7 @@ class Annotation:
             code=a_batch.code,
             survey=a_batch.survey if a_batch.survey is not None else listed[0].survey,
             deployments=frozenset(f.deployment for f in listed),
+            deployment_codes=self._deployment_codes(f.deployment for f in listed),
             cameras=frozenset(f.camera for f in listed),
             period=_period_of(listed),
             sequences_left=len(left),
@@ -11468,6 +11473,23 @@ class Annotation:
             expected,
         )
         return OfferedBatch(offer, candidate)
+
+    def _deployment_codes(self, deployments: Iterable[DeploymentId]) -> tuple[str, ...]:
+        """Read the code of each deployment once and put the codes in alphabetical order.
+
+        Each sequence of the batch names its deployment, so the same deployment comes up once for
+        each of its sequences, and the offer names it once (UC-01 main.2). Two deployments may
+        share a code, since a coordinator may delete a deployment that keeps its media and a new
+        one then takes its code (UC-13 E3, D-390), so the offer lists a shared code twice, once for
+        each deployment it names.
+
+        Args:
+            deployments: The deployment of each sequence of the batch.
+
+        Returns:
+            The code of each distinct deployment, in alphabetical order.
+        """
+        return sort_alphabetically(self._reads.deployment_code(d) for d in set(deployments))
 
     def _fewest_people(self, a_batch: Batch) -> int:
         # PACHA counts the people sequence by sequence, since the batch stays on offer while one

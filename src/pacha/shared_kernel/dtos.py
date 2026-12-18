@@ -1788,6 +1788,9 @@ class BatchOffer(FrozenModel):
     code: BatchCode
     survey: SurveyId
     deployments: frozenset[DeploymentId]
+    # An annotator may not call get_deployment, whose detail holds the station's place (QA-0), and
+    # a code names a deployment without that place, so the offer carries the codes (D-1114).
+    deployment_codes: tuple[str, ...]
     cameras: frozenset[CameraId]
     period: Period
     sequences_left: int
