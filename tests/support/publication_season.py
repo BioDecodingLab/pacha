@@ -23,6 +23,7 @@ from pacha.shared_kernel.dtos import Position
 from pacha.shared_kernel.enumerations import (
     AnswerState,
     CaptureMethod,
+    ContributorKind,
     FeatureType,
     FieldReaders,
     FieldState,
@@ -184,6 +185,16 @@ def _register(files: ModuleFiles) -> None:
             "protected_since": START,
             "random_code": "X7Q2",
             **organisation,
+        },
+    )
+    files.arrange(
+        register,
+        "contributor",
+        {
+            "name": "Dana Whitfield",
+            "role": "principalInvestigator",
+            "kind": ContributorKind.PERSON,
+            "survey": SEASON.survey,
         },
     )
     files.arrange(register, "camera_make", {"id": _id(21), "name": "Acme", **organisation})

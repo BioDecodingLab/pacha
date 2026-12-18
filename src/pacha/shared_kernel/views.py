@@ -149,6 +149,7 @@ from pacha.shared_kernel.identifiers import (
     TrainingRunId,
     VisitId,
 )
+from pacha.shared_kernel.package_lines import FIRST_VERSION, PublishedFacts, next_number
 from pacha.shared_kernel.paths import inside
 from pacha.shared_kernel.records import Verdict, card_named
 from pacha.shared_kernel.role_grants import role_grant_at
@@ -1361,11 +1362,30 @@ class ConsensusRuleView(ReadOnlyView):
     """
 
     def version(self) -> RuleVersionNumber:
-        """Reads data that another module offers through this read-only view.
+        """Give the version of the consensus rule that rules the organisation now.
+
+        An export names this version in its release record, so a reader knows which rule weighed
+        the answers behind the package (D-587, TC-12).
 
         Steps that call it: export_package 11.
+
+        Returns:
+            The number of the version in force, the one whose span has no end.
+
+        Raises:
+            UnknownIdentifierError: When Annotation's file holds no rule in force, because the
+                organisation's founding record has not reached this computer (D-1098).
         """
-        raise NotImplementedError
+        # Annotation's subscriber clears `organisation_ruled` on the version that a newer one
+        # replaces, so the one row that still names the organisation is the version in force.
+        rows = self._owner_file.rows(
+            'SELECT "number" FROM "consensus_rule" WHERE "organisation_ruled" IS NOT NULL'
+        )
+        if not rows:
+            message = "Annotation's file holds no consensus rule in force yet"
+            raise UnknownIdentifierError(message)
+        ((number,),) = rows
+        return RuleVersionNumber(int(str(number)))
 
 
 class DatasetVersionView(ReadOnlyView):
@@ -3064,11 +3084,44 @@ class PackageView(ReadOnlyView):
     def next_version_number(
         self, earlier_package: PublishedPackageId | None, design: SamplingDesign | None
     ) -> str:
-        """Reads data that another module offers through this read-only view.
+        """Give the version number that the next package of a line takes (UC-11 V2.2).
+
+        The line of a package is the packages that name each other through «new version of»,
+        whichever way. Each sampling design keeps its own numbers on a line (D-766): the next
+        number is the minor number after the highest one that the line holds for the design, so
+        1.1 follows 1.0 and 2.1 follows 2.0. A package that names no earlier package starts a
+        line at 1.0, and so does a design that the line holds no package of.
 
         Steps that call it: export_package 8 and get_next_package_version 2.
+
+        Args:
+            earlier_package: The package that the new one is a version of, or None for a first one.
+            design: The design of the new package; None takes the earlier package's own design.
+
+        Returns:
+            The number, two whole numbers joined by a point.
+
+        Raises:
+            UnknownIdentifierError: When the file holds no package of that identifier, because the
+                caller broke the precondition that the earlier package exists.
         """
-        raise NotImplementedError
+        if earlier_package is None:
+            return FIRST_VERSION
+        rows = self._owner_file.rows(
+            'SELECT "id", "version_number", "sampling_design", "new_version_of"'
+            ' FROM "published_package"'
+        )
+        packages = {
+            str(row[0]): PublishedFacts(
+                str(row[1]), str(row[2]), None if row[3] is None else str(row[3])
+            )
+            for row in rows
+        }
+        if str(earlier_package) not in packages:
+            message = f"Publication's file holds no package {earlier_package}"
+            raise UnknownIdentifierError(message)
+        wanted = None if design is None else str(to_column(design))
+        return next_number(str(earlier_package), wanted, packages)
 
 
 class PartitionView(ReadOnlyView):
@@ -3493,11 +3546,24 @@ class RecordFileView(ReadOnlyView):
     """
 
     def used(self) -> list[str]:
-        """Reads data that another module offers through this read-only view.
+        """Name the record files that this computer has read and that count (D-587).
+
+        An export lists them in its release record, so a person can tell which files stood behind
+        the package. A file counts once it passed the arrival check; a file that the check
+        rejected, and a copy of one already held, stand for no records of their own (D-601).
 
         Steps that call it: export_package 12.
+
+        Returns:
+            The fingerprint of each accepted file, each once, in the order of the fingerprints.
         """
-        raise NotImplementedError
+        # «accepted» is the text of Synchronisation's file state for a file that passed (D-581).
+        rows = self._owner_file.rows(
+            'SELECT DISTINCT "fingerprint" FROM "received_file"'
+            ' WHERE "state" = ? AND "fingerprint" IS NOT NULL ORDER BY "fingerprint"',
+            ("accepted",),
+        )
+        return [str(row[0]) for row in rows]
 
 
 class RecordView(ReadOnlyView):

@@ -345,5 +345,90 @@ def test_closing_stops_the_work_after_its_unit_and_drops_its_steps() -> None:
     assert not apart.run_apart("other work", lambda _apart: None)
 
 
+def test_closing_runs_a_conclusion_on_the_closing_thread_and_drops_the_plain_steps() -> None:
+    apart = ThreadsApart()
+    ran: list[tuple[str, str]] = []
+
+    def work(through: ThreadApart) -> None:
+        # The conclusion sits between two plain steps, so the test sees that the close keeps the
+        # order of what it runs and drops only the plain steps.
+        through.hand_back(lambda: ran.append(("before", _thread_name())))
+        through.hand_back_conclusion(lambda: ran.append(("conclusion", _thread_name())))
+        through.hand_back(lambda: ran.append(("after", _thread_name())))
+        through.hand_back_conclusion(lambda: ran.append(("last conclusion", _thread_name())))
+
+    apart.run_apart("invented work", work)
+    apart.close()
+
+    # The test thread calls close, as the core's thread does when the core closes.
+    assert ran == [
+        ("conclusion", _thread_name()),
+        ("last conclusion", _thread_name()),
+    ]
+    apart.run_waiting()
+    assert len(ran) == 2
+
+
+def test_a_conclusion_that_fails_at_closing_does_not_keep_the_next_one_from_running(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    apart = ThreadsApart()
+    ran: list[str] = []
+
+    def refuse() -> None:
+        message = "the module's file refused the records"
+        raise sqlite3.OperationalError(message)
+
+    def work(through: ThreadApart) -> None:
+        through.hand_back_conclusion(refuse)
+        through.hand_back_conclusion(lambda: ran.append("second"))
+
+    apart.run_apart("invented work", work)
+    with caplog.at_level(logging.WARNING):
+        apart.close()
+
+    assert ran == ["second"]
+    assert [record.getMessage() for record in caplog.records] == [
+        "a step of work apart failed: OperationalError"
+    ]
+
+
+def test_a_conclusion_runs_in_order_with_the_plain_steps_while_the_core_runs() -> None:
+    apart = ThreadsApart()
+    ran: list[str] = []
+
+    def work(through: ThreadApart) -> None:
+        through.hand_back(lambda: ran.append("plain"))
+        through.hand_back_conclusion(lambda: ran.append("conclusion"))
+
+    apart.run_apart("invented work", work)
+    for thread in threading.enumerate():
+        if thread.name == "pacha-invented work":
+            thread.join(timeout=30)
+    apart.run_waiting()
+    apart.close()
+
+    assert ran == ["plain", "conclusion"]
+
+
+def test_a_conclusion_asks_the_core_thread_to_run_it_as_a_plain_step_does() -> None:
+    core = _Core()
+    ran, ends = threading.Event(), threading.Event()
+
+    def work(through: ThreadApart) -> None:
+        through.hand_back_conclusion(ran.set)
+        # The work's own end hands back a step that wakes the core's thread too, so the work
+        # waits here and the conclusion has to ask for its run alone.
+        ends.wait(timeout=30)
+
+    with _opened(core):
+        core.apart.run_apart("invented work", work)
+        try:
+            # The core's thread runs the step by itself, so the wait ends without any call.
+            assert ran.wait(timeout=30)
+        finally:
+            ends.set()
+
+
 def _thread_name() -> str:
     return threading.current_thread().name.rsplit("_", 1)[0]

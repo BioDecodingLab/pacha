@@ -241,6 +241,20 @@ class ThreadApart(Protocol):
             step: The write, such as noting a file and advancing its task.
         """
 
+    def hand_back_conclusion(self, step: Callable[[], None]) -> None:
+        """Queue the step that records an effect outside PACHA's files, which a closing core runs.
+
+        A closing core drops the steps of ``hand_back`` that still wait, since the work's next run
+        takes up what they would have written. Dropping fails when the work already changed
+        something outside PACHA's files that no next run can undo, such as a package that
+        reached its destination: its records must follow, or no record names it. Hand back such
+        a step with this method, after the effect, and the core runs it on its thread before the
+        files close, after the conclusions that the work handed back before it.
+
+        Args:
+            step: The write that the finished effect owes, such as the records of a package.
+        """
+
     @property
     def stopping(self) -> bool:
         """Whether the core is closing, so the work stops after the unit in hand."""

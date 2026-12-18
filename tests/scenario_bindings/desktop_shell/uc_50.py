@@ -12,7 +12,7 @@ A Then step may not change the state it reads, so a module's reaction to a cance
 point that ends Stopping, runs in the When step that cancels, and the Then steps read what
 that step recorded and what the list shows afterwards (UC-50 E2).
 
-The following steps wait for other modules, and the scenarios of UC-50 V1, V3, E1 and E2 report
+The following steps wait for other modules, and the scenarios of UC-50 V1, V3 and E1 report
 pending at them:
 
 - V1: the list of backups not yet cleaned, which Media serves through ``backups_not_cleaned`` and
@@ -28,8 +28,6 @@ pending at them:
 - E1: the retries of a download after 1, 2 and 4 minutes and the photo uploaded again from the
   local copy (the modules that run photo transfers, UC-50 E1.1; D-571, D-971), and the notice to
   the coordinators of a failed upload (the subscriber that raises it, D-971).
-- E2: the files of a cancelled export that no longer remain (``export_package`` of Publication
-  and analysis, still a skeleton).
 
 The reason a task waits for the daily limit has no call in the kernel's way to report a task, so
 the world arranges that state as a row (UC-50 main.2; D-936).
@@ -41,6 +39,7 @@ the world arranges that state as a row (UC-50 main.2; D-936).
 
 import datetime as dt
 import re
+import tempfile
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
@@ -72,6 +71,8 @@ from pacha.synchronisation.schedule import ExchangePolicy
 from tests.acceptance.steps.scenario import Keyword, Step
 from tests.scenario_bindings.desktop_shell.uc_50_restart import RestartingSynchronisation
 from tests.support.desktop_shell import FakeDiskLock, ShellSetup, person_named, shell_in
+from tests.support.export_fakes import ScriptedWork
+from tests.support.publication import PublicationWorld
 
 _COMPUTERS: Final = ("valeria", "martin", "office", "ivan", "lorena")
 _ORGANISATION: Final = "Aurora Foundation"
@@ -1540,12 +1541,29 @@ class FollowWorkWorld:  # pylint: disable=too-many-instance-attributes  # The st
 
     @_step(Keyword.THEN, r"none of its files remain")
     def none_of_its_files_remain(self, found: re.Match[str]) -> None:
-        """Skip the scenario: the export that would delete its files is still a skeleton."""
+        """Cancel a real export of an invented season and read that it leaves no file.
+
+        The shell's own list plays the module in the steps above. This step runs the command
+        itself, in a folder of its own, because the claim is about the files that the export
+        writes: it stops at its next safe point, reports it, and leaves nothing at the destination
+        or in the staging folder (``export_package``; UC-11 E6).
+        """
         del found
-        pytest.skip(
-            "pending: UC-50 E2 waits for export_package of Publication and analysis, which writes"
-            " the export's files and deletes them at its safe point, still a skeleton"
-        )
+        work = ScriptedWork(stop_after=1)
+        with (
+            tempfile.TemporaryDirectory() as name,
+            PublicationWorld.open(Path(name) / "data", work=lambda _: work) as world,
+        ):
+            world.season()
+            world.arrange_export()
+
+            world.service.export_package(world.coordinator, world.request())
+
+            staging = world.files.folder / "export-staging"
+            assert not world.out.exists() or not any(world.out.iterdir())
+            assert not staging.exists() or not any(staging.iterdir())
+            (report,) = work.reports
+            assert report.state == "stopped"
 
 
 @contextmanager

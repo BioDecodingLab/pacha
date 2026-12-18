@@ -1,0 +1,360 @@
+"""Fakes of what an export writes to and reports to: a destination and a list of background work.
+
+A fake takes the place of an outside service behind its protocol, so a test of the export decides
+when the drive is full or when the coordinator cancels (C12 of D-1066).
+"""
+
+import dataclasses
+import errno
+import uuid
+from collections.abc import Callable
+from pathlib import Path
+
+from pacha.publication.domain import ExportDestination
+from pacha.publication.ports import ExportDestinationPort, ExportPorts
+from pacha.publication.staging import Staging
+from pacha.shared_kernel.dtos import (
+    AnalysisInputFile,
+    ExportedPackage,
+    ExportRequest,
+    ExportScope,
+)
+from pacha.shared_kernel.enumerations import MediaContent, TaskKind
+from pacha.shared_kernel.files import Module
+from pacha.shared_kernel.identifiers import PersonId, SurveyId, TaskId
+from pacha.shared_kernel.views import (
+    AnalysisFiles,
+    ConsensusRuleView,
+    DeploymentView,
+    FieldView,
+    OwnerFile,
+    PackageView,
+    RecordFileView,
+)
+from pacha.shared_kernel.work import (
+    BackgroundWork,
+    HardwareUse,
+    Progress,
+    TaskProgress,
+    ThreadApart,
+    WorkApart,
+)
+from tests.support.media_upload import InlineApart
+from tests.support.package_sources import request
+
+
+@dataclasses.dataclass
+class FakeDestination:
+    """A destination that keeps the names it was told to write, and fills up when told to.
+
+    Attributes:
+        staging: The staging folder, where the service builds the packages that it writes.
+        full: Whether the destination refuses every write for lack of room.
+        written: The name of each package written, in order.
+        locked: The requests that were locked, in order.
+    """
+
+    staging: Staging
+    full: bool = False
+    written: list[str] = dataclasses.field(default_factory=list)
+    locked: list[ExportRequest] = dataclasses.field(default_factory=list)
+
+    def write_package(self, request: ExportRequest) -> None:
+        """Keep the names of the staged packages, or refuse for lack of room.
+
+        Args:
+            request: The export's request.
+
+        Raises:
+            OSError: When ``full`` is set.
+        """
+        if self.full:
+            raise OSError(errno.ENOSPC, "the destination has no room")
+        self.written.extend(package.name for package in self.staging.staged(request).packages)
+
+    def lock_package(self, request: ExportRequest) -> None:
+        """Keep the request that was locked.
+
+        Args:
+            request: The export's request.
+        """
+        self.locked.append(request)
+
+    def packages_at(self, destination: ExportDestination) -> list[ExportedPackage]:
+        """List nothing, since this fake holds no folder.
+
+        Args:
+            destination: The folder.
+
+        Returns:
+            An empty list.
+        """
+        del destination
+        return []
+
+    def analysis_files_at(self, destination: ExportDestination) -> list[AnalysisInputFile]:
+        """List nothing, since this fake holds no folder.
+
+        Args:
+            destination: The folder.
+
+        Returns:
+            An empty list.
+        """
+        del destination
+        return []
+
+
+@dataclasses.dataclass
+class ScriptedProgress(TaskProgress):
+    """The report of one task, which says to stop after a number of units.
+
+    Attributes:
+        stop_after: The number of units after which ``advance`` answers False; None never stops.
+        total: The units that the export said it has to do.
+        done: The units that it reported.
+        state: What the export last said: running, finished, failed or stopped.
+        failure: Why the export failed.
+    """
+
+    stop_after: int | None = None
+    total: int | None = None
+    done: int = 0
+    state: str = "running"
+    failure: str | None = None
+
+    @property
+    def task(self) -> TaskId:
+        """The identifier of the task, which is new for each report."""
+        return TaskId(uuid.UUID(int=1))
+
+    @property
+    def progress(self) -> Progress:
+        """Nothing: the export starts fresh and reads no earlier progress."""
+        raise NotImplementedError
+
+    def set_total(self, units_total: int) -> None:
+        """Keep the units to do, and refuse a total below the units done, as the shell does."""
+        if units_total < self.done:
+            message = "the units to do are fewer than the units done"
+            raise ValueError(message)
+        self.total = units_total
+
+    def advance(self, units_done: int) -> bool:
+        """Keep the units done and tell whether to go on, as the shell does.
+
+        Args:
+            units_done: The units finished so far.
+
+        Returns:
+            False once the units reach ``stop_after``.
+
+        Raises:
+            ValueError: When the count falls or passes the total.
+        """
+        if units_done < self.done or (self.total is not None and units_done > self.total):
+            message = "the units done fall or pass the units to do"
+            raise ValueError(message)
+        self.done = units_done
+        return self.stop_after is None or units_done < self.stop_after
+
+    def finish(self, result: str | None = None) -> None:
+        """Keep that the task finished."""
+        del result
+        self.state = "finished"
+
+    def fail(self, failure: str) -> None:
+        """Keep that the task failed, and why."""
+        self.state = "failed"
+        self.failure = failure
+
+    def stopped(self) -> None:
+        """Keep that the task stopped at its safe point."""
+        self.state = "stopped"
+
+    def work_on(self, subject: uuid.UUID) -> None:
+        """Ignore the subject, since an export works on no card."""
+        del subject
+
+
+@dataclasses.dataclass
+class ScriptedWork(BackgroundWork):
+    """A list of background work whose tasks stop after a number of units.
+
+    Attributes:
+        stop_after: The units after which each task started says to stop; None never stops.
+        started: The kind of each task started, with the person.
+        reports: The report of each task started, in order.
+    """
+
+    stop_after: int | None = None
+    started: list[tuple[TaskKind, PersonId]] = dataclasses.field(default_factory=list)
+    reports: list[ScriptedProgress] = dataclasses.field(default_factory=list)
+
+    def start(
+        self,
+        kind: TaskKind,
+        person: PersonId,
+        units_total: int | None,
+        hardware: HardwareUse = HardwareUse.NONE,
+        *,
+        works_on: uuid.UUID | None = None,
+    ) -> TaskProgress:
+        """List a task and give its report back.
+
+        Args:
+            kind: What the task does.
+            person: The person who started it.
+            units_total: The units to do, or None.
+            hardware: Unused; an export holds no hardware.
+            works_on: Unused; an export works on no card.
+
+        Returns:
+            The task's report.
+        """
+        del hardware, works_on
+        self.started.append((kind, person))
+        report = ScriptedProgress(stop_after=self.stop_after, total=units_total)
+        self.reports.append(report)
+        return report
+
+    def resume(self, task: TaskId) -> TaskProgress:
+        """Refuse, since a test of the export never resumes a task.
+
+        Args:
+            task: The task.
+
+        Raises:
+            LookupError: Always.
+        """
+        raise LookupError(task)
+
+    def is_cancelled(self, task: TaskId) -> bool:
+        """Answer no.
+
+        Args:
+            task: The task.
+
+        Returns:
+            False.
+        """
+        del task
+        return False
+
+
+@dataclasses.dataclass
+class ParkedApart(WorkApart, ThreadApart):
+    """A runner of long work that keeps the work until the test runs it, as a thread that waits.
+
+    The call that starts an export returns while the work still waits, which is how the running
+    core's call returns once the export's thread starts. A test then sees what the call itself
+    decided, and runs the work to see what the thread does.
+
+    Attributes:
+        closing: Whether the core is closing, so each start is refused and the work stops.
+        parked: The name of each work that waits, with its function.
+    """
+
+    closing: bool = False
+    parked: list[tuple[str, Callable[[ThreadApart], None]]] = dataclasses.field(
+        default_factory=list
+    )
+
+    @property
+    def stopping(self) -> bool:
+        """Whether the core is closing."""
+        return self.closing
+
+    def runs(self, name: str) -> bool:
+        """Tell whether work of a name waits, as a thread's work counts until its last step."""
+        return any(parked == name for parked, _ in self.parked)
+
+    def run_apart(self, name: str, work: Callable[[ThreadApart], None]) -> bool:
+        """Keep the work, unless the core is closing."""
+        if self.closing:
+            return False
+        self.parked.append((name, work))
+        return True
+
+    def hand_back(self, step: Callable[[], None]) -> None:
+        """Run the step at once, as the core's thread runs each step in the order handed back.
+
+        A closing core drops the step instead, so a test that sets ``closing`` reads the state
+        that the step writes as the fake's, not as PACHA's.
+        """
+        step()
+
+    def hand_back_conclusion(self, step: Callable[[], None]) -> None:
+        """Run the step at once, as a step of ``hand_back``."""
+        step()
+
+    def run_parked(self) -> None:
+        """Run each work that waits, on the calling thread, which then stands for the thread."""
+        while self.parked:
+            _, work = self.parked.pop(0)
+            work(self)
+
+
+def export_ports(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One keyword for each part that a test may swap.
+    folder: Path,
+    *,
+    files: AnalysisFiles | None = None,
+    staging: Staging | None = None,
+    destination: ExportDestinationPort | None = None,
+    work: BackgroundWork | None = None,
+    apart: WorkApart | None = None,
+    media_store: Path | None = None,
+) -> ExportPorts:
+    """Make the export's ports, each view over the module's file in the folder.
+
+    With no argument but the folder, the ports serve a test of another command of the module: a
+    view opens its file only when it reads, so the files that do not exist cost nothing, and the
+    destination and the list of work are fakes. A test that exports passes the real parts.
+
+    Args:
+        folder: The test's own folder.
+        files: The files that DuckDB reads together; a file that need not exist by default.
+        staging: The staging folder; a folder of the test by default.
+        destination: The destination; a fake over the staging folder by default.
+        work: The list of background work; one that stops nothing by default.
+        apart: The runner of long work; one that runs the work at once, on the calling thread, by
+            default.
+        media_store: Media's local store; a folder of the test by default.
+
+    Returns:
+        The ports.
+    """
+    staged = Staging(folder / "export-staging") if staging is None else staging
+    return ExportPorts(
+        files=AnalysisFiles(folder, [Module.FIELD_REGISTER], folder) if files is None else files,
+        deployments=DeploymentView(OwnerFile.of(folder, Module.FIELD_REGISTER)),
+        fields=FieldView(OwnerFile.of(folder, Module.ANNOTATION)),
+        packages=PackageView(OwnerFile.of(folder, Module.PUBLICATION)),
+        rules=ConsensusRuleView(OwnerFile.of(folder, Module.ANNOTATION)),
+        record_files=RecordFileView(OwnerFile.of(folder, Module.SYNCHRONISATION)),
+        staging=staged,
+        media_store=folder / "media" if media_store is None else media_store,
+        destination=FakeDestination(staged) if destination is None else destination,
+        work=ScriptedWork() if work is None else work,
+        apart=InlineApart() if apart is None else apart,
+    )
+
+
+def plain_request(destination: Path, **changes: object) -> ExportRequest:
+    """Make the request of an internal package of one survey, with references only.
+
+    Args:
+        destination: The folder that the package is written to.
+        **changes: The fields to change, such as ``purpose`` or ``people_files``.
+
+    Returns:
+        The request.
+    """
+    fields: dict[str, object] = {
+        "scope": ExportScope(
+            surveys=frozenset({SurveyId(uuid.UUID(int=1))}), deployments=frozenset(), period=None
+        ),
+        "media_content": MediaContent.REFERENCES_ONLY,
+        "destination": str(destination),
+    }
+    return request(**(fields | changes))

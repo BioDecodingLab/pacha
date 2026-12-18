@@ -113,12 +113,16 @@ def module_files(data_folder: Path) -> ModuleFiles:
     return ModuleFiles(data_folder)
 
 
-@pytest.fixture(scope="session")
-def duckdb_extensions() -> Path:
+def extensions_folder() -> Path:
     """Give the folder that holds DuckDB's sqlite extension, which every test only reads.
+
+    A world that composes an export outside a fixture, such as a contract binding, reads it here.
 
     Returns:
         The folder that PACHA_DUCKDB_EXTENSIONS names, or build/duckdb-extensions.
+
+    Raises:
+        pytest.fail.Exception: The folder lacks the extension.
     """
     folder = Path(os.environ.get(DUCKDB_EXTENSIONS_VARIABLE, _DUCKDB_EXTENSIONS))
     if extension_file(folder) is None:
@@ -127,6 +131,16 @@ def duckdb_extensions() -> Path:
             f"python -m tools.duckdb_extensions {folder}, as scripts/check.sh does"
         )
     return folder
+
+
+@pytest.fixture(scope="session")
+def duckdb_extensions() -> Path:
+    """Give the folder that holds DuckDB's sqlite extension, which every test only reads.
+
+    Returns:
+        The folder that PACHA_DUCKDB_EXTENSIONS names, or build/duckdb-extensions.
+    """
+    return extensions_folder()
 
 
 @pytest.fixture

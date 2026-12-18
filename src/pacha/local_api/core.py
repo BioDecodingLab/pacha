@@ -547,7 +547,9 @@ class Core:
                 signed,
                 releases_while(closing, folder, work, running),
             )
-            # The threads of long work stop before the files close, since their steps write them.
+            # The threads of long work stop before the files close, since their steps write them,
+            # and the conclusions of work that changed something outside PACHA's files run
+            # here, while the files are open (D-1059).
             closing.callback(shared.apart.close)
             bus.catch_up()
             return cls(

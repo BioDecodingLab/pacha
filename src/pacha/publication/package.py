@@ -21,6 +21,7 @@ so a file leaves only when every rule lets it:
   other tags, and only when it holds no GPS position. A clip that carries GPS data stays out,
   because nothing here can cut it out (QA-0; D-354, D-355).
 
+``marks_of`` names what makes a package internal, which the lock of the destination then protects.
 ``plan_files`` applies the rules to the rows and moves nothing, so the preview can count the files
 left out by reason. ``stage_files`` copies the files into the package's folder and hands back the
 rows with each file's place in the package.
@@ -29,13 +30,14 @@ rows with each file's place in the package.
 import dataclasses
 import re
 import shutil
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path, PurePosixPath
 from typing import Final
 
 from pacha.publication.gps import UnreadableStillError, holds_gps, without_tags
+from pacha.publication.places import carries_exact_places
 from pacha.publication.rows import MediumRow, PackageSources
 from pacha.shared_kernel.dtos import ExportRequest
 from pacha.shared_kernel.enumerations import ExportPurpose, FileState, MediaContent, MediaKind
@@ -58,6 +60,32 @@ class Withheld(StrEnum):
     CLIP_SOUND = "ClipSound"
     CARRIES_GPS = "CarriesGps"
     NO_FILE = "NoFile"
+
+
+class Mark(StrEnum):
+    """What makes a package internal, which its name and its sidecar say (UC-11 E2.2)."""
+
+    PEOPLE = "interno: personas"
+    EXACT_PLACES = "interno: coordenadas exactas"
+
+
+def marks_of(request: ExportRequest) -> tuple[Mark, ...]:
+    """Name what makes the request's packages internal, which the lock then protects.
+
+    Args:
+        request: The export's request.
+
+    Returns:
+        «interno: personas» when the files of media showing people go in, and «interno:
+        coordenadas exactas» when the places go in exact; empty when neither does, and then the
+        package takes no lock.
+    """
+    marks = []
+    if request.people_files:
+        marks.append(Mark.PEOPLE)
+    if carries_exact_places(request):
+        marks.append(Mark.EXACT_PLACES)
+    return tuple(marks)
 
 
 @dataclass(frozen=True, slots=True)
@@ -177,7 +205,14 @@ def _cuts(medium: MediumRow) -> bool:
     )
 
 
-def stage_files(sources: PackageSources, plan: FilePlan, store: Path, folder: Path) -> StagedFiles:
+def stage_files(
+    sources: PackageSources,
+    plan: FilePlan,
+    store: Path,
+    folder: Path,
+    *,
+    after_each: Callable[[], None] | None = None,
+) -> StagedFiles:
     """Copy the files that the plan lets leave into the package's folder, and note where each sits.
 
     A JPEG, or a HEIC whose boxes the reader can follow, goes in without its tags. A still of
@@ -192,6 +227,8 @@ def stage_files(sources: PackageSources, plan: FilePlan, store: Path, folder: Pa
         plan: What ``plan_files`` decided.
         store: Media's local store, which holds each file under its relative path.
         folder: The package's folder, which exists.
+        after_each: Called after each file that leaves, so a long export reports its progress and
+            can stop between two files by raising.
 
     Returns:
         The rows with the place of each file, and the plan as the copy left it.
@@ -209,6 +246,8 @@ def stage_files(sources: PackageSources, plan: FilePlan, store: Path, folder: Pa
                 missing.append(medium.id)
             else:
                 placed = outcome
+            if after_each is not None:
+                after_each()
         media.append(_row_after(medium, placed, public=plan.public))
     gone = withheld.keys() | set(missing)
     return StagedFiles(

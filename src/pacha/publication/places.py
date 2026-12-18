@@ -74,7 +74,7 @@ def places_of(request: ExportRequest) -> Places:
         Exact places without an uncertainty for an internal package that asks for them, and the
         generalised places with the uncertainty of 0.1 degree for every other package.
     """
-    if _carries_exact_places(request):
+    if carries_exact_places(request):
         return Places(exact=True)
     return Places(exact=False, uncertainty=PUBLISHED_UNCERTAINTY_METRES)
 
@@ -135,7 +135,7 @@ def protect(sources: PackageSources, request: ExportRequest) -> PackageSources:
     )
 
 
-def _carries_exact_places(request: ExportRequest) -> bool:
+def carries_exact_places(request: ExportRequest) -> bool:
     """Tell whether the request's package may carry exact places: only an internal one that asks."""
     return request.exact_places and request.purpose is ExportPurpose.INTERNAL
 
@@ -195,7 +195,7 @@ def _deployment(
     deployment: DeploymentRow, request: ExportRequest, hiding: _Hiding
 ) -> DeploymentRow:
     station = deployment.station
-    if not _carries_exact_places(request):
+    if not carries_exact_places(request):
         place = station.position or station.generalised_position
         station = dataclasses.replace(
             station, position=None, generalised_position=None if place is None else rounded(place)

@@ -7,6 +7,7 @@ appended: its type, its author, its key and a body that carries both licences. T
 
 import dataclasses
 import uuid
+from pathlib import Path
 from typing import Final
 
 from hypothesis import given
@@ -20,6 +21,7 @@ from pacha.shared_kernel.dtos import DefaultLicences
 from pacha.shared_kernel.identifiers import ComputerKeyId, PersonId
 from pacha.shared_kernel.records import Record
 from tests.support.clock import START, FakeClock
+from tests.support.export_fakes import export_ports
 
 COORDINATOR: Final = PersonId(uuid.UUID(int=11))
 KEY: Final = ComputerKeyId("a" * 64)
@@ -49,20 +51,25 @@ class _Organisation:
         return False
 
 
-def _service(in_force: DefaultLicences, outbox: _Outbox) -> Publication:
+def _service(in_force: DefaultLicences, outbox: _Outbox, folder: Path) -> Publication:
     ports = PublicationPorts(
         outbox=outbox,
         clock=FakeClock(),
         key=KEY,
         organisations=_Organisation(in_force),
+        export=export_ports(folder),
     )
     return Publication(ports)
 
 
-def test_a_first_pair_becomes_one_licence_record_signed_by_the_coordinator() -> None:
+def test_a_first_pair_becomes_one_licence_record_signed_by_the_coordinator(
+    tmp_path: Path,
+) -> None:
     outbox = _Outbox()
 
-    _service(NONE_SET, outbox).set_default_licences(COORDINATOR, "CC BY 4.0", "CC BY-NC 4.0")
+    _service(NONE_SET, outbox, tmp_path).set_default_licences(
+        COORDINATOR, "CC BY 4.0", "CC BY-NC 4.0"
+    )
 
     ((record,),) = outbox.acts
     assert (record.type, record.version, record.author, record.key) == (
@@ -78,10 +85,10 @@ def test_a_first_pair_becomes_one_licence_record_signed_by_the_coordinator() -> 
     }
 
 
-def test_a_second_pair_carries_both_new_licences_over_the_first() -> None:
+def test_a_second_pair_carries_both_new_licences_over_the_first(tmp_path: Path) -> None:
     outbox = _Outbox()
 
-    _service(FIRST, outbox).set_default_licences(COORDINATOR, "CC0 1.0", "CC BY 4.0")
+    _service(FIRST, outbox, tmp_path).set_default_licences(COORDINATOR, "CC0 1.0", "CC BY 4.0")
 
     ((record,),) = outbox.acts
     assert record.body == {"default_data_licence": "CC0 1.0", "default_media_licence": "CC BY 4.0"}
