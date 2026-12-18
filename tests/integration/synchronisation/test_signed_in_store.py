@@ -64,3 +64,22 @@ def test_a_drive_that_the_computer_no_longer_lists_takes_no_write(
         store.write_file(f"{store_path(drive)}/PACHA · Invented Group/x.json", b"{}")
 
     assert not list(drive.iterdir())
+
+
+def test_a_folder_on_a_drive_is_listed_alone_with_each_file_by_its_path_inside_it(
+    control: RcloneControl, tmp_path: Path
+) -> None:
+    drive = tmp_path / "office drive"
+    day = drive / "PACHA · Invented Group" / "shared" / "records" / "2030-01-07"
+    (day / "late").mkdir(parents=True)
+    (day / "a.jsonl").write_bytes(b"0123456789")
+    (day / "late" / "b.jsonl").write_bytes(b"012")
+    store = SignedInStore(control, FakeNetworkDrives([drive]))
+    folder = f"{store_path(drive)}/PACHA · Invented Group/shared/records/2030-01-07"
+
+    listed = store.list_folder(folder)
+
+    assert sorted((item.item, item.size) for item in listed.items) == [
+        ("a.jsonl", 10),
+        ("late/b.jsonl", 3),
+    ]

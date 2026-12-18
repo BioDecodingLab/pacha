@@ -7,6 +7,8 @@ own below, so that the adapters of those ports share one fake with their tests; 
 holds every adapter.
 """
 
+# pylint: disable=too-many-lines  # One protocol per outside service, with the values each carries.
+
 import datetime as dt
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
@@ -314,6 +316,171 @@ class CloudStore(Protocol):
 
         Raises:
             CloudStoreError: When the store did not answer or refused.
+        """
+
+
+ListingMark = NewType("ListingMark", str)
+"""The storage's mark of a listing, from which its list of changes goes on.
+
+Google Drive calls it a page token and OneDrive a delta link (UC-10 main.2).
+"""
+
+StoreItemId = NewType("StoreItemId", str)
+"""The storage's own identifier of a file or folder, such as a Drive file's ID.
+
+A network drive gives none, so there an item's path inside the listed folder serves as its
+identifier, and the listed folder's own identifier is the empty path.
+"""
+
+
+class ListingMarkRefusedError(CloudStoreError):
+    """The storage no longer accepts a listing's mark, such as an expired delta link."""
+
+
+@dataclass(frozen=True, slots=True)
+class ListedItem:
+    """One file or folder of a storage's listing, by the storage's own identifier.
+
+    Attributes:
+        item: The storage's identifier of the file or folder.
+        parent: The identifier of the folder that holds the item; None when the storage names
+            no parent that the account sees, as for the root of a drive.
+        name: The item's name inside its parent; on a network drive, its path inside the listed
+            folder.
+        folder: True for a folder.
+        size: The size in bytes; 0 for a folder.
+        modified: The storage's time of the item's last change, as the storage writes it.
+    """
+
+    item: StoreItemId
+    parent: StoreItemId | None
+    name: str
+    folder: bool
+    size: int
+    modified: str
+
+
+@dataclass(frozen=True, slots=True)
+class ItemChange:
+    """One entry of a storage's list of changes.
+
+    Attributes:
+        item: The storage's identifier of the file or folder that changed.
+        listed: The item as it now lies; None when it was removed or put in the bin.
+    """
+
+    item: StoreItemId
+    listed: ListedItem | None
+
+
+@dataclass(frozen=True, slots=True)
+class FolderItems:
+    """Every file and folder under a folder, at any depth.
+
+    Attributes:
+        root: The storage's identifier of the folder; None when nothing lies at its path.
+        items: Every file and folder under it; the folder itself is not among them.
+    """
+
+    root: StoreItemId | None
+    items: tuple[ListedItem, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class WholeList:
+    """A folder's whole listing, with the mark from which later changes count.
+
+    Attributes:
+        listed: Every file and folder under the folder.
+        mark: The mark that the storage gave just before it listed; None for a storage that
+            keeps no list of changes, such as a network drive.
+    """
+
+    listed: FolderItems
+    mark: ListingMark | None
+
+
+@dataclass(frozen=True, slots=True)
+class ChangeList:
+    """The changes of a storage since a mark, oldest first, with the mark that follows them.
+
+    Attributes:
+        changes: Each change; the latest change of an item gives its state.
+        mark: The mark from which the next list of changes goes on.
+    """
+
+    changes: tuple[ItemChange, ...]
+    mark: ListingMark
+
+
+class StoreChanges(Protocol):
+    """Gives a folder's whole listing and the storage's list of changes since a listing.
+
+    Google Drive lists its changes from a page token and OneDrive from a delta link. A network
+    drive keeps no list of changes, so its whole listing has no mark (UC-10 main.2).
+    """
+
+    def list_whole(self, folder: str) -> WholeList:
+        """List every file and folder under a folder, at any depth, with the mark of now.
+
+        Args:
+            folder: The folder's path from the store's root.
+
+        Returns:
+            The items, and the mark that the storage gave before it listed them, so that no
+            change made during the listing escapes the next list of changes. A missing folder
+            lists no item and has no identifier.
+
+        Raises:
+            CloudStoreError: When the store did not answer.
+        """
+
+    def list_folder(self, folder: str) -> FolderItems:
+        """List every file and folder under a folder, at any depth, without a mark.
+
+        A folder that moves into a kept listing brings files of which the storage lists no
+        change, so the kept listing lists that folder alone.
+
+        Args:
+            folder: The folder's path from the store's root.
+
+        Returns:
+            The items; a missing folder lists no item and has no identifier.
+
+        Raises:
+            CloudStoreError: When the store did not answer.
+        """
+
+    def identifier_of(self, folder: str) -> StoreItemId | None:
+        """Give the storage's identifier of the folder that lies at a path now.
+
+        A kept listing follows its folder by this identifier. A folder renamed or moved, alone
+        or with a folder above it, leaves its path to another folder or to none, which only a
+        whole listing finds.
+
+        Args:
+            folder: The folder's path from the store's root.
+
+        Returns:
+            The identifier; None when nothing lies at the path.
+
+        Raises:
+            CloudStoreError: When the store did not answer.
+        """
+
+    def changes_since(self, folder: str, mark: ListingMark) -> ChangeList:
+        """List the changes since a mark, every page of them.
+
+        Args:
+            folder: The folder's path from the store's root.
+            mark: The mark of the last listing.
+
+        Returns:
+            The changes, of the folder and possibly of others, and the next mark.
+
+        Raises:
+            ListingMarkRefusedError: When the storage no longer accepts the mark.
+            CloudStoreError: When the store did not answer, on any page.
         """
 
 

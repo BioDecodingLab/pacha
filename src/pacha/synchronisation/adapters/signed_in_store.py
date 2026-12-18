@@ -6,6 +6,8 @@ following, each for the storage that holds a path:
 
 - the storage's hashes, which the upload of media checks (D-584);
 - the storage's room, which the exchange's reserve reads (D-891);
+- the folder's whole listing with each file's time, from which an exchange finds the files that
+  changed since its last listing (UC-10 main.2);
 - rclone's name of the path, through which Media's cloud store and backup places call rclone.
 
 A person signs in and founds while the core runs (UC-46 main.1, UC-44 main.1), so the store reads
@@ -18,19 +20,26 @@ from collections.abc import Sequence
 from pacha.synchronisation.adapters.network_drives import DriveRoot, drive_root_of
 from pacha.synchronisation.adapters.provider_hashes import RcloneHashes
 from pacha.synchronisation.adapters.rclone import RcloneControl, RcloneStore
+from pacha.synchronisation.adapters.store_changes import RcloneChanges
 from pacha.synchronisation.adapters.store_room import RcloneRoom
 from pacha.synchronisation.ports import (
+    ChangeList,
     CloudStore,
     CloudStoreError,
+    FolderItems,
     HashKind,
+    ListingMark,
     NetworkDrives,
     ProviderHashes,
+    StoreChanges,
     StoredFile,
+    StoreItemId,
+    WholeList,
 )
 from pacha.synchronisation.room_ports import Room, StoreRoom
 
 
-class SignedInStore(CloudStore, ProviderHashes, StoreRoom):
+class SignedInStore(CloudStore, ProviderHashes, StoreRoom, StoreChanges):
     r"""Sends each call to the remote of the storage that holds its path.
 
     A network drive needs no sign-in, because the computer reaches it with the office's network
@@ -248,6 +257,68 @@ class SignedInStore(CloudStore, ProviderHashes, StoreRoom):
         """
         room, root = self._room_of(folder)
         return room.items(root.inside(folder))
+
+    def list_whole(self, folder: str) -> WholeList:
+        """List every file under a folder, with its time, through the storage that holds it.
+
+        A network drive keeps no list of changes, so the listing has no mark. Google Drive and
+        OneDrive give theirs once task S19 signs a person in to them (``store_changes``).
+
+        Args:
+            folder: The folder's path from the store's root.
+
+        Returns:
+            The files, each by its path inside the folder.
+
+        Raises:
+            CloudStoreError: When no signed-in storage holds the folder, or the store refuses.
+        """
+        control, root = self._reach(folder)
+        return RcloneChanges(control, root.remote).list_whole(root.inside(folder))
+
+    def list_folder(self, folder: str) -> FolderItems:
+        """List every file under a folder, with its time, through the storage that holds it.
+
+        Args:
+            folder: The folder's path from the store's root.
+
+        Returns:
+            The files, each by its path inside the folder.
+
+        Raises:
+            CloudStoreError: When no signed-in storage holds the folder, or the store refuses.
+        """
+        control, root = self._reach(folder)
+        return RcloneChanges(control, root.remote).list_folder(root.inside(folder))
+
+    def identifier_of(self, folder: str) -> StoreItemId:
+        """Give the identifier by which the listing names the folder, through its storage.
+
+        Args:
+            folder: The folder's path from the store's root.
+
+        Returns:
+            The empty path, since a network drive names each item by its path.
+
+        Raises:
+            CloudStoreError: When no signed-in storage holds the folder.
+        """
+        control, root = self._reach(folder)
+        return RcloneChanges(control, root.remote).identifier_of(root.inside(folder))
+
+    def changes_since(self, folder: str, mark: ListingMark) -> ChangeList:
+        """Refuse the mark, since a network drive keeps no list of changes.
+
+        Args:
+            folder: The folder's path from the store's root.
+            mark: The mark of the last listing.
+
+        Raises:
+            ListingMarkRefusedError: For a folder on a network drive, which is listed whole.
+            CloudStoreError: When no signed-in storage holds the folder.
+        """
+        control, root = self._reach(folder)
+        return RcloneChanges(control, root.remote).changes_since(root.inside(folder), mark)
 
     def rclone_name(self, path: str) -> tuple[RcloneControl, str]:
         """Give the running rclone and rclone's own name of a path of the store.

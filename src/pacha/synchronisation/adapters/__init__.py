@@ -23,6 +23,7 @@ from pacha.synchronisation.adapters.notaries import NotaryList, Rfc3161Notary, R
 from pacha.synchronisation.adapters.organisation_folder import KeptOrganisationFolder
 from pacha.synchronisation.adapters.provider_hashes import RcloneHashes
 from pacha.synchronisation.adapters.rclone import RcloneStorageProvider, RcloneStore
+from pacha.synchronisation.adapters.store_changes import RcloneChanges
 from pacha.synchronisation.adapters.system_language import OsInterfaceLocale
 from pacha.synchronisation.ports import (
     ClockErrorStore,
@@ -39,6 +40,7 @@ from pacha.synchronisation.ports import (
     StampChecker,
     Stopwatch,
     StorageProviderPort,
+    StoreChanges,
     TimeCheck,
     TimeStampAuthority,
 )
@@ -55,6 +57,8 @@ class PortsAndAdapters:  # pylint: disable=too-many-instance-attributes  # One f
         storage_provider: The adapter of StorageProviderPort, over the cloud store.
         cloud_store: The adapter of CloudStore, through rclone (D-263).
         provider_hashes: The adapter of ProviderHashes, the storage's hashes through rclone (D-584).
+        store_changes: The adapter of StoreChanges, a network drive's listing through rclone; the
+            module also holds those of Google Drive and OneDrive (UC-10 main.2).
         secret_store: The adapter of SecretStore, through keyring (D-885).
         notary: The adapter of NotaryPort, over the list of notaries (D-371).
         time_stamp_authority: The adapter of each notary, under RFC 3161 (TC-16).
@@ -77,6 +81,7 @@ class PortsAndAdapters:  # pylint: disable=too-many-instance-attributes  # One f
     storage_provider: type[StorageProviderPort]
     cloud_store: type[CloudStore]
     provider_hashes: type[ProviderHashes]
+    store_changes: type[StoreChanges]
     secret_store: type[SecretStore]
     notary: type[NotaryPort]
     time_stamp_authority: type[TimeStampAuthority]
@@ -97,6 +102,7 @@ ADAPTERS: Final = PortsAndAdapters(
     storage_provider=RcloneStorageProvider,
     cloud_store=RcloneStore,
     provider_hashes=RcloneHashes,
+    store_changes=RcloneChanges,
     secret_store=KeyringSecretStore,
     notary=NotaryList,
     time_stamp_authority=Rfc3161Notary,
