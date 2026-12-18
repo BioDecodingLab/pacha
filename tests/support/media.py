@@ -19,16 +19,33 @@ from pacha.media.copies import OneAtATime
 from pacha.media.domain import ArchiveFolder, ArchiveTree
 from pacha.media.readers import reader_for
 from pacha.media.shared_copies import shared_copy_fingerprint
-from pacha.shared_kernel.dtos import ArchiveSource, IndividualAnswer, UnsavedWork
-from pacha.shared_kernel.enumerations import CardProblem, PersonStatus, StorageProblem
+from pacha.shared_kernel.dtos import (
+    ArchiveSource,
+    IndividualAnswer,
+    PartitionRequest,
+    PreparationStage,
+    UnsavedWork,
+)
+from pacha.shared_kernel.enumerations import (
+    CardProblem,
+    EvaluationLevel,
+    InferenceRunState,
+    PersonStatus,
+    StorageProblem,
+)
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
+    BatchCode,
     BatchId,
+    CardId,
     ComputerKeyId,
+    DatasetVersionId,
+    DeploymentId,
     FieldOfASequenceId,
     MediaId,
     PersonId,
     SequenceId,
+    SurveyId,
     TrackId,
 )
 
@@ -435,3 +452,81 @@ class FakeLocalWork:
         """Remember the drop, and forget the work that it removes."""
         self.dropped.append((person, sequence))
         self.kept.pop((person, sequence), None)
+
+
+@dataclasses.dataclass
+class FakeQueryViews:  # pylint: disable=too-many-instance-attributes  # One answer per read.
+    """Serves QueryViews from the answers that a test gives, as the other modules' views would.
+
+    Attributes:
+        field_sequences: The sequence of each field of a sequence.
+        partition: The sequences that every partition request covers.
+        surveys: The deployments of each survey.
+        version_media: The media of each dataset version, by level; None keys the media of a
+            training run.
+        stages: The stages that prepare each sequence.
+        run_states: The state of the latest run over each card; a card without one has no run.
+        batches_here: The codes of the open batches that need any file.
+        versions: The names of the dataset versions that reference any file.
+        runs: The names of the runs that read any file here.
+        asked: What the last freeing preview asked of each read, by read.
+    """
+
+    field_sequences: dict[FieldOfASequenceId, SequenceId] = dataclasses.field(default_factory=dict)
+    partition: set[SequenceId] = dataclasses.field(default_factory=set)
+    surveys: dict[SurveyId, set[DeploymentId]] = dataclasses.field(default_factory=dict)
+    version_media: dict[tuple[DatasetVersionId, EvaluationLevel | None], set[MediaId]] = (
+        dataclasses.field(default_factory=dict)
+    )
+    stages: dict[SequenceId, tuple[PreparationStage, ...]] = dataclasses.field(default_factory=dict)
+    run_states: dict[CardId, InferenceRunState] = dataclasses.field(default_factory=dict)
+    batches_here: tuple[BatchCode, ...] = ()
+    versions: tuple[str, ...] = ()
+    runs: tuple[str, ...] = ()
+    asked: dict[str, object] = dataclasses.field(default_factory=dict)
+
+    def sequence_of_field(self, field: FieldOfASequenceId) -> SequenceId:
+        """Give the sequence that the test gave the field."""
+        return self.field_sequences[field]
+
+    def sequences_in(self, request: PartitionRequest) -> set[SequenceId]:
+        """Give the sequences that the test says any partition request covers."""
+        del request
+        return set(self.partition)
+
+    def deployments_of_survey(self, survey: SurveyId) -> set[DeploymentId]:
+        """Give the deployments that the test gave the survey."""
+        return set(self.surveys.get(survey, set()))
+
+    def media_of_version(
+        self, version: DatasetVersionId, level: EvaluationLevel | None
+    ) -> set[MediaId]:
+        """Give the media that the test gave the version at the level."""
+        return set(self.version_media.get((version, level), set()))
+
+    def stages_of(self, sequence: SequenceId) -> tuple[PreparationStage, ...]:
+        """Give the stages that the test gave the sequence."""
+        return self.stages.get(sequence, ())
+
+    def run_state_after(self, card: CardId) -> InferenceRunState | None:
+        """Give the state that the test gave the card, or None when it gave none."""
+        return self.run_states.get(card)
+
+    def batches_needing_here(
+        self, media: frozenset[MediaId], coordinator: PersonId
+    ) -> tuple[BatchCode, ...]:
+        """Give the batches that the test gave, and keep what was asked."""
+        self.asked["batches"] = (media, coordinator)
+        return self.batches_here
+
+    def versions_referencing(self, media: frozenset[MediaId]) -> tuple[str, ...]:
+        """Give the versions that the test gave, and keep what was asked."""
+        self.asked["versions"] = media
+        return self.versions
+
+    def runs_reading_here(
+        self, media: frozenset[MediaId], this_computer: ComputerKeyId
+    ) -> tuple[str, ...]:
+        """Give the runs that the test gave, and keep what was asked."""
+        self.asked["runs"] = (media, this_computer)
+        return self.runs

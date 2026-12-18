@@ -5124,7 +5124,7 @@ class ImportedCard(FrozenModel):
     computer: str
     sequences: int
     media_unverified: int
-    model_run: InferenceRunState
+    model_run: InferenceRunState | None
 
 
 class StationGrouping(FrozenModel):

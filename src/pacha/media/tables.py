@@ -151,6 +151,27 @@ TABLES: Final = Tables(
             ") STRICT"
         ),
         (
+            'CREATE TABLE "freeing_file" (\n'
+            "  -- FreeingRunId: the freeing run that took the file in hand\n"
+            '  "run" TEXT NOT NULL,\n'
+            '  "media" TEXT NOT NULL, -- MediaId: the medium whose local file the run frees\n'
+            '  "outcome" TEXT NOT NULL, -- FreedOutcome: waiting, removed or kept\n'
+            '  "reason" TEXT, -- Optional[KeptReason]: why a kept file stays\n'
+            '  PRIMARY KEY ("run", "media")\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "freeing_run" (\n'
+            '  "id" TEXT NOT NULL PRIMARY KEY, -- FreeingRunId: one run of free_space\n'
+            '  "task" TEXT NOT NULL, -- TaskId: the task of the list that shows the run\n'
+            "  -- bool: the run came to its end; a run that did not was cut short\n"
+            '  "ended" INTEGER NOT NULL\n'
+            '    CHECK ("ended" IN (0, 1)),\n'
+            "  -- Optional[FreeSpaceInterruption]: why a run that ended did not finish\n"
+            '  "interrupted_by" TEXT\n'
+            ") STRICT"
+        ),
+        (
             'CREATE TABLE "held_sequence" (\n'
             "  -- RecordId: the record that holds the sequence\n"
             '  "id" TEXT NOT NULL PRIMARY KEY,\n'
@@ -172,6 +193,19 @@ TABLES: Final = Tables(
             '  "file_public" INTEGER NOT NULL\n'
             '    CHECK ("file_public" IN (0, 1)), -- bool\n'
             '  "imported_by" TEXT NOT NULL -- PersonId\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "media_shortfall" (\n'
+            "  -- PersonId: the person whose computer refused the media\n"
+            '  "person" TEXT NOT NULL,\n'
+            '  "batch" TEXT NOT NULL, -- BatchId: the batch whose media did not fit\n'
+            "  -- int: the sequences that wait for media\n"
+            '  "sequences_waiting" INTEGER NOT NULL,\n'
+            '  "room_needed" INTEGER NOT NULL, -- int: the bytes that those media need\n'
+            "  -- int: the bytes free above the floor\n"
+            '  "room_free_above_floor" INTEGER NOT NULL,\n'
+            '  PRIMARY KEY ("person", "batch")\n'
             ") STRICT"
         ),
         (
@@ -488,6 +522,35 @@ class FolderNamePatternRow(peewee.Model):
         table_name = "folder_name_pattern"
 
 
+class FreeingFileRow(peewee.Model):
+    """One row of the table freeing_file, which keeps one file of a freeing (UC-41)."""
+
+    run = peewee.TextField()
+    media = peewee.TextField()
+    outcome = peewee.TextField()
+    reason = peewee.TextField(null=True)
+
+    class Meta:
+        """The table that the model maps."""
+
+        table_name = "freeing_file"
+        primary_key = peewee.CompositeKey("run", "media")
+
+
+class FreeingRunRow(peewee.Model):
+    """One row of the table freeing_run, which keeps one freeing run (UC-41 main.3)."""
+
+    id = peewee.TextField(primary_key=True)
+    task = peewee.TextField()
+    ended = peewee.BooleanField()
+    interrupted_by = peewee.TextField(null=True)
+
+    class Meta:
+        """The table that the model maps."""
+
+        table_name = "freeing_run"
+
+
 class HeldSequenceRow(peewee.Model):
     """One row of the table held_sequence, which keeps one hold on a sequence (D-681)."""
 
@@ -520,6 +583,22 @@ class MediaRow(peewee.Model):
         """The table that the model maps."""
 
         table_name = "media"
+
+
+class MediaShortfallRow(peewee.Model):
+    """One row of the table media_shortfall, which keeps one shortfall report (UC-07 E8.1)."""
+
+    person = peewee.TextField()
+    batch = peewee.TextField()
+    sequences_waiting = peewee.IntegerField()
+    room_needed = peewee.IntegerField()
+    room_free_above_floor = peewee.IntegerField()
+
+    class Meta:
+        """The table that the model maps."""
+
+        table_name = "media_shortfall"
+        primary_key = peewee.CompositeKey("person", "batch")
 
 
 class PhotoTransferRow(peewee.Model):
@@ -677,8 +756,11 @@ ROWS: Final[tuple[type[peewee.Model], ...]] = (
     DiscardedImportRow,
     FolderMappingRow,
     FolderNamePatternRow,
+    FreeingFileRow,
+    FreeingRunRow,
     HeldSequenceRow,
     MediaRow,
+    MediaShortfallRow,
     PhotoTransferRow,
     RestoreFailureRow,
     RestoreRunRow,

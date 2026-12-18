@@ -9,6 +9,7 @@ behind it. A body raises NotImplementedError until the task that builds the oper
 # pylint: disable=duplicate-code  # Every skeleton has the same body until its task fills it.
 # pylint: disable=too-many-lines  # The generator writes every item of the design here.
 
+import dataclasses
 import datetime as dt
 import functools
 import itertools
@@ -20,6 +21,9 @@ from typing import Final
 
 from pacha.media import (
     backup_rows,
+    freeing_rows,
+    media_queries,
+    media_rows,
     person_rows,
     records,
     repairs,
@@ -250,6 +254,8 @@ from pacha.shared_kernel.enumerations import (
     FileProblem,
     FileState,
     FolderKind,
+    FreeSpaceInterruption,
+    KeptReason,
     LostMediumSequenceDecision,
     MediaKind,
     PasswordReason,
@@ -301,8 +307,32 @@ _UNREADABLE_FOLDER: Final = "the folder cannot be read; get_card_reading_problem
 _CARD_FOLDER_INPUT: Final = "card_folder"
 _CARD_INPUT: Final = "card"
 _CONFIRMATION_INPUT: Final = "confirmation"
+_FREEING_NEEDS_A_CONNECTION: Final = "freeing space needs a connection to check the cloud store"
+"""Why a freeing stops when the cloud store does not answer, as the list of work shows it."""
+
+_INSTANT_INPUT: Final = "instant"
+"""The argument of get_media_reference that a refused moment names."""
+
 _REQUEST_INPUT: Final = "request"
 _SOURCE_INPUT: Final = "source"
+
+
+@dataclasses.dataclass(frozen=True)
+class _Freeing:
+    """One call of free_space once its run is noted and its task listed.
+
+    Attributes:
+        run: The run that notes each file's outcome.
+        progress: The task's progress report.
+        settled: The files of the run that no longer wait, which a retry after a power cut counts
+            as done (UC-41 E6).
+        files: The media whose local files this call takes in hand, in order.
+    """
+
+    run: freeing_rows.FreeingRunId
+    progress: TaskProgress
+    settled: int
+    files: list[CardMedium]
 
 
 def _zoned(moment: dt.datetime, offset: dt.timezone) -> dt.datetime:
@@ -819,6 +849,10 @@ class MediaService:
 
         Use-case steps: UC-41 main.3.
 
+        The freeing lists one task in the background work and notes each file's outcome in Media's
+        own file, so a result read after a power cut shows the files removed and those still here
+        (QF1 and QF2 in docs/design/media.md).
+
         Preconditions:
             P4: Each deployment chosen still has files on this computer, and every one of them has a
                 verified backup and a whole copy in the cloud store (UC-41 E1, UC-41 E4, UC-41
@@ -850,8 +884,8 @@ class MediaService:
                 removed, and every other file stays on this computer (UC-41 E7).
         """
         # The local API admits only a coordinator (QA-5, D-190), and the window sends the key of its
-        # own computer, so neither argument is read again here (UC-41 main.1).
-        del coordinator, this_computer
+        # own computer, so the key is not read again here (UC-41 main.1).
+        del this_computer
         store = self._ports.store
         with self._own.bound():
             held = [
@@ -863,9 +897,65 @@ class MediaService:
             # A place recorded lost stops counting as verified, so no file goes on its strength
             # (D-913).
             backed_up = {medium.id for medium in held if restore_rows.held_anywhere(medium.id)}
-        for medium in held:
-            if medium.id in backed_up and self._cloud_copy_matches(medium):
-                self._remove_local_file(medium.id)
+            cut = freeing_rows.find_cut_run()
+        freeing = self._begin_freeing(coordinator, held, cut)
+        try:
+            for done, medium in enumerate(freeing.files, start=freeing.settled + 1):
+                self._free_one(freeing.run, medium, backed=medium.id in backed_up)
+                # A freeing is no task that a person cancels (UC-50 V1.1), so the answer of
+                # advance, which tells a cancel, needs no reading.
+                freeing.progress.advance(done)
+        except ConnectionError:
+            # The files not yet reached stay here with the reason «no connection» (UC-41 E7.1).
+            with self._own.transaction():
+                freeing_rows.end(freeing.run, FreeSpaceInterruption.CONNECTION_DROPPED)
+            freeing.progress.fail(_FREEING_NEEDS_A_CONNECTION)
+            raise
+        with self._own.transaction():
+            freeing_rows.end(freeing.run, None)
+        freeing.progress.finish()
+
+    def _begin_freeing(
+        self,
+        coordinator: PersonId,
+        held: list[CardMedium],
+        cut: tuple[freeing_rows.FreeingRunId, TaskId] | None,
+    ) -> _Freeing:
+        """List the freeing in the background work and note its run, or take a cut run up again.
+
+        A run that never ended was cut by a power cut, and the shell marks its task interrupted
+        when PACHA opens again (UC-50 V3.1). The retry goes on with that task and its run, so the
+        list keeps one task whose units are the files of the run: those settled before the cut
+        and those that still wait, each counted once (UC-41 E6; QF2 in docs/design/media.md).
+
+        Args:
+            coordinator: The coordinator whose list shows the task.
+            held: The media whose local files this call frees.
+            cut: The cut run and its task, or None.
+
+        Returns:
+            The run, noted, the task's progress report, the files already settled and the media
+            that this call frees.
+        """
+        if cut is not None:
+            run, task = cut
+            try:
+                progress = self._ports.work.resume(task)
+            except LookupError:
+                # The list no longer holds the task, so the retry starts a new run (UC-50 main.2).
+                pass
+            else:
+                with self._own.transaction():
+                    continued = freeing_rows.continue_run(
+                        run, [medium.id for medium in held], self._ports.store.holds
+                    )
+                files = [medium for medium in held if medium.id in continued.waiting]
+                progress.set_total(continued.settled + len(files))
+                return _Freeing(run, progress, continued.settled, files)
+        progress = self._ports.work.start(TaskKind.COPY_REMOVAL, coordinator, len(held))
+        with self._own.transaction():
+            run = freeing_rows.begin(progress.task, [medium.id for medium in held])
+        return _Freeing(run, progress, 0, held)
 
     # pylint: disable-next=too-many-locals  # The result gathers one list per kind of card.
     def get_archive_import_result(
@@ -1856,7 +1946,11 @@ class MediaService:
             interrupted_by: ComputerWentOff or ConnectionDropped, absent when the removal ran to its
                 end (UC-41 E6.1, E7.1).
         """
-        raise NotImplementedError
+        # The local API admits only a coordinator (QA-5, D-190), and a core serves one computer, so
+        # neither argument is read again here (UC-41 main.4).
+        del coordinator, this_computer
+        with self._own.bound():
+            return freeing_rows.find_result(self._ports.store.holds)
 
     def get_grouping_interval_check(
         self, coordinator: PersonId, grouping_interval: dt.timedelta
@@ -2070,8 +2164,24 @@ class MediaService:
             Each field of the result and the data it comes from:
             medium: the medium identifier (C5).
             instant: the moment of the clip, absent for a still (UC-45 V5.1).
+
+        Raises:
+            shared_kernel.errors.UnknownIdentifierError: No medium of the sequence has this
+                identifier, against P3.
+            shared_kernel.errors.InvalidInputError: A still takes the instant, or the instant lies
+                outside the clip, against P4 (QR5 in docs/design/media.md).
         """
-        raise NotImplementedError
+        # The local API admits any member of the organisation (D-190), so no role is read again.
+        del member
+        with self._own.bound():
+            found = records.media_named([medium])
+        if not found or found[0].sequence != sequence:
+            message = f"the medium {medium} does not belong to the sequence {sequence}"
+            raise UnknownIdentifierError(message)
+        if not found[0].check_instant(instant):
+            problem = "only a clip takes an instant, and the instant must lie within the clip"
+            raise InvalidInputError(_INSTANT_INPUT, problem)
+        return MediaReference(medium=medium, instant=instant)
 
     def get_media_time_bounds(
         self, coordinator: PersonId, deployment: DeploymentId
@@ -2092,7 +2202,12 @@ class MediaService:
                 unconfirmed time sets nothing (UC-13 E6.1; D-664).
             card: the card of the last medium (A55).
         """
-        raise NotImplementedError
+        # The local API lets only a coordinator call it, so the query reads no role (QA-5).
+        del coordinator
+        with self._own.bound():
+            media = records.deployment_media(deployment)
+            labels = media_rows.card_labels({medium.card for medium in media})
+        return media_queries.time_bounds(media, labels)
 
     def get_media_wait(self, annotator: PersonId, assignment: AssignmentId) -> MediaWait:
         """Returns the media of the assignment that have not arrived on this computer yet.
@@ -2192,8 +2307,22 @@ class MediaService:
                 model, with its usual duration and whether it ended (UC-02 E7.1; D-852, D-980; BC3
                 view).
             stages_left: the stages still running (UC-02 E7.1).
+
+        Raises:
+            shared_kernel.errors.UnknownIdentifierError: No medium of Media's file belongs to the
+                sequence, against P2.
         """
-        raise NotImplementedError
+        # The local API admits any member of the organisation (D-190), so no role is read again.
+        del annotator
+        with self._own.bound():
+            known = media_rows.sequence_exists(sequence)
+        if not known:
+            message = f"no medium of Media's file belongs to the sequence {sequence}"
+            raise UnknownIdentifierError(message)
+        stages = self._ports.queries.stages_of(sequence)
+        return PreparationProgress(
+            stages=stages, stages_left=sum(1 for stage in stages if not stage.done)
+        )
 
     def get_restore_password_check(
         self, coordinator: PersonId, request: RestoreRequest, backup_password: str
@@ -2962,7 +3091,17 @@ class MediaService:
                 (C5.fileState; D-1012).
             duration: the length of a clip (C110.duration).
         """
-        raise NotImplementedError
+        # The local API admits any member of the organisation (D-190), so no role is read again.
+        del expert
+        sequence = self._ports.queries.sequence_of_field(field_of_a_sequence)
+        with self._own.bound():
+            found = media_rows.media_of_sequences([sequence]).get(sequence, [])
+        store = self._ports.store
+        return [
+            media_queries.summary_of(medium, held=False)
+            for medium in found
+            if not store.holds(medium.id)
+        ]
 
     def list_files_in_other_deployment(
         self, coordinator: PersonId, card_folder: str
@@ -3254,8 +3393,40 @@ class MediaService:
                 view).
             runs_reading: the runs on this computer that read the files, training, evaluation or
                 inference (UC-41 E5; D-976; BC3 view).
+
+        Raises:
+            ConnectionError: This computer has no connection, so PACHA cannot read the hash that
+                the cloud store gives for each file (UC-41 E7).
         """
-        raise NotImplementedError
+        # The local API lets only a coordinator call it, so the query reads no role (QA-5).
+        store = self._ports.store
+        queries = self._ports.queries
+        previews: list[FreeSpacePreview] = []
+        for deployment in sorted(deployments, key=str):
+            with self._own.bound():
+                here = [
+                    medium
+                    for medium in records.deployment_media(deployment)
+                    if store.holds(medium.id)
+                ]
+                unbacked = [medium for medium in here if not restore_rows.held_anywhere(medium.id)]
+            # Each hash comes from the cloud store, so a computer without a connection raises
+            # ConnectionError here and the screen says that freeing space needs one (UC-41 E7).
+            mismatched = [medium for medium in here if not self._cloud_copy_matches(medium)]
+            ids = frozenset(medium.id for medium in here)
+            previews.append(
+                FreeSpacePreview(
+                    deployment=deployment,
+                    files_here=len(here),
+                    size_here=sum(medium.size_bytes for medium in here),
+                    files_without_verified_backup=tuple(sorted(m.file_name for m in unbacked)),
+                    files_without_whole_cloud_copy=tuple(sorted(m.file_name for m in mismatched)),
+                    open_batches_here=queries.batches_needing_here(ids, coordinator),
+                    dataset_versions=queries.versions_referencing(ids),
+                    runs_reading=queries.runs_reading_here(ids, this_computer),
+                )
+            )
+        return previews
 
     def list_imports(self, coordinator: PersonId, survey: SurveyId) -> list[ImportedCard]:
         """Lists the cards imported for the survey, each with its model run state.
@@ -3281,7 +3452,28 @@ class MediaService:
             model_run: whether a model has run on its sequences, after the import or later (UC-52
                 V1.2; D-833; BC3 view).
         """
-        raise NotImplementedError
+        # The local API lets only a coordinator call it, so the query reads no role (QA-5).
+        del coordinator
+        deployments = self._ports.queries.deployments_of_survey(survey)
+        with self._own.bound():
+            cards = media_rows.imported_cards(deployments)
+        return [
+            ImportedCard(
+                card=card.card,
+                deployment=card.deployment,
+                period_start=card.period_start,
+                period_end=card.period_end,
+                imported_by=card.imported_by,
+                imported_at=card.imported_at,
+                # A record that has not arrived names no computer, so the card shows this one,
+                # which holds the media it lists (QR4).
+                computer=card.computer or str(self._ports.key),
+                sequences=card.sequences,
+                media_unverified=card.media_unverified,
+                model_run=self._ports.queries.run_state_after(card.card),
+            )
+            for card in cards
+        ]
 
     def list_inference_missing_media(
         self, member: PersonId, request: InferenceRequest
@@ -3302,7 +3494,28 @@ class MediaService:
             Each field of the result and the data it comes from:
             media: the identifier of each medium of the scope that this computer lacks (UC-33 E5.1).
         """
-        raise NotImplementedError
+        # The local API admits any member of the organisation (D-190), so no role is read again.
+        del member
+        scope = request.scope
+        deployments = set(scope.deployments)
+        if scope.survey is not None:
+            deployments |= self._ports.queries.deployments_of_survey(scope.survey)
+        sequences = {
+            sequence
+            for batch in scope.batches
+            for sequence in self._ports.assignments.sequences_of(batch)
+        }
+        with self._own.bound():
+            wanted = media_rows.media_of_cards(scope.cards) | media_rows.media_of_deployments(
+                deployments
+            )
+            wanted |= {
+                medium.id
+                for media in media_rows.media_of_sequences(sequences).values()
+                for medium in media
+            }
+        store = self._ports.store
+        return sorted((medium for medium in wanted if not store.holds(medium)), key=str)
 
     def list_media_not_on_this_computer(
         self, coordinator: PersonId, scope: ExportScope
@@ -3351,7 +3564,17 @@ class MediaService:
             room_free_above_floor: the room free above the 2 GB the store keeps free (UC-07 E8.1;
                 CE-3).
         """
-        raise NotImplementedError
+        # The local API lets only a coordinator call it, so the query reads no role (QA-5).
+        del coordinator
+        with self._own.bound():
+            reports = self._find_shortfall_reports()
+        # An assignment that ended or was replaced no longer waits for media (UC-07 E8.1).
+        waiting = [
+            report
+            for report in reports
+            if self._ports.assignments.is_open(report.person, report.batch)
+        ]
+        return sorted(waiting, key=lambda report: (str(report.person), str(report.batch)))
 
     def list_same_name_files(self, coordinator: PersonId, card_folder: str) -> list[SameNameFiles]:
         """Lists the files of the card that share a name with another file.
@@ -3399,8 +3622,20 @@ class MediaService:
             status: why this computer lacks or cannot show the file, absent when it holds the file
                 (C5.fileState; D-1012).
             duration: the length of a clip (C110.duration).
+
+        Raises:
+            shared_kernel.errors.UnknownIdentifierError: No medium of Media's file belongs to the
+                sequence, against P2.
         """
-        raise NotImplementedError
+        # The local API admits any member of the organisation (D-190), so no role is read again.
+        del member
+        with self._own.bound():
+            found = media_rows.media_of_sequences([sequence]).get(sequence)
+        if found is None:
+            message = f"no medium of Media's file belongs to the sequence {sequence}"
+            raise UnknownIdentifierError(message)
+        store = self._ports.store
+        return [media_queries.summary_of(medium, held=store.holds(medium.id)) for medium in found]
 
     def list_sequences_blocking_regroup(
         self, coordinator: PersonId, card: CardId
@@ -3460,7 +3695,21 @@ class MediaService:
                 marked lost, erased or retained (UC-29 E11.1, E21.1; UC-32 E9.1, E15.1;
                 C5.fileState).
         """
-        raise NotImplementedError
+        # The local API admits any member of the organisation (D-190), so no role is read again.
+        del ml_practitioner
+        needed = self._ports.queries.media_of_version(dataset_version, level)
+        with self._own.bound():
+            found = media_rows.media_named(needed)
+        store = self._ports.store
+        problems = [
+            (medium, media_queries.reading_problem(medium.state, held=store.holds(medium.id)))
+            for medium in found
+        ]
+        return [
+            UnreadableMedium(medium=medium.id, problem=problem)
+            for medium, problem in problems
+            if problem is not None
+        ]
 
     def list_unsent_media(self, coordinator: PersonId, person: PersonId) -> list[UnsentMedia]:
         """Lists the media that the person has not sent to the cloud store yet.
@@ -3504,7 +3753,17 @@ class MediaService:
             medium: the medium that is unverified or unreadable (C5).
             problem: Unverified or Unreadable (UC-06 E5.1; C5.fileState).
         """
-        raise NotImplementedError
+        # The local API lets only a coordinator call it, so the query reads no role (QA-5).
+        del coordinator
+        sequences = self._ports.queries.sequences_in(request)
+        with self._own.bound():
+            grouped = media_rows.media_of_sequences(sequences)
+        return [
+            UnverifiedSequence(sequence=sequence, medium=medium.id, problem=problem)
+            for sequence in sorted(grouped, key=str)
+            for medium in grouped[sequence]
+            if (problem := media_queries.sequence_problem(medium.state)) is not None
+        ]
 
     def mark_medium_lost(
         self,
@@ -4275,13 +4534,32 @@ class MediaService:
         except FileNotFoundError:
             return False
 
-    def _remove_local_file(self, medium: MediaId) -> None:
-        """Remove a medium's file from this computer, and keep it when the system refuses.
+    def _free_one(
+        self, run: freeing_rows.FreeingRunId, medium: CardMedium, *, backed: bool
+    ) -> None:
+        """Remove one medium's local file when every check passes, and note what became of it.
 
-        A file that cannot be removed stays on the computer, and the others go (UC-41 E8).
+        A file that fails a check, or that the system refuses to remove, stays on the computer
+        with its reason, and the run goes on with the next file (UC-41 E8, E8.1).
+
+        Raises:
+            ConnectionError: The cloud store does not answer, which stops the whole run.
         """
-        with suppress(OSError):
-            self._ports.store.remove_file(medium)
+        reason: KeptReason | None = None
+        if not backed:
+            reason = KeptReason.BACKUP_ON_LOST_PLACE
+        elif not self._cloud_copy_matches(medium):
+            reason = KeptReason.CLOUD_COPY_FAILS_FINGERPRINT
+        else:
+            try:
+                self._ports.store.remove_file(medium.id)
+            except OSError:
+                reason = KeptReason.COULD_NOT_BE_REMOVED
+        with self._own.transaction():
+            if reason is None:
+                freeing_rows.note_removed(run, medium.id)
+            else:
+                freeing_rows.note_kept(run, medium.id, reason)
 
     def set_backup_password(
         self, coordinator: PersonId, backup_password: str, repeated_password: str
@@ -5842,19 +6120,15 @@ class MediaService:
         """
         raise NotImplementedError
 
-    def _find_cards_of(self, deployments: set[DeploymentId]) -> set[Card]:
+    @staticmethod
+    def _find_shortfall_reports() -> set[MediaShortfall]:
         """Basic query: returns stored data and changes nothing.
 
-        Steps that call it: list_imports 3.
-        """
-        raise NotImplementedError
-
-    def _find_shortfall_reports(self) -> set[MediaShortfall]:
-        """Basic query: returns stored data and changes nothing.
+        Read it inside ``own.bound()``.
 
         Steps that call it: list_media_shortfalls 2.
         """
-        raise NotImplementedError
+        return media_rows.shortfall_reports()
 
     @staticmethod
     def _find_media_imported_by(person: PersonId) -> list[tuple[MediaId, str]]:

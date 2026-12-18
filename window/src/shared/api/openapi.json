@@ -27671,7 +27671,14 @@
             "type": "integer"
           },
           "model_run": {
-            "$ref": "#/components/schemas/InferenceRunState"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InferenceRunState"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "period_end": {
             "format": "date",

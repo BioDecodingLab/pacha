@@ -19,8 +19,9 @@ Each flow has the steps of one of four worlds, or reports pending:
 - The pending steps wait for ``AssignmentMedia.prepare``, which no merged task makes the core run,
   and for the audience of the Desktop shell's notice of a reopened field, which only
   ``NobodyKnown`` answers until PACHA's start composes it.
-- V4 and E1 to E7 report pending for task #245, which binds them; E8 waits for
-  ``list_media_shortfalls``, still a skeleton.
+- V4 and E1 to E7 report pending for task #245, which binds them; E8 waits for the record that
+  carries a shortfall report to the coordinators' computers, which no task builds (QR8 in
+  docs/design/media.md).
 
 A typed value reaches the service through the local API's strict input, as the window sends it.
 """

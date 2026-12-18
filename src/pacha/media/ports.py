@@ -24,12 +24,16 @@ from pacha.shared_kernel.dtos import (
     DatasetVersionMark,
     ExportScope,
     IndividualAnswer,
+    PartitionRequest,
+    PreparationStage,
     UnsavedWork,
 )
 from pacha.shared_kernel.enumerations import (
     BackupPlaceProblemReason,
     CardProblem,
+    EvaluationLevel,
     FolderKind,
+    InferenceRunState,
     PersonStatus,
     StorageProblem,
     TaskKind,
@@ -42,6 +46,7 @@ from pacha.shared_kernel.identifiers import (
     BatchId,
     CardId,
     ComputerKeyId,
+    DatasetVersionId,
     DeploymentId,
     FieldOfASequenceId,
     MediaId,
@@ -49,6 +54,7 @@ from pacha.shared_kernel.identifiers import (
     PersonId,
     SequenceId,
     StationId,
+    SurveyId,
     TaskId,
     TrackId,
     VisitId,
@@ -903,6 +909,135 @@ class ChangeViews(Protocol):
         """
 
 
+class QueryViews(Protocol):
+    """Reads what other modules hold that Media's queries on media combine with its own rows.
+
+    Annotation owns the fields and the partitions, Models and datasets the dataset versions and
+    the runs of models, and the Field register the surveys, so an adapter over their read-only
+    views serves this port (D-1038, D-1057). Media reads each answer once and joins it with its
+    own media (QR1 in docs/design/media.md).
+    """
+
+    def sequence_of_field(self, field: FieldOfASequenceId) -> SequenceId:
+        """Give the sequence that a field of a sequence belongs to (FieldOfASequenceView).
+
+        Steps that call it: list_field_missing_media 2.
+
+        Args:
+            field: The field.
+
+        Returns:
+            Its sequence.
+        """
+
+    def sequences_in(self, request: PartitionRequest) -> set[SequenceId]:
+        """Give the sequences that a partition request's scope covers (BatchView, UC-06 E5.1).
+
+        Steps that call it: list_unverified_sequences 2.
+
+        Args:
+            request: The request, whose scope the view reads.
+
+        Returns:
+            The sequences of the scope; the request's period and filters narrow nothing (QR1 in
+            docs/design/media.md).
+        """
+
+    def deployments_of_survey(self, survey: SurveyId) -> set[DeploymentId]:
+        """Give the deployments that a survey groups (SurveyView, UC-52 V1.1).
+
+        Steps that call it: list_imports 2, and list_inference_missing_media for a survey.
+
+        Args:
+            survey: The survey.
+
+        Returns:
+            The deployments; none for a survey that the Field register lacks.
+        """
+
+    def media_of_version(
+        self, version: DatasetVersionId, level: EvaluationLevel | None
+    ) -> set[MediaId]:
+        """Give the media that a dataset version holds for a level (DatasetVersionView, UC-29).
+
+        Steps that call it: list_unreadable_media 2.
+
+        Args:
+            version: The dataset version.
+            level: The evaluation level, or None for the media of groups 2 to 5 that a training
+                run reads (UC-29 main.1, UC-32 E5.1).
+
+        Returns:
+            The media.
+        """
+
+    def stages_of(self, sequence: SequenceId) -> tuple[PreparationStage, ...]:
+        """Give each stage that the sequence's batch needs, with whether it ended (UC-02 E7.1).
+
+        Steps that call it: get_preparation_progress 2.
+
+        Args:
+            sequence: The sequence.
+
+        Returns:
+            The stages in the order the models run, the detector first.
+        """
+
+    def run_state_after(self, card: CardId) -> InferenceRunState | None:
+        """Give the state of the latest run of the models over a card (UC-52 V1.2, D-833).
+
+        Steps that call it: list_imports 5.
+
+        Args:
+            card: The card.
+
+        Returns:
+            The state, or None when no run covered the card (QR6 in docs/design/media.md).
+        """
+
+    def batches_needing_here(
+        self, media: frozenset[MediaId], coordinator: PersonId
+    ) -> tuple[BatchCode, ...]:
+        """Give the open batches of the coordinator's own assignments that need these files.
+
+        Steps that call it: list_free_space_previews 5.
+
+        Args:
+            media: The media whose local files a freeing would remove.
+            coordinator: The coordinator, whose own batches count and nobody else's (D-976).
+
+        Returns:
+            The batches' codes.
+        """
+
+    def versions_referencing(self, media: frozenset[MediaId]) -> tuple[str, ...]:
+        """Give the names of the dataset versions that reference these files (UC-41 E3).
+
+        Steps that call it: list_free_space_previews 6.
+
+        Args:
+            media: The media whose local files a freeing would remove.
+
+        Returns:
+            The versions' names.
+        """
+
+    def runs_reading_here(
+        self, media: frozenset[MediaId], this_computer: ComputerKeyId
+    ) -> tuple[str, ...]:
+        """Give the names of the runs on this computer that read these files (UC-41 E5).
+
+        Steps that call it: list_free_space_previews 7.
+
+        Args:
+            media: The media whose local files a freeing would remove.
+            this_computer: The computer, whose runs count and no other computer's (D-976).
+
+        Returns:
+            The runs' names.
+        """
+
+
 class Organisations(Protocol):
     """The organisation of the data folder, which OrganisationView reads from its owner (D-1038)."""
 
@@ -1026,6 +1161,7 @@ class MediaPorts:
         people: The roles in force of each person, from Synchronisation (D-1038).
         cloud_holdings: Which media the cloud store holds, from Synchronisation (D-1038).
         local_work: The unsaved work of this computer's people, which a repair keeps or drops.
+        queries: What other modules hold that the queries on media combine with Media's rows.
     """
 
     outbox: Outbox
@@ -1045,3 +1181,4 @@ class MediaPorts:
     people: MemberRoles
     cloud_holdings: CloudHoldings
     local_work: LocalWorkStore
+    queries: QueryViews
