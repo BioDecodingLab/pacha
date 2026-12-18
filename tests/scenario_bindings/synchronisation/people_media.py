@@ -117,15 +117,15 @@ class PeopleMedia:  # pylint: disable=too-many-instance-attributes  # Each world
 
     def given(self, step: Step) -> None:
         """Arrange the person, her disk and her photos."""
-        _handler(self._givens(), step, "Given")()
+        handler_of(self._givens(), step, "Given")()
 
     def when(self, step: Step) -> None:
         """Act as the step says: change the person, collect the disk, send, start or import."""
-        _handler(self._whens(), step, "When")()
+        handler_of(self._whens(), step, "When")()
 
     def then(self, step: Step) -> bool:
         """Tell whether the step's claim holds, reading through Media's queries."""
-        return _handler(self._thens(), step, "Then")()
+        return handler_of(self._thens(), step, "Then")()
 
     def snapshot(self) -> bytes:
         """Digest every world, which a Then step must leave as it found it."""
@@ -136,8 +136,8 @@ class PeopleMedia:  # pylint: disable=too-many-instance-attributes  # Each world
 
     def _givens(self) -> list[tuple[str, Callable[[], None]]]:
         entries: list[tuple[str, Callable[[], None]]] = [
-            (r"is an identified coordinator of the organisation$", _nothing),
-            (r"^the coordinators opened the restricted field", _nothing),
+            (r"is an identified coordinator of the organisation$", do_nothing),
+            (r"^the coordinators opened the restricted field", do_nothing),
             (r"^Rocío Marín, a coordinator, keeps the disk COPIA-B7", self._rocio_keeps_a_disk),
             (r"^COPIA-B7 holds the 16,412 photos", self._disk_holds_a_season),
             (r"^Celia, a coordinator, imported card LOM03_R2", self._celia_imported_a_card),
@@ -153,7 +153,7 @@ class PeopleMedia:  # pylint: disable=too-many-instance-attributes  # Each world
             (r"^Beatriz removes the coordinator role of Rocío Marín", self._remove_rocios_role),
             (r"^Beatriz collects the disk from Rocío$", self._collect_the_disk),
             # The warning comes first, and nothing changes until she goes on (UC-36 V10.2).
-            (r"^Beatriz sets Celia inactive( while Celia is on leave)?$", _nothing),
+            (r"^Beatriz sets Celia inactive( while Celia is on leave)?$", do_nothing),
             (r"^Beatriz waits$", self._wait),
             (r"^Celia's laptop sends the photos that evening$", self._send_the_first_card),
             (r"^Beatriz goes on knowingly$", self._go_on),
@@ -402,11 +402,11 @@ class PeopleMedia:  # pylint: disable=too-many-instance-attributes  # Each world
         )
 
 
-def _nothing() -> None:
+def do_nothing() -> None:
     """Arrange nothing, for a step whose words the earlier steps already made true."""
 
 
-def _handler[Result](
+def handler_of[Result](
     table: list[tuple[str, Callable[[], Result]]], step: Step, keyword: str
 ) -> Callable[[], Result]:
     """Find the first handler whose pattern matches the step's text.

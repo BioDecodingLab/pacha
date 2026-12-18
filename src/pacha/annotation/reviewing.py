@@ -23,6 +23,7 @@ from pacha.shared_kernel.enumerations import (
     ReviewReason,
     Role,
     Severity,
+    TaxonRank,
     WaitsFor,
 )
 from pacha.shared_kernel.identifiers import (
@@ -439,12 +440,12 @@ def answer_view(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # Each 
     doubt_text: str | None,
     points: int | None,
     count: int | None,
+    rank: TaxonRank | None = None,
 ) -> dtos.AnswerView:
     """Give an answer as the screen shows it after she has answered (UC-16 main.4).
 
     The answer's value is the text of the values she chose, the identifiers of a list field's
-    values joined by a comma. The file keeps no rank for an answer yet, so the rank stays empty.
-    An answer that kept no role shows as an annotator's.
+    values joined by a comma. An answer that kept no role shows as an annotator's.
 
     Args:
         row: The answer as the file keeps it.
@@ -453,6 +454,7 @@ def answer_view(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # Each 
         doubt_text: The words of the doubt that flags the answer, or None.
         points: What the answer adds to the vote, or None when it gives no vote.
         count: The number she answered in a number field, or None.
+        rank: The taxon rank of the species she chose, or None for any other answer.
 
     Returns:
         The view.
@@ -462,7 +464,7 @@ def answer_view(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # Each 
         author_role=row.role if row.role is not None else Role.ANNOTATOR,
         kind=row.kind,
         value=",".join(row.values) or None,
-        rank=None,
+        rank=rank,
         count=count,
         comment=row.comment,
         tracks=tracks,

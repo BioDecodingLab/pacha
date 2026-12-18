@@ -380,6 +380,16 @@ def test_the_guide_stays_closed_for_each_person_who_closed_it(
     assert closed == sorted([str(_ALMA), str(_BRUNA)])
 
 
+def test_the_guide_reads_as_closed_only_for_the_person_who_closed_it(
+    work: LocalWorkTables,
+) -> None:
+    before = work.guide_closed(_ALMA)
+
+    work.mark_guide_closed(_ALMA)
+
+    assert (before, work.guide_closed(_ALMA), work.guide_closed(_BRUNA)) == (False, True, False)
+
+
 def test_dropping_a_proposal_leaves_every_row_of_the_file(
     module_files: ModuleFiles, work: LocalWorkTables
 ) -> None:

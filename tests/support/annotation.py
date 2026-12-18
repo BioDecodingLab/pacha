@@ -384,6 +384,17 @@ class FakeWork(LocalWorkStore):
         """
         self.guides_closed.add(person)
 
+    def guide_closed(self, person: PersonId) -> bool:
+        """Tell whether the person closed the guide.
+
+        Args:
+            person: The person.
+
+        Returns:
+            True once the person closed it.
+        """
+        return person in self.guides_closed
+
     def keep_batch_size(self, coordinator: PersonId, kind: BatchKind, size: int) -> None:
         """Remember the size that the coordinator used last.
 

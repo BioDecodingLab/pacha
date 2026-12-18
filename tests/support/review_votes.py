@@ -123,6 +123,7 @@ class ReviewVotes:
         flagged: bool = False,
         doubt: str | None = None,
         comment: str | None = None,
+        identifier: uuid.UUID | None = None,
     ) -> str:
         """Seed one answer that arrived before every answer that the service writes.
 
@@ -135,6 +136,8 @@ class ReviewVotes:
             flagged: Whether the answer flags the field for the experts.
             doubt: The words of her doubt, which a flagged answer carries.
             comment: The comment she added to her answer, or None.
+            identifier: The answer's identifier, when a test needs its place in an ordering;
+                a new one when None.
 
         Returns:
             The answer's identifier.
@@ -149,6 +152,7 @@ class ReviewVotes:
             flagged=flagged,
             doubt=doubt,
             comment=comment,
+            identifier=identifier,
         )
 
     def settle(self, row: FieldOfASequenceId | None = None) -> None:
@@ -265,6 +269,7 @@ def seed_vote(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One ans
     flagged: bool = False,
     doubt: str | None = None,
     comment: str | None = None,
+    identifier: uuid.UUID | None = None,
 ) -> str:
     """Seed one answer that arrived before every answer that the service writes.
 
@@ -278,12 +283,13 @@ def seed_vote(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One ans
         flagged: Whether the answer flags the field for the experts.
         doubt: The words of her doubt, which a flagged answer carries.
         comment: The comment she added to her answer, or None.
+        identifier: The answer's identifier; a new one when None.
 
     Returns:
         The answer's identifier.
     """
     field = str(row)
-    answer = str(uuid.uuid4())
+    answer = str(uuid.uuid4() if identifier is None else identifier)
     with world.own.transaction() as connection:
         found = connection.execute(
             "SELECT sequence FROM field_of_a_sequence WHERE id = ?", (field,)

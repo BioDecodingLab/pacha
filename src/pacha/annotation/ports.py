@@ -32,7 +32,7 @@ from pacha.shared_kernel.identifiers import (
     SurveyId,
 )
 from pacha.shared_kernel.records import Record
-from pacha.shared_kernel.values import ActivePerson, ArrivalKey, PersonReading
+from pacha.shared_kernel.values import ActivePerson, ArrivalKey, PersonReading, RoleHolder
 
 
 class LocalStore(Protocol):
@@ -149,6 +149,18 @@ class LocalWorkStore(Protocol):
 
         Args:
             person: The person who closed the guide.
+        """
+
+    def guide_closed(self, person: PersonId) -> bool:
+        """Tell whether a person skipped or finished the guide on this computer (UC-02 V18.1).
+
+        Steps that call it: list_guide_parts 2.
+
+        Args:
+            person: The person.
+
+        Returns:
+            True once ``mark_guide_closed`` kept her mark.
         """
 
     def last_batch_size(self, coordinator: PersonId, kind: BatchKind) -> int | None:
@@ -349,6 +361,18 @@ class PeopleReads(Protocol):
 
         Returns:
             Her display name; empty while her person file has not arrived.
+        """
+
+    def active_holders(self, roles: frozenset[Role]) -> list[RoleHolder]:
+        """Give the active people who hold one of the roles in force, one entry for each role.
+
+        Steps that call it: list_escalation_candidates 3.
+
+        Args:
+            roles: The roles that make a person a candidate.
+
+        Returns:
+            The holders, in the order of their display names.
         """
 
     def person_of(self, key: ComputerKeyId) -> PersonId | None:

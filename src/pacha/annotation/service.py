@@ -166,6 +166,8 @@ from pacha.annotation.errors import (
     TooManyPeopleForBatch,
     ValueTableLacksColumn,
 )
+from pacha.annotation.escalating import EXPERT_ROLES, answer_place, holding_lost_reason, reaches
+from pacha.annotation.escalation_reads import EscalationReads
 from pacha.annotation.escalation_records import fields_handed_on, held_fields
 from pacha.annotation.field_changes import FieldChange
 from pacha.annotation.field_deletions import refuse_deleting_field, refuse_deleting_value
@@ -184,6 +186,8 @@ from pacha.annotation.field_rules import (
     wording_of,
 )
 from pacha.annotation.frames import FrameOrder
+from pacha.annotation.guide import guide_parts
+from pacha.annotation.individual_reads import IndividualReads
 from pacha.annotation.merges import individual_kept
 from pacha.annotation.offers import (
     Candidate,
@@ -262,6 +266,7 @@ from pacha.shared_kernel.dtos import (
     BatchSizeRange,
     BatchSummary,
     BatchToDistribute,
+    BehaviourSpanView,
     BlankUnderSweep,
     Box,
     BoxAgreement,
@@ -375,6 +380,7 @@ from pacha.shared_kernel.dtos import (
     RankingCriterion,
     ReadingBarrier,
     ReadyReply,
+    ReferencePhotoView,
     RefusedField,
     RefusedPerson,
     RemovalSummary,
@@ -443,12 +449,14 @@ from pacha.shared_kernel.enumerations import (
     ChangeKind,
     DeletionReach,
     Direction,
+    EvidenceLevel,
     ExclusionReason,
     FieldKind,
     FieldProgress,
     FieldReaders,
     FieldRefusalReason,
     FieldState,
+    FileState,
     FinalKind,
     Flank,
     HandBackReason,
@@ -893,6 +901,24 @@ class _ChangeAct:
     lock: PartitionLockId
     now: dt.datetime
     mark: ActMark
+
+
+@dataclass(frozen=True, slots=True)
+class _AnswerHoldingPeople:
+    """The current answer that holds a person or a vehicle on a sequence (UC-11 V5.2).
+
+    Attributes:
+        answer: The answer.
+        author: The person who gave it.
+        given_at: When she gave it.
+        value: The name of what it holds: the value she chose, or the kind of track she drew it
+            on.
+    """
+
+    answer: ObservationId
+    author: PersonId
+    given_at: dt.datetime
+    value: str
 
 
 # The language of a new characteristic's wording. The window's texts are Spanish (C1 of D-1063),
@@ -3185,7 +3211,17 @@ class Annotation:
             frames: the detected boxes of the track (A59, C11.kind = detected); the preview plays
                 only those frames (UC-02 V5.2).
         """
-        raise NotImplementedError
+        del annotator  # The local API's enforcement point checks that she is an annotator (D-190).
+        self._need_track_row(sequence, track)
+        # The preview plays the frames where the detector found the animal and no box that a person
+        # placed or a model filled, and a box that a removal ended stays out (UC-02 V5.2).
+        rows = self._own.connection.execute(
+            "SELECT medium, instant, box, kind, score FROM bounding_box"
+            " WHERE track = ? AND kind = ? AND id NOT IN (SELECT removed FROM removal_record)"
+            " ORDER BY instant, rowid",
+            (str(track), BoxKind.DETECTED.value),
+        ).fetchall()
+        return AnimalPreview(track=track, frames=tuple(_box_view(row) for row in rows))
 
     def get_answer_counts(self, annotator: PersonId, assignment: AssignmentId) -> AnswerCounts:
         """Returns how many sequences of the assignment are answered, flagged and blank.
@@ -3228,7 +3264,14 @@ class Annotation:
             value: the name of the value: a person or a vehicle (A86).
             given_at: a.classificationTimestamp (C10.classificationTimestamp).
         """
-        raise NotImplementedError
+        del coordinator  # The local API's enforcement point checks her role (D-190).
+        sequence = self._need(self._media, "the media view").sequence_of(medium)
+        found = self._find_answer_holding_people(sequence)
+        if found is None:
+            return None
+        return PersonOrVehicleAnswer(
+            author=found.author, sequence=sequence, value=found.value, given_at=found.given_at
+        )
 
     def get_answer_lock(
         self, member: PersonId, field_of_a_sequence: FieldOfASequenceId
@@ -3280,7 +3323,9 @@ class Annotation:
                 a review batch, C51.needsAnotherExpert means another expert or a specialist,
                 otherwise Annotate sequence (UC-18 E1.1; D-343, D-941).
         """
-        raise NotImplementedError
+        del expert  # The local API's enforcement point checks that she is an expert (D-190).
+        facts = ReviewReads(self._own.connection).field_facts(field_of_a_sequence)
+        return answer_place(waiting=facts.waiting, needs_another_expert=facts.needs_another_expert)
 
     def get_answer_summary(self, coordinator: PersonId, assignment: AssignmentId) -> AnswerSummary:
         """Returns the answers given under the assignment, in figures.
@@ -4116,7 +4161,21 @@ class Annotation:
             holder: the display name of the person who holds the field now, through the people view;
                 empty when nobody does (A8, A94).
         """
-        raise NotImplementedError
+        a_field = self._find_field(field_of_a_sequence)
+        people = self._need(self._people, "the people view")
+        end = EscalationReads(self._own.connection).holding_end(member, field_of_a_sequence)
+        # A review batch's holder comes before the person an escalation went to, and each group
+        # keeps the order of the identifiers, so every computer names the same person (UC-19 E4.1).
+        holders = a_field.holders
+        holding = (
+            []
+            if holders is None
+            else [who for who, _ in holders.review_holds] + sorted(holders.escalated_to, key=str)
+        )
+        return FieldHolding(
+            reason=holding_lost_reason(end),
+            holder=people.display_name_of(holding[0]) if holding else None,
+        )
 
     def get_field_outcome(
         self, member: PersonId, field_of_a_sequence: FieldOfASequenceId
@@ -5092,7 +5151,13 @@ class Annotation:
                 (operations catalog, UC-02 V8.3).
             media_not_public: the media of the sequence with a mark not lifted (A60, C38.lifted).
         """
-        raise NotImplementedError
+        del annotator  # The local API's enforcement point checks that she is an annotator (D-190).
+        reads = ReviewReads(self._own.connection)
+        media = self._need(self._media, "the media view").summaries(sequence)
+        return PeopleInSequence(
+            people_count=reads.count_tracks(sequence, TrackKind.PERSON),
+            media_not_public=reads.not_public_media(each.medium for each in media),
+        )
 
     def get_reading_barrier(
         self, author: PersonId, person: PersonId, sequence: SequenceId, field: ObservationFieldId
@@ -6207,7 +6272,15 @@ class Annotation:
                 (C51.lead rule).
             not_blind: a.notBlind (C112.notBlind, derived).
         """
-        raise NotImplementedError
+        del expert  # The screen asks only after she saved her own answer, which P3 leaves to it.
+        reads = ReviewReads(self._own.connection)
+        people = self._need(self._people, "the people view")
+        reading = FieldStates(self._own.connection).reading(field_of_a_sequence)
+        votes: Mapping[ObservationId, Points] = {} if reading is None else reading.votes
+        return [
+            self._answer_view(reads, row, people.display_name_of(row.author), votes)
+            for row in reads.answers_on(field_of_a_sequence)
+        ]
 
     def list_askable_fields(
         self, coordinator: PersonId, scope: PartitionScope
@@ -6817,7 +6890,25 @@ class Annotation:
             role: the expert or specialist role in force that makes her a candidate (C21.role, BC2
                 view); one row for each such role.
         """
-        raise NotImplementedError
+        fields = sorted(self._find_fields_by_id(fields_of_a_sequence), key=lambda f: str(f.id))
+        people = self._need(self._people, "the people view")
+        readings: dict[PersonId, PersonReading] = {}
+        candidates: list[EscalationCandidate] = []
+        for each in people.active_holders(EXPERT_ROLES):
+            if each.person == member:
+                continue
+            if each.person not in readings:
+                readings[each.person] = people.get_person(each.person)
+            reading = readings[each.person]
+            # A person is a candidate when she may take every field, so one refusal leaves her out
+            # (UC-19 E1.1).
+            if all(a_field.refusal_for(each.person, reading) is None for a_field in fields):
+                candidates.append(
+                    EscalationCandidate(
+                        person=each.person, display_name=each.display_name, role=each.role
+                    )
+                )
+        return candidates
 
     def list_escalation_history(
         self, member: PersonId, field_of_a_sequence: FieldOfASequenceId
@@ -6840,7 +6931,20 @@ class Annotation:
             doubt: her doubt: the message that carries A103 for this field (C55.text); the reason
                 stays empty for an escalation.
         """
-        raise NotImplementedError
+        del member  # The local API's enforcement point checks her role (D-190).
+        # The read gives no fact that this query needs. It only refuses a field that the file
+        # lacks, so that the local API answers 404 as it does for every query on a field (P2).
+        ReviewReads(self._own.connection).field_facts(field_of_a_sequence)
+        people = self._need(self._people, "the people view")
+        return [
+            EscalationRecord(
+                assigned_by=people.display_name_of(row.assigned_by),
+                holder=people.display_name_of(row.holder),
+                escalated_at=row.issued_at,
+                doubt=Doubt(reason=None, text=row.doubt),
+            )
+            for row in EscalationReads(self._own.connection).history(field_of_a_sequence)
+        ]
 
     def list_excluded_batches(
         self, coordinator: PersonId, batches: set[BatchId]
@@ -6982,7 +7086,30 @@ class Annotation:
             sequence: f.sequence.id (A81).
             field: f.field.id (A82).
         """
-        raise NotImplementedError
+        del coordinator  # The local API's enforcement point checks her role (D-190).
+        answers = self._find_counted_answers_in_role(person, role)
+        connection = self._own.connection
+        rows = connection.execute(
+            "SELECT DISTINCT s.id, s.sequence, s.field FROM observation o"
+            " JOIN field_of_a_sequence s ON s.id = o.field_of_a_sequence"
+            " WHERE o.id IN (SELECT value FROM json_each(?)) AND s.state = ?"
+            " ORDER BY s.sequence, s.field, s.id",
+            (json.dumps(sorted(str(each) for each in answers)), FieldState.FINAL.value),
+        ).fetchall()
+        states = FieldStates(connection)
+        leaving: dict[tuple[str, str], FieldLeavingFinal] = {}
+        for row, sequence, observation_field in rows:
+            # The rule judges the answers that remain under the rule in force now, so a field
+            # that other answers keep Final stays out of the list (UC-36 V12.1, D-914).
+            if states.final_without(FieldOfASequenceId(UUID(str(row))), answers) is False:
+                leaving.setdefault(
+                    (str(sequence), str(observation_field)),
+                    FieldLeavingFinal(
+                        sequence=SequenceId(UUID(str(sequence))),
+                        field=ObservationFieldId(UUID(str(observation_field))),
+                    ),
+                )
+        return list(leaving.values())
 
     def list_fields_to_answer(
         self, annotator: PersonId, assignment: AssignmentId
@@ -7085,7 +7212,14 @@ class Annotation:
             key: the keyboard shortcut of the part; interface data (operations catalog, UC-02
                 V18.1).
         """
-        raise NotImplementedError
+        if self._need(self._work, "the unsaved work").guide_closed(annotator):
+            return []
+        a_assignment = self._find_assignment(assignment)
+        # The guide leaves out the models' proposals where a blind batch hides them (UC-02 V17.1).
+        row = self._own.connection.execute(
+            "SELECT blind FROM annotation_batch WHERE id = ?", (str(a_assignment.batch),)
+        ).fetchone()
+        return guide_parts(blind=row is not None and bool(row[0]))
 
     def list_held_sequences(
         self, expert: PersonId, sequences: set[SequenceId]
@@ -7127,7 +7261,20 @@ class Annotation:
             seen_at: the time of the medium, read through the view of Media (D-1038).
             file_state: the state of its file, read through the view of Media.
         """
-        raise NotImplementedError
+        del member  # The local API's enforcement point checks her role (D-190).
+        self._need_individual_row(individual)
+        media = self._need(self._media, "the media view")
+        sightings: list[SightingMedia] = []
+        for sequence in IndividualReads(self._own.connection).sightings_of(individual):
+            sightings.extend(
+                SightingMedia(
+                    medium=each.medium,
+                    seen_at=each.taken_at,
+                    file_state=_file_state(each.state),
+                )
+                for each in media.get_media(sequence)
+            )
+        return sightings
 
     def list_individuals(
         self, expert: PersonId, species: SpeciesId, characteristics: set[CharacteristicId]
@@ -7245,7 +7392,40 @@ class Annotation:
             seen_at_station: i.seenAt(the_station): a sighting of the individual has the station of
                 her sequence; computed (operations catalog, UC-02 V15.1).
         """
-        raise NotImplementedError
+        reads = IndividualReads(self._own.connection)
+        species = reads.species_answered(annotator, track)
+        # A species that the organisation does not tell apart has no individual to pick (UC-02
+        # V15, P4); the screen then offers no pick.
+        if species is None or not reads.identified_individually(species):
+            return []
+        known = reads.confirmed_of(species)
+        seen = {each for one in known for each in one.sightings} | {sequence}
+        facts = self._reads.facts_of(sorted(seen, key=str))
+        station = facts[sequence].station
+        cards = [
+            IndividualCard(
+                individual=one.individual,
+                code=one.code or "",
+                characteristics=tuple(
+                    CharacteristicView(characteristic=identifier, wording=wording)
+                    for identifier, wording in one.characteristics
+                ),
+                reference_photos=tuple(
+                    ReferencePhotoView(
+                        medium=medium, flank=flank, file_state=self._file_state_of(medium)
+                    )
+                    for medium, flank in one.photos
+                ),
+                last_seen=max(
+                    (facts[each].captured_at.date() for each in one.sightings), default=dt.date.min
+                ),
+                seen_at_station=any(facts[each].station == station for each in one.sightings),
+            )
+            for one in known
+        ]
+        # Individuals seen at this station come first, then the most recently seen (D-450). The
+        # sort is stable, so two of the same standing keep the order of their codes.
+        return sorted(cards, key=lambda one: (not one.seen_at_station, -one.last_seen.toordinal()))
 
     def list_left_out_groups(
         self, coordinator: PersonId, request: PartitionRequest
@@ -7631,7 +7811,15 @@ class Annotation:
                 not visible, already holds the batch, nothing left to answer, the rule needs no more
                 people, already answered or already flagged (UC-19 E1, E6).
         """
-        raise NotImplementedError
+        del member  # The local API's enforcement point checks that she is an expert (D-190).
+        fields = sorted(self._find_fields_by_id(fields_of_a_sequence), key=lambda f: str(f.id))
+        reading = self._need(self._people, "the people view").get_person(holder)
+        refusals = [(a_field.id, a_field.refusal_for(holder, reading)) for a_field in fields]
+        return [
+            RefusedField(field=identifier, reason=reason)
+            for identifier, reason in refusals
+            if reason is not None
+        ]
 
     def list_refused_people(
         self,
@@ -7932,7 +8120,30 @@ class Annotation:
                 those with a Final or expert-reviewed field (C51.state); at the model level, those
                 with a model label the current model automated (UC-21 E1.1; D-917).
         """
-        raise NotImplementedError
+        del expert  # The local API's enforcement point checks that she is an expert (D-190).
+        # The scope takes the survey, the deployments and the period of the filters. The cameras,
+        # the cards and the deployment groups need reads of Media and the Field register that no
+        # view gives yet, so they narrow nothing here. A track names its individual in
+        # Annotation's own file, so that filter could narrow the scope; the planner decides when
+        # (D-1114).
+        period = filters.period
+        sequences = self._reads.sequences_in(
+            AgreementScope(
+                surveys=frozenset() if filters.survey is None else frozenset({filters.survey}),
+                deployments=filters.included_deployments,
+                batches=frozenset(),
+                people=frozenset(),
+                period_start=None if period is None else period.start,
+                period_end=None if period is None else period.end,
+            )
+        )
+        evidence = EscalationReads(self._own.connection).evidence_of(sequences).values()
+        return {
+            EvidenceLevelCount(
+                level=level, sequences=sum(1 for each in evidence if reaches(level, each))
+            )
+            for level in EvidenceLevel
+        }
 
     def list_sequences_answered_in_assignment(
         self, annotator: PersonId, assignment: AssignmentId
@@ -8057,7 +8268,14 @@ class Annotation:
             following_progress: the progress of the background following of the animal; screen state
                 that nothing keeps (operations catalog, UC-02 main.1), empty when none runs.
         """
-        raise NotImplementedError
+        answer = self.get_current_answer(annotator, sequence)
+        given = {} if answer is None else {each.track: each for each in answer.track_answers}
+        media = tuple(self._need(self._media, "the media view").get_media(sequence))
+        return list(
+            self._track_views(
+                sequence, given, media, viewer=annotator, blind=self._blind_for(annotator, sequence)
+            )
+        )
 
     def list_uncarried_filters(
         self,
@@ -11136,11 +11354,17 @@ class Annotation:
         sequence: SequenceId,
         given: Mapping[TrackId, TrackAnswer],
         media: tuple[MediaView, ...],
+        *,
+        viewer: PersonId | None = None,
+        blind: bool = False,
     ) -> tuple[TrackView, ...]:
         """Give each track of the sequence with its boxes and her answers on it (A58, A59, A88).
 
         A track that a give or a join ended keeps its row for its number (I-11), and the screen
-        leaves it out, since PACHA removes an animal left without boxes (UC-02 V7.4).
+        leaves it out, since PACHA removes an animal left without boxes (UC-02 V7.4). Without a
+        viewer, a track shows every box it holds. With one, it shows the boxes of her answers and
+        the models' proposals, which a blind batch hides, and the code of the individual that her
+        answer names (UC-02 V17.1, V15.3).
         """
         connection = self._own.connection
         views: list[TrackView] = []
@@ -11150,10 +11374,10 @@ class Annotation:
             (str(sequence),),
         ).fetchall():
             track = TrackId(UUID(str(track_id)))
-            boxes = connection.execute(
-                "SELECT medium, instant, box, kind, score FROM bounding_box WHERE track = ?"
-                " ORDER BY instant, rowid",
-                (str(track_id),),
+            boxes = (
+                connection.execute(_BOXES_OF_A_TRACK, (str(track_id),))
+                if viewer is None
+                else connection.execute(_BOXES_SEEN_BY, (str(track_id), str(viewer), int(blind)))
             ).fetchall()
             # The best view is the medium of the box the detector was surest of; a track whose
             # boxes carry no score shows its first box, as the person placed it (UC-02 main.2).
@@ -11168,12 +11392,70 @@ class Annotation:
                     best_view=MediaId(UUID(str(best[0]))) if best else media[0].medium,
                     boxes=tuple(_box_view(row) for row in boxes),
                     field_answers=() if mine is None else mine.field_answers,
-                    behaviour_spans=() if mine is None else mine.behaviour_spans,
-                    individual=None,
+                    behaviour_spans=(() if mine is None else mine.behaviour_spans)
+                    if viewer is None
+                    else self._spans_of_hers(viewer, sequence, track),
+                    individual=None if viewer is None else self._named_by(viewer, track),
                     following_progress=None,
                 )
             )
         return tuple(views)
+
+    def _spans_of_hers(
+        self, annotator: PersonId, sequence: SequenceId, track: TrackId
+    ) -> tuple[BehaviourSpanView, ...]:
+        """Give the behaviour spans of her current answers on the track, the earliest first.
+
+        A span keeps its instants, and the screen reads offsets from the sequence's first moment,
+        which the facts of the sequence give, as the record of the span does (UC-02 V13.2).
+        """
+        rows = self._own.connection.execute(
+            "SELECT s.value, s.span FROM behaviour_span s JOIN answer a ON a.id = s.observation"
+            " JOIN observation o ON o.id = a.id"
+            " JOIN field_of_a_sequence f ON f.id = o.field_of_a_sequence"
+            " WHERE a.classified_by = ? AND f.track = ? AND a.state = ?"
+            " AND a.id NOT IN (SELECT removed FROM removal_record)"
+            " ORDER BY json_extract(s.span, '$.start'), s.id",
+            (str(annotator), str(track), AnswerState.CURRENT.value),
+        ).fetchall()
+        if not rows:
+            return ()
+        start = self._reads.facts_of([sequence])[sequence].captured_at
+        spans = [(value, _holding_period(str(span))) for value, span in rows]
+        return tuple(
+            BehaviourSpanView(
+                behaviour=str(value), start=span.start - start, end=(span.end or span.start) - start
+            )
+            for value, span in spans
+        )
+
+    def _named_by(self, annotator: PersonId, track: TrackId) -> str | None:
+        """Give the code of the individual that her current answer names on the track (A87)."""
+        row = self._own.connection.execute(
+            "SELECT i.code FROM answer a JOIN observation o ON o.id = a.id"
+            " JOIN field_of_a_sequence s ON s.id = o.field_of_a_sequence"
+            " JOIN individual i ON i.id = o.named_individual"
+            " WHERE a.classified_by = ? AND s.track = ? AND a.state = ?"
+            " ORDER BY o.classification_timestamp DESC, a.id DESC LIMIT 1",
+            (str(annotator), str(track), AnswerState.CURRENT.value),
+        ).fetchone()
+        return None if row is None or row[0] is None else str(row[0])
+
+    def _blind_for(self, annotator: PersonId, sequence: SequenceId) -> bool:
+        """Tell whether the batch that gives her the sequence hides the models' proposals.
+
+        A person with no assignment on it reads no proposal that a blind batch would hide, so the
+        sequence is not blind for her (UC-02 V17.1).
+        """
+        assignment = self._assignment_of_hers_on(annotator, sequence)
+        if assignment is None:
+            return False
+        row = self._own.connection.execute(
+            "SELECT ab.blind FROM annotation_batch ab JOIN batch_assignment b ON b.batch = ab.id"
+            " WHERE b.id = ?",
+            (str(assignment),),
+        ).fetchone()
+        return row is not None and bool(row[0])
 
     def _proposals_of(self, sequence: SequenceId) -> tuple[TrackProposalView, ...]:
         """Give the models' proposals of the sequence by track and field, the surest first (A80)."""
@@ -12912,6 +13194,7 @@ class Annotation:
             doubt_text=reads.doubt_text_of(row.answer) if row.flagged else None,
             points=votes.get(row.answer),
             count=None if row.number is None else int(row.number),
+            rank=reads.rank_of(row.values),
         )
 
     @staticmethod
@@ -13462,38 +13745,95 @@ class Annotation:
 
     def _refuse_while_an_answer_holds_people(self, sequence: SequenceId) -> None:
         # A current answer that holds a person or a vehicle keeps the mark, so a coordinator lifts
-        # it only after that answer changed (UC-11 V5.2, X1). An answer holds one when it names a
-        # value of a person or a vehicle, when it drew a box on a drawn track of one, or when it
-        # set a mark: a box of a person that record_answer places leaves its track an animal, and
-        # its mark is the trace that it shows a person (UC-16 V8.2). A track that the detector
-        # found holds nothing by itself, since a lift exists to override a program's proposal
-        # (D-966).
+        # it only after that answer changed (UC-11 V5.2, X1).
+        found = self._find_answer_holding_people(sequence)
+        if found is not None:
+            message = f"answer {found.answer} still holds a person or a vehicle, so the mark stays"
+            raise AnswerHoldsPersonOrVehicle(message)
+
+    def _find_answer_holding_people(self, sequence: SequenceId) -> _AnswerHoldingPeople | None:
+        """Read the current answer that holds a person or a vehicle on the sequence, if any.
+
+        An answer holds one when it names a value of a person or a vehicle, when it drew a box on a
+        drawn track of one, or when it set a mark: a box of a person that record_answer places
+        leaves its track an animal, and its mark is the trace that it shows a person (UC-16 V8.2).
+        A track that the detector found holds nothing by itself, since a lift exists to override a
+        program's proposal (D-966).
+
+        Args:
+            sequence: The sequence.
+
+        Returns:
+            The answer, its author, the time she gave it and the name of what it holds, or None
+            when no answer holds one.
+        """
         found = self._own.connection.execute(
-            "SELECT a.id FROM answer a JOIN observation o ON o.id = a.id"
-            " WHERE o.sequence = ? AND a.state = ? AND a.id NOT IN"
+            "SELECT a.id, a.classified_by, o.classification_timestamp,"
+            " COALESCE((SELECT json_extract(w.name, '$.original') FROM observation_values v"
+            "  JOIN field_value w ON w.id = v.field_value WHERE v.observation = a.id"
+            "  AND w.camtrap_term IN (SELECT value FROM json_each(?1)) ORDER BY w.id LIMIT 1),"
+            "  (SELECT t.kind FROM bounding_box b JOIN track t ON t.id = b.track"
+            "   WHERE b.observation = a.id AND t.kind IN (SELECT value FROM json_each(?4))"
+            "   ORDER BY b.id LIMIT 1), ?5)"
+            " FROM answer a JOIN observation o ON o.id = a.id"
+            " WHERE o.sequence = ?2 AND a.state = ?3 AND a.id NOT IN"
             " (SELECT removed FROM removal_record) AND ("
             # A value of a person or a vehicle.
             " EXISTS (SELECT 1 FROM observation_values v JOIN field_value w"
             " ON w.id = v.field_value"
-            " WHERE v.observation = a.id AND w.camtrap_term IN (SELECT value FROM json_each(?)))"
+            " WHERE v.observation = a.id AND w.camtrap_term IN (SELECT value FROM json_each(?1)))"
             # A box that the answer drew on a track of a person or a vehicle.
             " OR EXISTS (SELECT 1 FROM bounding_box b JOIN track t ON t.id = b.track"
             " WHERE b.observation = a.id AND b.id NOT IN (SELECT removed FROM removal_record)"
-            " AND t.origin = ? AND t.kind IN (SELECT value FROM json_each(?)))"
+            " AND t.origin = ?6 AND t.kind IN (SELECT value FROM json_each(?4)))"
             # A mark that the answer set, which is how its box of a person leaves a trace.
             " OR EXISTS (SELECT 1 FROM not_public_mark m WHERE m.set_by = a.id))"
             " ORDER BY a.id LIMIT 1",
             (
+                json.dumps(sorted(PEOPLE_TERMS)),
                 str(sequence),
                 AnswerState.CURRENT.value,
-                json.dumps(sorted(PEOPLE_TERMS)),
-                TrackOrigin.DRAWN.value,
                 json.dumps(sorted((TrackKind.PERSON.value, TrackKind.VEHICLE.value))),
+                TrackKind.PERSON.value,
+                TrackOrigin.DRAWN.value,
             ),
         ).fetchone()
-        if found is not None:
-            message = f"answer {found[0]} still holds a person or a vehicle, so the mark stays"
-            raise AnswerHoldsPersonOrVehicle(message)
+        if found is None:
+            return None
+        return _AnswerHoldingPeople(
+            answer=ObservationId(UUID(str(found[0]))),
+            author=PersonId(UUID(str(found[1]))),
+            given_at=dt.datetime.fromisoformat(str(found[2])),
+            value=str(found[3]),
+        )
+
+    def _need_track_row(self, sequence: SequenceId, track: TrackId) -> None:
+        # The screen offers only the tracks of the sequence, so a missing one breaks P3.
+        found = self._own.connection.execute(
+            "SELECT 1 FROM track WHERE id = ? AND sequence = ?"
+            " AND id NOT IN (SELECT removed FROM removal_record)",
+            (str(track), str(sequence)),
+        ).fetchone()
+        if found is None:
+            message = f"track {track} is no track of sequence {sequence}"
+            raise UnknownIdentifierError(message)
+
+    def _need_individual_row(self, individual: IndividualId) -> None:
+        # The screen offers only the individuals of the catalogue, so a missing one breaks P2.
+        found = self._own.connection.execute(
+            "SELECT 1 FROM individual WHERE id = ?", (str(individual),)
+        ).fetchone()
+        if found is None:
+            message = f"the individual {individual} is not in the catalogue"
+            raise UnknownIdentifierError(message)
+
+    def _file_state_of(self, medium: MediaId) -> FileState:
+        # Media keeps the state of each file, which this module reads through its view (D-1038).
+        media = self._need(self._media, "the media view")
+        for each in media.get_media(media.sequence_of(medium)):
+            if each.medium == medium:
+                return _file_state(each.state)
+        return FileState.AVAILABLE
 
     def _lift_record(
         self, lifted: NotPublicMark, coordinator: PersonId, made_at: dt.datetime
@@ -13510,13 +13850,6 @@ class Annotation:
             superseded_record=RecordId(lifted.id),
             body=lifted.body(),
         )
-
-    def _find_answers_in_role(self, person: PersonId, role: Role) -> set[domain.Answer]:
-        """Basic query: returns stored data and changes nothing.
-
-        Steps that call it: exclude_person_answers 2 and list_fields_leaving_final 2.
-        """
-        raise NotImplementedError
 
     def _find_current_answers(
         self, annotator: PersonId, sequence: SequenceId
@@ -13817,13 +14150,6 @@ class Annotation:
         """Basic query: returns stored data and changes nothing.
 
         Steps that call it: list_uncarried_filters 2.
-        """
-        raise NotImplementedError
-
-    def _count_at_each_level(self, sequences: list[SequenceId]) -> set[EvidenceLevelCount]:
-        """Basic query: returns stored data and changes nothing.
-
-        Steps that call it: list_sequence_counts_by_level 3.
         """
         raise NotImplementedError
 
@@ -14465,8 +14791,21 @@ class Annotation:
         Steps that call it: place_box 2, delete_boxes 2, fill_stretch 2, give_stretch 2 and
         join_tracks 2.
         """
-        # She may hold several assignments on batches that hold the sequence, such as one she
-        # handed back and a later take, so an open one comes first and then the latest.
+        found = self._assignment_of_hers_on(annotator, sequence)
+        if found is None:
+            message = f"{annotator} holds no assignment on a batch that holds sequence {sequence}"
+            raise UnknownIdentifierError(message)
+        return self._find_assignment(found)
+
+    def _assignment_of_hers_on(
+        self, annotator: PersonId, sequence: SequenceId
+    ) -> AssignmentId | None:
+        """Read the identifier of her assignment on a batch that holds the sequence, if she has one.
+
+        She may hold several, such as one she handed back and a later take, so an open one comes
+        first and then the latest. Every read of her assignment on a sequence takes this order, so
+        that two reads never name different assignments.
+        """
         row = self._own.connection.execute(
             "SELECT a.id FROM assignment a JOIN batch_assignment b ON b.id = a.id"
             " JOIN batch_membership m ON m.batch = b.batch"
@@ -14479,10 +14818,7 @@ class Annotation:
                 AssignmentState.BEING_WORKED.value,
             ),
         ).fetchone()
-        if row is None:
-            message = f"{annotator} holds no assignment on a batch that holds sequence {sequence}"
-            raise UnknownIdentifierError(message)
-        return self._find_assignment(AssignmentId(UUID(str(row[0]))))
+        return None if row is None else AssignmentId(UUID(str(row[0])))
 
     def _find_type_field(self) -> ObservationFieldId:
         """Find the identifier of the fixed field «Tipo de observación».
@@ -15104,22 +15440,6 @@ class Annotation:
         """
         raise NotImplementedError
 
-    def _guide_closed(self, annotator: PersonId) -> bool:
-        """Basic query: returns stored data and changes nothing.
-
-        Steps that call it: list_guide_parts 2.
-        """
-        raise NotImplementedError
-
-    def _find_species_answered(
-        self, annotator: PersonId, sequence: SequenceId, track: TrackId
-    ) -> Species:
-        """Derived query: computes its answer from stored data and changes nothing.
-
-        Steps that call it: list_known_individuals 2.
-        """
-        raise NotImplementedError
-
     def _find_tracks_of(self, sequences: set[SequenceId]) -> set[Track]:
         """Basic query: returns stored data and changes nothing.
 
@@ -15247,6 +15567,18 @@ class Annotation:
         return found
 
 
+_BOXES_OF_A_TRACK: Final = (
+    "SELECT medium, instant, box, kind, score FROM bounding_box WHERE track = ?"
+    " ORDER BY instant, rowid"
+)
+# A box that a removal ended stays out, and a blind batch hides the proposals' boxes, which belong
+# to no answer (UC-02 V17.1, V7.4).
+_BOXES_SEEN_BY: Final = (
+    "SELECT medium, instant, box, kind, score FROM bounding_box WHERE track = ?1"
+    " AND (observation IN (SELECT id FROM answer WHERE classified_by = ?2)"
+    "  OR (NOT ?3 AND observation IN (SELECT id FROM proposal)))"
+    " AND id NOT IN (SELECT removed FROM removal_record) ORDER BY instant, rowid"
+)
 # An individual holds the sightings and the answers that name it, and those of each individual
 # that a standing merge absorbed into it, however many merges deep (UC-49 V1, D-1015). Each
 # statement spells its own list of held individuals, so that no text is joined at run time.
@@ -15433,6 +15765,15 @@ def _holding_period(column: str) -> Interval[dt.datetime]:
         dt.datetime.fromisoformat(kept["start"]),
         None if end is None else dt.datetime.fromisoformat(end),
     )
+
+
+def _file_state(state: FileState | None) -> FileState:
+    """Give the state of a medium's file, which is available while no record says otherwise.
+
+    Media writes the state of a file when it changes, so a medium that never changed has none
+    (UC-02 V15.1).
+    """
+    return FileState.AVAILABLE if state is None else state
 
 
 def _box_view(row: tuple[object, ...]) -> BoxView:

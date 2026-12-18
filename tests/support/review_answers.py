@@ -70,7 +70,7 @@ class ReviewScene:  # pylint: disable=too-many-instance-attributes  # One scene 
     media: tuple[MediaId, MediaId]
 
     @classmethod
-    def take(
+    def take(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # A review batch has these parts.
         cls,
         world: PartitionWorld,
         *,
@@ -78,6 +78,7 @@ class ReviewScene:  # pylint: disable=too-many-instance-attributes  # One scene 
         readers: FieldReaders = FieldReaders.EVERY_MEMBER,
         held: tuple[SequenceId, ...] = (),
         media: tuple[MediaId, MediaId] | None = None,
+        holder: PersonId | None = None,
     ) -> Self:
         """Cut the review batch, let the expert take it and seed the rows her answers name.
 
@@ -88,13 +89,17 @@ class ReviewScene:  # pylint: disable=too-many-instance-attributes  # One scene 
                 expert a coordinator too, since only a coordinator takes such a batch.
             held: The first sequences of the batch, when Media's real world made them.
             media: The two media of the first sequence, when Media's real world made them.
+            holder: An expert who already exists in the world and takes the batch; a new expert
+                takes it when None.
 
         Returns:
             The scene.
         """
         scene = Scene(world)
         kept = readers is FieldReaders.COORDINATORS_ONLY
-        expert = scene.person("expert", Role.EXPERT, *((Role.COORDINATOR,) if kept else ()))
+        expert = holder or scene.person(
+            "expert", Role.EXPERT, *((Role.COORDINATOR,) if kept else ())
+        )
         offer = scene.review_batch(doubts=doubts, readers=readers, held=held)
         world.media.sizes[offer.batch] = 1_000
         world.service.take_batch(expert, offer.batch)
@@ -217,6 +222,7 @@ class ReviewScene:  # pylint: disable=too-many-instance-attributes  # One scene 
         *fields: FieldOfASequenceId,
         time_limit: dt.timedelta | None = None,
         sender: PersonId | None = None,
+        identifier: uuid.UUID | None = None,
     ) -> Record:
         """Write the record of an escalation that an expert issues, without landing it.
 
@@ -225,6 +231,8 @@ class ReviewScene:  # pylint: disable=too-many-instance-attributes  # One scene 
             *fields: The fields she receives, the first doubtful field when none is given.
             time_limit: A specialist's time limit, or None.
             sender: The expert who issues it, a new one when None.
+            identifier: The escalation's identifier, when a test needs its place in an ordering;
+                a new one when None.
 
         Returns:
             The escalation's record, issued at the fake clock's time.
@@ -232,7 +240,7 @@ class ReviewScene:  # pylint: disable=too-many-instance-attributes  # One scene 
         now = self.world.clock.now()
         sender = sender or self.another_expert()
         escalation = Escalation(
-            AssignmentId(new_record_id(now)),
+            AssignmentId(new_record_id(now) if identifier is None else identifier),
             holder,
             sender,
             now,

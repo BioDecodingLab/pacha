@@ -429,6 +429,24 @@ class ActivePerson(FrozenModel):
     time_limit: dt.timedelta | None
 
 
+class RoleHolder(FrozenModel):
+    """One role that an active person holds in force, with the name PACHA shows for her.
+
+    A person who holds two roles gives two holders, one for each role, as the escalation screen
+    lists a person once for each role she may take a field in (UC-19 E1).
+
+    Attributes:
+        person: The person.
+        display_name: The name that PACHA shows beside her work; empty while her person file has
+            not arrived (D-810).
+        role: One role of her grants in force at the trusted time.
+    """
+
+    person: PersonId
+    display_name: str
+    role: Role
+
+
 class PersonView(FrozenModel):
     """The class diagrams name this type without its fields.
 

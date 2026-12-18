@@ -20,7 +20,7 @@ from pacha.shared_kernel.identifiers import (
     PersonId,
     TaxonomicGroupId,
 )
-from pacha.shared_kernel.values import ActivePerson, ArrivalKey, PersonReading
+from pacha.shared_kernel.values import ActivePerson, ArrivalKey, PersonReading, RoleHolder
 
 
 @dataclass
@@ -127,6 +127,25 @@ class FakePeople:  # pylint: disable=too-many-instance-attributes  # One table f
             The person, or None.
         """
         return self.keys.get(key)
+
+    def active_holders(self, roles: frozenset[Role]) -> list[RoleHolder]:
+        """Give the active people the test gave, one entry for each of their roles asked.
+
+        Args:
+            roles: The roles that make a person a candidate.
+
+        Returns:
+            The holders in the order of their display names, then identifiers.
+        """
+        holders = [
+            RoleHolder(person=person, display_name=self.names.get(person, ""), role=role)
+            for person, reading in self.readings.items()
+            if reading.status is PersonStatus.ACTIVE
+            for role in reading.roles_in_force & roles
+        ]
+        return sorted(
+            holders, key=lambda each: (each.display_name, str(each.person), each.role.value)
+        )
 
     def get_active_people(self) -> list[ActivePerson]:
         """Give each active person the test gave, in the order of her identifier.
