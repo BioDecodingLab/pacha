@@ -675,7 +675,7 @@ The scenarios of UC-44 run on the world of `tests/scenario_bindings/synchronisat
 | Q-S7-WORLD | Main flow and V7, in `uc_44_invited.py`. Each runs until its first pending step, listed below. |
 | Q-S7-JOIN | V4, V5 and V6, in `uc_44_join.py`. Iván, a coordinator, founds «Red Bosque Seco» over the same store, and a person's computer runs one core for each organisation, over one secure store. |
 | Q-S7-REFUSE | E2, E3 and E15. |
-| Q-S7-FOLDERS | E5 and E12. |
+| Q-S7-FOLDERS | E5 and E12, in `uc_44_folders.py`, which pass every step; `tests/support/sign_up_queries.py` writes the forged folder and the look-alike's folder. PACHA names the forged folder as failing its check and the look-alike's among the folders that hold a founding record, and opens neither ([D-268](../decisions.md#phase-2-requirements-september-to-november-2026), [D-772](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | Q-S7-NAMES | E13. |
 | SW2 | The other flows. |
 
