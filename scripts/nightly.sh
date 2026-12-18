@@ -43,8 +43,9 @@ ROOT=$PWD
 # hour in scripts/check.sh. The program stops a nightly run after 360 minutes and a check run
 # after 240. The steps in a row, which run beside the mutation step, took about 75 minutes on 4
 # December 2026. Three browser waits and rust-audit's wait in the advisory queue, 30 minutes
-# too, may all run out. These steps then still end within about 195 minutes and print their
-# lines, while mutmut beside them may run longer.
+# too, may all run out. These steps then still end within about 205 minutes, three failed
+# downloads of rust-audit's advisory database included, and print their lines, while mutmut
+# beside them may run longer.
 BROWSER_QUEUE_SECONDS=${BROWSER_QUEUE_SECONDS:-1800}
 # shellcheck source=scripts/lib/browsers.sh
 . scripts/lib/browsers.sh
@@ -185,9 +186,10 @@ rust_mutation() {
 }
 
 # The audit waits in the queue of scripts/lib/advisories.sh, since agents' check runs share the
-# advisory database through the night.
+# advisory database through the night, and runs again within its turn while its download of
+# that database fails.
 rust_audit() {
-  in_advisory_queue cargo deny --manifest-path "$RUST" check advisories
+  in_advisory_queue with_fetch_retries cargo deny --manifest-path "$RUST" check advisories
 }
 
 # The program stops a nightly run after 360 minutes. On 25 November 2026 its limit was 150, and

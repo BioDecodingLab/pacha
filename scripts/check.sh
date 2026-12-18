@@ -312,11 +312,12 @@ check_clippy() {
 # branch changes its Cargo files or its deny.toml, so this check reads it on every run, and a
 # new flaw or a yanked version there still fails the pull request (D-1119). Each call waits
 # for its own turn in the queue of scripts/lib/advisories.sh, because every check run on the
-# node shares cargo-deny's advisory database. A failed audit of the loops ends the check
-# before the fuzz crate's turn.
+# node shares cargo-deny's advisory database. Within its turn, a call whose download of that
+# database fails runs again. A failed audit of the loops ends the check before the fuzz crate's
+# turn.
 check_cargo_deny() {
-  in_advisory_queue cargo deny --manifest-path "$RUST" check || return 1
-  in_advisory_queue cargo deny --manifest-path "$FUZZ" check
+  in_advisory_queue with_fetch_retries cargo deny --manifest-path "$RUST" check || return 1
+  in_advisory_queue with_fetch_retries cargo deny --manifest-path "$FUZZ" check
 }
 
 # proptest draws 256 cases per property here and 4,096 in the nightly run (D-1119).
@@ -595,7 +596,8 @@ selection_reaches() {
 # other hooks, in the queue of scripts/lib/browsers.sh. It takes a turn only when the selection
 # holds a file that matches its pattern, VITEST_HOOK_FILES, or under --all-files; pre-commit
 # would otherwise skip it. The hook cargo-deny runs last and alone, in the queue of
-# scripts/lib/advisories.sh, because every check run on the node shares its advisory database.
+# scripts/lib/advisories.sh, because every check run on the node shares its advisory database;
+# it runs again within its turn while its download of that database fails.
 # The hooks file stays as a person approved it. Both hooks read the same selection as the other
 # hooks, so cargo-deny runs only when the list holds a Cargo file or a deny.toml, or under
 # --all-files. The check keeps the status of every call, so a failing hook fails it after every
@@ -622,8 +624,8 @@ check_pre_commit() {
     PRE_COMMIT_NO_CONCURRENCY=1 in_browser_queue run pre-commit run vitest --color never \
       "${selection[@]}" || status=1
   fi
-  PRE_COMMIT_NO_CONCURRENCY=1 in_advisory_queue run pre-commit run cargo-deny --color never \
-    "${selection[@]}" || status=1
+  PRE_COMMIT_NO_CONCURRENCY=1 in_advisory_queue with_fetch_retries run pre-commit run cargo-deny \
+    --color never "${selection[@]}" || status=1
   return "$status"
 }
 
