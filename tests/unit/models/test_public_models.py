@@ -73,6 +73,21 @@ def test_no_two_shipped_lines_name_the_same_model() -> None:
     assert len(set(names)) == len(names)
 
 
+def test_a_line_gives_the_row_of_the_dialog_with_its_four_texts_and_no_weights_file() -> None:
+    line = _line()
+
+    row = line.to_import()
+
+    assert row == ModelToImport(
+        public_source="Invented Wildlife Lab",
+        weights_file=None,
+        model_name="Invented Detector",
+        model_version="v2",
+        model_size="compact",
+    )
+    assert public_model_of(row, (line,)) == line
+
+
 def test_a_choice_that_names_a_line_finds_it() -> None:
     line = _line()
 

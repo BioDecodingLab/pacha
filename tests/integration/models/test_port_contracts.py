@@ -68,6 +68,14 @@ class SourceScene(ABC):
     def holds(self, model: ModelId) -> bool:
         """Tell whether the source holds the weights stored for the identifier."""
 
+    @abstractmethod
+    def lists(self) -> list[ModelToImport]:
+        """Give the rows that the source's table of public models holds, in any order."""
+
+    @abstractmethod
+    def requests(self) -> int:
+        """Count the requests that the source made to its public sources so far."""
+
 
 class FakeSourceScene(SourceScene):
     """The fake, which a test arranges by hand."""
@@ -102,6 +110,15 @@ class FakeSourceScene(SourceScene):
     def holds(self, model: ModelId) -> bool:
         """Tell whether the fake noted the weights."""
         return model in self.fake.folders
+
+    def lists(self) -> list[ModelToImport]:
+        """Give the two rows that the fake holds."""
+        self.fake.public = [_named("Runs"), _named("Fails")]
+        return list(self.fake.public)
+
+    def requests(self) -> int:
+        """Give zero, since a fake reaches no public source."""
+        return 0
 
 
 class AdapterSourceScene(SourceScene):
@@ -138,6 +155,14 @@ class AdapterSourceScene(SourceScene):
     def holds(self, model: ModelId) -> bool:
         """Tell whether the folder of the model holds a weights file."""
         return any((self.root / str(model)).glob("*.onnx"))
+
+    def lists(self) -> list[ModelToImport]:
+        """Give the rows of the two lines of the table."""
+        return [public_choice(self.runs_line), public_choice(self.fails_line)]
+
+    def requests(self) -> int:
+        """Count the requests that the invented public source answered."""
+        return len(self.server.ranges)
 
 
 def _named(name: str) -> ModelToImport:
@@ -199,6 +224,18 @@ def test_a_download_that_fails_stores_nothing_raises_the_source_s_error_and_is_r
     assert not scene.holds(model)
     assert outcome.download_fault is DownloadFault.DOWNLOAD_FAILED
     assert 0 <= outcome.received <= outcome.expected
+
+
+def test_the_public_models_are_the_rows_of_the_table_without_a_weights_file_and_cost_no_request(
+    scene: SourceScene,
+) -> None:
+    expected = scene.lists()
+
+    listed = scene.port.public_models()
+
+    assert sorted(listed, key=repr) == sorted(expected, key=repr)
+    assert all(row.weights_file is None for row in listed)
+    assert scene.requests() == 0
 
 
 # The free room of the store

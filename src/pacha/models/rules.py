@@ -12,6 +12,7 @@ from typing import Final
 from pacha.shared_kernel.dtos import (
     CategoryMapping,
     DeclaredTraining,
+    ModelToImport,
     RegisteredModelRow,
     ValidationFailure,
 )
@@ -318,6 +319,32 @@ def folded(text: str) -> str:
     """
     bare = "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c))
     return bare.casefold()
+
+
+def public_order(row: ModelToImport) -> tuple[str, str, str, str, str, str, str, str]:
+    """Give the key that sorts a row of the public models.
+
+    A row comes by public source, then by name, version and size, each compared without case and
+    accents, as the list of registered models compares them (D-818). The raw texts break a tie of
+    folded texts, so every computer lists two such rows alike.
+
+    Args:
+        row: The row to place. A row without a public source comes before every named one.
+
+    Returns:
+        The key: the four folded texts, then the four raw ones.
+    """
+    source = row.public_source or ""
+    return (
+        folded(source),
+        folded(row.model_name),
+        folded(row.model_version),
+        folded(row.model_size),
+        source,
+        row.model_name,
+        row.model_version,
+        row.model_size,
+    )
 
 
 def listing_order(row: RegisteredModelRow) -> tuple[int, str, str, str, str, str, str, str]:
