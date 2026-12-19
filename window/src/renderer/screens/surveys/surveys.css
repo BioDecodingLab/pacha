@@ -18,6 +18,11 @@
   }
 }
 
+/* Under the tabs of «Campañas y despliegues», the page around the tabs draws the margins. */
+.surveys.surveys--embedded {
+  padding: 0;
+}
+
 .surveys__card {
   display: flex;
   flex-direction: column;
