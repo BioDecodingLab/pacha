@@ -5,10 +5,8 @@ import { expect, fn, userEvent, within } from 'storybook/test';
 import { CurrentPersonProvider } from '../../api/current-person.tsx';
 import type { LocalApi } from '../../api/local-api.ts';
 import { AvatarTone } from '../../components/Avatar.tsx';
-import { Glyph } from '../../components/icons.tsx';
 import { ApplicationFrame } from '../../shell/ApplicationFrame.tsx';
-import { screenId } from '../../shell/navigation.ts';
-import { ROUTES, RouteTable, ScreenGroup } from '../../shell/routes.tsx';
+import { ROUTES, RouteTable } from '../../shell/routes.tsx';
 import {
   ANNOTATOR,
   assignmentOf,
@@ -36,10 +34,10 @@ function PatientTake(): ReactNode {
   return <StartToAnnotate settleMs={0} retryMs={3_600_000} />;
 }
 
-// The review variant has no row in the window's route table yet: the review task adds the row
-// «Revisar», and the stories give the screen one of their own so it shows in its frame.
-// The button «Empezar a revisar» shows because the frame draws it; the review canvas of UC-16 does
-// not exist yet, so a press does nothing in a story.
+// The row «Revisar» of the window's route table opens the review screen of UC-16. The stories of
+// the review variant put the take screen in that row, so it shows in its frame under the same
+// sidebar as the window draws. The button «Empezar a revisar» shows because the frame draws it; a
+// press does nothing in a story.
 function InstantReview(): ReactNode {
   return <TakeABatch kind="review" settleMs={0} retryMs={0} onStart={fn()} />;
 }
@@ -49,22 +47,17 @@ function PatientReview(): ReactNode {
 }
 
 const routes = (patient: boolean, review: boolean): RouteTable =>
-  new RouteTable([
-    ...ROUTES.map((route) =>
-      route.id === 'anotar' ? { ...route, Screen: patient ? PatientTake : InstantTake } : route,
-    ),
-    ...(review
-      ? [
-          {
-            id: screenId('revisar'),
-            group: ScreenGroup.MyWork,
-            label: 'Revisar',
-            icon: <Glyph name="flag" />,
-            Screen: patient ? PatientReview : InstantReview,
-          },
-        ]
-      : []),
-  ]);
+  new RouteTable(
+    ROUTES.map((route) => {
+      if (route.id === 'anotar') {
+        return { ...route, Screen: patient ? PatientTake : InstantTake };
+      }
+      if (route.id === 'revisar' && review) {
+        return { ...route, Screen: patient ? PatientReview : InstantReview };
+      }
+      return route;
+    }),
+  );
 
 interface ScreenStoryProps {
   /** Makes the fake core behind the screen, once for each time the story mounts. */

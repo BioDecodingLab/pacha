@@ -14,9 +14,9 @@ import { useLocalApi } from '../../api/LocalApiContext.tsx';
 import {
   asksForFile,
   bytesOfBase64,
+  type CanvasMedium,
   type Levels,
   levelsOfLuminance,
-  type MediaView,
   type ViewSettings,
   viewFilter,
 } from './sequence-view.ts';
@@ -39,7 +39,7 @@ export interface MediaStageProps {
   /** The person who annotates, who asks for the medium (UC-02 E1.1). */
   readonly annotator: string;
   /** The medium on the stage. */
-  readonly medium: MediaView;
+  readonly medium: CanvasMedium;
   /** The line above the stage, which also names the medium for a screen reader. */
   readonly line: string;
   /** The zoom, in per cent of the fitted view. */
@@ -129,7 +129,7 @@ function sampleLevels(element: HTMLImageElement | HTMLVideoElement): Levels | un
 }
 
 // Asks get_medium for the file and keeps its blob: address while the medium shows.
-function useMediumFile(annotator: string, medium: MediaView): Shown {
+function useMediumFile(annotator: string, medium: CanvasMedium): Shown {
   const api = useLocalApi();
   const [shown, setShown] = useState<{ readonly id: string; readonly value: Shown }>({
     id: medium.medium,
