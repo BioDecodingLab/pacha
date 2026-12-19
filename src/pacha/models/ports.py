@@ -3,7 +3,8 @@
 A test plugs a fake in behind each protocol, and an adapter serves it in PACHA (C12 of D-1066).
 """
 
-from collections.abc import Sequence
+import datetime as dt
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -12,24 +13,34 @@ from pacha.models.datasets import DatasetSettings, ScopeContent
 from pacha.models.domain import Evaluation, InferenceRun, JobSheet, RunSettings, TrainingRun
 from pacha.models.runs import RunOrder
 from pacha.shared_kernel.dtos import (
+    AbsentMedia,
+    CategoryCount,
     DatasetRequest,
     DownloadOutcome,
     HardwareNeed,
     InferenceScope,
     ModelToImport,
+    MovedMedia,
+    PrioritisationScope,
+    SequenceLabel,
 )
 from pacha.shared_kernel.enumerations import Role
 from pacha.shared_kernel.identifiers import (
     BatchId,
+    CardId,
     ComputerKeyId,
+    DeploymentId,
     EvaluationId,
     FieldValueId,
     InferenceRunId,
+    MediaId,
     ModelId,
     ObservationFieldId,
+    ObservationId,
     OrganisationId,
     PersonId,
     SequenceId,
+    StationId,
     TrainingRunId,
 )
 from pacha.shared_kernel.records import Record
@@ -482,6 +493,201 @@ class DatasetSources(Protocol):
         """
 
 
+@dataclass(frozen=True, slots=True)
+class StationTexts:
+    """How a station shows to one reader: its code and the places it stands in (D-953).
+
+    Attributes:
+        name: The station's code, never its coordinates.
+        locality: The locality's name where the reader's role allows it, else its unnamed number,
+            such as «localidad 1».
+        habitat: The habitat's name, or its unnamed number.
+    """
+
+    name: str
+    locality: str
+    habitat: str
+
+
+@dataclass(frozen=True, slots=True)
+class VersionAuthor:
+    """The person who generated a version, as she was when she saved it (A169, D-553).
+
+    Attributes:
+        display_name: Her name as people see it.
+        role: The role that she held when the version was saved, a coordinator or an ML
+            practitioner.
+    """
+
+    display_name: str
+    role: Role
+
+
+@dataclass(frozen=True, slots=True)
+class HeldMediaReading:
+    """What the views of Media say today of the media that a version holds (UC-38 V2, D-681).
+
+    Attributes:
+        moved: The held media whose station today differs from the station when the version was
+            saved, each with its old and new station.
+        absent: How many held media await a restore, were lost, wait in the bin, were erased or
+            were retained; None when every held medium is present.
+        showing_people: How many held media show people.
+    """
+
+    moved: tuple[MovedMedia, ...]
+    absent: AbsentMedia | None
+    showing_people: int
+
+
+class VersionViews(Protocol):
+    """What a version's reads take from the views of the other modules (D-1038).
+
+    The views of Synchronisation and membership, Annotation, the Field register and Media hold it,
+    and the module reads them there. A version never keeps these facts, since each changes after
+    the version is saved: a person's name, a field's mark, a station's name and a medium's place.
+    """
+
+    def places_of(
+        self, stations: Collection[StationId], reader: PersonId
+    ) -> Mapping[StationId, StationTexts]:
+        """Give the code, locality and habitat of each station as a reader's role allows.
+
+        Args:
+            stations: The stations of a dataset version, each of which the Field register holds.
+            reader: The person who reads, whose roles decide whether she sees a locality's name.
+
+        Returns:
+            The code, locality and habitat of each station asked for.
+        """
+
+    def author_of(self, person: PersonId, when: dt.datetime) -> VersionAuthor:
+        """Give the name of a person and the role that she held at an instant.
+
+        Args:
+            person: The person who generated a version.
+            when: When the version was saved.
+
+        Returns:
+            Her name and her role then.
+        """
+
+    def field_names(
+        self, fields: Collection[ObservationFieldId]
+    ) -> Mapping[ObservationFieldId, str]:
+        """Give the name of each field.
+
+        Args:
+            fields: The fields that a version targets or carries, each of which Annotation holds.
+
+        Returns:
+            Each field's name.
+        """
+
+    def restricted_among(
+        self, fields: Collection[ObservationFieldId], since: dt.datetime
+    ) -> frozenset[ObservationFieldId]:
+        """Tell which fields became restricted after an instant (D-1007).
+
+        Args:
+            fields: The fields of a version.
+            since: When the version was saved.
+
+        Returns:
+            The fields marked restricted after that instant.
+        """
+
+    def category_counts(
+        self, observations: Collection[ObservationId], fields: Collection[ObservationFieldId]
+    ) -> tuple[CategoryCount, ...]:
+        """Count the examples of each category that the answers of a version give (A23).
+
+        Args:
+            observations: The answers that a version holds.
+            fields: The version's target fields, whose values are the categories.
+
+        Returns:
+            The counts of each category, in the order of the category's field and value.
+        """
+
+    def held_media(self, held: Mapping[MediaId, StationId]) -> HeldMediaReading:
+        """Read what the views of Media say today of the media that a version holds.
+
+        Args:
+            held: Each held medium with the station it stood at when the version was saved.
+
+        Returns:
+            The moved media, the absent ones and how many show people.
+        """
+
+
+@dataclass(frozen=True, slots=True)
+class SequenceFacts:
+    """One sequence of a scope with the card and deployment that hold it.
+
+    Attributes:
+        sequence: The sequence, which Media holds.
+        deployment: The deployment that it belongs to.
+        card: The card that its media came from.
+    """
+
+    sequence: SequenceId
+    deployment: DeploymentId
+    card: CardId
+
+
+class SequenceViews(Protocol):
+    """The sequences, cards and batches that the queries on results read (D-1038).
+
+    Media's SequenceView and CardView, the Field register's views and Annotation's BatchView and
+    ProposalView hold them, and Models and datasets reads them there.
+    """
+
+    def in_scope(self, scope: PrioritisationScope) -> list[SequenceFacts]:
+        """List the sequences of a scope with their deployments and cards.
+
+        Args:
+            scope: The survey, stations, deployments and period that the expert chose.
+
+        Returns:
+            The sequences, in the order of their identifiers.
+        """
+
+    def of_card(self, card: CardId) -> list[SequenceId]:
+        """List the sequences of a card.
+
+        Args:
+            card: A card that Media holds.
+
+        Returns:
+            The sequences, in the order of their identifiers.
+        """
+
+    def holding(self, sequences: Collection[SequenceId]) -> frozenset[BatchId]:
+        """Give the batches that hold any of the sequences.
+
+        Args:
+            sequences: The sequences whose batches the caller wants.
+
+        Returns:
+            The batches that hold at least one of them, with no batch twice.
+        """
+
+    def proposals_of(
+        self, runs: Collection[InferenceRunId], sequences: Collection[SequenceId]
+    ) -> list[SequenceLabel]:
+        """List what the runs proposed for the sequences, as the screens label them (A17).
+
+        Args:
+            runs: The finished inference runs that proposed the labels.
+            sequences: The sequences to label, which the caller chose from the runs' cards.
+
+        Returns:
+            One label for each proposal of a run: the sequence, the scientific name, the model, the
+            probability and whether the model automates its category.
+        """
+
+
 @dataclass(frozen=True, kw_only=True)
 # pylint: disable-next=too-many-instance-attributes  # One port per outside service of the design.
 class ModelsPorts:
@@ -502,6 +708,8 @@ class ModelsPorts:
         hardware: What a model needs of the hardware.
         people: The roles in force of each person.
         datasets: What a dataset version takes from the other modules and the settings.
+        versions: What the reads of a version take from the views of the other modules.
+        sequences: The sequences, cards and batches that the queries on results read.
     """
 
     outbox: Outbox
@@ -518,3 +726,5 @@ class ModelsPorts:
     hardware: HardwareFit
     people: People
     datasets: DatasetSources
+    versions: VersionViews
+    sequences: SequenceViews

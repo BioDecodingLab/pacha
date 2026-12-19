@@ -109,6 +109,36 @@ class StoredBegun:
     began_at: dt.datetime
 
 
+@dataclass(frozen=True, slots=True)
+class BegunRow:
+    """A begun version that still stands, as the list of begun versions shows it.
+
+    Attributes:
+        author: The person who began it.
+        began_at: When it began.
+    """
+
+    author: PersonId
+    began_at: dt.datetime
+
+
+# A begun version stands until an abandon removes it or its author records the version. The
+# version of the same author, parent and request that was saved at or after the begin is the
+# version that the begun record announced, so the list leaves the begun record out (UC-08 V4.1,
+# D-906). A later deletion of that version brings nothing back: the begun record ended when the
+# version was recorded. The order puts the earlier begin first, which takes the earlier number
+# (UC-08 E8.2).
+_BEGUN_FROM: Final = """
+SELECT begun.author, begun.began_at FROM begun_version AS begun
+WHERE begun.parent_version = ? AND begun.retraining_request IS ?
+ AND begun.id NOT IN (SELECT begun FROM begun_removal)
+ AND NOT EXISTS (SELECT 1 FROM dataset_version AS saved
+  WHERE saved.generated_by = begun.author AND saved.parent = begun.parent_version
+   AND saved.retraining_request IS begun.retraining_request AND saved.saved_at >= begun.began_at)
+ORDER BY begun.began_at, begun.record
+"""
+
+
 class VersionStore:
     """Reads the lines, versions and begun versions of the module's own file."""
 
@@ -291,6 +321,26 @@ class VersionStore:
             RecordId(uuid.UUID(row[1])),
             dt.datetime.fromisoformat(row[2]),
         )
+
+    def begun_from(
+        self, parent: DatasetVersionId, retraining_request: RetrainingRequestId | None
+    ) -> list[BegunRow]:
+        """List the versions that anyone began from a parent for a request and has not finished.
+
+        Args:
+            parent: The version that the begun versions extend.
+            retraining_request: The request that they follow, or None for none.
+
+        Returns:
+            The begun versions that no abandon and no saved version ended, the earlier first.
+        """
+        rows = self._connection.execute(
+            _BEGUN_FROM,
+            (str(parent), None if retraining_request is None else str(retraining_request)),
+        ).fetchall()
+        return [
+            BegunRow(PersonId(uuid.UUID(row[0])), dt.datetime.fromisoformat(row[1])) for row in rows
+        ]
 
 
 def _line(row: tuple[str, str, int]) -> StoredLine:

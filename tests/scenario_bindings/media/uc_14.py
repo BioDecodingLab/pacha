@@ -110,6 +110,13 @@ _MODELS_RESTART: Final = (
     "the models' run that restarts on regrouped sequences belongs to Models and datasets "
     "(issue 228), which no merged task builds"
 )
+_CARD_RESULT: Final = (
+    "the first Then step needs the run that the models start at the end of an import (D-833), "
+    "which issue 228 builds for each card of an archive, and the estimate of its time on this "
+    "computer, which waits for the adapter of HardwareFit (MD-HARDWARE); the evidence level "
+    "«Solo modelos» of Analyse observations needs the files of Publication beside them; "
+    "get_card_model_result itself has its body and its contract binding (issue 213)"
+)
 _PROVIDER_COPY: Final = (
     "the copy inside the storage provider and Drive's daily limit wait for a later task "
     "(MI29 in docs/design/media.md)"
@@ -259,6 +266,7 @@ class ImportScenarioWorld:
         world, v = self.world, self.visits
         return [
             (r"the 2,106 files of card CAM03_R3 are recorded", self._recorded_card),
+            (r"from the models alone$", lambda _s, _m: _pending(_CARD_RESULT)),
             (r"212 sequences of card CAM13_R4 carry answers", lambda _s, _m: _pending(_ANSWERS)),
             (r"card CAM06_R5 was imported into CAM04's", lambda _s, _m: _pending(_ANSWERS)),
             (r"are not shared with Greta's account", lambda _s, _m: _pending(_SHARING)),

@@ -16,7 +16,6 @@ from typing import Final
 
 from pydantic import JsonValue
 
-from pacha.models import domain
 from pacha.models.datasets import (
     BegunVersionId,
     DatasetDraft,
@@ -67,6 +66,7 @@ from pacha.models.errors import (
     WeightsAlreadyDeleted,
 )
 from pacha.models.ports import ModelsPorts, ScopedSequences
+from pacha.models.previews import category_figures, preview_of, propose_fixes
 from pacha.models.records import (
     RECORD_VERSION,
     FileGoneBody,
@@ -74,6 +74,8 @@ from pacha.models.records import (
     RecordType,
     new_model_body,
 )
+from pacha.models.result_reads import ResultReads
+from pacha.models.results import card_result, lacking_usual_result
 from pacha.models.rules import (
     declared_training,
     default_detection_threshold,
@@ -94,6 +96,7 @@ from pacha.models.runs import (
     sequences_to_classify,
 )
 from pacha.models.store import ModelFacts, ModelStore, StoredSummary
+from pacha.models.version_reads import VersionReads
 from pacha.models.version_records import (
     BegunBody,
     BegunNamed,
@@ -102,6 +105,7 @@ from pacha.models.version_records import (
     VersionPlan,
     new_version_body,
 )
+from pacha.models.version_reports import VersionReports
 from pacha.models.version_store import StoredVersion, VersionStore
 from pacha.shared_kernel import dtos
 from pacha.shared_kernel.dtos import (
@@ -191,7 +195,6 @@ from pacha.shared_kernel.dtos import (
     RunsOfVersion,
     SeenStation,
     SequencesWithoutResult,
-    SequenceView,
     SpeciesMinimum,
     SpeciesMinimumInForce,
     TargetSetting,
@@ -216,6 +219,7 @@ from pacha.shared_kernel.enumerations import (
     EvaluationLevel,
     EvaluationWarning,
     EvidenceLevel,
+    ExportPart,
     InferenceRunState,
     LicenceRestriction,
     ModelKind,
@@ -251,6 +255,10 @@ from pacha.shared_kernel.views import RemovalRecord
 
 # The input of generate_dataset_version that a version drawn afresh must give (P4, UC-08 main.5).
 _LINE_NAME_INPUT: Final = "line_name"
+
+# The folder of the computer's exports where each version's files go, named by the version's hash so
+# that a renumbering on arrival never moves them (UC-08 V5.1, D-629).
+EXPORT_FOLDER: Final = "dataset-versions"
 
 # A run in one of these states has ended, so it can no longer be cancelled (UC-33 V3).
 _ENDED_RUN_STATES: Final = frozenset({InferenceRunState.FINISHED, InferenceRunState.FAILED})
@@ -296,6 +304,9 @@ class Models:
         """
         self._store = ModelStore(own)
         self._versions = VersionStore(own)
+        self._reads = VersionReads(own)
+        self._results = ResultReads(own)
+        self._reports = VersionReports(self._reads, self._versions, ports.versions)
         self._ports = ports
 
     def _record(
@@ -1351,7 +1362,17 @@ class Models:
             without_result: sequences of the card that no run covered (A140).
             detector_found_nothing: covered sequences in which the detector drew no box (A17).
         """
-        raise NotImplementedError
+        del member  # The local API offers the screen to a coordinator or a practitioner (D-190).
+        own = frozenset(self._ports.sequences.of_card(card))
+        runs = self._results.runs_over(card)
+        # A run covers every card that it was started over (A139), so only the sequences of this
+        # card count here, and those of the run's other cards stay in their own result.
+        covered = frozenset().union(*(sequences & own for _, sequences in runs))
+        return card_result(
+            own,
+            covered,
+            self._ports.sequences.proposals_of([run for run, _ in runs], covered),
+        )
 
     def get_category_comparison(
         self, ml_practitioner: PersonId, training_runs: set[TrainingRunId], category: FieldValueId
@@ -1531,7 +1552,16 @@ class Models:
             media_left_out: count of A246 excludedMedia of the version.
             dropped_fields: the fields of A171 left out of the export (D-1007 blanked values).
         """
-        raise NotImplementedError
+        del member  # The local API offers the screen to a coordinator or a practitioner (D-190).
+        version = self._reads.version(dataset_version)
+        held = self._ports.versions.held_media(self._reads.held(version.id))
+        erased_or_retained = 0 if held.absent is None else held.absent.erased + held.absent.retained
+        return ExportedFolder(
+            folder=f"{EXPORT_FOLDER}/{version.hash}",
+            parts=frozenset(ExportPart),
+            media_left_out=len(version.excluded_media) + erased_or_retained,
+            dropped_fields=self._ports.versions.restricted_among(version.fields, version.saved_at),
+        )
 
     def get_dataset_preview(self, member: PersonId, request: DatasetRequest) -> DatasetPreview:
         """Returns what a dataset version would hold for the request.
@@ -1577,7 +1607,16 @@ class Models:
             EvidenceLevelModelsOnly: The request asks for the evidence level models only (I-60,
                 D-115, D-529).
         """
-        raise NotImplementedError
+        if request.evidence_level is EvidenceLevel.MODELS_ONLY:
+            message = "a dataset trains only on people's answers, so models only is no level"
+            raise EvidenceLevelModelsOnly(message)
+        draft = self._checked_draw(request)
+        return preview_of(
+            draft,
+            self._ports.datasets.settings(),
+            self._ports.versions.places_of(draft.stations, member),
+            extends=request.parent_version is not None,
+        )
 
     def get_dataset_version_listing(
         self,
@@ -1608,7 +1647,12 @@ class Models:
             versions_left_out: the count of matching versions whose C16.noLongerInUse is true (UC-38
                 main.2, V3.1; D-561).
         """
-        raise NotImplementedError
+        matching = self._reports.matching(survey, period, target_field)
+        in_use = [found for found in matching if not self._reads.no_longer_in_use(found)]
+        return DatasetVersionListing(
+            versions=tuple(self._reports.report(found, member) for found in in_use),
+            versions_left_out=len(matching) - len(in_use),
+        )
 
     def get_deletion_notice(self, expert: PersonId, evaluation: EvaluationId) -> DeletionNotice:
         """Returns who deleted the evaluation and when, read from the record of its removal.
@@ -2182,7 +2226,8 @@ class Models:
             evidence_level: v.evidenceLevel (C16.evidenceLevel).
             no_test_at_new_place: not v.hasTestStations (C16.hasTestStations, derived).
         """
-        raise NotImplementedError
+        version = self._reads.last_of(line_name)
+        return self._reports.summary(version, member)
 
     def get_latest_evaluation(
         self, ml_practitioner: PersonId, model: ModelId, dataset_version: DatasetVersionId
@@ -2703,7 +2748,17 @@ class Models:
             cards: the cards of the uncovered sequences (BC5 view).
             batches: the batches that hold any of them (BC1 view).
         """
-        raise NotImplementedError
+        del expert  # The local API offers the screen to an expert (D-190).
+        usual = {
+            model: self._store.usual_results(model) for model in self._results.current_detectors()
+        }
+        uncovered = lacking_usual_result(self._ports.sequences.in_scope(scope), usual)
+        return SequencesWithoutResult(
+            count=len(uncovered),
+            deployments=frozenset(found.deployment for found in uncovered),
+            cards=frozenset(found.card for found in uncovered),
+            batches=self._ports.sequences.holding([found.sequence for found in uncovered]),
+        )
 
     def get_threshold_figures(
         self,
@@ -3266,7 +3321,19 @@ class Models:
             version_name: the line name and next number the begun version would take (C16.name rule,
                 C75.name).
         """
-        raise NotImplementedError
+        del member  # The local API offers the screen to a coordinator or a practitioner (D-190).
+        line = self._versions.line_of(parent)
+        first = next_number(self._versions.numbers_of(line.id))
+        return [
+            dtos.BegunVersion(
+                author=begun.author,
+                began_at=begun.began_at,
+                parent_version=parent,
+                retraining_request=retraining_request,
+                version_name=f"{line.name}-v{first + offset}",
+            )
+            for offset, begun in enumerate(self._versions.begun_from(parent, retraining_request))
+        ]
 
     def list_blocking_runs(self, member: PersonId, model: ModelId) -> set[BlockingRun]:
         """Lists the runs that still need the model's weights.
@@ -3334,7 +3401,12 @@ class Models:
                 V2.1).
             merged_with: c.mergedWith(): the categories that join it in the merge.
         """
-        raise NotImplementedError
+        del member  # The local API offers the screen to a coordinator or a practitioner (D-190).
+        settings = self._ports.datasets.settings()
+        draft = self._checked_draw(request)
+        return propose_fixes(
+            category_figures(draft, settings), draft.content, settings.minimum_training_crops
+        )
 
     def list_comparison_candidates(self, expert: PersonId) -> list[ModelOffer]:
         """Lists the Accepted models that may serve as the comparison model.
@@ -3500,7 +3572,11 @@ class Models:
                 wait in the bin, were erased or were retained (MediaView of BC5, UC-38 V2.1), empty
                 when none is absent.
         """
-        raise NotImplementedError
+        return [
+            self._reports.report(found, member)
+            for found in self._reports.matching(survey, period, target_field)
+            if self._reads.no_longer_in_use(found)
+        ]
 
     def list_evaluations(
         self,
@@ -5470,31 +5546,12 @@ class Models:
         """
         raise NotImplementedError
 
-    def _find_begun(
-        self,
-        member: PersonId,
-        parent: DatasetVersionId | None,
-        retraining_request: RetrainingRequestId | None,
-    ) -> set[domain.BegunVersion]:
-        """Basic query: returns stored data and changes nothing.
-
-        Steps that call it: abandon_dataset_version 2 and list_begun_versions 2.
-        """
-        raise NotImplementedError
-
     def _find_version(self, dataset_version: DatasetVersionId) -> DatasetVersion:
         """Basic query: returns stored data and changes nothing.
 
         Steps that call it: delete_dataset_version 2, generate_dataset_version 5, start_training_run
         4, queue_training_run 2, record_hpc_training_run 2, start_experiment_series 2 and
         get_dataset_export 2.
-        """
-        raise NotImplementedError
-
-    def _find_line(self, line_name: str | None) -> LineOfVersions | None:
-        """Basic query: returns stored data and changes nothing.
-
-        Steps that call it: generate_dataset_version 2 and get_last_dataset_version 2.
         """
         raise NotImplementedError
 
@@ -5526,6 +5583,22 @@ class Models:
             kept = self._versions.kept_split(request.parent_version)
             split = extend_split(content.stations, settings, kept)
         return draft_of(request, content, split)
+
+    def _checked_draw(self, request: DatasetRequest) -> DatasetDraft:
+        """Draw the request's split after checking that the parent version it extends exists.
+
+        The preview and the proposals of fixes read the same draw that the version would save, so
+        the screen shows what the confirmation records (UC-08 main.4).
+
+        Args:
+            request: The request.
+
+        Returns:
+            The draft.
+        """
+        if request.parent_version is not None:
+            self._versions.version(request.parent_version)
+        return self._draw_split(request)
 
     def _find_line_of(self, parent_version: DatasetVersionId | None) -> LineOfVersions:
         """Basic query: returns stored data and changes nothing.
@@ -5746,36 +5819,6 @@ class Models:
         """
         raise NotImplementedError
 
-    def _preview_of(self, draw: DatasetDraft) -> DatasetPreview:
-        """Derived query: computes its answer from stored data and changes nothing.
-
-        Steps that call it: get_dataset_preview 6.
-        """
-        raise NotImplementedError
-
-    def _find_runs_of_card(self, card: CardId) -> set[InferenceRun]:
-        """Basic query: returns stored data and changes nothing.
-
-        Steps that call it: get_card_model_result 2.
-        """
-        raise NotImplementedError
-
-    def _current_models(self) -> set[Model]:
-        """Basic query: returns stored data and changes nothing.
-
-        Steps that call it: get_sequences_without_result 3.
-        """
-        raise NotImplementedError
-
-    def _without_usual_result(
-        self, sequences: set[SequenceId], models: set[ModelId]
-    ) -> set[SequenceView]:
-        """Derived query: computes its answer from stored data and changes nothing.
-
-        Steps that call it: get_sequences_without_result 4.
-        """
-        raise NotImplementedError
-
     def _find_acceptances_of(self, expert: PersonId) -> set[Acceptance]:
         """Basic query: returns stored data and changes nothing.
 
@@ -5944,31 +5987,6 @@ class Models:
         """Basic query: returns stored data and changes nothing.
 
         Steps that call it: get_latest_retraining_request 2.
-        """
-        raise NotImplementedError
-
-    def _find_versions(
-        self,
-        survey: SurveyId | None,
-        period: Interval[dt.datetime] | None,
-        target_field: ObservationFieldId | None,
-    ) -> set[DatasetVersion]:
-        """Basic query: returns stored data and changes nothing.
-
-        Steps that call it: get_dataset_version_listing 2 and list_dataset_versions_no_longer_in_use
-        2.
-        """
-        raise NotImplementedError
-
-    def _count_no_longer_in_use(
-        self,
-        survey: SurveyId | None,
-        period: Interval[dt.datetime] | None,
-        target_field: ObservationFieldId | None,
-    ) -> int:
-        """Derived query: computes its answer from stored data and changes nothing.
-
-        Steps that call it: get_dataset_version_listing 4.
         """
         raise NotImplementedError
 
