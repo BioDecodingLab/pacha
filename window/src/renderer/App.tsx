@@ -13,10 +13,17 @@ import { type ReactNode, useEffect, useState } from 'react';
 
 import { LocalApiProvider } from './api/LocalApiContext.tsx';
 import { bridgeLocalApi, type LocalApi } from './api/local-api.ts';
-import { SignInProvider, useRefreshSignIn, useSignInState } from './api/sign-in.tsx';
+import {
+  type Role,
+  SignInProvider,
+  useRefreshSignIn,
+  useSignedInPerson,
+  useSignInState,
+} from './api/sign-in.tsx';
 import { BackgroundWorkTools } from './screens/background-work/BackgroundWorkTools.tsx';
 import { FoundOrganisation } from './screens/founding/FoundOrganisation.tsx';
 import { ReplaceClient } from './screens/founding/ReplaceClient.tsx';
+import { SynchronisationTools } from './screens/synchronisation/SynchronisationTools.tsx';
 import { APPLICATION_NAME, ApplicationFrame } from './shell/ApplicationFrame.tsx';
 import { screenId } from './shell/navigation.ts';
 import { ROUTES, RouteTable } from './shell/routes.tsx';
@@ -26,6 +33,9 @@ import { holdFor } from './shell/SignInHold.tsx';
 // The table checks its rows once, when the window loads, so a duplicate identifier stops the
 // window at its start, where every test sees it.
 const routes = new RouteTable(ROUTES);
+
+// While nobody has signed in, the synchronisation pill hides, so it needs no roles.
+const NO_ROLES: readonly Role[] = [];
 
 /**
  * The address of the founding screens, `#/fundar`, which stand outside the frame, since a
@@ -88,6 +98,7 @@ function Screens({ api, onHeavyWorkChange }: ScreensProps): ReactNode {
   const [addressed] = useScreenAddress();
   const refreshSignIn = useRefreshSignIn();
   const signIn = useSignInState();
+  const roles = useSignedInPerson()?.roles ?? NO_ROLES;
   const founding = addressed === FOUNDING_SCREEN;
   const replacing = addressed === REPLACE_CLIENT_SCREEN;
   useEffect(() => {
@@ -127,7 +138,12 @@ function Screens({ api, onHeavyWorkChange }: ScreensProps): ReactNode {
       routes={routes}
       api={api}
       holding={holdFor(signIn)}
-      tools={<BackgroundWorkTools onHeavyWorkChange={onHeavyWorkChange} />}
+      tools={
+        <>
+          <SynchronisationTools roles={roles} />
+          <BackgroundWorkTools onHeavyWorkChange={onHeavyWorkChange} />
+        </>
+      }
     />
   );
 }
