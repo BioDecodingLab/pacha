@@ -58,6 +58,7 @@ from pacha.annotation.consensus.rule import (
     current,
 )
 from pacha.annotation.defaults import RULE_PARAMETERS, RuleValues
+from pacha.annotation.experts_check import ExpertsChecks
 from pacha.annotation.merges import OptionMove, arrived_moves
 from pacha.annotation.shown_records import lock_work_answer
 from pacha.shared_kernel.bus import RecordHandler, reaction_name
@@ -763,6 +764,7 @@ class FieldJudge:
             f"{reaction_name(self._inner)} judged by {kind.__module__}.{kind.__qualname__}"
             f" queued by {_qualified(ReviewQueue)}"
             f" freeing by {_qualified(CompleteSequences)}"
+            f" checking by {_qualified(ExpertsChecks)}"
             f" with {_qualified(judge)} over {self._touched.__name__}{reading}"
         )
 
@@ -788,6 +790,9 @@ class FieldJudge:
         # A sequence whose asked fields are all Final is complete, and its open batch frees it,
         # once the record that changed the fields has arrived (D-904, D-370).
         CompleteSequences(self._connection).judge_fields(judged, arrival)
+        # A field that becomes Final may bring the Final sequences to the number at which the
+        # experts' check starts, for the organisation or a campaign (UC-47 V6, D-726).
+        ExpertsChecks(self._connection, self._experts).start_due(judged, arrival)
 
 
 class RoleAtArrival:
