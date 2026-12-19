@@ -25974,7 +25974,7 @@ export interface components {
             imported_by: string;
             /** Media Unverified */
             media_unverified: number;
-            model_run: components["schemas"]["InferenceRunState"];
+            model_run: components["schemas"]["InferenceRunState"] | null;
             /**
              * Period End
              * Format: date

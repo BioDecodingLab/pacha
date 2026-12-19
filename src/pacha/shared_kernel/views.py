@@ -1938,11 +1938,26 @@ class FieldOfASequenceView(ReadOnlyView):
     """
 
     def get_sequence(self, field: FieldOfASequenceId) -> SequenceId:
-        """Reads data that another module offers through this read-only view.
+        """Give the sequence that a field of a sequence belongs to.
 
         Steps that call it: count_fields_waiting_for_media 3 and list_field_missing_media 2.
+
+        Args:
+            field: The field.
+
+        Returns:
+            Its sequence.
+
+        Raises:
+            UnknownIdentifierError: When Annotation's file holds no such field.
         """
-        raise NotImplementedError
+        rows = self._owner_file.rows(
+            'SELECT "sequence" FROM "field_of_a_sequence" WHERE "id" = ?', (to_column(field),)
+        )
+        if not rows:
+            message = f"no field of a sequence has the identifier {field}"
+            raise UnknownIdentifierError(message)
+        return SequenceId(UUID(str(rows[0][0])))
 
 
 class FieldValueView(ReadOnlyView):
@@ -2184,9 +2199,20 @@ class InferenceRunView(ReadOnlyView):
         raise NotImplementedError
 
     def state_after(self, card: CardId) -> InferenceRunState:
-        """Reads data that another module offers through this read-only view.
+        """Give the state of the latest run of the models over a card.
 
         Steps that call it: list_imports 5.
+
+        Args:
+            card: The card.
+
+        Returns:
+            The state of the run that PACHA started after the card's import.
+
+        Raises:
+            LookupError: When no run covered the card, as in ``classification_of``. The case is
+                real, so Media's list of imports shows the card with no run (QR6 in
+                docs/design/media.md).
         """
         raise NotImplementedError
 
