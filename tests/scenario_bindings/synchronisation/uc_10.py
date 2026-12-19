@@ -104,8 +104,8 @@ _FLOWS_WAITING: Final = {
         "that became Final"
     ),
     "V2": (
-        "pack_bundles of task S11 (#181), still a skeleton, whose bundles the first exchange "
-        "receives"
+        "Annotation's FieldView.changed_by, still a skeleton, which get_exchange_report reads "
+        "for what the first exchange shows"
     ),
     "E19": (
         "task S-KEPT-NOTICES (#858), which writes the notice ClockOff that reminds Olga that her "

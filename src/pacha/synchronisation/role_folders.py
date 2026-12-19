@@ -1,0 +1,108 @@
+"""The folders that a computer reads, by the roles in force of its person (D-354, D-955).
+
+Every member reads the shared folder. A coordinator also reads the coordinators' folder, and a
+coordinator, an expert or a specialist reads the third folder once the store holds it
+(``domain.folders_of``). The computer always reads the shared folder, since its person's own
+records, her roles included, reach it there first. For example, Olga, an expert, reads the shared
+folder and, once a field admits experts and specialists, the third folder; the coordinators'
+folder stays closed to her.
+"""
+
+from collections.abc import Sequence
+from typing import Protocol
+
+from pacha.shared_kernel.dtos import SharedFolder
+from pacha.shared_kernel.enumerations import FolderKind, Role
+from pacha.shared_kernel.files import OwnFile
+from pacha.shared_kernel.identifiers import ComputerKeyId, PersonId
+from pacha.synchronisation.domain import folders_of
+from pacha.synchronisation.exchange_parts import FolderPlan
+from pacha.synchronisation.exchange_sources import folders_held, folders_in
+from pacha.synchronisation.ports import OrganisationFolderStore, TimeSourceError
+from pacha.synchronisation.restricted_fields import FieldVersionsSource
+
+
+class PersonRoles(Protocol):
+    """Gives the person behind a computer's key and her roles in force, as the people view does."""
+
+    def person_of(self, key: ComputerKeyId) -> PersonId | None:
+        """Give the person whose computer a key signs for; None while no registration counts."""
+
+    def roles_in_force(self, person: PersonId) -> set[Role]:
+        """Give the roles of her grants in force at the trusted time.
+
+        Raises:
+            TimeSourceError: When a grant has an end date and the clock states no time.
+        """
+
+
+class ComputersKey(Protocol):
+    """Gives this computer's key, read anew at each call."""
+
+    def key(self) -> ComputerKeyId | None:
+        """Give the key by its full fingerprint; None before this computer founded or joined."""
+
+
+class RoleFolders(FolderPlan):
+    """The folders of the kept organisation, read by the roles in force at each call."""
+
+    def __init__(
+        self,
+        kept: OrganisationFolderStore,
+        own: OwnFile,
+        fields: FieldVersionsSource,
+        people: PersonRoles,
+        computer: ComputersKey,
+    ) -> None:
+        """Read the folders from the kept organisation's folder and the person's roles.
+
+        Args:
+            kept: The kept path of «PACHA · name».
+            own: The module's own file, which keeps the act that makes the third folder.
+            fields: Which versions of a field Annotation counts.
+            people: Synchronisation's people view, which gives the roles in force (D-1057).
+            computer: This computer's key, which names its person.
+        """
+        self._kept = kept
+        self._own = own
+        self._fields = fields
+        self._people = people
+        self._computer = computer
+
+    def written(self) -> Sequence[SharedFolder]:
+        """List the folders whose record files this computer sends.
+
+        A computer writes the shared folder alone, as before task S2-LIST, so a record filed in
+        another folder waits in the outbox (D-354).
+
+        Returns:
+            The shared folder, or none before this computer founded or joined.
+        """
+        root = self._kept.last()
+        return () if root is None else (folders_in(root)[FolderKind.SHARED_FOLDER],)
+
+    def readable(self) -> Sequence[SharedFolder]:
+        """List the folders whose record files this computer receives.
+
+        Returns:
+            The shared folder, then each other folder that the person's roles in force open and
+            that the store holds; none before this computer founded or joined.
+        """
+        root = self._kept.last()
+        if root is None:
+            return ()
+        held = folders_held(self._own, root, self._fields)
+        kinds = folders_of(self._roles()) | {FolderKind.SHARED_FOLDER}
+        return tuple(held[kind] for kind in FolderKind if kind in kinds and kind in held)
+
+    def _roles(self) -> set[Role]:
+        key = self._computer.key()
+        person = None if key is None else self._people.person_of(key)
+        if person is None:
+            return set()
+        try:
+            return self._people.roles_in_force(person)
+        except TimeSourceError:
+            # Without a time, no grant with an end date can be judged, so the exchange reads the
+            # shared folder alone and the next exchange reads the others again (D-371).
+            return set()

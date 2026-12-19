@@ -23,6 +23,11 @@ _BUNDLES: Final = (
     "(D-370, D-596), and the design leaves to the code which record delivered each file"
 )
 
+_LISTING: Final = (
+    "task S2-LIST under D-1114: each exchange asks the store only for the record files changed "
+    "since this computer's last listing, from the storage's list of changes (UC-10 main.2)"
+)
+
 ADDITIONS: Final[tuple[Addition, ...]] = (
     # The row outlives the receiving turn, so a turn cut short, or a record judged again, still
     # leaves the next turn to take from the store each file whose record does not count (D-694).
@@ -119,6 +124,35 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
                 "Optional[Fingerprint]: the SHA-256 of the record's line",
             ),
         ),
+    ),
+    # Each computer keeps its own last listing of each folder that it reads, so no record gives
+    # the rows; a module file rebuilt without them lists each folder whole once (UC-10 main.2).
+    Addition(
+        "listed_item",
+        _LISTING,
+        (
+            required("folder", "TEXT", "str: the listed folder's path in the store"),
+            required("item", "TEXT", "StoreItemId: the storage's identifier of the file or folder"),
+            required("parent", "TEXT", "StoreItemId: the identifier of the folder that holds it"),
+            required("name", "TEXT", "str: its name inside that folder"),
+            flag("is_folder", "bool: the item is a folder"),
+            required("size", "INTEGER", "int: its size in bytes"),
+            required("modified", "TEXT", "str: the storage's time of its last change"),
+            flag("changed", "bool: its content changed since the repair last looked"),
+        ),
+        key=("folder", "item"),
+    ),
+    Addition(
+        "listing_mark",
+        _LISTING,
+        (
+            required("folder", "TEXT", "str: the listed folder's path in the store"),
+            optional(
+                "root", "TEXT", "Optional[StoreItemId]: the folder's identifier; none if missing"
+            ),
+            optional("mark", "TEXT", "Optional[ListingMark]: none on a network drive"),
+        ),
+        key=("folder",),
     ),
     # The flags of a model's weights follow its records, so a replay rebuilds them.
     Addition(

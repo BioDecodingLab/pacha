@@ -33,8 +33,10 @@ holds it each file whose record does not count, a file of an earlier turn cut sh
 (D-370, D-694).
 
 A file that counted while its predecessor was missing gets the rule of its series once the
-predecessor arrives (UC-10 E14.2, D-581). The turn gives back what it listed, so the exchange's
-repair compares the listing with the files this computer holds (``repairs``, D-267). The copy of
+predecessor arrives (UC-10 E14.2, D-581). The turn lists the store through ``listings``, which
+asks only for the changes since this computer's last listing (UC-10 main.2). The turn gives back
+what it listed and which paths changed, so the exchange's repair compares the listing with the
+files this computer holds (``repairs``, D-267). The copy of
 a held file that the repair finds altered is judged again, as a computer that lacked the file
 judges it (UC-10 E13.1, E16.1).
 """
@@ -61,13 +63,13 @@ from pacha.synchronisation.exchange_store import (
     ReceivedFile,
 )
 from pacha.synchronisation.file_parts import (
-    RECORDS_FOLDER,
     HalfSentFileError,
     first_line_of,
     folder_of_path,
     last_line_of,
     record_lines_of,
 )
+from pacha.synchronisation.listings import RecordListing, WholeListings
 from pacha.synchronisation.ports import (
     CloudStore,
     StampChecker,
@@ -114,11 +116,14 @@ class Received:
         files: The files that this computer judged for the first time, rejected ones included.
         records: The records that arrived for the first time.
         listed: Each record file of the readable folders, by path, as the turn listed them.
+        changed: The listed paths whose content changed since the repair last looked at them,
+            which the store's list of changes names even when the size stayed (UC-10 E13).
     """
 
     files: int = 0
     records: int = 0
     listed: Mapping[str, StoredFile] = field(default_factory=dict)
+    changed: frozenset[str] = frozenset()
 
 
 class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per service the half reads.
@@ -139,6 +144,7 @@ class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per
         holders: KeyHolders,
         coordinators: CoordinatorRoles | None = None,
         bundles: BundledArrivals | None = None,
+        listing: RecordListing | None = None,
     ) -> None:
         """Set the receiving half over its services.
 
@@ -159,6 +165,8 @@ class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per
                 witness is valid (D-908); None counts no witness.
             bundles: The weekly bundles, which deliver the files of past weeks; None downloads
                 every file one by one.
+            listing: The listing of the record files, which asks the store only for the changes
+                since this computer's last listing (UC-10 main.2); None lists each folder whole.
         """
         self._store = store
         self._cloud = cloud
@@ -172,6 +180,7 @@ class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per
         self._holders = holders
         self._coordinators = coordinators
         self._bundles = bundles
+        self._listing = WholeListings(cloud) if listing is None else listing
 
     def receive(self) -> Received:
         """Look at the readable folders, judge each new file and retry the files that wait.
@@ -186,7 +195,8 @@ class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per
         files = 0
         records = 0
         try:
-            listed = self._listing()
+            looked = self._listing.look(self._folders.readable())
+            listed = looked.files
             # A misplaced copy that left the store leaves no row behind, so a computer that took
             # it keeps nothing of it, and a copy put back at the same path is judged anew
             # (UC-10 E22.1, D-970). The arrival check kept none of its lines.
@@ -206,7 +216,7 @@ class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per
             # power cut left waiting (D-577).
             self._judge_acts()
         records += self._take_unvouched()
-        return Received(files=files, records=records, listed=listed)
+        return Received(files=files, records=records, listed=listed, changed=looked.changed)
 
     def judge_again(self, paths: Sequence[str]) -> Received:
         """Judge again each altered copy of a held file at the path where it was accepted.
@@ -459,13 +469,6 @@ class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per
         records = [ReadRecord.read(line) for line in record_lines_of(held)]
         self._store.move(accepted, replace(accepted, reason=mark, arrived_at=arrival), records)
         return 0
-
-    def _listing(self) -> dict[str, StoredFile]:
-        return {
-            stored.path: stored
-            for folder in self._folders.readable()
-            for stored in self._cloud.list_files(f"{folder.folder}/{RECORDS_FOLDER}")
-        }
 
     def _admit(self, path: str, content: bytes, earlier: ReceivedFile | None) -> int:
         """Judge one file and apply it when it counts; return the records that arrived."""

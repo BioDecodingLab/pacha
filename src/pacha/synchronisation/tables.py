@@ -147,6 +147,33 @@ TABLES: Final = Tables(
             ") STRICT"
         ),
         (
+            'CREATE TABLE "listed_item" (\n'
+            '  "folder" TEXT NOT NULL, -- str: the listed folder\'s path in the store\n'
+            "  -- StoreItemId: the storage's identifier of the file or folder\n"
+            '  "item" TEXT NOT NULL,\n'
+            "  -- StoreItemId: the identifier of the folder that holds it\n"
+            '  "parent" TEXT NOT NULL,\n'
+            '  "name" TEXT NOT NULL, -- str: its name inside that folder\n'
+            '  "is_folder" INTEGER NOT NULL\n'
+            '    CHECK ("is_folder" IN (0, 1)), -- bool: the item is a folder\n'
+            '  "size" INTEGER NOT NULL, -- int: its size in bytes\n'
+            '  "modified" TEXT NOT NULL, -- str: the storage\'s time of its last change\n'
+            "  -- bool: its content changed since the repair last looked\n"
+            '  "changed" INTEGER NOT NULL\n'
+            '    CHECK ("changed" IN (0, 1)),\n'
+            '  PRIMARY KEY ("folder", "item")\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "listing_mark" (\n'
+            "  -- str: the listed folder's path in the store\n"
+            '  "folder" TEXT NOT NULL PRIMARY KEY,\n'
+            "  -- Optional[StoreItemId]: the folder's identifier; none if missing\n"
+            '  "root" TEXT,\n'
+            '  "mark" TEXT -- Optional[ListingMark]: none on a network drive\n'
+            ") STRICT"
+        ),
+        (
             'CREATE TABLE "model_weights" (\n'
             '  "model" TEXT NOT NULL PRIMARY KEY, -- ModelId\n'
             '  "registered" INTEGER NOT NULL\n'

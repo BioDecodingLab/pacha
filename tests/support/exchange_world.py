@@ -69,6 +69,7 @@ from pacha.synchronisation.exchange_store import (
 from pacha.synchronisation.file_findings import FileFindings
 from pacha.synchronisation.incoming import Incoming
 from pacha.synchronisation.key_trust import ChainHolders
+from pacha.synchronisation.listings import KeptListings
 from pacha.synchronisation.misplaced_copies import CopyRemoval
 from pacha.synchronisation.outgoing import Outgoing
 from pacha.synchronisation.ports import (
@@ -77,6 +78,7 @@ from pacha.synchronisation.ports import (
     ProviderHashes,
     StampChecker,
     StorageProviderPort,
+    StoreChanges,
 )
 from pacha.synchronisation.records import COORDINATOR_RECORD_TYPES, RecordMaker
 from pacha.synchronisation.room_ports import StoreNotices, StoreRoom
@@ -602,6 +604,7 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
         coordinators: CoordinatorRoles | None = None,
         clock_error: ClockErrorCheck | None = None,
         named_holders: Mapping[ComputerKeyId, PersonId] | None = None,
+        changes: StoreChanges | None = None,
     ) -> Computer:
         """Add a computer with its own folder, key, files and exchange.
 
@@ -637,6 +640,8 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
                 witnesses the files that wait for their stamps when its person is a coordinator.
             named_holders: Keys that the test adds to the chain of trust with their holders, as
                 a coordinator's countersignature would; None adds none (D-954).
+            changes: The store's whole listings and lists of changes, which the computer's
+                kept listing asks (UC-10 main.2); None lists each folder whole.
 
         Returns:
             The computer.
@@ -693,10 +698,12 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
             clock=clock,
             outgoing=folder / "outgoing",
         )
+        listing = None if changes is None else KeptListings(own, changes)
         incoming = Incoming(
             store=store,
             cloud=self.cloud,
             folders=plan,
+            listing=listing,
             keys=(
                 signing_keys(own, outbox, plan, signer, self.registry)
                 if countersigned
@@ -776,6 +783,7 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
                 holders=chain,
                 notices=notices,
             ),
+            listing=listing,
         )
         made = Computer(
             name=name,

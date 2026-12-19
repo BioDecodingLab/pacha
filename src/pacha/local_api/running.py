@@ -32,7 +32,7 @@ from pacha.shared_kernel.dtos import SharedFolder
 from pacha.shared_kernel.enumerations import FolderKind
 from pacha.shared_kernel.files import Module, OwnFile
 from pacha.shared_kernel.records import Record
-from pacha.shared_kernel.views import FieldView, OwnerFile
+from pacha.shared_kernel.views import FieldView, OwnerFile, PeopleView
 from pacha.synchronisation.adapters import ADAPTERS
 from pacha.synchronisation.adapters.clock import (
     KeptClockError,
@@ -47,13 +47,13 @@ from pacha.synchronisation.adapters.signed_in_store import SignedInStore
 from pacha.synchronisation.clock_rule import ClockEpisodes
 from pacha.synchronisation.exchange_sources import (
     ExchangeServices,
-    KeptFolders,
     NoExtraKeys,
     ThisComputersKey,
     folders_in,
 )
 from pacha.synchronisation.ports import OrganisationFolderStore
 from pacha.synchronisation.restricted_fields import AnswerFolderRule, FieldReadersSource
+from pacha.synchronisation.role_folders import RoleFolders
 from pacha.synchronisation.witnesses import CheckedClockError
 
 
@@ -135,9 +135,21 @@ def running_parts(outside: OutsideServices, control: RcloneControl | None, folde
         storage = RcloneStorageProvider(
             store, (), organisation_root=kept.last(), drives=outside.drives, kept=kept
         )
+        # The folder rule reads each field's readers from Annotation's file, opened read-only,
+        # since only Annotation writes its fields (D-1038, D-1057).
+        fields = FieldView(OwnerFile.of(folder, Module.ANNOTATION))
+        keys = ThisComputersKey(own, secrets)
         exchange = ExchangeServices(
             cloud=store,
-            folders=KeptFolders(kept),
+            # The folders follow the roles in force of this computer's person, which the people
+            # view reads from the module's file, opened read-only (D-354, D-955, D-1057).
+            folders=RoleFolders(
+                kept,
+                own,
+                fields,
+                PeopleView(OwnerFile.of(folder, Module.SYNCHRONISATION), clock),
+                keys,
+            ),
             # The process builds its one list of notaries here, so the pause of 15 seconds
             # holds for every exchange that the process runs (D-371).
             notary=NotaryList.from_table(outside.notaries, stopwatch),
@@ -159,12 +171,11 @@ def running_parts(outside: OutsideServices, control: RcloneControl | None, folde
             # A coordinator's computer checks its clock against the cloud's before it witnesses
             # a file marked stamp pending (D-602).
             clock_error=CheckedClockError(clock, errors),
+            # The one store also lists each folder with its files' times, so an exchange finds
+            # what changed since its last listing (UC-10 main.2).
+            changes=store,
         )
-        # The folder rule reads each field's readers from Annotation's file, opened read-only,
-        # since only Annotation writes its fields (D-1038, D-1057).
-        fields = FieldView(OwnerFile.of(folder, Module.ANNOTATION))
         ports = KernelPorts(None, None, KeptFolderRule(kept, fields), clock, NO_COMPUTER_KEY)
-        keys = ThisComputersKey(own, secrets)
         # Media calls rclone itself for its cloud store and its backup places, so the one store
         # also names each folder for rclone, by the sign-in of the call (D-1050, D-263).
         return SignedInParts(ports, exchange, keys, storage, secrets, rclone=store)

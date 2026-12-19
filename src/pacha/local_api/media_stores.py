@@ -116,8 +116,8 @@ class SignedInMediaCloud:
 
     The shared folder holds the files that every member reads, and the coordinators' folder the
     originals with GPS, which only coordinators read (D-354, D-881). The adapter therefore gets
-    the folders that this computer may read, as the exchange lists them: the shared folder
-    today, and the coordinators' folder too once task S2-LIST lists it for a coordinator.
+    the folders that this computer may read, as the exchange lists them: the shared folder, and
+    the coordinators' folder for a coordinator (``role_folders.RoleFolders``).
     """
 
     def __init__(self, names: RcloneNames | None, folders: FolderPlan) -> None:
