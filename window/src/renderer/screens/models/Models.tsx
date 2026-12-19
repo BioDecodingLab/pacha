@@ -2,9 +2,10 @@
  * The models screen of UC-27 and UC-28: the organisation's models, ready to select one (frames
  * 60:4739, 249:42604 and 136:13650, D-1117).
  *
- * The screen reads the core through the local API and keeps no model of its own. The card of the
- * current model, the import of a model and the removal of weights are tasks of their own, and
- * each starts from the model that this list selects.
+ * The screen reads the core through the local API and keeps no model of its own. The import of a
+ * model opens from two buttons and reads the list again once the core registers the model
+ * (UC-28 main steps 1 and 2). The card of the current model and the removal of weights are tasks
+ * of their own, and each starts from the model that this list selects.
  */
 
 import { type ReactNode, useState } from 'react';
@@ -18,6 +19,8 @@ import { EmptyState } from '../../components/EmptyState.tsx';
 import { Glyph } from '../../components/icons.tsx';
 import { PageHeader } from '../../components/PageHeader.tsx';
 import { failureText, type Loaded, useLoaded } from './calls.ts';
+import { ImportFlow } from './ImportFlow.tsx';
+import { IMPORT_TEXTS } from './import-texts.ts';
 import { ModelList } from './ModelList.tsx';
 import type { ModelId, ModelRow } from './model-view.ts';
 import { TEXTS } from './texts.ts';
@@ -29,6 +32,8 @@ export interface ModelsProps {
   readonly member: PersonId | undefined;
   /** The identifier of the model that is selected at the start; none by default. */
   readonly selected?: ModelId | undefined;
+  /** Whether the import of a model is open at the start; closed by default. */
+  readonly importing?: boolean | undefined;
 }
 
 /**
@@ -47,13 +52,19 @@ export function ModelsScreen(): ReactNode {
 /**
  * Draws the models screen.
  *
- * @param props - The person and the model selected at the start.
+ * @param props - The person, the model selected at the start and whether the import starts open.
  * @returns The screen.
  */
-export function Models({ member, selected: firstSelected }: ModelsProps): ReactNode {
+export function Models({
+  member,
+  selected: firstSelected,
+  importing: firstImporting = false,
+}: ModelsProps): ReactNode {
   const api = useLocalApi();
   const [selected, setSelected] = useState(firstSelected);
-  const [retries, setRetries] = useState(0);
+  // A retry and a registered import both read the list again.
+  const [reads, setReads] = useState(0);
+  const [importing, setImporting] = useState(firstImporting);
   const models: Loaded<readonly ModelRow[]> = useLoaded(
     async () => {
       if (member === undefined) {
@@ -65,7 +76,7 @@ export function Models({ member, selected: firstSelected }: ModelsProps): ReactN
       }
       return { kind: 'ready', value: result.answer };
     },
-    `${member ?? ''}/${String(retries)}`,
+    `${member ?? ''}/${String(reads)}`,
   );
 
   let body: ReactNode;
@@ -87,7 +98,7 @@ export function Models({ member, selected: firstSelected }: ModelsProps): ReactN
           variant={ButtonVariant.Soft}
           icon={<Glyph name="arrows-clockwise" />}
           onClick={() => {
-            setRetries(retries + 1);
+            setReads(reads + 1);
           }}
         >
           {TEXTS.retry}
@@ -95,18 +106,55 @@ export function Models({ member, selected: firstSelected }: ModelsProps): ReactN
       </div>
     );
   } else if (models.value.length === 0) {
-    body = <NoModels />;
+    body = (
+      <NoModels
+        onImport={() => {
+          setImporting(true);
+        }}
+      />
+    );
   } else {
     body = <ModelList models={models.value} selected={selected} onSelect={setSelected} />;
   }
   const description = descriptionOf(member, models);
+  // Frame 60:4739 draws the button in the header, and frame 136:13650 draws another in the empty
+  // card instead, so the header offers the import only while models exist.
+  const showsImport = member !== undefined && models.kind === 'ready' && models.value.length > 0;
   return (
     <div className="models">
       <PageHeader
         title={TEXTS.screenTitle}
         {...(description === undefined ? {} : { description })}
+        {...(showsImport
+          ? {
+              actions: (
+                <Button
+                  variant={ButtonVariant.Primary}
+                  icon={<Glyph name="plus" />}
+                  data-import-opener=""
+                  onClick={() => {
+                    setImporting(true);
+                  }}
+                >
+                  {IMPORT_TEXTS.openHeader}
+                </Button>
+              ),
+            }
+          : {})}
       />
       {body}
+      {importing && member !== undefined ? (
+        <ImportFlow
+          member={member}
+          models={models.kind === 'ready' ? models.value : []}
+          onRegistered={() => {
+            setReads(reads + 1);
+          }}
+          onClose={() => {
+            setImporting(false);
+          }}
+        />
+      ) : null}
     </div>
   );
 }
@@ -126,10 +174,10 @@ function descriptionOf(
 /**
  * Draws the card of frame 136:13650, which the organisation sees before it has any model.
  *
- * The frame's button «Importar un modelo» and its two chips belong to the import of a model, a
- * task of its own, so the card draws none of them until that task adds them.
+ * The frame's button «Importar un modelo» opens the import. Its two chips, «Qué modelo usar» and
+ * «Requisitos de la computadora», have no act behind them yet, so the card leaves them out.
  */
-function NoModels(): ReactNode {
+function NoModels({ onImport }: { readonly onImport: () => void }): ReactNode {
   return (
     <section className="models__empty" aria-label={TEXTS.emptyTitle}>
       <EmptyState
@@ -148,6 +196,16 @@ function NoModels(): ReactNode {
         }
         title={TEXTS.emptyTitle}
         headingLevel={2}
+        action={
+          <Button
+            variant={ButtonVariant.Primary}
+            icon={<Glyph name="download" />}
+            data-import-opener=""
+            onClick={onImport}
+          >
+            {IMPORT_TEXTS.openEmpty}
+          </Button>
+        }
       >
         {TEXTS.emptyText}
       </EmptyState>

@@ -1,10 +1,12 @@
-# Models: list the organisation's models
+# Models: list the organisation's models and import an external one
 
 <!-- markdownlint-disable MD013 -- table rows hold one fact per cell and cannot wrap at 80 characters -->
 
 ## Overview
 
-The models screen is the Figma screen «Modelos», at the address `#/modelos` of the group «Modelos». An expert or an ML practitioner sees every model of the organisation with its kind, state, origin and weights, narrows the list by a search and two filters, and chooses one model ([UC-27](../use-cases/UC-27.md) main step 1, [UC-28](../use-cases/UC-28.md) V1.1 and V4.1). The core lists and orders the models, and the screen words and filters them. The screen follows its Figma frames ([D-1117](../decisions.md#how-the-coding-runs)), and the refinements below record where it departs. The card of the current model, the import of a model and the removal of weights are tasks of their own.
+The models screen is the Figma screen «Modelos», at the address `#/modelos` of the group «Modelos». An expert or an ML practitioner sees every model of the organisation with its kind, state, origin and weights, narrows the list by a search and two filters, and chooses one model ([UC-27](../use-cases/UC-27.md) main step 1, [UC-28](../use-cases/UC-28.md) V1.1 and V4.1). The core lists and orders the models, and the screen words and filters them. The card of the current model and the removal of weights are tasks of their own.
+
+An ML practitioner also imports an external model from the same screen ([UC-28](../use-cases/UC-28.md) main flow, V2, V3 and E2). A dialog takes a public model or a weights file, maps each category of the model to a value of a field, records what the model learned from the organisation's photos, and shows the registered model. The refusals and warnings E1 and E3 to E7 and E11 are the task WS35-CHECKS. The screen follows its Figma frames ([D-1117](../decisions.md#how-the-coding-runs)), and the refinements below record where it departs.
 
 ## Background
 
@@ -19,6 +21,10 @@ The following table defines each term that this page relies on, with one example
 | retired weights | The weight file of a Rejected or Superseded model, removed to free space while its record stays. | «Pesos retirados» in the column «Pesos». |
 | «sin probar» | The mark of a model that has no finished evaluation on the organisation's answered photos ([D-851](../decisions.md#phase-2-requirements-september-to-november-2026)); a model of any origin carries it until an evaluation ends. | The state «Registrado» with «Sin probar» under it. |
 | chosen model | The model whose button is pressed in the list, which the screen keeps as its chosen model. | Pressing «SpeciesNet v4 Clasificador» underlines its name. |
+| public model | A model of the table that ships with PACHA, which PACHA downloads from its named public source. A weights file is never one ([D-920](../decisions.md#phase-2-requirements-september-to-november-2026)). | «Google · SpeciesNet v4 · estándar». |
+| field of the model | The observation field whose values the model's categories map to; the contract calls it the job. | A detector fills «Tipo de observación». |
+| mapping | One line for each category of the model, which names the value of the field that stands for it. | The category «person» maps to the value «persona». |
+| declared training | What the practitioner says about the organisation's photos: the model learned from them, did not, or nobody knows ([D-922](../decisions.md#phase-2-requirements-september-to-november-2026)). | «Sí», with the version «valle-2025-v2». |
 
 ## The screen's states and the operations behind them
 
@@ -47,13 +53,40 @@ The following table gives each column of a row and the field of `RegisteredModel
 
 A model that a run made wins over a public source, because an imported model never has a run of its own. Rows keep the core's order: Current first, then Accepted, Registered, Superseded and Rejected. Within a state they come by name, version and size compared without capitals or accents, and a model without a size comes first ([D-818](../decisions.md#phase-2-requirements-september-to-november-2026)). Below 1024 px wide the table becomes one card per row ([D-403](../decisions.md#phase-2-requirements-september-to-november-2026)).
 
+## The import of a model
+
+The button opens one dialog that changes its content in three steps: the form of frame 61:6711, then the registered model of frame 885:114890, or the notice of frame 237:60482. The following table gives each part of the form and the operation behind it:
+
+| Part | What the dialog shows | Operation |
+| --- | --- | --- |
+| Opening | The form reads the fields that a model may fill and the public models, once per opening. | `list_target_fields`, `list_public_models` |
+| Source | «Público» offers «Fuente pública»; «Archivo» takes the path of a weights file. | `list_public_models` |
+| Field | The select «Campo que llena el modelo», taken by itself when the organisation offers one field. | `list_target_fields` |
+| Categories | One line for each proposal, with a select of the current values; a species reads as common name, scientific name and rank. | `list_proposed_category_mappings`, `list_job_values` |
+| Classifier (V2) | «Tipo de modelo» and, for a classifier, the detector whose boxes it reads. | None: the detectors come from `list_registered_models`. |
+| Photos (V3) | «Sí» reads the dataset versions and offers the version, and says that the declaration covers all its stations. | `get_dataset_version_listing` |
+| Send | «Importar y validar» sends the declaration, with no warning accepted. | `import_external_model` |
+| Registered | The rows of step 2 of UC-28, read back from the core. | `get_model_summary` |
+| Registered already (E2) | The model, the day it was registered and its state. | `get_model_summary` |
+
+The dialog follows five rules:
+
+- The send names what is missing and sends nothing until the dialog is complete; the core judges the rest.
+- A file never carries a public source ([D-920](../decisions.md#phase-2-requirements-september-to-november-2026)), and a public model's name, version and size are the table's, since the core finds the row by them.
+- A select offers only current values. A proposal that names a retired value leaves its line empty, so she maps it again.
+- Only «Sí» carries a dataset version. The declaration names no station, which the core reads as every station of the version.
+- While the import runs, the dialog cannot close, so the core's answer reaches her.
+
+The registered model shows what the core keeps, never what she typed. A detector shows its threshold, which an expert sets ([D-965](../decisions.md#consensus-and-review)), and a model that no training run can start from says why ([D-922](../decisions.md#phase-2-requirements-september-to-november-2026), [D-848](../decisions.md#phase-2-requirements-september-to-november-2026)).
+
 ## Refinements of the Figma
 
 Each refinement keeps the design system and waits for the Figma's reconciliation at the end ([D-1117](../decisions.md#how-the-coding-runs)). The following table lists them:
 
 | Refinement | Reason |
 | --- | --- |
-| The header draws no «Importar un modelo externo», and the empty card no «Importar un modelo», «Qué modelo usar» or «Requisitos de la computadora». | The import of a model is a task of its own, and a button without an act would break the rule that a screen is hard to use incorrectly. |
+| The empty card draws no chips «Qué modelo usar» and «Requisitos de la computadora». | No act stands behind them, and a button without an act would break the rule that a screen is hard to use incorrectly. |
+| The header shows «Importar un modelo externo» only while the list holds models, and the empty card shows «Importar un modelo» instead. | Frame 60:4739 draws the first and frame 136:13650 the second, and each frame draws one button. |
 | The card of the current model and its steps are left out. | The task of the current model draws them. |
 | The column «Pesos» shows «Disponibles» or «Pesos retirados», with no size in MB and no «Borrar pesos». | No query gives the size of a model's weights, and the removal of weights is a task of its own. |
 | A model imported from a file reads «Importado de un archivo» in the column «Origen». | The frame draws only models trained here and public ones, and UC-28 separates a file from a public model ([D-920](../decisions.md#phase-2-requirements-september-to-november-2026)). |
@@ -70,13 +103,39 @@ Each refinement keeps the design system and waits for the Figma's reconciliation
 | The empty card's explanation takes a column of 520 px, and each tile's glyph a box of 32 px. | The frame's first line of the explanation ends at «lleguen con» and measures 513 px, which the design system's column of 460 px wraps. The stand-in strokes fill 20 of the 24 units of their box, so 32 px gives the chip the 27 px of ink that the frame draws. |
 | The glyphs `brain`, `cpu` and `bounding-box` are plain strokes of the stand-in set. | The Phosphor package is older than twelve months ([D-1051](../decisions.md#technology-of-the-modules)), as the page on the design system explains. |
 | The states «Ningún modelo coincide» and a failed read have texts and a layout of their own. | The frames draw neither. |
+| The form adds the select «Campo que llena el modelo». | Frame 61:6711 draws no choice of the job, and the proposals and the values depend on it. |
+| Each option of «Fuente pública» names the source, the model, the version and the size, and the three fields below it are read-only. | A source holds several models, each size is a model of its own ([D-818](../decisions.md#phase-2-requirements-september-to-november-2026)), and the core finds the table's row by those four texts. |
+| The form adds «Tipo de modelo» and, for a classifier, the select «Detector cuyas cajas lee». | UC-28 V2 asks for both. Frame 237:60080 draws the case's card and no control, so the card's sentence becomes the note under the choice; its button «Seguir en el paso 2» and the marks «UC-28 V2» and «Caso 2 de 14» belong to the prototype's review layer and stay out. |
+| «Archivo» takes a typed path and the button «Leer categorías». | The frame draws only «Público», the window has no file chooser, and the import of a card takes its folder the same way. |
+| The field «Licencia» draws no green check and no «se puede redistribuir». | That check is the warning of UC-28 E3, which is the task WS35-CHECKS. |
+| After «Sí», the form adds «Versión del conjunto» and a note that the declaration covers all the version's stations. | UC-28 V3 names the version, and the frame's help line only points to it. `get_dataset_version_listing` is the one operation that names a version, so the screen calls it beside the six that the task names. |
+| The help line under the three answers reads «Si respondes Sí, indica de qué versión del conjunto aprendió.» | The frame's line also asks for the part, and the dialog cannot offer the part until an operation gives the identifiers of the stations (see the open points). |
+| Every select of «Valor de PACHA» carries a label that only assistive tools read. | The frame draws a column header and no label per line, and each select needs the name of its category. |
+| The registered model's «Tamaño» shows the size without «280 MB de pesos». | No query gives the size of the weights. |
+| The registered model's «Identificador» reads name, version and size, such as «MegaDetector v6 · compacto». | The frame adds a file code that no operation gives, and `ModelSummary.model` is a UUID that nobody reads. Name, version and size identify a model ([D-818](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| The row «Fotos de la organización» says «de la organización», where the frame names the foundation. | The software names no organisation ([D-1082](../decisions.md#repository-release-and-documents)). |
+| The registered model adds «solo para uso local» to the licence when the core marks the model, and says «Ninguno por ahora» for a detector with no threshold. | The frame draws neither state, and both come from fields of `ModelSummary`. |
+| The «Entrenamiento» row of a classifier without a shipped architecture says «PACHA no trae su arquitectura». | The frame's sentence holds for a detector only ([D-922](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| The form shows a label «Tipo de modelo» over the choice between detector and classifier. | The choice has no frame, and two unlabelled options would not say what they choose. |
+| The notice of a model registered already has no close cross and no tag «UC-28 E2», and it takes the case card's measures: 22 px of padding, an amber line, a 17 px title and a tile of 36 px. | Frame 237:60482 draws the prototype's case card, whose tag belongs to the review layer; its button and the Escape key close it. |
+| The notice names the model with its size, such as «SpeciesNet v4 · estándar», where the frame writes name and version. | Each size is a model of its own ([D-818](../decisions.md#phase-2-requirements-september-to-november-2026)), so the size says which one is registered. |
+| «Entendido» of the notice carries the check glyph of the registered model's button, where frame 237:60482 draws a turning arrow. | A turning arrow says «volver a intentar», and the notice retries nothing. |
+| One dialog holds the form, the registered model and the notice, and swaps its content. | The focus stays inside the dialog from the first control to the last button, and the frames draw each step as a card of its own. |
+| A banner under the form lists the missing items on a send, and an alert says why a refused import left the form open. | The frames draw no error state. |
+| The dialog scrolls inside its veil, and a click on the veil does not close it. | The form is 923 px high in the frame, taller than a short window, and a stray click would discard it. |
 
 ## Open points for the planner
 
 The following points wait for a task outside this screen:
 
+- The refusals and warnings E1 and E3 to E7 and E11 are the task WS35-CHECKS. Until then the dialog sends no accepted warning, and every refusal of the contract reads the same: «PACHA no importó el modelo y nada cambió».
+- `list_proposed_category_mappings` lists only the categories that it can propose a value for. A category with no proposal has no line yet, and the lines that list it (E5) are the task WS35-CHECKS.
+- In the running core, `list_target_fields` and `get_dataset_version_listing` answer 501, and the reads that need a job's values or the cloud store's files answer 501 until their tasks land. The dialog words each as «Esta parte de PACHA todavía no está construida.», and its journeys use a fake core.
 - Frame 249:42604, the dark mode, and the layout data of frames 60:4739 and 136:13650 could not be read from the Figma: its key had expired. The sizes come from the renders that the cache holds, and the dark mode follows the design tokens; the baseline `screens-models--list-oscuro-1440` waits for a comparison with the frame ([D-1117](../decisions.md#how-the-coding-runs)).
+- UC-28 V3.1 asks which part of the version the model learned from, and the declaration names the stations of that part by identifier (`DeclaredTraining.stations`, checked by P2 of `import_external_model`). `StationPart.station` of `get_dataset_version_listing` is typed `str`, where the design types a station identifier `StationId`, and no decision makes it one, so the dialog sends no station and the control «Parte de la versión» stays out. The planner needs an operation that gives each station's identifier with its part; the dialog then restores the choice «Estaciones de entrenamiento».
+- `get_dataset_version_listing` leaves out the versions no longer in use ([D-561](../decisions.md#phase-2-requirements-september-to-november-2026)), while P2 of `import_external_model` accepts any version that exists. A model that learned from an abandoned version can be declared only as «no se sabe» until the task of the versions gives the dialog a read that includes them.
+- The header and the empty card offer the import to every member, while P1 of `import_external_model` admits the ML practitioner only. An expert who presses the button meets a form that ends in a refusal, which the core's one enforcement point gives ([D-190](../decisions.md#phase-2-requirements-september-to-november-2026)). A task that reads the signed-in person's roles hides the buttons from the others.
 - The `Models` component keeps the chosen model in its own state. The tasks of the current model, the import and the removal of weights lift it or add a prop when they need it.
 - `RegisteredModelRow.jobs` gives identifiers of observation fields, and no operation names them for an ML practitioner, so the list does not show a model's jobs. `local_use_only` has no frame, so the list does not show it.
 
-The tests live in `window/src/renderer/screens/models/` and `window/e2e/models.spec.ts`; the stories are `Screens/Models` in Storybook. The invented models carry no real name ([D-1082](../decisions.md#repository-release-and-documents)), and the screen's texts and colours meet the accessibility rules of [D-1106](../decisions.md#rules-of-the-code).
+The tests live in `window/src/renderer/screens/models/`, `window/e2e/models.spec.ts` and `window/e2e/import-model.spec.ts`; the stories are `Screens/Models` and `Screens/Models/Import` in Storybook. The invented models carry no real name ([D-1082](../decisions.md#repository-release-and-documents)), and the screen's texts and colours meet the accessibility rules of [D-1106](../decisions.md#rules-of-the-code).

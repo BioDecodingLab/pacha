@@ -1,0 +1,203 @@
+/*
+ * The import of an external model: the dialog of Figma frame 61:6711, the registered model of
+ * frame 885:114890 and the notice of frame 237:60482. Each is the dialog of the design system,
+ * 560 px wide with 28 px of padding and 18 px between its parts (D-1117). Every colour is a token,
+ * so the dark mode follows by itself.
+ */
+
+/* The dialog is taller than a short window, so the veil scrolls it and a centred dialog never
+   loses its top edge: `safe` aligns it to the start when it does not fit. */
+.dialog-veil.import-model__veil {
+  align-items: safe center;
+}
+
+.import-model {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  --dialog-icon-fill: var(--color-estados-exito);
+  --dialog-icon-ink: var(--color-estados-exito-tinta);
+}
+
+/* The notice of frame 237:60482 is the prototype's case card: 22 px of padding, an 18 px radius,
+   an amber line and 10 px between its parts, with a tile of 36 px and a title of 17 px (D-1117). */
+.import-model[data-stage='already'] {
+  gap: 10px;
+  padding: 22px;
+  border: 1px solid var(--color-estados-aviso-linea);
+  border-radius: 18px;
+  --dialog-icon-fill: var(--color-estados-aviso-2);
+  --dialog-icon-ink: var(--color-estados-aviso-tinta-2);
+}
+
+.import-model__case-head {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.import-model__case-tile {
+  display: inline-flex;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  padding: 8px;
+  border-radius: 10px;
+  color: var(--dialog-icon-ink);
+  background: var(--dialog-icon-fill);
+}
+
+.import-model__case-title {
+  margin: 0;
+  font: var(--text-subtitulo-17-negrita);
+  line-height: 20px;
+}
+
+.import-model__case-text {
+  margin: 0;
+  font: var(--text-cuerpo-14-regular);
+  line-height: 17px;
+  color: var(--color-neutros-tinta-2);
+}
+
+/* A segmented control keeps the width of its options, as the frame draws it, and does not stretch
+   across the column of the form. */
+.import-model .segmented {
+  align-self: flex-start;
+}
+
+.import-model__form {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.import-model__body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* The help lines of the frame are 14 px text in «Neutros/tinta 2». */
+.import-model__note {
+  margin: 0;
+  font: var(--text-cuerpo-14-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+/* Frame 61:6711 sets the three fields 140, 64 and the rest of the 504 px apart by 12 px. */
+.import-model__name-row {
+  display: grid;
+  grid-template-columns: 140px 64px minmax(0, 1fr);
+  gap: 12px;
+}
+
+.import-model__group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.import-model__group-title {
+  margin: 0;
+  font: var(--text-etiqueta-13-seminegrita);
+  color: var(--color-neutros-tinta);
+}
+
+.import-model__lines {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* The header and each line share three columns: the category 180 px wide, an arrow of 16 px and
+   the select, which takes the rest of the 504 px (frame 61:6711). */
+.import-model__header,
+.import-model__line {
+  display: grid;
+  grid-template-columns: 180px 16px minmax(0, 1fr);
+  gap: 12px;
+  align-items: center;
+}
+
+.import-model__header {
+  margin: 0;
+  font: var(--text-cuerpo-14-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+.import-model__header span:first-child {
+  grid-column: 1 / span 2;
+}
+
+.import-model__category {
+  font: var(--text-cuerpo-15-regular);
+  color: var(--color-neutros-tinta);
+  overflow-wrap: anywhere;
+}
+
+.import-model__arrow {
+  display: inline-flex;
+  width: 16px;
+  height: 16px;
+  color: var(--color-neutros-tinta);
+}
+
+.import-model__failure {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: flex-start;
+}
+
+/* The two rows of a registered model, as frame 885:114890 draws them: the name in a column of
+   176 px, 16 px of space and the value, 12 px between rows. */
+.import-model__facts {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+}
+
+.import-model__fact {
+  display: grid;
+  grid-template-columns: 176px minmax(0, 1fr);
+  gap: 16px;
+}
+
+.import-model__fact dt {
+  font: var(--text-etiqueta-13-seminegrita);
+  color: var(--color-neutros-tinta);
+}
+
+.import-model__fact dd {
+  margin: 0;
+  font: var(--text-cuerpo-15-regular);
+  line-height: 18px;
+  color: var(--color-neutros-tinta);
+}
+
+/* A narrow dialog stacks the name above its value. */
+@media (width < 640px) {
+  .import-model__fact {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+
+  .import-model__name-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .import-model__header,
+  .import-model__line {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .import-model__header span:last-child,
+  .import-model__arrow {
+    display: none;
+  }
+}
