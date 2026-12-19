@@ -44,7 +44,7 @@ The following table lists the components. A screen gives each one its icon as a 
 | Segmented control | `SegmentedControl.tsx`, `segmented-control.css` | «Contenido/Segmentado» [395:700] | A name, two to five options, the chosen value, a layout (hugging, filling its column with options at their label's width, or equal-width options) and a regular or a compact size. |
 | Avatar | `Avatar.tsx`, `avatar.css` | «Avatar» [395:692] | A name, a tone, one of seven sizes. |
 | Text field, search field | `TextField.tsx`, `field.css` | «Sistema de diseño · Formularios» [72:510], «campo» [73:375] | Label, example text, icon, optional mark, a check that is an error with its message or a valid value, disabled. |
-| Select | `SelectField.tsx`, `field.css`, `menu.css` | «Lista desplegable» [72:546] | Label, options, chosen value, example text. A Radix select. |
+| Select | `SelectField.tsx`, `field.css`, `menu.css` | «Lista desplegable» [72:546] | Label, options, chosen value, example text. A Radix select; its label may stay hidden for assistive tools. |
 | Switch | `Switch.tsx`, `switch.css` | «Interruptores» [72:574] | Label, state, disabled. A Radix switch. |
 | Choice chips | `ChoiceChips.tsx`, `choice-chips.css` | «Opciones» [72:602] | A name, options, the chosen values. A Radix toggle group. |
 | Slider | `Slider.tsx`, `slider.css` | «Deslizador» [72:620] | Label, value, bounds, step, how the value is written. A Radix slider. |

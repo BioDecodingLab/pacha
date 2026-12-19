@@ -36,6 +36,8 @@ export interface SelectFieldProps<Value extends string> {
   readonly placeholder?: string | undefined;
   /** Whether the person may leave the field empty. */
   readonly optional?: boolean | undefined;
+  /** Whether the label stays out of sight and reaches only assistive tools. */
+  readonly labelHidden?: boolean | undefined;
   /** Whether the field takes no input. */
   readonly disabled?: boolean | undefined;
 }
@@ -56,6 +58,7 @@ export function SelectField<Value extends string>({
   onValueChange,
   placeholder,
   optional = false,
+  labelHidden = false,
   disabled = false,
 }: SelectFieldProps<Value>): ReactNode {
   const controlId = useId();
@@ -69,7 +72,13 @@ export function SelectField<Value extends string>({
     }
   };
   return (
-    <FieldFrame label={label} controlId={controlId} messageId={messageId} optional={optional}>
+    <FieldFrame
+      label={label}
+      controlId={controlId}
+      messageId={messageId}
+      optional={optional}
+      labelHidden={labelHidden}
+    >
       <Select.Root
         value={value ?? ''}
         onValueChange={handleChange}
