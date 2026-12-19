@@ -27,7 +27,8 @@ import './end-batch.css';
 // The control that takes the focus when a dialog opens; the shell finds it by this mark.
 const FIRST_FOCUS = { 'data-first-focus': '' } as const;
 
-interface ShellProps {
+/** What the frame of an end dialog needs. */
+export interface ShellProps {
   readonly icon: GlyphName;
   readonly title: string;
   /** Called when the dialog asks to close: Escape or the cross. */
@@ -37,8 +38,14 @@ interface ShellProps {
   readonly children: ReactNode;
 }
 
-// The frame of both dialogs: the veil, the card, the bare icon and the title.
-function Shell({ icon, title, onOpenChange, onClosed, children }: ShellProps): ReactNode {
+/**
+ * Draws the frame of an end dialog: the veil, the card, the bare icon and the title. The review
+ * screen draws its own end of a batch in the same frame (UC-16 V6).
+ *
+ * @param props - The icon, the title and what the dialog does when it asks to close.
+ * @returns The dialog, drawn in a portal at the end of the page.
+ */
+export function Shell({ icon, title, onOpenChange, onClosed, children }: ShellProps): ReactNode {
   const content = useRef<HTMLDivElement>(null);
   return (
     <Dialog.Root open onOpenChange={onOpenChange}>

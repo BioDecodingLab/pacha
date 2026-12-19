@@ -42,6 +42,8 @@ The following table defines each term that this page relies on, with one example
 
 The canvas has no address and no sidebar row of its own: `StartToAnnotate` shows it under the row «Anotar» (`#/anotar`) once the person presses «Empezar a anotar» on her new assignment or «Ir a mi lote» in the dialog of E1 (see [take a batch](take-a-batch.md)). That component gives the canvas the annotator, her assignment and, when the core knows them, the batch's code and size, and it moves the focus to the canvas. The component stories of the canvas replace the row with the canvas alone to show it in the frame. When she ends the batch, `StartToAnnotate` gives the canvas the handler of «Tomar otro lote», which shows [take a batch](take-a-batch.md) again.
 
+The media stage, the line above it, the view tools and the controls under it live in `Canvas.tsx`, which the [review screen](review-a-doubtful-field.md) draws too. The canvas takes the media and the place of a sequence and nothing else, so each screen keeps its own panel, footer and batch progress.
+
 ## Operations and states
 
 The screen calls the following operations of the local API, with the inputs that the contract names:
