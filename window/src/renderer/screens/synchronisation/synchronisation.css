@@ -1,0 +1,228 @@
+/*
+ * The synchronisation pill and dialog of the Figma frames «Sincronización (UC-10 paso 2,
+ * V1–V3)» [51:2790], «Navegación/Sincronización» [395:691] and the revision of 22 October
+ * [749:101575] (D-1117).
+ *
+ * Two colours depart from the Figma for WCAG 2.2 (D-1106). The labels of the rows take
+ * «Neutros/tinta 2», because the Figma's «Neutros/tinta 3» reaches only 3.0:1 on white and never
+ * carries text. The neutral pill takes the line and the ink of the work pill, as the search box
+ * does, because «Neutros/línea» stands 1.25:1 from white, under the 3:1 of a control.
+ */
+
+/* The pill: 32 px high, 12 px by 8 px of padding, 8 px between the icon and the text, as the
+   Figma's variant «Alto=32» draws it. */
+.sync-pill {
+  display: inline-flex;
+  flex: none;
+  gap: 8px;
+  align-items: center;
+  min-height: 32px;
+  padding: 8px 12px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  font: var(--text-etiqueta-13-seminegrita);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.sync-pill--success {
+  color: var(--color-estados-exito-tinta);
+  background: var(--color-estados-exito);
+}
+
+.sync-pill--warning {
+  color: var(--color-estados-aviso-tinta);
+  background: var(--color-estados-aviso);
+}
+
+.sync-pill--neutral {
+  border-color: var(--color-neutros-tinta-2);
+  color: var(--color-neutros-tinta-2);
+  background: var(--color-neutros-superficie-2);
+}
+
+.sync-pill:hover {
+  border-color: currentcolor;
+}
+
+.sync-pill__icon {
+  display: inline-flex;
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+/* While an exchange runs the icon turns; the reduced-motion setting of base.css stops the turn. */
+.sync-pill__icon--working {
+  animation: sync-pill-turn 1.2s linear infinite;
+}
+
+@keyframes sync-pill-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* The dialog: 560 px wide with 28 px of padding, from dialog.css; 18 px between its parts. */
+.sync-dialog__body {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.sync-dialog__icon--success {
+  --dialog-icon-fill: var(--color-estados-exito);
+  --dialog-icon-ink: var(--color-estados-exito-tinta);
+}
+
+.sync-dialog__icon--warning {
+  --dialog-icon-fill: var(--color-estados-aviso);
+  --dialog-icon-ink: var(--color-estados-aviso-tinta);
+}
+
+.sync-dialog__icon--danger {
+  --dialog-icon-fill: var(--color-estados-error-suave);
+  --dialog-icon-ink: var(--color-estados-error-tinta);
+}
+
+/* The rows and the switch: 14 px apart, as the Figma's frame «Frame» [51:2816] sets. */
+.sync-dialog__data {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.sync-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+}
+
+/* A row: a label of 140 px, 12 px of space and the value, as frames 51:2800 to 51:2809 draw. */
+.sync-rows__row {
+  display: flex;
+  gap: 12px;
+}
+
+.sync-rows__label {
+  flex: none;
+  width: 140px;
+  font: var(--text-etiqueta-13-media);
+  line-height: 15.6px;
+  color: var(--color-neutros-tinta-2);
+}
+
+.sync-rows__value {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  margin: 0;
+  font: var(--text-cuerpo-14-media);
+  line-height: 16.8px;
+  overflow-wrap: anywhere;
+  color: var(--color-neutros-tinta);
+}
+
+.sync-rows__note {
+  font: var(--text-etiqueta-13-regular);
+  line-height: 15.6px;
+  color: var(--color-neutros-tinta-2);
+}
+
+.sync-dialog__status,
+.sync-dialog__unread {
+  margin: 0;
+  font: var(--text-etiqueta-13-regular);
+  line-height: 15.6px;
+  color: var(--color-neutros-tinta-2);
+}
+
+.sync-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sync-steps__title {
+  margin: 0;
+  font: var(--text-cuerpo-14-negrita);
+  line-height: 16.8px;
+}
+
+.sync-steps__list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding-inline-start: 20px;
+  font: var(--text-etiqueta-13-regular);
+  line-height: 15.6px;
+  color: var(--color-neutros-tinta-2);
+}
+
+.sync-steps__list strong {
+  font-weight: 700;
+  color: var(--color-neutros-tinta);
+}
+
+/* The failure standings follow the revision of 22 October, frame 755:103675: a dialog of 600 px
+   with 24 px of padding and a 20 px radius, 14 px between its parts, a tile of 52 px, labels of
+   150 px with 16 px of space, bold values and a note of 12 px under the first value. */
+.sync-dialog--failure.dialog {
+  width: min(600px, 100%);
+  padding: 24px;
+  border-radius: 20px;
+}
+
+.sync-dialog--failure .sync-dialog__body {
+  gap: 14px;
+}
+
+.sync-dialog--failure .dialog__icon {
+  width: 52px;
+  height: 52px;
+  padding: 14px;
+  border-radius: 12px;
+}
+
+.sync-dialog--failure .dialog__close {
+  right: 16px;
+}
+
+.sync-dialog--failure .sync-rows {
+  gap: 14px;
+}
+
+.sync-dialog--failure .sync-rows__row {
+  gap: 16px;
+}
+
+.sync-dialog--failure .sync-rows__label {
+  width: 150px;
+  font: var(--text-etiqueta-13-regular);
+}
+
+.sync-dialog--failure .sync-rows__value {
+  font: var(--text-cuerpo-14-negrita);
+  line-height: 16.8px;
+}
+
+.sync-dialog--failure .sync-rows__note {
+  font: var(--text-etiqueta-12-regular);
+  line-height: 14.4px;
+}
+
+/* Below 640 px the label sits over its value, so a long value keeps the dialog's width. */
+@media (max-width: 639px) {
+  .sync-rows__row {
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .sync-rows__label {
+    width: auto;
+  }
+}
