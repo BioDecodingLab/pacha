@@ -10,9 +10,9 @@ test_ranking_views.py.
 
 The other flows report pending, each with what it waits for:
 
-- main, V1 and E4 wait for ``set_current_model`` of Models and datasets, a skeleton, which their
-  steps call to make a model current, and for task #666, which stores the probability that a run
-  gave each sequence, so ``ModelsView.ranking_scores`` answers no sequence of a real file.
+- main, V1 and E4 wait for task #666, which stores the probability that a run gave each sequence,
+  so ``ModelsView.ranking_scores`` answers no sequence of a real file. Their world, which must make
+  a model current with ``set_current_model``, is not written either.
 - V2, E1, E2, E5, E7 and E8 have no world yet.
 """
 
@@ -55,11 +55,8 @@ from tests.support.models import ModelsWorld
 from tests.support.result_scene import NOBODY
 from tests.support.take import Scene
 
-_WAITING: Final = {
-    "main": "set_current_model of Models and datasets, a skeleton, and task #666",
-    "V1": "set_current_model of Models and datasets, a skeleton, and task #666",
-    "E4": "set_current_model of Models and datasets, a skeleton, and task #666",
-}
+_RANKING_SCORES: Final = "task #666, and a world that makes a model current"
+_WAITING: Final = {"main": _RANKING_SCORES, "V1": _RANKING_SCORES, "E4": _RANKING_SCORES}
 _NOT_WRITTEN: Final = "its world is not written"
 _ORDINARY: Final = 4
 """The sequences of the station that nothing leaves out."""

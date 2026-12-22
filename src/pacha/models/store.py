@@ -132,7 +132,8 @@ SELECT DISTINCT covered.value FROM inference_run
 # the columns that a run keeps of the model.
 _FACTS: Final = """
 SELECT model.id, model.state, model.weights_retired, model.untested, model.jobs,
- model.mapped_value, detector.id IS NOT NULL, detector.detection_threshold
+ model.mapped_value, detector.id IS NOT NULL, detector.detection_threshold,
+ model.imported_public, model.name, model.version, model.model_size
 FROM model LEFT JOIN detector USING (id) WHERE model.id = ?
  AND model.id NOT IN (SELECT model FROM model_removal WHERE counted)
 """
@@ -175,7 +176,7 @@ WHERE model.id = ? AND model.id IN (SELECT model FROM model_removal WHERE counte
 @dataclass(frozen=True)
 # pylint: disable-next=too-many-instance-attributes  # One field for each column that a run reads.
 class ModelFacts:
-    """What the runs of UC-33 and UC-02 read of one model's row.
+    """What the runs of UC-33 and UC-02, and the choices of UC-26, read of one model's row.
 
     Attributes:
         id: The model.
@@ -186,6 +187,10 @@ class ModelFacts:
         mapping: The value of its job's field that each of its categories maps to.
         detector: Whether it is a detector.
         detection_threshold: A detector's detection threshold, or None (D-965).
+        imported_public: Whether it was imported from a public source (D-851).
+        name: The name it was registered under.
+        version: Its version.
+        model_size: Its size.
     """
 
     id: ModelId
@@ -196,6 +201,10 @@ class ModelFacts:
     mapping: Mapping[str, FieldValueId]
     detector: bool
     detection_threshold: float | None
+    imported_public: bool
+    name: str
+    version: str
+    model_size: str
 
 
 @dataclass(frozen=True)
@@ -565,6 +574,10 @@ class ModelStore:
             mapping=_mapping_of(row[5]),
             detector=bool(row[6]),
             detection_threshold=None if row[7] is None else float(row[7]),
+            imported_public=bool(row[8]),
+            name=str(row[9]),
+            version=str(row[10]),
+            model_size=str(row[11]),
         )
 
     def job_choices(self) -> list[JobChoice]:

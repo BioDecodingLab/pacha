@@ -50,5 +50,6 @@ def models_wiring(parts: ComposedModule) -> Models:
         run_views=run_views,
         plan_views=run_views,
         job_kits=run_views,
+        timings=unbuilt,
     )
     return Models(parts.own, ports)

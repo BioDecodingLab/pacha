@@ -523,6 +523,21 @@ TABLES: Final = Tables(
             ") STRICT"
         ),
         (
+            'CREATE TABLE "setting_record" (\n'
+            '  "record" TEXT NOT NULL PRIMARY KEY, -- RecordId: the change\'s record\n'
+            '  "setting" TEXT NOT NULL, -- SettingKind\n'
+            '  "subject" TEXT NOT NULL, -- ObservationFieldId or DetectorId\n'
+            '  "model" TEXT, -- ModelId: the current or comparison model set\n'
+            '  "threshold" REAL, -- the detection threshold set\n'
+            '  "superseded" TEXT, -- RecordId: the change that the author saw\n'
+            "  -- bool: the arrival check refused the record (D-370)\n"
+            '  "refused" INTEGER NOT NULL\n'
+            '    CHECK ("refused" IN (0, 1)),\n'
+            '  "made_at" TEXT NOT NULL, -- DateTime (D-371)\n'
+            '  "arrived_at" TEXT -- DateTime: the arrival stamp; NULL while it waits\n'
+            ") STRICT"
+        ),
+        (
             'CREATE TABLE "station_placement" (\n'
             '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the StationPlacement\n'
             '  "group" INTEGER NOT NULL, -- int\n'
@@ -693,6 +708,10 @@ TABLES: Final = Tables(
         ('CREATE INDEX "retraining_scope_by_request"\n  ON "retraining_scope" ("request")'),
         ('CREATE INDEX "review_notice_by_evaluation"\n  ON "review_notice" ("evaluation")'),
         ('CREATE INDEX "run_sequence_by_sequence"\n  ON "run_sequence" ("sequence")'),
+        (
+            'CREATE INDEX "setting_record_by_setting_subject"\n'
+            '  ON "setting_record" ("setting", "subject")'
+        ),
         (
             'CREATE INDEX "station_placement_by_dataset_version"\n'
             '  ON "station_placement" ("dataset_version")'

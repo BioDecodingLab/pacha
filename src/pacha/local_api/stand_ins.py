@@ -111,12 +111,13 @@ class ModelsPartsNotBuilt:
     """Serves the ports of Models and datasets that no adapter serves yet.
 
     The cloud store's removal of a weights file, the weights files that the cloud store holds, the
-    values of the fields and the hardware of this computer wait for the tasks that build their
-    adapters and read the views of Synchronisation and membership and of Annotation (D-1038). Task
-    MD-VALUES serves ``JobValues``, task MD-HARDWARE serves ``HardwareFit``, and task MD-FILES
-    serves ``CloudFiles.file_size`` with the other methods of ``CloudFiles``. Until then each call
-    raises NotImplementedError, which the local API answers as an operation that its task has not
-    built (501).
+    values of the fields, the timing of models and the hardware of this computer wait for the tasks
+    that build their adapters and read the views of Synchronisation and membership and of
+    Annotation (D-1038). Task MD-VALUES serves ``JobValues``, task MD-HARDWARE serves
+    ``HardwareFit``, and task MD-FILES serves ``CloudFiles.file_size`` with the other methods of
+    ``CloudFiles``. No task yet gives the running core the models worker that ``ModelTimings``
+    needs. Until then each call raises NotImplementedError, which the local API answers as an
+    operation that its task has not built (501).
     """
 
     def remove_file(self, model: ModelId) -> None:
@@ -166,6 +167,27 @@ class ModelsPartsNotBuilt:
         """
         del model  # No view reads the cloud files.
         not_built("the weights files of the cloud store")
+
+    def species_field(self) -> ObservationFieldId:
+        """Refuse to name the species field, since no view serves the fields.
+
+        Raises:
+            NotImplementedError: Always.
+        """
+        not_built("the values of the fields")
+
+    def time(self, expert: PersonId, models: Sequence[ModelId]) -> None:
+        """Refuse to time models, since no start-up gives the core the models worker.
+
+        Args:
+            expert: The expert who asks.
+            models: The models.
+
+        Raises:
+            NotImplementedError: Always.
+        """
+        del expert, models  # No worker runs under the composed core yet.
+        not_built("the timing of models")
 
     def has_job(self, job: ObservationFieldId) -> bool:
         """Refuse to say whether a field exists, since no view of Annotation serves it yet.
@@ -297,10 +319,10 @@ class ModelsPartsNotBuilt:
 class PersonActivityNotBuilt:
     """Serves Synchronisation and membership's reads of a person's work until their views exist.
 
-    Media's BackupView and MediaView and Models and datasets' ModelView keep their skeleton
-    bodies, and the Field register has no view of the entries a person imported. Each call
-    therefore refuses, so get_person, get_person_removal and get_anonymisation_warning answer
-    501 until the tasks of those views replace this stand-in in ``synchronisation_parts.py``
+    Media's BackupView and MediaView and Models and datasets' count of a person's runs keep their
+    skeleton bodies, and the Field register has no view of the entries a person imported. Each call
+    therefore refuses, so get_person, get_person_removal and get_anonymisation_warning answer 501
+    until the tasks of those views replace this stand-in in ``synchronisation_parts.py``
     (D-1038).
     """
 

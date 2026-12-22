@@ -154,6 +154,10 @@ class JobKitPort(Protocol):
         """
 
 
+class WorkerJobError(Exception):
+    """A job that the core waits for ended without its result; the message gives the reason."""
+
+
 class WorkerPort(Protocol):
     """Hides the worker behind a protocol, so a test plugs in a fake.
 
@@ -172,6 +176,9 @@ class WorkerPort(Protocol):
         """Asks the outside service behind this port to act.
 
         Steps that call it: time_models 3.
+
+        Raises:
+            WorkerJobError: The timing ended without a result.
         """
 
     def stop(self, job: TrainingRunId | EvaluationId | InferenceRunId) -> None:
@@ -316,6 +323,13 @@ class JobValues(Protocol):
 
     Design source: FieldValueView of BC1 (D-1038); UC-28 main.1 and E5.
     """
+
+    def species_field(self) -> ObservationFieldId:
+        """Give the organisation's species field, the only job with a comparison model (D-306).
+
+        Returns:
+            The field.
+        """
 
     def has_job(self, job: ObservationFieldId) -> bool:
         """Tell whether a field with this identifier exists (P2 of the queries on a job).
@@ -900,6 +914,25 @@ class JobKitReader(Protocol):
         """
 
 
+class TimingLine(Protocol):
+    """Times models on this computer as background work, apart from the core's thread (D-1059).
+
+    PACHA serves it with ``pacha.models.timings.ModelTimings``, so this module's service never
+    waits for the worker.
+    """
+
+    def time(self, expert: PersonId, models: Sequence[ModelId]) -> None:
+        """Time the models on a sample of the media that this computer holds (UC-26 E4).
+
+        Args:
+            expert: The expert who asks, whose list of background work shows it.
+            models: The models, each one registered.
+
+        Raises:
+            UnknownIdentifierError: A model does not exist (P2).
+        """
+
+
 @dataclass(frozen=True, kw_only=True)
 # pylint: disable-next=too-many-instance-attributes  # One port per outside service of the design.
 class ModelsPorts:
@@ -925,6 +958,7 @@ class ModelsPorts:
         run_views: The tasks, names and proposals that the reports on inference runs read.
         plan_views: The media, settings and estimates that a plan of inference runs reads.
         job_kits: The job kits of the runs sent to an HPC.
+        timings: The timings of models on this computer (time_models).
     """
 
     outbox: Outbox
@@ -946,3 +980,4 @@ class ModelsPorts:
     run_views: RunViews
     plan_views: PlanViews
     job_kits: JobKitReader
+    timings: TimingLine

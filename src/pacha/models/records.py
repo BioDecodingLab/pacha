@@ -18,6 +18,7 @@ from typing import Final
 from pydantic import Field, JsonValue
 
 from pacha.models.rules import declared_facts, is_local_use_only
+from pacha.models.setting_rows import refresh_settings_of
 from pacha.shared_kernel.dtos import ModelImportDeclaration
 from pacha.shared_kernel.enumerations import DeclaredPart, ModelKind, ModelState
 from pacha.shared_kernel.files import OwnFile, to_column
@@ -38,7 +39,7 @@ RECORD_VERSION: Final = 1
 
 
 class RecordType(enum.StrEnum):
-    """The record types that Models and datasets writes for the acts of UC-08, UC-27 and UC-28."""
+    """The record types that Models and datasets writes for UC-08, UC-26, UC-27 and UC-28."""
 
     MODEL = "Model"
     MODEL_REMOVAL = "ModelRemoval"
@@ -49,6 +50,13 @@ class RecordType(enum.StrEnum):
     DATASET_VERSION_REMOVAL = "DatasetVersionRemoval"
     BEGUN_VERSION = "BegunVersion"
     BEGUN_VERSION_REMOVAL = "BegunVersionRemoval"
+    # The acts of UC-26 keep the names that the contracts give their records, which the arrival
+    # check reads to find the operation that may write each one (D-190).
+    CURRENT_MODEL = "CurrentModel link of the job"
+    COMPARISON_MODEL = "ComparisonModel link of the species job"
+    DETECTOR_THRESHOLD = "Detector threshold"
+    CHOICE_NOTICE = "ChoiceNotice"
+    MODEL_TIMING = "ModelTiming"
 
 
 class ModelBody(FrozenModel):
@@ -287,6 +295,8 @@ def refresh_model(connection: sqlite3.Connection, model: ModelId) -> None:
             (str(body.id), str(body.reads_detector)),
         )
     connection.execute(_RETIRED, {"model": str(model)})
+    # A change of a setting may have arrived before the record that registers the model.
+    refresh_settings_of(connection, model)
 
 
 class _Handler:

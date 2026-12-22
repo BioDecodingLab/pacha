@@ -7,8 +7,10 @@ worker for the integration tests of the worker itself.
 """
 
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from pacha.models.ports import WorkerJobError
 from pacha.models.worker_messages import Ended, FromWorker, JobSheet
 from pacha.shared_kernel.identifiers import EvaluationId, InferenceRunId, TrainingRunId
 
@@ -22,12 +24,16 @@ class FakeWorker:
         submitted: The job sheets that submit received, in order.
         measured: The job sheets that measure received, in order.
         stopped: The jobs that stop received, in order.
+        unmeasurable: The subjects whose timing ends without a result.
+        during_measure: What happens while a timing runs, such as a cancel by the expert.
     """
 
     minutes_per_1000_media: float = 1.0
     submitted: list[JobSheet] = field(default_factory=list)
     measured: list[JobSheet] = field(default_factory=list)
     stopped: list[TrainingRunId | EvaluationId | InferenceRunId] = field(default_factory=list)
+    unmeasurable: set[str] = field(default_factory=set)
+    during_measure: Callable[[], None] | None = None
 
     def submit(self, sheet: JobSheet) -> None:
         """Keep a job sheet as sent."""
@@ -36,6 +42,11 @@ class FakeWorker:
     def measure(self, sheet: JobSheet) -> float:
         """Keep a timing's job sheet and give the fake's timing."""
         self.measured.append(sheet)
+        if self.during_measure is not None:
+            self.during_measure()
+        if sheet.subject in self.unmeasurable:
+            message = f"the worker ran no timing for {sheet.subject}"
+            raise WorkerJobError(message)
         return self.minutes_per_1000_media
 
     def stop(self, job: TrainingRunId | EvaluationId | InferenceRunId) -> None:

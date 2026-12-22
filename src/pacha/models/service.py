@@ -51,20 +51,32 @@ from pacha.models.domain import (
 )
 from pacha.models.errors import (
     CategoryUnmapped,
+    ComparisonSettingChanged,
+    CurrentModelChanged,
     DatasetVersionInUse,
     DatasetVersionNotYours,
+    DetectionThresholdChanged,
     DetectorBoxesInUse,
+    DetectorBoxesNeverEvaluated,
     EvidenceLevelModelsOnly,
     InferenceRunNotCancellable,
     LineNameTaken,
     ModelAlreadyRegistered,
     ModelInUse,
     ModelNotRunnable,
+    ModelNotUsable,
     ModelStateKeepsWeights,
     ModelWeightsDeleted,
     ModelWeightsInUse,
     NoRoomForModelWeights,
     WeightsAlreadyDeleted,
+)
+from pacha.models.job_settings import (
+    ChoiceNoticeBody,
+    ComparisonModelBody,
+    CurrentModelBody,
+    ShownSettings,
+    ThresholdBody,
 )
 from pacha.models.ports import ModelsPorts, ScopedSequences
 from pacha.models.previews import category_figures, preview_of, propose_fixes
@@ -99,6 +111,8 @@ from pacha.models.runs import (
     models_of_run,
     sequences_to_classify,
 )
+from pacha.models.setting_rows import SettingReads
+from pacha.models.setting_rules import SettingKind
 from pacha.models.store import ModelFacts, ModelStore, StoredSummary
 from pacha.models.version_reads import VersionReads
 from pacha.models.version_records import (
@@ -111,6 +125,7 @@ from pacha.models.version_records import (
 )
 from pacha.models.version_reports import VersionReports
 from pacha.models.version_store import StoredVersion, VersionStore
+from pacha.models.worker_messages import LOWEST_KEPT_SCORE
 from pacha.shared_kernel import dtos
 from pacha.shared_kernel.dtos import (
     AcceptanceReview,
@@ -274,6 +289,29 @@ _STATES_KEEPING_WEIGHTS: Final = frozenset(
 )
 
 
+def _require_kept_score(threshold: float) -> None:
+    """Refuse a threshold below the lowest score that a stored result keeps, or above 1 (P3).
+
+    No stored result holds a box below that score, so such a threshold would show nothing more
+    (UC-26 E7). The comparison is also false for a NaN.
+    """
+    if not LOWEST_KEPT_SCORE <= threshold <= 1:
+        argument, problem = "detection_threshold", f"a threshold lies in {LOWEST_KEPT_SCORE} to 1"
+        raise InvalidInputError(argument, problem)
+
+
+def _usable(facts: ModelFacts) -> bool:
+    """Tell whether a model's state lets an expert put it in use (UC-26 E1, D-851).
+
+    A current model is one that another job uses, so it passed this check before.
+    """
+    if facts.weights_retired:
+        return False
+    if facts.state in (ModelState.ACCEPTED, ModelState.SUPERSEDED, ModelState.CURRENT):
+        return True
+    return facts.state is ModelState.REGISTERED and facts.imported_public and facts.untested
+
+
 def _threshold_shown(stored: StoredSummary) -> float | None:
     """Give the detection threshold of a detector's summary: the one set, else the default.
 
@@ -319,6 +357,9 @@ class Models:
         runs = RunReads(own)
         self._run_reports = RunReports(runs, ports.run_views, ports.scopes, ports.job_kits)
         self._run_plans = RunPlans(runs, ports.plan_views, ports.scopes, ports.room)
+        self._settings = SettingReads(own)
+        # What each expert was last shown, so a change that another one made is refused (CE-5).
+        self._shown = ShownSettings()
         self._ports = ports
 
     def _record(
@@ -369,8 +410,69 @@ class Models:
             message = f"no field {job}"
             raise UnknownIdentifierError(message)
 
+    def _show_settings(self, expert: PersonId, job: ObservationFieldId) -> None:
+        """Keep what the expert sees on opening the choice of a job (UC-26 main.1)."""
+        choice = self._settings.choice_of(job)
+        self._shown.show(expert, SettingKind.CURRENT_MODEL, job, choice.current)
+        self._shown.show(expert, SettingKind.COMPARISON_MODEL, job, choice.comparison)
+        for detector, threshold in self._settings.detector_thresholds().items():
+            self._shown.show(expert, SettingKind.DETECTION_THRESHOLD, detector, threshold)
+
+    def _require_evaluated_boxes(self, job: ObservationFieldId, detector: ModelId) -> None:
+        """Refuse a new detector whose boxes the current species model was never evaluated on.
+
+        With no detector in use, no boxes have fed the species model yet, so the first detector
+        is never refused. Without that case, a public species model could not stay current while
+        the organisation chooses its first detector (UC-26 E5, D-920).
+        """
+        species = self._ports.values.species_field()
+        current = self._settings.choice_of(species).current
+        if job == species or current is None or self._store.current_detector() is None:
+            return
+        if not self._store.facts(current).detector and not self._settings.evaluated_on(
+            current, detector
+        ):
+            message = f"the species model {current} has no evaluation on the boxes of {detector}"
+            raise DetectorBoxesNeverEvaluated(message)
+
+    def _require_job_of(self, facts: ModelFacts, job: ObservationFieldId) -> None:
+        """Refuse a model that does not do the job, which the screen never lists (P4, UC-26)."""
+        if job not in facts.jobs:
+            argument, problem = "model", "this model does not do the job"
+            raise InvalidInputError(argument, problem)
+
+    def _require_comparable(
+        self, facts: ModelFacts, species: ObservationFieldId, current: ModelId | None
+    ) -> None:
+        """Refuse a model that the screen does not offer to compare (P2, UC-26 V2.3).
+
+        The screen lists the accepted models of the species job beside the current one. A model
+        that is current for another job is refused too, since an imported public model becomes
+        current without an acceptance (D-851).
+        """
+        if (
+            facts.state is not ModelState.ACCEPTED
+            or facts.weights_retired
+            or facts.id == current
+            or species not in facts.jobs
+        ):
+            problem = "only an accepted species model that is not current can be compared"
+            argument = "comparison_model"
+            raise InvalidInputError(argument, problem)
+
+    def _require_threshold(self, detector: ModelFacts) -> None:
+        """Refuse a detector that has neither a typed threshold nor a default (UC-26, D-965).
+
+        The window asks the expert to type one before it calls, so the refusal answers only a
+        call that broke that precondition.
+        """
+        default = default_detection_threshold(detector.name, detector.version, detector.model_size)
+        if detector.detection_threshold is None and default is None:
+            argument, problem = "model", "type this detector's threshold before it becomes current"
+            raise InvalidInputError(argument, problem)
+
     def _require_detector(self, detector: DetectorId) -> None:
-        """Refuse a classifier's detector that is no registered detector (P2 of UC-28 E1.1).
+        """Refuse a model that is no registered detector (P2 of UC-28 E1.1 and of UC-26 V3.3).
 
         Raises:
             UnknownIdentifierError: When no registered model with this identifier is a detector.
@@ -4348,7 +4450,14 @@ class Models:
             expert: A person with this identifier exists and holds the expert role (UC-26 pre).
             job: A job, an observation field, with this identifier exists (UC-26 main.1).
         """
-        raise NotImplementedError
+        self._require_job(job)
+        body = ChoiceNoticeBody(
+            id=uuid.uuid4(), expert=expert, job=job, since=self._ports.clock.now()
+        )
+        self._ports.outbox.append(
+            self._record(expert, RecordType.CHOICE_NOTICE, body.model_dump(mode="json"))
+        )
+        self._show_settings(expert, job)
 
     def post_decision_notice(self, expert: PersonId, model: ModelId) -> None:
         """Posts the notice that the expert is deciding on the model.
@@ -4983,7 +5092,26 @@ class Models:
             ComparisonSettingChanged: Another expert set the comparison model meanwhile (UC-26 E6,
                 CE-5, D-832, D-841).
         """
-        raise NotImplementedError
+        species = self._ports.values.species_field()
+        choice = self._settings.choice_of(species)
+        current, comparison = choice.current, choice.comparison
+        if self._shown.moved(expert, SettingKind.COMPARISON_MODEL, species, comparison):
+            self._shown.show(expert, SettingKind.COMPARISON_MODEL, species, comparison)
+            message = f"the comparison model of {species} changed since {expert} saw it"
+            raise ComparisonSettingChanged(message)
+        if comparison_model is not None:
+            self._require_comparable(self._store.facts(comparison_model), species, current)
+        if comparison_model != comparison:
+            body = ComparisonModelBody(job=species, comparison_model=comparison_model)
+            self._ports.outbox.append(
+                self._record(
+                    expert,
+                    RecordType.COMPARISON_MODEL,
+                    body.model_dump(mode="json"),
+                    self._settings.comparison_head(species),
+                )
+            )
+        self._shown.show(expert, SettingKind.COMPARISON_MODEL, species, comparison_model)
 
     def set_current_model(
         self, expert: PersonId, job: ObservationFieldId, model: ModelId, *, warning_confirmed: bool
@@ -5027,7 +5155,39 @@ class Models:
             DetectorBoxesNeverEvaluated: The model is a detector, and a current species model was
                 never evaluated on its boxes (UC-26 E5, D-920).
         """
-        raise NotImplementedError
+        # P5: the window shows the values that the organisation retired and asks the expert to
+        # confirm before it calls (UC-26 E3), so the core has nothing left to check.
+        del warning_confirmed
+        self._require_job(job)
+        facts = self._store.facts(model)
+        choice = self._settings.choice_of(job)
+        current = choice.current
+        if self._shown.moved(expert, SettingKind.CURRENT_MODEL, job, current):
+            self._shown.show(expert, SettingKind.CURRENT_MODEL, job, current)
+            message = f"the current model of {job} changed since {expert} saw it"
+            raise CurrentModelChanged(message)
+        if current != model:
+            self._require_job_of(facts, job)
+            if not _usable(facts):
+                message = f"model {model} is {facts.state} and may not be put in use"
+                raise ModelNotUsable(message)
+            if facts.detector:
+                self._require_evaluated_boxes(job, model)
+                self._require_threshold(facts)
+            body = CurrentModelBody(job=job, current_model=model)
+            self._ports.outbox.append(
+                self._record(
+                    expert,
+                    RecordType.CURRENT_MODEL,
+                    body.model_dump(mode="json"),
+                    self._settings.current_head(job),
+                )
+            )
+            if choice.comparison == model:
+                # The expert's own choice empties the slot that held the model (UC-26 V2.5), so
+                # the next comparison counts from an empty slot.
+                self._shown.show(expert, SettingKind.COMPARISON_MODEL, job, None)
+        self._shown.show(expert, SettingKind.CURRENT_MODEL, job, model)
 
     def set_detection_threshold(
         self, expert: PersonId, detector: DetectorId, detection_threshold: float
@@ -5061,7 +5221,25 @@ class Models:
             DetectionThresholdChanged: Another expert set the detector's threshold meanwhile (UC-26
                 E6, CE-5, D-832, D-841).
         """
-        raise NotImplementedError
+        self._require_detector(detector)
+        stored = self._store.facts(ModelId(detector)).detection_threshold
+        if self._shown.moved(expert, SettingKind.DETECTION_THRESHOLD, detector, stored):
+            self._shown.show(expert, SettingKind.DETECTION_THRESHOLD, detector, stored)
+            message = f"the threshold of {detector} changed since {expert} saw it"
+            raise DetectionThresholdChanged(message)
+        _require_kept_score(detection_threshold)
+        # The record is written even for an unchanged value, since it names who confirmed it and
+        # when (D-965).
+        body = ThresholdBody(detector=detector, detection_threshold=detection_threshold)
+        self._ports.outbox.append(
+            self._record(
+                expert,
+                RecordType.DETECTOR_THRESHOLD,
+                body.model_dump(mode="json"),
+                self._settings.threshold_head(detector),
+            )
+        )
+        self._shown.show(expert, SettingKind.DETECTION_THRESHOLD, detector, detection_threshold)
 
     def set_species_minimums(self, expert: PersonId, minimums: set[SpeciesMinimum]) -> None:
         """Raises the minimum of test tracks that the F1 drop needs to judge a category.
@@ -5385,7 +5563,7 @@ class Models:
             expert: A person with this identifier exists and holds the expert role (UC-26 pre).
             models: Every model named exists (UC-26 E4.2).
         """
-        raise NotImplementedError
+        self._ports.timings.time(expert, sorted(models, key=str))
 
     def trigger_retraining(
         self,
