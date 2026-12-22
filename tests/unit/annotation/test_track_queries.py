@@ -885,6 +885,10 @@ def test_an_individual_was_last_seen_at_the_latest_of_its_sightings(tmp_path: Pa
         )
 
         assert [each.code for each in found] == ["T-01", "T-02"]
+        filmed = scene.world.reads.facts[scene.sequence].captured_at
+        assert [each.last_seen for each in found] == [
+            (filmed - dt.timedelta(days=days)).date() for days in (2, 10)
+        ]
 
 
 def test_the_preview_of_a_track_that_a_give_or_a_join_ended_is_refused(tmp_path: Path) -> None:

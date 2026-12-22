@@ -516,6 +516,7 @@ A sequence is complete once every field its batch asks is Final ([D-269](../deci
 | Values of a blank | The list's value whose Camtrap DP term is blank answers blank, and the value whose term is animal reports an animal; the blank's minimum counts an expert as two, as the general minimum does. |
 | Detector's vote | A box of the detector disputes a blank from the arrival of the observation it belongs to. No record writes a detected box yet, and none says that the detector ran and found nothing, so the boxes and the 1.39 points wait for Models and datasets. |
 | Sensitive species | The values of the field's list whose `species.sensitive` is set, as the version in force marks them ([D-696](../decisions.md#consensus-and-review)). The count, sex and life stage of a sensitive species' track need the sensitive target too ([D-727](../decisions.md#phase-2-requirements-september-to-november-2026)), which waits for a task that reads the track's species field. |
+| Individual of a sensitive species | The individual field asks the sensitive target once the animal's species field is Final on a species marked sensitive ([D-727](../decisions.md#phase-2-requirements-september-to-november-2026)), and the rule page of [UC-37](../use-cases/UC-37.md) shows that target for it. The mix of experts of [D-741](../decisions.md#consensus-and-review) belongs to the species field alone. |
 | Answers still needed | For a sensitive species' species field, the fewer of the two mixes that [D-741](../decisions.md#consensus-and-review) allows, enough experts or one expert beside enough annotators, as [UC-16](../use-cases/UC-16.md) main.2 shows. Every other field counts the agreeing annotators, as before. |
 | Mixes of answers | The judgement also lists each mix of further experts and annotators that makes the field Final: annotators alone or experts alone, or for a sensitive species' species field the two mixes of [D-741](../decisions.md#consensus-and-review). A flagged field takes experts alone, since no annotator ends the hold ([D-246](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | Ranks | A coarser rank that counts at every rank above it waits for task A4-RANKS ([D-272](../decisions.md#consensus-and-review)). That task also keeps the values of each rank that is Final in `field_of_a_sequence_final_values` ([D-293](../decisions.md#phase-2-requirements-september-to-november-2026)). |
@@ -1154,7 +1155,7 @@ The code decides the following points that the design leaves open. The planner m
 | Point | Decision |
 |---|---|
 | Proposed individual | An answer that proposes a new individual saves an `Individual` with no code, in the species that the animal's species field settled on, and the answer names it. The code and the first reference photos come when the field becomes Final on it ([UC-48 V1](../use-cases/UC-48.md)); no task builds that step yet. |
-| Vote option | The option of an individual vote is the individual's identifier, as a value's identifier is the option of a list field, so the final values of an individual field are individuals. A type that names either kind of option would keep the two identifiers apart; it waits for the queries of issue #242, which read those values. |
+| Vote option | The option of an individual vote is the individual's identifier, as a value's identifier is the option of a list field, so the final values of an individual field are individuals. `get_field_standing` turns an option back into an answer: «not identifiable» for an expert's unknown, a proposal for an individual that is still Proposed, and an individual of the catalogue for any other. |
 | Species field | A proposal needs the species field Final on a species identified individually ([D-284](../decisions.md#phase-2-requirements-september-to-november-2026)). An answer for a catalogue individual or «not identifiable» is saved whatever the species field says. |
 | Vote while the species is open | The rule gives an individual answer no vote while the animal's species field is not Final ([UC-48 E9](../use-cases/UC-48.md), [D-286](../decisions.md#phase-2-requirements-september-to-november-2026)). The judge reads that field's state as the last judgement left it, which is its state at the arrival being handled. |
 | Two tracks | Only her own current answers keep an individual off a second track, and two codes that a standing merge joins count as one individual ([UC-48 E4](../use-cases/UC-48.md), [D-274](../decisions.md#phase-2-requirements-september-to-november-2026)). |
@@ -1167,10 +1168,47 @@ The code decides the following points that the design leaves open. The planner m
 | Signatures of the merge: photos | `Merge.restore_individuals` and `Individual.restore_photos` take `shown`, the photos that the merge moved and the catalogue still shows wherever they show now, since a later merge may have sent a photo on to another individual. |
 | Signatures of the answer | `FieldOfASequence.add_answer` takes the time and an assignment that exists. `find_answer_on_other_track` takes the individual field of the track and returns her answer's identifier, since it reads one fact. |
 | Proposed individual's creation | The sequence diagram creates the proposed individual through `add_individual` of the species (messages 10 to 11.1), which stays a skeleton. The command calls `Individual.create` directly, with the species that the animal's species field settled on. |
-| Left to other tasks: the lock | The lock of her answer after she saw the others ([UC-48 V6](../use-cases/UC-48.md)) waits for the task that builds its queries. |
+| The lock | An answer that she saves through a review or an escalation assignment locks as she saves it, and `get_answer_lock` reads the lock ([UC-48 V6](../use-cases/UC-48.md), [D-737](../decisions.md#phase-2-requirements-september-to-november-2026)). `record_individual_answer` does not check the lock yet, so it accepts her second answer on the field, while UC-48 V6 keeps her first one. |
 | Left to other tasks: judging again | No task yet judges the individual field again when its species field changes state, so an answer that arrived while the species was Open votes once another record touches the field ([UC-48 E9](../use-cases/UC-48.md)). The task that builds the species reaction takes this case. |
 | Left to other tasks: another species | The rule asks only whether the species field is Final, not whether it is Final on the species of the named individual ([UC-48 E2](../use-cases/UC-48.md), [D-286](../decisions.md#phase-2-requirements-september-to-november-2026)). An answer for «Bear 2» that arrived while the species was a bear still votes once the species field becomes Final as a puma. |
 | Left to other tasks: counted answers | The answers that wait out an Open species stay `counted = 1`, so `_COUNTING_ANSWERS` and `_APPEARANCES` of `service.py` still treat them as answers that count for a deletion and a merge. [UC-48 E9](../use-cases/UC-48.md) says they stop counting, and the task that builds the species reaction takes this case too. |
+| Left to other tasks: the individual's expert | The rule does not read `individual_needs_expert` yet, so annotators alone can make an individual Final. By default the individual field needs one expert among those who agree ([D-286](../decisions.md#phase-2-requirements-september-to-november-2026), [UC-48](../use-cases/UC-48.md)). |
+
+## How an expert reads the next animal, its candidates and the vote
+
+Six queries serve the screen of [UC-48](../use-cases/UC-48.md): the next animal to identify, its candidate individuals, the outcome and the standing of her answer, the status of an individual and the other track that she named it on. Each reads Annotation's own file, and Media and the Field register through their views, and writes nothing ([D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The pure rules live in `annotation/identifying.py` and the SQL in `annotation/identifying_reads.py`. The following table gives what each query does:
+
+| Query | What it does |
+|---|---|
+| `get_next_animal_to_identify` | Offers the first animal of her review batches and escalations whose individual field waits for her, in the order of the doubtful fields, with its species Final on a species that the organisation tells apart. A field that she set aside comes after the others ([UC-48 V5](../use-cases/UC-48.md)), and a sequence in repair offers no animal ([UC-48 E7](../use-cases/UC-48.md)). |
+| `list_candidate_individuals` | Lists the confirmed individuals of the animal's species that carry every characteristic she picked. Those seen at the animal's station come first, then the most recently seen, and those never seen come last ([D-450](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| `get_individual_outcome` | Gives her answer, the answers of the others with their authors and comments, and the standing. A person who has not answered gets none of them ([D-274](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| `get_field_standing` | Gives the state, the points of each option, the lead, the lead the rule asks and what the field still needs, which is nothing once it is Final ([D-235](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| `get_individual_status` | Says whether an individual is Proposed, Confirmed, Merged or Deleted, and the individual that a standing merge kept. |
+| `get_track_answered_with_individual` | Gives the other track of the sequence where her own current answer names the individual, or a code that a standing merge joins to it. Only her answers count ([D-274](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+
+The code decides the following points that the design leaves open. The planner may reopen each ([D-1114](../decisions.md#how-the-coding-runs)):
+
+| Point | What the code does |
+|---|---|
+| Views and flank | The views come from the `views_of` method of the media port, but no file records the flank of a view, so `MediaView.views_of` keeps its skeleton body. The running core cannot serve `get_next_animal_to_identify` until the planner says where the flank comes from. |
+| Species of the animal | The species is the one that the animal's species field became Final on. An animal whose species field is Open, or is Final on a species that the organisation does not tell apart, is offered to nobody and has no candidate ([UC-48 E9](../use-cases/UC-48.md), [D-286](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| Kind of an answer | The file keeps no kind of answer. An answer that names no individual is «not identifiable», one that names an individual still Proposed is a proposal that keeps its views, and any other is an individual of the catalogue. |
+| Earlier answers | They are the others' current answers that no coordinator discarded, counted or not, in the order their authors wrote them ([D-521](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| Her answer | Two answers that she saves before the first one arrives both stay Current. The outcome gives the one she wrote last ([D-371](../decisions.md#records-and-trust)). |
+| Status of a merged individual | `merged_into` is the individual that the merge in force kept, not the end of a chain of merges. |
+| Both known-individual queries | `list_known_individuals` and `list_candidate_individuals` share one reading of the catalogue, so one rule orders both. |
+
+The scenarios of [UC-48](../use-cases/UC-48.md) main, V4, V5, V6, E1, E4, E5 and E7 pass, and the following table gives what each other flow waits for:
+
+| Flows | What they wait for |
+|---|---|
+| V1, E9 | `list_individuals`, `get_individual_by_code` and `get_individual_detail` of [UC-49](../use-cases/UC-49.md), which keep their skeleton bodies. |
+| V2, V3 | Their step definitions, which no task wrote. |
+| V7 | The view behind the Desktop shell's `get_pending_work`, which shows the coordinators' list. |
+| E3 | A way for an annotator to name an individual in her batch, since `record_sequence_answers` names none. Then a Desktop shell reaction that sends the notice of a reopened field, and the view behind `get_pending_work`, which shows the coordinators' list. |
+| E2, E9, E10 | A reaction of the Desktop shell that sends the notice of an answer that stops counting, or of a time limit that passed. |
+| E8 | The coordinator's choice to have an animal answered from its remaining views, which has no operation. |
 
 ## How a coordinator shows the answers of a field on purpose
 

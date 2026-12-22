@@ -41,6 +41,7 @@ from pacha.shared_kernel.identifiers import (
     PersonId,
     SequenceId,
     SurveyId,
+    TrackId,
 )
 from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.values import ActivePerson, ArrivalKey, PersonReading, RoleHolder
@@ -619,6 +620,23 @@ class MediaReads(Protocol):
 
         Returns:
             Its media, first taken first.
+        """
+
+    def views_of(self, track: TrackId) -> list[dtos.AnimalView]:
+        """Give the views of an animal across its sequence, each with its flank and its file state.
+
+        The expert compares these views with the reference photos of each candidate individual.
+        The contract reads the flank through the view of Media (UC-48 main.2, D-1038). No file
+        records it yet, so the view waits for the planner's decision on where it comes from
+        (D-1114).
+
+        Steps that call it: get_next_animal_to_identify 3.1.
+
+        Args:
+            track: The animal's track.
+
+        Returns:
+            Its views, first taken first.
         """
 
     def summaries(self, sequence: SequenceId) -> list[dtos.MediaSummary]:

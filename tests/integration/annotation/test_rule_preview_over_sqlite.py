@@ -48,9 +48,11 @@ from pacha.shared_kernel.identifiers import (
 from pacha.shared_kernel.records import new_record_id
 from pacha.shared_kernel.values import ArrivalKey
 from tests.support.annotation import PartitionWorld
-from tests.support.annotation_founding import founding_record
+from tests.support.annotation_founding import ORGANISATION, founding_record
 from tests.support.assign_queries import seed_vote
 from tests.support.calibration_contract import CalibrationScene, calibration_of
+from tests.support.identification import left_and_right
+from tests.support.identification_queries import IdentifyingScene
 from tests.support.offer_scene import OfferScene
 from tests.support.rule_contract import bare_parameters, field_of
 from tests.support.rule_fields import AnsweredFields
@@ -201,6 +203,39 @@ def test_a_field_that_names_a_sensitive_species_leaves_final_beside_the_sensitiv
             asked=0.985,
         ),
     )
+
+
+def test_the_individual_of_a_newly_sensitive_species_shows_beside_the_sensitive_target(
+    tmp_path: Path,
+) -> None:
+    with PartitionWorld.open(tmp_path) as world:
+        scene = IdentifyingScene.take(world)
+        # The scene founded this organisation, whose rule the coordinator previews.
+        world.people.organisation = ORGANISATION
+        bear = scene.scene.individual("Bear 1", flanks=left_and_right())
+        scene.list_reference_photos()
+        for name in ("Ana", "Cleo", "Dora"):
+            scene.vote(scene.person(name, Role.ANNOTATOR), bear, role=Role.ANNOTATOR)
+        ((field,),) = world.rows(
+            "SELECT field FROM field_of_a_sequence WHERE id = ?", str(scene.scene.review.field)
+        )
+
+        # The proposed values mark the species, which the version in force does not. The sensitive
+        # target asks 4.18 points, above the 4.16 by which three annotators lead.
+        preview = world.service.get_rule_preview(
+            scene.person("Lia", Role.COORDINATOR),
+            bare_parameters(sensitive_species=frozenset({scene.scene.catalogue.species})),
+        )
+
+        assert (
+            FieldEffect(
+                sequence=scene.scene.sequence,
+                field=ObservationFieldId(uuid.UUID(str(field))),
+                sureness=0.9846,
+                asked=0.985,
+            )
+            in preview.effect.leaving_final
+        )
 
 
 def test_a_proposed_version_judges_after_a_version_that_arrived_at_the_same_instant(

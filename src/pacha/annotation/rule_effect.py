@@ -144,6 +144,8 @@ class _Judged:
         kind: The kind of its observation field.
         before: The state that the file holds.
         after: The judgement under the proposed version.
+        sensitive_animal: Whether it names the individual of an animal of a species that the
+            proposed version marks sensitive (D-727).
     """
 
     row: FieldOfASequenceId
@@ -152,6 +154,7 @@ class _Judged:
     kind: FieldKind
     before: FieldState
     after: FieldJudgement
+    sensitive_animal: bool
 
     @property
     def leaves_final(self) -> bool:
@@ -394,8 +397,8 @@ class RuleEffects:
             _FIELDS, (str(organisation),)
         ).fetchall():
             identifier = FieldOfASequenceId(uuid.UUID(str(row)))
-            after = proposed.judgement(identifier)
-            if after is None:
+            reading = proposed.reading(identifier)
+            if reading is None:
                 continue
             judged.append(
                 _Judged(
@@ -404,7 +407,8 @@ class RuleEffects:
                     ObservationFieldId(uuid.UUID(str(field))),
                     FieldKind(str(kind)),
                     FieldState(str(state)),
-                    after,
+                    reading.judgement,
+                    reading.sensitive_animal,
                 )
             )
         return judged
@@ -560,11 +564,11 @@ def _judged_after(
 
 
 def _field_effect(judged: _Judged, parameters: RuleParameters) -> FieldEffect:
-    # A field that names a sensitive species asks the sensitive target, every other field the
-    # ordinary one (D-741, D-948).
+    # A field that names a sensitive species asks the sensitive target (D-741, D-948), and so does
+    # the individual field of an animal of one (D-727). Every other field asks the ordinary one.
     asked = (
         parameters.sensitive_target
-        if judged.after.names_sensitive_species
+        if judged.after.names_sensitive_species or judged.sensitive_animal
         else parameters.ordinary_target
     )
     return FieldEffect(
