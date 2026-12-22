@@ -15,6 +15,7 @@ import { NOTICES_SCREEN } from '../screens/background-work/BackgroundWorkTools.t
 import { NoticesScreen } from '../screens/background-work/NoticesScreen.tsx';
 import { CamerasScreen } from '../screens/cameras/Cameras.tsx';
 import { CampaignsScreen } from '../screens/deployments/CampaignsScreen.tsx';
+import { ExportPackageScreen } from '../screens/export-package/ExportPackage.tsx';
 import { ImportCardScreen } from '../screens/import-card/ImportCardScreen.tsx';
 import { ModelsScreen } from '../screens/models/Models.tsx';
 import { ReviewScreen } from '../screens/review-field/ReviewScreen.tsx';
@@ -102,6 +103,13 @@ export const ROUTES: readonly ScreenRoute[] = [
     label: 'Tarjetas y medios',
     icon: <Glyph name="stack" />,
     Screen: ImportCardScreen,
+  },
+  {
+    id: screenId('exportar'),
+    group: ScreenGroup.Analyse,
+    label: 'Exportar',
+    icon: <Glyph name="upload" />,
+    Screen: ExportPackageScreen,
   },
   {
     id: screenId('modelos'),

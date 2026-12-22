@@ -38,6 +38,13 @@ export interface FieldFrameProps {
    * import, names each field for a screen reader and leaves the header to show the meaning.
    */
   readonly labelHidden?: boolean | undefined;
+  /**
+   * A few words after the label that say what the field takes, as «carpeta o unidad» does; the
+   * frames set them in the label's row. The control names `hintId` as a description.
+   */
+  readonly hint?: string | undefined;
+  /** The ID of the hint, which the control names as its description. */
+  readonly hintId?: string | undefined;
   /** The outcome of the screen's check of the value, if it ran. */
   readonly check?: FieldCheck | undefined;
   /** The control. */
@@ -56,6 +63,8 @@ export function FieldFrame({
   controlId,
   messageId,
   optional = false,
+  hint,
+  hintId,
   labelHidden = false,
   check,
   children,
@@ -67,6 +76,11 @@ export function FieldFrame({
           {label}
         </label>
         {optional ? <span className="field__optional">opcional</span> : null}
+        {hint === undefined ? null : (
+          <span className="field__optional" id={hintId}>
+            {hint}
+          </span>
+        )}
       </div>
       {children}
       {check?.kind === 'error' ? (
@@ -92,6 +106,8 @@ export interface TextFieldProps extends Omit<
   readonly label: string;
   /** Whether the person may leave the field empty. */
   readonly optional?: boolean | undefined;
+  /** A few words after the label that say what the field takes, as «carpeta o unidad» does. */
+  readonly hint?: string | undefined;
   /** The icon before the value, such as a folder for a path; the label carries the meaning. */
   readonly icon?: ReactNode;
   /** The outcome of the screen's check of the value, if it ran. */
@@ -111,6 +127,7 @@ export interface TextFieldProps extends Omit<
 export function TextField({
   label,
   optional = false,
+  hint,
   icon,
   check,
   disabled,
@@ -119,18 +136,24 @@ export function TextField({
 }: TextFieldProps): ReactNode {
   const controlId = useId();
   const messageId = useId();
+  const hintId = useId();
   const state = check?.kind ?? 'plain';
-  // A screen may describe the field with a hint of its own, such as «Con un nombre y un apellido
-  // basta.», and the check's message joins it, so a screen reader reads both with the field.
-  const descriptions = [describedBy, check === undefined ? undefined : messageId].filter(
-    (id) => id !== undefined && id !== '',
-  );
+  // A screen may describe the field with a note of its own, such as «Con un nombre y un apellido
+  // basta.», and the hint and the check's message join it, so a screen reader reads all of them
+  // with the field.
+  const descriptions = [
+    describedBy,
+    hint === undefined ? undefined : hintId,
+    check === undefined ? undefined : messageId,
+  ].filter((id) => id !== undefined && id !== '');
   return (
     <FieldFrame
       label={label}
       controlId={controlId}
       messageId={messageId}
       optional={optional}
+      hint={hint}
+      hintId={hintId}
       check={check}
     >
       <div
