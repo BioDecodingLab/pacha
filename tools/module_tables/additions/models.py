@@ -139,6 +139,13 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         "D-1091: the later of two records of one run decides its row",
         RECORD_ORDER,
     ),
+    # A result made on an offline computer arrives late, so the time of a run's latest record
+    # cannot say which of two results came first.
+    Addition(
+        "inference_run",
+        "D-926 and D-1091: the earliest result is the one whose record arrived first",
+        (optional("arrived_at", "TEXT", "Optional[DateTime] (D-1091): none while it waits"),),
+    ),
     Addition(
         "job_setting",
         "task Q-MD9 under D-1114: list_model_uses gives each use the time of its record (D-580), "

@@ -80,6 +80,7 @@ from tests.scenario_bindings.annotation.uc_02_complete import SEQUENCES, Complet
 from tests.scenario_bindings.annotation.uc_02_following import FollowingSteps
 from tests.scenario_bindings.annotation.uc_02_guide import GuideSteps
 from tests.scenario_bindings.annotation.uc_02_proposals import ProposalSteps
+from tests.scenario_bindings.annotation.uc_02_recompute import RecomputeSteps
 from tests.scenario_bindings.annotation.uc_02_repair import SEQUENCES as REPAIR_SEQUENCES
 from tests.scenario_bindings.annotation.uc_02_repair import RepairSteps
 from tests.scenario_bindings.annotation.uc_02_stretch import StretchSteps
@@ -104,6 +105,7 @@ _MINE: Final = frozenset(
         "V11",
         "V13",
         "V14",
+        "V16",
         "V18",
         "V19",
         "V20",
@@ -161,6 +163,7 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
         stretch: The steps of V13, which mark a stretch of a clip.
         following: The steps of V1, V7 and V14, where the filling model follows an animal.
         proposals: The steps of V5, which accept proposals and remove an animal.
+        recompute: The steps of V16, which make the proposals again on a brighter copy.
     """
 
     world: PartitionWorld
@@ -184,9 +187,11 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
     proposals: ProposalSteps = field(init=False)
     complete: CompleteSteps = field(init=False)
     repair: RepairSteps = field(init=False)
+    recompute: RecomputeSteps = field(init=False)
 
     def __post_init__(self) -> None:
-        """Make the steps of V5, V13, V18, V19, E1 and E14, over this world."""
+        """Make the steps of V5, V13, V16, V18, V19, E1 and E14, over this world."""
+        self.recompute = RecomputeSteps(self)
         self.complete = CompleteSteps(self)
         self.repair = RepairSteps(self)
         self.proposals = ProposalSteps(self)
@@ -264,7 +269,14 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
             step: The step to arrange.
         """
         _refuse_other_flows(step)
-        parts = (self.complete, self.repair, self.proposals, self.stretch, self.following)
+        parts = (
+            self.complete,
+            self.repair,
+            self.proposals,
+            self.stretch,
+            self.following,
+            self.recompute,
+        )
         if any(part.given(step) for part in parts):
             return
         text = step.text
@@ -514,6 +526,7 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
             self.stretch,
             self.following,
             self.proposals,
+            self.recompute,
         )
         if any(part.when(step) for part in parts):
             return
@@ -711,6 +724,7 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
             self.following,
             self.proposals,
             self.repair,
+            self.recompute,
         ):
             read = steps.then(step)
             if read is not None:

@@ -12,6 +12,7 @@ behind it. A body raises NotImplementedError until the task that builds the oper
 import dataclasses
 import datetime as dt
 import uuid
+from collections.abc import Callable, Iterable
 from typing import Final
 
 from pydantic import JsonValue
@@ -88,6 +89,9 @@ from pacha.models.rules import (
     unmapped_categories,
     validation_failures,
 )
+from pacha.models.run_plans import RunPlans
+from pacha.models.run_reads import RunReads
+from pacha.models.run_reports import RunReports
 from pacha.models.runs import (
     NamedModel,
     OrderedModel,
@@ -283,7 +287,12 @@ def _threshold_shown(stored: StoredSummary) -> float | None:
     return default_detection_threshold(stored.name, stored.version, stored.model_size)
 
 
-# pylint: disable-next=too-many-public-methods  # The design gives each method.
+def _every_sequence(sequences: list[SequenceId]) -> list[SequenceId]:
+    """Keep every sequence, since a plan also counts media that may still arrive (UC-33 E5)."""
+    return sequences
+
+
+# pylint: disable-next=too-many-public-methods,too-many-instance-attributes  # The design gives each method, and each group of reads is one attribute.
 class Models:
     """Runs the 157 operations of the catalog that Models and datasets owns.
 
@@ -307,6 +316,9 @@ class Models:
         self._reads = VersionReads(own)
         self._results = ResultReads(own)
         self._reports = VersionReports(self._reads, self._versions, ports.versions)
+        runs = RunReads(own)
+        self._run_reports = RunReports(runs, ports.run_views, ports.scopes, ports.job_kits)
+        self._run_plans = RunPlans(runs, ports.plan_views, ports.scopes, ports.room)
         self._ports = ports
 
     def _record(
@@ -410,17 +422,23 @@ class Models:
         return tuple(ordered)
 
     def _planned_runs(
-        self, request: InferenceRequest, models: tuple[OrderedModel, ...]
+        self,
+        request: InferenceRequest,
+        models: tuple[OrderedModel, ...],
+        readable: Callable[[list[SequenceId]], Iterable[SequenceId]],
     ) -> list[tuple[ScopedSequences, tuple[OrderedModel, ...]]]:
         """Plan one run for each part of the scope that holds a sequence to classify.
 
         Each model of the run gets the sequences of the part that lack its own usual result and
-        whose media PACHA holds, so a detector that already covered a sequence never runs on it
+        that ``readable`` keeps, so a detector that already covered a sequence never runs on it
         again (D-835, UC-33 E4.1, E7, E9). A part where no model has such a sequence gets no run.
 
         Args:
             request: What the person chose.
             models: The models of the run.
+            readable: Gives the sequences a run may take. A start keeps those whose media this
+                computer holds, and the plan keeps all of them, since missing media may still
+                arrive (UC-33 E5).
 
         Returns:
             Each part with the models of its run, each holding its own sequences.
@@ -434,12 +452,12 @@ class Models:
             # One look at the media of every sequence that some model lacks, since a part may
             # hold a survey of 100,000 sequences.
             wanted = list(dict.fromkeys(sequence for each in lacking.values() for sequence in each))
-            readable = set(self._ports.runs.readable(wanted))
+            kept = set(readable(wanted))
             given = tuple(
                 dataclasses.replace(
                     use,
                     sequences=tuple(
-                        sequence for sequence in lacking[use.model] if sequence in readable
+                        sequence for sequence in lacking[use.model] if sequence in kept
                     ),
                 )
                 for use in models
@@ -795,7 +813,8 @@ class Models:
             count: the number of runs with C18.state Failed that match the coverage, model and
                 period (UC-40 E2.1).
         """
-        raise NotImplementedError
+        del member  # The enforcement point admits only the roles of UC-40 (D-190).
+        return self._run_reports.failed_count(covered, model, period)
 
     def delete_dataset_version(self, member: PersonId, dataset_version: DatasetVersionId) -> None:
         """Deletes a dataset version that no training run, evaluation or package uses.
@@ -2056,7 +2075,8 @@ class Models:
             job_kit: the script for the HPC's job queue and whether the first sign-in is needed
                 (D-477).
         """
-        raise NotImplementedError
+        del request  # The kit is that of the run the person sent last (UC-33 V6.2).
+        return self._run_reports.job_kit_offer(member)
 
     def get_inference_plan(self, member: PersonId, request: InferenceRequest) -> InferencePlan:
         """Returns what the inference run would cover and which models it would use.
@@ -2089,7 +2109,9 @@ class Models:
             NothingLeftToClassify: Every sequence of the selection already carries the usual result
                 of every model of the run (UC-33 E9, UC-33 E7, D-835).
         """
-        raise NotImplementedError
+        models = self._models_of_plan(request.named_model)
+        planned = self._planned_runs(request, models, readable=_every_sequence)
+        return self._run_plans.plan(member, planned, models)
 
     def get_inference_run(
         self, member: PersonId, inference_run: InferenceRunId
@@ -2120,7 +2142,8 @@ class Models:
             queued_behind: the task before it in the queue of heavy tasks (BC7 view, D-1059).
             waiting_for_room: true when r.state is Waiting for room (C18.state).
         """
-        raise NotImplementedError
+        del member  # The enforcement point admits only the roles of UC-33 (D-190).
+        return self._run_reports.summary(inference_run)
 
     def get_interrupted_run_view(
         self, ml_practitioner: PersonId, training_run: TrainingRunId
@@ -2693,7 +2716,8 @@ class Models:
             room_free: the free room of this computer's store (BC5 view).
             parts_needed: the number of parts that fit the free room (UC-33 E2.2).
         """
-        raise NotImplementedError
+        del member  # The room is this computer's, whoever asks.
+        return self._run_plans.room(request.scope)
 
     def get_run_comparison(
         self, ml_practitioner: PersonId, training_runs: set[TrainingRunId]
@@ -3270,7 +3294,8 @@ class Models:
             queued_behind: the task before it in the queue of heavy tasks (BC7 view, D-1059).
             waiting_for_room: true when r.state is Waiting for room (C18.state).
         """
-        raise NotImplementedError
+        del member  # The enforcement point admits only the roles of UC-33 (D-190).
+        return self._run_reports.active()
 
     def list_automation_withdrawals(
         self, expert: PersonId, model: ModelId
@@ -3675,7 +3700,8 @@ class Models:
             model: the model of the plan whose usual result the sequence holds (A15, A17).
             made_at: when the proposals were made (envelope of the proposals' records, D-580).
         """
-        raise NotImplementedError
+        del member  # The enforcement point admits only the roles of UC-33 (D-190).
+        return self._run_plans.existing(request, self._models_of_plan(request.named_model))
 
     def list_freed_weights(self, member: PersonId) -> set[FreedWeights]:
         """Lists the weight files that the last deletion freed, with the space each freed.
@@ -3750,7 +3776,10 @@ class Models:
             ran_on: the name of the computer that ran the run, empty on that computer itself
                 (TaskView of BC7; UC-40 main.2, D-924).
         """
-        raise NotImplementedError
+        del member  # The enforcement point admits only the roles of UC-40 (D-190).
+        return self._run_reports.rows(
+            this_computer, covered, model, period, failed_included=failed_included
+        )
 
     def list_learned_fields(
         self, ml_practitioner: PersonId, training_runs: set[TrainingRunId]
@@ -3946,7 +3975,7 @@ class Models:
             input: r.usesBrighterCopy (C18.usesBrighterCopy): BrighterCopy when true, AsTaken
                 otherwise.
         """
-        raise NotImplementedError
+        return self._run_reports.recomputed(annotator, sequence)
 
     def list_registered_models(self, member: PersonId) -> list[RegisteredModelRow]:
         """Lists every model of the organisation, so that the actor selects one.
@@ -5253,7 +5282,7 @@ class Models:
         # start reads each model's state again before it records anything (D-853, D-370).
         if any(self._store.weights_retired(use.model) for use in models):
             raise ModelWeightsDeleted
-        planned = self._planned_runs(request, models)
+        planned = self._planned_runs(request, models, readable=self._ports.runs.readable)
         if not planned:
             message = "the plan holds no sequence to classify that PACHA can read (UC-33 E7, E9)"
             raise ValueError(message)

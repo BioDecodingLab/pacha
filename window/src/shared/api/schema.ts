@@ -26332,6 +26332,8 @@ export interface components {
         /**
          * InferenceRunSummary
          * @description Holds one inference run summary, an item of what list_active_inference_runs returns.
+         *
+         *     ``started_by`` is None for the run that PACHA starts after an import (D-856).
          */
         InferenceRunSummary: {
             /** Computer */
@@ -26348,11 +26350,8 @@ export interface components {
             models: string[];
             /** Queued Behind */
             queued_behind: string | null;
-            /**
-             * Started By
-             * Format: uuid
-             */
-            started_by: string;
+            /** Started By */
+            started_by: string | null;
             state: components["schemas"]["InferenceRunState"];
             stop_reason: components["schemas"]["StopReason"] | null;
             /** Waiting For Room */

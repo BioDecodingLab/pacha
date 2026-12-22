@@ -3,7 +3,7 @@
 The world is Models and datasets over its real file, with fakes for the model source, the cloud
 store, the free room, the fields' values and the hardware. The cloud store accepts each act at
 once, so a removal counts before the call returns. Flows V3, E3 and E10 wait for operations that
-no merged task builds (start_evaluation, get_inference_job_kit_offer, set_current_model), and
+no merged task builds (start_evaluation, get_job_kit_refusal, set_current_model), and
 the scenario runtime reports them pending before this world opens (D-1114).
 """
 

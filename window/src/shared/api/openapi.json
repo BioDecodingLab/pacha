@@ -28547,7 +28547,7 @@
       },
       "InferenceRunSummary": {
         "additionalProperties": false,
-        "description": "Holds one inference run summary, an item of what list_active_inference_runs returns.",
+        "description": "Holds one inference run summary, an item of what list_active_inference_runs returns.\n\n``started_by`` is None for the run that PACHA starts after an import (D-856).",
         "properties": {
           "computer": {
             "anyOf": [
@@ -28601,9 +28601,16 @@
             "title": "Queued Behind"
           },
           "started_by": {
-            "format": "uuid",
-            "title": "Started By",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started By"
           },
           "state": {
             "$ref": "#/components/schemas/InferenceRunState"

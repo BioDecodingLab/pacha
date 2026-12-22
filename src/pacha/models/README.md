@@ -32,6 +32,9 @@ the preview and the proposals of fixes, `version_reads.py` and
 `version_reports.py` read and build the reports of versions, `result_reads.py`
 and `results.py` read what the runs left for a card, and `scope_facts.py` holds
 the facts that only the other modules' views count.
+Four more files answer the queries of the screens of inference runs:
+`run_reads.py` reads the runs, `report_rules.py` holds the pure rules,
+`run_reports.py` builds the lists and `run_plans.py` plans a run.
 The worker itself lives in the package
 [`pacha_worker`](../../pacha_worker/README.md).
 

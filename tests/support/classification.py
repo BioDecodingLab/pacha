@@ -8,7 +8,7 @@ register and choose models belong to later tasks, so the rows go straight into t
 import contextlib
 import dataclasses
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from pathlib import Path, PurePosixPath
 from typing import Final, Protocol
 
@@ -153,21 +153,29 @@ class CardMaker(Protocol):
         """Make a record of the world's coordinator, dated by the world's clock."""
 
 
-def card_records(world: CardMaker, sizes: list[int], *, key: ComputerKeyId = KEY) -> ImportedCard:
+def card_records(
+    world: CardMaker,
+    sizes: list[int],
+    *,
+    key: ComputerKeyId = KEY,
+    sequences: Sequence[SequenceId] = (),
+) -> ImportedCard:
     """Make the records of a card's import and write each medium's copy into the store.
 
     Args:
         world: The world whose clock dates the records and whose store holds the copies.
         sizes: The number of media of each sequence.
         key: The key of the computer that made the records.
+        sequences: The identifiers of the sequences, one for each size, for a test whose other
+            module already knows them; new ones when empty.
 
     Returns:
         The card with its records, made but handed to no bus.
     """
     card = CardId(uuid.uuid4())
     imported = ImportedCard(card, [], {}, [])
-    for size in sizes:
-        sequence = SequenceId(uuid.uuid4())
+    for position, size in enumerate(sizes):
+        sequence = sequences[position] if sequences else SequenceId(uuid.uuid4())
         imported.sequences.append(sequence)
         imported.records.append(world.record("Sequence", {"id": str(sequence)}, key=key))
         imported.media[sequence] = []
