@@ -4802,6 +4802,9 @@ class FieldView(FrozenModel):
     """Holds the field view, a part of the sequence view."""
 
     field: ObservationFieldId
+    # The view merges a field's rows, one for each animal. open_field_answers takes those rows,
+    # and her screen reads them nowhere else (UC-37 main.2, D-744, D-1018, D-1114).
+    fields_of_a_sequence: frozenset[FieldOfASequenceId]
     state: FieldState
     answer_count: int
     answers_agree: bool | None

@@ -1,0 +1,461 @@
+/* The consensus rule page (frames 793:106668 and 793:107601, D-1117). */
+.rule-page {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: 28px 32px 40px;
+}
+
+.rule-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.rule-head > :first-child {
+  flex: 1 1 320px;
+}
+
+.rule-force {
+  padding: 12px 16px;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: 12px;
+  background: var(--color-neutros-superficie);
+}
+
+.rule-force p {
+  margin: 0;
+}
+
+.rule-force__label {
+  font: var(--text-etiqueta-12-seminegrita);
+  text-transform: uppercase;
+}
+
+.rule-force__version {
+  font: var(--text-titulo-20-seminegrita);
+}
+
+.rule-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rule-steps li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: 999px;
+  background: var(--color-neutros-superficie);
+}
+
+/* As frame 793:107601 draws them: a finished step carries a green tick, and the current one
+   is amber. */
+.rule-steps li[data-done] {
+  color: var(--color-estados-exito-tinta);
+}
+
+.rule-steps li[aria-current='step'] {
+  border-color: var(--color-marca-ambar-profundo);
+  background: var(--color-estados-aviso);
+  color: var(--color-estados-aviso-tinta);
+  font-weight: 600;
+}
+
+.rule-steps__number {
+  display: inline-flex;
+  width: 24px;
+  height: 24px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+}
+
+.rule-steps li[data-done] .rule-steps__number {
+  background: var(--color-estados-exito);
+}
+
+.rule-steps li[aria-current='step'] .rule-steps__number {
+  background: var(--color-marca-ambar);
+  color: var(--color-marca-tinta-sobre-ambar);
+}
+
+/* A glyph fills its parent, so each place that holds one gives it a size. */
+.rule-steps__number svg,
+.rule-chip svg,
+.rule-error svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+
+.rule-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 16px;
+}
+
+.rule-column {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.rule-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+  padding: 20px;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: 16px;
+  background: var(--color-neutros-superficie);
+}
+
+.rule-card > .badge {
+  align-self: flex-start;
+}
+
+.rule-card p,
+.rule-group p,
+.rule-param p {
+  margin: 0;
+}
+
+.rule-group {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.rule-group h3,
+.rule-group h4,
+.rule-param h4,
+.rule-card h2 {
+  margin: 0;
+}
+
+.rule-param {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.rule-param__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.rule-param__label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 600;
+}
+
+.rule-param__value {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* A value that her change replaces has an amber label and box, before she confirms it and after
+   the store stamps it (frames 793:107601 and 960:182873). The badge «antes …» beside it says the
+   same in words. */
+.rule-param--changed .rule-param__label {
+  color: var(--color-estados-aviso-tinta);
+}
+
+.rule-param--changed .rule-input {
+  border-color: var(--color-marca-ambar-profundo);
+}
+
+/* The frames draw this page's sliders in «Marca/hoja», 4.3:1 on white, and amber stays for the
+   one primary action (CODING_RULES, section 3). */
+.rule-param__slider .slider__range {
+  background: var(--color-marca-hoja);
+}
+
+.rule-param__slider .slider__thumb::before {
+  border-color: var(--color-marca-hoja);
+}
+
+/* The row's own label and input name the slider, so the slider's heading stays for assistive
+   technology and out of sight. */
+.rule-param__slider .slider__head {
+  position: absolute;
+  overflow: hidden;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.rule-param__marks,
+.rule-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.rule-param__marks--spread {
+  justify-content: space-between;
+}
+
+.rule-input {
+  width: 96px;
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 1px solid var(--color-neutros-tinta-2);
+  border-radius: 8px;
+  background: var(--color-neutros-superficie);
+  color: var(--color-neutros-tinta);
+  font: inherit;
+  text-align: right;
+}
+
+.rule-input[aria-invalid='true'] {
+  border: 2px solid var(--color-estados-error-tinta);
+}
+
+.rule-note {
+  display: block;
+  color: var(--color-neutros-tinta-2);
+  font: var(--text-etiqueta-12-regular);
+}
+
+.rule-error {
+  display: flex;
+  gap: 4px;
+  margin: 0;
+  color: var(--color-estados-error-tinta);
+}
+
+.rule-help {
+  display: inline-flex;
+  width: 24px;
+  height: 24px;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--color-neutros-tinta-2);
+  cursor: pointer;
+}
+
+.rule-help__content {
+  z-index: 20;
+  max-width: 320px;
+  padding: 12px 16px;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: 12px;
+  background: var(--color-neutros-superficie);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 16%);
+  color: var(--color-neutros-tinta);
+}
+
+.rule-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  align-items: end;
+  gap: 12px;
+}
+
+.rule-number {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.rule-chips,
+.rule-proposals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rule-proposals {
+  flex-direction: column;
+}
+
+.rule-chip {
+  display: inline-flex;
+  min-height: 32px;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  border: 1px solid var(--color-neutros-tinta-2);
+  border-radius: 999px;
+  background: var(--color-neutros-superficie);
+  color: var(--color-neutros-tinta);
+  font: inherit;
+  cursor: pointer;
+}
+
+.rule-chip--locked {
+  border-color: var(--color-estados-aviso-tinta);
+  background: var(--color-estados-aviso);
+  color: var(--color-estados-aviso-tinta);
+}
+
+.rule-proposal,
+.rule-stays {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: 12px;
+}
+
+.rule-vote {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+}
+
+.rule-vote > div {
+  display: grid;
+  grid-template-columns: minmax(96px, 1fr) minmax(0, 3fr);
+  gap: 8px;
+}
+
+.rule-vote dt {
+  font-weight: 600;
+}
+
+.rule-vote dd {
+  margin: 0;
+}
+
+/* The notice's button sits inside it at its right, as frames 795:107171 and 795:107553 draw
+   it, and goes under the text on a narrow window. */
+.rule-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.rule-notice > :first-child {
+  flex: 1 1 320px;
+}
+
+.rule-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  overflow: hidden;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: 12px;
+}
+
+.rule-table thead th {
+  background: var(--color-neutros-superficie-2);
+}
+
+.rule-table tbody tr:last-child > * {
+  border-bottom: 0;
+}
+
+/* The cards of the batches and of the stations, inside the effect's card (frames 793:107601
+   and 795:108533). */
+.rule-group--card {
+  padding: 16px;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: 12px;
+  background: var(--color-neutros-superficie-2);
+}
+
+.rule-table th,
+.rule-table td {
+  padding: 10px 8px;
+  border-bottom: 1px solid var(--color-neutros-linea);
+  text-align: left;
+  vertical-align: top;
+}
+
+.rule-lines {
+  margin: 0;
+  padding-left: 20px;
+}
+
+.rule-table td > .button {
+  margin-left: 8px;
+}
+
+/* Medium and narrow windows: the vote's card goes under the parameters (D-402). */
+@media (width < 1280px) {
+  .rule-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Narrow windows draw each row of a table as a card, its column named beside each value
+   (D-403). */
+@media (width < 1024px) {
+  .rule-page {
+    padding: 16px;
+  }
+
+  .rule-vote > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+
+  .rule-table {
+    border: 0;
+  }
+
+  .rule-table thead {
+    position: absolute;
+    overflow: hidden;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+  }
+
+  .rule-table tr {
+    display: block;
+    margin-bottom: 8px;
+    padding: 8px 12px;
+    border: 1px solid var(--color-neutros-linea);
+    border-radius: 12px;
+  }
+
+  .rule-table th,
+  .rule-table td {
+    display: block;
+    border: 0;
+    padding: 4px 0;
+  }
+
+  .rule-table td::before {
+    display: block;
+    content: attr(data-label);
+    font: var(--text-etiqueta-12-seminegrita);
+  }
+}

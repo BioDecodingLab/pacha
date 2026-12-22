@@ -14,6 +14,7 @@ import { Glyph } from '../components/icons.tsx';
 import { NOTICES_SCREEN } from '../screens/background-work/BackgroundWorkTools.tsx';
 import { NoticesScreen } from '../screens/background-work/NoticesScreen.tsx';
 import { CamerasScreen } from '../screens/cameras/Cameras.tsx';
+import { ConsensusRuleScreen } from '../screens/consensus-rule/ConsensusRule.tsx';
 import { CampaignsScreen } from '../screens/deployments/CampaignsScreen.tsx';
 import { ExportPackageScreen } from '../screens/export-package/ExportPackage.tsx';
 import { ImportCardScreen } from '../screens/import-card/ImportCardScreen.tsx';
@@ -56,6 +57,8 @@ export interface ScreenRoute {
    * for the entry «Modelos» (frame 60:4739); the label serves when absent.
    */
   readonly crumb?: string | undefined;
+  /** A level between the group and the screen in the trail, such as «Ajustes» (frame 793:106668). */
+  readonly section?: string | undefined;
   /** A decorative icon of 20 by 20 px; the label carries the meaning. */
   readonly icon: ReactNode;
   /** The screen, which reaches the core through useLocalApi. */
@@ -118,6 +121,14 @@ export const ROUTES: readonly ScreenRoute[] = [
     crumb: 'Registro',
     icon: <Glyph name="brain" />,
     Screen: ModelsScreen,
+  },
+  {
+    id: screenId('regla'),
+    group: ScreenGroup.Organisation,
+    section: 'Ajustes',
+    label: 'Regla de consenso',
+    icon: <Glyph name="gear" />,
+    Screen: ConsensusRuleScreen,
   },
   // The bell of the top bar opens the notices, and the Figma's sidebar has no entry for them
   // (frame 128:13338).
@@ -195,5 +206,9 @@ export class RouteTable {
  */
 export function trailOf(route: ScreenRoute): readonly Crumb[] {
   const screen: Crumb = { label: route.crumb ?? route.label };
-  return route.group === ScreenGroup.MyWork ? [screen] : [{ label: route.group }, screen];
+  if (route.group === ScreenGroup.MyWork) {
+    return [screen];
+  }
+  const section: Crumb[] = route.section === undefined ? [] : [{ label: route.section }];
+  return [{ label: route.group }, ...section, screen];
 }

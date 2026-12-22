@@ -21424,6 +21424,8 @@ export interface components {
              * Format: uuid
              */
             field: string;
+            /** Fields Of A Sequence */
+            fields_of_a_sequence: string[];
             /** Reasons */
             reasons: components["schemas"]["ReviewReason"][];
             /** Restricted */

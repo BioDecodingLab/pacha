@@ -100,6 +100,16 @@ describe('trailOf', () => {
     expect(trailOf(models)).toEqual([{ label: 'Modelos' }, { label: 'Registro' }]);
   });
 
+  it('puts a route’s section between its group and its name, as under «Ajustes»', () => {
+    const rule = { ...route('regla', ScreenGroup.Organisation, 'Regla'), section: 'Ajustes' };
+
+    expect(trailOf(rule)).toEqual([
+      { label: 'Organización' },
+      { label: 'Ajustes' },
+      { label: 'Regla' },
+    ]);
+  });
+
   it('gives the models screen its entry in the group «Modelos» and its crumb (frame 60:4739)', () => {
     const models = new RouteTable(ROUTES).find(screenId('modelos'));
 
