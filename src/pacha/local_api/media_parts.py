@@ -11,7 +11,6 @@ from pathlib import Path
 from pacha.local_api.composed_module import ComposedModule
 from pacha.local_api.handing_outbox import HandingOutbox
 from pacha.local_api.kept_work import AnnotationKeptWork
-from pacha.local_api.media_stand_ins import MediaPartsNotBuilt
 from pacha.local_api.media_stores import SignedInBackupPlaces, SignedInMediaCloud
 from pacha.local_api.store_check_start import store_check_start
 from pacha.media.adapters import ADAPTERS as MEDIA_ADAPTERS
@@ -92,7 +91,9 @@ def media_wiring(parts: ComposedModule) -> MediaService:
             AssignmentView(OwnerFile.of(parts.folder, Module.ANNOTATION)),
             BatchView(OwnerFile.of(parts.folder, Module.ANNOTATION)),
         ),
-        changes=MediaPartsNotBuilt(),
+        # The shell's file keeps the import tasks, so Media reads when a card's import started
+        # and which task imported an archive through the shell's view (D-1057; UC-14 V1.3, V9.4).
+        changes=MEDIA_ADAPTERS.changes(parts.folder),
         # Synchronisation registers each computer's key with its person, so Media reads whose
         # computer this is through its view, opened read-only (D-1057; UC-07 main.4).
         computers=ComputerView(OwnerFile.of(parts.folder, Module.SYNCHRONISATION)),

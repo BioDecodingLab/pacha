@@ -61,6 +61,7 @@ def test_both_name_the_task_of_the_card_s_import_and_its_empty_run(
 def test_both_refuse_a_card_whose_import_this_computer_never_listed(
     module_files: ModuleFiles, shell: ShellSetup
 ) -> None:
+    shell.work.start(TaskKind.IMPORT, shell.member, None, works_on=card_named("ST05_R4"))
     adapter, fake = _both(module_files.folder, shell)
 
     for work in (adapter, fake):

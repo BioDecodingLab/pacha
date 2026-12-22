@@ -889,10 +889,10 @@ class ChangeViews(Protocol):
             card_label: The card's name, from its folder.
 
         Returns:
-            The start of the latest import task of the card.
+            The start of the latest import task of the card, an archive's included.
 
         Raises:
-            LookupError: When this computer lists no import of the card.
+            UnknownIdentifierError: When this computer lists no import of the card.
         """
 
     def archive_task_of(self, source: ArchiveSource) -> TaskId:
@@ -902,10 +902,10 @@ class ChangeViews(Protocol):
             source: The archive.
 
         Returns:
-            The task.
+            The task of the archive's latest import.
 
         Raises:
-            LookupError: When this computer lists no import of the archive.
+            UnknownIdentifierError: When this computer lists no import of the archive.
         """
 
 

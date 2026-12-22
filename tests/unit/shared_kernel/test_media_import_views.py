@@ -3,8 +3,9 @@
 Each test arranges the owner's rows with ModuleFiles, then reads them through the view, which
 opens the owner's file read-only (D-1038, D-1057). The reads give the visits that may have taken
 a card out, the visits by identifier, a deployment by identifier, its survey's name, its camera's
-make and model, the control photos of the visits' entries, the visit that took a card out and
-the organisation's tolerance for the clock on arrival (UC-14 main.2, E4.1, E19).
+make and model, the control photos of the visits' entries, the visit that took a card out, the
+organisation's tolerance for the clock on arrival (UC-14 main.2, E4.1, E19) and the organisation's
+grouping interval for an archive's cards (UC-14 V9.3, D-260).
 """
 
 import datetime as dt
@@ -634,6 +635,26 @@ def test_the_tolerance_for_the_clock_on_arrival_is_the_organisation_s_own(
     found = view.get_arrival_tolerance()
 
     assert found == tolerance
+
+
+@pytest.mark.parametrize(
+    "interval",
+    [dt.timedelta(seconds=30), dt.timedelta(seconds=60)],
+    ids=["the default of 30 seconds", "another of 60 seconds"],
+)
+def test_the_grouping_interval_of_an_archive_s_cards_is_the_organisation_s_own(
+    module_files: ModuleFiles, interval: dt.timedelta
+) -> None:
+    module_files.arrange(
+        Module.SYNCHRONISATION,
+        "organisation",
+        {"id": str(_uuid(60)), "default_grouping_interval": interval},
+    )
+    view = OrganisationView(module_files.owner_file(Module.SYNCHRONISATION))
+
+    found = view.get_default_grouping_interval()
+
+    assert found == interval
 
 
 def test_a_data_folder_without_an_organisation_has_no_tolerance(tmp_path: Path) -> None:

@@ -289,7 +289,7 @@ from pacha.shared_kernel.identifiers import (
     TrackId,
     VisitId,
 )
-from pacha.shared_kernel.records import Record, folder_label
+from pacha.shared_kernel.records import Record, archive_named, folder_label
 from pacha.shared_kernel.values import Fingerprint, Interval
 from pacha.shared_kernel.views import Visit
 from pacha.shared_kernel.work import TaskProgress
@@ -977,14 +977,23 @@ class MediaService:
 
         Returns:
             Each field of the result and the data it comes from:
-            imported_cards: each card imported, with what get_card_import_result gives (UC-14 V9.4,
-                V10.2).
-            waiting_cards: cards with a problem that waits for her answer, such as ClockFailed,
-                OtherCameraFiles or FilesOutsidePeriod (UC-14 V9.4; D-684).
+            imported_cards: each card that this computer imported, with what get_card_import_result
+                gives (UC-14 V9.4, V10.2).
+            waiting_cards: the imported cards with a problem that waits for her answer, such as
+                ClockFailed, OtherCameraFiles or FilesOutsidePeriod (UC-14 V9.4; D-684).
             discarded_card: the card in progress that a cancel discarded whole (UC-14 V10.2).
             removed_files: files already copied that PACHA removed from the cloud store (UC-14
                 V10.2; D-574).
             task: the background task of the import (UC-50, BC7 view).
+
+        Raises:
+            shared_kernel.errors.InvalidInputError: The archive's folders cannot be read (MR14 in
+                docs/design/media.md).
+            shared_kernel.errors.UnknownIdentifierError: This computer never imported the archive
+                (MQ19).
+            media.errors.DeploymentChangedMeanwhile: The deployment of one of the imported cards
+                was deleted, or its dates changed so that it no longer holds the card (UC-14 E17).
+                The contract declares no exception, so the API's document leaves this one out.
         """
         tree = self._archive_tree(source)
         imported: list[CardImportResult] = []
@@ -997,6 +1006,11 @@ class MediaService:
             card = self._find_card(folder.name)
             if card is None or card.taken_out_at is None:
                 absent[Card.id_of(folder.name)] = folder
+                continue
+            # The archive skips a folder whose card another computer imported (UC-14 V9.2). This
+            # computer lists no import of that card, so the result shows it in neither list
+            # (MQ20 in docs/design/media.md).
+            if not self._lists_import_of(card):
                 continue
             imported.append(
                 self.get_card_import_result(coordinator, folder.folder, card.taken_out_at)
@@ -2670,8 +2684,14 @@ class MediaService:
         """
         # The task joins the list before the tree is read, which opens one photo per card folder,
         # so the coordinator sees it within a second (QA-9). The task counts whole cards, the
-        # units that a cancel keeps (UC-14 V10.2).
-        progress = self._ports.work.start(TaskKind.ARCHIVE_IMPORT, coordinator, None)
+        # units that a cancel keeps (UC-14 V10.2). The task names its archive, so the import's
+        # result finds the task by the archive (UC-14 V9.4; MQ19 in docs/design/media.md).
+        progress = self._ports.work.start(
+            TaskKind.ARCHIVE_IMPORT,
+            coordinator,
+            None,
+            works_on=archive_named(confirmation.source),
+        )
         with _showing_failure(progress):
             interval = self._ports.organisations.get_default_grouping_interval()
             tree = self._ports.source.read_tree(confirmation.source)
@@ -5310,6 +5330,14 @@ class MediaService:
                 return records.find_card(folder_label(card))
             row = CardRow.get_or_none(CardRow.id == str(card))
             return None if row is None else records.find_card(str(row.label))
+
+    def _lists_import_of(self, card: Card) -> bool:
+        """Tells whether an import of this computer, the card's own or an archive's, names it."""
+        try:
+            self._ports.changes.import_started_at(card.label)
+        except UnknownIdentifierError:
+            return False
+        return True
 
     def _new_files_of(
         self, files: list[CardFile], confirmation: CardImportConfirmation
