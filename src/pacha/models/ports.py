@@ -19,12 +19,14 @@ from pacha.shared_kernel.dtos import (
     DownloadOutcome,
     HardwareNeed,
     InferenceScope,
+    JobKit,
     ModelToImport,
     MovedMedia,
     PrioritisationScope,
     SequenceLabel,
+    TrackProposalView,
 )
-from pacha.shared_kernel.enumerations import Role
+from pacha.shared_kernel.enumerations import Hardware, LeftOutReason, Role
 from pacha.shared_kernel.identifiers import (
     BatchId,
     CardId,
@@ -41,6 +43,7 @@ from pacha.shared_kernel.identifiers import (
     PersonId,
     SequenceId,
     StationId,
+    SurveyId,
     TrainingRunId,
 )
 from pacha.shared_kernel.records import Record
@@ -688,6 +691,215 @@ class SequenceViews(Protocol):
         """
 
 
+type HeavyRun = TrainingRunId | EvaluationId | InferenceRunId
+"""A run that takes this computer's hardware and waits in one queue for it (D-255)."""
+
+
+@dataclass(frozen=True, slots=True)
+class ShellRun:
+    """What the Desktop shell knows of one inference run's task (BC7, D-1059).
+
+    Attributes:
+        computer: The computer that runs or ran the run.
+        computer_name: That computer's name.
+        sequences_done: The sequences that the run has finished.
+        estimated_end: When the run should end, or None before an estimate.
+        queued_behind: The run ahead of it in the queue of heavy tasks, or None.
+    """
+
+    computer: ComputerKeyId
+    computer_name: str
+    sequences_done: int
+    estimated_end: dt.datetime | None
+    queued_behind: HeavyRun | None
+
+
+class RunViews(Protocol):
+    """What the reports on inference runs read from the modules that own it (D-1038).
+
+    TaskView of the Desktop shell holds each run's task, CardView, DeploymentView, SurveyView and
+    BatchView hold the names, PeopleView the people and Annotation's ProposalView the proposals.
+    """
+
+    def shell_run(self, run: InferenceRunId) -> ShellRun | None:
+        """Give what the shell knows of a run's task.
+
+        Args:
+            run: The run.
+
+        Returns:
+            The task's facts, or None when no task of the run is known.
+        """
+
+    def card_names(self, cards: Collection[CardId]) -> list[str]:
+        """Give the names of cards.
+
+        Args:
+            cards: Cards that Media holds.
+
+        Returns:
+            One name for each card.
+        """
+
+    def deployment_names(self, deployments: Collection[DeploymentId]) -> list[str]:
+        """Give the names of deployments.
+
+        Args:
+            deployments: Deployments that the Field register holds.
+
+        Returns:
+            One name for each deployment.
+        """
+
+    def survey_name(self, survey: SurveyId) -> str:
+        """Give the name of a survey.
+
+        Args:
+            survey: A survey that the Field register holds.
+
+        Returns:
+            Its name.
+        """
+
+    def batch_codes(self, batches: Collection[BatchId]) -> list[str]:
+        """Give the codes of batches.
+
+        Args:
+            batches: Batches that Annotation holds.
+
+        Returns:
+            One code for each batch.
+        """
+
+    def display_name(self, person: PersonId) -> str:
+        """Give the name that PACHA shows beside a person's work.
+
+        Args:
+            person: A person whom the organisation holds.
+
+        Returns:
+            The person's display name.
+        """
+
+    def proposed_sequences(self, run: InferenceRunId) -> frozenset[SequenceId]:
+        """List the sequences that hold a proposal that a run wrote (A17).
+
+        Args:
+            run: A finished run.
+
+        Returns:
+            The sequences.
+        """
+
+    def track_proposals(self, run: InferenceRunId, sequence: SequenceId) -> list[TrackProposalView]:
+        """List what a run proposed on each track of a sequence (A17, A15).
+
+        Args:
+            run: A finished run.
+            sequence: A sequence of the run.
+
+        Returns:
+            The proposals, in the order of the tracks.
+        """
+
+
+@dataclass(frozen=True, slots=True)
+class PlanSettings:
+    """The settings and hardware that a plan of inference runs shows.
+
+    Attributes:
+        hardware: What this computer gives a run (BC7).
+        time_limit: The organisation's time limit for a run (BC2).
+        frame_stride: The coordinator's frame stride for clips, or None when none is set (BC2).
+    """
+
+    hardware: Hardware
+    time_limit: dt.timedelta
+    frame_stride: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class ScopeMedium:
+    """One medium of a sequence that a person chose to run the models on (BC5).
+
+    Attributes:
+        medium: The medium.
+        sequence: Its sequence.
+        size: Its size in megabytes, the unit of ``StoreRoom.free_room``.
+        left_out: Why no run reads it, such as a failed check or the bin, or None (D-956).
+    """
+
+    medium: MediaId
+    sequence: SequenceId
+    size: float
+    left_out: LeftOutReason | None = None
+
+
+class PlanViews(Protocol):
+    """What a plan of inference runs reads from Media, the shell and Synchronisation (D-1038)."""
+
+    def settings(self) -> PlanSettings:
+        """Give the hardware of this computer and the organisation's settings of runs.
+
+        Returns:
+            The settings.
+        """
+
+    def media_of(self, sequences: Sequence[SequenceId]) -> list[ScopeMedium]:
+        """List the media of sequences, the left-out ones included.
+
+        Args:
+            sequences: The sequences.
+
+        Returns:
+            Their media.
+        """
+
+    def estimated_time(self, detector: ModelId, media: int) -> dt.timedelta:
+        """Estimate a detector's time here, timing the detector first if needed (UC-26 E4).
+
+        Args:
+            detector: The detector.
+            media: The number of media.
+
+        Returns:
+            The estimate.
+        """
+
+    def queue_tail(self) -> HeavyRun | None:
+        """Give the run that a new run would wait behind.
+
+        Returns:
+            The last run in the queue or the one that holds the hardware, or None when a new run
+            would start at once (D-255).
+        """
+
+    def opens_restricted_folder(self, member: PersonId) -> bool:
+        """Tell whether a person's storage account opens a restricted folder (D-955).
+
+        Args:
+            member: The person.
+
+        Returns:
+            True when the account opens the coordinators' folder or the third folder, so PACHA
+            refuses the person a job kit (UC-33 E11).
+        """
+
+
+class JobKitReader(Protocol):
+    """Gives the job kit of a run sent to an HPC, so a test plugs in a fake (D-477)."""
+
+    def kit_of(self, run: InferenceRunId) -> JobKit:
+        """Give the job kit of a run.
+
+        Args:
+            run: A run that is out on an HPC.
+
+        Returns:
+            The script and whether the first sign-in is needed.
+        """
+
+
 @dataclass(frozen=True, kw_only=True)
 # pylint: disable-next=too-many-instance-attributes  # One port per outside service of the design.
 class ModelsPorts:
@@ -710,6 +922,9 @@ class ModelsPorts:
         datasets: What a dataset version takes from the other modules and the settings.
         versions: What the reads of a version take from the views of the other modules.
         sequences: The sequences, cards and batches that the queries on results read.
+        run_views: The tasks, names and proposals that the reports on inference runs read.
+        plan_views: The media, settings and estimates that a plan of inference runs reads.
+        job_kits: The job kits of the runs sent to an HPC.
     """
 
     outbox: Outbox
@@ -728,3 +943,6 @@ class ModelsPorts:
     datasets: DatasetSources
     versions: VersionViews
     sequences: SequenceViews
+    run_views: RunViews
+    plan_views: PlanViews
+    job_kits: JobKitReader

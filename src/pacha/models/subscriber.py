@@ -236,13 +236,12 @@ class ScopedRunRecorded:
         self._own = own
 
     def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
-        """Write the run's row from the later of its two records, then its links.
+        """Write the run's row from the later of its two records, its links and its arrival.
 
         Args:
             record: An InferenceRun record; its verdict is None while it waits.
             arrival: The record's arrival key, or None while it waits.
         """
-        del arrival  # The rows follow from the record's body and time alone.
         body = _read(InferenceRunBody, record)
         if body is None:
             return
@@ -267,9 +266,18 @@ class ScopedRunRecorded:
             "INSERT OR IGNORE INTO run_sequence (inference_run, sequence) VALUES (?, ?)",
             [(run, str(sequence)) for sequence in body.sent_sequences],
         )
-        if self._holds_later(run, record, body):
-            return
-        connection.execute(
+        if not self._holds_later(run, record, body):
+            self._write_row(run, record, body)
+        if arrival is not None:
+            # Only the arrival of the record that the row holds counts, since the record that
+            # started a run can arrive after the one that finished it (D-926, D-1091).
+            connection.execute(
+                "UPDATE inference_run SET arrived_at = ? WHERE id = ? AND record = ?",
+                (to_column(arrival.stamp), run, str(record.identifier)),
+            )
+
+    def _write_row(self, run: str, record: Record, body: InferenceRunBody) -> None:
+        self._own.connection.execute(
             "INSERT OR REPLACE INTO inference_run (id, state, period, stop_reason,"
             " uses_usual_settings, uses_brighter_copy, media_not_read, batch, deployments,"
             " survey, cards, covered_sequences, started_by, recorded_at, record)"

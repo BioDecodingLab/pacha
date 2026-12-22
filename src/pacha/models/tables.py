@@ -328,7 +328,8 @@ TABLES: Final = Tables(
             '  "covered_sequences" TEXT NOT NULL, -- frozenset[SequenceId]\n'
             '  "started_by" TEXT, -- Optional[PersonId]\n'
             '  "recorded_at" TEXT NOT NULL, -- DateTime (D-371): its latest record\n'
-            '  "record" TEXT NOT NULL -- RecordId: that record, which breaks a tie of times\n'
+            '  "record" TEXT NOT NULL, -- RecordId: that record, which breaks a tie of times\n'
+            '  "arrived_at" TEXT -- Optional[DateTime] (D-1091): none while it waits\n'
             ") STRICT"
         ),
         (

@@ -76,6 +76,7 @@ from tests.support.bus import History, Waiting, arrival
 from tests.support.classification import ImportedCard, card_records
 from tests.support.clock import FakeClock
 from tests.support.desktop_shell import ShellSetup, shell_in
+from tests.support.run_views import FakeRunViews
 from tests.support.version_views import FakeSequenceViews, FakeVersionViews
 from tests.support.worker import FakeWorker
 
@@ -424,6 +425,7 @@ class _Fakes:
     sources: FakeSources = dataclasses.field(default_factory=FakeSources)
     versions: FakeVersionViews = dataclasses.field(default_factory=FakeVersionViews)
     sequence_views: FakeSequenceViews = dataclasses.field(default_factory=FakeSequenceViews)
+    run_views: FakeRunViews = dataclasses.field(default_factory=FakeRunViews)
 
 
 def _recording(own: OwnFile, *, accepting: bool) -> tuple[History, FakeOutbox, FakeClock]:
@@ -480,6 +482,7 @@ class ModelsWorld:
         sources: The settings and the scope content of the dataset versions.
         versions: The views that a version's reads take: authors, fields, stations and media.
         sequence_views: The sequences, cards, batches and proposals behind the results.
+        run_views: The tasks, names, media and kits behind the queries on inference runs.
     """
 
     folder: Path
@@ -504,6 +507,7 @@ class ModelsWorld:
     sources: FakeSources
     versions: FakeVersionViews
     sequence_views: FakeSequenceViews
+    run_views: FakeRunViews
 
     @classmethod
     @contextlib.contextmanager
@@ -550,6 +554,9 @@ class ModelsWorld:
                 datasets=fakes.sources,
                 versions=fakes.versions,
                 sequences=fakes.sequence_views,
+                run_views=fakes.run_views,
+                plan_views=fakes.run_views,
+                job_kits=fakes.run_views,
             )
             yield cls(
                 folder,
@@ -574,6 +581,7 @@ class ModelsWorld:
                 fakes.sources,
                 fakes.versions,
                 fakes.sequence_views,
+                fakes.run_views,
             )
 
     def restart(self) -> None:

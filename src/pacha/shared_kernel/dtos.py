@@ -5320,7 +5320,10 @@ class InferenceScope(FrozenModel):
 
 
 class InferenceRunSummary(FrozenModel):
-    """Holds one inference run summary, an item of what list_active_inference_runs returns."""
+    """Holds one inference run summary, an item of what list_active_inference_runs returns.
+
+    ``started_by`` is None for the run that PACHA starts after an import (D-856).
+    """
 
     inference_run: InferenceRunId
     state: InferenceRunState
@@ -5328,7 +5331,7 @@ class InferenceRunSummary(FrozenModel):
     models: tuple[ModelId, ...]
     estimated_end: dt.datetime | None
     stop_reason: StopReason | None
-    started_by: PersonId
+    started_by: PersonId | None
     computer: str | None
     queued_behind: TrainingRunId | EvaluationId | InferenceRunId | None
     waiting_for_room: bool
