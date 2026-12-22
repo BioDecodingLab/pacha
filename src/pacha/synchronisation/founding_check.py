@@ -81,6 +81,7 @@ def founding_record_in(content: bytes) -> FoundingRecordReading | None:
             organisation=body.organisation,
             organisation_name=_organisation_name(records, body.organisation),
             signature_valid=named is not None,
+            founder_key=bytes.fromhex(body.computer_public_key),
         )
     return None
 

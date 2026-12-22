@@ -126,6 +126,7 @@ from pacha.synchronisation.exchange_reports import (
 )
 from pacha.synchronisation.exchange_sources import ExchangeRun
 from pacha.synchronisation.exchange_store import ExchangeOutcome, ExchangeStore
+from pacha.synchronisation.joining import FoldersToJoin, JoinableFolder
 from pacha.synchronisation.key_trust import (
     founder_key,
     refused,
@@ -136,6 +137,7 @@ from pacha.synchronisation.key_trust import (
 from pacha.synchronisation.ports import (
     CloudStoreError,
     DiskLockPort,
+    PersonFileMatch,
     PersonFiles,
     SecretStore,
     SecretStoreError,
@@ -297,6 +299,20 @@ class _Leftover:
         return self.place, folder_name_of(self.organisation_name)
 
 
+@dataclass(frozen=True, slots=True)
+class _ContactMatch:
+    """Whom a contact names, in this computer's rows and in the shared person files (D-770).
+
+    Attributes:
+        known: The person who has a row here and is not anonymised, or None.
+        unarrived: The newest matching file of a person whose records have not reached this
+            computer; None when ``known`` answers or no such file matches.
+    """
+
+    known: Person | None
+    unarrived: PersonFileMatch | None = None
+
+
 # pylint: disable-next=too-many-public-methods  # The design gives each method.
 class Synchronisation:
     """Runs the 63 operations of the catalog that Synchronisation and membership owns.
@@ -328,6 +344,13 @@ class Synchronisation:
         # refusal in memory until an exchange runs, and the first exchange after a start finds
         # the file again (UC-10 E12, D-581).
         self._new_key_needed = False
+        # The folders that the sign-up queries showed, so that sign_up joins through the folder
+        # whose founding record the join code matched (UC-44 main.2, E12).
+        self._folders_to_join = FoldersToJoin(collaborators.storage)
+        # The people whose files a sign-up sent to the store since this core started. The store may
+        # keep such a file although its answer never came, and on a network drive no account tells
+        # that the file is her own when she tries again (UC-44 E3, E6).
+        self._people_with_files_from_here: set[PersonId] = set()
 
     def anonymise_person(self, coordinator: PersonId, person: PersonId) -> None:
         """Anonymises a person: her name and contact go, her answers stay.
@@ -1380,7 +1403,8 @@ class Synchronisation:
             shared_by: the person who shared the folder, as the storage reports it.
         """
         folder = self._collaborators.storage.folder_at(DriveFolder(drive_folder))
-        return None if folder is None else _organisation_found(folder)
+        # A network drive has no accounts, so the folder is noted under none (UC-44 E3, D-812).
+        return None if folder is None else self._folders_to_join.show(None, folder)
 
     def get_outbox_summary(self, member: PersonId) -> OutboxSummary:
         """Returns the answers that wait to be sent and how long this computer has been offline.
@@ -1662,8 +1686,8 @@ class Synchronisation:
             commitment_text: the text of the confidentiality commitment that the organisation wrote
                 (D-959).
         """
-        self._find_joined_organisation(organisation)
-        a_person = self._find_person_by_account(storage_account)
+        joined = self._find_joined_organisation(organisation)
+        a_person = self._find_person_by_account(storage_account, joined)
         return SignUpPrefill(
             suggested_full_name=None if a_person is None else a_person.full_name,
             recorded_by_coordinator=a_person is not None,
@@ -1698,7 +1722,7 @@ class Synchronisation:
             computer_key: the ComputerKey of this computer registered under her (strike S10).
         """
         joined = self._find_joined_organisation(organisation)
-        a_person = self._signed_up_person(storage_account)
+        a_person = self._signed_up_person(storage_account, joined)
         with self._own.transaction() as connection:
             roles = MembershipRows(connection).roles_in_force(
                 a_person, self._collaborators.clock.now()
@@ -1723,10 +1747,11 @@ class Synchronisation:
             from the operating system's secure store (UC-44 post, D-885).
 
         Returns:
-            None in four cases: before a founding or a sign-up; while the login's account names
-            someone who holds no key here; when the account names nobody and the login holds keys
-            of several people; and for an anonymised person. Otherwise each field of the result
-            and the data it comes from:
+            None in four cases: before the organisation's record is here, as before a founding and
+            after a sign-up until an exchange brings it; while the login's account names someone
+            who holds no key here; when the account names nobody and the login holds keys of
+            several people; and for an anonymised person. Otherwise each field of the result and
+            the data it comes from:
             organisation: the organisation of this computer's store, one for each local store
                 (D-776).
             organisation_name: the organisation's name.
@@ -2017,7 +2042,7 @@ class Synchronisation:
             found
             for folder in self._collaborators.storage.folders_shared_with(storage_account)
             if self._founding_record_matches(folder, join_codes)
-            and (found := _organisation_found(folder)) is not None
+            and (found := self._folders_to_join.show(storage_account, folder)) is not None
         ]
 
     def list_organisations_offered(self, person: PersonId) -> list[OrganisationFound]:
@@ -2245,13 +2270,13 @@ class Synchronisation:
             ComputerLoginInUse: Another person, or another storage account, already uses PACHA under
                 this computer login (UC-44 E7).
         """
-        # Step 2 of the use case found the organisation by its founding record, and this computer
-        # holds that organisation's rows only (P2). No record keeps a person's PACHA user name or
-        # password, so nothing here or in the countersigning check can judge the credentials of
-        # a network drive yet (P4, D-1003); the design page lists this open point.
-        del organisation, credentials
+        # No record keeps a person's PACHA user name or password, so nothing here or in the
+        # countersigning check can judge the credentials of a network drive yet (P4, D-1003);
+        # the design page lists this open point.
+        del credentials
         collaborators = self._collaborators
-        a_person = self._find_person_by_account(storage_account)
+        joined = self._find_joined_organisation(organisation)
+        a_person = self._find_person_by_account(storage_account, joined)
         login = LocalLogin(
             self._people_with_a_key_here,
             lambda _account: None if a_person is None else a_person.id,
@@ -2476,9 +2501,13 @@ class Synchronisation:
                 this computer login (UC-44 E7).
         """
         collaborators = self._collaborators
-        a_person = self._find_person_by_account(storage_account)
+        # The folder comes first, since the person files and every later write lie in it.
+        organisation = self._join_organisation(storage_account, request.organisation)
+        a_person = self._find_person_by_account(storage_account, organisation)
         taken = self._find_person_with_display_name(request.display_name)
         if taken is not None and (a_person is None or taken.id != a_person.id):
+            raise errors.DisplayNameInUse(request.display_name)
+        if self._is_used_in_person_files(request.display_name, storage_account):
             raise errors.DisplayNameInUse(request.display_name)
         login = LocalLogin(
             self._people_with_a_key_here,
@@ -2487,7 +2516,6 @@ class Synchronisation:
         )
         if login.holds_another(storage_account):
             raise errors.ComputerLoginInUse(str(storage_account))
-        organisation = self._find_organisation()
         clock = collaborators.clock
         if a_person is None:
             member = organisation.enrol(
@@ -2498,8 +2526,13 @@ class Synchronisation:
         key = ComputerKey.create(member.id, clock=clock)
         # The outside effects come before the records, so a store or a secure store that refuses
         # leaves PACHA with no record of a person whose file or key does not exist (B1 of sign_up,
-        # D-370). The contact of her file is the account that the storage confirmed: for a person
-        # that nobody recorded it is the contact (UC-44 main.3).
+        # D-370). The key comes before the file: after a refused key no record names the person, so
+        # nothing would erase her file, and her display name would stay taken (UC-44 E6, D-770).
+        collaborators.secrets.store_key(key)
+        # The note comes before the write, since a store that fails may have kept the file.
+        self._people_with_files_from_here.add(member.id)
+        # The contact of her file is the account that the storage confirmed: for a person that
+        # nobody recorded it is the contact (UC-44 main.3).
         collaborators.storage.write_person_file(
             PersonFiles(
                 person=member.id,
@@ -2508,7 +2541,6 @@ class Synchronisation:
                 contact=None if storage_account is None else str(storage_account),
             )
         )
-        collaborators.secrets.store_key(key)
         # A later start offers her the folders that other organisations share with the account of
         # her login, so the login keeps the account that she joined with (UC-44 V6.1, D-776).
         self._keep_login_account(storage_account)
@@ -2523,6 +2555,7 @@ class Synchronisation:
         collaborators.bus.hand_on_waiting(made)
         with self._own.transaction() as connection:
             MembershipRows(connection).keep_full_name(member.id, request.full_name)
+        self._run_first_exchange(member.id)
 
     def synchronise(
         self, member: PersonId, trigger: SynchronisationTrigger, scope: SynchronisationScope
@@ -2911,10 +2944,23 @@ class Synchronisation:
         The rows hold a contact only where this computer typed it. No record carries a contact
         (D-770), so a member who signed up herself, or whom another coordinator's computer
         recorded, has none here. Her file in the shared folder still holds the fingerprint of her
-        account, which the storage port matches, so the lookup falls back to it, and gives her the
-        full name of that file where her row holds none. The lookup takes the first matching
-        person who has a row here and is not anonymised, so it finds nobody for a person whose
-        records have not reached this computer yet.
+        account, so ``_match_contact`` falls back to it. The lookup finds nobody for a person
+        whose records have not reached this computer yet.
+
+        Raises:
+            CloudStoreError: When the rows hold no match and the store does not answer.
+        """
+        return self._match_contact(contact).known
+
+    def _match_contact(self, contact: str) -> _ContactMatch:
+        """Find whom a contact names, in the rows first and then in the shared person files.
+
+        Steps that call it: those of ``_find_person_by_contact`` and ``_find_person_by_account``.
+
+        The match takes the first person of the files who has a row here and is not anonymised,
+        with the full name of her file where her row holds none. Failing her, the match keeps the
+        newest file whose person has no record here, since a person who returned after a removal
+        left an older file behind.
 
         Raises:
             CloudStoreError: When the rows hold no match and the store does not answer.
@@ -2922,15 +2968,22 @@ class Synchronisation:
         with self._own.transaction() as connection:
             held = MembershipRows(connection).person_by_contact(contact)
         if held is not None:
-            return held
+            return _ContactMatch(held)
+        unarrived: PersonFileMatch | None = None
         for named in self._collaborators.storage.people_of_account(StorageAccountId(contact)):
             with self._own.transaction() as connection:
-                found = MembershipRows(connection).person(named.person)
-            if found is None or found.get_anonymised():
+                rows = MembershipRows(connection)
+                found, removed = rows.person(named.person), rows.is_removed(named.person)
+            if removed or (found is not None and found.get_anonymised()):
                 # Deleting a person removes her row and anonymising erases her contact, both for
                 # good, and she returns as a new person (D-770). Her old file goes only once the
                 # record of the act arrives, so until then it still matches her account, and the
                 # next file may name the person she became.
+                continue
+            if found is None:
+                # An identifier starts with the time of its making, so the greater is the newer.
+                if unarrived is None or named.person > unarrived.person:
+                    unarrived = named
                 continue
             if found.full_name is None and named.full_name is not None:
                 # No record carries a full name (D-770), so a computer that holds only her
@@ -2939,19 +2992,20 @@ class Synchronisation:
                 # over a later rewrite of the file, because every other query of this computer
                 # reads the row, and one computer shows one name for her.
                 found.take_full_name(named.full_name)
-            return found
-        return None
+            return _ContactMatch(found)
+        return _ContactMatch(None, unarrived)
 
     def _find_organisation(self) -> Organisation:
         """Basic query: returns stored data and changes nothing.
 
-        Steps that call it: create_person 3, delete_person 6 and sign_up 5.
+        Steps that call it: create_person 3, delete_person 6 and sign_up 5 (through
+        ``_join_organisation``, once the store holds the organisation).
         """
         with self._own.transaction() as connection:
             organisation = MembershipRows(connection).organisation()
         if organisation is None:
-            # P2 of sign_up makes the caller name an organisation that list_organisations_found
-            # returned, so a store without one means the caller broke it (UC-44 main.2; D-776).
+            # Every caller but sign_up acts inside an organisation that this store holds, so a
+            # store without one means that the caller broke its precondition (D-776).
             message = "no organisation is founded or joined in this store"
             raise UnknownIdentifierError(message)
         return organisation
@@ -3016,17 +3070,44 @@ class Synchronisation:
             raise UnknownIdentifierError(message)
         return found
 
-    def _find_person_by_account(self, storage_account: StorageAccountId | None) -> Person | None:
+    def _find_person_by_account(
+        self, storage_account: StorageAccountId | None, organisation: Organisation
+    ) -> Person | None:
         """Basic query: returns stored data and changes nothing.
 
         Steps that call it: sign_up 2, register_computer_key 2, get_sign_up_prefill 2 and
         get_sign_up_result 2.
 
-        A storage with no accounts gives no account, and no person matches it.
+        A storage with no accounts gives no account, and no person matches it. The person of a
+        matching file is hers also before the coordinator's Person record reaches this computer,
+        as on every new computer, so a sign-up never makes a second person (UC-44 main.3, D-770).
+
+        Args:
+            storage_account: The account that the storage confirmed, or None.
+            organisation: The organisation whose shared folder holds the files.
+
+        Returns:
+            The person, or None when no row and no file matches. A person known from her file
+            alone holds its full name, and her records bring the rest later.
+
+        Raises:
+            CloudStoreError: When the rows hold no match and the store does not answer.
         """
         if storage_account is None:
             return None
-        return self._find_person_by_contact(storage_account)
+        match = self._match_contact(storage_account)
+        if match.known is not None or match.unarrived is None:
+            return match.known
+        return Person(
+            match.unarrived.person,
+            match.unarrived.full_name,
+            contact=None,
+            display_name=None,
+            # Her file holds no language, so she starts with PACHA's until she chooses (D-775).
+            language=InterfaceLanguage.ENGLISH,
+            organisation=organisation,
+            specialties=frozenset(),
+        )
 
     def _find_person_with_display_name(
         self, display_name: str, *, other_than: PersonId | None = None
@@ -3044,6 +3125,52 @@ class Synchronisation:
             return MembershipRows(connection).person_with_display_name(
                 display_name, other_than=other_than
             )
+
+    def _is_used_in_person_files(
+        self, display_name: str, storage_account: StorageAccountId | None
+    ) -> bool:
+        """Tell whether another member's shared person file holds a display name (UC-44 E6).
+
+        Steps that call it: sign_up 3.
+
+        A new computer holds no other member's record before its first exchange, so
+        ``_find_person_with_display_name`` finds nobody there. Every file that matches the account
+        is her own, the one of a person she was before a removal included (D-770). So is a file
+        that a failed sign-up sent earlier in this run of the core, because one login serves one
+        person (UC-44 E7).
+
+        Args:
+            display_name: The display name that the person who signs up wrote.
+            storage_account: The account that the storage confirmed, or None on a network drive.
+
+        Raises:
+            CloudStoreError: When the store does not answer.
+        """
+        storage = self._collaborators.storage
+        holders = set(storage.people_with_display_name(display_name))
+        holders -= self._people_with_files_from_here
+        holders = {person for person in holders if self._takes_name_from_file(person)}
+        # Matching an account costs one slow computation for each file (D-991), so PACHA matches
+        # only where a file holds the name.
+        if holders and storage_account is not None:
+            holders -= {file.person for file in storage.people_of_account(storage_account)}
+        return bool(holders)
+
+    def _takes_name_from_file(self, person: PersonId) -> bool:
+        """Tell whether this computer takes a person's display name from her shared file.
+
+        Steps that call it: sign_up 3.
+
+        The name that her row holds decides over her file, which keeps the name of her sign-up
+        after she writes another (UC-44 E13.3). A deleted or anonymised person uses no name, and
+        her file only waits for its erasure (D-770).
+        """
+        with self._own.transaction() as connection:
+            rows = MembershipRows(connection)
+            found, removed = rows.person(person), rows.is_removed(person)
+        if found is None:
+            return not removed
+        return found.display_name is None and not found.get_anonymised()
 
     def _find_key_by_id(self, computer_key: ComputerKeyId) -> ComputerKey:
         """Basic query: returns stored data and changes nothing.
@@ -3289,8 +3416,8 @@ class Synchronisation:
         """Derived query: computes its answer from stored data and changes nothing.
 
         Steps that call it: list_folders_failing_check 3. list_organisations_found,
-        list_organisations_offered and get_organisation_in_folder read the same rule through
-        ``_organisation_found``, which also gives the organisation that the record names.
+        list_organisations_offered and get_organisation_in_folder read the same rule, which
+        ``JoinableFolder.of`` holds beside the organisation that the record names.
         """
         return _organisation_found(folder) is not None
 
@@ -3353,7 +3480,9 @@ class Synchronisation:
     def _find_joined_organisation(self, organisation: OrganisationId) -> Organisation:
         """Give the organisation of this store when it is the one that the caller names.
 
-        Steps that call it: get_sign_up_prefill 3 and get_sign_up_result 2.
+        Steps that call it: get_sign_up_prefill 3, get_sign_up_result 2, register_computer_key
+        before its step 2, and sign_up 5 (through ``_join_organisation``, once the store holds an
+        organisation).
 
         Raises:
             UnknownIdentifierError: When this store holds no organisation of the identifier.
@@ -3366,7 +3495,56 @@ class Synchronisation:
             raise UnknownIdentifierError(message)
         return joined
 
-    def _signed_up_person(self, storage_account: StorageAccountId | None) -> PersonId:
+    def _join_organisation(
+        self, storage_account: StorageAccountId | None, organisation: OrganisationId
+    ) -> Organisation:
+        """Give the organisation that a person joins, and hand the storage its folder if new here.
+
+        Steps that call it: sign_up 5.
+
+        A new computer holds no row of the organisation, so its founding record in the shared
+        folder names it (UC-44 main.2, D-268). A store that already holds an organisation knows
+        its folder and keeps it, since each local store holds one (D-776).
+
+        Args:
+            storage_account: The account that the storage confirmed, or None on a network drive.
+            organisation: The organisation that she confirmed.
+
+        Returns:
+            The organisation.
+
+        Raises:
+            UnknownIdentifierError: When this store holds another organisation, or when no folder
+                shared with her names this one.
+            CloudStoreError: When the storage did not answer.
+        """
+        with self._own.transaction() as connection:
+            held = MembershipRows(connection).organisation()
+        if held is not None:
+            return self._find_joined_organisation(organisation)
+        joining = self._folders_to_join.folder_of(storage_account, organisation)
+        self._collaborators.storage.enter_shared_folder(joining.folder, joining.founder_key)
+        return Organisation(joining.shown.organisation, joining.shown.name)
+
+    def _run_first_exchange(self, member: PersonId) -> None:
+        """Send a sign-up's records and receive the organisation's (UC-44 main.4, UC-10 V2).
+
+        The sign-up stands once its records wait in the outbox. A store or a secure store that
+        fails now leaves them for the next exchange of the clock, as every failed exchange does
+        (D-590), since a refusal here would make her sign up twice.
+
+        Args:
+            member: The person who signed up.
+        """
+        with contextlib.suppress(CloudStoreError, SecretStoreError):
+            # A new computer has no card to upload, so the records suffice.
+            self.synchronise(
+                member, SynchronisationTrigger.REQUEST, SynchronisationScope.RECORDS_ONLY
+            )
+
+    def _signed_up_person(
+        self, storage_account: StorageAccountId | None, organisation: Organisation
+    ) -> PersonId:
         """Give the person whom the account names, or on a network drive the login's person.
 
         Steps that call it: get_sign_up_result 2.
@@ -3377,7 +3555,7 @@ class Synchronisation:
         Raises:
             UnknownIdentifierError: When nobody of the organisation matches.
         """
-        a_person = self._find_person_by_account(storage_account)
+        a_person = self._find_person_by_account(storage_account, organisation)
         if a_person is not None:
             return a_person.id
         named = (
@@ -3815,26 +3993,17 @@ class Synchronisation:
 
 
 def _organisation_found(folder: SharedFolderReading) -> OrganisationFound | None:
-    """Give what the sign-up screen shows of a folder whose founding record counts (UC-44 main.2).
-
-    The record counts when its founder's signature checks and its file names the organisation,
-    whose name the person confirms (D-268).
+    """Give what a screen shows of a folder through which a person may join, or None.
 
     Args:
         folder: A folder that the storage shares with her, with its founding record.
 
     Returns:
-        The organisation, its name and who shared the folder; None when the record does not
-        count or the folder holds none.
+        The organisation, its name and who shared the folder; None when the founding record does
+        not count or the folder holds none.
     """
-    founding = folder.founding_record
-    if founding is None or not founding.signature_valid or founding.organisation_name is None:
-        return None
-    return OrganisationFound(
-        organisation=founding.organisation,
-        name=founding.organisation_name,
-        shared_by=folder.folder.shared_by,
-    )
+    joinable = JoinableFolder.of(folder)
+    return None if joinable is None else joinable.shown
 
 
 def _founding_fingerprints(join_codes: set[str]) -> frozenset[str]:

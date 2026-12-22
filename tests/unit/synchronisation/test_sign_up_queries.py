@@ -22,7 +22,8 @@ from pacha.shared_kernel.values import Fingerprint
 from pacha.synchronisation import service
 from pacha.synchronisation.adapters.disk_lock import OsDiskLock
 from pacha.synchronisation.domain import SHARED_FOLDER, JoinCode, JoinCodeContent
-from pacha.synchronisation.ports import PersonFiles
+from pacha.synchronisation.joining import JoinableFolder
+from pacha.synchronisation.ports import FoundingRecordReading, PersonFiles, SharedFolderReading
 from pacha.synchronisation.records import (
     COMPUTER_KEY_REGISTRATION,
     COUNTERSIGNATURE,
@@ -163,6 +164,20 @@ def test_a_drive_folder_opens_only_with_a_valid_founding_record(tmp_path: Path) 
         assert missing is None
 
 
+def test_a_folder_whose_file_does_not_name_the_organisation_opens_for_nobody() -> None:
+    # The person confirms the organisation by its name, so a nameless folder shows her nothing.
+    nameless = FoundingRecordReading(
+        fingerprint=Fingerprint("0" * 64),
+        organisation=ORGANISATION_ID,
+        organisation_name=None,
+        signature_valid=True,
+        founder_key=bytes(32),
+    )
+    folder = SharedFolder(folder=f"Nameless/{SHARED_FOLDER}", shared_by=SHARER)
+
+    assert JoinableFolder.of(SharedFolderReading(folder, nameless)) is None
+
+
 def test_offered_lists_each_valid_folder_once_and_leaves_out_her_own_organisation(
     tmp_path: Path,
 ) -> None:
@@ -232,6 +247,24 @@ def test_prefill_on_a_joining_computer_takes_the_name_from_her_person_file(
         # The laptop holds the coordinator's records, which carry no full name (D-770).
         with joining_world(tmp_path / "laptop", world) as laptop:
             prefill = laptop.service.get_sign_up_prefill(IRIS_ACCOUNT, organisation_of(laptop))
+
+    assert prefill.suggested_full_name == IRIS.full_name
+    assert prefill.recorded_by_coordinator
+
+
+def test_prefill_takes_the_name_from_her_person_file_before_her_record_arrives(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "office").mkdir()
+    (tmp_path / "laptop").mkdir()
+    with (
+        founded_world(tmp_path / "office") as (world, founder),
+        joining_world(tmp_path / "laptop", world) as laptop,
+    ):
+        # The laptop's last exchange came before this act, so only her file reaches it.
+        add_person(world, founder, IRIS)
+
+        prefill = laptop.service.get_sign_up_prefill(IRIS_ACCOUNT, organisation_of(laptop))
 
     assert prefill.suggested_full_name == IRIS.full_name
     assert prefill.recorded_by_coordinator

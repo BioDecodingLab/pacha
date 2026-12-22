@@ -160,9 +160,8 @@ def _nothing_recorded_for_hugo(world: SignUpWorld, found: re.Match[str]) -> None
 def _hugo_pastes_celias_code(world: SignUpWorld, found: re.Match[str]) -> None:
     del found
     world.found["Hugo"] = _organisations_found(world, "Hugo", world.join_code)
-    # He confirms the organisation found, and his sign-up goes on at step 3. Until task S-JOIN
-    # (#712) gives a joining computer its first exchange, the world hands Celia's records over,
-    # as it does in the main flow.
+    # He confirms the organisation found, and his sign-up goes on at step 3, whose form reads
+    # Celia's records, as it does in the main flow.
     world.copy_records("Hugo")
 
 

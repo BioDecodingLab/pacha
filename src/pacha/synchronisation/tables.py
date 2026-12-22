@@ -239,7 +239,8 @@ TABLES: Final = Tables(
             'CREATE TABLE "organisation_folder" (\n'
             "  -- int: always 1, since a computer has one folder\n"
             '  "id" INTEGER NOT NULL PRIMARY KEY,\n'
-            '  "root" TEXT NOT NULL -- str: the path of «PACHA · name» in the store\n'
+            '  "root" TEXT NOT NULL, -- str: the path of «PACHA · name» in the store\n'
+            '  "founder_key" TEXT -- Optional[str]: the founder\'s public key, if she joined\n'
             ") STRICT"
         ),
         (

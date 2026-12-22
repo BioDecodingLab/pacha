@@ -7,6 +7,7 @@ secure store and her person file (D-1047, D-1119).
 
 import json
 import uuid
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -16,9 +17,14 @@ from hypothesis import strategies as st
 from pacha.shared_kernel.enumerations import InterfaceLanguage
 from pacha.shared_kernel.identifiers import OrganisationId, PersonId, StorageAccountId
 from pacha.synchronisation import errors, records
-from pacha.synchronisation.adapters.rclone import _person_matching
+from pacha.synchronisation.adapters.rclone import _person_matching, _person_shown_as
 from pacha.synchronisation.domain import ContactFingerprint
-from pacha.synchronisation.ports import CloudStoreError, PersonFileMatch, SecretStoreError
+from pacha.synchronisation.ports import (
+    CloudStoreError,
+    PersonFileMatch,
+    PersonFiles,
+    SecretStoreError,
+)
 from pacha.synchronisation.store import MembershipRows
 from tests.support.founding import DETAILS, SHARED, FoundingWorld
 from tests.support.people import (
@@ -29,7 +35,9 @@ from tests.support.people import (
     deliver,
     founded_world,
     joining_world,
+    set_inactive,
     sign_up_request,
+    storage_of,
 )
 
 _LENA = StorageAccountId("lena.arce@example.org")
@@ -266,6 +274,72 @@ def test_a_display_name_that_differs_by_one_character_is_another_name(tmp_path: 
         assert _has_display_name(guest, DETAILS.display_name + ".")
 
 
+def _file_of_iris(iris: PersonId) -> PersonFiles:
+    """Give the file that her sign-up on another computer writes, with her display name."""
+    return PersonFiles(
+        person=iris, full_name=IRIS.full_name, display_name="Iris C.", contact=IRIS.contact
+    )
+
+
+def test_a_member_whose_sign_up_has_not_arrived_holds_the_display_name_of_her_file(
+    tmp_path: Path,
+) -> None:
+    founder_folder, guest_folder = _guest(tmp_path)
+    with founded_world(founder_folder) as (founder, coordinator):
+        iris = add_person(founder, coordinator, IRIS)
+        storage_of(founder).write_person_file(_file_of_iris(iris))
+        with joining_world(guest_folder, founder) as guest:
+            before = guest.snapshot()
+
+            # The coordinator's record of Iris is here, and it carries no display name (D-810).
+            with pytest.raises(errors.DisplayNameInUse):
+                guest.service.sign_up(
+                    _LENA, sign_up_request(_organisation(guest), display_name="Iris C.")
+                )
+
+            assert guest.snapshot() == before
+
+
+def test_a_display_name_that_a_member_changed_is_free_though_her_file_keeps_it(
+    tmp_path: Path,
+) -> None:
+    founder_folder, guest_folder = _guest(tmp_path)
+    with founded_world(founder_folder) as (founder, coordinator):
+        founder.service.change_display_name(coordinator, "Another name")
+        with joining_world(guest_folder, founder) as guest:
+            guest.service.sign_up(
+                _LENA, sign_up_request(_organisation(guest), display_name=DETAILS.display_name)
+            )
+
+            assert _person_named(guest, DETAILS.display_name) != coordinator
+
+
+def _delete(world: FoundingWorld, coordinator: PersonId, person: PersonId) -> None:
+    world.service.delete_person(coordinator, person)
+
+
+def _anonymise(world: FoundingWorld, coordinator: PersonId, person: PersonId) -> None:
+    set_inactive(world, coordinator, person)
+    world.service.anonymise_person(coordinator, person)
+
+
+@pytest.mark.parametrize("leave", [_delete, _anonymise], ids=["deleted", "anonymised"])
+def test_the_display_name_of_a_person_who_left_is_free_while_her_file_waits_for_its_erasure(
+    tmp_path: Path, leave: Callable[[FoundingWorld, PersonId, PersonId], None]
+) -> None:
+    founder_folder, guest_folder = _guest(tmp_path)
+    with founded_world(founder_folder) as (founder, coordinator):
+        iris = add_person(founder, coordinator, IRIS)
+        leave(founder, coordinator, iris)
+        storage_of(founder).write_person_file(_file_of_iris(iris))
+        with joining_world(guest_folder, founder) as guest:
+            guest.service.sign_up(
+                _LENA, sign_up_request(_organisation(guest), display_name="Iris C.")
+            )
+
+            assert _person_named(guest, "Iris C.") != iris
+
+
 def test_a_recorded_guest_who_writes_the_display_name_she_already_has_is_not_refused(
     tmp_path: Path,
 ) -> None:
@@ -480,12 +554,44 @@ _NAMED = '{"person": "6f1c2a4e-0b7d-4c55-9a3e-2d8f1b6c7e90", "contact_fingerprin
         pytest.param((_NAMED % "null").encode(), id="a null fingerprint"),
         pytest.param((_NAMED % '{"salt": "zz"}').encode(), id="a salt that is no hexadecimal"),
         pytest.param((_NAMED % "5").encode(), id="a fingerprint that is a number"),
+        pytest.param(b"[" * 20_000, id="lists nested too deep to read"),
     ],
 )
 def test_a_file_that_is_not_what_the_founding_writes_gives_no_match_and_no_error(
     content: bytes,
 ) -> None:
     assert _person_matching(content, StorageAccountId("lena.arce@example.org")) is None
+
+
+def test_a_matching_file_whose_person_is_a_number_gives_no_match_and_no_error() -> None:
+    fields = json.loads(_file_for(PersonId(uuid.uuid4()), "lena.arce@example.org"))
+    content = json.dumps({**fields, "person": 5}).encode()
+
+    assert _person_matching(content, StorageAccountId("lena.arce@example.org")) is None
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        pytest.param(b"\xff", id="not text"),
+        pytest.param(b"[]", id="a list"),
+        pytest.param(b"{}", id="no display name"),
+        pytest.param(b'{"display_name": "Lena A."}', id="no person"),
+        pytest.param(b'{"display_name": "Lena A.", "person": 5}', id="a person that is a number"),
+        pytest.param(b"[" * 20_000, id="lists nested too deep to read"),
+    ],
+)
+def test_a_file_that_is_not_what_the_founding_writes_gives_nobody_a_display_name(
+    content: bytes,
+) -> None:
+    assert _person_shown_as(content, "Lena A.") is None
+
+
+@pytest.mark.parametrize("held", ["lena a.", "Lena", "Lena A. Arce"])
+def test_a_file_that_holds_a_similar_display_name_gives_nobody(held: str) -> None:
+    content = json.dumps({"person": str(uuid.uuid4()), "display_name": held}).encode()
+
+    assert _person_shown_as(content, "Lena A.") is None
 
 
 def test_a_file_cannot_choose_the_cost_of_the_computation() -> None:

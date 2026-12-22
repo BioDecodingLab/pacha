@@ -391,18 +391,22 @@ class FakeOrganisationFolders(OrganisationFolderStore):
 
     Attributes:
         root: The kept path, or None.
+        founder_key: The founder's public key that a sign-up kept with the path, or None.
         writes: How many times a caller kept or forgot a path.
     """
 
     root: str | None = None
+    founder_key: bytes | None = None
     writes: int = 0
 
-    def keep(self, root: str) -> None:
+    def keep(self, root: str, founder_key: bytes | None = None) -> None:
         """Keep a path in place of the one kept before.
 
         Args:
             root: The path of «PACHA · name» from the store's root.
+            founder_key: The public part of the founder's first key, or None.
         """
+        self.founder_key = founder_key
         self.root = root
         self.writes += 1
 

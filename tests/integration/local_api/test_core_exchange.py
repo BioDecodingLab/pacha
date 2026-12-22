@@ -145,9 +145,9 @@ class _KeptRoot:
 
     root: str
 
-    def keep(self, root: str) -> None:
+    def keep(self, root: str, founder_key: bytes | None = None) -> None:
         """Keep nothing, since the test names the folder."""
-        del root  # The founding keeps its folder in Synchronisation's file too.
+        del root, founder_key  # The founding keeps its folder in Synchronisation's file too.
 
     def forget(self) -> None:
         """Forget nothing, since the test names the folder."""

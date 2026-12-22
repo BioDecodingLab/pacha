@@ -173,10 +173,14 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         "organisation_folder",
         "the planner's ruling of 20 November 2026 under D-1114: the module's file keeps "
         "the place of the organisation's folder, which the storage adapter reads at every "
-        "start (D-361, D-1057)",
+        "start (D-361, D-1057); D-954: a computer that joins checks the founding file with the "
+        "founder's first key, before the founding record arrives",
         (
             required("id", "INTEGER", "int: always 1, since a computer has one folder"),
             required("root", "TEXT", "str: the path of «PACHA · name» in the store"),
+            optional(
+                "founder_key", "TEXT", "Optional[str]: the founder's public key, if she joined"
+            ),
         ),
     ),
     Addition(

@@ -619,9 +619,9 @@ class Core:
         The clock's tick calls it, so Media's check of the cloud store follows each exchange of a
         coordinator's computer (UC-10 E20.1). Each start runs its work apart.
         """
-        # A founding that made the key, or a secure store that answers again, leaves the composition
-        # without it, and the composition holds the starts, so the call refreshes it first (D-580,
-        # D-885).
+        # A founding or a sign-up that made the key, or a secure store that answers again, leaves
+        # the composition without it, and the composition holds the starts, so the call refreshes
+        # it first (D-580, D-885).
         self._services_in_force()
         for start in self._composed.after_exchange:
             start()
@@ -629,8 +629,8 @@ class Core:
     def _services_in_force(self) -> Mapping[Module, object]:
         key = key_in_force(self._shared.signed.keys, self._composed.key)
         if key != self._composed.key:
-            # A founding made the key in an earlier call, or the secure store answers again, so
-            # every later record names the key (D-580, D-885).
+            # A founding or a sign-up made the key in an earlier call, or the secure store answers
+            # again, so every later record names the key (D-580, D-885).
             self._composed = self._shared.services(key)
         return self._composed.services
 

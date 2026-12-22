@@ -2,9 +2,9 @@
 
 The exchange reads who this computer is, which folders it exchanges and which keys it trusts
 through the protocols of ``exchange_parts``. This module serves them from the module's own rows
-and the secure store. A founding makes the organisation and its first key while the core runs
-(UC-46), so ``FoundedExchange`` reads this computer anew at every run, and the core composes the
-exchange once, at its start.
+and the secure store. A founding or a sign-up gives this computer its organisation and its key
+while the core runs (UC-46, UC-44), so ``FoundedExchange`` reads this computer anew at every run,
+and the core composes the exchange once, at its start.
 """
 
 import contextlib
@@ -24,7 +24,7 @@ from pacha.shared_kernel.enumerations import (
 )
 from pacha.shared_kernel.files import OwnFile
 from pacha.shared_kernel.identifiers import ComputerKeyId, OrganisationId, PersonId
-from pacha.shared_kernel.record_files import RecordSigner
+from pacha.shared_kernel.record_files import RecordSigner, computer_key_of
 from pacha.shared_kernel.services import RecordOutbox, TrustedClock
 from pacha.shared_kernel.work import BackgroundWork
 from pacha.synchronisation.access_check import AccessAlert, AccessCheck
@@ -161,9 +161,9 @@ def folders_held(
 class KeptFolders(FolderPlan):
     """The folders of the organisation whose folder this computer keeps, read at every call.
 
-    A founding keeps the folder while the core runs, so the plan reads it anew. The plan gives
-    the shared folder alone, and a computer of no organisation exchanges none; the running core
-    reads the folders of each role through ``role_folders.RoleFolders`` (D-354).
+    A founding or a sign-up keeps the folder while the core runs, so the plan reads it anew. The
+    plan gives the shared folder alone, and a computer of no organisation exchanges none; the
+    running core reads the folders of each role through ``role_folders.RoleFolders`` (D-354).
     """
 
     def __init__(self, kept: OrganisationFolderStore) -> None:
@@ -195,17 +195,16 @@ class KeptFolders(FolderPlan):
 class ThisComputersKey:
     """This computer's key, read anew from the module's file and the secure store at each call.
 
-    A founding makes the key while the core runs, so the core asks before each act, as
-    ``ThisComputersWaiting`` asks before each hand-on. The key comes from ``this_computer``,
-    which finds a registered key only once the module's file holds the founding record, so the
-    key that a sign-up makes counts only after the founding record arrives.
+    A founding or a sign-up makes the key while the core runs, so the core asks before each act,
+    as ``ThisComputersWaiting`` asks before each hand-on. The key comes from ``this_computer``,
+    which finds the key of a sign-up at once, before any record of the organisation arrives.
     """
 
     def __init__(self, own: OwnFile, secrets: SecretStore) -> None:
         """Keep where the key is read.
 
         Args:
-            own: The module's own file, which lists the founding records.
+            own: The module's own file, which lists the founding record and the registered keys.
             secrets: The secure store, which holds this computer's private keys (D-885).
         """
         self._own = own
@@ -215,7 +214,7 @@ class ThisComputersKey:
         """Give this computer's key.
 
         Returns:
-            The key by its full fingerprint, or None before this computer founded.
+            The key by its full fingerprint, or None before this computer founded or joined.
 
         Raises:
             SecretStoreError: When the secure store refuses to answer.
@@ -317,6 +316,44 @@ class FounderKey(SigningKeys):
         return self._others.public_key_of(key)
 
 
+class JoinedFounderKey(SigningKeys):
+    """Trusts the founder's key of the founding record that a sign-up joined through.
+
+    Trust starts from the organisation's founding record (D-954), but on a computer that joins,
+    that record lies in a file of the founder's key, which would wait for its own content. The
+    person confirmed the founding record that her join code matched, or whose folder she opened,
+    so its first key checks the founder's files from the first exchange on (UC-44 main.2, D-772).
+    """
+
+    def __init__(self, own: OwnFile, others: SigningKeys) -> None:
+        """Read the key that the sign-up kept with the organisation's folder.
+
+        Args:
+            own: The module's own file.
+            others: The sources of every other trusted key.
+        """
+        self._own = own
+        self._others = others
+
+    def public_key_of(self, key: ComputerKeyId) -> bytes | None:
+        """Give the public part of the founder's key, or ask the other sources.
+
+        Args:
+            key: The computer's key, by its full fingerprint.
+
+        Returns:
+            The 32 bytes of the public key, or None while no source trusts the key.
+        """
+        row = self._own.connection.execute(
+            "SELECT founder_key FROM organisation_folder WHERE founder_key IS NOT NULL"
+        ).fetchone()
+        if row is not None:
+            founder_key = bytes.fromhex(row[0])
+            if computer_key_of(founder_key) == key:
+                return founder_key
+        return self._others.public_key_of(key)
+
+
 def signing_keys(
     own: OwnFile,
     outbox: RecordOutbox,
@@ -339,9 +376,11 @@ def signing_keys(
 
     Returns:
         This computer's own key first, then its own founding record in the outbox, then the
-        chain of trust of the module's file, and the other sources last.
+        founder's key that a sign-up kept, then the chain of trust of the module's file, and the
+        other sources last.
     """
-    return OwnKey(signer, FounderKey(outbox, folders, TrustedKeys(own, others)))
+    chain = TrustedKeys(own, others)
+    return OwnKey(signer, FounderKey(outbox, folders, JoinedFounderKey(own, chain)))
 
 
 def this_computer(own: OwnFile, secrets: SecretStore) -> ThisComputer | None:
@@ -350,35 +389,44 @@ def this_computer(own: OwnFile, secrets: SecretStore) -> ThisComputer | None:
     The key is the founder's first key whose private part the secure store holds (D-885), or
     else the newest registered key that it holds. A computer restored from a backup makes a new
     key and forgets its old one, so only the new key signs from then on (UC-10 E12.3, D-601).
-    The tasks that join a computer to an organisation add the key of a joining computer.
+
+    The founding record names the organisation once it is here. A computer that has just joined
+    holds no record of the organisation yet, and its first exchange needs this computer to bring
+    them, so there the person whose key it is names the organisation (UC-44 main.4, A29).
 
     Args:
         own: The module's own file.
         secrets: The operating system's secure store.
 
     Returns:
-        This computer, or None before a founding.
+        This computer, or None before a founding or a sign-up.
 
     Raises:
         SecretStoreError: When the secure store refuses to answer.
     """
-    rows = own.connection.execute(
+    founded = own.connection.execute(
         "SELECT organisation, computer_key FROM founding_record"
     ).fetchall()
     # The row order is the order in which the registrations were written, so the newest key
     # comes first: after a restore, the new key alone signs (UC-10 E12.3, D-601).
     registered = own.connection.execute(
-        'SELECT "computer_key" FROM "computer_key" WHERE "revoked" = 0 ORDER BY rowid DESC'
+        'SELECT person."organisation", registration."computer_key"'
+        ' FROM "computer_key" AS registration'
+        ' LEFT JOIN "person" AS person ON person."id" = registration."person"'
+        ' WHERE registration."revoked" = 0 ORDER BY registration.rowid DESC'
     ).fetchall()
-    for organisation, founding_key in rows:
-        for key in (founding_key, *(row[0] for row in registered)):
-            try:
-                secrets.signer_of(ComputerKeyId(str(key)))
-            except SigningKeyMissingError:
-                continue
-            return ThisComputer(
-                OrganisationId(uuid.UUID(str(organisation))), ComputerKeyId(str(key))
-            )
+    if founded:
+        # Each local store holds one organisation (D-776), so the founding record names that of
+        # every key, also of a key whose person was deleted and left no row (D-228).
+        registered = [(founded[0][0], key) for _, key in registered]
+    for organisation, key in (*founded, *registered):
+        if organisation is None:
+            continue
+        try:
+            secrets.signer_of(ComputerKeyId(str(key)))
+        except SigningKeyMissingError:
+            continue
+        return ThisComputer(OrganisationId(uuid.UUID(str(organisation))), ComputerKeyId(str(key)))
     return None
 
 
@@ -520,7 +568,7 @@ class ExchangeParts:  # pylint: disable=too-many-instance-attributes  # One fiel
 
 
 class FoundedExchange(ExchangeRun):
-    """Runs the exchange of the organisation that this computer founded."""
+    """Runs the exchange of the organisation that this computer founded or joined."""
 
     def __init__(self, parts: ExchangeParts) -> None:
         """Keep the parts that every exchange shares.

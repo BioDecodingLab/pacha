@@ -168,12 +168,14 @@ class FoundingRecordReading:
             file holds none for the organisation.
         signature_valid: Whether the file passes the Rust check against the first trusted key
             that the founding record carries (D-954, D-1046).
+        founder_key: The public part of that first trusted key, 32 bytes.
     """
 
     fingerprint: Fingerprint
     organisation: OrganisationId
     organisation_name: str | None
     signature_valid: bool
+    founder_key: bytes
 
 
 @dataclass(frozen=True, slots=True)
@@ -643,11 +645,13 @@ class OrganisationFolderStore(Protocol):
     drive at different folders, so no record carries the place and the module's file keeps it.
     """
 
-    def keep(self, root: str) -> None:
+    def keep(self, root: str, founder_key: bytes | None = None) -> None:
         """Keep the folder's path, in place of the one kept before.
 
         Args:
             root: The path of «PACHA · name» from the store's root.
+            founder_key: The public part of the founder's first key, which a computer that joined
+                keeps with the folder; None after a founding on this computer (D-954).
         """
 
     def forget(self) -> None:
@@ -675,6 +679,22 @@ class StorageProviderPort(Protocol):
     Design source: D-176, the anticorruption layer of TC-7; C12 of D-1066 (a protocol for every
     outside service).
     """
+
+    def enter_shared_folder(self, shared: SharedFolder, founder_key: bytes) -> None:
+        """Take the shared folder through which this computer joins its organisation.
+
+        Steps that call it: sign_up 5, before the first read of a person file.
+
+        The design draws no message for it. A computer that founds learns its folder from
+        ``create_folders``, and a computer that joins learns it here, since no record carries
+        the place (D-1057). The step only names the folder: the store changes nothing.
+
+        Args:
+            shared: The organisation's shared folder, as ``folders_shared_with`` or ``folder_at``
+                gave it.
+            founder_key: The public part of the first trusted key that the folder's founding
+                record carries. The computer checks the founder's files with it (D-954).
+        """
 
     def write_person_file(self, files: PersonFiles) -> None:
         """Writes the person's file in the shared folder of the organisation this computer is in.
@@ -713,6 +733,27 @@ class StorageProviderPort(Protocol):
 
         Yields:
             Each matching person, with the full name of her file, in the order of the file names.
+
+        Raises:
+            CloudStoreError: When the store did not answer, or the adapter knows no folder of the
+                organisation.
+        """
+
+    def people_with_display_name(self, display_name: str) -> Iterator[PersonId]:
+        """Yields each person whose shared person file holds a display name.
+
+        Steps that call it: sign_up 3.
+
+        The design draws no message for it, since its step reads the module's own rows. A new
+        computer holds no other member's record before its first exchange, so there the shared
+        files alone tell who uses the name (UC-44 E6, E13). A file keeps the name that its person
+        signed up with, also after a later record of hers gives another.
+
+        Args:
+            display_name: The display name as the person who signs up wrote it.
+
+        Yields:
+            Each person whose file holds exactly that name, in the order of the file names.
 
         Raises:
             CloudStoreError: When the store did not answer, or the adapter knows no folder of the

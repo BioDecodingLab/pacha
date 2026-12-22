@@ -60,7 +60,8 @@ from pacha.synchronisation.witnesses import CheckedClockError
 class KeptFolderRule:
     """Files each record into the folders of the organisation whose folder this computer keeps.
 
-    The rule reads the kept folder at each record, since a founding keeps it while the core runs.
+    The rule reads the kept folder at each record, since a founding or a sign-up keeps it while
+    the core runs.
     """
 
     def __init__(self, kept: OrganisationFolderStore, fields: FieldReadersSource) -> None:

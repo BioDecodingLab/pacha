@@ -8,7 +8,9 @@ record file. After a restart over the same data folder, the core reaches the sam
 a new sign-in (D-361). A core whose rclone does not start still answers, and its founding answers
 503. No log line and no reply holds rclone's configuration or the drive's login (QA-0). Media
 backs up an imported card to a folder of the test through the same rclone, and a backup while no
-drive holds the organisation's folder answers 503 (UC-15 main.4, D-591).
+drive holds the organisation's folder answers 503 (UC-15 main.4, D-591). A second core, with a data
+folder and a secure store of its own, joins the organisation that the first one founded and keeps
+its folder after a restart (UC-44 main.2 to main.4, D-361).
 """
 
 import datetime as dt
@@ -21,7 +23,7 @@ import sqlite3
 import stat
 import sys
 from collections.abc import Iterator, Mapping
-from contextlib import ExitStack, closing
+from contextlib import ExitStack, closing, contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Final
@@ -37,7 +39,7 @@ from pacha.local_api.outside import OutsideServices
 from pacha.shared_kernel.dtos import Period, SurveyData
 from pacha.shared_kernel.enumerations import BackupPlaceKind, SamplingDesign, VisitAction
 from pacha.shared_kernel.files import Module, own_file_path
-from pacha.shared_kernel.identifiers import CameraId, SurveyId, VisitId
+from pacha.shared_kernel.identifiers import CameraId, StorageAccountId, SurveyId, VisitId
 from pacha.shared_kernel.services import OUTBOX_FILE
 from pacha.synchronisation.adapters.clock import TimeSources
 from pacha.synchronisation.adapters.network_drives import (
@@ -45,7 +47,14 @@ from pacha.synchronisation.adapters.network_drives import (
     SystemNetworkDrives,
 )
 from pacha.synchronisation.adapters.notaries import ListedNotary, RootSource
-from pacha.synchronisation.domain import COORDINATORS_FOLDER, SHARED_FOLDER, folder_name_of
+from pacha.synchronisation.adapters.rclone import RcloneStorageProvider
+from pacha.synchronisation.domain import (
+    COORDINATORS_FOLDER,
+    SHARED_FOLDER,
+    DriveFolder,
+    folder_name_of,
+)
+from pacha.synchronisation.ports import SharedFolderReading
 from tests.support.field_register import camera_details, new_deployment, new_visit
 from tests.support.media_world import jpeg, plain_confirmation
 from tests.support.network_drive import FOUNDER_ACCESS, PASSWORD
@@ -480,3 +489,186 @@ def test_a_backup_while_no_drive_holds_the_organisation_answers_503_and_records_
     assert _rows(world.data, Module.MEDIA, "SELECT id FROM verified_copy") == []
     assert _rows(world.data, Module.MEDIA, "SELECT id FROM backup_run") == []
     assert _outbox(world.data) == waiting
+
+
+_LIA: Final = {
+    "full_name": "Lia Invented",
+    "contact": "lia@example.org",
+    "roles": ["coordinator"],
+    "specialty": [],
+}
+# A founder's access to a web storage, whose organisation has a client and so a join code (D-772).
+_WEB_FOUNDER: Final = {
+    "storage": "GoogleDrive",
+    "client": {
+        "client_id": "invented-client",
+        "secret": None,
+        "secret_expiry": None,
+        "audience": "External",
+        "published_confirmed": True,
+    },
+    "account": _DETAILS["contact"],
+    "login": None,
+}
+
+
+@pytest.fixture
+def lias(world: _World, tmp_path: Path) -> _World:
+    """Give Lia's computer: a data folder of its own over the drive that the founder reaches."""
+    data = tmp_path / "Lia's pacha"
+    data.mkdir()
+    return replace(world, data=data)
+
+
+@contextmanager
+def _her_own_secure_store(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Give the cores that start in the block a secure store without the founder's key (D-580)."""
+    hers = InMemoryKeyring()
+    with monkeypatch.context() as on_her_computer:
+        on_her_computer.setattr(keyring, "get_keyring", lambda: hers)
+        yield
+
+
+def _sign_up_request(organisation: object) -> dict[str, object]:
+    return {
+        "organisation": organisation,
+        "full_name": _LIA["full_name"],
+        "display_name": "Lia I.",
+        "language": "Spanish",
+        "commitment_accepted": True,
+        "credentials": None,
+    }
+
+
+def _this_key(world: _World) -> object:
+    """Give the key that signs the record files which a computer sent."""
+    ((key,),) = _rows(
+        world.data, Module.SYNCHRONISATION, "SELECT DISTINCT computer_key FROM exchange_log"
+    )
+    return key
+
+
+def _languages(data: Path) -> dict[str, object]:
+    """Give the language of each person whom a computer holds, under her display name."""
+    people = _rows(data, Module.SYNCHRONISATION, "SELECT display_name, language FROM person")
+    languages = {str(name): language for name, language in people}
+    assert len(languages) == len(people), "two rows show one display name"
+    return languages
+
+
+def _record_lia(world: _World, replies: list[str]) -> tuple[str, str, object]:
+    """Found the organisation on a web storage, record Lia, and give both people and the code."""
+    with served_core(_LAUNCH, world.data, world.outside) as core:
+        body = {"founder": _WEB_FOUNDER, "place": world.place, "details": _DETAILS}
+        _Calls(core, replies).act("/synchronisation/found_organisation", body)
+    founder = _founder(world.data)
+    # A core asks a notary once in 15 seconds, and each start asks anew, so a second start stamps
+    # the file that records Lia at once (D-371).
+    with served_core(_LAUNCH, world.data, world.outside) as core:
+        calls = _Calls(core, replies)
+        calls.act("/synchronisation/create_person", {"coordinator": founder, "person": _LIA})
+        code = calls.act("/synchronisation/get_join_code", {"coordinator": founder})
+        _synchronise(calls, founder)
+    files = (world.organisation_folder / SHARED_FOLDER / "people").glob("*.json")
+    (lia,) = {path.stem for path in files} - {founder}
+    return founder, lia, code
+
+
+def _share_the_folder_with_every_account(world: _World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Play the one answer that waits for the sign-in of a web storage (task S19)."""
+
+    def shared_with(
+        provider: RcloneStorageProvider, _account: StorageAccountId
+    ) -> list[SharedFolderReading]:
+        reading = provider.folder_at(DriveFolder(str(world.organisation_folder)))
+        return [] if reading is None else [reading]
+
+    monkeypatch.setattr(RcloneStorageProvider, "folders_shared_with", shared_with)
+
+
+@pytest.mark.usefixtures("closed_folders")
+def test_a_recorded_member_joins_with_her_code_and_both_computers_hold_one_person_for_her(
+    world: _World, lias: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    replies: list[str] = []
+    founder, lia, code = _record_lia(world, replies)
+    _share_the_folder_with_every_account(world, monkeypatch)
+
+    with _her_own_secure_store(monkeypatch):
+        with served_core(_LAUNCH, lias.data, lias.outside) as core:
+            calls = _Calls(core, replies)
+            found = calls.act(
+                "/synchronisation/list_organisations_found",
+                {"storage_account": _LIA["contact"], "join_codes": [code]},
+            )
+            assert isinstance(found, list)
+            organisation = found[0]["organisation"]
+            calls.act(
+                "/synchronisation/sign_up",
+                {"storage_account": _LIA["contact"], "request": _sign_up_request(organisation)},
+            )
+            result = calls.act(
+                "/synchronisation/get_sign_up_result",
+                {"storage_account": _LIA["contact"], "organisation": organisation},
+            )
+            # Annotation reads the trusted time for this answer, which a core without a key refuses
+            # with 503 (D-371, D-580).
+            calls.act("/annotation/get_review_reminder", {"coordinator": lia})
+        with served_core(_LAUNCH, lias.data, lias.outside) as core:
+            # The restarted core reaches the folder that the sign-up kept (D-361).
+            calls = _Calls(core, replies)
+            calls.act("/field_register/create_survey", {"coordinator": lia, "survey": _SURVEY})
+            _synchronise(calls, lia)
+    with served_core(_LAUNCH, world.data, world.outside) as core:
+        calls = _Calls(core, replies)
+        _synchronise(calls, founder)
+        # Her records count for the others once a coordinator's computer vouches for her key
+        # (UC-10 V6.1, D-954).
+        keys = {"coordinator_computer": _this_key(world), "computer_key": _this_key(lias)}
+        calls.act("/synchronisation/countersign_key_registration", keys)
+        _synchronise(calls, founder)
+
+    assert isinstance(result, dict)
+    assert result["roles"] == ["coordinator"]
+    # One person each, and the coordinator's older record leaves the language that Lia chose.
+    languages = _languages(lias.data)
+    assert set(languages) == {"Marta Q.", "Lia I."}
+    assert languages["Lia I."] == "Spanish"
+    assert _languages(world.data) == languages
+    shared = "\n".join(_record_lines(world.organisation_folder / SHARED_FOLDER))
+    assert shared.count(_SURVEY_NAME) == 1
+
+
+@pytest.mark.usefixtures("closed_folders")
+def test_a_person_joins_through_the_folder_that_she_opens_on_a_network_drive(
+    world: _World, lias: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    replies: list[str] = []
+    with served_core(_LAUNCH, world.data, world.outside) as core:
+        calls = _Calls(core, replies)
+        _found(calls, world.place)
+        _synchronise(calls, _founder(world.data))
+
+    with (
+        _her_own_secure_store(monkeypatch),
+        served_core(_LAUNCH, lias.data, lias.outside) as core,
+    ):
+        calls = _Calls(core, replies)
+        ((organisation,),) = _rows(
+            world.data, Module.SYNCHRONISATION, "SELECT id FROM organisation"
+        )
+        request = {"storage_account": None, "request": _sign_up_request(organisation)}
+        # A drive lists no shared folder, so PACHA knows none before she opens one (UC-44 E3).
+        unopened = calls.post("/synchronisation/sign_up", request)
+        found = calls.act(
+            "/synchronisation/get_organisation_in_folder",
+            {"drive_folder": world.organisation_folder.as_posix()},
+        )
+        calls.act("/synchronisation/sign_up", request)
+
+    assert unopened.status_code == 404
+    assert found == {"organisation": organisation, "name": _NAME, "shared_by": ""}
+    # The founder's record came from the folder, and hers waits there for the founder's computer.
+    assert set(_languages(lias.data)) == {"Marta Q.", "Lia I."}
+    lines = _record_lines(world.organisation_folder / SHARED_FOLDER)
+    assert len([line for line in lines if "Lia I." in line]) == 1

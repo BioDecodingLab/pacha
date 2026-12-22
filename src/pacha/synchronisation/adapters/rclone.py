@@ -37,6 +37,7 @@ from pacha.shared_kernel.dtos import (
     ClientCheck,
     ConnectionState,
     DiskSpace,
+    SharedFolder,
     StorageAccess,
     StorageClient,
     StoragePlace,
@@ -132,6 +133,11 @@ def _shared_file(files: PersonFiles) -> dict[str, object]:
     }
 
 
+# The errors that reading a shared person file raises when the file is not what PACHA writes. A
+# file of lists nested by the thousand raises RecursionError, which is no ValueError.
+_PERSON_FILE_ERRORS: Final = (KeyError, TypeError, ValueError, RecursionError)
+
+
 def _person_matching(content: bytes, storage_account: StorageAccountId) -> PersonFileMatch | None:
     """Tell whom a shared person file names when its fingerprint hides the account, else None.
 
@@ -147,12 +153,36 @@ def _person_matching(content: bytes, storage_account: StorageAccountId) -> Perso
             return None
         digest = bytes.fromhex(hidden["digest"])
         guess = ContactFingerprint.of(storage_account, bytes.fromhex(hidden["salt"]))
-        person = PersonId(UUID(fields["person"]))
-    except (KeyError, TypeError, ValueError):
+        person = _person_of(fields)
+    except _PERSON_FILE_ERRORS:
         return None
     written = fields.get("full_name")
     full_name = written if isinstance(written, str) and written.strip() else None
     return PersonFileMatch(person, full_name) if hmac.compare_digest(guess.digest, digest) else None
+
+
+def _person_shown_as(content: bytes, display_name: str) -> PersonId | None:
+    """Tell whom a shared person file names when it holds the display name, else None.
+
+    A file that is not what PACHA writes gives nobody, for the reason that ``_person_matching``
+    states.
+    """
+    try:
+        fields = loads(content.decode())
+        return _person_of(fields) if fields["display_name"] == display_name else None
+    except _PERSON_FILE_ERRORS:
+        return None
+
+
+def _person_of(fields: Mapping[str, object]) -> PersonId:
+    """Read whom a shared person file names.
+
+    Raises:
+        KeyError: When the file names nobody.
+        ValueError: When the name is no identifier. A number is read as text first, since
+            ``UUID`` fails on a number with an error that no caller expects from a file.
+    """
+    return PersonId(UUID(str(fields["person"])))
 
 
 _HOST: Final = "127.0.0.1"
@@ -630,8 +660,9 @@ class RcloneStorageProvider(StorageProviderPort):
             folders: The organisation's folders that this computer synchronises, each by the
                 text that the storage gives it (D-354, D-955).
             organisation_root: The path, from the store's root, of the folder «PACHA · name» that
-                holds the organisation's two folders. A founding on this computer sets it; a
-                computer that joins is given it. A person file without it has no place to go.
+                holds the organisation's two folders. A founding on this computer sets it, and a
+                sign-up sets it through ``enter_shared_folder``. A person file without it has no
+                place to go.
             drives: The network drives of this computer; the operating system's by default.
             kept: Where the folder's path outlives a restart; None keeps it in memory only.
         """
@@ -639,6 +670,7 @@ class RcloneStorageProvider(StorageProviderPort):
         self._folders = tuple(folders)
         self._organisation_root = organisation_root
         self._kept = kept
+        self._founder_keys: dict[str, bytes] = {}
         self._network = DrivePlaces(store, SystemNetworkDrives() if drives is None else drives)
         self._permissions = DrivePermissions()
 
@@ -649,6 +681,22 @@ class RcloneStorageProvider(StorageProviderPort):
         that task reads the line through the Rust check of a record file (D-1046).
         """
         raise NotImplementedError
+
+    def enter_shared_folder(self, shared: SharedFolder, founder_key: bytes) -> None:
+        """Take the organisation's folder from its shared folder, for a computer that joins.
+
+        The folder and the key stay in memory until ``write_person_file`` keeps them, so a
+        sign-up that PACHA refuses, such as one with a display name in use, leaves no folder for
+        a later start (UC-44 E6, D-361).
+
+        Args:
+            shared: The organisation's shared folder, whose path from the store's root ends in
+                the folder's own name, as in «mnt/office/Proyectos/PACHA · X/shared».
+            founder_key: The public part of the first trusted key of the folder's founding record.
+        """
+        root = shared.folder.removesuffix(f"/{SHARED_FOLDER}")
+        self._organisation_root = root
+        self._founder_keys[root] = founder_key
 
     def write_person_file(self, files: PersonFiles) -> None:
         """Write the person's file in the shared folder of the organisation's folder.
@@ -668,8 +716,8 @@ class RcloneStorageProvider(StorageProviderPort):
         self._store.write_file(
             _person_file_path(root, SHARED_FOLDER, files.person), _json_bytes(_shared_file(files))
         )
-        # A sign-up writes the person file first, so the folder is kept here once the join
-        # steps hand this adapter its folder (D-361).
+        # A sign-up writes the person file before its records, so a computer that joins keeps its
+        # folder here before any record waits for it, and a restart finds it (D-361).
         self._keep(root)
 
     def write_contact_file(self, person: PersonId, contact: str) -> None:
@@ -705,11 +753,33 @@ class RcloneStorageProvider(StorageProviderPort):
         Raises:
             CloudStoreError: When the store did not answer, or no organisation folder is known.
         """
-        shared = f"{self._root()}/{SHARED_FOLDER}/people"
-        for stored in self._store.list_files(shared):
-            person = _person_matching(self._store.read_file(stored.path), storage_account)
+        for content in self._shared_person_files():
+            person = _person_matching(content, storage_account)
             if person is not None:
                 yield person
+
+    def people_with_display_name(self, display_name: str) -> Iterator[PersonId]:
+        """Yield each person whose shared file holds the display name (UC-44 E6).
+
+        Args:
+            display_name: The display name as the person who signs up wrote it.
+
+        Yields:
+            Each person whose file holds exactly that name, in the order of the file names.
+
+        Raises:
+            CloudStoreError: When the store did not answer, or no organisation folder is known.
+        """
+        for content in self._shared_person_files():
+            person = _person_shown_as(content, display_name)
+            if person is not None:
+                yield person
+
+    def _shared_person_files(self) -> Iterator[bytes]:
+        """Read the shared person files one at a time, as the caller asks for the next."""
+        shared = f"{self._root()}/{SHARED_FOLDER}/people"
+        for stored in self._store.list_files(shared):
+            yield self._store.read_file(stored.path)
 
     def _root(self) -> str:
         """Give the organisation's folder, or fail where this adapter has not learned it."""
@@ -774,9 +844,14 @@ class RcloneStorageProvider(StorageProviderPort):
         self._keep(root)
 
     def _keep(self, root: str) -> None:
-        """Keep the folder that a person file reached, so a later start finds it (D-361)."""
-        if self._kept is not None and self._kept.last() != root:
-            self._kept.keep(root)
+        """Keep the folder that a person file reached, so a later start finds it (D-361).
+
+        A sign-up keeps the founder's key beside it, even over the same path, since an earlier
+        attempt may have read another founding record there.
+        """
+        founder_key = self._founder_keys.get(root)
+        if self._kept is not None and (founder_key is not None or self._kept.last() != root):
+            self._kept.keep(root, founder_key)
 
     def holds_only_files_of(
         self, place: StoragePlaceId, organisation_name: str, person: PersonId
