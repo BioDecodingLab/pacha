@@ -2,7 +2,9 @@
 
 Flow V8 reads one person's answers, and its steps live here. The flows main, V2, V3, V4, V5, V6 and
 V7 read the list, a sequence, the review queue, a batch and a conversation, and their steps live in
-``consult_flows``. The other flows wait for what the table below names.
+``consult_flows``. Flow V1 reads the imports that Media lists beside Annotation's list of a card's
+sequences, and its steps live in ``uc_52_imports``. The other flows wait for what the table below
+names.
 
 The world wires the real service, outbox, bus and subscriber over a file of its own, and plays the
 cloud store, which receives each record that the people sign (tests/acceptance/steps/scenario.py).
@@ -11,8 +13,8 @@ cloud store, which receives each record that the people sign (tests/acceptance/s
 import hashlib
 import re
 import uuid
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import Callable, Iterator
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final, NoReturn, Self
@@ -23,10 +25,12 @@ from pacha.shared_kernel.dtos import AnswerComparison
 from pacha.shared_kernel.enumerations import AssignmentState, Role
 from pacha.shared_kernel.files import database_digest
 from pacha.shared_kernel.identifiers import AssignmentId, FieldValueId
-from tests.acceptance.steps.scenario import PENDING, Step
+from tests.acceptance.steps.scenario import PENDING, Keyword, Step
 from tests.scenario_bindings.annotation.consult_flows import ConsultFlows
+from tests.scenario_bindings.annotation.uc_52_imports import ImportsFlow
 from tests.support.annotation import PartitionWorld
 from tests.support.assign_queries import give_value, seed_vote
+from tests.support.media_world import MediaWorld
 from tests.support.offer_scene import OfferScene
 from tests.support.take import Offer, Scene
 
@@ -36,7 +40,6 @@ _DIFFERING: Final = 6
 _NAMES: Final = ("tapir", "deer")
 _FLOWS: Final = frozenset({"main", "V2", "V3", "V4", "V5", "V6", "V7"})
 _WAITING: Final = {
-    "V1": "list_imports, still a skeleton",
     "V9": "the view of the runs of models, which tells why a sequence has no proposal (UC-33)",
     "E1": "the filter by difficulty, which waits for the tasks that record answers",
     "E2": "the fetch of a medium again, which no task builds yet",
@@ -65,6 +68,8 @@ class ReadingWorld:  # pylint: disable=too-many-instance-attributes  # One scene
     read: list[AnswerComparison] = field(default_factory=list)
     assignments: dict[str, AssignmentId] = field(default_factory=dict)
     flows: ConsultFlows | None = None
+    imports: ImportsFlow | None = None
+    open_media: Callable[[], MediaWorld] | None = None
 
     @classmethod
     @contextmanager
@@ -77,8 +82,12 @@ class ReadingWorld:  # pylint: disable=too-many-instance-attributes  # One scene
         Yields:
             The world.
         """
-        with PartitionWorld.open(folder) as world:
-            yield cls(Scene(world))
+        with ExitStack() as stack, PartitionWorld.open(folder / "annotation") as world:
+            # Media's world opens only for the flow that reads the imports, in a folder of its own.
+            def open_media() -> MediaWorld:
+                return stack.enter_context(MediaWorld.open(folder / "media"))
+
+            yield cls(Scene(world), open_media=open_media)
 
     @property
     def world(self) -> PartitionWorld:
@@ -93,6 +102,12 @@ class ReadingWorld:  # pylint: disable=too-many-instance-attributes  # One scene
         if self.flows is None:
             self.flows = ConsultFlows(self.scene)
         return self.flows
+
+    def _imports(self) -> ImportsFlow:
+        if self.imports is None:
+            assert self.open_media is not None, "the world was opened with Media's opener"
+            self.imports = ImportsFlow(self.scene, self.open_media)
+        return self.imports
 
     def _only_v8(self, step: Step) -> None:
         if step.flow != "V8":
@@ -109,6 +124,8 @@ class ReadingWorld:  # pylint: disable=too-many-instance-attributes  # One scene
         """
         if step.flow in _FLOWS:
             self._consult().given(step)
+            return
+        if step.flow == "V1" and self._imports().run(Keyword.GIVEN, step):
             return
         self._only_v8(step)
         text = step.text
@@ -188,6 +205,8 @@ class ReadingWorld:  # pylint: disable=too-many-instance-attributes  # One scene
         if step.flow in _FLOWS:
             self._consult().when(step)
             return
+        if step.flow == "V1" and self._imports().run(Keyword.WHEN, step):
+            return
         self._only_v8(step)
         text = step.text
         if re.fullmatch(
@@ -220,6 +239,8 @@ class ReadingWorld:  # pylint: disable=too-many-instance-attributes  # One scene
         """
         if step.flow in _FLOWS:
             return self._consult().then(step)
+        if step.flow == "V1" and self._imports().run(Keyword.THEN, step):
+            return True
         self._only_v8(step)
         text = step.text
         if re.fullmatch(
@@ -254,6 +275,8 @@ class ReadingWorld:  # pylint: disable=too-many-instance-attributes  # One scene
         digest.update(
             f"{len(self.world.outbox.appended)}:{len(self.world.history.arrivals)}".encode()
         )
+        if self.imports is not None:
+            digest.update(self.imports.snapshot())
         return digest.digest()
 
 

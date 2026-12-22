@@ -6,7 +6,8 @@ the shell is the Desktop shell that a step reads a notice from.
 """
 
 import hashlib
-from collections.abc import Iterator
+import re
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -16,7 +17,7 @@ from pacha.desktop_shell.subscriber import DesktopShellSubscriber
 from pacha.shared_kernel.dtos import Notice
 from pacha.shared_kernel.files import database_digest
 from pacha.shared_kernel.identifiers import AssignmentId, PersonId
-from tests.acceptance.steps.scenario import Step
+from tests.acceptance.steps.scenario import Keyword, Step
 from tests.support.annotation import PartitionWorld
 from tests.support.desktop_shell import ShellSetup, shell_in
 from tests.support.notice_audience import FakeAudience
@@ -96,3 +97,32 @@ class ShellBeside:
     def notices_of(self, person: PersonId) -> list[Notice]:
         """List the person's notices through the shell's operation, as her screen reads them."""
         return self.shell.service.list_notices(person, None)
+
+
+def run_bound_step[F](
+    steps: Sequence[tuple[Keyword, re.Pattern[str], Callable[[F, re.Match[str]], None]]],
+    flow: F,
+    keyword: Keyword,
+    step: Step,
+) -> bool:
+    """Perform the step with the handler whose keyword and pattern match it, if one does.
+
+    A flow that joins two modules binds its own steps and leaves the shared ones, such as a
+    background step, to the world that holds it.
+
+    Args:
+        steps: One row per bound step: its keyword, the pattern that matches its whole text, and
+            the method of the flow that performs it.
+        flow: The flow, which each method takes first.
+        keyword: Whether the step arranges, acts or reads.
+        step: The step.
+
+    Returns:
+        False when no row binds the step.
+    """
+    for registered, pattern, method in steps:
+        found = pattern.fullmatch(step.text)
+        if registered is keyword and found is not None:
+            method(flow, found)
+            return True
+    return False

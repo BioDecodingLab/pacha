@@ -1004,11 +1004,26 @@ class CardMedium(Media):  # pylint: disable=too-many-instance-attributes  # The 
         raise NotImplementedError
 
     def check_instant(self, instant: dt.timedelta | None) -> bool:
-        """Derived query: computes its answer from stored data and changes nothing.
+        """Tell whether a message may point to an instant of this medium.
+
+        Only a clip takes an instant, and the instant lies between its start and its length, both
+        included. A still takes none (UC-45 E4, E4.1).
 
         Steps that call it: get_media_reference 3.
+
+        Args:
+            instant: The moment that the message cites, or None for the medium as a whole.
+
+        Returns:
+            True when the instant is absent or lies within the clip.
         """
-        raise NotImplementedError
+        if instant is None:
+            return True
+        return (
+            self.kind is MediaKind.CLIP
+            and self.duration is not None
+            and dt.timedelta(0) <= instant <= self.duration
+        )
 
 
 class BroughtPhoto(Media):

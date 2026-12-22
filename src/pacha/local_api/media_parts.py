@@ -22,16 +22,21 @@ from pacha.media.adapters import (
     recorded_paths,
 )
 from pacha.media.ports import MediaPorts
+from pacha.media.query_views import MediaQueryViews
 from pacha.media.service import MediaService
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.views import (
     AssignmentView,
     BatchView,
     ComputerView,
+    DatasetVersionView,
     DeploymentView,
+    FieldOfASequenceView,
+    InferenceRunView,
     MediaView,
     OrganisationView,
     OwnerFile,
+    SurveyView,
     SyncView,
 )
 
@@ -96,6 +101,20 @@ def media_wiring(parts: ComposedModule) -> MediaService:
         # The unsaved work of a computer is Annotation's own, so a repair keeps or drops it there.
         local_work=AnnotationKeptWork(
             parts.unsaved_work, AssignmentView(OwnerFile.of(parts.folder, Module.ANNOTATION))
+        ),
+        # The queries on media join Media's rows with what other modules hold: a field's sequence
+        # and a partition's scope from Annotation, surveys and deployments from the Field register,
+        # and the dataset versions and runs from Models and datasets. Each read goes to the view
+        # of its owner, opened read-only, so a view that its task builds later answers with no
+        # change here (D-1057; C13 of D-1066).
+        queries=MediaQueryViews(
+            parts.own,
+            FieldOfASequenceView(OwnerFile.of(parts.folder, Module.ANNOTATION)),
+            SurveyView(register),
+            DeploymentView(register),
+            BatchView(OwnerFile.of(parts.folder, Module.ANNOTATION)),
+            DatasetVersionView(OwnerFile.of(parts.folder, Module.MODELS)),
+            InferenceRunView(OwnerFile.of(parts.folder, Module.MODELS)),
         ),
     )
     # The check of the cloud store follows each completed exchange on a thread apart (UC-10 E20.1).
