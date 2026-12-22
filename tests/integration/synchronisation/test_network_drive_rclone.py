@@ -194,6 +194,7 @@ def test_a_drive_folder_gives_its_founding_record_with_no_sharer(
         organisation=read_body(FoundingBody, written.records[0]).organisation,
         organisation_name=ORGANISATION_NAME,
         signature_valid=True,
+        founder_key=bytes.fromhex(read_body(FoundingBody, written.records[0]).computer_public_key),
     )
 
 

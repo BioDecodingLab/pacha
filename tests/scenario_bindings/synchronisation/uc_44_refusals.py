@@ -72,7 +72,6 @@ from tests.scenario_bindings.synchronisation.uc_44_world import (
     COMMITMENT,
     DRIVE_ORGANISATION,
     DRIVE_ROOT,
-    FIRST_EXCHANGE,
     INVITEES,
     ORGANISATION,
     ROOT,
@@ -88,7 +87,6 @@ from tests.support.founding import SHARED, FoundingWorld
 from tests.support.key_registrations import keep_arrived_in_file, keep_waiting_records
 from tests.support.network_drive import PASSWORD, record_path
 from tests.support.people import (
-    deliver,
     grant_of,
     key_of,
     no_changes,
@@ -232,12 +230,13 @@ def _teo_signs_up(world: SignUpWorld, found: re.Match[str]) -> None:
     r" the shared folder alone",
 )
 def _teo_holds_a_key(world: SignUpWorld, found: re.Match[str]) -> None:
+    del found
     laptop = world.computer("Teo")
     result = laptop.service.get_sign_up_result(INVITEES["Teo"].account, world.organisation)
     assert laptop.service.get_disk_lock_advice(result.computer_key) is None
     assert result.computer_key in laptop.secrets.keys
     assert result.roles == frozenset()
-    wait(found, FIRST_EXCHANGE)
+    assert world.holds_the_shared_folder("Teo")
 
 
 @REFUSALS.step(
@@ -393,7 +392,7 @@ def _bruno_signed_up_as_lidia(world: SignUpWorld, found: re.Match[str]) -> None:
 )
 def _rut_removed_brunos_sign_up(world: SignUpWorld, found: re.Match[str]) -> None:
     rut = world.drive_office
-    deliver(world.drive_computer(_BRUNO), rut)
+    rut.bus.hand_on_waiting(world.made_on(world.drive_computer(_BRUNO)))
     with rut.own.transaction() as connection:
         rows = MembershipRows(connection)
         awaiting = rows.awaiting_role({})
@@ -478,7 +477,7 @@ def _lidia_signs_up(world: SignUpWorld, found: re.Match[str]) -> None:
     office.service.sign_up(None, _drive_request(world, found[1], _LIDIA_LOGIN))
     world.people[_LIDIA] = world.signed_up_person(_OFFICE)
     # Rut's computer receives her sign-up at its next exchange (UC-44 E2.3).
-    deliver(office, world.drive_office)
+    world.drive_office.bus.hand_on_waiting(world.made_on(office))
 
 
 @REFUSALS.step(Keyword.THEN, r"PACHA finds the disk locked and shows no warning")
@@ -545,9 +544,7 @@ def _rut_confirms_lidia(world: SignUpWorld, found: re.Match[str]) -> None:
     office = world.drive_computer(_OFFICE)
     held = key_of(office, world.people[_LIDIA])
     registration = [
-        record
-        for record in office.outbox.records_for(SHARED)
-        if record.type == COMPUTER_KEY_REGISTRATION
+        record for record in world.made_on(office) if record.type == COMPUTER_KEY_REGISTRATION
     ]
     keep_waiting_records(rut.own, held, registration, rut.clock)
     rut_key = key_of(rut, world.people[RUT]).computer_key
