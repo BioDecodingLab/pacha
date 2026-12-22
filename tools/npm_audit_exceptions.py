@@ -6,8 +6,8 @@ nothing to update. This filter reads npm audit's JSON reports and lets such an a
 only when all four of the following hold, the planner's rule of 17 November 2026 (D-1114):
 
 1. The exceptions file beside ``window/package-lock.json`` lists it, with its package, the
-   reason in words, the issue that tracks it, the date it was added, no later than the run,
-   and a lapse date at most 30 days later.
+   reason in words, the issue that tracks it, the date it was added or last renewed, no later
+   than the run, and a lapse date at most 30 days later.
 2. No fixed release exists: ``npm audit fix`` offers none, and the package's latest release
    still lies inside the advisory's range. The coordinator's ruling of 2 December 2026, which
    amends D-1114, adds a second way: no package of the lock file that requires a flagged
@@ -99,7 +99,7 @@ class ExceptedAdvisory(BaseModel):
         package: The npm package that the advisory flags.
         reason: Why the advisory may pass, in words.
         issue: The number of the issue that tracks the advisory.
-        added: The day the entry was added.
+        added: The day the entry was added or last renewed.
         lapses: The last day on which the entry lets the advisory pass.
     """
 
@@ -713,8 +713,8 @@ def record_line(entry: ExceptedAdvisory) -> str:
         entry: One entry of the exceptions file.
 
     Returns:
-        The advisory and its package, the day the entry was added, its lapse date, its issue
-        and its reason.
+        The advisory and its package, the day the entry was added or last renewed, its lapse
+        date, its issue and its reason.
     """
     return (
         f"{entry.advisory} in {entry.package}: excepted from {entry.added.isoformat()}"
