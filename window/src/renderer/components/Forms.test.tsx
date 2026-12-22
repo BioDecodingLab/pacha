@@ -144,6 +144,31 @@ describe('SelectField', () => {
     expect(screen.getByText('Falta la licencia de las fotos.')).toBeVisible();
   });
 
+  // The icon tells the states apart without colour (D-1106), so a warning never draws the tick.
+  it('draws the icon of a warning as a text field does, and keeps the choice valid', () => {
+    const check = { kind: 'warning', message: 'Aviso.' } as const;
+    render(
+      <>
+        <TextField label="Licencia escrita" check={check} />
+        <TextField label="Carpeta" check={{ kind: 'valid', message: 'Existe.' }} />
+        <SelectField
+          label="Licencia elegida"
+          options={LICENCES}
+          value="a"
+          onValueChange={vi.fn()}
+          check={check}
+        />
+      </>,
+    );
+
+    const [typed, right, chosen] = document.querySelectorAll('.field__state svg');
+    expect(chosen?.innerHTML).toBe(typed?.innerHTML);
+    expect(chosen?.innerHTML).not.toBe(right?.innerHTML);
+    expect(screen.getByRole('combobox', { name: 'Licencia elegida' })).not.toHaveAttribute(
+      'aria-invalid',
+    );
+  });
+
   it('reads the hint as a description of the field and marks nothing before a check ran', () => {
     render(
       <SelectField

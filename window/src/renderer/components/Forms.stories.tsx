@@ -206,6 +206,20 @@ export const WithError: Story = {
   },
 };
 
+/** A warning keeps the value valid and ties its message to the field. */
+export const WithWarning: Story = {
+  args: {
+    label: 'Licencia',
+    defaultValue: 'CC BY-NC 4.0',
+    check: { kind: 'warning', message: 'La licencia prohíbe el uso comercial.' },
+  },
+  play: async ({ canvasElement }) => {
+    const input = within(canvasElement).getByLabelText('Licencia');
+    await expect(input).not.toHaveAttribute('aria-invalid');
+    await expect(input).toHaveAccessibleDescription('La licencia prohíbe el uso comercial.');
+  },
+};
+
 /** A disabled field takes no input. */
 export const Disabled: Story = {
   args: { label: 'Correo', defaultValue: 'equipo@reserva.example', disabled: true },

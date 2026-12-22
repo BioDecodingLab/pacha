@@ -1,6 +1,6 @@
 /**
- * The invented data of the import's stories and tests, and a fake core that answers the seven
- * operations of the dialog.
+ * The invented data of the import's stories and tests, and a fake core that answers the reads and
+ * the import of the dialog.
  *
  * Every model, field, value and dataset version is invented, and every identifier is made up
  * (D-1082). The public models carry the names of their public sources, as the frames show them.
@@ -13,6 +13,7 @@ import { CallOutcome, type OperationPath, type OperationResult } from '../../api
 import type {
   CategoryMapping,
   DatasetVersion,
+  HardwareNeed,
   JobValue,
   ModelSummary,
   ModelToImport,
@@ -105,6 +106,18 @@ export const PUBLIC_MODELS: readonly ModelToImport[] = [
   },
 ];
 
+/**
+ * A large size of the public detector, which the hardware warning imports (UC-28 E4): the compact
+ * size is the reference of its sentence.
+ */
+export const LARGE_DETECTOR: ModelToImport = {
+  public_source: 'Microsoft AI for Good',
+  weights_file: null,
+  model_name: 'MegaDetector',
+  model_version: 'v6',
+  model_size: 'grande',
+};
+
 /** The lines that PACHA proposes for the detector: each category by its name. */
 export const PROPOSALS: readonly CategoryMapping[] = [
   { model_category: 'animal', mapped_value: VALUES.animal },
@@ -196,6 +209,12 @@ export const DETECTOR_SUMMARY: ModelSummary = {
   detection_threshold: 0.2,
 };
 
+/** A computer that has the hardware the model needs, which the core counts as a slowdown of 1. */
+export const NO_HARDWARE_LACKING: HardwareNeed = { hardware: 'Processor', slowdown: 1 };
+
+/** A model that is meant for a GPU, on a computer that has none (UC-28 E4). */
+export const GPU_LACKING: HardwareNeed = { hardware: 'Gpu', slowdown: 3 };
+
 /**
  * Gives a result that succeeded.
  *
@@ -244,6 +263,9 @@ export function importApi(fields: readonly TargetField[] = [TYPE_FIELD]): FakeLo
     .answer('/annotation/list_job_values', done([...JOB_VALUES]))
     .answer('/models/list_public_models', done([...PUBLIC_MODELS]))
     .answer('/models/list_proposed_category_mappings', done([...PROPOSALS]))
+    .answer('/models/list_unmatched_categories', done([]))
+    .answer('/models/get_licence_restriction', done([]))
+    .answer('/models/get_hardware_need', done(NO_HARDWARE_LACKING))
     .answer(
       '/models/get_dataset_version_listing',
       done({ versions: [...DATASET_VERSIONS], versions_left_out: 0 }),

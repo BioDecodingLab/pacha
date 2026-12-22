@@ -19,9 +19,10 @@
   --dialog-icon-ink: var(--color-estados-exito-tinta);
 }
 
-/* The notice of frame 237:60482 is the prototype's case card: 22 px of padding, an 18 px radius,
-   an amber line and 10 px between its parts, with a tile of 36 px and a title of 17 px (D-1117). */
-.import-model[data-stage='already'] {
+/* The notices of frames 237:60482, 237:60348, 237:60616 and 237:60750 are the prototype's case
+   card: 22 px of padding, an 18 px radius, an amber line and 10 px between its parts, with a tile
+   of 36 px and a title of 17 px (D-1117). */
+.import-model[data-card='case'] {
   gap: 10px;
   padding: 22px;
   border: 1px solid var(--color-estados-aviso-linea);
@@ -54,10 +55,43 @@
 }
 
 .import-model__case-text {
-  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
   font: var(--text-cuerpo-14-regular);
   line-height: 17px;
   color: var(--color-neutros-tinta-2);
+}
+
+.import-model__case-text p {
+  margin: 0;
+}
+
+.import-model__case-list {
+  margin: 0;
+  padding-left: 20px;
+  color: var(--color-neutros-tinta);
+}
+
+/* The failed download of frame 881:114704 takes the amber tile of a warning. */
+.import-model[data-stage='download'] {
+  --dialog-icon-fill: var(--color-estados-aviso-2);
+  --dialog-icon-ink: var(--color-estados-aviso-tinta-2);
+}
+
+/* The bands of frame 881:114357 are tighter than the design system's: 10 px by 14 px of padding,
+   10 px from the icon, a 12 px radius and 13 px text. */
+.import-model__warnings {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.import-model__warnings .banner {
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  font: var(--text-etiqueta-13-seminegrita);
 }
 
 /* A segmented control keeps the width of its options, as the frame draws it, and does not stretch

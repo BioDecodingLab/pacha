@@ -10,7 +10,7 @@ import { Select } from 'radix-ui';
 import { type ReactNode, useId } from 'react';
 
 import { Glyph } from './icons.tsx';
-import { type FieldCheck, FieldFrame } from './TextField.tsx';
+import { type FieldCheck, FieldFrame, FieldState } from './TextField.tsx';
 import './field.css';
 import './menu.css';
 
@@ -111,11 +111,7 @@ export function SelectField<Value extends string>({
           <Select.Icon className="field__caret">
             <Glyph name="caret-down" />
           </Select.Icon>
-          {check === undefined ? null : (
-            <span className={`field__state field__state--${check.kind}`} aria-hidden="true">
-              <Glyph name={check.kind === 'error' ? 'warning-circle' : 'check-circle'} />
-            </span>
-          )}
+          <FieldState check={check} />
         </Select.Trigger>
         <Select.Portal>
           <Select.Content className="menu" position="popper" sideOffset={6}>

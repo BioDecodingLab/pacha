@@ -20,7 +20,34 @@ export type FieldCheck =
    * The value is right: a green line and a tick. The message reaches only a screen reader,
    * because the Figma draws no text under a correct field.
    */
-  | { readonly kind: 'valid'; readonly message: string };
+  | { readonly kind: 'valid'; readonly message: string }
+  /**
+   * The value is allowed and has a consequence: an amber line, a warning icon and the message
+   * under the field. The field stays valid for assistive tools.
+   */
+  | { readonly kind: 'warning'; readonly message: string };
+
+// The icon of each outcome, so the state never rests on the colour of the line (D-1106).
+const STATE_GLYPHS = {
+  error: 'warning-circle',
+  valid: 'check-circle',
+  warning: 'warning',
+} as const;
+
+/**
+ * Draws the icon of a check at the end of a field's box, the same one in every control, hidden
+ * from assistive tools because the message says it (D-1106).
+ *
+ * @param props - The outcome of the screen's check, if it ran.
+ * @returns The icon, or nothing before a check.
+ */
+export function FieldState({ check }: { readonly check: FieldCheck | undefined }): ReactNode {
+  return check === undefined ? null : (
+    <span className={`field__state field__state--${check.kind}`} aria-hidden="true">
+      <Glyph name={STATE_GLYPHS[check.kind]} />
+    </span>
+  );
+}
 
 /** What the frame around a control shows. */
 export interface FieldFrameProps {
@@ -83,6 +110,11 @@ export function FieldFrame({
         )}
       </div>
       {children}
+      {check?.kind === 'warning' ? (
+        <p className="field__message field__message--warning" id={messageId}>
+          {check.message}
+        </p>
+      ) : null}
       {check?.kind === 'error' ? (
         <p className="field__message" id={messageId}>
           {check.message}
@@ -173,11 +205,7 @@ export function TextField({
           aria-invalid={check?.kind === 'error' || undefined}
           aria-describedby={descriptions.length === 0 ? undefined : descriptions.join(' ')}
         />
-        {check === undefined ? null : (
-          <span className={`field__state field__state--${check.kind}`} aria-hidden="true">
-            <Glyph name={check.kind === 'error' ? 'warning-circle' : 'check-circle'} />
-          </span>
-        )}
+        <FieldState check={check} />
       </div>
     </FieldFrame>
   );

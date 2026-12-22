@@ -31,6 +31,7 @@ import {
   provenanceOf,
   publicKey,
   valueLabel,
+  warningsOf,
 } from './import-model.ts';
 import { RANK_LABELS } from './import-texts.ts';
 import { IDS, MODELS } from './fixtures.ts';
@@ -61,7 +62,8 @@ const FILE: ImportDraft = {
   job: FIELDS.species,
 };
 
-const KEPT = mappingLines(PROPOSALS, {}, JOB_VALUES);
+const CATEGORIES = { proposed: PROPOSALS, unmatched: [] };
+const KEPT = mappingLines(CATEGORIES, {}, JOB_VALUES);
 
 describe('mappingLines', () => {
   it('keeps each proposal whose value the field offers', () => {
@@ -73,23 +75,20 @@ describe('mappingLines', () => {
   });
 
   it('lets her choice win over the proposal', () => {
-    const lines = mappingLines(PROPOSALS, { person: VALUES.noSpecies }, JOB_VALUES);
+    const lines = mappingLines(CATEGORIES, { person: VALUES.noSpecies }, JOB_VALUES);
 
     expect(lines[1]).toEqual({ category: 'person', value: VALUES.noSpecies });
   });
 
   it('leaves a line with no value when the proposal names a retired value', () => {
-    const lines = mappingLines(
-      [{ model_category: 'ciervo', mapped_value: VALUES.retired }],
-      {},
-      JOB_VALUES,
-    );
+    const retired = [{ model_category: 'ciervo', mapped_value: VALUES.retired }];
+    const lines = mappingLines({ proposed: retired, unmatched: [] }, {}, JOB_VALUES);
 
     expect(lines).toEqual([{ category: 'ciervo', value: undefined }]);
   });
 
   it('leaves a line with no value while the field offers none', () => {
-    expect(mappingLines(PROPOSALS, {}, []).every((line) => line.value === undefined)).toBe(true);
+    expect(mappingLines(CATEGORIES, {}, []).every((line) => line.value === undefined)).toBe(true);
   });
 });
 
@@ -362,5 +361,17 @@ describe('what the dialog writes about a model and a value', () => {
 
   it('lists the detectors of the organisation, which a classifier may read', () => {
     expect(detectorsOf(MODELS).map((model) => model.model_name)).toEqual(['MegaDetector']);
+  });
+});
+
+describe('warningsOf (UC-28 E4)', () => {
+  // The core gives a slowdown of 1 when the computer has the hardware (P5 of the import).
+  it.each([
+    [1, false],
+    [1.01, true],
+  ])('takes a slowdown of %s as hardware that is lacking: %s', (slowdown, lacking) => {
+    const need = { hardware: 'Processor', slowdown } as const;
+
+    expect(warningsOf([], need)).toEqual(lacking ? { restrictions: [], lacking: need } : undefined);
   });
 });

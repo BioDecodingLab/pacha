@@ -5,13 +5,17 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { Missing } from './import-model.ts';
+import { ImportRefusal, Missing } from './import-model.ts';
 import {
   alreadyText,
   categoriesText,
+  downloadText,
+  hardwareText,
+  invalidText,
   licenceText,
   missingText,
   photosText,
+  REFUSAL_TEXTS,
   shortDay,
   thresholdText,
   trainingText,
@@ -108,5 +112,39 @@ describe('the rows of the registered model', () => {
   it('marks a model that works only on the organisation’s computers', () => {
     expect(licenceText('CC BY-NC 4.0', true)).toBe('CC BY-NC 4.0 · solo para uso local');
     expect(licenceText('MIT', false)).toBe('MIT');
+  });
+});
+
+describe('hardwareText (UC-28 E4)', () => {
+  it.each([
+    ['Gpu', 2.9, 'una GPU, que esta computadora no tiene', '2,9'],
+    ['Processor', 1.01, 'un procesador más rápido que el de esta computadora', '1,1'],
+    ['Hpc', 12, 'una computadora de alto rendimiento (HPC)', '12'],
+  ] as const)('names what the model needs: %s at %s', (hardware, slowdown, need, times) => {
+    expect(hardwareText('Lab 1 · base', { hardware, slowdown })).toBe(
+      `Lab 1 · base está pensado para ${need}. En esta computadora tardaría unas ${times} veces lo que tarda MegaDetector v6 compacto en 1 000 archivos.`,
+    );
+  });
+});
+
+describe('downloadText (UC-28 E7)', () => {
+  it.each([
+    ['DownloadFailed', 223_900_000, 'La descarga se detuvo en 223 MB de 225 MB.'],
+    ['FileDamaged', 224_200_000, 'El archivo llegó dañado: llegaron 225 MB de 225 MB.'],
+  ] as const)('never writes a part that arrived as the whole: %s', (fault, received, words) => {
+    expect(downloadText({ download_fault: fault, received, expected: 224_200_000 })).toContain(
+      words,
+    );
+  });
+});
+
+describe('invalidText (UC-28 E1)', () => {
+  // The file may change between the refusal and the read of the list, which is the later word.
+  it('follows the list when it says that the file is no model, whatever the refusal named', () => {
+    const list = [{ reason: 'NotRunnableModel', model_category: null }] as const;
+
+    expect(invalidText(list, 'Lab 1', ImportRefusal.Unmapped).title).toBe(
+      REFUSAL_TEXTS.notRunnable,
+    );
   });
 });

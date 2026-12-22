@@ -75,6 +75,13 @@
   --field-line: var(--color-marca-hoja-texto);
 }
 
+/* Frame 881:114357 outlines the licence with «Estados/aviso línea», which reaches 1.6:1 on
+   white, under the 3:1 of a control's edge, so the line takes «Estados/aviso tinta» (D-1106,
+   D-1117). */
+.field__box--warning {
+  --field-line: var(--color-estados-aviso-tinta);
+}
+
 /* The Figma fills a disabled field with #F1F3EF, which has no variable; «Neutros/fondo» is the
    nearest, within two steps of a channel (D-1117). */
 .field__box--disabled {
@@ -142,6 +149,10 @@
   color: var(--color-marca-hoja-texto);
 }
 
+.field__state--warning {
+  color: var(--color-estados-aviso-tinta);
+}
+
 .field__caret {
   display: inline-flex;
   flex: none;
@@ -156,6 +167,10 @@
   margin: 0;
   font: var(--text-etiqueta-12-seminegrita);
   color: var(--color-estados-error-tinta);
+}
+
+.field__message--warning {
+  color: var(--color-estados-aviso-tinta);
 }
 
 /* The search field of a table's bar has no label above it, so its box stands alone, 240 px wide

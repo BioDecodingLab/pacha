@@ -1,6 +1,7 @@
 /**
  * How the import reads the core: the fields a model may fill, the public models, the values of a
- * field, the proposed mapping, the dataset versions and the summary of a registered model.
+ * field, the categories of the model, the dataset versions and the summary of a registered model.
+ * It also reads what the warnings of UC-28 E3 and E4 and the refusals E1, E6 and E7 show.
  *
  * Each read belongs to the key that names its inputs, so an answer for an earlier model or field
  * never shows for the one that she chose since (UC-28 main step 1). Reading and wording a failure
@@ -13,18 +14,27 @@ import type { PersonId } from '../../api/current-person.tsx';
 import { CallOutcome, type LocalApi } from '../../api/local-api.ts';
 import type { Loaded } from '../../api/loaded.ts';
 import { failureText } from './calls.ts';
-import type {
-  CategoryMapping,
-  DatasetVersion,
-  JobValue,
-  ModelSummary,
-  ModelToImport,
-  TargetField,
+import {
+  type DatasetVersion,
+  type DownloadOutcome,
+  type ImportWarnings,
+  type JobValue,
+  type ModelCategories,
+  type ModelImportDeclaration,
+  type ModelSummary,
+  type ModelToImport,
+  type TargetField,
+  type ValidationFailure,
+  warningsOf,
+  type WeightsRoom,
 } from './import-model.ts';
-import { READ_FAILURES } from './import-texts.ts';
+import { CHECK_FAILURES, READ_FAILURES, WARNING_FAILURES } from './import-texts.ts';
 
 /** The state of a read that may wait for its inputs. */
 export type Read<T> = Loaded<T> | { readonly kind: 'idle' };
+
+/** The end of a read that the dialog awaits before it acts: its value, or why it failed. */
+export type Answered<T> = Exclude<Loaded<T>, { readonly kind: 'loading' }>;
 
 /**
  * Gives the list that a read holds.
@@ -124,28 +134,133 @@ export async function readJobValues(
 }
 
 /**
- * Reads the value that PACHA proposes for each category of the model.
+ * Reads the categories of the model: the ones that PACHA proposes a value for, and the ones that
+ * match no value of the field (UC-28 E5).
+ *
+ * The two queries stand for one table, so a failure of either fails the read.
  *
  * @param api - The local API.
  * @param member - The ML practitioner.
  * @param model - The public model or the file.
  * @param job - The field's identifier.
- * @returns The proposed lines, or the words of the failure.
+ * @returns The categories, or the words of the failure.
  */
-export async function readProposals(
+export async function readCategories(
   api: LocalApi,
   member: PersonId,
   model: ModelToImport,
   job: string,
-): Promise<Loaded<readonly CategoryMapping[]>> {
-  const result = await api.call('/models/list_proposed_category_mappings', {
+): Promise<Loaded<ModelCategories>> {
+  const input = { ml_practitioner: member, model_to_import: model, job };
+  const [proposed, unmatched] = await Promise.all([
+    api.call('/models/list_proposed_category_mappings', input),
+    api.call('/models/list_unmatched_categories', input),
+  ]);
+  if (proposed.outcome !== CallOutcome.Done) {
+    return { kind: 'failed', message: failureText(proposed, READ_FAILURES) };
+  }
+  if (unmatched.outcome !== CallOutcome.Done) {
+    return { kind: 'failed', message: failureText(unmatched, READ_FAILURES) };
+  }
+  return { kind: 'ready', value: { proposed: proposed.answer, unmatched: unmatched.answer } };
+}
+
+/**
+ * Reads what she must confirm before the import: what the licence restricts and what hardware the
+ * model needs (UC-28 E3.1 and E4.1).
+ *
+ * The core asks nothing after the call, so a read that fails stops the import: she cannot confirm
+ * a warning that she never saw.
+ *
+ * @param api - The local API.
+ * @param member - The ML practitioner.
+ * @param declaration - The declaration that she is about to send.
+ * @returns The warnings, none when there is nothing to confirm, or the words of the failure.
+ */
+export async function readWarnings(
+  api: LocalApi,
+  member: PersonId,
+  declaration: ModelImportDeclaration,
+): Promise<Answered<ImportWarnings | undefined>> {
+  const [restrictions, need] = await Promise.all([
+    api.call('/models/get_licence_restriction', {
+      ml_practitioner: member,
+      licence: declaration.licence,
+    }),
+    api.call('/models/get_hardware_need', {
+      ml_practitioner: member,
+      model_to_import: declaration.model_to_import,
+    }),
+  ]);
+  if (restrictions.outcome !== CallOutcome.Done) {
+    return { kind: 'failed', message: failureText(restrictions, WARNING_FAILURES) };
+  }
+  if (need.outcome !== CallOutcome.Done) {
+    return { kind: 'failed', message: failureText(need, WARNING_FAILURES) };
+  }
+  return { kind: 'ready', value: warningsOf(restrictions.answer, need.answer) };
+}
+
+/**
+ * Reads the checks that the declared model fails (UC-28 E1.1).
+ *
+ * @param api - The local API.
+ * @param member - The ML practitioner.
+ * @param declaration - The declaration to check.
+ * @returns The failures, or the words of why the check failed.
+ */
+export async function readValidationFailures(
+  api: LocalApi,
+  member: PersonId,
+  declaration: ModelImportDeclaration,
+): Promise<Answered<readonly ValidationFailure[]>> {
+  const result = await api.call('/models/list_validation_failures', {
     ml_practitioner: member,
-    model_to_import: model,
-    job,
+    declaration,
   });
   return result.outcome === CallOutcome.Done
     ? { kind: 'ready', value: result.answer }
-    : { kind: 'failed', message: failureText(result, READ_FAILURES) };
+    : { kind: 'failed', message: failureText(result, CHECK_FAILURES) };
+}
+
+/**
+ * Reads the size of the weights and the free room of this computer (UC-28 E6.1).
+ *
+ * @param api - The local API.
+ * @param member - The ML practitioner.
+ * @param model - The model that the core refused.
+ * @returns Both sizes, or none when the core cannot say.
+ */
+export async function readWeightsRoom(
+  api: LocalApi,
+  member: PersonId,
+  model: ModelToImport,
+): Promise<WeightsRoom | undefined> {
+  const result = await api.call('/models/get_weights_room', {
+    ml_practitioner: member,
+    model_to_import: model,
+  });
+  return result.outcome === CallOutcome.Done ? result.answer : undefined;
+}
+
+/**
+ * Reads how the download of the weights ended (UC-28 E7.1).
+ *
+ * @param api - The local API.
+ * @param member - The ML practitioner.
+ * @param model - The model whose download failed.
+ * @returns How it ended, or none when this core knows of no failed download.
+ */
+export async function readDownloadOutcome(
+  api: LocalApi,
+  member: PersonId,
+  model: ModelToImport,
+): Promise<DownloadOutcome | undefined> {
+  const result = await api.call('/models/get_download_outcome', {
+    ml_practitioner: member,
+    model_to_import: model,
+  });
+  return result.outcome === CallOutcome.Done ? result.answer : undefined;
 }
 
 /**
