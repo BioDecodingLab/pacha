@@ -6,11 +6,30 @@
  * which every screen that reads the core shares.
  */
 
-import { CallOutcome } from '../../api/local-api.ts';
+import { CallOutcome, type OperationResult } from '../../api/local-api.ts';
 import type { FailedCall } from '../../api/loaded.ts';
+import { IMPORT_FAILURES } from './import-texts.ts';
 import { FAILURE_TEXTS } from './texts.ts';
 
 export { type FailedCall, type Loaded, useLoaded } from '../../api/loaded.ts';
+
+/** The seven texts of a failed call: one for each status that a read gives, and the two ways in which no call reaches the core. */
+export interface FailureTexts {
+  /** The person's role does not admit the operation (403). */
+  readonly role: string;
+  /** The core does not know the person or an identifier of the call (404). */
+  readonly unknown: string;
+  /** No task built the operation yet (501). */
+  readonly notBuilt: string;
+  /** The core cannot answer now (503). */
+  readonly unavailable: string;
+  /** No core answers. */
+  readonly noCore: string;
+  /** The main process did not send the call. */
+  readonly notSent: string;
+  /** Any other refusal, a fault of the core. */
+  readonly fault: string;
+}
 
 /**
  * Words a failed call for the person.
@@ -19,26 +38,54 @@ export { type FailedCall, type Loaded, useLoaded } from '../../api/loaded.ts';
  * the core.
  *
  * @param result - The failed call.
+ * @param texts - The words of each failure; the models list's own by default.
  * @returns The text that the screen shows.
  */
-export function failureText(result: FailedCall): string {
+export function failureText(result: FailedCall, texts: FailureTexts = FAILURE_TEXTS): string {
   switch (result.outcome) {
     case CallOutcome.CoreUnavailable:
-      return FAILURE_TEXTS.noCore;
+      return texts.noCore;
     case CallOutcome.NotSent:
-      return FAILURE_TEXTS.notSent;
+      return texts.notSent;
     case CallOutcome.Refused:
       switch (result.refusal.status) {
         case 403:
-          return FAILURE_TEXTS.role;
+          return texts.role;
         case 404:
-          return FAILURE_TEXTS.unknown;
+          return texts.unknown;
         case 501:
-          return FAILURE_TEXTS.notBuilt;
+          return texts.notBuilt;
         case 503:
-          return FAILURE_TEXTS.unavailable;
+          return texts.unavailable;
         default:
-          return FAILURE_TEXTS.fault;
+          return texts.fault;
       }
   }
+}
+
+/**
+ * Words a refused import for the person.
+ *
+ * The refusals of the contract that an import raises, 409, and the statuses of a bad input, 422,
+ * and of a cloud store that is needed, 507, add to the statuses of a read. The status 409 that
+ * names a model registered already never reaches this function: the dialog answers it with the
+ * notice of UC-28 E2.
+ *
+ * @param result - The failed import.
+ * @returns The text that the dialog shows.
+ */
+export function importFailureText(
+  result: Exclude<OperationResult<'/models/import_external_model'>, { outcome: 'done' }>,
+): string {
+  if (result.outcome === CallOutcome.Refused) {
+    switch (result.refusal.status) {
+      case 409:
+        return IMPORT_FAILURES.refused;
+      case 422:
+        return IMPORT_FAILURES.input;
+      case 507:
+        return IMPORT_FAILURES.cloud;
+    }
+  }
+  return failureText(result, IMPORT_FAILURES);
 }

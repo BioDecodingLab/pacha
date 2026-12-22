@@ -32,6 +32,12 @@ export interface FieldFrameProps {
   readonly messageId: string;
   /** Whether the person may leave the field empty; the label then carries «opcional». */
   readonly optional?: boolean | undefined;
+  /**
+   * Whether the label stays out of sight and reaches only assistive tools. A screen that
+   * draws a column header over a column of fields, such as the table of categories of the model
+   * import, names each field for a screen reader and leaves the header to show the meaning.
+   */
+  readonly labelHidden?: boolean | undefined;
   /** The outcome of the screen's check of the value, if it ran. */
   readonly check?: FieldCheck | undefined;
   /** The control. */
@@ -41,7 +47,8 @@ export interface FieldFrameProps {
 /**
  * Draws the label, the control and the message of one field, 6 px apart.
  *
- * @param props - The label, the IDs that tie the parts together, the check and the control.
+ * @param props - The label, the IDs that tie the parts together, the check and the control; the
+ *     label may stay hidden.
  * @returns A column with the field's parts.
  */
 export function FieldFrame({
@@ -49,12 +56,13 @@ export function FieldFrame({
   controlId,
   messageId,
   optional = false,
+  labelHidden = false,
   check,
   children,
 }: FieldFrameProps): ReactNode {
   return (
     <div className="field">
-      <div className="field__label-row">
+      <div className={labelHidden ? 'visually-hidden' : 'field__label-row'}>
         <label className="field__label" htmlFor={controlId}>
           {label}
         </label>

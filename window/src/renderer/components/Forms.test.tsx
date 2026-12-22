@@ -4,6 +4,7 @@ import * as fc from 'fast-check';
 import { describe, expect, it, vi } from 'vitest';
 
 import { ChoiceChips } from './ChoiceChips.tsx';
+import { SelectField } from './SelectField.tsx';
 import { Switch } from './Switch.tsx';
 import { SearchField, TextField } from './TextField.tsx';
 
@@ -64,6 +65,37 @@ describe('TextField', () => {
     expect(input).toBeDisabled();
     expect(input).toHaveValue('equipo@reserva.example');
     expect(onChange).not.toHaveBeenCalled();
+  });
+});
+
+describe('SelectField', () => {
+  const OPTIONS = [{ value: 'a', label: 'animal' }];
+
+  it('shows its label above the field and names the field by it', () => {
+    render(
+      <SelectField label="Valor de PACHA" options={OPTIONS} value="a" onValueChange={vi.fn()} />,
+    );
+
+    const label = screen.getByText('Valor de PACHA');
+    expect(label.closest('.visually-hidden')).toBeNull();
+    expect(screen.getByRole('combobox', { name: 'Valor de PACHA' })).toBeVisible();
+  });
+
+  it('keeps a hidden label for assistive tools, so a column header can stand over the fields', () => {
+    render(
+      <SelectField
+        label="Valor de PACHA para animal"
+        labelHidden
+        options={OPTIONS}
+        value="a"
+        onValueChange={vi.fn()}
+      />,
+    );
+
+    expect(
+      screen.getByText('Valor de PACHA para animal').closest('.visually-hidden'),
+    ).not.toBeNull();
+    expect(screen.getByRole('combobox', { name: 'Valor de PACHA para animal' })).toBeVisible();
   });
 });
 
