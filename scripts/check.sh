@@ -116,7 +116,11 @@ skip_when_unchanged() {
 
 # The checks import the locked versions only, so every computer runs the same tools. The sync
 # also builds the Rust loops into the core's environment with maturin (ADR-0010, D-1046).
-if ! uv sync --frozen --quiet >"$OUT/install.log" 2>&1; then
+# Until 22 December 2026 the lock file held types-peewee, which installs the same file as Peewee,
+# peewee-stubs/__init__.pyi. When uv takes types-peewee out of an environment of that time, it
+# deletes the file, and a second sync does not bring it back, so mypy finds no types of Peewee
+# (D-1105). The sync therefore installs Peewee again, which puts Peewee's own file in place.
+if ! uv sync --frozen --quiet --reinstall-package peewee >"$OUT/install.log" 2>&1; then
   echo "uv sync failed; see $OUT/install.log"
   exit 1
 fi

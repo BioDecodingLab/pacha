@@ -136,8 +136,6 @@ def test_a_file_that_fails_a_check_stays_with_its_reason_and_the_others_go(
     world = scene.world
     unbacked, altered, stuck = list(freed.media)[2:5]
     with world.own.transaction():
-        # The published Peewee stubs declare Model.delete through Self, which mypy refuses to read
-        # on the class; ModelDelete builds the same DELETE query and passes mypy strict (D-1105).
         # pylint: disable-next=no-value-for-parameter  # Peewee's database_required fills it.
         peewee.ModelDelete(VerifiedCopyRow).where(VerifiedCopyRow.media == str(unbacked)).execute()
     world.cloud.restored[altered, FolderKind.SHARED_FOLDER] = b"altered in the cloud store"

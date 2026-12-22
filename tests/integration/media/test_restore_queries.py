@@ -428,8 +428,6 @@ def test_a_password_that_opens_nothing_leaves_the_part_out_of_the_run(
     world = scene.world
     # A computer that lost the organisation's password has only the phrase typed to try.
     with world.own.transaction():
-        # The published Peewee stubs declare Model.delete through Self, which mypy refuses to
-        # read on the class; ModelDelete builds the same query (D-1105).
         # pylint: disable-next=no-value-for-parameter  # Peewee's database_required fills it.
         peewee.ModelDelete(BackupPasswordRow).execute()
 

@@ -704,8 +704,6 @@ def _change_links(kind: str, owner: str, added: Sequence[str], removed: Sequence
         # pylint: disable-next=no-value-for-parameter  # Peewee's database_required fills the database.
         table.insert(**link).on_conflict_ignore().execute()
     if removed:
-        # The published Peewee stubs declare Model.delete through Self, which mypy refuses to read
-        # on the class; ModelDelete builds the same DELETE query and passes mypy strict (D-1105).
         gone = (own == owner) & other.in_(list(removed))
         peewee.ModelDelete(table).where(gone).execute()
 

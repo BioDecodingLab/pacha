@@ -60,8 +60,10 @@ ALLURE_VERSION=3.33.0
 rm -rf "$OUT" mutants
 mkdir -p "$OUT"
 
-# The nightly group adds mutmut, which the pull-request checks never install.
-if ! uv sync --frozen --all-groups --quiet >"$OUT/install.log" 2>&1; then
+# The nightly group adds mutmut, which the pull-request checks never install. As in
+# scripts/check.sh, the sync installs Peewee again, because uv deletes the file of Peewee's types
+# when it takes types-peewee out of an environment from before 22 December 2026 (D-1105).
+if ! uv sync --frozen --all-groups --quiet --reinstall-package peewee >"$OUT/install.log" 2>&1; then
   echo "uv sync failed; see $OUT/install.log"
   exit 1
 fi
