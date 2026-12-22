@@ -15,13 +15,14 @@ import hashlib
 import itertools
 import json
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Final, NamedTuple, NewType
 from uuid import UUID
 
 from pacha.models.evidence import AnswerFact, select_answers
-from pacha.shared_kernel.dtos import DatasetRequest
+from pacha.models.scope_facts import ScopeFigures, ValueFacts
+from pacha.shared_kernel.dtos import CategoryDecision, DatasetRequest
 from pacha.shared_kernel.enumerations import MediaExclusionReason
 from pacha.shared_kernel.identifiers import (
     DeploymentId,
@@ -87,6 +88,7 @@ class SplitCheck(StrEnum):
 
 
 @dataclass(frozen=True, slots=True)
+# pylint: disable-next=too-many-instance-attributes  # One field for each setting of the organisation.
 class DatasetSettings:
     """The organisation's settings that a dataset version takes and that its draw reads.
 
@@ -97,6 +99,13 @@ class DatasetSettings:
             (D-556).
         minimum_held_back_stations: The fewest stations that a fair split holds back (D-556).
         draw_cap: The most draws of held-back stations before PACHA keeps the best one (D-642).
+        minimum_training_crops: The fewest training crops that a category needs before PACHA
+            proposes a fix for it (D-526).
+        few_frames: The frames below which the preview warns about a category (UC-08 rules).
+        few_tracks: The tracks below which the preview warns about a category.
+        few_stations: The stations below which the preview warns about a category.
+        scoring_floor: The test tracks below which a category is too few to score (D-641).
+        f1_floor: The test tracks below which the F1 test lists a category apart (D-962, D-964).
     """
 
     frames_per_second: float = 1.0
@@ -104,6 +113,12 @@ class DatasetSettings:
     test_share: float = 0.2
     minimum_held_back_stations: int = 3
     draw_cap: int = 100_000
+    minimum_training_crops: int = 150
+    few_frames: int = 1_000
+    few_tracks: int = 50
+    few_stations: int = 3
+    scoring_floor: int = 30
+    f1_floor: int = 55
 
 
 @dataclass(frozen=True, slots=True)
@@ -166,6 +181,9 @@ class ScopeContent:
         exclusions: The media that the scope leaves out by itself, with the reason, such as the
             media that show people where the organisation did not choose to include them
             (UC-08 main.1).
+        values: What the preview knows of each value that a category stands for, which a merge
+            needs; a value that the mapping lacks has no coarser rank (UC-08 V2).
+        figures: The figures that only the views can count and that no split changes.
     """
 
     stations: tuple[StationContent, ...]
@@ -173,6 +191,8 @@ class ScopeContent:
     carried_fields: frozenset[ObservationFieldId]
     detectors: tuple[DetectorDrawn, ...]
     exclusions: Mapping[MediaId, MediaExclusionReason]
+    values: Mapping[FieldValueId, ValueFacts] = field(default_factory=dict)
+    figures: ScopeFigures = field(default_factory=ScopeFigures)
 
 
 @dataclass(frozen=True, slots=True)
@@ -272,6 +292,11 @@ class DatasetDraft:
         draws_made: The draws that the search took.
         failed_checks: The checks that the split fails.
         fair_split: Whether the split holds back enough stations.
+        content: What the scope held when the draw read it, so the preview and the proposals of
+            fixes count from the facts that the version would take (UC-08 main.4).
+        target_fields: The fields whose values are the categories of the version.
+        decisions: What the person decided for each category: merge it into its coarser rank, drop
+            it, or cap the larger ones (UC-08 V2).
     """
 
     seed: int
@@ -289,6 +314,9 @@ class DatasetDraft:
     draws_made: int
     failed_checks: tuple[SplitCheck, ...]
     fair_split: bool
+    content: ScopeContent
+    target_fields: frozenset[ObservationFieldId]
+    decisions: frozenset[CategoryDecision]
 
 
 @dataclass(frozen=True, slots=True)
@@ -776,6 +804,9 @@ def draft_of(request: DatasetRequest, content: ScopeContent, split: Split) -> Da
         draws_made=split.draws_made,
         failed_checks=split.failed_checks,
         fair_split=split.fair_split,
+        content=content,
+        target_fields=request.target_fields,
+        decisions=request.decisions,
     )
 
 

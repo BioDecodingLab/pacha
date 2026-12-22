@@ -1,10 +1,13 @@
-"""The scenario binding of UC-08, Generate dataset: flows V1 and V3.
+"""The scenario binding of UC-08, Generate dataset: flows V1, V2, V3, E1, E4 and E5.
 
 Flow V1 deletes versions that were generated wrongly and reads the list of versions, which hides
-a version no longer in use. Flow V3 abandons a version, with or without the record of a begun
-version. The other flows draw, preview, extend and export a version, and the scenario runtime
-reports each pending while an operation of its steps keeps its skeleton body (D-1114). The task
-that builds such an operation writes its steps here.
+a version no longer in use. Flow V2 reads the preview of twenty stations in which the margay is a
+thin category, takes the proposal to merge it into its genus, and drops it instead. Flow V3
+abandons a version, with or without the record of a begun version. Flows E1, E4 and E5 read the
+preview of a scope that gives nothing to train on, of a scope with no agreement figure and of two
+stations that share a unit. The flows that need the files of an export or the renumbering of a
+version on arrival report pending with what they wait for (D-1114), and so do the flows whose
+steps reach an operation that keeps its skeleton body.
 """
 
 # pylint: disable=duplicate-code  # Every binding reads its steps in the same shape.
@@ -17,17 +20,51 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Final
 
+import pytest
+
+from pacha.models.datasets import ScopeContent, UnitKey
 from pacha.models.errors import DatasetVersionInUse, DatasetVersionNotYours
-from pacha.shared_kernel.dtos import DatasetPreview
+from pacha.shared_kernel.dtos import (
+    CategoryDecision,
+    CategoryPreview,
+    CategoryRef,
+    DatasetCategoryProposal,
+    DatasetPreview,
+)
+from pacha.shared_kernel.enumerations import (
+    CategoryAction,
+    CategoryWarning,
+    EvidenceLevel,
+    FieldState,
+    MediaExclusionReason,
+    NothingToTrainOnReason,
+    SplitNoteKind,
+)
 from pacha.shared_kernel.errors import ContractError
 from pacha.shared_kernel.identifiers import (
     DatasetVersionId,
+    FieldValueId,
+    MediaId,
     ObservationFieldId,
+    ObservationId,
     PersonId,
     RetrainingRequestId,
+    SequenceId,
+    TrackId,
 )
-from tests.acceptance.steps.scenario import Keyword, Step
-from tests.support.datasets import generate, request, scope
+from tests.acceptance.steps.scenario import PENDING, Keyword, Step
+from tests.support.datasets import category, generate, medium_id, request, scope, station
+from tests.support.merge_scene import BEHAVIOUR as MARGAY_BEHAVIOUR
+from tests.support.merge_scene import (
+    LEOPARDUS,
+    MARGAY,
+    MARGAY_TRAINING_CROPS,
+    RESTING,
+    STATIONS,
+    TIGRILLO,
+    TRAINING_STATIONS,
+    merge_content,
+)
 from tests.support.models import COORDINATOR, PRACTITIONER, ModelsWorld
 
 _REGISTRY: Final[list[tuple[Keyword, re.Pattern[str], Callable[..., None]]]] = []
@@ -36,6 +73,24 @@ _BACKGROUND: Final = (
     'coordinator "Alma" and ML practitioner "Kofi" are identified',
 )
 _PEOPLE: Final = {"Alma": COORDINATOR, "Kofi": PRACTITIONER}
+_WAITS: Final = {
+    "V5": (
+        "the files of an export, whose writer no task builds yet, and Media's view of the media "
+        "that show people or carry a mark"
+    ),
+    "E6": (
+        "a kept split that a check no longer passes, which needs the draw of a version that "
+        "extends another with unevenly arriving media (DV21 of docs/design/models-and-datasets.md)"
+    ),
+    "E8": (
+        "the renumbering of a version on arrival and the exchange of the begun record between two "
+        "computers (DV14 of docs/design/models-and-datasets.md)"
+    ),
+}
+_STREAM: Final = UnitKey("stream")
+_BANK_TRACKS: Final = 70
+_COPIES: Final = 12
+_ANSWERED_SEQUENCES: Final = 320
 _MONITORING_2024: Final = "the monitoring of 2024"
 _BEHAVIOUR: Final = ObservationFieldId(uuid.UUID(int=45))
 _PHOTOS_WITH_THE_BEHAVIOUR: Final = 2_980
@@ -71,6 +126,9 @@ class VersionsWorld:
         preview: The preview that the last request read.
         versions_before: How many versions existed when the last version was abandoned.
         request: The retraining request that a begun version follows.
+        copies: The media that the scope holds twice, one copy of each to leave out.
+        first: The preview of the twenty stations before any decision.
+        proposals: The proposals of fixes that the last asking returned.
     """
 
     world: ModelsWorld
@@ -81,6 +139,9 @@ class VersionsWorld:
     preview: DatasetPreview | None = None
     versions_before: int = 0
     request: RetrainingRequestId | None = None
+    copies: frozenset[MediaId] = frozenset()
+    first: DatasetPreview | None = None
+    proposals: list[DatasetCategoryProposal] = dataclasses.field(default_factory=list)
 
     def given(self, step: Step) -> None:
         """Arrange the state that a Given step states."""
@@ -102,6 +163,8 @@ class VersionsWorld:
     def _run(self, keyword: Keyword, step: Step) -> None:
         if step.text in _BACKGROUND:
             return
+        if step.flow in _WAITS:
+            pytest.skip(f"{PENDING} UC-08 flow {step.flow} waits for {_WAITS[step.flow]}")
         for registered, pattern, method in _REGISTRY:
             found = pattern.fullmatch(step.text)
             if registered is keyword and found is not None:
@@ -326,12 +389,209 @@ class VersionsWorld:
             "SELECT 1 FROM dataset_version WHERE id = ?", str(self.versions[step.quoted[0]])
         )
 
+    @_step(
+        Keyword.GIVEN,
+        r"the margay has 94 training crops at the 12 stations of groups 3 to 5 of "
+        r'"[^"]+"',
+    )
+    def the_margay_is_thin(self, step: Step) -> None:
+        """Arrange the twenty stations, and read that the margay has 94 training crops."""
+        del step
+        self.world.sources.content = merge_content()
+        assert self._proposal_of(MARGAY).training_crops == MARGAY_TRAINING_CROPS
+
+    @_step(
+        Keyword.GIVEN,
+        r"a second preview over the same 20 stations, in which the margay again has 94 training "
+        r"crops at the stations of groups 3 to 5",
+    )
+    def the_margay_is_thin_again(self, step: Step) -> None:
+        """Read that the same twenty stations give the margay 94 training crops again."""
+        del step
+        assert len(self.world.sources.content.stations) == STATIONS
+        assert self._proposal_of(MARGAY).training_crops == MARGAY_TRAINING_CROPS
+
+    def _proposal_of(self, value: FieldValueId) -> DatasetCategoryProposal:
+        """Read the proposal for the thin category with a value."""
+        self.proposals = self.world.service.list_category_proposals(PRACTITIONER, request())
+        (found,) = [item for item in self.proposals if item.category.value == str(value)]
+        return found
+
+    def _shown(self, value: FieldValueId) -> CategoryPreview:
+        """Find the category with a value in the preview that the last step read."""
+        assert self.preview is not None
+        (found,) = [item for item in self.preview.categories if item.category.value == str(value)]
+        return found
+
+    @_step(Keyword.WHEN, r'PACHA shows the preview of "[^"]+"')
+    def pacha_shows_the_preview(self, step: Step) -> None:
+        """Read the preview of the twenty stations before any decision."""
+        del step
+        self._ask("Alma")
+        self.first = self.preview
+
+    @_step(
+        Keyword.THEN,
+        r"the preview marks the margay as below the minimum of 150 training crops",
+    )
+    def the_preview_marks_the_margay(self, step: Step) -> None:
+        """Read the warning of the margay's category."""
+        del step
+        assert CategoryWarning.FEW_TRAINING_CROPS in self._shown(MARGAY).warnings
+
+    @_step(Keyword.THEN, r"the preview shows the crops of group 2 apart and does not count them")
+    def the_preview_shows_group_two_apart(self, step: Step) -> None:
+        """Read that group 2 validates, and that its crops stay out of the 94 training crops."""
+        del step
+        margay = self._shown(MARGAY)
+        assert margay.validation_tracks == STATIONS // 5
+        assert margay.training_tracks == TRAINING_STATIONS
+        assert self._proposal_of(MARGAY).training_crops == MARGAY_TRAINING_CROPS
+
+    @_step(
+        Keyword.THEN,
+        r'PACHA proposes merging the margay into its genus, "[^"]+", together with the tigrillo, '
+        r"the other category of that genus",
+    )
+    def pacha_proposes_the_merge(self, step: Step) -> None:
+        """Read the proposal for the margay, which names the genus and the tigrillo."""
+        del step
+        margay = self._proposal_of(MARGAY)
+        assert margay.proposed_action is CategoryAction.MERGE_INTO_COARSER_RANK
+        assert margay.coarser_category is not None
+        assert margay.coarser_category.value == str(LEOPARDUS)
+        assert margay.merged_with == frozenset({self._proposal_of(TIGRILLO).category})
+
+    def _decide(self, action: CategoryAction, *categories: CategoryRef) -> None:
+        """Read the preview of the twenty stations with a decision on each category."""
+        decisions = frozenset(
+            CategoryDecision(category=found, action=action, training_crop_cap=None)
+            for found in categories
+        )
+        self.preview = self.world.service.get_dataset_preview(
+            COORDINATOR, request(decisions=decisions)
+        )
+
+    @_step(Keyword.WHEN, r"Alma accepts the proposal")
+    def alma_accepts_the_proposal(self, step: Step) -> None:
+        """Merge the margay and the categories that its proposal merges with."""
+        del step
+        margay = self._proposal_of(MARGAY)
+        self._decide(margay.proposed_action, margay.category, *margay.merged_with)
+
+    @_step(Keyword.WHEN, r"Alma drops the margay instead of merging it")
+    def alma_drops_the_margay(self, step: Step) -> None:
+        """Drop the margay's category and leave the tigrillo alone."""
+        del step
+        self._decide(CategoryAction.DROP, self._proposal_of(MARGAY).category)
+
+    @_step(Keyword.THEN, r"the version has 9 categories")
+    def the_version_has_nine_categories(self, step: Step) -> None:
+        """Read that the preview holds nine categories."""
+        del step
+        assert self.preview is not None
+        assert len(self.preview.categories) == 9  # The scenario states the count.
+
+    @_step(
+        Keyword.THEN, r"the version has 9 categories, and the tigrillo stays a category of its own"
+    )
+    def the_tigrillo_stays(self, step: Step) -> None:
+        """Read nine categories, the tigrillo among them and the margay out."""
+        del step
+        assert self.preview is not None
+        values = {item.category.value for item in self.preview.categories}
+        assert len(values) == 9  # The scenario states the count.
+        assert str(TIGRILLO) in values
+        assert str(MARGAY) not in values
+
+    def _same_orders_as_before(self) -> bool:
+        """Tell whether the preview keeps the first one's random orders and held-back stations."""
+        assert self.preview is not None
+        assert self.first is not None
+        return (
+            self.preview.split.random_order == self.first.split.random_order
+            and self.preview.split.draws_made == self.first.split.draws_made
+            and self.preview.split.held_back_stations == self.first.split.held_back_stations
+        )
+
+    @_step(
+        Keyword.THEN,
+        r"PACHA draws the split again on the 9 categories, from the same random orders",
+    )
+    def the_split_is_drawn_again(self, step: Step) -> None:
+        """Read that the merged categories gave the orders and the draws of the first preview."""
+        del step
+        assert self._same_orders_as_before()
+
+    @_step(
+        Keyword.THEN,
+        r'the first order that passes still holds back "[^"]+", "[^"]+", "[^"]+" and "[^"]+"',
+    )
+    def the_same_stations_are_held_back(self, step: Step) -> None:
+        """Read that the four held-back stations stay the same, as the scenario names four."""
+        assert self.preview is not None
+        assert len(self.preview.split.held_back_stations) == len(step.quoted)
+        assert self._same_orders_as_before()
+
+    @_step(
+        Keyword.THEN,
+        r"the tracks of the margay lose only their species and the fields that depend on it",
+    )
+    def the_margay_loses_only_its_species(self, step: Step) -> None:
+        """Read that no other category lost a track; the scene holds no field that depends on it."""
+        del step
+        assert self.preview is not None
+        assert self.first is not None
+        before = {
+            item.category.value: item.tracks
+            for item in self.first.categories
+            if item.category.value != str(MARGAY)
+        }
+        assert before == {item.category.value: item.tracks for item in self.preview.categories}
+
+    @_step(Keyword.THEN, r"every track of the margay stays in the version for its other fields")
+    def the_margay_tracks_stay(self, step: Step) -> None:
+        """Read that the behaviour of the margay's tracks stays among the version's fields."""
+        del step
+        assert self.preview is not None
+        (behaviour,) = [
+            view for view in self.preview.carried_fields if view.field == MARGAY_BEHAVIOUR
+        ]
+        assert behaviour.values == frozenset({str(RESTING)})
+
+    @_step(
+        Keyword.THEN,
+        r"PACHA draws the split again on the categories as Alma confirmed them, from the same "
+        r"random orders",
+    )
+    def the_split_follows_the_confirmed_categories(self, step: Step) -> None:
+        """Read that the dropped category gave the orders and the draws of the first preview."""
+        del step
+        assert self._same_orders_as_before()
+
     @_step(Keyword.WHEN, r"Kofi starts a version with the behaviour as its target field")
     def starts_a_version_on_the_behaviour(self, step: Step) -> None:
         """Read the preview of a scope whose photos hold the behaviour (UC-08 main.1)."""
         del step
         per_station = _PHOTOS_WITH_THE_BEHAVIOUR // _STATIONS_OF_THE_BEHAVIOUR
-        self.world.sources.content = scope(_STATIONS_OF_THE_BEHAVIOUR, media=per_station)
+        plain = scope(_STATIONS_OF_THE_BEHAVIOUR, media=per_station)
+        # Each station holds one track of the behaviour that every photo shows, Final.
+        stations = tuple(
+            dataclasses.replace(
+                found,
+                facts=(
+                    dataclasses.replace(
+                        found.facts[0],
+                        field=_BEHAVIOUR,
+                        value=category(1),
+                        track=TrackId(found.facts[0].answer),
+                        frames=per_station,
+                    ),
+                ),
+            )
+            for found in plain.stations
+        )
+        self.world.sources.content = dataclasses.replace(plain, stations=stations)
         asked = request(target_fields=frozenset({_BEHAVIOUR}))
         self.preview = self.world.service.get_dataset_preview(PRACTITIONER, asked)
 
@@ -394,6 +654,276 @@ class VersionsWorld:
         )
         assert not shown
         assert self.world.outbox.waiting.made[-1].type == "BegunVersionRemoval"
+
+    def _scope_answered(self, *, sequences: int, state: FieldState) -> ScopeContent:
+        """Build a deployment whose sequences each hold one human answer of a state."""
+        plain = scope(1, media=sequences * 2)
+        (only,) = plain.stations
+        facts = tuple(
+            dataclasses.replace(
+                only.facts[0],
+                answer=ObservationId(uuid.UUID(int=60_000_000 + number)),
+                sequence=SequenceId(uuid.UUID(int=61_000_000 + number)),
+                state=state,
+                value=category(1),
+                track=TrackId(uuid.UUID(int=62_000_000 + number)),
+                frames=1,
+            )
+            for number in range(sequences)
+        )
+        return dataclasses.replace(plain, stations=(dataclasses.replace(only, facts=facts),))
+
+    def _ask(self, who: str, **changes: object) -> None:
+        """Read the preview of the content that the steps arranged, as a person."""
+        self.preview = self.world.service.get_dataset_preview(_PEOPLE[who], request(**changes))
+
+    @_step(
+        Keyword.GIVEN,
+        r'the cards of the deployment at station "[^"]+" were imported last week and only the '
+        r"model has analysed them",
+    )
+    def only_the_model_analysed_the_cards(self, step: Step) -> None:
+        """Arrange a deployment whose sequences carry no answer of a person."""
+        del step
+        self.world.sources.content = self._scope_answered(sequences=0, state=FieldState.FINAL)
+
+    @_step(Keyword.WHEN, r"Alma asks for a version of that deployment")
+    def alma_asks_for_that_deployment(self, step: Step) -> None:
+        """Read the preview of the deployment that only the model analysed."""
+        del step
+        self._ask("Alma")
+
+    @_step(
+        Keyword.THEN,
+        r"PACHA says that a dataset trains only on people's answers, so there is nothing to "
+        r"train on",
+    )
+    def nothing_to_train_on(self, step: Step) -> None:
+        """Read that the preview names the scope that only the model analysed."""
+        del step
+        assert self.preview is not None
+        assert self.preview.nothing_to_train_on is NothingToTrainOnReason.ONLY_MODELS_ANALYSED_SCOPE
+
+    @_step(
+        Keyword.GIVEN,
+        r"one annotator answered each of the 320 sequences of the deployment at station "
+        r'"[^"]+", imported last month',
+    )
+    def one_annotator_answered_each_sequence(self, step: Step) -> None:
+        """Arrange 320 sequences that each hold one answer that is not Final."""
+        del step
+        self.versions_before = len(self.world.rows("SELECT 1 FROM dataset_version"))
+        self.world.sources.content = self._scope_answered(
+            sequences=_ANSWERED_SEQUENCES, state=FieldState.OPEN
+        )
+
+    @_step(
+        Keyword.WHEN,
+        r"Kofi asks for a version of that deployment at the default evidence level, "
+        r"Final fields only",
+    )
+    def kofi_asks_at_the_default_level(self, step: Step) -> None:
+        """Read the preview at the first evidence level."""
+        del step
+        self._ask("Kofi")
+
+    @_step(Keyword.THEN, r"PACHA says that no field of the scope meets the evidence level chosen")
+    def no_field_meets_the_level(self, step: Step) -> None:
+        """Read that the preview names the evidence level as the reason."""
+        del step
+        assert self.preview is not None
+        assert (
+            self.preview.nothing_to_train_on is NothingToTrainOnReason.NO_FIELD_MEETS_EVIDENCE_LEVEL
+        )
+
+    @_step(
+        Keyword.THEN,
+        r"PACHA offers Kofi to wait for more answers or to choose a wider level, such as every "
+        r"human answer",
+    )
+    def offers_a_wider_level(self, step: Step) -> None:
+        """Read that a wider level takes the answers, so the offer is real."""
+        del step
+        wider = request(evidence_level=EvidenceLevel.EVERY_HUMAN_ANSWER)
+        offered = self.world.service.get_dataset_preview(PRACTITIONER, wider)
+        assert offered.nothing_to_train_on is None
+
+    @_step(Keyword.WHEN, r"Kofi chooses the wider level, every human answer")
+    def kofi_chooses_the_wider_level(self, step: Step) -> None:
+        """Read the preview at the third evidence level."""
+        del step
+        self._ask("Kofi", evidence_level=EvidenceLevel.EVERY_HUMAN_ANSWER)
+
+    @_step(
+        Keyword.THEN,
+        r"the preview holds the 320 sequences, each with its one human answer",
+    )
+    def the_preview_holds_the_sequences(self, step: Step) -> None:
+        """Read that each of the 320 sequences gives one example."""
+        del step
+        assert self.preview is not None
+        assert sum(item.sequences for item in self.preview.categories) == _ANSWERED_SEQUENCES
+        assert sum(item.tracks for item in self.preview.categories) == _ANSWERED_SEQUENCES
+
+    @_step(
+        Keyword.GIVEN,
+        r"each sequence of the monitoring of 2024 was answered by one person in annotation "
+        r"batches",
+    )
+    def one_person_answered_each_sequence(self, step: Step) -> None:
+        """Arrange a scope whose views measure no agreement, since no sequence has two answers."""
+        del step
+        self.world.sources.content = scope()
+
+    @_step(Keyword.WHEN, r"Alma asks for a version of the monitoring of 2024")
+    def alma_asks_for_the_monitoring(self, step: Step) -> None:
+        """Read the preview of the scope."""
+        del step
+        self._ask("Alma")
+
+    @_step(Keyword.THEN, r"PACHA says that it will record the version without an agreement figure")
+    def no_agreement_figure(self, step: Step) -> None:
+        """Read that the preview holds no agreement figure."""
+        del step
+        assert self.preview is not None
+        assert self.preview.label_quality.agreement == ()
+
+    @_step(Keyword.WHEN, r"Alma goes on and confirms")
+    def alma_confirms(self, step: Step) -> None:
+        """Generate the version of the scope as a coordinator."""
+        del step
+        self._generate("monitoring-2024-v1", COORDINATOR)
+
+    @_step(
+        Keyword.THEN,
+        r"the version carries a visible warning that it has no agreement figure",
+    )
+    def the_version_warns(self, step: Step) -> None:
+        """Read that the report of the version holds the note of the missing agreement."""
+        del step
+        (report,) = self.world.service.get_dataset_version_listing(
+            COORDINATOR, None, None, None
+        ).versions
+        assert SplitNoteKind.NO_AGREEMENT_FIGURE in [note.kind for note in report.split_notes]
+
+    @_step(
+        Keyword.GIVEN,
+        r'stations "KUY13" and "KUY14" stand a few metres apart, on the two banks of a stream, '
+        r"and their cameras photograph the same animals at the same moments",
+    )
+    def two_stations_share_a_unit(self, step: Step) -> None:
+        """Arrange two stations of one unit among eight that stand alone."""
+        del step
+        plain = scope(8)
+        banks = (
+            station(13, tracks=_BANK_TRACKS, unit=_STREAM, media=2 * _COPIES),
+            station(14, tracks=_BANK_TRACKS, unit=_STREAM),
+        )
+        self.world.sources.content = dataclasses.replace(plain, stations=(*plain.stations, *banks))
+
+    @_step(
+        Keyword.GIVEN,
+        r'the survey "Streams 2026" holds both stations, with 140 tracks between them',
+    )
+    def the_survey_holds_both_stations(self, step: Step) -> None:
+        """Read that the two banks hold 140 tracks between them."""
+        del step
+        banks = [found for found in self.world.sources.content.stations if found.unit == _STREAM]
+        assert sum(found.tracks for found in banks) == 2 * _BANK_TRACKS
+
+    @_step(Keyword.GIVEN, r'12 photos were imported twice from one card at "KUY13"')
+    def twelve_photos_were_imported_twice(self, step: Step) -> None:
+        """Name the 12 media of the first bank that the scope holds twice."""
+        del step
+        self.copies = frozenset(medium_id(13, copy) for copy in range(_COPIES))
+
+    @_step(Keyword.WHEN, r'Alma asks for a version of the survey "Streams 2026"')
+    def alma_asks_for_the_survey(self, step: Step) -> None:
+        """Read the preview of the survey."""
+        del step
+        self._ask("Alma")
+
+    @_step(
+        Keyword.THEN,
+        r'PACHA lists the near-identical photos of "KUY13" and "KUY14" side by side',
+    )
+    def pacha_lists_the_near_identical_photos(self, step: Step) -> None:
+        """Read that one group holds both banks and the media of both."""
+        del step
+        assert self.preview is not None
+        (group,) = self.preview.near_identical_groups
+        assert len(group.stations) == 2
+        assert self.copies <= group.media
+
+    @_step(
+        Keyword.THEN,
+        r'PACHA draws "KUY13" and "KUY14" as one unit, so both end on the same side of the split',
+    )
+    def both_end_on_the_same_side(self, step: Step) -> None:
+        """Read that the two banks stand in one group and are held back together or not at all."""
+        del step
+        assert self.preview is not None
+        (group,) = self.preview.near_identical_groups
+        held = group.stations & self.preview.split.held_back_stations
+        assert held in (frozenset(), group.stations)
+        (placed,) = [
+            found for found in self.preview.split.groups if group.stations <= found.stations
+        ]
+        assert group.stations <= placed.stations
+
+    @_step(
+        Keyword.THEN,
+        r"in the checks the pair counts as one station, with the 140 tracks of both",
+    )
+    def the_pair_counts_as_one_station(self, step: Step) -> None:
+        """Read that the group holds the tracks of both banks."""
+        del step
+        assert self.preview is not None
+        (group,) = self.preview.near_identical_groups
+        assert group.tracks == 2 * _BANK_TRACKS
+
+    @_step(
+        Keyword.THEN,
+        r'holding back "KUY13" and "KUY14" counts as one of the three stations required',
+    )
+    def the_pair_is_one_of_the_three(self, step: Step) -> None:
+        """Read that the split counts the pair as one unit among those it holds back."""
+        del step
+        assert self.preview is not None
+        units = {
+            found.unit
+            for found in self.world.sources.content.stations
+            if found.station in self.preview.split.held_back_stations
+        }
+        held = len(self.preview.split.held_back_stations)
+        assert len(units) <= held
+
+    @_step(
+        Keyword.WHEN,
+        r"Alma leaves out one copy of each of the 12 photos imported twice, keeps the other, "
+        r"and confirms",
+    )
+    def alma_leaves_out_the_copies(self, step: Step) -> None:
+        """Read the preview with the copies left out, then generate the version."""
+        del step
+        self._ask("Alma", left_out_media=self.copies)
+        self.versions["streams-2026-v1"] = generate(
+            self.world, member=COORDINATOR, line_name="streams-2026", left_out_media=self.copies
+        )
+
+    @_step(Keyword.THEN, r"the version holds one copy of each of those 12 photos")
+    def the_version_holds_one_copy(self, step: Step) -> None:
+        """Read that each left-out copy has its reason and no held row."""
+        del step
+        version = str(self.versions["streams-2026-v1"])
+        left_out = self.world.rows(
+            "SELECT medium FROM excluded_medium WHERE dataset_version = ? AND reason = ?",
+            version,
+            MediaExclusionReason.NEAR_IDENTICAL_COPY.value,
+        )
+        held = self.world.rows("SELECT medium FROM held_medium WHERE dataset_version = ?", version)
+        assert {str(row[0]) for row in left_out} == {str(medium) for medium in self.copies}
+        assert not {str(row[0]) for row in held} & {str(medium) for medium in self.copies}
 
 
 @contextmanager

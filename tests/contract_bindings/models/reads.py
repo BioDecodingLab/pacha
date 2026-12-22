@@ -43,6 +43,11 @@ def is_practitioner(world: ModelsWorld, arguments: Arguments) -> bool:
     return world.holds_role(arguments["ml_practitioner"], "MLPractitioner")
 
 
+def person_exists(world: ModelsWorld, arguments: Arguments) -> bool:
+    """Read the P1 of the queries that any known person may ask: the person exists."""
+    return arguments["member"] in world.people
+
+
 def job_exists(world: ModelsWorld, arguments: Arguments) -> bool:
     """Read the P2 of the queries on a job: the organisation holds a field with this identifier."""
     job = arguments["job"]
