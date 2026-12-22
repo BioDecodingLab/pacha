@@ -271,8 +271,13 @@ def test_a_damaged_file_in_a_bundle_comes_from_the_store(damage: Callable[[bytes
 
 
 # Names of any characters, so that a name of more bytes than characters shows. zipfile cuts a name
-# at a null byte, and on Windows it turns a backslash into a slash, so names hold neither.
-_ANY_NAMES = st.text(st.characters(exclude_characters="\x00\\"), min_size=1, max_size=40)
+# at a null byte, and on Windows it turns a backslash into a slash, so names hold neither. UTF-8
+# cannot write half of a surrogate pair, such as «\ud800», and zipfile fails on a name that holds
+# one. No such name reaches ``pack``: the packing reads each name from a TEXT column of the module's
+# file, and sqlite3 neither writes nor reads such a text there. The codec leaves these halves out.
+_ANY_NAMES = st.text(
+    st.characters(codec="utf-8", exclude_characters="\x00\\"), min_size=1, max_size=40
+)
 
 
 @given(st.dictionaries(_ANY_NAMES, st.binary(max_size=50), max_size=6))
