@@ -96,3 +96,51 @@ class OfferedHashes(BaseModel):
     model_config = ConfigDict(strict=True, frozen=True, extra="ignore")
 
     hashes: list[str] = Field(default_factory=list, alias="Hashes")
+
+
+class TimedItem(BaseModel):
+    """One file or folder of rclone's listing, with its time and the storage's identifier.
+
+    rclone gives a folder the size -1, and an identifier only where the storage keeps one, as
+    Google Drive and OneDrive do.
+    """
+
+    model_config = ConfigDict(strict=True, frozen=True, extra="ignore")
+
+    path: str = Field(alias="Path")
+    size: int = Field(alias="Size")
+    mod_time: str = Field(alias="ModTime")
+    is_dir: bool = Field(alias="IsDir")
+    item_id: str | None = Field(default=None, alias="ID")
+
+
+class TimedListing(BaseModel):
+    """The answer of rclone's «operations/list», each item with its time."""
+
+    model_config = ConfigDict(strict=True, frozen=True, extra="ignore")
+
+    items: list[TimedItem] = Field(alias="list")
+
+
+class TimedStat(BaseModel):
+    """The answer of rclone's «operations/stat»; None when nothing lies at the path."""
+
+    model_config = ConfigDict(strict=True, frozen=True, extra="ignore")
+
+    item: TimedItem | None
+
+
+class RemoteToken(BaseModel):
+    """The part of rclone's «config/get» that holds a web storage's token, as JSON text."""
+
+    model_config = ConfigDict(strict=True, frozen=True, extra="ignore")
+
+    token: str
+
+
+class AccessToken(BaseModel):
+    """The token that rclone keeps for a remote, as its JSON text holds it."""
+
+    model_config = ConfigDict(strict=True, frozen=True, extra="ignore")
+
+    access_token: str = Field(min_length=1)

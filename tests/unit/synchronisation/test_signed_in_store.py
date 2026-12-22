@@ -15,7 +15,7 @@ from hypothesis import strategies as st
 
 from pacha.synchronisation.adapters.rclone import RcloneControl
 from pacha.synchronisation.adapters.signed_in_store import SignedInStore
-from pacha.synchronisation.ports import CloudStore, CloudStoreError
+from pacha.synchronisation.ports import CloudStore, CloudStoreError, ListingMark, StoreChanges
 from tests.support.network_drive import FakeNetworkDrives
 
 _DRIVE: Final = PurePosixPath("/mnt/office")
@@ -30,6 +30,12 @@ _ACTS: Final[dict[str, Callable[[CloudStore, str], object]]] = {
     "make_folder": lambda store, path: store.make_folder(path),
     "make_folders": lambda store, path: store.make_folders(path, ["shared", "coordinators"]),
     "remove_folder": lambda store, path: store.remove_folder(path),
+}
+_LISTINGS: Final[dict[str, Callable[[StoreChanges, str], object]]] = {
+    "list_whole": lambda store, path: store.list_whole(path),
+    "list_folder": lambda store, path: store.list_folder(path),
+    "identifier_of": lambda store, path: store.identifier_of(path),
+    "changes_since": lambda store, path: store.changes_since(path, ListingMark("1")),
 }
 
 
@@ -46,6 +52,24 @@ def test_a_path_outside_every_drive_waits_for_a_sign_in(
 
     with pytest.raises(CloudStoreError, match="no storage is signed in"):
         act(store, path)
+
+
+@pytest.mark.parametrize("act", _LISTINGS.values(), ids=_LISTINGS.keys())
+def test_a_listing_of_a_path_outside_every_drive_waits_for_a_sign_in(
+    act: Callable[[StoreChanges, str], object],
+) -> None:
+    store = SignedInStore(_NOWHERE, FakeNetworkDrives([_DRIVE]))
+
+    with pytest.raises(CloudStoreError, match="no storage is signed in"):
+        act(store, "My Drive/PACHA · Invented Group/shared/records")
+
+
+def test_a_drive_s_folder_is_named_by_the_empty_path_without_asking_rclone() -> None:
+    store = SignedInStore(_NOWHERE, FakeNetworkDrives([_DRIVE]))
+
+    named = store.identifier_of("mnt/office/PACHA · Invented Group/shared/records")
+
+    assert named == ""
 
 
 @pytest.mark.parametrize("act", _ACTS.values(), ids=_ACTS.keys())

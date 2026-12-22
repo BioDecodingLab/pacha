@@ -46,6 +46,7 @@ from pacha.synchronisation.exchange_store import (
 from pacha.synchronisation.file_findings import FileFindings
 from pacha.synchronisation.incoming import Incoming
 from pacha.synchronisation.key_trust import ChainHolders, TrustedKeys
+from pacha.synchronisation.listings import KeptListings
 from pacha.synchronisation.media_upload import MediaUpload, OutboxCardUploads, UploadParts
 from pacha.synchronisation.misplaced_copies import CopyRemoval, folder_kinds
 from pacha.synchronisation.outgoing import Outgoing
@@ -59,6 +60,7 @@ from pacha.synchronisation.ports import (
     SigningKeyMissingError,
     StampChecker,
     StorageProviderPort,
+    StoreChanges,
     TimeCheck,
     TimeSourceError,
 )
@@ -78,8 +80,9 @@ _NO_KEY: Final = ComputerKeyId("")
 class FolderList(FolderPlan):
     """The folders that this computer writes and reads, one list for both.
 
-    Until task S2-LIST reads the folders of each role, a computer exchanges the shared folder
-    alone (D-354). A computer that belongs to no organisation exchanges no folder.
+    The running core reads the folders of each role through ``role_folders.RoleFolders``
+    (D-354), and this list serves a computer whose folders a caller fixes. A computer that
+    belongs to no organisation exchanges no folder.
     """
 
     def __init__(self, folders: Sequence[SharedFolder]) -> None:
@@ -158,9 +161,9 @@ def folders_held(
 class KeptFolders(FolderPlan):
     """The folders of the organisation whose folder this computer keeps, read at every call.
 
-    A founding keeps the folder while the core runs, so the plan reads it anew. Until task
-    S2-LIST reads the folders of each role, a computer exchanges the shared folder alone (D-354),
-    and a computer of no organisation exchanges none.
+    A founding keeps the folder while the core runs, so the plan reads it anew. The plan gives
+    the shared folder alone, and a computer of no organisation exchanges none; the running core
+    reads the folders of each role through ``role_folders.RoleFolders`` (D-354).
     """
 
     def __init__(self, kept: OrganisationFolderStore) -> None:
@@ -462,6 +465,9 @@ class ExchangeServices:  # pylint: disable=too-many-instance-attributes  # One f
             no file.
         sharing: The storage that reports and removes the accesses of each folder (D-595);
             None for a core that runs no access check.
+        changes: The storage's whole listings and lists of changes, so each exchange asks only
+            for what changed since the last listing (UC-10 main.2); None lists each folder whole
+            at every exchange.
     """
 
     cloud: CloudStore
@@ -475,6 +481,7 @@ class ExchangeServices:  # pylint: disable=too-many-instance-attributes  # One f
     room: StoreRoom | None = None
     sharing: StorageProviderPort | None = None
     clock_error: ClockErrorCheck | None = None
+    changes: StoreChanges | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -556,6 +563,9 @@ class FoundedExchange(ExchangeRun):
         # The send, the author's stamps and the witness share one watch of the notaries, so the
         # witness learns from their answers whether a notary answers (D-908).
         notary = NotaryWatch(services.notary)
+        # The two halves share one listing, so the files of this computer's key and the new
+        # files come from the same changes since the last listing (UC-10 main.2).
+        listing = None if services.changes is None else KeptListings(parts.own, services.changes)
         outgoing = Outgoing(
             computer=computer,
             outbox=parts.outbox,
@@ -580,6 +590,7 @@ class FoundedExchange(ExchangeRun):
             holders=ChainHolders(parts.own),
             coordinators=RoleRows(parts.own.connection),
             bundles=BundledArrivals(parts.own, services.cloud, parts.clock),
+            listing=listing,
         )
         Exchange(
             computer=computer,
@@ -620,6 +631,7 @@ class FoundedExchange(ExchangeRun):
                 notices=parts.notices,
             ),
             third=self._third_folder(computer),
+            listing=listing,
         ).run(member, trigger, scope)
         if carries_media(scope, store.last_outcome(computer.key)):
             self._upload_media(member, computer)

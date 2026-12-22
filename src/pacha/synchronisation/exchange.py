@@ -63,8 +63,9 @@ from pacha.synchronisation.exchange_store import (
     FileState,
 )
 from pacha.synchronisation.file_findings import FileFindings
-from pacha.synchronisation.file_parts import RECORDS_FOLDER, HalfSentFileError, sent_file_of
+from pacha.synchronisation.file_parts import HalfSentFileError, sent_file_of
 from pacha.synchronisation.incoming import Incoming, Received
+from pacha.synchronisation.listings import RecordListing, WholeListings
 from pacha.synchronisation.misplaced_copies import CopyRemoval
 from pacha.synchronisation.outgoing import Outgoing
 from pacha.synchronisation.ports import (
@@ -117,6 +118,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         access: AccessCheck | None = None,
         witnessing: Witnessing | None = None,
         third: ThirdFolderMaker | None = None,
+        listing: RecordListing | None = None,
     ) -> None:
         """Set the exchange over its two halves and the services it shares with them.
 
@@ -140,6 +142,9 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
             witnessing: The witness of the files that wait for their stamps; None witnesses
                 none (D-908).
             third: The making of the third folder; None makes none.
+            listing: The listing of the record files, which the receiving half shares, so both
+                ask only for the changes since the last listing (UC-10 main.2); None lists each
+                folder whole.
         """
         self._computer = computer
         self._store = store
@@ -160,6 +165,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         self._access = access
         self._witnessing = witnessing
         self._third = third
+        self._listing = WholeListings(cloud) if listing is None else listing
 
     def run(
         self, member: PersonId, trigger: SynchronisationTrigger, scope: SynchronisationScope
@@ -214,9 +220,15 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
             # held file back as it holds a waiting file, so a repair never spends the reserve
             # that D-891 keeps for the security and privacy acts.
             repaired = self._repair.repair(
-                received.listed, _every_file if self._room is None else self._room.sends
+                received.listed,
+                _every_file if self._room is None else self._room.sends,
+                received.changed,
             )
             tally.received = _sum(tally.received, self._incoming.judge_again(repaired.altered))
+            # A changed path stays marked until the repair finds its copy whole or a judgement
+            # takes it. A repair that the store cut short, or an upload that waits for room,
+            # leaves it marked for the next exchange (D-590, D-891, UC-10 E13).
+            self._listing.settle(received.changed - repaired.still_altered)
         except CloudStoreError as error:
             outcome, reason = _outcome_of(error, reached=reached), str(error)
         # A file judged here may change the arrival order without a new record: a copy that
@@ -409,7 +421,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         prefix = self._computer.key[:_KEY_PREFIX]
         found: list[SentFile] = []
         for folder in self._folders.written():
-            for stored in self._cloud.list_files(f"{folder.folder}/{RECORDS_FOLDER}"):
+            for _, stored in sorted(self._listing.look([folder]).files.items()):
                 if prefix not in stored.path.rsplit("/", 1)[-1]:
                     continue
                 row = self._store.file_at(stored.path)
