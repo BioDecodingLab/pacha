@@ -1,0 +1,139 @@
+/*
+ * What the sign-up cards add to the founding's card and fields: the organisation's row, the
+ * check list of the ready card and the notes (frames 49:1861, 959:174336, 49:1893 and
+ * 959:174431, D-1117). Quiet texts take «Neutros/tinta 2», which reaches 4.5:1, since the
+ * Figma's «Neutros/tinta 3» reaches about 2.8:1 (D-1106).
+ */
+
+.sign-up__form,
+.sign-up__declined,
+.sign-up__missing {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.sign-up__form .founding__hint {
+  margin-top: -12px;
+}
+
+.sign-up__form > .button--text,
+.sign-up__missing > .button {
+  align-self: flex-start;
+}
+
+.sign-up__organisation {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: var(--color-estados-exito-tenue);
+}
+
+.sign-up__organisation-words {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.sign-up__organisation-name {
+  font: var(--text-etiqueta-13-negrita);
+  color: var(--color-neutros-tinta);
+}
+
+.sign-up__choice {
+  cursor: pointer;
+}
+
+.sign-up__check {
+  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
+  margin: 0;
+  accent-color: var(--color-marca-hoja-texto);
+}
+
+.sign-up__note,
+.sign-up__done li {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  margin: 0;
+  font: var(--text-etiqueta-13-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+.sign-up__note svg,
+.sign-up__done svg {
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+}
+
+.sign-up__done {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sign-up__done svg {
+  color: var(--color-marca-hoja-texto);
+}
+
+/* The row of an unlocked disk takes the ink of a warning (frame 960:184207). */
+.sign-up__done .sign-up__done--warning svg {
+  color: var(--color-estados-aviso-tinta);
+}
+
+.sign-up__facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 16px;
+  margin: 0;
+  font: var(--text-etiqueta-13-regular);
+  color: var(--color-neutros-tinta);
+}
+
+.sign-up__facts dt {
+  color: var(--color-neutros-tinta-2);
+}
+
+.sign-up__facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Frame 960:185745 wraps the label of what the access reaches beside its answer. */
+.sign-up__facts--reach {
+  grid-template-columns: 166px 1fr;
+}
+
+/* Frame 49:1861 draws the sign-in as a white button with a line around it. The line takes
+   «Neutros/tinta 2», because the Figma's «Neutros/línea» reaches about 1.25:1 (D-1106). */
+.sign-up__sign-in > .button {
+  border: 1px solid var(--color-neutros-tinta-2);
+  color: var(--color-neutros-tinta);
+  background: var(--color-neutros-superficie);
+  box-shadow: none;
+}
+
+/* The founding's confirmation styles its checkbox, so this rule names both classes. */
+.founding__confirm .sign-up__check {
+  width: 24px;
+  height: 24px;
+  accent-color: var(--color-marca-hoja-texto);
+}
+
+/* The window behind a start-up question; the wrapper draws no box of its own. */
+.sign-up__behind {
+  display: contents;
+}
+
+.sign-up__behind[hidden] {
+  display: none;
+}

@@ -3,16 +3,16 @@
  * success postcondition). Her median time per sequence comes from this record, and it gives the
  * speed that QA-1 measures.
  *
- * A time that she spent with the window hidden adds nothing, since PACHA cannot tell whether
- * she looked at the sequence. The rules take the moment as a number, so a test arranges them
- * with plain data and never waits.
+ * A time that she spent with the window hidden or covered by a card adds nothing, since PACHA
+ * cannot tell whether she looked at the sequence. The rules take the moment as a number, so a
+ * test arranges them with plain data and never waits.
  */
 
 /** The time that a sequence has been on her screen: what passed, and since when it runs. */
 export interface ScreenTime {
   /** The milliseconds of the stretches that ended. */
   readonly elapsed: number;
-  /** The moment the running stretch began, or undefined while the window is hidden. */
+  /** The moment the running stretch began, or undefined while the count is stopped. */
   readonly runningSince: number | undefined;
 }
 
@@ -20,8 +20,8 @@ export interface ScreenTime {
  * Starts counting when a sequence shows.
  *
  * @param now - The moment, in milliseconds on a clock that never steps back.
- * @param visible - Whether the window is visible at that moment.
- * @returns The count, which runs only while the window is visible.
+ * @param visible - Whether the sequence is in front of her at that moment.
+ * @returns The count, which runs only while the sequence is in front of her.
  */
 export function startTime(now: number, visible: boolean): ScreenTime {
   return { elapsed: 0, runningSince: visible ? now : undefined };
@@ -41,10 +41,10 @@ export function timeAt(time: ScreenTime, now: number): number {
 }
 
 /**
- * Stops the count when the window becomes hidden.
+ * Stops the count when the window becomes hidden or a card covers it.
  *
  * @param time - The count.
- * @param now - The moment the window became hidden.
+ * @param now - The moment the sequence left her sight.
  * @returns The count without the running stretch; a count that is stopped stays as it is.
  */
 export function pauseTime(time: ScreenTime, now: number): ScreenTime {
@@ -54,10 +54,10 @@ export function pauseTime(time: ScreenTime, now: number): ScreenTime {
 }
 
 /**
- * Resumes the count when the window becomes visible again.
+ * Resumes the count when the sequence is in front of her again.
  *
  * @param time - The count.
- * @param now - The moment the window became visible.
+ * @param now - The moment the sequence came back.
  * @returns The count running from that moment; a count that already runs stays as it is.
  */
 export function resumeTime(time: ScreenTime, now: number): ScreenTime {
