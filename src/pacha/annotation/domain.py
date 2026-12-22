@@ -15,10 +15,11 @@ import hashlib
 import json
 import math
 import uuid
-from collections.abc import Collection, Iterable, Mapping
+from collections import defaultdict
+from collections.abc import Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from types import MappingProxyType
-from typing import Any, ClassVar, Final, NewType, Self, TypedDict
+from typing import Any, ClassVar, Final, NamedTuple, NewType, Self, TypedDict
 
 from pydantic import JsonValue
 
@@ -81,9 +82,11 @@ from pacha.shared_kernel.dtos import (
     DisagreeingSequence,
     Doubt,
     DoubtfulFieldLine,
+    DoubtfulFieldView,
     EscalatedField,
     EscalationRecord,
     ExcludedBatch,
+    ExpertsCheckSetting,
     ExportScope,
     FieldAlphaFigure,
     FieldAnswer,
@@ -181,11 +184,13 @@ from pacha.shared_kernel.enumerations import (
     BatchKind,
     BatchState,
     BoxKind,
+    CalibrationFrequency,
     ClassificationMethod,
     ConfidenceBand,
     DayOrNight,
     DeletionReach,
     Direction,
+    ExpertsCheckTrigger,
     FieldKind,
     FieldReaders,
     FieldState,
@@ -206,6 +211,7 @@ from pacha.shared_kernel.enumerations import (
     RefusalReason,
     ReviewReason,
     Role,
+    ScheduleFrequency,
     ScopeLevel,
     TaxonRank,
     ThreatCategory,
@@ -1015,14 +1021,15 @@ def passes_filters(
 def left_out_reason(
     facts: SequenceFacts, *, passes: bool, held: bool, needs_answers: bool
 ) -> LeftOutReason | None:
-    """Give the first cause that keeps a sequence out of the new batches, if any.
+    """Give the first cause that keeps a sequence, or a doubtful field on it, out of new batches.
 
-    The causes come in the order of UC-06 E1, and a sequence counts once, under its first cause.
+    The causes come in the order of UC-06 E1, and each counts once, under its first cause.
 
     Args:
         facts: The sequence's facts.
         passes: Whether it passes the period and the filters.
-        held: Whether an open annotation batch holds it.
+        held: Whether an open batch of the request's kind holds it, so a doubtful field asks
+            only about review batches (D-516).
         needs_answers: Whether a field she asked still needs answers in it, that is, is neither
             Final nor waiting for the experts.
 
@@ -1177,6 +1184,211 @@ def _proposed(
     )
 
 
+def shared_group[Group](groups: Iterable[Group | None]) -> Group | None:
+    """Give the one species group that holds every species named (UC-06 V5).
+
+    Args:
+        groups: The group of each species named, None for a species that stands in none.
+
+    Returns:
+        The group, or None when nothing is named, a species stands in no group or the species
+        stand in two groups.
+    """
+    found = set(groups)
+    return found.pop() if len(found) == 1 else None
+
+
+_REVIEW_CRITERIA: Final = frozenset(
+    {PartitionCriterion.BY_SPECIES_GROUP, PartitionCriterion.BY_SURVEY}
+)
+
+
+def refuse_annotation_choices(request: PartitionRequest) -> None:
+    """Refuse the choices of a request that only an annotation partition takes (UC-06 V5).
+
+    A review batch holds doubtful fields, so no filter of the sequences and no blind batch applies
+    to it, and only a species group or a survey cuts the queue (D-343, D-507). PACHA stops instead
+    of dropping such a choice in silence, since the coordinator would read the batches as narrowed.
+
+    Args:
+        request: A review partition's request.
+
+    Raises:
+        InvalidInputError: When the request sets a filter or blindness, or names another
+            criterion.
+    """
+    filters = request.filters
+    if filters is not None and any(value is not None for value in filters.model_dump().values()):
+        location, problem = "filters", "a review partition takes no filter of the sequences"
+    elif request.blind:
+        location, problem = "blind", "a review batch is never blind"
+    elif request.criterion not in _REVIEW_CRITERIA:
+        location, problem = "criterion", "a review partition is cut by species group or survey"
+    else:
+        return
+    raise InvalidInputError(location, problem)
+
+
+@dataclass(frozen=True, slots=True)
+class EnteringDoubt:
+    """One doubtful field that enters a review batch: an observation field of a sequence (C103).
+
+    Attributes:
+        sequence: The sequence.
+        field: The observation field.
+        reason: The reason that entered the queue last among those the coordinator asked for.
+        since: When the doubtful field first entered the queue.
+        group: The name of the species group that holds every species named on it, or None.
+        kept_to_coordinators: Whether only coordinators may answer the field (D-1021).
+    """
+
+    sequence: SequenceId
+    field: ObservationFieldId
+    reason: ReviewReason
+    since: dt.datetime
+    group: str | None
+    kept_to_coordinators: bool
+
+
+class _ReviewPart(NamedTuple):
+    """The doubtful fields that may share a review batch, in the order that the proposal lists them.
+
+    The named groups come first, then the fields with no group, then each field kept to
+    coordinators, which shares a batch with no other field (D-1021). An empty text sorts first.
+    """
+
+    kept_field: str
+    ungrouped: bool
+    group: str
+    survey: str
+
+
+def _cut_in_order(doubts: list[EnteringDoubt], size: int) -> Iterator[list[EnteringDoubt]]:
+    # The sequence that has waited longest comes first. Its doubts stay together, so a batch
+    # closes when the next sequence would pass the size, and only a sequence with more doubts
+    # than the size is parted (UC-06 V5, D-343).
+    together: defaultdict[SequenceId, list[EnteringDoubt]] = defaultdict(list)
+    for doubt in sorted(doubts, key=lambda d: (d.since, str(d.field))):
+        together[doubt.sequence].append(doubt)
+    batch: list[EnteringDoubt] = []
+    for sequence in sorted(together, key=lambda s: (together[s][0].since, str(s))):
+        if batch and len(batch) + len(together[sequence]) > size:
+            yield batch
+            batch = []
+        batch += together[sequence]
+        while len(batch) > size:
+            yield batch[:size]
+            batch = batch[size:]
+    if batch:
+        yield batch
+
+
+def _review_batch(
+    doubts: list[EnteringDoubt],
+    key: str,
+    group: str | None,
+    facts: Mapping[SequenceId, SequenceFacts],
+) -> ProposedBatch:
+    asked_in: defaultdict[SequenceId, set[ObservationFieldId]] = defaultdict(set)
+    for doubt in doubts:
+        asked_in[doubt.sequence].add(doubt.field)
+    figures = _proposed(
+        [facts[sequence] for sequence in asked_in],
+        key,
+        None,
+        blind=False,
+        asked_in={sequence: frozenset(fields) for sequence, fields in asked_in.items()},
+    )
+    views = tuple(
+        DoubtfulFieldView(sequence=d.sequence, field=d.field, reason=d.reason) for d in doubts
+    )
+    # An expert answers blind to any model, so the batch carries no proposal (UC-16 main.2). The
+    # wait orders the experts' work, so no rank of a prioritised set gives a priority (UC-06 V5).
+    return figures.model_copy(
+        update={
+            "kind": BatchKind.REVIEW,
+            "species_group": group,
+            "doubtful_fields": views,
+            "carries_proposals": False,
+            "priority": None,
+        }
+    )
+
+
+def propose_review_batches(
+    request: PartitionRequest,
+    entering: Collection[EnteringDoubt],
+    facts: Mapping[SequenceId, SequenceFacts],
+) -> list[ProposedBatch]:
+    """Cut the doubtful fields that enter into review batches (UC-06 V5, D-343).
+
+    Each batch keeps to one survey, to one species group when the request cuts by group, and
+    holds a field kept to coordinators with no other field (D-1021). At a size of 30, 45 doubtful
+    fields of one group give batches of 30 and 15, the longest wait first.
+
+    Args:
+        request: A review partition's request, whose criterion and size shape the cut.
+        entering: The doubtful fields that enter.
+        facts: The facts of every sequence that they stand on.
+
+    Returns:
+        The batches by group name, then those with no group, then those of each field kept to
+        coordinators.
+    """
+    by_group = request.criterion is PartitionCriterion.BY_SPECIES_GROUP
+    parts: defaultdict[_ReviewPart, list[EnteringDoubt]] = defaultdict(list)
+    for doubt in entering:
+        group = doubt.group if by_group else None
+        part = _ReviewPart(
+            kept_field=str(doubt.field) if doubt.kept_to_coordinators else "",
+            ungrouped=group is None,
+            group=group or "",
+            survey=str(facts[doubt.sequence].survey),
+        )
+        parts[part].append(doubt)
+    cuts = [
+        (part, chunk)
+        for part in sorted(parts)
+        for chunk in _cut_in_order(parts[part], request.batch_size)
+    ]
+    return [
+        _review_batch(chunk, f"doubts-{number}", None if part.ungrouped else part.group, facts)
+        for number, (part, chunk) in enumerate(cuts, start=1)
+    ]
+
+
+def _holding(
+    batch: ProposedBatch,
+    doubts: tuple[DoubtfulFieldView, ...],
+    givers: Collection[ProposedBatch],
+) -> ProposedBatch:
+    """Give a reshaped review batch its doubts, their fields and the group that its givers share.
+
+    Each doubt follows its sequence, so no adjustment loses or repeats one. The batch shows a
+    group only while every batch that gave it doubts shows that group (UC-06 V1.1). An annotation
+    batch holds no doubt and stays as it is.
+
+    Args:
+        batch: The reshaped batch.
+        doubts: The doubts of its sequences.
+        givers: The batches that the doubts came from.
+
+    Returns:
+        The batch with its doubts.
+    """
+    if batch.kind is not BatchKind.REVIEW:
+        return batch
+    return batch.model_copy(
+        update={
+            "doubtful_fields": doubts,
+            "fields": frozenset(doubt.field for doubt in doubts),
+            "species_group": shared_group(giver.species_group for giver in givers),
+            "carries_proposals": False,
+            "priority": None,
+        }
+    )
+
+
 def _regroup(
     base: ProposedBatch, sequences: list[SequenceId], facts: Mapping[SequenceId, SequenceFacts]
 ) -> ProposedBatch:
@@ -1218,7 +1430,9 @@ def _refuse_unequal_work(batches: list[ProposedBatch]) -> None:
 def _in_time_order(
     sequences: Iterable[SequenceId], facts: Mapping[SequenceId, SequenceFacts]
 ) -> list[SequenceId]:
-    return sorted(sequences, key=lambda s: (facts[s].captured_at, str(s)))
+    # Each sequence is listed once. Two review batches may share a sequence, because its doubtful
+    # fields may name two species groups, and a merge or a move joins those batches (UC-06 V1.1).
+    return sorted(set(sequences), key=lambda s: (facts[s].captured_at, str(s)))
 
 
 def _days_cross(first: ProposedBatch, second: ProposedBatch) -> bool:
@@ -1234,9 +1448,10 @@ def _merged(
     sequences = _in_time_order((s for b in batches for s in b.sequences), facts)
     merged = _regroup(batches[0], sequences, facts)
     labels = {b.card_or_station for b in batches}
-    return merged.model_copy(
+    merged = merged.model_copy(
         update={"card_or_station": batches[0].card_or_station if len(labels) == 1 else None}
     )
+    return _holding(merged, tuple(d for b in batches for d in b.doubtful_fields), batches)
 
 
 def _moved(
@@ -1255,7 +1470,16 @@ def _moved(
         raise InvalidInputError(_ADJUSTMENT_INPUT, message)
     left = [s for s in source.sequences if s not in named]
     arrived = _in_time_order([*target.sequences, *sequences], facts)
-    return _regroup(source, left, facts), _regroup(target, arrived, facts)
+    stayed = tuple(d for d in source.doubtful_fields if d.sequence not in named)
+    moved = tuple(d for d in source.doubtful_fields if d.sequence in named)
+    return (
+        _holding(_regroup(source, left, facts), stayed, [source]),
+        _holding(
+            _regroup(target, arrived, facts),
+            (*target.doubtful_fields, *moved),
+            [target, source],
+        ),
+    )
 
 
 def adjust_proposal(
@@ -1265,9 +1489,10 @@ def adjust_proposal(
 ) -> PartitionProposal:
     """Apply one adjustment of the coordinator to a proposal and give the changed proposal.
 
-    A move that makes the days of two batches cross changes nothing until the coordinator confirms
-    it, since the result has no field for a warning: the window reads the crossing in the batches'
-    periods, asks her, and sends the move again confirmed (UC-06 V1.1).
+    A move that makes the days of two annotation batches cross changes nothing until the
+    coordinator confirms it, since the result has no field for a warning: the window reads the
+    crossing in the batches' periods, asks her, and sends the move again confirmed (UC-06 V1.1).
+    Each doubtful field of a review batch follows its sequence.
 
     Args:
         proposal: The proposal she is adjusting.
@@ -1297,7 +1522,12 @@ def adjust_proposal(
             replaced = {named[0].key: [_merged(named, facts)], **{b.key: [] for b in named[1:]}}
         case AdjustmentKind.MOVE if len(named) == 2:  # noqa: PLR2004  # A move names its source and target.
             source, target = _moved(named[0], named[1], adjustment.sequences, facts)
-            crossing = _days_cross(source, target) and not _days_cross(named[0], named[1])
+            # Only batches cut in the camera's order cross days; a review batch is cut by wait.
+            crossing = (
+                source.kind is BatchKind.ANNOTATION
+                and _days_cross(source, target)
+                and not _days_cross(named[0], named[1])
+            )
             if crossing and not adjustment.warning_confirmed:
                 return proposal
             replaced = {source.key: [source], target.key: [target]}
@@ -1350,7 +1580,12 @@ def _split(
     rest = [s for s in source.sequences if s not in named]
     key = _unused_key(f"{source.key}-split", taken)
     offcut = _regroup(source.model_copy(update={"key": key}), apart, facts)
-    return [_regroup(source, rest, facts), offcut]
+    stayed = tuple(d for d in source.doubtful_fields if d.sequence not in named)
+    moved = tuple(d for d in source.doubtful_fields if d.sequence in named)
+    return [
+        _holding(_regroup(source, rest, facts), stayed, [source]),
+        _holding(offcut, moved, [source]),
+    ]
 
 
 @dataclass(frozen=True, slots=True)
@@ -5602,6 +5837,7 @@ class ReviewBatch(Batch):
 
     is_experts_check: bool
     species_group: str | None
+    cut_by: SpeciesGroupId | None
     lock: PartitionLockId
 
     record_type: ClassVar[str] = "ReviewBatch"
@@ -5615,6 +5851,7 @@ class ReviewBatch(Batch):
         *,
         species_group: str | None,
         lock: PartitionLockId,
+        cut_by: SpeciesGroupId | None = None,
     ) -> None:
         """Start a review batch that is not an experts' check and holds no field yet.
 
@@ -5625,10 +5862,12 @@ class ReviewBatch(Batch):
             difficulty: The class of the estimate that the proposal showed.
             species_group: The name of the species group the cut follows, or None.
             lock: The lock that the coordinator held when she accepted (D-370).
+            cut_by: The species group that the batch shows, or None for a batch of no group (A110).
         """
         super().__init__(identifier, code, survey, difficulty, kind=BatchKind.REVIEW)
         self.is_experts_check = False
         self.species_group = species_group
+        self.cut_by = cut_by
         self.lock = lock
 
     @classmethod
@@ -5639,6 +5878,7 @@ class ReviewBatch(Batch):
         identifier: BatchId,
         code: BatchCode,
         lock: PartitionLockId,
+        cut_by: SpeciesGroupId | None = None,
     ) -> Self:
         """Create the review batch of a proposed batch, with no field held yet.
 
@@ -5649,6 +5889,7 @@ class ReviewBatch(Batch):
             identifier: The identifier of the batch's record.
             code: The batch's readable code.
             lock: The lock the coordinator holds.
+            cut_by: The species group that the proposal names, or None when no group has its name.
 
         Returns:
             The new batch.
@@ -5667,6 +5908,7 @@ class ReviewBatch(Batch):
             difficulty_class(p.difficulty),
             species_group=p.species_group,
             lock=lock,
+            cut_by=cut_by,
         )
 
     def hold_fields(self, p: ProposedBatch, *, made_at: dt.datetime) -> "list[HeldField]":
@@ -5732,6 +5974,7 @@ class ReviewBatch(Batch):
             "lock": str(self.lock),
             "is_experts_check": self.is_experts_check,
             "species_group": self.species_group,
+            "cut_by": None if self.cut_by is None else str(self.cut_by),
             "computed_difficulty": self.computed_difficulty.value,
         }
 
@@ -9273,6 +9516,93 @@ class NumberField(ObservationField):
 
 
 @dataclass(frozen=True)
+class ExpertsCheckChoice:
+    """When the experts' check runs and who takes part, beside its size in OrganisationSettings.
+
+    The experts answer the same Final sequences blind to measure their own error (UC-47 V6). The
+    check runs once at the start, when the organisation's Final sequences first reach
+    ``final_needed``, and then at each cause in ``when`` (D-726). By default every active expert
+    takes part (D-742). A coordinator's record carries the whole choice, which the conceptual
+    model leaves out, so Annotation keeps it with the size in its own file (D-1114).
+
+    Attributes:
+        when: The causes beyond the start: an expert joins or leaves, every campaign, or both.
+        final_needed: The Final sequences that the organisation, or a campaign's survey, must
+            hold before its first check; at least 1.
+        experts: The experts and specialists she chose, or None while every active expert
+            takes part, as in the starting settings.
+        set_at: When she set the check, or None in the starting settings. A change of another
+            setting carries the check along with this instant, which tells it from a check that
+            she set again with the same people. No order of records reads it (D-694).
+    """
+
+    when: frozenset[ExpertsCheckTrigger]
+    final_needed: int
+    experts: frozenset[PersonId] | None
+    set_at: dt.datetime | None = None
+
+    def __post_init__(self) -> None:
+        """Refuse a start at no Final sequence, since a check then draws from nothing.
+
+        Raises:
+            ValueError: When ``final_needed`` is below 1 (C9 of D-1066).
+        """
+        if self.final_needed < 1:
+            message = f"the check waits for at least 1 Final sequence, not {self.final_needed}"
+            raise ValueError(message)
+
+    @classmethod
+    def starting(cls) -> Self:
+        """Give the choice of an organisation whose coordinators changed nothing yet.
+
+        Every active expert checks at the start, once 100 Final sequences exist, and whenever an
+        expert joins or leaves (D-726, D-742, D-743).
+
+        Returns:
+            The starting choice.
+        """
+        return cls(
+            frozenset({ExpertsCheckTrigger.EXPERT_JOINS_OR_LEAVES}), final_needed=100, experts=None
+        )
+
+    @classmethod
+    def from_body(cls, body: Mapping[str, JsonValue]) -> Self:
+        """Read the choice back from the part of a settings record that ``body`` writes.
+
+        Args:
+            body: The choice's JSON object.
+
+        Returns:
+            The choice.
+        """
+        when = body["when"]
+        experts = body["experts"]
+        set_at = body["set_at"]
+        return cls(
+            frozenset(ExpertsCheckTrigger(str(cause)) for cause in _items(when)),
+            final_needed=int(str(body["final_needed"])),
+            experts=None
+            if experts is None
+            else frozenset(PersonId(uuid.UUID(str(person))) for person in _items(experts)),
+            set_at=None if set_at is None else dt.datetime.fromisoformat(str(set_at)),
+        )
+
+    def body(self) -> dict[str, JsonValue]:
+        """Write the choice as JSON, each list sorted so every computer writes the same text.
+
+        Returns:
+            The causes, the Final sequences needed, the chosen experts, or None for all, and when
+            a coordinator set them.
+        """
+        return {
+            "when": [cause.value for cause in sorted(self.when)],
+            "final_needed": self.final_needed,
+            "experts": None if self.experts is None else _id_list(self.experts),
+            "set_at": None if self.set_at is None else self.set_at.isoformat(),
+        }
+
+
+@dataclass(frozen=True)
 class OrganisationSettings:  # pylint: disable=too-many-instance-attributes  # One per setting.
     """The settings of the organisation that Annotation owns and keeps in its own file (D-1057).
 
@@ -9287,7 +9617,9 @@ class OrganisationSettings:  # pylint: disable=too-many-instance-attributes  # O
         reminder_field_count: The doubtful fields outside any review batch that bring a reminder.
         reminder_wait_days: The days one doubtful field may wait before a reminder.
         national_threat_list: The national red list the organisation follows, or None.
-        experts_check_size: The sequences the experts answer together to measure their error.
+        experts_check_size: The sequences the experts answer together to measure their error, at
+            least 1 (D-743).
+        experts_check: When the experts' check runs and who takes part (D-726, D-742).
         calibration_clock_on: Whether the Clock prepares calibrations; derived from the schedule.
         has_active_expert: Whether an active person holds an expert grant; derived from the
             people, and no record carries it.
@@ -9302,6 +9634,7 @@ class OrganisationSettings:  # pylint: disable=too-many-instance-attributes  # O
     reminder_wait_days: int
     national_threat_list: str | None
     experts_check_size: int
+    experts_check: ExpertsCheckChoice
     calibration_clock_on: bool
     has_active_expert: bool
     calibration_schedule: Schedule | None
@@ -9310,13 +9643,20 @@ class OrganisationSettings:  # pylint: disable=too-many-instance-attributes  # O
     record_type: ClassVar[str] = "OrganisationSettings"
 
     def __post_init__(self) -> None:
-        """Refuse idle days below 1, since a notice after zero days tells of every assignment.
+        """Refuse idle days below 1, and an experts' check of no sequence.
+
+        A notice after zero days tells of every assignment, and a check of no sequence measures
+        nothing.
 
         Raises:
-            ValueError: When the idle days are below 1 (UC-07 E9, C9 of D-1066).
+            ValueError: When the idle days or the check's size are below 1 (UC-07 E9, C9 of
+                D-1066).
         """
         if self.assignment_idle_days < 1:
             message = f"the idle days are {self.assignment_idle_days}, and they start at 1"
+            raise ValueError(message)
+        if self.experts_check_size < 1:
+            message = f"the experts check {self.experts_check_size} sequences, and they start at 1"
             raise ValueError(message)
 
     @classmethod
@@ -9324,8 +9664,8 @@ class OrganisationSettings:  # pylint: disable=too-many-instance-attributes  # O
         """Give the settings that an organisation has before any coordinator changes one.
 
         The values are the initial values of the conceptual model: 14 idle days (UC-07 V7.1),
-        a reminder at 50 waiting fields or after 3 days, an experts' check of 100 sequences, no
-        national list and the Clock off (D-712).
+        a reminder at 50 waiting fields or after 3 days, an experts' check of 100 sequences with
+        its starting choice, no national list and the Clock off (D-712).
 
         Args:
             organisation: The organisation.
@@ -9340,6 +9680,7 @@ class OrganisationSettings:  # pylint: disable=too-many-instance-attributes  # O
             reminder_wait_days=3,
             national_threat_list=None,
             experts_check_size=100,
+            experts_check=ExpertsCheckChoice.starting(),
             calibration_clock_on=False,
             has_active_expert=False,
             calibration_schedule=None,
@@ -9362,6 +9703,7 @@ class OrganisationSettings:  # pylint: disable=too-many-instance-attributes  # O
             "reminder_wait_days": self.reminder_wait_days,
             "national_threat_list": self.national_threat_list,
             "experts_check_size": self.experts_check_size,
+            "experts_check": self.experts_check.body(),
             "calibration_schedule": None
             if schedule is None
             else {
@@ -9374,18 +9716,71 @@ class OrganisationSettings:  # pylint: disable=too-many-instance-attributes  # O
     def change_calibration_schedule(
         self, schedule: CalibrationSchedule | None
     ) -> "OrganisationSettings":
-        """Basic command: changes one attribute or one link of this object.
+        """Give the settings with a new schedule of the Clock, or with the Clock off (D-712).
 
         Steps that call it: set_calibration_schedule 4.
-        """
-        raise NotImplementedError
 
-    def change_experts_check(self, sequences: int) -> "OrganisationSettings":
-        """Basic command: changes one attribute or one link of this object.
+        Args:
+            schedule: When the Clock prepares a calibration, every week or every month, on a day
+                and at a whole hour; None turns the Clock off, as the frequency «never» does.
+
+        Returns:
+            The revised settings, which still name the record of the version they revise.
+
+        Raises:
+            ValueError: When a schedule says never, lacks its day or its hour, or sets an hour
+                with minutes (UC-47 V4.1, P2 of set_calibration_schedule).
+        """
+        if schedule is None:
+            return replace(self, calibration_schedule=None, calibration_clock_on=False)
+        if schedule.frequency is ScheduleFrequency.NEVER:
+            message = "a schedule that says never turns the Clock off, so it passes None instead"
+            raise ValueError(message)
+        day, hour = schedule.day, schedule.hour
+        if day is None or hour is None:
+            message = f"a schedule {schedule.frequency} needs its day and its hour"
+            raise ValueError(message)
+        # The conceptual model keeps the hour alone, so a time with minutes would lose them.
+        if hour != dt.time(hour.hour):
+            message = f"the Clock runs on the hour, not at {hour.isoformat()}"
+            raise ValueError(message)
+        # The window's choice and the stored schedule name each frequency alike, apart from
+        # «never», which the stored settings keep as no schedule (D-712).
+        frequency = CalibrationFrequency[schedule.frequency.name]
+        return replace(
+            self,
+            calibration_schedule=Schedule(frequency, day, hour.hour),
+            calibration_clock_on=True,
+        )
+
+    def change_experts_check(
+        self, setting: ExpertsCheckSetting, set_at: dt.datetime
+    ) -> "OrganisationSettings":
+        """Give the settings with a new experts' check: its size, when it runs and who takes part.
+
+        The class diagram passes the size alone; the record carries the whole setting, so every
+        computer runs the check alike (D-1114).
 
         Steps that call it: set_experts_check 4.
+
+        Args:
+            setting: The sequences that the experts check, the Final sequences needed before the
+                first check, the causes that start one and the experts who take part.
+            set_at: When the coordinator set it.
+
+        Returns:
+            The revised settings, which still name the record of the version they revise.
+
+        Raises:
+            ValueError: When the setting asks for no sequence or waits for no Final sequence.
         """
-        raise NotImplementedError
+        choice = ExpertsCheckChoice(
+            setting.triggers,
+            final_needed=setting.final_sequences_needed,
+            experts=setting.experts,
+            set_at=set_at,
+        )
+        return replace(self, experts_check_size=setting.sequences, experts_check=choice)
 
     def change_assignment_idle_days(self, days: int) -> "OrganisationSettings":
         """Give the settings with new idle days, for the whole organisation (UC-07 V7.1).

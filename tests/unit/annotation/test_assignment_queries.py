@@ -407,7 +407,8 @@ def test_the_notice_of_the_report_is_the_organisations_setting_when_it_has_one(
                 "INSERT INTO organisation_settings (id, organisation, assignment_idle_days,"
                 " reminder_field_count, reminder_wait_days, national_threat_list,"
                 " experts_check_size, calibration_clock_on, has_active_expert,"
-                " calibration_schedule) VALUES ('s', 'o', 30, 50, 3, NULL, 100, 0, 0, NULL)"
+                " calibration_schedule, experts_check)"
+                " VALUES ('s', 'o', 30, 50, 3, NULL, 100, 0, 0, NULL, '{}')"
             )
         assert not any(
             row.past_notice for row in service.list_assignments(scene.coordinator, EVERYONE)

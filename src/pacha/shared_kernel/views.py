@@ -155,7 +155,7 @@ from pacha.shared_kernel.identifiers import (
 from pacha.shared_kernel.package_lines import FIRST_VERSION, PublishedFacts, next_number
 from pacha.shared_kernel.paths import inside
 from pacha.shared_kernel.periods import period_window
-from pacha.shared_kernel.records import Verdict, card_named
+from pacha.shared_kernel.records import ArchiveId, Verdict, archive_named, card_named
 from pacha.shared_kernel.role_grants import role_grant_at
 from pacha.shared_kernel.services import TrustedClock
 from pacha.shared_kernel.values import (
@@ -3543,11 +3543,24 @@ class OrganisationView(ReadOnlyView):
         raise NotImplementedError
 
     def get_default_grouping_interval(self) -> dt.timedelta:
-        """Reads data that another module offers through this read-only view.
+        """Give the interval that groups the files of an archive's cards into sequences.
+
+        A new sequence starts when this much time passes after the previous firing (D-260). The
+        founding of the organisation sets 30 seconds, and the organisation's coordinator may set
+        another.
 
         Steps that call it: import_archive 2.
+
+        Returns:
+            The organisation's interval.
+
+        Raises:
+            UnknownIdentifierError: When this computer has founded or joined no organisation,
+                since the interval belongs to one.
+            ValueError: When the file holds two organisations, which no act writes, because a
+                data folder belongs to one organisation.
         """
-        raise NotImplementedError
+        return self._duration('SELECT "default_grouping_interval" FROM "organisation"')
 
     def get_arrival_tolerance(self) -> dt.timedelta:
         """Give how far a camera's clock may lie from a visit's time and still count as right.
@@ -3569,13 +3582,7 @@ class OrganisationView(ReadOnlyView):
             ValueError: When the file holds two organisations, which no act writes, because a
                 data folder belongs to one organisation.
         """
-        rows = self._owner_file.rows('SELECT "arrival_photo_tolerance" FROM "organisation"')
-        if not rows:
-            message = "this computer has founded or joined no organisation yet"
-            raise UnknownIdentifierError(message)
-        ((tolerance,),) = rows
-        # The column admits no NULL, so from_column gives the duration that the hint names.
-        return cast("dt.timedelta", from_column(dt.timedelta, tolerance))
+        return self._duration('SELECT "arrival_photo_tolerance" FROM "organisation"')
 
     def default_licences(self) -> DefaultLicences:
         """Give the licences that every export of the organisation starts with (UC-11 V4).
@@ -3633,6 +3640,16 @@ class OrganisationView(ReadOnlyView):
                 since the choice belongs to one.
         """
         return self._choice('SELECT "includes_people_media" FROM "organisation"')
+
+    def _duration(self, query: str) -> dt.timedelta:
+        """Read one of the organisation's durations from its row, such as a tolerance."""
+        rows = self._owner_file.rows(query)
+        if not rows:
+            message = "this computer has founded or joined no organisation yet"
+            raise UnknownIdentifierError(message)
+        ((duration,),) = rows
+        # The columns admit no NULL, so from_column gives the duration that the hint names.
+        return cast("dt.timedelta", from_column(dt.timedelta, duration))
 
     def _choice(self, query: str) -> bool:
         """Read one of the organisation's yes-or-no choices from its row, off while it is unset."""
@@ -3770,15 +3787,35 @@ class StoreRoomView(ReadOnlyView):
 # The grants of one role in an organisation whose records arrived and count before a key, each
 # with whether a removal's record did too. The exchange keeps every arrived record in the module's
 # file, with its arrival, before any module handles it (D-1091). A removal names the grant's record
-# as the one it supersedes and carries its instant (D-265).
+# as the one it supersedes and carries its instant (D-265). A deletion takes the person's row away
+# and leaves her records and grants (D-228), so the records alone say who belongs to the
+# organisation: a deleted person counts until the record of her removal arrived.
 _ROLE_ON_ARRIVAL: Final = (
     'SELECT g."person", g."validity", g."removed_at", EXISTS (SELECT 1 FROM "record" x'
     ' WHERE x."superseded_record" = g."id" AND x."verdict" = ?'
     """ AND json_extract(x."body", '$.removed_at') IS NOT NULL"""
     ' AND (x."arrived_at", x."id") <= (?, ?)) FROM "role_grant" g'
-    ' JOIN "person" p ON p."id" = g."person" JOIN "record" r ON r."id" = g."id"'
-    ' WHERE p."organisation" = ? AND g."role" = ? AND r."verdict" = ?'
+    ' JOIN "record" r ON r."id" = g."id" WHERE g."role" = ? AND r."verdict" = ?'
     ' AND (r."arrived_at", r."id") <= (?, ?)'
+    """ AND g."person" IN (SELECT json_extract(p."body", '$.person') FROM "record" p"""
+    """ WHERE p."type" = 'Person' AND json_extract(p."body", '$.organisation') = ?"""
+    ' AND p."verdict" = ? AND (p."arrived_at", p."id") <= (?, ?))'
+    """ AND g."person" NOT IN (SELECT json_extract(d."body", '$.person') FROM "record" d"""
+    """ WHERE d."type" = 'PersonRemoval' AND d."verdict" = ?"""
+    ' AND (d."arrived_at", d."id") <= (?, ?))'
+)
+# Every counted record of a person names the one organisation that she belongs to (D-776).
+_ORGANISATION_ON_RECORD: Final = (
+    """SELECT json_extract("body", '$.organisation') FROM "record" WHERE "type" = 'Person'"""
+    """ AND "verdict" = ? AND json_extract("body", '$.person') = ? LIMIT 1"""
+)
+# The people's records that name a status and count, in arrival order up to a key, so the last one
+# of each person tells her status then. A person's record without a status changes other data.
+_STATUS_ON_ARRIVAL: Final = (
+    """SELECT json_extract("body", '$.person'), json_extract("body", '$.status')"""
+    """ FROM "record" WHERE "type" = 'Person' AND "verdict" = ?"""
+    """ AND json_extract("body", '$.status') IS NOT NULL"""
+    ' AND ("arrived_at", "id") <= (?, ?) ORDER BY "arrived_at", "id"'
 )
 
 
@@ -3995,6 +4032,25 @@ class PeopleView(ReadOnlyView):
         (organisation,) = rows[0]
         return OrganisationId(UUID(str(organisation)))
 
+    def organisation_on_record(self, person: PersonId) -> OrganisationId | None:
+        """Read the organisation that a person's arrived records name, even after her deletion.
+
+        ``organisation_of`` reads her row, which a deletion takes away. Her records stay (D-228),
+        so a computer that replays them reads the same organisation as one that handled them
+        before the deletion (C52 of D-1079). Annotation asks it when an expert joins or leaves
+        (UC-47 V6, D-726).
+
+        Args:
+            person: The person.
+
+        Returns:
+            Her organisation, or None when no record of hers arrived and counts.
+        """
+        rows = self._owner_file.rows(
+            _ORGANISATION_ON_RECORD, (to_column(Verdict.COUNTS), to_column(person))
+        )
+        return OrganisationId(UUID(str(rows[0][0]))) if rows else None
+
     def with_role(self, organisation: OrganisationId, role: Role) -> set[PersonId]:
         """Reads data that another module offers through this read-only view.
 
@@ -4011,9 +4067,11 @@ class PeopleView(ReadOnlyView):
         arrived, which decide the waiver of an absent expert (D-273, D-947). A grant counts once
         its own record had arrived before the given key, and its removal once the removal's
         record had. Every computer orders the records by the same keys, so a grant whose record
-        arrives after an answer changes nothing for that answer (D-694, D-1091). The grant's
-        instants and the removal's instant are then read at the key's stamp, as
-        ``role_grant_at`` decides, and the reading needs no clock.
+        arrives after an answer changes nothing for that answer (D-694, D-1091). A person's own
+        record and the record of her deletion count from their arrival in the same way, so a
+        deletion that arrives later changes no earlier reading (UC-36). The grant's instants and
+        the removal's instant are then read at the key's stamp, as ``role_grant_at`` decides,
+        and the reading needs no clock.
 
         Args:
             organisation: The organisation.
@@ -4026,7 +4084,14 @@ class PeopleView(ReadOnlyView):
         counted_before = (to_column(Verdict.COUNTS), to_column(arrival.stamp), str(arrival.record))
         rows = self._owner_file.rows(
             _ROLE_ON_ARRIVAL,
-            (*counted_before, to_column(organisation), role.value, *counted_before),
+            (
+                *counted_before,
+                role.value,
+                *counted_before,
+                to_column(organisation),
+                *counted_before,
+                *counted_before,
+            ),
         )
         return frozenset(
             PersonId(UUID(str(person)))
@@ -4036,6 +4101,30 @@ class PeopleView(ReadOnlyView):
                 _instant_of(removed_at) if removal_arrived and removed_at is not None else None,
                 arrival.stamp,
             ).in_force
+        )
+
+    def inactive_on_arrival(self, arrival: ArrivalKey) -> frozenset[PersonId]:
+        """Read the people whom a coordinator had set inactive when a record arrived.
+
+        A person starts active, and each record that names a status counts from its own arrival,
+        so every computer reads the same people at the same key (D-694, D-1091, UC-36). Annotation
+        asks it for the experts' check, in which only active experts take part (D-742).
+
+        Args:
+            arrival: The record's arrival key, such as the one of an expert's leaving.
+
+        Returns:
+            The people whose latest status by then was inactive.
+        """
+        rows = self._owner_file.rows(
+            _STATUS_ON_ARRIVAL,
+            (to_column(Verdict.COUNTS), to_column(arrival.stamp), str(arrival.record)),
+        )
+        latest = {str(person): str(status) for person, status in rows}
+        return frozenset(
+            PersonId(UUID(person))
+            for person, status in latest.items()
+            if status == PersonStatus.INACTIVE.value
         )
 
     def mark_guide_closed(self, person: PersonId) -> None:
@@ -4719,41 +4808,78 @@ class TaskView(ReadOnlyView):
         raise NotImplementedError
 
     def import_task_of(self, card: CardId | str | ArchiveSource) -> TaskId:
-        """Give the task of a card's latest import on this computer (UC-50).
+        """Give the task of the latest import of a card or an archive on this computer (UC-50).
 
-        A card's import names its card when its task joins the list, and an archive's import
-        names each card as its copy starts, so a card of an archive gives the archive's task
-        (UC-14 V9.4). A card imported twice gives the task of the later import (UC-14 V1).
+        A card's import names its card when its task joins the list. An archive's import names
+        its archive then, and each card as its copy starts, so a card of an archive gives the
+        archive's task (UC-14 V9.4). A card or an archive imported twice gives the task of the
+        later import (UC-14 V1, V10.2).
 
         Steps that call it: get_card_import_result 6 and get_archive_import_result 4.
 
         Args:
             card: The card, by its identifier or by its label, such as ST03_R1, which names
-                the same card on every computer; or an archive.
+                the same card on every computer; or an archive, by its location and top folder.
 
         Returns:
             The task.
 
         Raises:
+            UnknownIdentifierError: When no import on this computer names the card or the
+                archive.
+            ValueError: When the label is no folder name, such as a drive root.
+        """
+        task, _ = self._latest_import(card)
+        return task
+
+    def import_started_at(self, card: CardId | str) -> dt.datetime:
+        """Give when the latest import of a card on this computer started, an archive's included.
+
+        An import starts when its task joins the list, before it records any file (QA-9), so
+        Media counts from then the files that the import recorded or copied again (UC-14 V1.3).
+        The class diagrams lack the method; the planner added it on 18 November 2026 (D-1114).
+
+        Steps that call it, through Media's ChangeViews.import_started_at: get_card_import_result,
+        for the counts of MQ16 in docs/design/media.md; list_changed_sequences, for MQ9; and
+        get_archive_import_result, which shows only the cards that an import here names (MQ20).
+
+        Args:
+            card: The card, by its identifier or by its label, such as ST03_R1.
+
+        Returns:
+            The start, by PACHA's trusted time (D-371).
+
+        Raises:
             UnknownIdentifierError: When no import on this computer names the card.
             ValueError: When the label is no folder name, such as a drive root.
-            NotImplementedError: For an archive, since no import task names its archive yet.
         """
-        if isinstance(card, ArchiveSource):
-            message = "the list of background work names no archive's import yet"
-            raise NotImplementedError(message)
-        named = card_named(card) if isinstance(card, str) else card
+        _, started = self._latest_import(card)
+        return started
+
+    def _latest_import(self, subject: CardId | str | ArchiveSource) -> tuple[TaskId, dt.datetime]:
+        """Find the latest import task that names a card or an archive, and when it started."""
+        named: ArchiveId | CardId
+        if isinstance(subject, ArchiveSource):
+            named, what = archive_named(subject), f"the archive {subject.top_folder}"
+        else:
+            named = card_named(subject) if isinstance(subject, str) else subject
+            what = f"the card {subject}"
         rows = self._owner_file.rows(
-            'SELECT t."id" FROM "background_task" AS t'
+            'SELECT t."id", t."started_at" FROM "background_task" AS t'
             ' JOIN "task_works_on" AS w ON w."task" = t."id"'
             ' WHERE t."kind" IN (?, ?) AND w."works_on" = ?'
             ' ORDER BY t."started_at" DESC, t."id" DESC LIMIT 1',
             (TaskKind.IMPORT.value, TaskKind.ARCHIVE_IMPORT.value, to_column(named)),
         )
         if not rows:
-            message = f"this computer lists no import of the card {card}"
+            message = f"this computer lists no import of {what}"
             raise UnknownIdentifierError(message)
-        return TaskId(UUID(str(rows[0][0])))
+        ((task, started),) = rows
+        # The column admits no NULL, so from_column gives the time that the hint names.
+        return (
+            TaskId(UUID(str(task))),
+            cast("dt.datetime", from_column(dt.datetime, started)),
+        )
 
     def standing_of(self, task: TaskId) -> tuple[TaskKind, TaskState] | None:
         """Give what a task of the list of background work is, and where it stands.

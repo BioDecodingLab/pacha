@@ -2,9 +2,9 @@
  * The journeys of the screen «Elige tu próximo lote» (UC-01): Playwright opens the screen's
  * stories in the built Storybook, checks every state with axe, walks the main flow and the review
  * flow (V1) with the keyboard alone, leaves the review list without a take (V2), and compares
- * the states of E7, E8 and E9 and of a review take with their visual baselines beside the main
- * ones, at 1440, 1024 and 640 px wide (D-403, D-1106, D-1117, D-1119). Each baseline holds the
- * screen's whole content.
+ * the states of the filter (V3), of E5, E7, E8 and E9 and of a review take with their visual
+ * baselines beside the main ones, at 1440, 1024 and 640 px wide (D-403, D-1106, D-1117,
+ * D-1119). Each baseline holds the screen's whole content.
  *
  * The stories put the screen in its application frame with a fake core that answers as the real
  * one does, so each state is the one the window shows for the invented batches of `fixtures.ts`.
@@ -27,8 +27,9 @@ const STATES = [
   ['assignment-open', 'Ya tienes un lote abierto'],
   ['no-batch', 'No hay lotes para tomar'],
   ['role-lost', 'Ya no puedes tomar lotes'],
-  ['no-room', 'Falta espacio en esta computadora'],
+  ['no-room', 'No hay espacio para las fotos del lote'],
   ['no-room-at-all', 'Falta espacio en esta computadora'],
+  ['room-came-back', 'Elige tu próximo lote'],
   ['cloud-down', 'Tomar un lote necesita la nube'],
   ['nothing-left', 'Elige tu próximo lote'],
   ['left-the-offer', 'Elige tu próximo lote'],
@@ -59,6 +60,7 @@ const LAST_TEXTS: Readonly<Partial<Record<string, string>>> = {
   'another-batch-chosen': 'Quedan 1,1 GB libres sobre los 2 GB reservados',
   'night-batches': '2 de 5 lotes',
   'nothing-matches': 'Ningún lote coincide con este filtro. Elige otro o vuelve a «Todos».',
+  'room-came-back': 'Ya hay espacio para las fotos y videos de RIV25-1003-a71f. Puedes tomarlo.',
   'nothing-left':
     'Ya no queda nada para ti en RIV25-1003-a71f, o el lote ya tiene las personas que su regla de consenso necesita. Esta es la lista otra vez.',
   'left-the-offer':
@@ -200,12 +202,38 @@ test('the keyboard closes the dialog of missing room and gives the focus back to
   await page.setViewportSize({ width: 1440, height: 900 });
   await openStory(page, origin, storyIds, `${STORY}offer`);
   await expect(page.getByRole('button', { name: 'Tomar este lote' })).toBeVisible();
-  await openState(page, origin, storyIds, 'no-room', 'Falta espacio en esta computadora');
+  await openState(page, origin, storyIds, 'no-room', 'No hay espacio para las fotos del lote');
 
   await page.keyboard.press('Escape');
 
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Tomar este lote' })).toBeFocused();
+});
+
+test('the keyboard alone leaves the dialog of missing room for the list and meets it again (UC-01 E5)', async ({
+  page,
+  origin,
+  storyIds,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openState(page, origin, storyIds, 'no-room', 'No hay espacio para las fotos del lote');
+  const dialogResults = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+  await expect(page.getByRole('button', { name: 'Entendido' })).toBeFocused();
+
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Enter');
+
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByRole('radiogroup', { name: 'Lotes que puedes tomar' })).toBeVisible();
+  const takeButton = page.getByRole('button', { name: 'Tomar este lote' });
+  await expect(takeButton).toBeFocused();
+  const listResults = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+  await page.keyboard.press('Enter');
+  await expect(
+    page.getByRole('dialog', { name: 'No hay espacio para las fotos del lote' }),
+  ).toBeVisible();
+  expect(dialogResults.violations).toEqual([]);
+  expect(listResults.violations).toEqual([]);
 });
 
 test('the keyboard alone chooses a review batch and takes it (UC-01 V1)', async ({
@@ -296,9 +324,11 @@ async function showWholeContent(page: Page, width: number): Promise<void> {
 
 for (const [story, heading] of [
   ['offer', 'Por qué te lo recomendamos'],
+  ['night-batches', 'RIV25-1009-e60a'],
   ['taken', 'El lote RIV25-1003-a71f es tuyo'],
   ['assignment-open', 'Ya tienes un lote abierto'],
-  ['no-room', 'Falta espacio en esta computadora'],
+  ['no-room', 'No hay espacio para las fotos del lote'],
+  ['no-room-at-all', 'Falta espacio en esta computadora'],
   ['left-the-offer', 'Elige tu próximo lote'],
   ['another-took-it', 'Elige tu próximo lote'],
   ['waiting-for-the-cloud', 'Elige tu próximo lote'],

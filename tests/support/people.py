@@ -47,6 +47,7 @@ from pacha.shared_kernel.identifiers import (
 )
 from pacha.shared_kernel.records import Record, Verdict, encode_record, fingerprint_of, make_record
 from pacha.synchronisation.domain import ComputerKey, folder_name_of
+from pacha.synchronisation.exchange_sources import ExchangeRun
 from pacha.synchronisation.exchange_store import ExchangeStore, ReadRecord
 from pacha.synchronisation.ports import PersonFiles, StorageProviderPort
 from pacha.synchronisation.records import (
@@ -64,6 +65,7 @@ from tests.support.founding import (
     SHARED,
     FakeOpenAssignments,
     FoundingWorld,
+    NotedExchange,
     access,
     founding_world,
 )
@@ -263,7 +265,11 @@ def founded_world(
 
 @contextmanager
 def joining_world(
-    folder: Path, founder: FoundingWorld, *, locale: str | None = "en_US"
+    folder: Path,
+    founder: FoundingWorld,
+    *,
+    locale: str | None = "en_US",
+    exchange: ExchangeRun | None = None,
 ) -> Iterator[FoundingWorld]:
     """Open another computer that holds the founder's records and reads the founder's cloud store.
 
@@ -271,12 +277,17 @@ def joining_world(
         folder: The folder of the other computer's data, which must exist.
         founder: The computer that founded the organisation.
         locale: The locale that the other computer reports, such as «es_EC».
+        exchange: The exchange that ends a sign-up; the default notes it and moves nothing.
 
     Yields:
         The other computer, whose file holds the rows that the founder's records give.
     """
     with founding_world(
-        folder, locale=locale, cloud=founder.cloud, organisation_root=ORGANISATION_ROOT
+        folder,
+        locale=locale,
+        cloud=founder.cloud,
+        organisation_root=ORGANISATION_ROOT,
+        exchange=NotedExchange() if exchange is None else exchange,
     ) as world:
         deliver(founder, world)
         yield world

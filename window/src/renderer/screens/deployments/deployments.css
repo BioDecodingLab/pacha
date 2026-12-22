@@ -1,0 +1,542 @@
+/*
+ * The screen «Campañas y despliegues» of the Figma frames 54:3303, 54:3587, 718:98682,
+ * 718:99199, 718:99632 and 718:100093, and the dialogs of frames 237:34117 and 867:111323
+ * (D-1117). Every colour is a token of the design system, so the dark mode follows by itself.
+ */
+
+/* The page around the tabs, with the margins that the surveys screen draws when it stands alone. */
+.campaigns {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: 30px 32px 40px;
+}
+
+@media (width < 1024px) {
+  .campaigns {
+    padding: 20px 16px 32px;
+  }
+}
+
+.campaigns__tabs {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* The tab bar of frame 718:98682: a track of 12 px radius, 4 px of padding and 4 px between tabs. */
+.campaign-tabs {
+  display: flex;
+  gap: 4px;
+  align-self: flex-start;
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--color-neutros-segmentado);
+}
+
+.campaign-tabs[hidden] {
+  display: none;
+}
+
+.campaign-tabs__tab {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  min-height: 32px;
+  padding: 8px 14px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  color: var(--color-neutros-tinta-2);
+  font: var(--text-etiqueta-13-seminegrita);
+  cursor: pointer;
+}
+
+.campaign-tabs__tab svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+.campaign-tabs__tab[data-state='active'] {
+  background: var(--color-neutros-superficie);
+  color: var(--color-neutros-tinta);
+  box-shadow: var(--shadow-sombra-tarjeta);
+}
+
+.campaign-tabs__tab:focus-visible {
+  outline: 2px solid var(--color-marca-bosque);
+  outline-offset: 2px;
+}
+
+.campaigns__tabs > [role='tabpanel']:focus-visible {
+  outline: 2px solid var(--color-marca-bosque);
+  outline-offset: 4px;
+}
+
+.deployments {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.deployments--page {
+  padding: 30px 32px 40px;
+}
+
+.deployments__loading {
+  margin: 0;
+  font: var(--text-cuerpo-14-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+.deployments__failure {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: flex-start;
+}
+
+/* The three figures above the list. */
+.deployments__figures {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+
+@media (width < 1024px) {
+  .deployments__figures {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.deployments__stat-note {
+  margin: 0;
+  font: var(--text-cuerpo-14-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+/*
+ * The table's bar stacks its tools at the start and gives their slot only the width of its
+ * content, which would fold the four filters into one column; frame 718:100093 draws them in one
+ * row across the card, so the slot and the tools take the bar's whole width. The slot takes a
+ * width, not `align-self: stretch`: a column's items measure their height before they stretch,
+ * so a stretched slot would keep the height of the folded filters.
+ */
+.data-table__tools:has(> .deployments__tools) {
+  width: 100%;
+}
+
+.deployments__tools {
+  display: flex;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: flex-end;
+  justify-content: space-between;
+}
+
+.deployments__filters {
+  display: grid;
+  flex: 1 1 520px;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 12px;
+}
+
+.deployments__open {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-neutros-tinta);
+  font: var(--text-cuerpo-14-seminegrita);
+  text-align: start;
+  cursor: pointer;
+}
+
+.deployments__open[aria-pressed='true'] {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.deployments__open:focus-visible {
+  outline: 2px solid var(--color-marca-bosque);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.deployments__code {
+  font: var(--text-etiqueta-12-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+/* One deployment's page, under the list. */
+.deployments__page,
+.deployments__card {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  padding: 20px;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: var(--radius-card);
+  background: var(--color-neutros-superficie);
+  box-shadow: var(--shadow-sombra-tarjeta);
+}
+
+.deployments__page-head {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+
+.deployments__eyebrow {
+  margin: 0;
+  font: var(--text-etiqueta-12-seminegrita);
+  color: var(--color-neutros-tinta-2);
+  text-transform: uppercase;
+}
+
+.deployments__page-title {
+  margin: 4px 0 0;
+  font: var(--text-titulo-20-negrita);
+}
+
+.deployments__facts {
+  display: grid;
+  grid-template-columns: 132px minmax(0, 1fr);
+  gap: 8px 16px;
+  margin: 0;
+  font: var(--text-cuerpo-14-regular);
+}
+
+@media (width < 640px) {
+  .deployments__facts {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+
+  .deployments__facts dd {
+    margin-bottom: 8px;
+  }
+}
+
+.deployments__facts dt {
+  color: var(--color-neutros-tinta-2);
+}
+
+.deployments__facts dd {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  align-items: center;
+  margin: 0;
+  color: var(--color-neutros-tinta);
+}
+
+.deployments__lines {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.deployments__outside {
+  flex-basis: 100%;
+  margin: 0;
+  font: var(--text-etiqueta-13-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+.deployments__figure {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 14px 16px;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: 12px;
+  background: var(--color-neutros-superficie-2);
+}
+
+.deployments__figure p {
+  margin: 0;
+}
+
+.deployments__figure-label {
+  font: var(--text-etiqueta-12-seminegrita);
+  color: var(--color-neutros-tinta-2);
+  text-transform: uppercase;
+}
+
+.deployments__figure-value {
+  font: var(--text-titulo-28-extranegrita);
+}
+
+.deployments__figure-note {
+  font: var(--text-cuerpo-14-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+.deployments__counts {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font: var(--text-cuerpo-14-regular);
+}
+
+.deployments__counts p {
+  margin: 0;
+}
+
+.deployments__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.deployments__history-title {
+  margin: 0;
+  font: var(--text-subtitulo-17-negrita);
+}
+
+.deployments__history {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.deployments__visit {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+}
+
+.deployments__visit-icon {
+  display: inline-flex;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  color: var(--color-neutros-tinta-2);
+}
+
+.deployments__visit-text,
+.deployments__visit-moment,
+.deployments__visit-fields {
+  display: block;
+}
+
+.deployments__visit-text {
+  font: var(--text-cuerpo-14-regular);
+}
+
+.deployments__visit-moment,
+.deployments__visit-fields {
+  font: var(--text-etiqueta-12-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+/* The answers kept as written, each question beside its answer. */
+.deployments__answers {
+  display: grid;
+  grid-template-columns: fit-content(50%) 1fr;
+  gap: 2px 8px;
+  margin: 4px 0 0;
+  font: var(--text-etiqueta-12-regular);
+  overflow-wrap: anywhere;
+}
+
+.deployments__answers dt {
+  color: var(--color-neutros-tinta-2);
+}
+
+.deployments__answers dd {
+  margin: 0;
+}
+
+/* The form of frames 54:3587 and 718:98682: two cards side by side from 1440 px, one column below. */
+.deployments__form-page {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.deployments__form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+  align-items: start;
+}
+
+@media (width < 1440px) {
+  .deployments__form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.deployments__fields {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.deployments__pair,
+.deployments__quad {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.deployments__quad {
+  gap: 12px 16px;
+}
+
+@media (width < 1024px) {
+  .deployments__pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.deployments__hint {
+  margin: 0;
+  font: var(--text-etiqueta-12-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+.deployments__hint--error,
+.deployments__error {
+  color: var(--color-estados-error-tinta);
+}
+
+.deployments__error {
+  margin: 6px 0 0;
+  font: var(--text-etiqueta-12-regular);
+}
+
+.deployments__choice {
+  min-width: 0;
+}
+
+.deployments__missing-camera {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+  font: var(--text-etiqueta-12-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+/* The surveys of D-609 as ticked rows, each with the period that it counts. */
+.deployments__surveys {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.deployments__surveys legend {
+  padding: 0;
+  margin-bottom: 6px;
+  font: var(--text-etiqueta-13-seminegrita);
+}
+
+.deployments__survey {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: center;
+  min-height: 44px;
+  padding: 10px 14px;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: var(--radius-field);
+  background: var(--color-neutros-superficie);
+  font: var(--text-cuerpo-14-regular);
+  cursor: pointer;
+}
+
+.deployments__survey input {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  accent-color: var(--color-marca-bosque);
+}
+
+.deployments__survey--on {
+  border-color: var(--color-estados-aviso-linea);
+  background: var(--color-estados-aviso);
+}
+
+.deployments__survey:has(input:focus-visible) {
+  outline: 2px solid var(--color-marca-bosque);
+  outline-offset: 2px;
+}
+
+.deployments__survey-period {
+  font: var(--text-etiqueta-12-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+/* The warning of UC-13 E4 and E5, frame 718:99199. */
+.deployments__warning {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 14px 16px;
+  border: 1px solid var(--color-estados-aviso-linea);
+  border-radius: 12px;
+  background: var(--color-estados-aviso);
+  color: var(--color-estados-aviso-tinta);
+  font: var(--text-cuerpo-14-regular);
+}
+
+.deployments__warning-icon {
+  display: inline-flex;
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+
+.deployments__warning-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.deployments__warning-body p {
+  margin: 0;
+}
+
+.deployments__warning-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.deployments__conflicts {
+  margin: 0;
+  padding-inline-start: 20px;
+  font: var(--text-cuerpo-14-regular);
+}
+
+.deployments__previous {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  font: var(--text-cuerpo-14-regular);
+}
+
+.deployments__previous p {
+  margin: 0;
+}

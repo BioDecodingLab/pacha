@@ -14,9 +14,9 @@ import { Glyph } from '../components/icons.tsx';
 import { NOTICES_SCREEN } from '../screens/background-work/BackgroundWorkTools.tsx';
 import { NoticesScreen } from '../screens/background-work/NoticesScreen.tsx';
 import { CamerasScreen } from '../screens/cameras/Cameras.tsx';
+import { CampaignsScreen } from '../screens/deployments/CampaignsScreen.tsx';
 import { ImportCardScreen } from '../screens/import-card/ImportCardScreen.tsx';
 import { ModelsScreen } from '../screens/models/Models.tsx';
-import { SurveysScreen } from '../screens/surveys/Surveys.tsx';
 import { ReviewScreen } from '../screens/review-field/ReviewScreen.tsx';
 import { ROUTE_TEXTS as REVIEW_ROUTE } from '../screens/review-field/review-texts.ts';
 import { StartToAnnotate } from '../screens/start-to-annotate/StartToAnnotate.tsx';
@@ -87,7 +87,7 @@ export const ROUTES: readonly ScreenRoute[] = [
     group: ScreenGroup.Coordinate,
     label: 'Campañas y despliegues',
     icon: <Glyph name="map-pin" />,
-    Screen: SurveysScreen,
+    Screen: CampaignsScreen,
   },
   {
     id: screenId('camaras'),

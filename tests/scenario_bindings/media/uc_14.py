@@ -104,7 +104,7 @@ _EXPERTS_LOOK: Final = (
 )
 _PROTECTION: Final = (
     "the move's later steps read the station's protection (D-949), the generalised position "
-    "and the models' new run, which no adapter of ChangeViews or CardWork serves yet"
+    "and the models' new run, which the adapters of ChangeViews and CardWork do not read yet"
 )
 _MODELS_RESTART: Final = (
     "the models' run that restarts on regrouped sequences belongs to Models and datasets "

@@ -57,15 +57,47 @@ export const FILTER_GROUP = 'Filtrar los lotes';
  * Writes the line that says how many batches match and what «de noche» and «con propuestas» mean.
  *
  * @param shown - How many batches the list shows.
- * @param total - How many batches the person can take.
- * @returns The line of frame 907:121017 (UC-01 V3.1).
+ * @param total - How many batches the person can take, or undefined when the core could not count
+ *   them, so the line names only the batches on the list.
+ * @returns The line of frame 48:1817 (UC-01 V3.1).
  */
-export function filterRule(shown: number, total: number): string {
+export function filterRule(shown: number, total: number | undefined): string {
+  const matching =
+    total === undefined
+      ? counted(shown, 'lote', 'lotes')
+      : `${String(shown)} de ${counted(total, 'lote', 'lotes')}`;
   return (
-    `${String(shown)} de ${String(total)} lotes · un lote es de noche cuando más de la mitad de ` +
-    'sus fotos son de noche, y con propuestas cuando más de la mitad de sus secuencias las llevan.'
+    `${matching} · un lote es de noche cuando más de la mitad de sus fotos son de noche, y con ` +
+    'propuestas cuando más de la mitad de sus secuencias las llevan.'
   );
 }
+
+// What «Todos» brings back, in the words that follow «vuelve a mostrar».
+function wholeList(total: number | undefined): string {
+  if (total === undefined) {
+    return 'todos';
+  }
+  return total === 1 ? 'el lote' : `los ${String(total)}`;
+}
+
+/**
+ * Writes the line under the title while a chip other than «Todos» filters the list.
+ *
+ * @param shown - How many batches match the chip.
+ * @param total - How many batches the person can take, or undefined when the core could not count
+ *   them.
+ * @returns The lines of frame 237:16733: the matches, the meaning of the chips, the way back to
+ *   the whole list and that PACHA records nothing (UC-01 V3, step 2).
+ */
+export function filteredLine(shown: number, total: number | undefined): string {
+  return (
+    `${filterRule(shown, total)} «Todos» vuelve a mostrar ${wholeList(total)}.\n` +
+    'PACHA no guarda nada al filtrar.'
+  );
+}
+
+/** The crumb that the screen adds after the sidebar's entry (frames 48:1817 and 48:2109). */
+export const TRAIL_CRUMB = 'Tomar un lote';
 
 /**
  * Writes the chip of the room above the floor, which stands where frame 48:1817 writes the free
@@ -440,6 +472,10 @@ export const EXCEPTIONS = {
     'La coordinación cambió tu rol o marcó tu cuenta como inactiva mientras elegías. PACHA no emitió ninguna asignación.',
   /** E5: the title of the dialog. */
   roomTitle: 'Falta espacio en esta computadora',
+  /** E5: the title when some room is free above the floor (frame 907:120709). */
+  roomSmallerTitle: 'No hay espacio para las fotos del lote',
+  /** E5: the action that returns her to the list, to take a batch that fits. */
+  seeSmaller: 'Ver lotes más pequeños',
   /** E5: the name of the bar of room. */
   roomBar: 'Espacio libre sobre los 2 GB reservados, frente al que necesita el lote',
   /** E6: the title. */
@@ -527,15 +563,60 @@ export function leftOfferText(code: string): BannerText {
   };
 }
 
+/** A piece of a sentence; the frames set the figures that are `strong` in bold. */
+export interface Piece {
+  readonly words: string;
+  readonly strong?: boolean;
+}
+
+/** The figures of E5 as the dialog writes them, when some room is free above the floor. */
+export interface ShortageWords {
+  /** The batch's code. */
+  readonly code: string;
+  /** The size of the batch's media, such as «1,8 GB». */
+  readonly needs: string;
+  /** The free space of this computer, such as «3,0 GB». */
+  readonly free: string;
+  /** The room above the 2 GB that PACHA keeps free, such as «1,0 GB». */
+  readonly above: string;
+  /** How much of the media would not arrive, such as «0,8 GB». */
+  readonly short: string;
+}
+
 /**
  * Writes E5 when some room is free above the floor and the batch still does not fit.
  *
- * @param needs - The media's size, such as «1,8 GB».
- * @param free - The room above the floor, such as «1,0 GB».
- * @returns The text of the dialog.
+ * @param figures - The batch's code and the figures of the room check.
+ * @returns The sentences of frame 907:120709, in pieces, so the dialog sets three figures in bold.
  */
-export function roomSomeText(needs: string, free: string): string {
-  return `Este lote necesita ${needs} y quedan ${free} libres sobre los 2 GB que PACHA guarda. Libera espacio o toma un lote más pequeño, de ${free} o menos.`;
+export function roomSmallerText({
+  code,
+  needs,
+  free,
+  above,
+  short,
+}: ShortageWords): readonly Piece[] {
+  return [
+    { words: `${code} necesita ` },
+    { words: needs, strong: true },
+    { words: ' y tu computadora tiene ' },
+    { words: free, strong: true },
+    { words: ' libres. PACHA guarda 2 GB libres, así que quedan ' },
+    { words: above, strong: true },
+    {
+      words: ` y las fotos dejarían de llegar ${short} antes del final. Libera espacio o toma un lote más pequeño, de hasta ${above}.`,
+    },
+  ];
+}
+
+/**
+ * Writes E5 when the room check after a refused take finds that the media now fit.
+ *
+ * @param code - The batch's code.
+ * @returns The banner above the list, which has returned her to step 1.
+ */
+export function roomBackText(code: string): BannerText {
+  return plainBanner(`Ya hay espacio para las fotos y videos de ${code}. Puedes tomarlo.`);
 }
 
 /**
@@ -553,7 +634,7 @@ export function roomNoneText(needs: string): string {
  *
  * @param free - The room above the floor.
  * @param needs - The media's size.
- * @returns For example «Libre sobre los 2 GB reservados: 1,0 GB de los 1,8 GB que necesita».
+ * @returns For example «Libre sobre los 2 GB reservados: 0 MB de los 1,8 GB que necesita».
  */
 export function roomCaption(free: string, needs: string): string {
   return `Libre sobre los 2 GB reservados: ${free} de los ${needs} que necesita`;

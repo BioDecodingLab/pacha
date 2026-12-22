@@ -2,9 +2,9 @@
 
 The storage adapter keeps the folder «PACHA · name» once a person file reaches it, and the core
 hands the kept path back at every start, so a person keeps her session after a restart without
-a new sign-in (D-361). A founding writes those files today; a joining computer's adapter learns
-no folder until the tasks that join a computer build that step. The planner's ruling of 20
-November 2026 under D-1114 puts the place in Synchronisation and membership's own file.
+a new sign-in (D-361). A founding writes those files, and so does a sign-up, which first hands the
+adapter the folder shared with the person (UC-44 main.2). The planner's ruling of 20 November 2026
+under D-1114 puts the place in Synchronisation and membership's own file.
 """
 
 from pacha.shared_kernel.files import OwnFile
@@ -29,15 +29,19 @@ class KeptOrganisationFolder(OrganisationFolderStore):
         """
         self._own = own
 
-    def keep(self, root: str) -> None:
+    def keep(self, root: str, founder_key: bytes | None = None) -> None:
         """Replace the kept path with the folder that this computer just wrote into.
 
         Args:
             root: The path of «PACHA · name» from the store's root.
+            founder_key: The public part of the founder's first key on a computer that joined,
+                which ``JoinedFounderKey`` reads; None after a founding.
         """
         with self._own.transaction() as connection:
             connection.execute(
-                "INSERT OR REPLACE INTO organisation_folder (id, root) VALUES (1, ?)", (root,)
+                "INSERT OR REPLACE INTO organisation_folder (id, root, founder_key)"
+                " VALUES (1, ?, ?)",
+                (root, None if founder_key is None else founder_key.hex()),
             )
 
     def forget(self) -> None:

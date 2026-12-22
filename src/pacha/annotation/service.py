@@ -65,7 +65,7 @@ from pacha.annotation.consensus.field_states import FieldStates
 from pacha.annotation.consensus.finality import finality_requirements
 from pacha.annotation.consensus.ranges import describe, dropped_sensitive, range_violations
 from pacha.annotation.consensus.rule import Points
-from pacha.annotation.consult_reads import ConsultRows, by_sequence
+from pacha.annotation.consult_reads import ConsultRows, QueueRow, by_sequence
 from pacha.annotation.consulting import (
     Listed,
     SequenceDescription,
@@ -119,7 +119,9 @@ from pacha.annotation.domain import (
     CalibrationValues,
     Characteristic,
     ConsensusRule,
+    EnteringDoubt,
     Escalation,
+    ExpertsCheckChoice,
     FieldHolders,
     FieldOfASequence,
     FieldReliability,
@@ -158,10 +160,14 @@ from pacha.annotation.domain import (
     opened_by_a_box,
     passes_filters,
     propose_batches,
+    propose_review_batches,
+    refuse_annotation_choices,
     refuse_unbuilt_filters,
     refuse_unfit_merge,
     room_check,
+    shared_group,
 )
+from pacha.annotation.doubt_reads import DoubtKey, DoubtRows, FieldRows
 from pacha.annotation.errors import (
     AddresseeCannotRead,
     AnotherCalibrationArrived,
@@ -533,6 +539,7 @@ from pacha.shared_kernel.enumerations import (
     ReopenCause,
     ReviewReason,
     Role,
+    ScheduleFrequency,
     SequenceOrder,
     TakeResult,
     TaxonRank,
@@ -571,6 +578,7 @@ from pacha.shared_kernel.identifiers import (
     RecordId,
     RuleVersionNumber,
     SequenceId,
+    SpeciesGroupId,
     SpeciesId,
     SurveyId,
     TaxonomicGroupId,
@@ -597,7 +605,6 @@ _CLOSED_FOR_REVIEW: Final = frozenset(
     {AssignmentState.REASSIGNED, AssignmentState.HANDED_BACK, AssignmentState.CANCELLED}
 )
 """The states in which an assignment no longer holds work for its holder (UC-16 E8)."""
-_REVIEW_WAITS: Final = "review batches wait for the tasks that build the review queue"
 # The input whose values break a rule of the answer, as the local API names it to the window.
 _ANSWER_INPUT: Final = "answer"
 _FIELD_INPUT: Final = "field"
@@ -729,6 +736,27 @@ class _Cut:
         if not self.covered:
             return (LeftOutGroup(reason=LeftOutReason.SCOPE_HOLDS_NONE, count=0),)
         return groups
+
+
+@dataclass(frozen=True)
+class _ReviewCut:
+    """What a review request's scope holds: the doubtful fields that enter and the rest's causes."""
+
+    entering: tuple[EnteringDoubt, ...]
+    facts: Mapping[SequenceId, SequenceFacts]
+    left_out: tuple[LeftOutGroup, ...]
+
+
+def _by_doubt(waiting: Iterable[QueueRow]) -> dict[DoubtKey, list[QueueRow]]:
+    """Gather the waiting entries by doubtful field, the longest waiting first in each.
+
+    One field may wait for several reasons and on the rows of several animals, and it counts once
+    (UC-06 V5, C103).
+    """
+    gathered: defaultdict[DoubtKey, list[QueueRow]] = defaultdict(list)
+    for entry in waiting:
+        gathered[DoubtKey(entry.sequence, entry.field)].append(entry)
+    return gathered
 
 
 @dataclass(frozen=True)
@@ -1037,6 +1065,58 @@ class _AnswerHoldingPeople:
 _WORDING_LANGUAGE: Final = InterfaceLanguage.SPANISH
 
 
+def _judge_doubt(
+    request: PartitionRequest,
+    entries: list[QueueRow],
+    facts: SequenceFacts,
+    rows: FieldRows,
+    *,
+    held: bool,
+) -> EnteringDoubt | LeftOutReason:
+    """Give the doubtful field that enters, or the first cause that keeps it out (UC-06 V5, E1).
+
+    Args:
+        request: The review request.
+        entries: The field's waiting entries, the longest waiting first.
+        facts: The facts of its sequence.
+        rows: What places and lists the doubtful fields of the scope.
+        held: Whether an open review batch holds it.
+    """
+    doubt = DoubtKey(entries[0].sequence, entries[0].field)
+    asked = [
+        entry
+        for entry in entries
+        if not request.doubt_reasons or entry.reason in request.doubt_reasons
+    ]
+    passes = (
+        bool(asked)
+        and (not request.fields or doubt.field in request.fields)
+        and passes_filters(facts, request.period, None)
+    )
+    cause = _doubt_cause(facts, passes=passes, held=held, listed=doubt in rows.listed)
+    if cause is not None:
+        return cause
+    return EnteringDoubt(
+        doubt.sequence,
+        doubt.field,
+        reason=asked[-1].reason,
+        since=entries[0].entered_at,
+        group=shared_group(rows.groups_named(doubt.sequence, [entry.row for entry in entries])),
+        kept_to_coordinators=doubt.field in rows.kept,
+    )
+
+
+def _doubt_cause(
+    facts: SequenceFacts, *, passes: bool, held: bool, listed: bool
+) -> LeftOutReason | None:
+    # The causes that a sequence can also have come first, in the order of UC-06 E1. The
+    # coordinators' list comes last, since only a doubtful field stands on it (D-914, D-941).
+    cause = left_out_reason(facts, passes=passes, held=held, needs_answers=True)
+    if cause is None and listed:
+        return LeftOutReason.ON_COORDINATORS_LIST
+    return cause
+
+
 # pylint: disable-next=too-many-public-methods,too-many-instance-attributes  # The design gives each method, and the module needs each outside part.
 class Annotation:
     """Runs the 228 operations of the catalog that Annotation owns.
@@ -1212,7 +1292,10 @@ class Annotation:
         records: list[Record] = []
         for p in review:
             identifier, code = self._batch_identity(p, made_at)
-            new_review = ReviewBatch.create(p, identifier=identifier, code=code, lock=lock)
+            group = DoubtRows(self._own.connection).group_named(p.species_group)
+            new_review = ReviewBatch.create(
+                p, identifier=identifier, code=code, lock=lock, cut_by=group
+            )
             records.append(self._own_record(new_review, coordinator, made_at))
             for new_held in new_review.hold_fields(p, made_at=made_at):
                 self._refuse_unknown_field(new_held.sequence, new_held.field)
@@ -1245,6 +1328,21 @@ class Annotation:
             # Only one open annotation batch holds a sequence at a time (UC-06 postcondition);
             # the proposal leaves such sequences out (UC-06 E2), so this one is stale.
             message = f"{len(taken)} sequences are held by an open annotation batch already"
+            raise ValueError(message)
+
+    def _refuse_doubts_already_held(self, review: list[ProposedBatch]) -> None:
+        # Only one open review batch holds a doubtful field at a time (I-29, D-517). The proposal
+        # leaves held fields out, so a batch that names one is stale. A field of the coordinators'
+        # list still enters, since a coordinator may name a specialist on its batch (UC-19 V4).
+        named = [DoubtKey(each.sequence, each.field) for p in review for each in p.doubtful_fields]
+        if len(set(named)) != len(named):
+            message = (
+                "a doubtful field enters one new batch only, and two proposed batches name one"
+            )
+            raise ValueError(message)
+        taken = {held.doubt for held in DoubtRows(self._own.connection).held()} & set(named)
+        if taken:
+            message = f"{len(taken)} doubtful fields are held by an open review batch already"
             raise ValueError(message)
 
     def _refuse_unknown_field(self, sequence: SequenceId, field: ObservationFieldId) -> None:
@@ -1481,6 +1579,9 @@ class Annotation:
             Q15: For each proposed batch p of the accepted proposal that is a review batch, for each
                 doubtful field: the holding starts now.
             Q16: Her lock ends once the batches exist (UC-06 main.4).
+            Q17: For each proposed batch p of the accepted proposal that is a review batch and
+                names a species group: a review batch cut by species group shows that group
+                (A110).
 
         Arrival:
             If another coordinator's records reached the cloud store first on any of the sequences,
@@ -1507,7 +1608,8 @@ class Annotation:
             ValueError: The size is under 1, or a proposed batch breaks a rule of its batch: a
                 batch of an annotation proposal asks no field, holds no sequence or holds one
                 that an open batch holds already; a proposal of a review batch holds no doubtful
-                field or names a field that does not exist. Nothing is written.
+                field, names a field that does not exist or one that an open review batch holds,
+                or two proposed batches name one (I-29). Nothing is written.
         """
         now = self._clock.now()
         a_lock = self._lock_if_any(lock)
@@ -1524,6 +1626,7 @@ class Annotation:
         annotation = [p for p in batches if p.kind is BatchKind.ANNOTATION]
         review = [p for p in batches if p.kind is BatchKind.REVIEW]
         self._refuse_sequences_already_held(annotation)
+        self._refuse_doubts_already_held(review)
         # Every entity is built before any record leaves, so a proposal that breaks a rule of
         # its batch makes no record at all.
         records: list[Record] = []
@@ -2017,6 +2120,8 @@ class Annotation:
             Q19: If the change is a move or a take-out: the freeing carries her reason.
             Q20: If the change is a move or a take-out, for each such sequence: the freeing ends the
                 membership of each sequence moved or taken out.
+            Q21: For each part of a split or a merge that is a review batch and whose old batches
+                all show one group: a review batch cut by species group shows that group (A110).
 
         Arrival:
             The change is done only when her record is the earliest act on the batches; otherwise it
@@ -3308,7 +3413,7 @@ class Annotation:
             message = f"field {field_of_a_sequence} has no {direction.value.lower()} doubtful field"
             raise UnknownIdentifierError(message)
         return self._under_review(
-            found, reviewing.in_batch_order(of_assignment, taken), of_assignment
+            member, found, reviewing.in_batch_order(of_assignment, taken), of_assignment
         )
 
     def get_adjusted_proposal(
@@ -3900,7 +4005,7 @@ class Annotation:
             is not None
         )
         _, members, _ = (
-            self._annotation_figures(batch) if is_annotation else self._review_figures(batch)
+            self._annotation_figures(batch) if is_annotation else self._review_figures((batch,))
         )
         return BatchProgress(
             batch=batch,
@@ -3928,7 +4033,7 @@ class Annotation:
             coordinator
         )  # P1: PACHA identifies her before the call, and no read depends on who asks.
         if scope.kind is BatchKind.REVIEW:
-            return BatchSizeRange(min=1, max=self._count_waiting_in(scope))
+            return BatchSizeRange(min=1, max=len(self._waiting_doubts_in(scope)))
         return BatchSizeRange(min=1, max=len(self._reads.sequences_of(scope)))
 
     def get_batch_to_distribute(self, coordinator: PersonId, batch: BatchId) -> BatchToDistribute:
@@ -4679,24 +4784,35 @@ class Annotation:
 
         Returns:
             Each field of the result and the data it comes from:
-            count: the number of sequences of the request that an open annotation batch holds (UC-06
-                E2.1).
-            batches: the open annotation batches that hold them, as batch summaries with their
-                progress (A231; UC-06 E2.1).
+            count: the number of sequences of the request that an open annotation batch holds, or,
+                for a review request, that carry a doubtful field an open review batch holds
+                (UC-06 E2.1, D-517).
+            batches: the open batches that hold them, as batch summaries with their progress
+                (A231; UC-06 E2.1).
 
         Raises:
-            NotImplementedError: The request is for review batches, which wait for the task that
-                builds the review queue.
+            shared_kernel.errors.InvalidInputError: A review request sets a filter or blindness,
+                or names a criterion that cuts no review batch.
         """
         del (
             coordinator
         )  # P1: PACHA identifies her before the call, and no read depends on who asks.
+        covered = self._reads.sequences_of(request.scope)
         if request.scope.kind is BatchKind.REVIEW:
-            raise NotImplementedError(_REVIEW_WAITS)
-        held = self._held_by_open_batches(self._reads.sequences_of(request.scope))
-        batches = sorted(set(held.values()), key=str)
+            refuse_annotation_choices(request)
+            doubts = [
+                held
+                for held in DoubtRows(self._own.connection).held()
+                if held.doubt.sequence in covered
+            ]
+            count = len({held.doubt.sequence for held in doubts})
+            batches = sorted({held.batch for held in doubts}, key=str)
+        else:
+            held_by = self._held_by_open_batches(covered)
+            count = len(held_by)
+            batches = sorted(set(held_by.values()), key=str)
         return HeldSequences(
-            count=len(held), batches=tuple(self._summarise_batch(batch) for batch in batches)
+            count=count, batches=tuple(self._summarise_batch(batch) for batch in batches)
         )
 
     def get_individual(self, expert: PersonId, individual: IndividualId) -> IndividualView:
@@ -5258,7 +5374,7 @@ class Annotation:
             return None
         first = ordered[0]
         of_assignment = [row for row in every if row.assignment == first.assignment]
-        return self._under_review(first, ordered, of_assignment)
+        return self._under_review(member, first, ordered, of_assignment)
 
     def get_next_sequence(
         self, annotator: PersonId, assignment: AssignmentId
@@ -5462,25 +5578,36 @@ class Annotation:
             model_unproven: Model.untested of the model whose proposals the batches carry.
 
         Raises:
-            ValueError: The batch size is under 1; the request asks no field, a field that does not
-                exist or is retired, a restricted field that experts and specialists may see, a
-                field kept to the coordinators together with another, or a field that depends,
-                directly or in turn, on a restricted field; or the criterion cuts no annotation
-                batches (UC-06 main.1, main.2, D-360, D-955, D-1021).
-            NotImplementedError: The request is for review batches, or sets a filter that waits
-                for the tasks that record answers, such as the species.
+            ValueError: The batch size is under 1. An annotation request also asks no field, a
+                field that does not exist or is retired, a restricted field that experts and
+                specialists may see, a field kept to the coordinators together with another, or a
+                field that depends, directly or in turn, on a restricted field; or its criterion
+                cuts no annotation batches (UC-06 main.1, main.2, D-360, D-955, D-1021).
+            shared_kernel.errors.InvalidInputError: A review request sets a filter or blindness,
+                or names a criterion that cuts no review batch.
+            NotImplementedError: An annotation request sets a filter that waits for the tasks that
+                record answers, such as the species.
         """
         del (
             coordinator
         )  # P1: PACHA identifies her before the call, and no read depends on who asks.
-        cut = self._cut(request)
-        batches = propose_batches(request, cut.entering, lock=lock, asked_in=cut.asked_in)
-        return PartitionProposal(
-            batches=tuple(batches),
-            sequences_entering=len(cut.entering),
-            left_out=cut.left_out,
-            model_unproven=self._reads.model_untested(request),
-        )
+        match self._cut(request):
+            case _ReviewCut() as review:
+                return PartitionProposal(
+                    batches=tuple(propose_review_batches(request, review.entering, review.facts)),
+                    sequences_entering=len({doubt.sequence for doubt in review.entering}),
+                    left_out=review.left_out,
+                    # A review batch carries no proposal, so no model is behind it.
+                    model_unproven=False,
+                )
+            case _Cut() as cut:
+                batches = propose_batches(request, cut.entering, lock=lock, asked_in=cut.asked_in)
+                return PartitionProposal(
+                    batches=tuple(batches),
+                    sequences_entering=len(cut.entering),
+                    left_out=cut.left_out,
+                    model_unproven=self._reads.model_untested(request),
+                )
 
     def get_partition_result(
         self, coordinator: PersonId, lock: PartitionLockId
@@ -5820,22 +5947,22 @@ class Annotation:
 
         Returns:
             Each field of the result and the data it comes from:
-            fields_waiting: the review queue entries that still wait for a review batch, counted
-                (C56.waiting).
-            longest_wait: the age of the oldest waiting entry, now minus C56.enteredQueueAt.
+            fields_waiting: the doubtful fields that wait and that no open review batch holds,
+                each counted once (C56.waiting, C103; UC-06 V5.1).
+            longest_wait: the age of the oldest entry of those fields, now minus
+                C56.enteredQueueAt.
         """
         del (
             coordinator
         )  # P1: PACHA identifies her before the call, and no read depends on who asks.
-        rows = self._own.connection.execute(
-            "SELECT entered_queue_at FROM review_queue_entry WHERE waiting = 1"
-        ).fetchall()
-        if not rows:
+        held = {each.doubt for each in DoubtRows(self._own.connection).held()}
+        waiting = _by_doubt(ConsultRows(self._own.connection).waiting_queue())
+        free = [entries[0].entered_at for doubt, entries in waiting.items() if doubt not in held]
+        if not free:
             return None
-        oldest = min(dt.datetime.fromisoformat(r[0]) for r in rows)
-        longest = self._clock.now() - oldest
-        if len(rows) > REVIEW_REMINDER_FIELDS or longest > REVIEW_REMINDER_AGE:
-            return ReviewReminder(fields_waiting=len(rows), longest_wait=longest)
+        longest = self._clock.now() - min(free)
+        if len(free) > REVIEW_REMINDER_FIELDS or longest > REVIEW_REMINDER_AGE:
+            return ReviewReminder(fields_waiting=len(free), longest_wait=longest)
         return None
 
     def get_room_check(self, annotator: PersonId, batch: BatchId) -> RoomCheck:
@@ -7262,6 +7389,11 @@ class Annotation:
             expected_minutes: the expected minutes to finish, from the people's median times,
                 computed (UC-06 main.4).
             holders: the holders of the batch's unfinished assignments (A7, A8; UC-06 main.4).
+
+        Raises:
+            ValueError: A batch of the change is not open, is held or has answers, the parts do not
+                cover the sequences of the batches exactly once, a move or a take-out would empty a
+                batch, or two review batches that merge ask other fields (P3, D-513).
         """
         del coordinator
         reads = BatchActReads(self._own.connection)
@@ -7278,16 +7410,21 @@ class Annotation:
             # The new batches get their identifiers and codes only when the change is confirmed, so
             # the preview shows provisional ones, made by the rule that makes the real ones (D-348).
             now = self._clock.now()
+            groups = self._checked_parts(change, old)
+            name, _ = self._shared_group_of(old)
+            ended = [each.id for each in old]
             return [
-                self._projected_summary(old[0].id, group, self._new_identity(old[0], now))
-                for group in parts_of(change, old)
+                self._projected_summary(ended, group, self._new_identity(old[0], now)).model_copy(
+                    update={"species_group": name}
+                )
+                for group in groups
             ]
         moved = set(self._freed_sequences(change, old))
         stays = {each.id: sorted(each.held_sequences, key=str) for each in old}
         shown = [(old[0].id, [each for each in stays[old[0].id] if each not in moved])]
         if change.kind is ChangeKind.MOVE:
             shown.append((old[1].id, [*stays[old[1].id], *sorted(moved, key=str)]))
-        return [self._projected_summary(each, held) for each, held in shown]
+        return [self._projected_summary([each], held) for each, held in shown]
 
     def list_batches_to_distribute(self, coordinator: PersonId) -> list[BatchToDistribute]:
         """Lists the batches that wait for people.
@@ -8202,10 +8339,12 @@ class Annotation:
             count: the number of sequences or doubtful fields left out for that cause.
 
         Raises:
-            ValueError: The batch size is under 1, or the request asks a field that it may not ask,
-                as get_partition_proposal lists.
-            NotImplementedError: The request is for review batches, or sets a filter that waits
-                for the tasks that record answers.
+            ValueError: The batch size is under 1, or an annotation request asks a field that it
+                may not ask, as get_partition_proposal lists.
+            shared_kernel.errors.InvalidInputError: A review request holds a choice that
+                get_partition_proposal refuses.
+            NotImplementedError: An annotation request sets a filter that waits for the tasks that
+                record answers.
         """
         del (
             coordinator
@@ -10595,21 +10734,7 @@ class Annotation:
             )
             raise IdleDaysBelowOne(message)
         revised = a_settings.change_assignment_idle_days(assignment_idle_days)
-        now = self._clock.now()
-        # A change of the settings is a new record that supersedes the version in force; the
-        # starting settings have no record, so the first change supersedes none (D-265, D-580).
-        self._outbox.append(
-            Record(
-                identifier=RecordId(new_record_id(now)),
-                type=OrganisationSettings.record_type,
-                version=1,
-                author=coordinator,
-                key=self._key,
-                time=now,
-                superseded_record=a_settings.record,
-                body=revised.body(),
-            )
-        )
+        self._outbox.append(self._settings_record(coordinator, revised))
 
     def set_calibration_schedule(
         self, coordinator: PersonId, schedule: CalibrationSchedule
@@ -10635,8 +10760,17 @@ class Annotation:
             coordinator: A person with this identifier exists and holds the coordinator role (UC-47
                 pre).
             schedule: The contract states no precondition on this argument.
+
+        Raises:
+            ValueError: When a schedule other than never lacks its day or its hour, or sets a
+                day or an hour outside its range; the screen offers only whole days and hours.
         """
-        raise NotImplementedError
+        people = self._need(self._people, "the people view")
+        a_settings = self._find_settings(people.organisation_of(coordinator))
+        # «Never» turns the Clock off, so the organisation keeps no schedule (Q1, D-712).
+        kept = None if schedule.frequency is ScheduleFrequency.NEVER else schedule
+        revised = a_settings.change_calibration_schedule(kept)
+        self._outbox.append(self._settings_record(coordinator, revised))
 
     def set_experts_check(self, coordinator: PersonId, setting: ExpertsCheckSetting) -> None:
         """Sets when and how many sequences the experts check.
@@ -10660,8 +10794,17 @@ class Annotation:
             coordinator: A person with this identifier exists and holds the coordinator role (UC-47
                 pre).
             setting: Every expert or specialist of the setting exists (UC-47 V6.1).
+
+        Raises:
+            ValueError: When the setting asks for no sequence or waits for no Final sequence.
         """
-        raise NotImplementedError
+        # P2 and P3 hold by the screen, which offers the active experts and specialists and keeps
+        # three chosen (UC-47 V6.1). A chosen person who leaves takes no part in the next check,
+        # which reads the experts on hand at its start (pacha.annotation.experts_check).
+        people = self._need(self._people, "the people view")
+        a_settings = self._find_settings(people.organisation_of(coordinator))
+        revised = a_settings.change_experts_check(setting, self._clock.now())
+        self._outbox.append(self._settings_record(coordinator, revised))
 
     def split_value(
         self,
@@ -13513,23 +13656,61 @@ class Annotation:
                 pending.append(earlier)
         return frozenset(ObservationFieldId(UUID(f)) for f in found) - fields
 
-    def _cut(self, request: PartitionRequest) -> _Cut:
-        """Classify every sequence of the request's scope, as the proposal and its reasons need.
-
-        Raises:
-            NotImplementedError: A review request or a filter that waits for the tasks that
-                build them.
-            ValueError: A field that the request may not ask.
-        """
-        refuse_unbuilt_filters(request.filters)
-        if request.scope.kind is BatchKind.REVIEW:
-            raise NotImplementedError(_REVIEW_WAITS)
-        covered = sorted(self._reads.sequences_of(request.scope), key=str)
-        if request.batch_size < 1:
+    @staticmethod
+    def _refuse_small_size(batch_size: int) -> None:
+        if batch_size < 1:
             # A size above the scope's only gives one batch, and get_batch_size_range tells the
             # window the range that fits, so the alert of UC-06 E4 is the window's (D-508).
             message = "the batch size is a whole number of one or more"
             raise ValueError(message)
+
+    def _cut_review(self, request: PartitionRequest) -> _ReviewCut:
+        """Classify every waiting doubtful field of a review request's scope (UC-06 V5, E1).
+
+        Each field counts once, under the first cause that keeps it out: the coordinator's
+        period, reasons or fields, an open review batch, its sequence's media or withdrawal, or
+        the coordinators' list (D-343, D-517, D-914).
+
+        Raises:
+            InvalidInputError: The request holds a choice that no review partition takes.
+            ValueError: The batch size is under 1.
+        """
+        refuse_annotation_choices(request)
+        self._refuse_small_size(request.batch_size)
+        covered = self._reads.sequences_of(request.scope)
+        waiting = _by_doubt(ConsultRows(self._own.connection).waiting_queue(covered))
+        if not waiting:
+            none = LeftOutGroup(reason=LeftOutReason.SCOPE_HOLDS_NONE, count=0)
+            return _ReviewCut((), {}, (none,))
+        sequences = sorted({doubt.sequence for doubt in waiting}, key=str)
+        facts = self._reads.facts_of(sequences)
+        reading = DoubtRows(self._own.connection)
+        held = {each.doubt for each in reading.held()}
+        rows = reading.rows_of(sequences)
+        judged = [
+            _judge_doubt(request, entries, facts[doubt.sequence], rows, held=doubt in held)
+            for doubt, entries in waiting.items()
+        ]
+        return _ReviewCut(
+            tuple(each for each in judged if isinstance(each, EnteringDoubt)),
+            facts,
+            count_left_out(each for each in judged if isinstance(each, LeftOutReason)),
+        )
+
+    def _cut(self, request: PartitionRequest) -> _Cut | _ReviewCut:
+        """Classify what the request's scope holds, as the proposal and its reasons need.
+
+        A review request cuts doubtful fields, and an annotation request cuts sequences.
+
+        Raises:
+            NotImplementedError: A filter that waits for the tasks that build it.
+            ValueError: A field that an annotation request may not ask, or a size under 1.
+        """
+        if request.scope.kind is BatchKind.REVIEW:
+            return self._cut_review(request)
+        refuse_unbuilt_filters(request.filters)
+        covered = sorted(self._reads.sequences_of(request.scope), key=str)
+        self._refuse_small_size(request.batch_size)
         marked = self._checked_fields(request.fields)
         facts = self._reads.facts_of(covered)
         held = self._held_by_open_batches(covered)
@@ -13561,17 +13742,17 @@ class Annotation:
         }
         return _Cut(tuple(covered), facts, asked_in, causes)
 
-    def _count_waiting_in(self, scope: PartitionScope) -> int:
-        """Count the doubtful fields that wait for a review batch on sequences of the scope."""
-        covered = {str(s) for s in self._reads.sequences_of(scope)}
-        rows = self._own.connection.execute(
-            "SELECT f.sequence FROM review_queue_entry q"
-            " JOIN field_of_a_sequence f ON f.id = q.field_of_a_sequence WHERE q.waiting = 1"
-        ).fetchall()
-        return sum(1 for row in rows if row[0] in covered)
+    def _waiting_doubts_in(self, scope: PartitionScope) -> dict[DoubtKey, list[QueueRow]]:
+        """Gather the waiting entries of the scope's sequences by doubtful field."""
+        covered = self._reads.sequences_of(scope)
+        return _by_doubt(ConsultRows(self._own.connection).waiting_queue(covered))
 
     def _summarise_batch(  # pylint: disable=too-many-locals  # One read of a batch's figures.
-        self, batch: BatchId, *, held: Collection[SequenceId] | None = None
+        self,
+        batch: BatchId,
+        *,
+        held: Collection[SequenceId] | None = None,
+        joined: Sequence[BatchId] = (),
     ) -> BatchSummary:
         """Read a batch with its progress, as the screens show it (UC-06 main.4).
 
@@ -13579,6 +13760,8 @@ class Annotation:
             batch: The batch.
             held: The sequences the batch would hold, to show it as a change would leave it
                 (UC-06 V9.1); None reads the sequences it holds now.
+            joined: The batches that would merge into this one, whose doubtful fields a review
+                batch shows beside its own.
 
         Raises:
             LookupError: When no batch has the identifier.
@@ -13598,7 +13781,7 @@ class Annotation:
         if annotation is not None:
             fields, members, progress = self._annotation_figures(batch, held)
         else:
-            fields, members, progress = self._review_figures(batch, held)
+            fields, members, progress = self._review_figures((batch, *joined), held)
         facts = [*self._reads.facts_of(members.shown).values()]
         reasons = (
             frozenset({SET_BY_COORDINATOR})
@@ -13612,7 +13795,7 @@ class Annotation:
             state=BatchState(state),
             survey=SurveyId(UUID(survey)) if survey is not None else facts[0].survey,
             card_or_station=_label_of(facts),
-            species_group=None,
+            species_group=DoubtRows(self._own.connection).group_of(batch)[0],
             cameras=frozenset(f.camera for f in facts),
             period=_period_of(facts),
             sequences=len(members.held),
@@ -13700,15 +13883,28 @@ class Annotation:
         return asked, members, progress
 
     def _review_figures(
-        self, batch: BatchId, held: Collection[SequenceId] | None = None
+        self, batches: Sequence[BatchId], held: Collection[SequenceId] | None = None
     ) -> tuple[frozenset[ObservationFieldId], _Members, tuple[FieldProgressFigure, ...]]:
+        # The doubt may lie on another animal's row than the held one, so the reason comes from
+        # every row of the doubtful field (C103).
         rows = self._own.connection.execute(
-            "SELECT f.sequence, f.field, f.state, f.answers_still_needed, COALESCE(("
-            " SELECT q.reason FROM review_queue_entry q WHERE q.field_of_a_sequence = f.id"
-            " ORDER BY q.entered_queue_at DESC LIMIT 1), ?) FROM held_field h"
+            # The batch of an experts' check holds each field for the check itself, whatever entry
+            # an earlier doubt left on the field (UC-47 V6).
+            "SELECT f.sequence, f.field, f.state, f.answers_still_needed,"
+            " CASE WHEN r.is_experts_check = 1 THEN ? ELSE COALESCE(("
+            " SELECT q.reason FROM field_of_a_sequence o"
+            " JOIN review_queue_entry q ON q.field_of_a_sequence = o.id"
+            " WHERE o.sequence = f.sequence AND o.field = f.field"
+            " ORDER BY q.entered_queue_at DESC, q.id DESC LIMIT 1), ?) END FROM held_field h"
+            " JOIN review_batch r ON r.id = h.review_batch"
             " JOIN field_of_a_sequence f ON f.id = h.field_of_a_sequence"
-            " WHERE h.review_batch = ? AND h.held = 1 ORDER BY f.sequence, f.field",
-            (ReviewReason.FLAG.value, str(batch)),
+            " WHERE h.review_batch IN (SELECT value FROM json_each(?)) AND h.held = 1"
+            " ORDER BY f.sequence, f.field",
+            (
+                ReviewReason.RANDOM_CHECK.value,
+                ReviewReason.FLAG.value,
+                json.dumps([str(batch) for batch in batches]),
+            ),
         ).fetchall()
         if held is not None:
             kept = {str(each) for each in held}
@@ -13745,12 +13941,13 @@ class Annotation:
         """Raise NothingCanEnterBatch when no sequence, or no doubtful field, of the scope enters.
 
         Raises:
-            NothingCanEnterBatch: The scope holds none, or an open batch holds them, or their
-                media fail, or a coordinator withdrew them (UC-06 E1).
+            NothingCanEnterBatch: The scope holds none, or each one is held by an open batch,
+                fails on its media, is withdrawn or, for a doubtful field, is on the
+                coordinators' list (UC-06 E1).
         """
         if scope.kind is BatchKind.REVIEW:
-            if self._count_waiting_in(scope) == 0:
-                message = "no doubtful field of the scope waits for a review batch"
+            if not self._any_doubt_can_enter(scope):
+                message = "no doubtful field of the scope can enter a review batch"
                 raise NothingCanEnterBatch(message)
             return
         facts = self._reads.facts_of(covered)
@@ -13761,6 +13958,23 @@ class Annotation:
         ):
             message = "no sequence of the scope can enter a batch"
             raise NothingCanEnterBatch(message)
+
+    def _any_doubt_can_enter(self, scope: PartitionScope) -> bool:
+        # The coordinator has chosen no filter yet, so every waiting field passes, and only the
+        # other causes of UC-06 E1 keep one out.
+        waiting = self._waiting_doubts_in(scope)
+        sequences = sorted({doubt.sequence for doubt in waiting}, key=str)
+        facts = self._reads.facts_of(sequences)
+        reading = DoubtRows(self._own.connection)
+        held = {each.doubt for each in reading.held()}
+        listed = reading.rows_of(sequences).listed
+        return any(
+            _doubt_cause(
+                facts[doubt.sequence], passes=True, held=doubt in held, listed=doubt in listed
+            )
+            is None
+            for doubt in waiting
+        )
 
     def _batch_record(
         self, a_batch: Batch, author: PersonId, made_at: dt.datetime, mark: ActMark
@@ -13856,17 +14070,37 @@ class Annotation:
     ) -> list[Record]:
         # A split or a merge ends the batches it came from, as deleted, and makes new batches
         # with new codes, so that no record changes (UC-06 V9.4, IFR-5, D-517).
-        groups = parts_of(change, old)
+        groups = self._checked_parts(change, old)
         if old[0].kind is BatchKind.ANNOTATION:
             records = self._annotation_parts(act, old, groups)
         else:
             reads = BatchActReads(self._own.connection)
             doubts = [doubt for a_batch in old for doubt in reads.held_doubts(a_batch.id)]
-            records = [r for group in groups for r in self._review_part(act, old[0], group, doubts)]
+            records = [r for group in groups for r in self._review_part(act, old, group, doubts)]
         for a_batch in old:
             a_batch.delete(act.now, answered=False)
             records.append(self._batch_record(a_batch, act.coordinator, act.now, act.mark))
         return records
+
+    def _checked_parts(self, change: BatchChange, old: list[Batch]) -> list[tuple[SequenceId, ...]]:
+        # Review batches merge only when the doubts that they hold ask the same fields (D-513), so
+        # a field kept to coordinators stays in a batch of its own (D-1021). The preview reads this
+        # rule too, so the coordinator confirms no merge of review batches that the act refuses.
+        groups = parts_of(change, old)
+        if old[0].kind is BatchKind.REVIEW:
+            reads = BatchActReads(self._own.connection)
+            asked = {frozenset(field for _, field in reads.held_doubts(each.id)) for each in old}
+            if len(asked) > 1:
+                message = "batches change together only if they ask the same fields (D-513)"
+                raise ValueError(message)
+        return groups
+
+    def _shared_group_of(self, old: list[Batch]) -> tuple[str | None, SpeciesGroupId | None]:
+        # A new batch shows a group only while every batch that it comes from shows that group
+        # (UC-06 V1.1, A110).
+        rows = DoubtRows(self._own.connection)
+        names, groups = zip(*(rows.group_of(a_batch.id) for a_batch in old), strict=True)
+        return shared_group(names), shared_group(groups)
 
     def _annotation_parts(
         self, act: _ChangeAct, old: list[Batch], groups: list[tuple[SequenceId, ...]]
@@ -13914,18 +14148,19 @@ class Annotation:
     def _review_part(
         self,
         act: _ChangeAct,
-        first: Batch,
+        old: list[Batch],
         group: tuple[SequenceId, ...],
         doubts: list[tuple[SequenceId, ObservationFieldId]],
     ) -> list[Record]:
-        # The species group of a review batch is not kept in the file, so the new batch keeps none.
-        identifier, code = self._new_identity(first, act.now)
+        identifier, code = self._new_identity(old[0], act.now)
+        name, cut_by = self._shared_group_of(old)
         new = ReviewBatch(
             identifier,
             code,
-            first.survey,
-            first.computed_difficulty,
-            species_group=None,
+            old[0].survey,
+            old[0].computed_difficulty,
+            species_group=name,
+            cut_by=cut_by,
             lock=act.lock,
         )
         held = new.hold(
@@ -13951,22 +14186,24 @@ class Annotation:
 
     def _projected_summary(
         self,
-        template: BatchId,
+        sources: Sequence[BatchId],
         held: Collection[SequenceId],
         identity: tuple[BatchId, BatchCode] | None = None,
     ) -> BatchSummary:
         """Read a batch as a change would leave it, with the sequences it would hold.
 
         Args:
-            template: The batch whose survey, fields, kind and blindness the result keeps.
+            sources: The batches that the result comes from. The first gives the survey, the kind
+                and the blindness that the result keeps, and a review batch reads the doubtful
+                fields of them all.
             held: The sequences the result would hold.
             identity: The identifier and code of a batch that does not exist yet, or None for the
-                template itself, whose code a move or a take-out keeps (UC-06 V9).
+                first source itself, whose code a move or a take-out keeps (UC-06 V9).
 
         Returns:
             The summary, with no holder and no answer, since the change needs neither (P3).
         """
-        summary = self._summarise_batch(template, held=held)
+        summary = self._summarise_batch(sources[0], held=held, joined=sources[1:])
         if identity is None:
             return summary
         return summary.model_copy(
@@ -14032,6 +14269,7 @@ class Annotation:
 
     def _under_review(
         self,
+        member: PersonId,
         first: HeldRow,
         pool: list[HeldRow],
         of_assignment: list[HeldRow],
@@ -14042,6 +14280,7 @@ class Annotation:
         enters the result: the field shows only who flagged it and why it waits (D-735, D-749).
 
         Args:
+            member: The expert or specialist to whom the screen shows the field.
             first: The field to show.
             pool: The doubtful fields that make up «fields» and «sequences_left».
             of_assignment: Every field of the assignment that holds the first one, for its place.
@@ -14062,7 +14301,7 @@ class Annotation:
                     observation_field=facts.observation_field,
                     animal=facts.track,
                     state=facts.state,
-                    reasons=reads.reasons_of(row.field),
+                    reasons=reads.reasons_of(row.field, member),
                     flagged_by=None if flagger is None else people.display_name_of(flagger),
                     answers_needed=()
                     if reading is None
@@ -15462,7 +15701,8 @@ class Annotation:
         row = self._own.connection.execute(
             "SELECT id, assignment_idle_days, reminder_field_count, reminder_wait_days,"
             " national_threat_list, experts_check_size, calibration_clock_on, has_active_expert,"
-            " calibration_schedule FROM organisation_settings WHERE organisation = ?",
+            " calibration_schedule, experts_check FROM organisation_settings"
+            " WHERE organisation = ?",
             (str(organisation),),
         ).fetchone()
         if row is None:
@@ -15475,6 +15715,7 @@ class Annotation:
             reminder_wait_days=int(row[3]),
             national_threat_list=None if row[4] is None else str(row[4]),
             experts_check_size=int(row[5]),
+            experts_check=ExpertsCheckChoice.from_body(json.loads(str(row[9]))),
             calibration_clock_on=bool(row[6]),
             has_active_expert=bool(row[7]),
             calibration_schedule=None
@@ -15483,6 +15724,32 @@ class Annotation:
                 CalibrationFrequency(schedule["frequency"]), schedule["day"], schedule["hour"]
             ),
             record=RecordId(UUID(str(row[0]))),
+        )
+
+    def _settings_record(self, coordinator: PersonId, revised: OrganisationSettings) -> Record:
+        """Write the record of a change of the settings, signed by the coordinator.
+
+        A change of the settings is a new record that carries every setting and supersedes the
+        version in force. The starting settings have no record, so the first change supersedes
+        none (D-265, D-580).
+
+        Args:
+            coordinator: The coordinator who changed a setting.
+            revised: The settings after her change, naming the record of the version they revise.
+
+        Returns:
+            The record, which counts once it arrives (UC-07 V7.2, UC-47 V4.2, V6.2).
+        """
+        now = self._clock.now()
+        return Record(
+            identifier=RecordId(new_record_id(now)),
+            type=OrganisationSettings.record_type,
+            version=1,
+            author=coordinator,
+            key=self._key,
+            time=now,
+            superseded_record=revised.record,
+            body=revised.body(),
         )
 
     def _check_ranges(

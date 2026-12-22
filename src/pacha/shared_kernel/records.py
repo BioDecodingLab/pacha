@@ -14,16 +14,18 @@ fingerprint (D-1092). The following line shows the form, with its identifiers an
 
 import datetime as dt
 import hashlib
+import json
 import math
 import secrets
 import uuid
 from enum import StrEnum
 from pathlib import PurePath
-from typing import TYPE_CHECKING, Annotated, Final, Self
+from typing import TYPE_CHECKING, Annotated, Final, NewType, Self
 
 import pydantic_core
 from pydantic import Field, JsonValue, field_validator, model_validator
 
+from pacha.shared_kernel.dtos import ArchiveSource
 from pacha.shared_kernel.frozen import FrozenModel
 from pacha.shared_kernel.identifiers import (
     CardId,
@@ -39,11 +41,17 @@ if TYPE_CHECKING:
     # the type checker, which keeps the two modules free of an import cycle.
     from pacha.shared_kernel.services import TrustedClock
 
+ArchiveId = NewType("ArchiveId", uuid.UUID)
+"""Identifies one archive in the list of background work; the catalog declares no type for it."""
+
 _SEQUENCE_NAMESPACE: Final = uuid.UUID("3f9d2b61-74ae-4c05-b8e2-6a1d0c94f5b7")
 """The namespace of the identifiers that ``sequence_opened_by`` derives (UUID version 5)."""
 
 _CARD_NAMESPACE: Final = uuid.UUID("5d0c3f0e-6a41-4b1f-9b7e-2c58e0a7d6a1")
 """The namespace of the identifiers that ``card_named`` derives (UUID version 5)."""
+
+_ARCHIVE_NAMESPACE: Final = uuid.UUID("fe15a432-8c0d-4d8a-9380-369c4d3c6e9e")
+"""The namespace of the identifiers that ``archive_named`` derives (UUID version 5)."""
 
 # The eight fields of the envelope, in the order a line writes them (D-580). The verdict and its
 # reason stay out of the line, because each computer reaches them when the record arrives (D-370).
@@ -276,6 +284,27 @@ def card_named(card_folder: str, system_path: type[PurePath] = PurePath) -> Card
         ValueError: When the folder has no name of its own (``folder_label``).
     """
     return CardId(uuid.uuid5(_CARD_NAMESPACE, folder_label(card_folder, system_path)))
+
+
+def archive_named(source: ArchiveSource) -> ArchiveId:
+    """Give the identifier under which an archive's import task names its archive.
+
+    The list of background work keeps what each task works on as an identifier (D-1059). An
+    archive's import names its archive by this identifier when its task joins the list, and the
+    import's result finds the task by the same identifier (UC-14 V9.4). Media and the shell's view
+    both call this function, so the archive and the identifier follow one rule.
+
+    Args:
+        source: The archive's location and top folder, as the import screen sends them.
+
+    Returns:
+        The identifier, the same for the same location and top folder in every version of PACHA.
+    """
+    # The list keeps the identifier from one version to the next, so the name holds these two
+    # texts alone, and a field that ArchiveSource gains later changes no identifier. JSON keeps the
+    # texts apart, so «disk/» with «archives» and «disk» with «/archives» give two identifiers.
+    name = json.dumps([source.location, source.top_folder])
+    return ArchiveId(uuid.uuid5(_ARCHIVE_NAMESPACE, name))
 
 
 def new_record_id(instant: dt.datetime) -> RecordId:

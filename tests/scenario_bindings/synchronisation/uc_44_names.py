@@ -7,6 +7,7 @@ series puts the first sender's name first (D-933, D-1091). Every person and acco
 (D-1082).
 """
 
+import copy
 import datetime as dt
 import re
 from typing import Final
@@ -37,9 +38,9 @@ _INDUCTION_DAY: Final = START.date() + dt.timedelta(days=1)
 """The day after Celia founds the organisation, when the volunteers sign up."""
 _OTHER_VOLUNTEERS: Final = 10
 """The volunteers of the induction day beside the two annotators, twelve in all."""
-_SENDING_DELAY: Final = dt.timedelta(minutes=5)
-"""How long after her sign-up each computer sends its file, within the outbox's fifteen minutes
-(D-583)."""
+_NEXT_EXCHANGE: Final = dt.timedelta(minutes=5)
+"""How long after a sign-up its computer exchanges again. The scene's person files are at most this
+old, so each computer exchanges at least this often (UC-44 E13)."""
 
 
 def _at(clock_time: str) -> dt.datetime:
@@ -81,7 +82,10 @@ def _twelve_volunteers(world: SignUpWorld, found: re.Match[str]) -> None:
         )
         world.office.service.create_person(world.people[CELIA], volunteer)
     for name in (_FIRST, _SECOND):
-        _move_clock(world.computer(name), _at(found[2]))
+        # Each computer reads the person files as they stand now, before either sign-up. On the
+        # one store of the world, the file of the first would stop the name of the second (E6).
+        laptop = world.computer(name, cloud=copy.deepcopy(world.office.cloud))
+        _move_clock(laptop, _at(found[2]))
 
 
 @NAMES.step(
@@ -90,8 +94,8 @@ def _twelve_volunteers(world: SignUpWorld, found: re.Match[str]) -> None:
 )
 def _each_computer_exchanged_last_at_the_start(world: SignUpWorld, found: re.Match[str]) -> None:
     del found
-    # The last exchange of each computer brought Celia's records, and no sign-up has reached any
-    # computer since.
+    # The last exchange of each computer brought Celia's records. No sign-up has reached any
+    # computer since, by its record or by its person file.
     for name in (_FIRST, _SECOND):
         world.copy_records(name)
         assert _counted_holder(world.computer(name), INVITEES[name].display_name) is None
@@ -119,14 +123,12 @@ def _neither_computer_stops_the_name(world: SignUpWorld, found: re.Match[str]) -
 @NAMES.step(Keyword.WHEN, r"the records arrive")
 def _the_records_arrive(world: SignUpWorld, found: re.Match[str]) -> None:
     del found
-    # Each computer sends its file five minutes after its sign-up, so the notaries stamp the
-    # first annotator's file first. Her computer synchronises once more to receive the second.
-    signed_up = {name: world.computer(name).clock.now() for name in (_FIRST, _SECOND)}
-    turns = [(name, signed_up[name] + _SENDING_DELAY) for name in (_FIRST, _SECOND)]
-    turns.append((_FIRST, turns[-1][1] + _SENDING_DELAY))
-    for name, instant in turns:
+    # The exchange that ended each sign-up sent its records at once, so the notaries stamped the
+    # first annotator's file first. This exchange sends nothing and only receives.
+    for name in (_FIRST, _SECOND):
         laptop = world.computer(name)
-        _move_clock(laptop, instant)
+        assert world.waiting(name) == []
+        laptop.clock.advance(_NEXT_EXCHANGE)
         laptop.service.synchronise(
             world.people[name], SynchronisationTrigger.CLOCK, SynchronisationScope.RECORDS_ONLY
         )

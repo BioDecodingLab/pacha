@@ -173,10 +173,14 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         "organisation_folder",
         "the planner's ruling of 20 November 2026 under D-1114: the module's file keeps "
         "the place of the organisation's folder, which the storage adapter reads at every "
-        "start (D-361, D-1057)",
+        "start (D-361, D-1057); D-954: a computer that joins checks the founding file with the "
+        "founder's first key, before the founding record arrives",
         (
             required("id", "INTEGER", "int: always 1, since a computer has one folder"),
             required("root", "TEXT", "str: the path of «PACHA · name» in the store"),
+            optional(
+                "founder_key", "TEXT", "Optional[str]: the founder's public key, if she joined"
+            ),
         ),
     ),
     Addition(
@@ -197,7 +201,9 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         key=("path",),
     ),
     # Annotation's consensus rule reads when a grant's removal arrived, through the
-    # people view, so it finds the records that supersede a grant (D-947, D-1091).
+    # people view, so it finds the records that supersede a grant (D-947, D-1091). The same
+    # reading looks up the few records that name or delete a person by their type, since each
+    # judged answer asks it among every record of the organisation (QA-8, UC-36).
     Addition(
         "record",
         _EXCHANGE,
@@ -206,7 +212,7 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
             required("file", "TEXT", "Fingerprint: the file that carried it"),
             required("line", "TEXT", "Fingerprint (D-1092): the SHA-256 of its line"),
         ),
-        indexes=(("superseded_record",),),
+        indexes=(("superseded_record",), ("type", "arrived_at")),
     ),
     # Of two records with one identifier and different content, the copy with the
     # earliest stamp counts; each other copy stays here, out of the record table that the

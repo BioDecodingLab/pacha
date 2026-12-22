@@ -58,6 +58,11 @@ export interface SurveysProps {
   readonly showDeleted?: boolean | undefined;
   /** The dialog open at the start, or none. */
   readonly dialog?: SurveyDialogState | undefined;
+  /**
+   * Whether the tabs of «Campañas y despliegues» draw the page's header and margins around the
+   * screen, so the screen draws its own body only.
+   */
+  readonly embedded?: boolean | undefined;
 }
 
 /**
@@ -95,6 +100,7 @@ function SurveysContent({
   openSurvey,
   showDeleted = false,
   dialog: firstDialog,
+  embedded = false,
 }: SurveysProps): ReactNode {
   const notices = useBriefNotices();
   const [open, setOpen] = useState(openSurvey);
@@ -161,8 +167,10 @@ function SurveysContent({
     );
   }
   return (
-    <div className="surveys">
-      <PageHeader title={TEXTS.screenTitle} description={TEXTS.screenDescription} />
+    <div className={embedded ? 'surveys surveys--embedded' : 'surveys'}>
+      {embedded ? null : (
+        <PageHeader title={TEXTS.screenTitle} description={TEXTS.screenDescription} />
+      )}
       {body}
       {member === undefined ? null : (
         <SurveyDialogs

@@ -20,8 +20,8 @@ from pacha.synchronisation.records import (
 from pacha.synchronisation.store import MembershipRows
 from tests.acceptance.steps.scenario import Keyword
 from tests.scenario_bindings.synchronisation.uc_44_world import (
+    ADDED_COMPUTER,
     CELIA,
-    FIRST_EXCHANGE,
     INVITEES,
     IVAN,
     ORGANISATION,
@@ -238,7 +238,7 @@ def _no_second_sign_up(world: SignUpWorld, found: re.Match[str]) -> None:
 @JOIN.step(Keyword.THEN, r"her review batch arrives at the first synchronisation")
 def _her_batch_arrives(world: SignUpWorld, found: re.Match[str]) -> None:
     del world
-    wait(found, FIRST_EXCHANGE)
+    wait(found, ADDED_COMPUTER)
 
 
 @JOIN.step(Keyword.WHEN, r'Lidia Olmos, a member of "(.+)" on its network drive, adds .*')
@@ -326,7 +326,7 @@ def _each_organisation_apart(world: SignUpWorld, found: re.Match[str]) -> None:
         assert {row[0] for row in held} <= {str(person) for person in people.values()}
         # Each core sends its own records: every record that waits is his, under his identifier
         # in that organisation.
-        assert {r.author for r in core.outbox.records_for(SHARED)} == {people["Adrián"]}
+        assert {r.author for r in world.made_on(core)} == {people["Adrián"]}
         assert core.service.get_sign_up_result(account, organisation).roles == {role}
         row = person_row(core, people["Adrián"])
         assert row is not None
@@ -351,7 +351,7 @@ def _a_key_for_each_organisation(world: SignUpWorld, found: re.Match[str]) -> No
         with side.own.transaction() as connection:
             rows = MembershipRows(connection)
             assert foreign not in {held for _, held in rows.people_with_keys()}
-        assert {r.key for r in side.outbox.records_for(SHARED)} == {key}
+        assert {r.key for r in world.made_on(side)} == {key}
 
 
 @JOIN.step(Keyword.THEN, r"a switch at the top names the organisation he works in")

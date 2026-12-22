@@ -45,7 +45,7 @@ from pacha.annotation.consensus.judgement import (
     judge,
 )
 from pacha.annotation.consensus.proposed import ProposedVersion
-from pacha.annotation.consensus.review_queue import ReviewQueue
+from pacha.annotation.consensus.review_queue import ReviewQueue, sequences_of
 from pacha.annotation.consensus.rule import (
     CountedAnswer,
     FieldShape,
@@ -59,6 +59,7 @@ from pacha.annotation.consensus.rule import (
     current,
 )
 from pacha.annotation.defaults import RULE_PARAMETERS, RuleValues
+from pacha.annotation.experts_check import ExpertsChecks
 from pacha.annotation.merges import OptionMove, arrived_moves
 from pacha.annotation.shown_records import lock_work_answer
 from pacha.shared_kernel.bus import RecordHandler, reaction_name
@@ -784,6 +785,7 @@ class FieldJudge:
             f"{reaction_name(self._inner)} judged by {kind.__module__}.{kind.__qualname__}"
             f" queued by {_qualified(ReviewQueue)}"
             f" freeing by {_qualified(CompleteSequences)}"
+            f" checking by {_qualified(ExpertsChecks)}"
             f" with {_qualified(judge)} over {self._touched.__name__}{reading}"
         )
 
@@ -809,6 +811,11 @@ class FieldJudge:
         # A sequence whose asked fields are all Final is complete, and its open batch frees it,
         # once the record that changed the fields has arrived (D-904, D-370).
         CompleteSequences(self._connection).judge_fields(judged, arrival)
+        # A field that becomes Final may bring the Final sequences to the number at which the
+        # experts' check starts, and a record that waits brings none (UC-47 V6, D-726).
+        if arrival is not None:
+            checks = ExpertsChecks(self._connection, self._experts)
+            checks.follow(sequences_of(self._connection, judged), arrival)
 
 
 class RoleAtArrival:

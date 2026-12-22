@@ -40,7 +40,10 @@ def parts_of(change: BatchChange, old: Sequence[Batch]) -> list[tuple[SequenceId
     Raises:
         ValueError: When the parts break one of the conditions above.
     """
-    union = [seq for a_batch in old for seq in sorted(a_batch.held_sequences, key=str)]
+    # Two review batches may share a sequence, each with other doubtful fields of it, so the union
+    # of a merge lists it once (UC-06 V9.1).
+    held = (seq for a_batch in old for seq in sorted(a_batch.held_sequences, key=str))
+    union = list(dict.fromkeys(held))
     merge = change.kind is ChangeKind.MERGE
     groups = [part.sequences for part in change.parts] or ([tuple(union)] if merge else [])
     named = [sequence for group in groups for sequence in group]

@@ -3,8 +3,9 @@
 Each test arranges rows in its own data folder, as their owners write them, and reads them
 through the kernel's read-only views (D-1038, D-1057). The result of an import names the run of
 the models in use over the card, which Models and datasets keeps (D-833), and the import's task,
-which the Desktop shell's list keeps (D-1059, UC-14 main.4). Every card, model and task is
-invented.
+which the Desktop shell's list keeps (D-1059, UC-14 main.4). The shell's list also gives when a
+card's latest import started and which task imported an archive (UC-14 V1.3, V9.4). Every card,
+archive, model and task is invented.
 """
 
 import dataclasses
@@ -25,13 +26,15 @@ from pacha.shared_kernel.identifiers import (
     PersonId,
     TaskId,
 )
-from pacha.shared_kernel.records import card_named
+from pacha.shared_kernel.records import archive_named, card_named
 from pacha.shared_kernel.views import InferenceRunView, TaskView
 from tests.support.module_files import ModuleFiles
 
 LABEL: Final = "ST03_R1"
 CARD: Final = card_named(LABEL)
 OTHER_CARD: Final = card_named("ST03_R2")
+ARCHIVE: Final = ArchiveSource(location="this computer", top_folder="/archives/2029")
+OTHER_ARCHIVE: Final = ArchiveSource(location="this computer", top_folder="/archives/2030")
 DETECTOR: Final = ModelId(uuid.UUID(int=8301))
 SPECIES_MODEL: Final = ModelId(uuid.UUID(int=8302))
 DETECTION: Final = ObservationFieldId(uuid.UUID(int=8311))
@@ -239,11 +242,46 @@ def test_a_label_without_a_folder_name_names_no_task(module_files: ModuleFiles) 
         view.import_task_of("/")
 
 
-def test_an_archive_names_no_import_task_yet(module_files: ModuleFiles) -> None:
-    module_files.create(Module.DESKTOP_SHELL)
+def test_an_archive_names_the_task_of_its_later_import(module_files: ModuleFiles) -> None:
+    _task(module_files, TaskKind.ARCHIVE_IMPORT, 0, archive_named(ARCHIVE), CARD)
+    later = _task(module_files, TaskKind.ARCHIVE_IMPORT, 10, archive_named(ARCHIVE))
+    # Another archive's import starts later and does not count.
+    _task(module_files, TaskKind.ARCHIVE_IMPORT, 20, archive_named(OTHER_ARCHIVE), OTHER_CARD)
     view = TaskView(module_files.owner_file(Module.DESKTOP_SHELL))
-    archive = ArchiveSource(location="this computer", top_folder="/archive")
 
-    # The list names no archive's import yet, so the local API answers 501 (D-1114).
-    with pytest.raises(NotImplementedError, match="archive"):
-        view.import_task_of(archive)
+    assert view.import_task_of(ARCHIVE) == later
+
+
+def test_an_archive_that_this_computer_never_imported_names_no_task(
+    module_files: ModuleFiles,
+) -> None:
+    # Two imports name the card ST03_R1, another archive's and the card's own, and neither is an
+    # import of this archive.
+    _task(module_files, TaskKind.ARCHIVE_IMPORT, 0, archive_named(OTHER_ARCHIVE), CARD)
+    _task(module_files, TaskKind.IMPORT, 10, CARD)
+    view = TaskView(module_files.owner_file(Module.DESKTOP_SHELL))
+
+    with pytest.raises(UnknownIdentifierError, match="no import of the archive /archives/2029"):
+        view.import_task_of(ARCHIVE)
+
+
+def test_a_card_imported_twice_started_its_import_when_the_later_task_joined_the_list(
+    module_files: ModuleFiles,
+) -> None:
+    _task(module_files, TaskKind.IMPORT, 0, CARD)
+    _task(module_files, TaskKind.ARCHIVE_IMPORT, 10, archive_named(ARCHIVE), CARD)
+    # Another card's import starts later and does not count.
+    _task(module_files, TaskKind.IMPORT, 20, OTHER_CARD)
+    view = TaskView(module_files.owner_file(Module.DESKTOP_SHELL))
+
+    assert view.import_started_at(LABEL) == _minutes(10)
+
+
+def test_a_card_that_this_computer_never_imported_has_no_import_start(
+    module_files: ModuleFiles,
+) -> None:
+    _task(module_files, TaskKind.IMPORT, 0, OTHER_CARD)
+    view = TaskView(module_files.owner_file(Module.DESKTOP_SHELL))
+
+    with pytest.raises(UnknownIdentifierError, match="no import of the card ST03_R1"):
+        view.import_started_at(LABEL)

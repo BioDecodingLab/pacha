@@ -63,7 +63,10 @@ _BOX_ORIGINS: Final = MappingProxyType(
 _ROW_COLUMNS: Final = (
     "s.id, s.sequence, s.lead, s.shown_by,"
     " EXISTS (SELECT 1 FROM review_queue_entry q"
-    "  WHERE q.field_of_a_sequence = s.id AND q.waiting = 1),"
+    "  WHERE q.field_of_a_sequence = s.id AND q.waiting = 1)"
+    # The batch of an experts' check asks each of its fields without a queue entry (UC-47 V6).
+    " OR EXISTS (SELECT 1 FROM held_field c JOIN review_batch k ON k.id = c.review_batch"
+    "  WHERE c.field_of_a_sequence = s.id AND c.held = 1 AND k.checked_by = :member),"
     " EXISTS (SELECT 1 FROM answer x JOIN observation xo ON xo.id = x.id"
     "  WHERE xo.field_of_a_sequence = s.id AND x.classified_by = :member"
     "  AND x.id NOT IN (SELECT answer FROM discard_discarded_answers)),"
@@ -228,18 +231,28 @@ class ReviewReads:
             ),
         )
 
-    def reasons_of(self, field: FieldOfASequenceId) -> frozenset[ReviewReason]:
-        """Read why a field waits in the review queue: the reason of each entry that waits.
+    def reasons_of(self, field: FieldOfASequenceId, member: PersonId) -> frozenset[ReviewReason]:
+        """Read why a field waits for an expert: each entry that waits, and the experts' check.
 
         Args:
             field: The row.
+            member: The expert or specialist who opens the field.
 
         Returns:
-            The reasons, such as a flag or «Especie sensible» (D-734, D-944).
+            The reasons, such as a flag or «Especie sensible» (D-734, D-944). A field that her own
+            batch of an experts' check holds has the reason «Comprobación al azar» (UC-47 V6),
+            which an expert outside the check never reads.
         """
         rows = self._connection.execute(
-            "SELECT reason FROM review_queue_entry WHERE field_of_a_sequence = ? AND waiting = 1",
-            (str(field),),
+            "SELECT reason FROM review_queue_entry WHERE field_of_a_sequence = :field"
+            " AND waiting = 1 UNION SELECT :check FROM held_field h"
+            " JOIN review_batch r ON r.id = h.review_batch AND r.checked_by = :member"
+            " WHERE h.field_of_a_sequence = :field AND h.held = 1",
+            {
+                "field": str(field),
+                "check": ReviewReason.RANDOM_CHECK.value,
+                "member": str(member),
+            },
         )
         return frozenset(ReviewReason(str(reason)) for (reason,) in rows)
 

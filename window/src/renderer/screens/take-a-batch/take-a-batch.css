@@ -492,6 +492,52 @@
   --dialog-icon-ink: var(--color-estados-error-tinta);
 }
 
+/* Frame 907:120709 draws the dialog of missing room 480 px wide, with no tile, and its two
+   actions at the start of the line (D-1117). */
+.dialog.take-dialog--unmarked {
+  width: min(480px, 100%);
+}
+
+/* The frame's title stops short of the close button, and 16 px part it from the notice. */
+.take-dialog--unmarked .dialog__title {
+  padding-inline-end: 36px;
+}
+
+.take-dialog--unmarked .dialog__texts {
+  gap: 16px;
+}
+
+.take-dialog--unmarked .action-bar__end {
+  margin-inline-start: 0;
+}
+
+/* The frame's «aviso»: amber fill and line, a radius of 12 px, an 18 px icon and 14 px text. */
+.take-room-notice {
+  display: flex;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--color-estados-aviso-linea);
+  border-radius: var(--radius-field);
+  font: var(--text-cuerpo-14-regular);
+  color: var(--color-estados-aviso-tinta);
+  background: var(--color-estados-aviso);
+}
+
+.take-room-notice strong {
+  font: var(--text-cuerpo-14-negrita);
+}
+
+.take-room-notice__icon {
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+
+/* The line under the title ends with a sentence on a line of its own (frame 237:16733). */
+.take-screen .page-header__description {
+  white-space: pre-line;
+}
+
 .take-room {
   display: flex;
   flex-direction: column;

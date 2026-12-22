@@ -136,6 +136,9 @@ def test_a_file_that_fails_a_check_stays_with_its_reason_and_the_others_go(
     world = scene.world
     unbacked, altered, stuck = list(freed.media)[2:5]
     with world.own.transaction():
+        # The published Peewee stubs declare Model.delete through Self, which mypy refuses to read
+        # on the class; ModelDelete builds the same DELETE query and passes mypy strict (D-1105).
+        # pylint: disable-next=no-value-for-parameter  # Peewee's database_required fills it.
         peewee.ModelDelete(VerifiedCopyRow).where(VerifiedCopyRow.media == str(unbacked)).execute()
     world.cloud.restored[altered, FolderKind.SHARED_FOLDER] = b"altered in the cloud store"
     original = world.store.remove_file
@@ -173,6 +176,7 @@ def test_a_kept_file_stays_kept_in_the_result_when_it_leaves_the_computer_later(
     world = scene.world
     unbacked = list(freed.media)[2]
     with world.own.transaction():
+        # pylint: disable-next=no-value-for-parameter  # Peewee's database_required fills it.
         peewee.ModelDelete(VerifiedCopyRow).where(VerifiedCopyRow.media == str(unbacked)).execute()
     _free(scene, freed)
 
@@ -283,6 +287,7 @@ def test_a_retry_counts_each_file_once_and_takes_in_a_file_that_the_cut_run_neve
     world = scene.world
     unbacked = next(iter(freed.media))
     with world.own.transaction():
+        # pylint: disable-next=no-value-for-parameter  # Peewee's database_required fills it.
         peewee.ModelDelete(VerifiedCopyRow).where(VerifiedCopyRow.media == str(unbacked)).execute()
     _free_until_the_power_goes(scene, freed, removals=3, after_removal=False)
     [task] = _tasks(scene)
@@ -372,6 +377,7 @@ def test_a_kept_file_that_left_the_computer_before_a_retry_counts_as_removed(
     world = scene.world
     unbacked = list(freed.media)[2]
     with world.own.transaction():
+        # pylint: disable-next=no-value-for-parameter  # Peewee's database_required fills it.
         peewee.ModelDelete(VerifiedCopyRow).where(VerifiedCopyRow.media == str(unbacked)).execute()
     _free_until_the_power_goes(scene, freed, removals=3, after_removal=False)
     [task] = _tasks(scene)
@@ -590,6 +596,7 @@ def test_the_preview_counts_what_would_go_and_what_holds_a_deployment_back(
     unbacked = list(freed.media)[1:3]
     altered = list(freed.media)[3:5]
     with world.own.transaction():
+        # pylint: disable-next=no-value-for-parameter  # Peewee's database_required fills it.
         peewee.ModelDelete(VerifiedCopyRow).where(
             VerifiedCopyRow.media.in_([str(m) for m in unbacked])
         ).execute()

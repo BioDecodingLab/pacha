@@ -1844,6 +1844,7 @@ classDiagram
 - Reading: A species group may be the cut of many review batches. A review batch cut by species group shows that group; one cut by survey has none.
 - Decisions:
   - [D-507](../decisions.md#phase-2-requirements-september-to-november-2026): The reason of a doubt and its field are filters of a review partition; review batches are sized in doubtful fields.
+  - [D-1114](../decisions.md#how-the-coding-runs): A review batch whose doubtful fields have no single species group shows no group.
 
 ### P48: SpeciesGroup and GroupReliability (A121)
 

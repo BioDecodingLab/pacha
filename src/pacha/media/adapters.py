@@ -22,6 +22,7 @@ from typing import Final
 from pacha.media.archive import first_photo, marks_card_folder
 from pacha.media.backup_destination import RemoteControl
 from pacha.media.card_files import CameraTags, CardFile, MediaDigests, fingerprint_of
+from pacha.media.change_views import OwnersChangeViews
 from pacha.media.cloud_store import RcloneCloudStore
 from pacha.media.copies import CopyAhead
 from pacha.media.covered_media import CoveredMedia
@@ -31,6 +32,7 @@ from pacha.media.ports import (
     CardCopier,
     CardVisits,
     CardWork,
+    ChangeViews,
     CloudStore,
     MediaStore,
     SourceFolder,
@@ -930,6 +932,8 @@ class PortsAndAdapters:  # pylint: disable=too-many-instance-attributes  # One f
             view of the organisation's settings.
         card_work: The adapter of CardWork, made from the data folder, whose files of Models
             and datasets and of the shell it reads through their views.
+        changes: The adapter of ChangeViews, made from the data folder, whose owners' files it
+            reads through their views.
         store_listing: The adapter of StoreListing, made as the adapter of CloudStore is.
         in_store: The adapter of MediaInStore, made from the module's own file, which the
             handler of CardUpload records fills.
@@ -941,6 +945,7 @@ class PortsAndAdapters:  # pylint: disable=too-many-instance-attributes  # One f
     assignments: Callable[[AssignmentView, BatchView], Assignments]
     card_visits: Callable[[RegisterViews, OrganisationView], CardVisits]
     card_work: Callable[[Path], CardWork]
+    changes: Callable[[Path], ChangeViews]
     store_listing: Callable[[RemoteControl, Mapping[FolderKind, str]], StoreListing]
     in_store: Callable[[OwnRows], MediaInStore]
 
@@ -952,6 +957,7 @@ ADAPTERS: Final = PortsAndAdapters(
     assignments=AnnotationAssignments,
     card_visits=RegisterVisits,
     card_work=ModelsAndShellCardWork.over,
+    changes=OwnersChangeViews.over,
     store_listing=RcloneCloudStore,
     in_store=CoveredMedia,
 )

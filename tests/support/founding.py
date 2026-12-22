@@ -125,6 +125,38 @@ class NoExchange:
 
 
 @dataclass
+class NotedExchange(NoExchange):
+    """The exchange of a computer that signs a person up, which notes each run and moves nothing.
+
+    A sign-up ends with an exchange (UC-44 main.4). The records of the sign-up stay in the outbox,
+    as they do on a computer that is offline, so a test reads there what the sign-up wrote.
+
+    Attributes:
+        runs: The person, the trigger and the scope of each run, in order.
+        failure: What the next runs raise once noted; None lets them end.
+    """
+
+    runs: list[tuple[PersonId, SynchronisationTrigger, SynchronisationScope]] = field(
+        default_factory=list
+    )
+    failure: Exception | None = None
+
+    def run(
+        self, member: PersonId, trigger: SynchronisationTrigger, scope: SynchronisationScope
+    ) -> None:
+        """Note the run, and raise the failure that the test arranged.
+
+        Args:
+            member: The person whose act started the exchange.
+            trigger: What started the exchange.
+            scope: Whether the exchange carries media too, or the records only.
+        """
+        self.runs.append((member, trigger, scope))
+        if self.failure is not None:
+            raise self.failure
+
+
+@dataclass
 class FakeOpenAssignments(OpenAssignments):
     """Annotation's view of open assignments, with the people a test gives one.
 

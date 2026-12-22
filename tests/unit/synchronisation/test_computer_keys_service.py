@@ -43,6 +43,7 @@ from tests.support.people import (
     sign_up_request,
     waiting_of,
 )
+from tests.support.sign_up_queries import ORGANISATION_ID, founder_account
 
 
 def test_revoking_a_computer_that_nobody_holds_refuses_and_writes_nothing(
@@ -163,6 +164,36 @@ def test_disconnecting_signs_with_the_computer_she_uses_and_keeps_its_key(tmp_pa
         arrive(world, record)
         assert record.key == this_one.computer_key
         assert revoked_keys(world) == {first.computer_key}
+
+
+def test_of_two_registered_keys_that_the_secure_store_holds_the_newest_signs(
+    tmp_path: Path,
+) -> None:
+    with founded_world(tmp_path) as (world, founder):
+        world.service.make_computer_key(founder)
+        older = dict(world.secrets.private_keys)
+        world.service.make_computer_key(founder)
+        (newest,) = world.secrets.private_keys
+        # Making a key forgets the one before, and a restore of the system's own secure store
+        # brings the older key back beside the newest (UC-10 E12.3, D-601).
+        world.secrets.private_keys.update(older)
+
+        signing = this_computer(world.own, world.secrets)
+
+    assert signing is not None
+    assert signing.key == newest
+
+
+def test_registering_a_key_for_an_organisation_that_is_not_here_refuses_and_writes_nothing(
+    tmp_path: Path,
+) -> None:
+    with founded_world(tmp_path) as (world, _founder):
+        before = world.snapshot()
+
+        with pytest.raises(UnknownIdentifierError):
+            world.service.register_computer_key(founder_account(), ORGANISATION_ID, None)
+
+        assert world.snapshot() == before
 
 
 def test_registering_with_an_account_that_names_nobody_refuses_and_writes_nothing(

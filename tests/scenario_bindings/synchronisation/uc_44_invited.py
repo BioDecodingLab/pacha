@@ -23,7 +23,6 @@ from pacha.synchronisation.store import MembershipRows
 from tests.acceptance.steps.scenario import Keyword
 from tests.scenario_bindings.synchronisation.uc_44_world import (
     CELIA,
-    FIRST_EXCHANGE,
     INVITEES,
     ORGANISATION,
     RESTRICTED_FIELD,
@@ -208,7 +207,7 @@ def _his_display_name_is_a_record(world: SignUpWorld, found: re.Match[str]) -> N
     del found
     names = {
         read_body(PersonBody, record).display_name
-        for record in world.waiting("Adrián")
+        for record in world.made_on(world.computer("Adrián"))
         if record.type == PERSON and record.key == world.key_of("Adrián")
     }
     assert names == {INVITEES["Adrián"].display_name}
@@ -216,8 +215,8 @@ def _his_display_name_is_a_record(world: SignUpWorld, found: re.Match[str]) -> N
 
 @INVITED.step(Keyword.THEN, r"PACHA copies the shared folder alone")
 def _the_shared_folder_alone(world: SignUpWorld, found: re.Match[str]) -> None:
-    del world
-    wait(found, FIRST_EXCHANGE)
+    del found
+    assert world.holds_the_shared_folder("Adrián")
 
 
 @INVITED.step(Keyword.THEN, r"Celia's computer, the first coordinator's computer to receive .*")
@@ -317,7 +316,9 @@ def _her_record_and_key(world: SignUpWorld, found: re.Match[str]) -> None:
     assert result.computer_key in laptop.secrets.keys
     with laptop.own.transaction() as connection:
         assert result.computer_key in MembershipRows(connection).keys_of(world.people[name])
-    wait(found, FIRST_EXCHANGE)
+    assert world.holds_the_shared_folder(name)
+    if "third folder" in found[0]:
+        wait(found, THIRD_FOLDER)
 
 
 @INVITED.step(Keyword.WHEN, r"PACHA starts the next morning")

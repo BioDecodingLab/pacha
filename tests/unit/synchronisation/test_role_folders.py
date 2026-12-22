@@ -30,7 +30,8 @@ class _Kept:
     def last(self) -> str | None:
         return self.root
 
-    def keep(self, root: str) -> None:
+    def keep(self, root: str, founder_key: bytes | None = None) -> None:
+        del founder_key  # The plan reads the path alone.
         self.root = root
 
     def forget(self) -> None:

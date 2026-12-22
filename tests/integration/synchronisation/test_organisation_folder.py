@@ -13,18 +13,24 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
+from pacha.shared_kernel.dtos import SharedFolder
 from pacha.shared_kernel.identifiers import PersonId, StoragePlaceId
 from pacha.synchronisation.adapters.organisation_folder import KeptOrganisationFolder
 from pacha.synchronisation.adapters.rclone import RcloneStorageProvider
+from pacha.synchronisation.exchange_sources import JoinedFounderKey, NoExtraKeys
 from pacha.synchronisation.ports import CloudStoreError, OrganisationFolderStore, PersonFiles
 from pacha.synchronisation.tables import open_own_file
 from tests.support.annotation import fresh_id
 from tests.support.network_drive import FakeNetworkDrives
+from tests.support.records import signer_for_test
 from tests.support.synchronisation import FakeCloudStore, FakeOrganisationFolders
 
 _PLACE: Final = StoragePlaceId("mnt/office/Proyectos")
 _NAME: Final = "Invented Cloud Forest Group"
 _ROOT: Final = "mnt/office/Proyectos/PACHA · Invented Cloud Forest Group"
+_SHARED: Final = SharedFolder(folder=f"{_ROOT}/shared", shared_by="Marta Q.")
+_FOUNDER: Final = signer_for_test()
+_OTHER: Final = signer_for_test()
 
 
 @pytest.fixture(params=["fake", "file"])
@@ -99,15 +105,39 @@ def test_a_founding_keeps_its_folder_once_the_person_files_reach_it() -> None:
     assert kept.last() == _ROOT
 
 
-def test_a_sign_up_keeps_the_folder_that_its_person_file_reached() -> None:
+def test_a_sign_up_keeps_its_folder_and_the_founder_s_key_once_its_person_file_is_there() -> None:
     kept = FakeOrganisationFolders()
     store = FakeCloudStore()
+    provider = _provider(store, kept)
     person = PersonId(fresh_id())
 
-    _provider(store, kept, root=_ROOT).write_person_file(_files(person))
+    provider.enter_shared_folder(_SHARED, _FOUNDER.public_key())
+    entered_only = kept.last()
+    provider.write_person_file(_files(person))
 
+    assert entered_only is None
     assert kept.last() == _ROOT
+    assert kept.founder_key == _FOUNDER.public_key()
     assert f"{_ROOT}/shared/people/{person}.json" in store.files
+
+
+def test_a_second_sign_up_through_the_same_folder_keeps_the_key_that_it_read() -> None:
+    kept = FakeOrganisationFolders(root=_ROOT, founder_key=_OTHER.public_key())
+    provider = _provider(FakeCloudStore(), kept, root=kept.last())
+
+    provider.enter_shared_folder(_SHARED, _FOUNDER.public_key())
+    provider.write_person_file(_files(PersonId(fresh_id())))
+
+    assert kept.founder_key == _FOUNDER.public_key()
+
+
+def test_a_computer_that_joined_trusts_the_founder_s_key_and_no_other(tmp_path: Path) -> None:
+    with open_own_file(tmp_path) as own:
+        KeptOrganisationFolder(own).keep(_ROOT, _FOUNDER.public_key())
+        keys = JoinedFounderKey(own, NoExtraKeys())
+
+        assert keys.public_key_of(_FOUNDER.key) == _FOUNDER.public_key()
+        assert keys.public_key_of(_OTHER.key) is None
 
 
 def test_a_person_file_to_the_kept_folder_writes_the_file_of_the_module_no_more() -> None:

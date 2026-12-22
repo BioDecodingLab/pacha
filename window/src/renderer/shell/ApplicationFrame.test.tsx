@@ -150,7 +150,12 @@ describe('ApplicationFrame', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Lotes' }));
     await screen.findByRole('heading', { name: 'Lotes' });
 
-    expect(screen.queryByText('Secuencia 15 de 120')).toBeNull();
+    // A screen that hands no bar keeps the trail of its route alone.
+    expect(
+      within(screen.getByRole('navigation', { name: 'Migas de pan' }))
+        .getAllByRole('listitem')
+        .map((item) => item.textContent),
+    ).toEqual(['Coordinar', 'Lotes']);
     expect(screen.queryByText('106 por responder')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Atajos' })).toBeNull();
   });

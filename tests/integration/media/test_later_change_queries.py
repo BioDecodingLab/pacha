@@ -7,8 +7,10 @@ from pathlib import Path
 
 import pytest
 
+from pacha.media.adapters import ADAPTERS
 from pacha.media.card_files import CameraTags
 from pacha.media.domain import Card
+from pacha.media.service import MediaService
 from pacha.media.tables import CardMediumRow, MediaRow
 from pacha.shared_kernel.dtos import ControlPhotoTime, TimeCorrectionResult
 from pacha.shared_kernel.enumerations import (
@@ -17,11 +19,13 @@ from pacha.shared_kernel.enumerations import (
     VisitAction,
     WaitingReason,
 )
+from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import DeploymentId, MediaId, StationId, VisitId
 from pacha.shared_kernel.views import Visit
 from tests.contract_bindings.media.correct_clock import CONTROL, retrieval
 from tests.support.media_archive import (
     FOLDERS,
+    PATTERNED,
     REVISED_AT,
     REVISION,
     SOURCE,
@@ -30,6 +34,7 @@ from tests.support.media_archive import (
     patterned_card,
     revision_visit,
 )
+from tests.support.media_exchange import TwoComputers
 from tests.support.media_samples import MAKE, MODEL, SERIAL_NUMBER
 from tests.support.media_world import (
     DEPLOYMENT,
@@ -43,6 +48,7 @@ from tests.support.media_world import (
     jpeg,
     local,
 )
+from tests.support.module_files import ModuleFiles
 
 CARD = "/cards/CAM03_R4"
 TARGET = DeploymentId(uuid.UUID(int=32))
@@ -138,18 +144,91 @@ def test_a_cancelled_archive_names_its_discarded_card_and_the_files_it_removed(
 
 
 def test_a_card_that_a_later_import_made_again_is_no_longer_discarded(tmp_path: Path) -> None:
-    """Importing the archive again after the cancel makes ODD_7, so nothing shows discarded."""
+    """Importing the archive again after the cancel makes ODD_7, so nothing shows discarded.
+
+    The second import skips CAM03_R4, which the cancelled import finished, and the result still
+    shows that card, under the cancelled import's task (UC-14 V10.2; MQ20).
+    """
     with MediaWorld.open(tmp_path) as world:
         arrange_archive(world)
         _cancel_at(world, len(patterned_card()) + 2, sending=False)
         world.service.import_archive(world.coordinator, confirmation())
         world.store.after_copy = None
+        world.shell.later()
         world.service.import_archive(world.coordinator, confirmation())
 
         result = world.service.get_archive_import_result(world.coordinator, SOURCE)
 
+        cancelled, finished = sorted(world.tasks(), key=lambda task: task.started_at)
+        assert {(c.card, c.import_task) for c in result.imported_cards} == {
+            (Card.id_of("CAM03_R4"), cancelled.task),
+            (Card.id_of("ODD_7"), finished.task),
+        }
         assert (result.discarded_card, result.removed_files) == (None, 0)
         assert {str(card.label) for card in world.cards()} == {"CAM03_R4", "ODD_7"}
+
+
+def test_an_archive_s_result_shows_the_card_that_this_computer_imported_alone_before(
+    tmp_path: Path,
+) -> None:
+    """The archive skips CAM03_R4, imported alone a minute before, and its result still shows it.
+
+    The photos of both cards carry another camera's serial, so each card waits in «Tarjetas por
+    resolver» until the coordinator resolves it, whichever import made it (UC-14 V9.4; MQ20).
+    """
+    with MediaWorld.open(tmp_path) as world:
+        arrange_archive(world)
+        world.reads.cameras[DEPLOYMENT] = CameraTags(serial_number="SN0007")
+        world.import_card(PATTERNED, visit=REVISION)
+        world.shell.later()
+        world.service.import_archive(world.coordinator, confirmation())
+
+        result = world.service.get_archive_import_result(world.coordinator, SOURCE)
+
+        alone, archive = sorted(world.tasks(), key=lambda task: task.started_at)
+        assert {(c.card, c.import_task) for c in result.imported_cards} == {
+            (Card.id_of("CAM03_R4"), alone.task),
+            (Card.id_of("ODD_7"), archive.task),
+        }
+        assert {card.card_label for card in result.waiting_cards} == {"CAM03_R4", "ODD_7"}
+        assert result.task == archive.task
+
+
+def test_an_archive_s_result_leaves_out_the_card_that_another_computer_imported(
+    tmp_path: Path,
+) -> None:
+    """The office imported CAM03_R4 alone, so the laptop's archive imports and shows ODD_7 only.
+
+    The laptop reads its import tasks through the real views of its shell's file. The photos of
+    both cards carry another camera's serial, so CAM03_R4 waits for an answer too, and it stays
+    out of both lists (UC-14 V9.2, V9.4; MQ20).
+    """
+    with TwoComputers.open(tmp_path) as computers:
+        office, laptop = computers.office, computers.laptop
+        cards = arrange_archive(laptop)
+        arrange_archive(office, add_cards=False)
+        office.source.add_card(PATTERNED, cards[PATTERNED])
+        office.import_card(PATTERNED, visit=REVISION)
+        computers.synchronise(office)
+        laptop.reads.cameras[DEPLOYMENT] = CameraTags(serial_number="SN0007")
+        shell = laptop.folder / "shell"
+        # The file of Models and datasets sits beside the shell's file and holds no run.
+        ModuleFiles(shell).create(Module.MODELS)
+        ports = dataclasses.replace(
+            laptop.ports, changes=ADAPTERS.changes(shell), card_work=ADAPTERS.card_work(shell)
+        )
+        service = MediaService(laptop.own, ports)
+        service.import_archive(laptop.coordinator, confirmation())
+
+        result = service.get_archive_import_result(laptop.coordinator, SOURCE)
+
+        [archive] = laptop.tasks()
+        assert {str(card.label) for card in laptop.cards()} == {"CAM03_R4", "ODD_7"}
+        assert [(c.card, c.import_task) for c in result.imported_cards] == [
+            (Card.id_of("ODD_7"), archive.task)
+        ]
+        assert [card.card_label for card in result.waiting_cards] == ["ODD_7"]
+        assert (result.task, result.discarded_card) == (archive.task, None)
 
 
 def _waiting_card(world: MediaWorld, reason: WaitingReason) -> dict[str, bytes]:

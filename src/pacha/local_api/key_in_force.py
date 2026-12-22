@@ -4,7 +4,7 @@ A record names its computer's key (D-580), so every module but Synchronisation a
 dates nothing until the core holds that key. The core reads the key before each call and gets
 one of the following three answers:
 
-- The key, once a founding made it and the secure store holds its private part.
+- The key, once a founding or a sign-up made it and the secure store holds its private part.
 - None on a computer of no organisation, whose other modules get ``BEFORE_A_KEY``.
 - ``KeyUnread.SECURE_STORE_SILENT`` while the secure store has not answered since the start, whose
   other modules get ``WHILE_THE_KEY_IS_UNREAD`` (D-885).
@@ -64,11 +64,12 @@ the key is unread."""
 class SilentSecureStore:
     """The trusted clock of a module that may not date anything while the key is unread.
 
-    A founded computer whose secure store has not answered since the start holds a key that the
-    core cannot read, and every record must name that key (D-580). This clock refuses with the
-    secure store's own error, which the local API answers with 503 ``SecureStoreUnavailable``, so
-    the window names the secure store as the cause, never the time (D-885). The core reads the
-    key again before the next call and composes the services with it once the store answers.
+    A computer of an organisation whose secure store has not answered since the start holds a key
+    that the core cannot read, and every record must name that key (D-580). This clock refuses
+    with the secure store's own error, which the local API answers with 503
+    ``SecureStoreUnavailable``, so the window names the secure store as the cause, never the time
+    (D-885). The core reads the key again before the next call and composes the services with it
+    once the store answers.
     """
 
     _REFUSAL: Final = "the secure store has not given this computer's key since the start"
@@ -94,8 +95,8 @@ BEFORE_A_KEY: Final = NoTrustedTime()
 """The clock of every module but Synchronisation and membership before this computer holds a key.
 
 A record names its computer's key (D-580), so an act of another module answers 503 until a
-founding makes the key; a sign-up's key counts once ``this_computer`` reads it. Synchronisation
-and membership reads the trusted time before then, since its founding and its sign-up date the
+founding or a sign-up makes the key, which ``this_computer`` then reads. Synchronisation and
+membership reads the trusted time before then, since its founding and its sign-up date the
 records that make the key."""
 
 WHILE_THE_KEY_IS_UNREAD: Final = SilentSecureStore()

@@ -267,10 +267,12 @@ export interface CoreSetup {
   takeRefusal: Schemas['TakeBatchRefusal']['exception'] | undefined;
   /** What `get_take_result` answers at each read; the last answer repeats. */
   takeResults: readonly Schemas['TakeResult'][];
-  /** The room above the 2 GB floor, in bytes. */
+  /** The room above the 2 GB floor, in bytes; `take_batch` refuses media that exceed it. */
   freeAboveFloor: number;
   /** The size of one batch's media, by identifier; others take 0.6 GB. */
   mediaSizes: Readonly<Record<string, number>>;
+  /** Whether `get_offer_counts` fails, so the screen knows only the batches on its list. */
+  countsUnknown: boolean;
   /** Whether the names of the surveys and cameras cannot be read, so rows show what they have. */
   namesUnknown: boolean;
   /** The media of the new assignment that have not arrived: their sequences and their bytes. */
@@ -290,8 +292,10 @@ export function mainFlowSetup(): CoreSetup {
     cloudDown: false,
     takeRefusal: undefined,
     takeResults: ['Counted'],
-    freeAboveFloor: Math.round(1.1 * GIB),
+    // Rounded up to a whole byte, because the screen cuts a room figure down and would read 1,0 GB.
+    freeAboveFloor: Math.ceil(1.1 * GIB),
     mediaSizes: {},
+    countsUnknown: false,
     namesUnknown: false,
     // A third of the 0.6 GB has not arrived, as frame 48:2109 draws «0,4 de 0,6 GB».
     mediaToCome: { sequences: 8, bytes: Math.round(0.2 * GIB) },
@@ -430,7 +434,9 @@ export class BatchesCore implements LocalApi {
         return done(setup.reviewOffers);
       }
       case '/annotation/get_offer_counts':
-        return done(countsOf(setup.offers));
+        return setup.countsUnknown
+          ? refused(503, { exception: 'CloudStoreUnavailable' })
+          : done(countsOf(setup.offers));
       case '/annotation/get_room_check': {
         const batch = String(input['batch']);
         return done({
@@ -444,6 +450,11 @@ export class BatchesCore implements LocalApi {
         }
         if (setup.takeRefusal !== undefined) {
           return refused(409, { exception: setup.takeRefusal });
+        }
+        // The real core refuses media that exceed the room above the floor, and takes media
+        // that fill it exactly (UC-01 E5).
+        if ((setup.mediaSizes[String(input['batch'])] ?? DEFAULT_MEDIA) > setup.freeAboveFloor) {
+          return refused(409, { exception: 'NoRoomForBatchMedia' });
         }
         this.#taken = setup.offers.find((offer) => offer.batch === input['batch']);
         this.#takenReview = setup.reviewOffers.find((offer) => offer.batch === input['batch']);

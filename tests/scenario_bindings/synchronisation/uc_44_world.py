@@ -15,9 +15,9 @@ operations that its row names, and a Then step reads a query or the state that a
 changes nothing (D-1047). Every person, account and organisation is invented (D-1082).
 """
 
-import datetime as dt
 import hashlib
 import re
+from collections import defaultdict
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
@@ -26,13 +26,11 @@ from typing import Final, NoReturn, Self
 
 import pytest
 
-from pacha.shared_kernel.bus import Arrival
 from pacha.shared_kernel.dtos import (
     FoundingDetails,
     NetworkDriveLogin,
     OrganisationFound,
     PersonData,
-    RecordFileRef,
     SharedFolder,
     SignUpRequest,
     SignUpResult,
@@ -41,13 +39,10 @@ from pacha.shared_kernel.dtos import (
 from pacha.shared_kernel.enumerations import (
     DiskLockAdvice,
     DiskLockState,
-    FolderKind,
     InterfaceLanguage,
     KeyState,
     Role,
     StorageKind,
-    SynchronisationScope,
-    SynchronisationTrigger,
 )
 from pacha.shared_kernel.identifiers import (
     ComputerKeyId,
@@ -61,7 +56,7 @@ from pacha.shared_kernel.record_files import (
     FirstLine,
     write_record_file,
 )
-from pacha.shared_kernel.records import Record, Verdict, encode_record, fingerprint_of
+from pacha.shared_kernel.records import Record, encode_record
 from pacha.shared_kernel.values import ArrivalKey
 from pacha.synchronisation.domain import SHARED_FOLDER, folder_name_of
 from pacha.synchronisation.records import (
@@ -75,6 +70,7 @@ from pacha.synchronisation.records import (
 )
 from pacha.synchronisation.store import MembershipRows
 from tests.acceptance.steps.scenario import PENDING, Keyword, Step
+from tests.scenario_bindings.synchronisation.uc_44_exchange import StampedFiles, WorldExchange
 from tests.support.computers import arrive
 from tests.support.founding import CLIENT, PLACE, SHARED, FoundingWorld, founding_world
 from tests.support.key_registrations import keep_arrived_in_file, keep_waiting_records
@@ -152,8 +148,9 @@ _NEW_LAPTOP: Final = "new laptop"
 """The name that the world gives a person's second computer (UC-44 V4)."""
 
 # What a pending step waits for, when steps of several parts wait for one task (D-1114).
-FIRST_EXCHANGE: Final = (
-    "task S-JOIN (#712), whose first exchange of the shared folder ends a computer's sign-up"
+ADDED_COMPUTER: Final = (
+    "the first exchange of a computer that a member adds, which register_computer_key does not run"
+    " and no task on the board builds (an open point of the design page)"
 )
 WRITER: Final = (
     "P3 of countersign_key_registration, the check that the registration's writer is the contact"
@@ -242,102 +239,6 @@ def wait(found: re.Match[str], reason: str) -> NoReturn:
     pytest.skip(f"{PENDING} the UC-44 step «{found.string}» waits for {reason}")
 
 
-@dataclass
-class StampedFiles:
-    """The record files that reached the shared folder, each with its file's later notary stamp.
-
-    The list grows as the computers send, so the class is no frozen value (Robust Python, Ch. 9).
-
-    Attributes:
-        files: Each file's later stamp and its records, in the order the files reached the store.
-    """
-
-    files: list[tuple[dt.datetime, tuple[Record, ...]]] = field(default_factory=list)
-
-
-class WorldExchange:
-    """The exchange of one computer of the world, behind the protocol that ``synchronise`` runs.
-
-    A run sends the records that wait in the computer's outbox as one file, which the notaries
-    stamp at the instant of the computer's trusted clock. The run then lands, as counted, every
-    file that the computer has not received yet, its own included, and catches the bus up, as
-    the exchange does once a file passes the arrival check (D-370, D-1091). The fake stands in for
-    the exchange through its protocol (C12 of D-1066); the scenarios of UC-10 run the real one,
-    with its signatures and its checks.
-    """
-
-    def __init__(self, files: StampedFiles, computer: Callable[[], FoundingWorld]) -> None:
-        """Make the exchange of one computer over the world's shared folder.
-
-        Args:
-            files: The files of the shared folder, which every computer of the world reads.
-            computer: Gives the computer, which the world opens after its exchange.
-        """
-        self._files = files
-        self._computer = computer
-        self._received = 0
-
-    def run(
-        self, member: PersonId, trigger: SynchronisationTrigger, scope: SynchronisationScope
-    ) -> None:
-        """Send the computer's waiting records as one stamped file, then receive every new file.
-
-        Args:
-            member: The person who synchronises.
-            trigger: What starts the exchange.
-            scope: Whether it carries media too.
-        """
-        del member, trigger, scope  # The world's computers exchange records of one folder only.
-        computer = self._computer()
-        sent = computer.outbox.records_for(SHARED)
-        if sent:
-            self._files.files.append((computer.clock.now(), tuple(sent)))
-            computer.outbox.remove(sent)
-        for stamp, carried in self._files.files[self._received :]:
-            computer.arrivals.land(*(_counted_at(record, stamp) for record in carried))
-        self._received = len(self._files.files)
-        computer.bus.catch_up()
-
-    def remove_misplaced_copy(
-        self, coordinator: PersonId, misplaced_copy: RecordFileRef, found_in: FolderKind
-    ) -> None:
-        """Fail, since the world's shared folder holds no misplaced copy (UC-10 E16).
-
-        Raises:
-            AssertionError: Always.
-        """
-        del coordinator, misplaced_copy, found_in  # No copy is removed.
-        message = "the UC-44 world keeps one folder, so no copy can be misplaced"
-        raise AssertionError(message)
-
-    def pack_bundles(self, coordinator: PersonId) -> None:
-        """Fail, since the world packs no weekly bundle (UC-10 V4).
-
-        Raises:
-            AssertionError: Always.
-        """
-        del coordinator  # No bundle is packed.
-        message = "the UC-44 world packs no weekly bundle; the scenarios of UC-10 V4 pack them"
-        raise AssertionError(message)
-
-    def packs_for(self, member: PersonId) -> bool:
-        """Pack nothing, since the scenarios of UC-10 V4 pack the weeks with the real exchange.
-
-        Returns:
-            False.
-        """
-        del member  # No computer of the world packs.
-        return False
-
-
-def _counted_at(record: Record, stamp: dt.datetime) -> Arrival:
-    """Give the arrival of a record that counts, in a file with that later stamp (D-371)."""
-    counted = record.model_copy(update={"verdict": Verdict.COUNTS})
-    return Arrival(
-        ArrivalKey(stamp, record.identifier), counted, fingerprint_of(encode_record(record))
-    )
-
-
 class SignUpWorld:  # pylint: disable=too-many-instance-attributes,too-many-public-methods  # The steps of every part share it.
     """The computers of one scenario of UC-44, and what their steps remember.
 
@@ -369,7 +270,9 @@ class SignUpWorld:  # pylint: disable=too-many-instance-attributes,too-many-publ
         self._shared: dict[str, list[SharedFolder]] = {}
         self._locales: dict[str, str] = {}
         self._other: OtherOrganisation | None = None
-        self._files = StampedFiles()
+        # The shared folder of each organisation, by the folder that holds it (D-776).
+        self._files: dict[str | None, StampedFiles] = defaultdict(StampedFiles)
+        self._exchanges: dict[str, WorldExchange] = {}
         self.people: dict[str, PersonId] = {}
         self.join_code = ""
         self.found: dict[str, list[OrganisationFound]] = {}
@@ -528,8 +431,8 @@ class SignUpWorld:  # pylint: disable=too-many-instance-attributes,too-many-publ
         """Sign a person up with «Red Bosque Seco» on her own computer, through a core of its own.
 
         Her computer runs one core for each organisation, over its one secure store, login and
-        clock (task SH-ORGS, #545). Until task S-JOIN (#712) lands, the world hands Iván's records
-        to the new core, as ``copy_records`` does for «Fundación Monte Sol».
+        clock (task SH-ORGS, #545). The world hands Iván's records to the new core before the form
+        opens, as ``copy_records`` does for «Fundación Monte Sol».
 
         Args:
             name: The person's first name; her computer has joined «Fundación Monte Sol».
@@ -611,7 +514,7 @@ class SignUpWorld:  # pylint: disable=too-many-instance-attributes,too-many-publ
         laptop.disk_lock.offered = offered
         return laptop
 
-    def computer(self, name: str) -> FoundingWorld:
+    def computer(self, name: str, *, cloud: FakeCloudStore | None = None) -> FoundingWorld:
         """Give a person's own computer, which opens at its first use.
 
         The computer reads Celia's cloud store, and its scripted storage signs the person in
@@ -619,6 +522,8 @@ class SignUpWorld:  # pylint: disable=too-many-instance-attributes,too-many-publ
 
         Args:
             name: The person's first name.
+            cloud: The store that the computer reads from its first use on, such as a copy of an
+                earlier state; None for Celia's store.
 
         Returns:
             The computer.
@@ -628,7 +533,7 @@ class SignUpWorld:  # pylint: disable=too-many-instance-attributes,too-many-publ
             console = ConsoleScript(
                 accounts={CLIENT.client_id: account}, shared=self._shares_of(name)
             )
-            self._open(name, console, locale=self._locales.get(name, "en_US"))
+            self._open(name, console, locale=self._locales.get(name, "en_US"), cloud=cloud)
         return self._computers[name]
 
     def new_laptop(self, name: str) -> FoundingWorld:
@@ -668,10 +573,10 @@ class SignUpWorld:  # pylint: disable=too-many-instance-attributes,too-many-publ
     def copy_records(self, name: str, *, laptop: FoundingWorld | None = None) -> None:
         """Land Celia's records on a person's computer, arrived and counted.
 
-        Task S-JOIN (#712) gives a joining computer its first exchange of the shared folder. Until
-        it lands, the world hands Celia's records over, so the computer holds the organisation
-        that the sign-up's form and result read. Her second computer also receives the records of
-        her sign-up on the first, which that exchange would bring (UC-44 V4.1).
+        The sign-up's form reads the organisation and its commitment from this computer's rows,
+        and the first exchange of the shared folder ends the sign-up, so the world hands Celia's
+        records over before the form opens. Her second computer registers its key without an
+        exchange, so it also receives the records of her sign-up on the first (UC-44 V4.1).
 
         Args:
             name: The person's first name.
@@ -681,7 +586,7 @@ class SignUpWorld:  # pylint: disable=too-many-instance-attributes,too-many-publ
             arrive(self.computer(name), *self.waiting(CELIA))
             return
         arrive(laptop, *self.waiting(CELIA))
-        arrive(laptop, *self.waiting(name))
+        arrive(laptop, *self.made_on(self.computer(name)))
 
     def sign_up(self, name: str, display_name: str, *, full_name: str | None = None) -> None:
         """Sign a person up, accepting the commitment, with the full name a coordinator recorded.
@@ -697,6 +602,7 @@ class SignUpWorld:  # pylint: disable=too-many-instance-attributes,too-many-publ
         """
         laptop = self.computer(name)
         account = INVITEES[name].account
+        self._send_celias_records()
         _sign_up_on(
             laptop, account, self.organisation, COMMITMENT, display_name, full_name=full_name
         )
@@ -725,12 +631,12 @@ class SignUpWorld:  # pylint: disable=too-many-instance-attributes,too-many-publ
         """
         laptop = self.computer(name) if laptop is None else laptop
         coordinator, member = self._computers[by], self.member_computer()
-        deliver(laptop, coordinator)
-        deliver(laptop, member)
+        made = self.made_on(laptop)
+        coordinator.bus.hand_on_waiting(made)
+        member.bus.hand_on_waiting(made)
         # The registration reaches the coordinator's computer in the first file of the new key,
         # which waits there until a coordinator's computer countersigns the key (UC-10 V6).
         held = key_of(laptop, self.people[name])
-        made = laptop.outbox.records_for(SHARED)
         registration = [record for record in made if record.type == COMPUTER_KEY_REGISTRATION]
         keep_waiting_records(coordinator.own, held, registration, coordinator.clock)
         key, signer = held.computer_key, self._key_here(by)
@@ -800,6 +706,51 @@ class SignUpWorld:  # pylint: disable=too-many-instance-attributes,too-many-publ
         """
         return list(self._computers[name].outbox.records_for(SHARED))
 
+    def made_on(self, computer: FoundingWorld) -> list[Record]:
+        """List every record that a computer made, those that it sent and those that wait.
+
+        A sign-up ends with an exchange, so its records leave the outbox at once (UC-44 main.4).
+
+        Args:
+            computer: A computer of this world.
+
+        Returns:
+            The records, in the order they were made.
+        """
+        (name,) = [label for label, opened in self._computers.items() if opened is computer]
+        return [*self._exchanges[name].sent, *computer.outbox.records_for(SHARED)]
+
+    def holds_the_shared_folder(self, name: str) -> bool:
+        """Tell whether a person's computer received every file of the shared folder.
+
+        ``copy_records`` lands Celia's records under stamps of its own, so a record under the
+        stamp of its file came through the exchange.
+
+        Args:
+            name: The person's first name.
+
+        Returns:
+            True when each record of each file lies in the computer's history under that stamp.
+        """
+        held = self.computer(name).arrivals.arrivals
+        files = self._files[ROOT].files
+        return bool(files) and all(
+            ArrivalKey(stamp, record.identifier) in held
+            for stamp, carried in files
+            for record in carried
+        )
+
+    def _send_celias_records(self) -> None:
+        """Put the file of Celia's new records into the shared folder, as her exchange does.
+
+        Her records also stay in her outbox, where the steps of other flows read them.
+        """
+        folder = self._files[ROOT]
+        sent = {record.identifier for _, carried in folder.files for record in carried}
+        new = tuple(r for r in self.waiting(CELIA) if r.identifier not in sent)
+        if new:
+            folder.files.append((self.office.clock.now(), new))
+
     def signed_up_person(self, name: str) -> PersonId:
         """Give the person whom a computer's own sign-up created, from her waiting Person record.
 
@@ -811,7 +762,7 @@ class SignUpWorld:  # pylint: disable=too-many-instance-attributes,too-many-publ
         """
         (person,) = {
             read_body(PersonBody, record).person
-            for record in self.waiting(name)
+            for record in self.made_on(self._computers[name])
             if record.type == PERSON
         }
         return person
@@ -856,6 +807,7 @@ class SignUpWorld:  # pylint: disable=too-many-instance-attributes,too-many-publ
         if cloud is None and name != CELIA:
             # Celia's founding makes the store, and every core that names no other store reads it.
             cloud = self.office.cloud
+        exchange = WorldExchange(self._files[root], lambda: self._computers[name])
         opened = self._stack.enter_context(
             founding_world(
                 folder,
@@ -865,10 +817,10 @@ class SignUpWorld:  # pylint: disable=too-many-instance-attributes,too-many-publ
                 organisation_root=root,
                 console=console,
                 clock=None if beside is None else beside.clock,
-                exchange=WorldExchange(self._files, lambda: self._computers[name]),
+                exchange=exchange,
             )
         )
-        self._computers[name] = opened
+        self._computers[name], self._exchanges[name] = opened, exchange
         return opened
 
 

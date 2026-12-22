@@ -239,7 +239,8 @@ TABLES: Final = Tables(
             'CREATE TABLE "organisation_folder" (\n'
             "  -- int: always 1, since a computer has one folder\n"
             '  "id" INTEGER NOT NULL PRIMARY KEY,\n'
-            '  "root" TEXT NOT NULL -- str: the path of «PACHA · name» in the store\n'
+            '  "root" TEXT NOT NULL, -- str: the path of «PACHA · name» in the store\n'
+            '  "founder_key" TEXT -- Optional[str]: the founder\'s public key, if she joined\n'
             ") STRICT"
         ),
         (
@@ -437,6 +438,7 @@ TABLES: Final = Tables(
         ('CREATE INDEX "person_by_full_name"\n  ON "person" ("full_name")'),
         ('CREATE INDEX "person_by_organisation"\n  ON "person" ("organisation")'),
         ('CREATE INDEX "record_by_superseded_record"\n  ON "record" ("superseded_record")'),
+        ('CREATE INDEX "record_by_type_arrived_at"\n  ON "record" ("type", "arrived_at")'),
         ('CREATE INDEX "reused_record_by_identifier"\n  ON "reused_record" ("identifier")'),
         ('CREATE INDEX "role_grant_by_person"\n  ON "role_grant" ("person")'),
         ('CREATE INDEX "weights_file_by_model"\n  ON "weights_file" ("model")'),
