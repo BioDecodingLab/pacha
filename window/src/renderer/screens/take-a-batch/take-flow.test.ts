@@ -26,6 +26,7 @@ import {
   periodWords,
   reasonsFor,
   reviewOrder,
+  roomWords,
   selectedOf,
   selectedReview,
   sizeWords,
@@ -143,6 +144,18 @@ describe('sizeWords', () => {
         expect(sizeWords(bytes)).toMatch(/^(\d+ MB|\d+,\d GB)$/u);
       }),
     );
+  });
+});
+
+describe('roomWords', () => {
+  const GIB = 1024 ** 3;
+
+  it.each([
+    [Math.round(1.06 * GIB), '1,0 GB'],
+    [2 * GIB, '2,0 GB'],
+    [30 * 1024 ** 2 - 1, '29 MB'],
+  ])('cuts %s bytes down to «%s»', (bytes, words) => {
+    expect(roomWords(bytes)).toBe(words);
   });
 });
 

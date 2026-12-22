@@ -71,6 +71,9 @@ const MIB = 1024 ** 2;
 const EASY_BELOW = 1 / 3;
 const MEDIUM_BELOW = 2 / 3;
 
+/** The free space that PACHA keeps on this computer; below it no media arrive (D-593). */
+const ROOM_FLOOR = 2 * GIB;
+
 /** The criteria that the recommendation applies, in the order of UC-01 main flow, step 2. */
 export type Criterion = NonNullable<BatchOffer['recommended_by']>;
 
@@ -139,6 +142,19 @@ export function sizeWords(bytes: number): string {
   return `${(bytes / GIB).toFixed(1).replace('.', ',')} GB`;
 }
 
+/**
+ * Writes a figure of free room, cut down to the unit that it reads in and never rounded up, so
+ * «de hasta 1,0 GB» names a size that fits.
+ *
+ * @param bytes - The room, at least zero.
+ * @returns For example «1,0 GB» for 1.06 GB of room.
+ */
+export function roomWords(bytes: number): string {
+  // The step of the unit: a megabyte, or a tenth of a gigabyte where `sizeWords` changes to it.
+  const step = bytes < GIB / 10 ? MIB : GIB / 10;
+  return sizeWords(Math.floor(bytes / step) * step);
+}
+
 /** How much of an assignment's media has reached this computer, in bytes. */
 export interface MediaArrival {
   /** The size of the batch's media. */
@@ -196,6 +212,52 @@ export function arrivalWords(arrival: Pick<MediaArrival, 'arrived' | 'total'>): 
  */
 export function nightPercent(share: number): number {
   return Math.min(100, Math.max(0, Math.round(share * 100)));
+}
+
+/**
+ * What the computer lacks for a batch's media (UC-01 E5). With no room above the floor she must
+ * free room first, and with some room she may also take a smaller batch that fits.
+ */
+export type Shortage =
+  | { readonly kind: 'no-room'; readonly needs: number }
+  | {
+      readonly kind: 'some-room';
+      /** The size of the batch's media. */
+      readonly needs: number;
+      /** The room above the floor, which is the largest batch that fits. */
+      readonly above: number;
+      /** The free space of the computer. */
+      readonly free: number;
+      /** The bytes of the media that would not arrive. */
+      readonly short: number;
+    };
+
+/**
+ * Tells what the computer lacks for a batch's media, from the core's room check.
+ *
+ * The core gives the room above the 2 GB and never a figure below zero, so while some room is
+ * free the free space is that room plus the 2 GB. Room under one megabyte counts as none, and a
+ * shortfall under one megabyte counts as one, so the dialog never states a figure of 0 MB.
+ *
+ * @param room - What `get_room_check` answered for the batch.
+ * @returns The shortage, or undefined when the media fit; media equal to the room fit, as
+ *   `take_batch` rules.
+ */
+export function shortageOf(room: Schemas['RoomCheck']): Shortage | undefined {
+  const { media_size: needs, free_above_floor: above } = room;
+  if (needs <= above) {
+    return undefined;
+  }
+  if (above < MIB) {
+    return { kind: 'no-room', needs };
+  }
+  return {
+    kind: 'some-room',
+    needs,
+    above,
+    free: above + ROOM_FLOOR,
+    short: Math.max(needs - above, MIB),
+  };
 }
 
 /** The three classes of difficulty that the core's share maps to. */

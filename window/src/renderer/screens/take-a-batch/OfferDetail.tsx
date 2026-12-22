@@ -21,6 +21,7 @@ import {
   nightPercent,
   periodWords,
   reasonsFor,
+  roomWords,
   sizeWords,
 } from './take-flow.ts';
 import {
@@ -115,7 +116,7 @@ export function OfferDetail({ offer, names, room, busy, onTake }: OfferDetailPro
           <Figure label={DETAIL.people}>{peopleDetail(offer.people_count)}</Figure>
           <Figure
             label={DETAIL.room}
-            note={room === undefined ? undefined : roomLeft(sizeWords(room.free_above_floor))}
+            note={room === undefined ? undefined : roomLeft(roomWords(room.free_above_floor))}
           >
             {room === undefined ? '—' : sizeWords(room.media_size)}
           </Figure>

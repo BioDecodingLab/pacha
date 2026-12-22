@@ -190,7 +190,7 @@ describe('readMediaWait', () => {
     expect(wait).toStrictEqual({
       sequences_waiting: 8,
       room_needed: Math.round(0.2 * 1024 ** 3),
-      free_above_floor: Math.round(1.1 * 1024 ** 3),
+      free_above_floor: Math.ceil(1.1 * 1024 ** 3),
     });
     expect(core.calls).toStrictEqual([
       {
