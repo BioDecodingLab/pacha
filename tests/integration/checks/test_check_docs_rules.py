@@ -196,7 +196,14 @@ def _run(folder: Path, setup: Setup) -> Outcome:
     tools = _install_stand_ins(folder)
     out = folder / "out"
     out.mkdir()
-    environment = dict(repository.environment) | {
+    # A test inherits the variables of the process that runs it, and a coder's whole run of
+    # scripts/check.sh sets PACHA_PR_BODY_FILE. The run therefore drops the inherited value, and
+    # only a case that names a body file sets the variable again (D-1119).
+    environment = {
+        name: value
+        for name, value in repository.environment.items()
+        if name != "PACHA_PR_BODY_FILE"
+    } | {
         "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}",
         "PYTHON": sys.executable,
         "PYTHONPATH": str(REPOSITORY),
@@ -255,6 +262,17 @@ def test_a_branch_with_clean_pages_and_no_pull_request_passes_and_reads_only_the
     assert outcome.status == 0
     assert "no pull request carries this commit, so only docs/ is read" in outcome.output
     assert not outcome.body_read
+
+
+def test_a_case_without_a_body_file_ignores_the_variable_of_the_run_around_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PACHA_PR_BODY_FILE", str(tmp_path / "missing.md"))
+
+    outcome = _run(tmp_path, Setup({}))
+
+    assert outcome.status == 0
+    assert "no pull request carries this commit, so only docs/ is read" in outcome.output
 
 
 def test_the_lookup_asks_for_the_branchs_pull_request_and_then_for_the_one_headed_by_the_commit(
