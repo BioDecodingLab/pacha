@@ -676,8 +676,12 @@ class ReviewBatchHandler:
         # the file before the batch's record does, so the flag is read after this write.
         self._rows.insert(record, coordinators_only=False)
         self._connection.execute(
-            "INSERT OR IGNORE INTO review_batch (id, is_experts_check, cut_by) VALUES (?, ?, NULL)",
-            (str(record.identifier), int(bool(record.body["is_experts_check"]))),
+            "INSERT OR IGNORE INTO review_batch (id, is_experts_check, cut_by) VALUES (?, ?, ?)",
+            (
+                str(record.identifier),
+                int(bool(record.body["is_experts_check"])),
+                record.body["cut_by"],
+            ),
         )
         refresh_coordinators_only(self._connection, record.identifier)
 
