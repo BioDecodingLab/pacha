@@ -365,6 +365,24 @@ def test_the_surest_proposal_wins_and_a_tie_goes_to_the_smaller_model_then_value
     assert best_proposal([]) is None
 
 
+def test_a_field_view_names_the_row_of_every_animal_that_it_merges() -> None:
+    rows = [_row(FieldState.OPEN, 1), _row(FieldState.FINAL, 0)]
+
+    view = field_view(
+        FIELD,
+        rows,
+        [],
+        [],
+        NAMES,
+        restricted=False,
+        reader_is_expert=True,
+        still_to_answer=False,
+        coordinator=COORDINATOR,
+    )
+
+    assert view.fields_of_a_sequence == {each.row for each in rows}
+
+
 def test_a_field_with_a_row_for_each_animal_is_final_only_when_every_row_is() -> None:
     assert merged_state([FieldState.FINAL, FieldState.FINAL]) is FieldState.FINAL
     assert merged_state([FieldState.FINAL, FieldState.UNANNOTATED]) is FieldState.OPEN

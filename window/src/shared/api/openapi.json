@@ -18713,6 +18713,15 @@
             "title": "Field",
             "type": "string"
           },
+          "fields_of_a_sequence": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Fields Of A Sequence",
+            "type": "array",
+            "uniqueItems": true
+          },
           "reasons": {
             "items": {
               "$ref": "#/components/schemas/ReviewReason"
@@ -18730,6 +18739,7 @@
         },
         "required": [
           "field",
+          "fields_of_a_sequence",
           "state",
           "answer_count",
           "answers_agree",

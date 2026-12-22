@@ -562,6 +562,7 @@ def field_view(  # noqa: PLR0913  # pylint: disable=too-many-arguments,too-many-
     blind_expert = reader_is_expert and not (final or shown)
     return FieldView(
         field=field,
+        fields_of_a_sequence=frozenset(row.row for row in rows),
         state=state,
         answer_count=len(counted),
         answers_agree=None if blind_expert else answers_agree(counted),
