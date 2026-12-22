@@ -478,13 +478,6 @@ def test_a_filter_that_waits_for_the_answers_stops_the_proposal(world: Partition
         world.service.get_partition_proposal(_ALMA, _lock(world), _request(filters=filters))
 
 
-def test_a_review_request_waits_for_the_review_queue(world: PartitionWorld) -> None:
-    """The cut of review batches is for the task that builds the queue's reads."""
-    review = _scope().model_copy(update={"kind": BatchKind.REVIEW})
-    with pytest.raises(NotImplementedError, match="review"):
-        world.service.get_partition_proposal(_ALMA, _lock(world), _request(scope=review))
-
-
 def test_the_held_sequences_show_their_batch_with_its_progress(world: PartitionWorld) -> None:
     """Four sequences held by one open batch, one of them Final, give 4 and a progress of 1 of 4."""
     sequences = _sequences(world)[:4]

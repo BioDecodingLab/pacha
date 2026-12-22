@@ -324,7 +324,7 @@ The code decides the following points that the design leaves open. The planner m
 | Readable code | Survey code, creation day in UTC and the last four characters of the batch identifier ([D-348](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | Difficulty | The proposal's share from 0 to 1 gives the class easy, medium or hard by thirds, since no decision gives band edges ([D-328](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | Override and rank | `ProposedBatch` carries no marker for an overridden difficulty and no rank for each sequence of a prioritised set, so Q5 and Q10 of `accept_partition` wait for a field in the data class. |
-| Species group | A review batch keeps the group's name in its record and leaves `cut_by` empty, since the data class carries the name as text. |
+| Species group | The record keeps the group's name and, in `cut_by`, the identifier of the group with that name, or none when no group has it (A110). A batch's summary reads the name of the group that `cut_by` identifies. |
 | Abandoning twice | A lock that ended leaves nothing to remove, and the window still drops the proposal ([UC-06 V4](../use-cases/UC-06.md)). |
 | Proposal on this computer | No step of the contracts keeps a proposal on this computer, so `drop_proposal` finds nothing to drop, and the window drops the proposal that it shows ([UC-06 V4.2](../use-cases/UC-06.md)). |
 | Coordinators only | An annotation batch is for coordinators only when any field it asks is kept to them. A review batch is for coordinators only when any field it holds is kept to them, whichever of its records arrives first ([D-1021](../decisions.md#phase-2-requirements-september-to-november-2026)). |
@@ -816,7 +816,6 @@ The acceptance scenarios of these queries run up to the step whose operation has
 | UC-16 E6 | «PACHA tells Hanna, Nadia, Wilma, Oskar V. and the coordinators» | A reaction of the Desktop shell to `record_answer`, which gives it none. |
 | UC-16 E9 | «Greta consults a night sequence» | `get_sequence_view` (task Q-A12, #206) and `open_field_answers` (task A11, #159). |
 | [UC-01](../use-cases/UC-01.md) V1 | ««Venado» leads on that field by 4.04 points» | A calibration that learns each person's reliability, since the rule counts a role's starting reliability until then ([D-695](../decisions.md#phase-2-requirements-september-to-november-2026), [D-940](../decisions.md#consensus-and-review)). |
-| [UC-06](../use-cases/UC-06.md) V5 | «Alma asks for review batches of the survey by species group» | The cut of the review queue into review batches: `get_partition_proposal` refuses a review scope, and no open task builds it. |
 
 ## How a coordinator changes the consensus rule
 
@@ -1038,7 +1037,7 @@ The following table lists what the code decides beyond the design ([D-1114](../d
 | Other losses | Every act loses to a batch that is no longer open. A deletion or a change also loses to an assignment that holds the batch and to an answer that arrived first, and a freeing to an answer on one of the sequences it frees. |
 | A move into another batch | The contract creates no membership in the receiving batch, so the move writes new memberships there, with the ranks the sequences had, under the same act ([D-513](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | Ranks and difficulty | A new batch keeps the rank of each sequence. A proposal carries no difficulty override, as in `accept_partition`, so none passes on. |
-| Review batches | A review batch splits or merges by its held fields, and its new batches keep no species group because the file keeps none. A move and a take-out concern annotation batches only. |
+| Review batches | A split or a merge carries the held fields, and two review batches merge only when they ask the same fields ([D-513](../decisions.md#phase-2-requirements-september-to-november-2026)). A new batch keeps the group that all the old batches share, else none, and a move or a take-out concerns annotation batches only. |
 | Domain signatures | `Batch.delete` and `Batch.cancel` take the trusted time and what the service read, since a domain class never reads the clock ([D-371](../decisions.md#records-and-trust)). `Discard.create` names answers by identifier, and `AnnotationBatch.free` and `free_unanswered` take the memberships as an argument, since the batch keeps only its set of sequences, and `free_unanswered` also takes the open assignments that a freeing of every sequence closes. |
 | Parts of a split or a merge | `parts_of` refuses parts that do not hold the sequences of the batches exactly once, a split of fewer than two parts, a merge of fewer than two batches and an empty part. The contract says nothing of the parts, which the coordinator's screen builds, and a part that lost or doubled a sequence would break [I-27](../domain-model/annotation.md#rules). |
 | Nothing left to free | `free_unanswered_sequences` raises `ValueError` when every sequence has an answer, and writes nothing. The contract states no such precondition and its Q1 has no guard, but a freeing of no sequence ends no membership and still tells the people who hold the batch. |
@@ -1220,15 +1219,15 @@ The fourteen queries of UC-06 read Annotation's own file and, through `Partition
 | Query | What it reads |
 |---|---|
 | `get_last_batch_size` | The size of the request that `accept_partition` last kept for the coordinator and kind on this computer. Before the first, 100 sequences for an annotation partition ([D-498](../decisions.md#phase-2-requirements-september-to-november-2026)) and 30 doubtful fields for a review partition (UC-06 V5.2). |
-| `list_askable_fields` | Each open field, the sequences where it is Final, and its refusal: `FinalEverywhere`, or `Restricted` for a field kept to the coordinators, for one that they share with experts and specialists and for one that depends on either ([D-360](../decisions.md#phase-2-requirements-september-to-november-2026), [D-955](../decisions.md#privacy-and-storage)). It raises `NothingCanEnterBatch` when nothing of the scope can enter. |
+| `list_askable_fields` | Each open field, the sequences where it is Final, and its refusal: `FinalEverywhere`, or `Restricted` for a field kept to the coordinators, for one that they share with experts and specialists and for one that depends on either ([D-360](../decisions.md#phase-2-requirements-september-to-november-2026), [D-955](../decisions.md#privacy-and-storage)). It raises `NothingCanEnterBatch` when nothing of the scope can enter, and judges each waiting doubtful field of a review scope by the causes of the review cut. |
 | `list_scope_locks`, `get_lock_conflict` | The locks of other coordinators that hold now, the earliest first, each with the levels of its scope that share a sequence with the request. |
-| `get_batch_size_range` | 1 to the sequences of the scope, or to the doubtful fields that wait in it. |
-| `get_partition_proposal`, `get_adjusted_proposal` | The scope, the facts of its sequences, the open batches that hold them and the rows of each asked field; the second only the facts of the proposal's sequences. |
-| `list_left_out_groups`, `get_held_sequences` | The same classification of the scope, and the open annotation batches that hold sequences of it. |
+| `get_batch_size_range` | 1 to the sequences of the scope, or to the doubtful fields that wait in it. A doubtful field with two reasons counts once ([UC-06 E4](../use-cases/UC-06.md), [D-508](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| `get_partition_proposal`, `get_adjusted_proposal` | The scope, the facts of its sequences, the open batches that hold them and the rows of each asked field; the second only the facts of the proposal's sequences. A review request reads the review queue, the doubtful fields that open review batches hold and the species named on each track. |
+| `list_left_out_groups`, `get_held_sequences` | The same classification of the scope, and the open annotation batches that hold sequences of it. For a review request, the open review batches that hold doubtful fields of the scope, and the sequences of those fields. |
 | `get_partition_result`, `list_created_batches`, `list_waiting_sequences` | The batches that one acceptance made, their members, held fields and field rows. |
-| `get_review_reminder`, `get_reopened_fields_reminder` | The review queue's waiting entries; the fields that a discarded answer left not Final on sequences that no open batch holds. |
+| `get_review_reminder`, `get_reopened_fields_reminder` | The doubtful fields that wait and that no open review batch holds, each counted once. The fields that a discarded answer left not Final on sequences that no open batch holds. |
 
-The proposal classifies each sequence of the scope once, under the first cause that fits, in the following order ([UC-06 E1](../use-cases/UC-06.md)):
+An annotation proposal classifies each sequence of the scope once, under the first cause that fits, in the following order ([UC-06 E1](../use-cases/UC-06.md)):
 
 1. The period or a filter leaves it out.
 2. An open annotation batch holds it.
@@ -1237,7 +1236,7 @@ The proposal classifies each sequence of the scope once, under the first cause t
 5. A coordinator withdrew it.
 6. Every field she asked is Final or waits in the review queue for the experts ([D-692](../decisions.md#phase-2-requirements-september-to-november-2026)).
 
-A sequence that enters is cut by card, by station or at random, in the camera's order, so that the last batch of a group keeps the rest: 260 sequences at a size of 100 give batches of 100, 100 and 60. A released prioritised set is cut in rank order, and each batch takes the best rank among its sequences as its priority, recalculated after every merge, move or split. A field brings the fields it depends on, in turn, wherever they are not Final ([D-805](../decisions.md#phase-2-requirements-september-to-november-2026)). A medium with no usable time counts as neither day nor night ([D-981](../decisions.md#phase-2-requirements-september-to-november-2026)).
+A sequence that enters an annotation partition is cut by card, by station or at random, in the camera's order, so that the last batch of a group keeps the rest: 260 sequences at a size of 100 give batches of 100, 100 and 60. A released prioritised set is cut in rank order, and each batch takes the best rank among its sequences as its priority, recalculated after every merge, move or split. A field brings the fields it depends on, in turn, wherever they are not Final ([D-805](../decisions.md#phase-2-requirements-september-to-november-2026)). A medium with no usable time counts as neither day nor night ([D-981](../decisions.md#phase-2-requirements-september-to-november-2026)).
 
 A restricted field is either kept to the coordinators or shared by them with experts and specialists. An annotation request asks no field that experts may see, and a field kept to the coordinators goes alone into a batch of its own ([D-1021](../decisions.md#phase-2-requirements-september-to-november-2026)). A request also refuses a field that depends, directly or in turn, on a restricted field of either kind, and `list_askable_fields` gives that field `Restricted`, because its answer could tell what the restricted field hides ([UC-43 E12](../use-cases/UC-43.md), [QA-0](../quality-attributes.md#qa-0-and-the-two-folders); [D-1114](../decisions.md#how-the-coding-runs)). A field kept to the coordinators that goes alone still brings the fields it depends on wherever they are not Final, restricted or not, since only coordinators take that batch.
 
@@ -1260,11 +1259,31 @@ The code decides the following points that the design leaves open. The planner m
 | Confidence bands | Sure from 0.80, unsure from 0.50, very unsure below, and «without a proposal» for a sequence with no confidence ([D-500](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | Day or night of a sequence | Night when at least half of its timed media are night media. |
 | Difficulty | The mean of the night share and the share of very unsure sequences, with the reasons that reach half. A summary shows the middle of the class's third ([D-328](../decisions.md#phase-2-requirements-september-to-november-2026)). |
-| Warning of a move | A move that makes two batches' days cross returns the proposal unchanged until the coordinator repeats it with `warning_confirmed`, since the result has no field for a warning. |
+| Warning of a move | A move that makes two batches' days cross returns the proposal unchanged until the coordinator repeats it with `warning_confirmed`, since the result has no field for a warning. A review batch follows no camera order, so a move between review batches warns of nothing. |
 | Batch size | A size above the scope gives one batch, and `get_batch_size_range` gives the window the range for its alert ([D-508](../decisions.md#phase-2-requirements-september-to-november-2026)). |
-| Not built yet | Review proposals, and the filters for species, type of observation, species basis, field state and difficulty, raise `NotImplementedError` with the task they wait for. |
+| Not built yet | The filters for species, type of observation, species basis, field state and difficulty raise `NotImplementedError` with the task they wait for. |
 | Reopened fields | The module keeps no reason for a reopening, so the reminder names a discard and counts the fields that a discarded answer left not Final. The contract returns the reminder as soon as one field waits, while UC-06 V11.1 gives it the default of V5 (more than 50 fields, or one waiting more than 3 days), so the planner decides which holds ([D-1114](../decisions.md#how-the-coding-runs)). |
 | Time to finish | `expected_minutes` is zero until the answers' task keeps the people's times. |
+
+### How a review partition cuts the review queue
+
+A review partition proposes review batches of doubtful fields, and `accept_partition` writes them (UC-06 V5). A doubtful field is one observation field of one sequence (C103). A doubtful field with no single species group enters a review batch that shows no group (A110). A review partition batches every waiting doubt at once ([D-343](../decisions.md#phase-2-requirements-september-to-november-2026)), and each group's batch goes to whoever knows the group, so such a doubtful field joins no group's batch. The design left the point open, and the decision of 22 December 2026 stays reopenable ([D-1114](../decisions.md#how-the-coding-runs)).
+
+The following table gives the rules of the cut:
+
+| Point | What the cut does |
+| --- | --- |
+| Wait and reason | A doubtful field counts once, however many reasons put it in the review queue, and has waited since its earliest entry. It shows the reason that entered last among those the coordinator asked for. |
+| Left out | A doubtful field counts once, under the first cause: the request's period, reasons or fields; an open review batch that holds it ([D-517](../decisions.md#phase-2-requirements-september-to-november-2026)); its media or a withdrawal; a row on the coordinators' list ([D-914](../decisions.md#phase-2-requirements-september-to-november-2026), [D-941](../decisions.md#phase-2-requirements-september-to-november-2026)). An annotation batch holds no doubtful field back ([D-516](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| Species | Each queue row reads the species of its track, or every species row of the sequence when the queue row names no track or its track has no species row (A83). A Final species row gives its values and any other row those of its counted answers, so unknown, «no se ve», blank and unaccepted model proposals name no species ([D-938](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| Group | A doubtful field takes the group that holds every species named. It takes none when nobody named a species, a species stands in no group or the species stand in two groups. |
+| Parts | The cut separates surveys, each field kept to the coordinators ([D-1021](../decisions.md#phase-2-requirements-september-to-november-2026)) and, by species group, the groups. The proposal lists the groups by name, then the batches with no group, then the fields kept to the coordinators. |
+| Order and size | In a part, the sequence that has waited longest comes first, and a batch closes when the next sequence would pass the size. Only a sequence with more doubtful fields than the size is split. |
+| Request | A review partition is cut by species group or survey, and takes a period, reasons and fields ([D-507](../decisions.md#phase-2-requirements-september-to-november-2026)). A filter of the sequences, a blind request or another criterion raises `InvalidInputError`, and a scope with no waiting doubtful field gives `ScopeHoldsNone`. |
+| Adjusting | A split, a merge or a move keeps each doubtful field once and lists each sequence once in a batch. The new batch shows a group only while every batch that gave it doubtful fields shows that group. |
+| Acceptance | `accept_partition` refuses a doubtful field that an open review batch holds or that two proposed batches name. It still takes one on the coordinators' list ([UC-19 V4](../use-cases/UC-19.md)). |
+
+As a worked example, a coordinator asks for review batches of a survey by species group, up to 30 doubtful fields each. Of 59 waiting doubtful fields, 2 are flags of the only expert, so they stand on the coordinators' list and stay out. The other 57 give three batches: 24 doubtful fields on birds, 21 on large mammals and 12 on small mammals. A request narrowed to the reason «Especie sensible» instead gives one batch of 10 and leaves out 49. At the same size, 45 doubtful fields of one group on 45 sequences give batches of 30 and 15.
 
 ## How the annotation screen reads an assignment
 
