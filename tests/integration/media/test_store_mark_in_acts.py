@@ -89,8 +89,6 @@ def _group_again(scene: StoreScene) -> None:
             alone = Sequence.id_of(card_id, Fingerprint(fingerprint))
             # pylint: disable-next=no-value-for-parameter  # Pylint reads Peewee's update as a function.
             CardMediumRow.update(sequence=str(alone)).where(CardMediumRow.id == medium).execute()
-        # The published Peewee stubs declare Model.delete through Self, which mypy refuses to read
-        # on the class; ModelDelete builds the same DELETE query and passes mypy strict (D-1105).
         # pylint: disable-next=no-value-for-parameter  # Peewee's database_required fills it.
         peewee.ModelDelete(SequenceRow).execute()
     service = world.service

@@ -101,6 +101,9 @@ training = [
 # samples of the tests with its encoder, which never ships (TC-2). hypothesis[zoneinfo] adds
 # tzdata 2026.6, released on 28 October 2026, on Windows only: Windows holds no time-zone
 # database, and the strategy st.timezones() of the tests needs one (D-1119).
+# mypy reads Peewee's types from Peewee itself, so types-peewee stays out: both install the file
+# peewee-stubs/__init__.pyi, and since uv installs packages at the same time, chance would decide
+# which one mypy reads (D-1105).
 dev = [
   "actionlint-py>=1.7.12.25",
   "allure-pytest>=2.16.2",
@@ -125,7 +128,6 @@ dev = [
   "pytest-xdist>=3.8.0",
   "ruff>=0.17.5",
   "schemathesis>=4.33.4",
-  "types-peewee>=4.5.3.20261029",
   "types-requests>=2.33.0.20261030",
 ]
 # mutmut runs only in the nightly run, so the pull-request checks do not install it.

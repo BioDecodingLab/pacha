@@ -206,8 +206,6 @@ def start_restore_run(task: TaskId, request: RestoreRequest, *, part_opened: boo
             and the run has no file to read from that part. Each file read from it opens it later.
     """
     earlier = RestoreRunRow.select(RestoreRunRow.task).where(_named(request))
-    # The published Peewee stubs declare Model.delete through Self, which mypy refuses to read on
-    # the class; ModelDelete builds the same DELETE query and passes mypy strict (D-1105).
     peewee.ModelDelete(RestoredFileRow).where(RestoredFileRow.task.in_(earlier)).execute()
     peewee.ModelDelete(RestoreFailureRow).where(RestoreFailureRow.task.in_(earlier)).execute()
     peewee.ModelDelete(RestoreRunRow).where(_named(request)).execute()
