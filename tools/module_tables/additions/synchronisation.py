@@ -201,7 +201,9 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         key=("path",),
     ),
     # Annotation's consensus rule reads when a grant's removal arrived, through the
-    # people view, so it finds the records that supersede a grant (D-947, D-1091).
+    # people view, so it finds the records that supersede a grant (D-947, D-1091). The same
+    # reading looks up the few records that name or delete a person by their type, since each
+    # judged answer asks it among every record of the organisation (QA-8, UC-36).
     Addition(
         "record",
         _EXCHANGE,
@@ -210,7 +212,7 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
             required("file", "TEXT", "Fingerprint: the file that carried it"),
             required("line", "TEXT", "Fingerprint (D-1092): the SHA-256 of its line"),
         ),
-        indexes=(("superseded_record",),),
+        indexes=(("superseded_record",), ("type", "arrived_at")),
     ),
     # Of two records with one identifier and different content, the copy with the
     # earliest stamp counts; each other copy stays here, out of the record table that the

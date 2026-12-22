@@ -273,9 +273,8 @@ class ShownFieldHandler:
 
         Args:
             record: The shown field's record; its verdict is None while it waits.
-            arrival: The record's arrival key, which the shown field does not read.
+            arrival: The record's arrival key, or None while it waits.
         """
-        del arrival  # The record's verdict carries the judgement.
         if record.verdict is Verdict.NOT_COUNTED:
             self._forget(record)
             return
@@ -294,6 +293,14 @@ class ShownFieldHandler:
                 int(body.closes_answers),
             ),
         )
+        # Her own computer marks her answers at once, while the draw of the experts' check, which
+        # every computer makes alike, reads only the shown fields that arrived (D-782, D-1085). A
+        # second handing keeps the first arrival (C52 of D-1079).
+        if arrival is not None:
+            self._connection.execute(
+                "UPDATE shown_field SET arrived_at = ? WHERE id = ? AND arrived_at IS NULL",
+                (to_column(arrival.stamp), str(record.identifier)),
+            )
         self._set_what_the_row_changes(body.field_of_a_sequence, body.sequence, record.author)
 
     def _forget(self, record: Record) -> None:

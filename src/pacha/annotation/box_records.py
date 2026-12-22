@@ -205,7 +205,6 @@ class FieldOfASequenceHandler:
             record: The field's record.
             arrival: The record's arrival key, or None while the record waits.
         """
-        del arrival  # The field's row holds nothing that its arrival changes.
         body = _keys(_FieldBody, record)
         if body is None:
             return
@@ -224,6 +223,13 @@ class FieldOfASequenceHandler:
                 None if body.track is None else to_column(body.track),
             ),
         )
+        # The row shows at once to its author, while the experts' check, which every computer
+        # starts alike, reads a field only from its record's arrival (UC-47 V6, D-1085).
+        if arrival is not None and record.verdict is not Verdict.NOT_COUNTED:
+            self._connection.execute(
+                "UPDATE field_of_a_sequence SET arrived_at = ? WHERE id = ?",
+                (to_column(arrival.stamp), str(record.identifier)),
+            )
         # A new field of the sequence is one more that a person must have shown before she showed
         # the whole sequence (C52 of D-1079).
         set_locks_of_the_sequence(self._connection, body.sequence)

@@ -40,13 +40,16 @@ class FakeExperts:
     """Fakes the people view's grants of expert and specialist, each from its record's arrival.
 
     Attributes:
-        grants: Each grant's person, role, first instant and its record's arrival key; no grant
-            ends here.
+        grants: Each grant's person, role, first instant and its record's arrival key.
         asked: The organisations whose experts a reading asked for.
+        removals: The arrival of the removal of each person whose grants ended.
+        organisation: The organisation of every person with a grant, or None.
     """
 
     grants: list[tuple[PersonId, Role, dt.datetime, ArrivalKey]] = field(default_factory=list)
     asked: set[OrganisationId] = field(default_factory=set)
+    removals: dict[PersonId, ArrivalKey] = field(default_factory=dict)
+    organisation: OrganisationId | None = None
 
     def grant(
         self, role: Role, since: dt.datetime, *, arrived: dt.datetime | None = None
@@ -67,6 +70,27 @@ class FakeExperts:
         self.grants.append((person, role, since, landed))
         return person
 
+    def organisation_of(self, person: PersonId) -> OrganisationId | None:
+        """Give the organisation of a person with a grant, which the fake keeps.
+
+        Args:
+            person: The person.
+
+        Returns:
+            The organisation of ``organisation`` for a person with a grant, or None.
+        """
+        known = any(granted == person for granted, *_ in self.grants)
+        return self.organisation if known else None
+
+    def remove(self, person: PersonId, arrived: ArrivalKey) -> None:
+        """Remove a person's grants from a record's arrival on.
+
+        Args:
+            person: The person whose grants end.
+            arrived: The arrival key of the removal's record.
+        """
+        self.removals[person] = arrived
+
     def experts_at(self, organisation: OrganisationId, arrival: ArrivalKey) -> ExpertsOnHand:
         """Give the experts and specialists on hand when a record arrived.
 
@@ -82,12 +106,26 @@ class FakeExperts:
         held = [
             (person, role)
             for person, role, since, landed in self.grants
-            if landed <= arrival and since <= arrival.stamp
+            if landed <= arrival
+            and since <= arrival.stamp
+            and not (person in self.removals and self.removals[person] <= arrival)
         ]
         return ExpertsOnHand(
             experts=frozenset(person for person, role in held if role is Role.EXPERT),
             specialists=frozenset(person for person, role in held if role is Role.SPECIALIST),
         )
+
+    def active_experts_at(self, organisation: OrganisationId, arrival: ArrivalKey) -> ExpertsOnHand:
+        """Give the same people as ``experts_at``, since the fake sets nobody inactive.
+
+        Args:
+            organisation: The organisation.
+            arrival: The record's arrival key.
+
+        Returns:
+            The experts and specialists on hand.
+        """
+        return self.experts_at(organisation, arrival)
 
 
 @dataclass(frozen=True)
