@@ -17,6 +17,11 @@ export interface SegmentOption<Value extends string> {
   readonly value: Value;
   /** The text of the option, which is also its accessible name. */
   readonly label: string;
+  /**
+   * Whether the option is out of reach for now: the Figma draws it at 40% opacity, the arrow keys
+   * skip it, and a screen reader says it is unavailable.
+   */
+  readonly disabled?: boolean | undefined;
 }
 
 /** How the options share the track. */
@@ -112,7 +117,12 @@ export function SegmentedControl<Value extends string>({
       orientation="horizontal"
     >
       {options.map((option) => (
-        <RadioGroup.Item key={option.value} className="segmented__option" value={option.value}>
+        <RadioGroup.Item
+          key={option.value}
+          className="segmented__option"
+          value={option.value}
+          disabled={option.disabled}
+        >
           {option.label}
         </RadioGroup.Item>
       ))}

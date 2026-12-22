@@ -13,7 +13,7 @@ import { type ReactNode, useRef } from 'react';
 import { ActionBar, ActionBarPlacement } from '../../components/ActionBar.tsx';
 import { Button, ButtonVariant } from '../../components/Button.tsx';
 import { Glyph } from '../../components/icons.tsx';
-import { SHORTCUT_ROWS } from './shortcuts.ts';
+import { SHORTCUT_ROWS, type ShortcutRow } from './shortcuts.ts';
 import { SHORTCUT_TEXTS } from './texts.ts';
 
 import '../../components/dialog.css';
@@ -25,6 +25,8 @@ export interface ShortcutsDialogProps {
   readonly open: boolean;
   /** Called when the dialog asks to close: «Entendido», the cross or the Escape key. */
   readonly onOpenChange: (open: boolean) => void;
+  /** The keys to list; the annotation screen's own keys unless a screen gives its own. */
+  readonly rows?: readonly ShortcutRow[] | undefined;
 }
 
 /**
@@ -34,7 +36,11 @@ export interface ShortcutsDialogProps {
  * @param props - Whether it is open and how it closes.
  * @returns The dialog, drawn in a portal at the end of the page.
  */
-export function ShortcutsDialog({ open, onOpenChange }: ShortcutsDialogProps): ReactNode {
+export function ShortcutsDialog({
+  open,
+  onOpenChange,
+  rows = SHORTCUT_ROWS,
+}: ShortcutsDialogProps): ReactNode {
   const opener = useRef<HTMLElement | null>(null);
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
@@ -65,7 +71,7 @@ export function ShortcutsDialog({ open, onOpenChange }: ShortcutsDialogProps): R
               </div>
             </div>
             <dl className="shortcuts-dialog__list">
-              {SHORTCUT_ROWS.map((row) => (
+              {rows.map((row) => (
                 <div key={row.keys} className="shortcuts-dialog__row">
                   <dt className="shortcuts-dialog__keys">{row.keys}</dt>
                   <dd className="shortcuts-dialog__text">{row.text}</dd>

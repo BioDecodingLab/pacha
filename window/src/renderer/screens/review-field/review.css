@@ -1,0 +1,224 @@
+/*
+ * The review screen's own parts, beside the annotation canvas and panel that it reuses (Figma
+ * frames 50:1784 and 235:16388): the two notes at the head of the panel, the doubt's quote, the
+ * rows of earlier answers, the box that shows her answer and the pager at the end of the line
+ * above the stage. The notes take the nearest tokens of the design system, «Estados/información»
+ * and «Estados/éxito», in place of the frame's own blue and green (D-1117).
+ */
+
+.review-note {
+  display: grid;
+  gap: 6px;
+  padding: 14px;
+  border-radius: 14px;
+  font: var(--text-etiqueta-12-regular);
+}
+
+.review-note--why {
+  color: var(--color-estados-informacion-tinta);
+  background: var(--color-estados-informacion-suave);
+}
+
+.review-note--saved {
+  padding: 12px;
+  border-radius: 12px;
+  color: var(--color-neutros-tinta);
+  background: var(--color-estados-exito-tenue);
+}
+
+/* A fact that the panel could not read stays plain: it is no claim about the answers. */
+.review-note--unread {
+  margin: 0;
+  color: var(--color-neutros-tinta-2);
+  background: var(--color-neutros-superficie-2);
+}
+
+.review-note__title {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin: 0;
+  font: var(--text-etiqueta-13-negrita);
+}
+
+.review-note__title svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+
+.review-note__text {
+  margin: 0;
+}
+
+.review-note__text--strong {
+  font: var(--text-etiqueta-12-seminegrita);
+}
+
+/* The doubt in its author's words, as the card of frame 235:16388 quotes it. */
+.review-quote {
+  margin: 0;
+  color: var(--color-neutros-tinta);
+  font: var(--text-cuerpo-14-seminegrita);
+}
+
+.review-rows {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.review-row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 10px;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: 12px;
+}
+
+.review-row__model {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  color: var(--color-neutros-tinta-2);
+  background: var(--color-neutros-insignia);
+}
+
+.review-row__model svg {
+  width: 16px;
+  height: 16px;
+}
+
+.review-row__text {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+}
+
+.review-row__who {
+  font: var(--text-etiqueta-13-seminegrita);
+}
+
+.review-row__detail,
+.review-row__comment {
+  color: var(--color-neutros-tinta-2);
+  font: var(--text-etiqueta-12-regular);
+}
+
+.review-row__badges {
+  display: inline-flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 4px;
+  justify-content: flex-end;
+}
+
+/* The picker's wrappers add no box of their own, so its parts keep the spacing of the card. */
+.review-values {
+  display: contents;
+}
+
+/* Her choice in the search box of a species field, as frame 50:1784 draws it: the box keeps the
+   value under a 2 px amber line. «Marca/ámbar» reaches 2.2:1 on white, and the line is the only
+   edge of a white field, so it takes «Marca/ámbar ícono», which reaches 3.6:1 (D-1106). The value's
+   text carries the meaning, so the line is no cue that stands alone. */
+.review-search--chosen .field__box {
+  border-width: 2px;
+
+  --field-line: var(--color-marca-ambar-icono);
+}
+
+/* The focus line of a field is that same amber 2 px line, so a focused box that holds her choice
+   would look as it did before the focus. A ring in «Neutros/tinta», 2 px outside the line, shows
+   where the focus is (D-1106). */
+.review-search--chosen .field__box:focus-within {
+  outline: 2px solid var(--color-neutros-tinta);
+  outline-offset: 2px;
+}
+
+/* Her saved answer as the frame draws it: a field with a 2 px amber line. The icon repeats
+   nothing and stays decorative. */
+.review-chosen {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  margin: 0;
+  padding: 11px 14px;
+  border: 2px solid var(--color-marca-ambar);
+  border-radius: 12px;
+  background: var(--color-neutros-superficie);
+  font: var(--text-cuerpo-14-seminegrita);
+}
+
+.review-chosen svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  color: var(--color-neutros-tinta-2);
+}
+
+.review-failed {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+}
+
+/* The position among the doubtful fields, at the end of the line above the stage: the pill of
+   frame 50:1784, whose arrows move to the neighbouring field. */
+.review-pager {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  padding: 4px 8px;
+  border-radius: 10px;
+  color: var(--color-lienzo-de-anotacion-tinta);
+  background: var(--color-lienzo-de-anotacion-control-2);
+}
+
+.review-pager__place {
+  font: 600 13px/16px var(--font-family-base);
+}
+
+.review-pager__button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  color: inherit;
+  background: transparent;
+}
+
+.review-pager__button svg {
+  width: 14px;
+  height: 14px;
+}
+
+.review-pager__button:disabled {
+  color: var(--color-lienzo-de-anotacion-tinta-3);
+}
+
+.review-pager__button:focus-visible {
+  outline: 2px solid var(--color-marca-ambar);
+  outline-offset: 1px;
+}
+
+/* A review's bar holds three crumbs, the longest of them «Revisión · 12 de 62 dudas», and the line
+   «59 dudas por responder». With the twenty paws they need about 940 px, and the bar has 896 px
+   at 1024 px, so below 1440 px the paws leave and the crumbs read whole (D-402, D-403). */
+@media (width < 1440px) {
+  .review-paws {
+    display: none;
+  }
+}

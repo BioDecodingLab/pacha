@@ -49,6 +49,27 @@ describe('SegmentedControl', () => {
     expect(screen.getByRole('radio', { name: 'Conversación' })).toBeChecked();
   });
 
+  it('leaves a disabled option unchosen and reports no value when a click reaches it', async () => {
+    const onChange = vi.fn();
+    render(
+      <SegmentedControl
+        label="Vista"
+        options={[
+          { value: 'etiquetar', label: 'Etiquetar' },
+          { value: 'conversacion', label: 'Conversación', disabled: true },
+        ]}
+        value="etiquetar"
+        onValueChange={onChange}
+      />,
+    );
+
+    await userEvent.click(screen.getByRole('radio', { name: 'Conversación' }));
+
+    expect(screen.getByRole('radio', { name: 'Conversación' })).toBeDisabled();
+    expect(onChange).not.toHaveBeenCalled();
+    expect(screen.getByRole('radio', { name: 'Etiquetar' })).toBeEnabled();
+  });
+
   it('moves the choice with the arrow keys after one Tab into the group', async () => {
     const onChange = vi.fn<(value: View) => void>();
     render(<Harness onChange={onChange} />);

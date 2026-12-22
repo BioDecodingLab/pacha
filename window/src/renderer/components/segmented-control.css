@@ -57,7 +57,14 @@
   font: var(--text-etiqueta-12-seminegrita);
 }
 
-.segmented__option:hover:not([data-state='checked']) {
+/* The Figma draws an option that is out of reach at 40% opacity, such as «Conversación» before the
+   expert answers (frame 50:1784). Disabled controls owe no text contrast (WCAG 2.2, 1.4.3). */
+.segmented__option:disabled {
+  cursor: not-allowed;
+  opacity: 0.4;
+}
+
+.segmented__option:hover:not([data-state='checked'], :disabled) {
   color: var(--color-neutros-tinta);
 }
 
