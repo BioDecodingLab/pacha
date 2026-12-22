@@ -3183,12 +3183,26 @@ class ModelView(ReadOnlyView):
     file, opened read-only, and never writes it (D-1038, D-1057).
     """
 
-    def is_current_for(self, field: ObservationFieldId) -> bool:
-        """Reads data that another module offers through this read-only view.
+    def is_current_for(self, model: ModelId, field: ObservationFieldId) -> bool:
+        """Tell whether a model is the one in use for a job (D-852).
+
+        The class diagram draws a view of one model, so its method names no model. This view reads
+        the whole file, so the caller names the model too.
 
         Steps that call it: count_proposals_naming 3.
+
+        Args:
+            model: The model, such as the one that made a proposal.
+            field: The job, an observation field.
+
+        Returns:
+            True when the model is the job's current model.
         """
-        raise NotImplementedError
+        rows = self._owner_file.rows(
+            'SELECT 1 FROM "job_setting" WHERE "job" = ? AND "current_model" = ?',
+            (str(field), str(model)),
+        )
+        return bool(rows)
 
     def current_is_untested(self) -> bool:
         """Reads data that another module offers through this read-only view.

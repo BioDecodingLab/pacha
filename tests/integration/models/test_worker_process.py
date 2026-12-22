@@ -14,7 +14,8 @@ from uuid import UUID
 
 import pytest
 
-from pacha.models.adapters import ADAPTERS, WorkerJobError, WorkerProcess
+from pacha.models.adapters import ADAPTERS, WorkerProcess
+from pacha.models.ports import WorkerJobError
 from pacha.models.worker_messages import (
     FROM_WORKER,
     Detected,

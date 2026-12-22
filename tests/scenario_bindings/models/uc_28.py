@@ -2,9 +2,10 @@
 
 The world is Models and datasets over its real file, with fakes for the model source, the cloud
 store, the free room, the fields' values and the hardware. The cloud store accepts each act at
-once, so a removal counts before the call returns. Flows V3, E3 and E10 wait for operations that
-no merged task builds (start_evaluation, get_job_kit_refusal, set_current_model), and
-the scenario runtime reports them pending before this world opens (D-1114).
+once, so a removal counts before the call returns. Flows V3 and E3 wait for operations that no
+merged task builds (start_evaluation, get_job_kit_refusal), and the scenario runtime reports them
+pending before this world opens. Flow E10 reports pending from its first step, because no task
+builds the refusal that it states (D-1114).
 """
 
 # pylint: disable=duplicate-code  # Every binding reads its steps in the same shape.
@@ -49,7 +50,7 @@ from pacha.shared_kernel.enumerations import (
 )
 from pacha.shared_kernel.files import to_column
 from pacha.shared_kernel.identifiers import DetectorId, FieldValueId, ModelId, ObservationFieldId
-from tests.acceptance.steps.scenario import Keyword, Step
+from tests.acceptance.steps.scenario import PENDING, Keyword, Step
 from tests.support.model_reads import LARGE_SIZE, to_import
 from tests.support.models import (
     DETECTOR_CATEGORIES,
@@ -70,6 +71,12 @@ _SPECIES_LIST: Final = {
     f"species {n:02d}": FieldValueId(uuid.UUID(int=1000 + n)) for n in range(53)
 }
 _NOT_RUNNABLE: Final = "fotos_ladera_2023.zip"
+_WAITS: Final = {
+    "E10": (
+        "the arrival check that refuses the removal of a model that another computer used "
+        "meanwhile, and the notice that says why (QMD14 of docs/design/models-and-datasets.md)"
+    ),
+}
 _STOPPED: Final = DownloadOutcome(
     download_fault=DownloadFault.DOWNLOAD_FAILED, received=140.0, expected=224.0
 )
@@ -186,6 +193,8 @@ class ImportWorld:
     def _run(self, keyword: Keyword, step: Step) -> None:
         if step.text == "Bruno is an identified ML practitioner":
             return
+        if step.flow in _WAITS:
+            pytest.skip(f"{PENDING} UC-28 flow {step.flow} waits for {_WAITS[step.flow]}")
         for registered, pattern, method in _REGISTRY:
             found = pattern.fullmatch(step.text)
             if registered is keyword and found is not None:

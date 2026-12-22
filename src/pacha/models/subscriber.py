@@ -26,6 +26,11 @@ later of two records of one row (D-1091).
 The handlers of ``pacha.models.records`` keep the models themselves (UC-27, UC-28):
 ``ModelHandler`` derives each model from its Model records, ``ActHandler`` keeps a removal or a
 weights deletion, and ``FileGoneWithSizeHandler`` keeps a weights file gone from the cloud store.
+
+The handlers of ``pacha.models.job_settings`` keep the settings of UC-26: ``SettingRecorded``
+keeps a change of a job's current or comparison model or of a detector's threshold, and derives
+the rows that the change gives, and ``ChoiceNoticeRecorded`` keeps the notice of an expert who is
+choosing.
 """
 
 import contextlib
@@ -42,6 +47,13 @@ from pacha.models.follow_records import (
     BoxRemovalMirrored,
     ReferencePhotoGiven,
     StretchRefilled,
+)
+from pacha.models.job_settings import (
+    COMPARISON_MODELS,
+    CURRENT_MODELS,
+    THRESHOLDS,
+    ChoiceNoticeRecorded,
+    SettingRecorded,
 )
 from pacha.models.records import (
     DELETIONS,
@@ -364,6 +376,10 @@ HANDLERS: Final[Mapping[str, HandlerFactory[OwnFile]]] = MappingProxyType(
         "RemovalRecord": BoxRemovalMirrored,
         "StretchRefill": StretchRefilled,
         "ReferencePhoto": ReferencePhotoGiven,
+        RecordType.CURRENT_MODEL: lambda own: SettingRecorded(own, CURRENT_MODELS),
+        RecordType.COMPARISON_MODEL: lambda own: SettingRecorded(own, COMPARISON_MODELS),
+        RecordType.DETECTOR_THRESHOLD: lambda own: SettingRecorded(own, THRESHOLDS),
+        RecordType.CHOICE_NOTICE: ChoiceNoticeRecorded,
     }
 )
 
@@ -395,6 +411,9 @@ _DERIVED_TABLES: Final = (
     "begun_version",
     "begun_removal",
     "version_removal",
+    "setting_record",
+    "job_setting",
+    "choice_notice",
 )
 REBUILT: Final[Mapping[str, DerivedRows]] = MappingProxyType(
     dict.fromkeys(_DERIVED_TABLES, EVERY_ROW)

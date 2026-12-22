@@ -241,6 +241,24 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         key=("run",),
     ),
     Addition(
+        "setting_record",
+        "D-832 and D-841: the changes of a setting form a chain of superseding records, and the "
+        "first change to reach the cloud store stays (UC-26 E2, E6)",
+        (
+            required("record", "TEXT", "RecordId: the change's record"),
+            required("setting", "TEXT", "SettingKind"),
+            required("subject", "TEXT", "ObservationFieldId or DetectorId"),
+            optional("model", "TEXT", "ModelId: the current or comparison model set"),
+            optional("threshold", "REAL", "the detection threshold set"),
+            optional("superseded", "TEXT", "RecordId: the change that the author saw"),
+            flag("refused", "bool: the arrival check refused the record (D-370)"),
+            required("made_at", "TEXT", "DateTime (D-371)"),
+            optional("arrived_at", "TEXT", "DateTime: the arrival stamp; NULL while it waits"),
+        ),
+        key=("record",),
+        indexes=(("setting", "subject"),),
+    ),
+    Addition(
         "station_placement",
         "A170: the association class's two ends, the version and the station",
         (

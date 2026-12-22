@@ -36,6 +36,7 @@ from pacha.models.rules import BYTES_PER_MEGABYTE
 from pacha.models.service import Models
 from pacha.models.subscriber import ModelsSubscriber
 from pacha.models.tables import open_own_file
+from pacha.models.timings import ModelTimings, TimingPorts
 from pacha.models.worker_messages import RunSettings
 from pacha.shared_kernel.bus import RecordBus
 from pacha.shared_kernel.dtos import (
@@ -76,6 +77,7 @@ from tests.support.bus import History, Waiting, arrival
 from tests.support.classification import ImportedCard, card_records
 from tests.support.clock import FakeClock
 from tests.support.desktop_shell import ShellSetup, shell_in
+from tests.support.media_upload import InlineApart
 from tests.support.run_views import FakeRunViews
 from tests.support.version_views import FakeSequenceViews, FakeVersionViews
 from tests.support.worker import FakeWorker
@@ -281,6 +283,10 @@ class FakeFields:
         """Tell whether the test arranged the field."""
         return job in self.values
 
+    def species_field(self) -> ObservationFieldId:
+        """Give the species field of the fake organisation."""
+        return SPECIES
+
     def closest_to(self, category: str, job: ObservationFieldId) -> FieldValueId | None:
         """Give the value of the job whose name equals the category, case aside."""
         return self.values[job].get(category.casefold())
@@ -308,12 +314,17 @@ class FakeFiles:
 
     Attributes:
         folder: The folder that holds the invented weights files.
+        absent: The models whose weights this computer lacks.
     """
 
     folder: Path
+    absent: set[ModelId] = dataclasses.field(default_factory=set)
 
     def runnable(self, model: ModelId) -> RunnableModel:
         """Give a model's invented weights with a small input and a detector's categories."""
+        if model in self.absent:
+            message = f"this computer holds no weights file of model {model}"
+            raise FileNotFoundError(message)
         return RunnableModel(
             weights=(self.folder / f"{model}.onnx",),
             settings=RunSettings(input_size=32),
@@ -454,6 +465,20 @@ def _line_ports(
     )
 
 
+def _timing_ports(line_ports: ClassificationPorts, files: FakeFiles) -> TimingPorts:
+    """Give the timings the parts of the line of runs, with the timing's thread run at once."""
+    return TimingPorts(
+        outbox=line_ports.outbox,
+        clock=line_ports.clock,
+        key=KEY,
+        worker=line_ports.worker,
+        model_files=files,
+        media_store=line_ports.media_store,
+        work=line_ports.work,
+        apart=InlineApart(),
+    )
+
+
 @dataclasses.dataclass
 # pylint: disable-next=too-many-instance-attributes  # One field per fake that a test arranges.
 class ModelsWorld:
@@ -508,6 +533,7 @@ class ModelsWorld:
     versions: FakeVersionViews
     sequence_views: FakeSequenceViews
     run_views: FakeRunViews
+    timing_files: FakeFiles
 
     @classmethod
     @contextlib.contextmanager
@@ -537,6 +563,7 @@ class ModelsWorld:
                 EXPERT: frozenset({"Expert"}),
                 COORDINATOR: frozenset({"Coordinator"}),
             }
+            timing_files = FakeFiles(folder / "weights")
             ports = ModelsPorts(
                 outbox=outbox,
                 clock=clock,
@@ -557,6 +584,7 @@ class ModelsWorld:
                 run_views=fakes.run_views,
                 plan_views=fakes.run_views,
                 job_kits=fakes.run_views,
+                timings=ModelTimings(own, _timing_ports(line_ports, timing_files)),
             )
             yield cls(
                 folder,
@@ -582,6 +610,7 @@ class ModelsWorld:
                 fakes.versions,
                 fakes.sequence_views,
                 fakes.run_views,
+                timing_files,
             )
 
     def restart(self) -> None:

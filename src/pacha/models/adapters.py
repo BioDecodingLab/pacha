@@ -24,7 +24,7 @@ from pydantic import ValidationError
 
 from pacha.models.local_models import LocalModelFiles
 from pacha.models.model_source import ModelSource
-from pacha.models.ports import ModelFilesPort, ModelSourcePort, WorkerPort
+from pacha.models.ports import ModelFilesPort, ModelSourcePort, WorkerJobError, WorkerPort
 from pacha.models.worker_messages import (
     FROM_WORKER,
     TO_WORKER,
@@ -46,10 +46,6 @@ type Receiver = Callable[[FromWorker], None]
 
 WORKER_COMMAND: Final = (sys.executable, "-m", "pacha_worker")
 """Starts the worker with this computer's Python, as the tests and a source checkout run it."""
-
-
-class WorkerJobError(Exception):
-    """A job that the core waits for ended without its result; the message gives the reason."""
 
 
 @dataclass(slots=True)
