@@ -7,7 +7,7 @@
  */
 
 import type { components } from '../../../shared/api/schema.ts';
-import { calendarDayOf } from './notice-view.ts';
+import { calendarDayOf } from '../../text/calendar-day.ts';
 import {
   checkpointText,
   daysAtLimitText,
