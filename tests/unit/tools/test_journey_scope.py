@@ -413,9 +413,17 @@ def test_a_story_title_gives_storybook_s_id_prefix(title: str, prefix: str) -> N
 
 
 def test_a_screen_of_the_window_runs_its_own_story_spec_and_the_electron_journeys() -> None:
+    running = _running(REPOSITORY_WINDOW, "src/renderer/screens/cameras/CameraHistory.tsx")
+
+    assert running == {"e2e/cameras.spec.ts"} | REPOSITORY_ELECTRON_SPECS
+
+
+def test_a_screen_that_another_screen_draws_also_runs_the_spec_of_that_other_screen() -> None:
+    # The tab «Despliegues» draws the surveys under the same header, so a change of the surveys
+    # screen can change the deployments' stories.
     running = _running(REPOSITORY_WINDOW, "src/renderer/screens/surveys/Surveys.tsx")
 
-    assert running == {"e2e/surveys.spec.ts"} | REPOSITORY_ELECTRON_SPECS
+    assert running == {"e2e/surveys.spec.ts", "e2e/deployments.spec.ts"} | REPOSITORY_ELECTRON_SPECS
 
 
 @pytest.mark.parametrize(
