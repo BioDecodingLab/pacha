@@ -19,7 +19,8 @@ answers, the rule reads every version of the rule with its arrival and its sensi
 the blank of «Tipo de observación», the detector's boxes on the sequence by their arrival and,
 through Synchronisation and membership's view, the experts on hand when each answer arrived
 (D-273, D-277, D-741, D-1095). An individual field also reads the merges that arrived, and gives
-its answers no vote while the species field of its track is not Final (UC-48 E9, D-286).
+its answers no vote while the species field of its track is not Final (UC-48 E9, D-286). It asks
+the sensitive target when that field is Final on a sensitive species (D-727).
 """
 
 # pylint: disable=too-many-lines  # The judge's readers and selectors share the row helpers below.
@@ -29,7 +30,7 @@ import json
 import sqlite3
 import uuid
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import Any, Final
 
@@ -126,18 +127,23 @@ _SPECIES_STATE: Final = (
     "SELECT f.state FROM field_of_a_sequence f JOIN observation_field o ON o.id = f.field"
     " WHERE f.track = ? AND o.kind = ?"
 )
-# The species of the field's list that the version in force marks sensitive, as Species.sensitive
-# derives it for that version (D-696, D-948, pacha.annotation.rule_records.mark_species).
-_SENSITIVE_VALUES: Final = (
-    "SELECT v.id FROM field_value v JOIN species s ON s.id = v.id"
-    " WHERE v.field = ? AND s.sensitive = 1"
-)
-# The species of the field's list that an earlier version marked sensitive. Each version marks
-# its own sensitive species in its settings (D-696, D-948), and Species.sensitive followed them
-# only while that version ruled, from its arrival until the next version's arrival (D-1095).
+# The species that the version in force marks sensitive, as Species.sensitive derives it for that
+# version (D-696, D-948, pacha.annotation.rule_records.mark_species). A species field's values
+# share these identifiers, and an individual field compares them with its animal's species, so
+# the read takes no field's list.
+_SENSITIVE_SPECIES: Final = "SELECT id FROM species WHERE sensitive = 1"
+# The species that an earlier version marked sensitive. Each version marks its own sensitive
+# species in its settings (D-696, D-948), and Species.sensitive followed them only while that
+# version ruled, from its arrival until the next version's arrival (D-1095).
 _SENSITIVE_IN_VERSION: Final = (
-    "SELECT v.id FROM field_value v JOIN species_consensus_setting c ON c.species = v.id"
-    " WHERE v.field = ? AND c.consensus_rule = ? AND c.sensitive = 1"
+    "SELECT species FROM species_consensus_setting WHERE consensus_rule = ? AND sensitive = 1"
+)
+# The species that the species field of an animal's track is Final on. Only a Final field keeps
+# final values, so the read needs no state (D-727).
+_ANIMAL_SPECIES: Final = (
+    "SELECT v.field_value FROM field_of_a_sequence f JOIN observation_field o ON o.id = f.field"
+    " JOIN field_of_a_sequence_final_values v ON v.field_of_a_sequence = f.id"
+    " WHERE f.track = ? AND o.kind = ?"
 )
 # A box of the detector on the sequence disputes a blank, whether or not an annotator later
 # cleared its track, since the detection happened (UC-02 V6, D-277). It disputes from the arrival
@@ -159,11 +165,14 @@ class FieldReading:
             received.
         target: The lead in points that the leading option needs over the next one.
         votes: What each current answer that votes adds to the vote, by the answer.
+        sensitive_animal: Whether the field names the individual of an animal whose species
+            the newest version marks sensitive (D-727).
     """
 
     judgement: FieldJudgement
     target: Points
     votes: Mapping[ObservationId, Points]
+    sensitive_animal: bool
 
 
 @dataclass(frozen=True)
@@ -260,7 +269,8 @@ class FieldStates:
     def reading(self, field: FieldOfASequenceId) -> "FieldReading | None":
         """Judge one field of a sequence and add the lead asked and each answer's points.
 
-        The review screen reads it after an answer, to show how the vote stands (UC-16 main.4).
+        The review screen reads it after an answer, to show how the vote stands (UC-16 main.4). The
+        rule preview reads whether the animal of an individual field is sensitive (UC-37 main.2).
 
         Args:
             field: The identifier of the field of the sequence.
@@ -274,16 +284,20 @@ class FieldStates:
         if setup is None:
             return None
         shape, versions = setup.shape, setup.versions
-        # The points of an answer are what the version in force now gives it (D-1095). The shape
-        # already marks the species that this version marks sensitive, since Species.sensitive
-        # follows the version that rules now (D-696, D-948).
-        rule = versions.newest().rule
+        # The points of an answer and the lead asked are what the version in force now gives
+        # them, with the species that this version marks sensitive (D-696, D-1095).
+        newest = versions.newest()
+        rule = newest.rule
+        marked = replace(shape, sensitive_values=newest.sensitive_values)
+        target = rule.sensitive.target if marked.animal_is_sensitive else rule.target
         kept, _ = current(setup.answers, setup.not_counted)
         voting = [given for given in kept if casts_vote(given)]
         judged = judge(
             setup.answers, shape, versions, setup.not_counted, setup.detector, moves=setup.moves
         )
-        return FieldReading(judged, rule.target, answer_points(voting, rule, shape))
+        return FieldReading(
+            judged, target, answer_points(voting, rule, shape), marked.animal_is_sensitive
+        )
 
     def final_before(self, field: FieldOfASequenceId, answer: ObservationId) -> bool | None:
         """Tell whether a field met the rule with only the answers that arrived before one answer.
@@ -388,6 +402,9 @@ class FieldStates:
         # The rule acts on the individual only after the animal's species is Final, so until then
         # each individual answer stays in the history and gives no vote (UC-48 E9, D-286).
         silent = individual and not self._species_is_final(track)
+        # The individual of an animal of a sensitive species asks the sensitive target (D-727).
+        if individual:
+            shape = replace(shape, animal_species=self._animal_species(track))
         return _Setup(
             shape,
             versions,
@@ -402,6 +419,10 @@ class FieldStates:
         # the arrival being handled, since the subscriber handles records in arrival order.
         row = self._connection.execute(_SPECIES_STATE, (str(track), FieldKind.SPECIES.value))
         return any(state == FieldState.FINAL.value for (state,) in row)
+
+    def _animal_species(self, track: object) -> frozenset[FieldValueId]:
+        rows = self._connection.execute(_ANIMAL_SPECIES, (str(track), FieldKind.SPECIES.value))
+        return frozenset(_value_of(value) for (value,) in rows)
 
     def unanswered(self, observation_field: ObservationFieldId) -> FieldJudgement | None:
         """Judge a field that a batch asks of a sequence and that has no row yet.
@@ -462,7 +483,7 @@ class FieldStates:
             FieldKind(str(kind)),
             bool(several),
             self._listed(observation_field),
-            sensitive_values=self._sensitive(_SENSITIVE_VALUES, text),
+            sensitive_values=self._sensitive(_SENSITIVE_SPECIES),
             blank_value=self._value_termed(text, "blank"),
             animal_value=self._value_termed(text, "animal"),
         )
@@ -474,7 +495,7 @@ class FieldStates:
                 version.rule,
                 shape.sensitive_values
                 if version.ruling
-                else self._sensitive(_SENSITIVE_IN_VERSION, text, version.identifier),
+                else self._sensitive(_SENSITIVE_IN_VERSION, version.identifier),
             )
             for version in versions
         ]

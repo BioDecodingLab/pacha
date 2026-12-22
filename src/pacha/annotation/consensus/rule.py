@@ -379,12 +379,15 @@ class FieldShape:
         kind: Whether the field takes a list value, a number or a species.
         several_values: Whether one answer may name several values, as the behaviour does.
         values: Every value of the field's list, retired ones included.
-        sensitive_values: The values of the list that the rule in force marks as sensitive
-            species; only a species field has them (D-696).
+        sensitive_values: The species that the rule in force marks as sensitive. A species
+            field's values share their identifiers, and an individual field compares them with
+            the species of its animal (D-696, D-727).
         blank_value: The value of the list whose Camtrap DP term is blank, such as «Vacía» of
             «Tipo de observación», or None when the list has none.
         animal_value: The value of the same list whose Camtrap DP term is animal, which reports
             an animal and so disputes a blank (D-978), or None when the list has none.
+        animal_species: The species that the animal's species field is Final on, which only an
+            individual field reads (D-727).
     """
 
     kind: FieldKind
@@ -393,6 +396,12 @@ class FieldShape:
     sensitive_values: frozenset[FieldValueId] = frozenset()
     blank_value: FieldValueId | None = None
     animal_value: FieldValueId | None = None
+    animal_species: frozenset[FieldValueId] = frozenset()
+
+    @property
+    def animal_is_sensitive(self) -> bool:
+        """Whether the field names the individual of an animal of a sensitive species."""
+        return not self.animal_species.isdisjoint(self.sensitive_values)
 
 
 @dataclass(frozen=True)

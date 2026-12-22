@@ -7,6 +7,8 @@ expert counting as two. The following cases change what the rule demands:
 
 - A species field where any current answer names a sensitive species needs the sensitive target
   and, among those who agree, two experts or one expert beside two annotators (D-741, D-948).
+- The individual field of an animal whose species is sensitive needs the sensitive target too
+  (D-727). It asks no mix of D-741, and the one expert of D-286 is not demanded yet.
 - A blank needs four people who answer blank, no detection and no answer that reports an animal
   (D-277, D-978). An animal answer or a detection beside a leading blank holds the field for the
   expert of the blank sweep. A blank that was Final when the first dispute arrived stays Final,
@@ -746,6 +748,7 @@ class _Case:
             field is not Final (UC-06 V5).
         hold: The field waits for an expert's answer before it may become Final.
         strict: A species field where a current answer names a sensitive species (D-948).
+        sensitive_animal: The individual field of an animal whose species is sensitive (D-727).
     """
 
     blank_leads: bool
@@ -754,6 +757,7 @@ class _Case:
     flagged: bool
     hold: bool
     strict: bool
+    sensitive_animal: bool
 
     @classmethod
     def of(
@@ -796,6 +800,7 @@ class _Case:
             flagged=flagged,
             hold=(flag and not waiver.flag) or (disputed and blank_leads and not answered),
             strict=shape.kind is FieldKind.SPECIES and names_sensitive_species(kept, shape),
+            sensitive_animal=shape.animal_is_sensitive,
         )
 
     def demand(self, rule: Rule, waiver: _Waiver) -> Demand:
@@ -820,8 +825,9 @@ class _Case:
                 rule.sensitive.experts, rule.sensitive.annotators_beside_one_expert
             )
             return replace(ordinary, target=rule.sensitive.target, experts=experts)
-        if self.strict or (self.flag and waiver.flag):
-            # A waived expert leaves the stricter lead alone to make the field Final (D-273).
+        if self.strict or self.sensitive_animal or (self.flag and waiver.flag):
+            # A waived expert leaves the stricter lead alone to make the field Final (D-273). A
+            # sensitive animal's individual asks it too (D-727), without D-286's expert yet.
             return replace(ordinary, target=rule.sensitive.target)
         return ordinary
 

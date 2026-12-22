@@ -350,7 +350,9 @@ def test_the_standing_lists_each_option_and_the_people_who_agree_on_the_leader()
         _JUDGEMENT,
         options=(OptionVote("margay", Points(3_476_099), 2), OptionVote("ocelot", Points(1), 1)),
     )
-    reading = FieldReading(judgement=judged, target=Points(2_944_439), votes={})
+    reading = FieldReading(
+        judgement=judged, target=Points(2_944_439), votes={}, sensitive_animal=False
+    )
 
     standing = rule_standing(reading)
 
@@ -362,7 +364,7 @@ def test_the_standing_lists_each_option_and_the_people_who_agree_on_the_leader()
 
 
 def test_a_field_nobody_voted_on_has_no_option_and_no_agreeing_people() -> None:
-    reading = FieldReading(_JUDGEMENT, Points(2_944_439), {})
+    reading = FieldReading(_JUDGEMENT, Points(2_944_439), {}, sensitive_animal=False)
 
     assert rule_standing(reading).options == ()
     assert rule_standing(reading).agreeing_people == 0

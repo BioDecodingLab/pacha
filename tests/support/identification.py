@@ -46,16 +46,17 @@ class IdentificationScene:  # pylint: disable=too-many-instance-attributes  # On
     second_track: TrackId
 
     @classmethod
-    def take(cls, world: PartitionWorld) -> Self:
+    def take(cls, world: PartitionWorld, review: ReviewScene | None = None) -> Self:
         """Take the review batch and seed the animals' species fields.
 
         Args:
             world: A fresh world.
+            review: A review batch that the caller took; a batch of one doubtful field when None.
 
         Returns:
             The scene.
         """
-        review = ReviewScene.take(world, doubts=1)
+        review = review or ReviewScene.take(world, doubts=1)
         catalogue = Catalogue(world)
         species_field = ObservationFieldId(uuid.uuid4())
         world.give_field(species_field, FieldReaders.EVERY_MEMBER)

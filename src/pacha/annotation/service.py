@@ -28,6 +28,7 @@ from pacha.annotation import (
     batch_changes,
     box_agreement,
     domain,
+    identifying,
     prioritising,
     reviewing,
     scope_reads,
@@ -242,9 +243,9 @@ from pacha.annotation.field_rules import (
 )
 from pacha.annotation.frames import FrameOrder
 from pacha.annotation.guide import guide_parts
-from pacha.annotation.individual_reads import IndividualReads
+from pacha.annotation.identifying_reads import IdentifyingReads, IndividualAnswerRow
+from pacha.annotation.individual_reads import IndividualReads, KnownIndividual
 from pacha.annotation.job_values import job_values
-from pacha.annotation.merges import individual_kept
 from pacha.annotation.offers import (
     Candidate,
     KindScores,
@@ -357,6 +358,7 @@ from pacha.shared_kernel.dtos import (
     DoubtfulFieldLine,
     DoubtfulFieldNeed,
     DoubtfulFieldView,
+    EarlierAnswer,
     EscalatedField,
     EscalationCandidate,
     EscalationEntry,
@@ -4665,8 +4667,14 @@ class Annotation:
             lead: a_field.lead (C51.lead, derived).
             lead_needed: the lead the rule asks for the field to become Final (consensus rule).
             still_needs: the answers the field still needs (C51.answersStillNeeded).
+
+        Raises:
+            shared_kernel.errors.UnknownIdentifierError: The track has no individual field or she
+                saved no answer on it, which breaks P2 or P3. The same error reports an
+                organisation that has no rule yet.
         """
-        raise NotImplementedError
+        field, answers = self._her_individual_answers(member, track)
+        return self._standing_of(field, answers)
 
     def get_hand_back_preview(self, holder: PersonId, assignment: AssignmentId) -> HandBackPreview:
         """Returns what the hand-back does to the assignment and to the sequences answered so far.
@@ -4908,8 +4916,36 @@ class Annotation:
                 because she has answered (UC-48 main.2, V6.2).
             standing: the state of the field under the consensus rule: its options, its lead and
                 what it still needs (D-235).
+
+        Raises:
+            shared_kernel.errors.UnknownIdentifierError: The track has no individual field or she
+                saved no answer on it, which breaks P2 or P3. The same error reports an
+                organisation that has no rule yet.
         """
-        raise NotImplementedError
+        field, answers = self._her_individual_answers(member, track)
+        reads = IdentifyingReads(self._own.connection)
+        people = self._need(self._people, "the people view")
+
+        def shown(row: IndividualAnswerRow) -> IndividualAnswer:
+            state = None if row.individual is None else reads.state_of(row.individual)
+            return identifying.answer_of(row.individual, state, row.views)
+
+        # A waiting answer supersedes nothing until it arrives, so she may hold two current
+        # answers for a while, and the screen shows the latest one that she wrote (D-371).
+        hers = [row for row in answers if row.author == member][-1]
+        return IndividualOutcome(
+            answer=shown(hers),
+            earlier_answers=tuple(
+                EarlierAnswer(
+                    author=people.display_name_of(row.author),
+                    answer=shown(row),
+                    comment=row.comment,
+                )
+                for row in answers
+                if row.author != member
+            ),
+            standing=self._standing_of(field, answers),
+        )
 
     def get_individual_removal(
         self, expert: PersonId, individual: IndividualId
@@ -4950,8 +4986,19 @@ class Annotation:
             state: an_individual.state (C46.state, derived).
             merged_into: the individual kept by the merge in force (A77, A78); empty when it was not
                 merged.
+
+        Raises:
+            shared_kernel.errors.UnknownIdentifierError: The file holds no such individual, which
+                breaks P2.
         """
-        raise NotImplementedError
+        del member  # The local API's enforcement point checks her role (D-190).
+        found = IdentifyingReads(self._own.connection).status_of(individual)
+        if found is None:
+            message = f"the individual {individual} is not in the catalogue"
+            raise UnknownIdentifierError(message)
+        return IndividualStatus(
+            individual=individual, state=found.state, merged_into=found.merged_into
+        )
 
     def get_individual_use(self, expert: PersonId, individual: IndividualId) -> IndividualUse:
         """Returns how many sightings and how many answers that still count name the individual.
@@ -5220,7 +5267,23 @@ class Annotation:
             candidates: the catalogue's individuals of the animal's species with their reference
                 photos (A72, A75).
         """
-        raise NotImplementedError
+        connection = self._own.connection
+        every = ReviewReads(connection).held_rows(member)
+        animals = IdentifyingReads(connection).animals_waiting(every)
+        left = reviewing.left_for_her(
+            [row for row in every if row.field in animals], holds_here=None
+        )
+        ordered = reviewing.next_in_order(left, self._fields_set_aside(every))
+        if not ordered:
+            return None
+        field = ordered[0].field
+        track = animals[field]
+        return AnimalToIdentify(
+            animal=track,
+            field=field,
+            views=tuple(self._need(self._media, "the media view").views_of(track)),
+            candidates=tuple(self._candidates_of(track, set())),
+        )
 
     def get_next_blank(self, member: PersonId) -> BlankUnderSweep | None:
         """Returns the next blank answer that the sweep asks the expert to check.
@@ -5306,12 +5369,7 @@ class Annotation:
         left = reviewing.left_for_her(
             every, holds_here=media.holds_here if local_media_only else None
         )
-        aside = [
-            field
-            for held in sorted({row.assignment for row in every}, key=str)
-            for field in self._need(self._work, "the unsaved work").open_work(held).set_aside_fields
-        ]
-        ordered = reviewing.next_in_order(left, aside)
+        ordered = reviewing.next_in_order(left, self._fields_set_aside(every))
         if not ordered:
             return None
         first = ordered[0]
@@ -6336,8 +6394,20 @@ class Annotation:
             result: the identifier of the other track that her own answers give the individual (A83,
                 A87); only her own answers are read, since the earlier answers stay hidden (UC-48
                 E4.1; D-274).
+
+        Raises:
+            shared_kernel.errors.UnknownIdentifierError: The file holds no such track, which breaks
+                P2.
         """
-        raise NotImplementedError
+        reads = IdentifyingReads(self._own.connection)
+        sequence = reads.sequence_of(track)
+        if sequence is None:
+            message = f"no track {track} exists"
+            raise UnknownIdentifierError(message)
+        found = reads.answer_naming_on_other_track(
+            member, individual, sequence=sequence, track=track
+        )
+        return None if found is None else found[1]
 
     def get_validation_report(self, coordinator: PersonId) -> ValidationReport:
         """Returns the validation report on the sequences that experts checked at random.
@@ -7510,8 +7580,13 @@ class Annotation:
             characteristics: the identifiers of i.characteristics (A74).
             seen_at_this_station: whether a sighting of i (A79) lies at the station of the animal.
             last_seen: i.lastSeen (C46.lastSeen, derived).
+
+        Raises:
+            shared_kernel.errors.UnknownIdentifierError: The file holds no such track, which breaks
+                P2.
         """
-        raise NotImplementedError
+        del member  # The local API's enforcement point checks her role (D-190).
+        return self._candidates_of(track, characteristics)
 
     def list_characteristics(
         self, expert: PersonId, species: SpeciesId
@@ -8229,34 +8304,20 @@ class Annotation:
         # V15, P4); the screen then offers no pick.
         if species is None or not reads.identified_individually(species):
             return []
-        known = reads.confirmed_of(species)
-        seen = {each for one in known for each in one.sightings} | {sequence}
-        facts = self._reads.facts_of(sorted(seen, key=str))
-        station = facts[sequence].station
-        cards = [
+        return [
             IndividualCard(
-                individual=one.individual,
-                code=one.code or "",
+                individual=each.known.individual,
+                code=each.known.code or "",
                 characteristics=tuple(
                     CharacteristicView(characteristic=identifier, wording=wording)
-                    for identifier, wording in one.characteristics
+                    for identifier, wording in each.known.characteristics
                 ),
-                reference_photos=tuple(
-                    ReferencePhotoView(
-                        medium=medium, flank=flank, file_state=self._file_state_of(medium)
-                    )
-                    for medium, flank in one.photos
-                ),
-                last_seen=max(
-                    (facts[each].captured_at.date() for each in one.sightings), default=dt.date.min
-                ),
-                seen_at_station=any(facts[each].station == station for each in one.sightings),
+                reference_photos=self._reference_photos_of(each.known),
+                last_seen=dt.date.min if each.last_seen is None else each.last_seen.date(),
+                seen_at_station=each.seen_at_station,
             )
-            for one in known
+            for each in self._sighted(species, sequence)
         ]
-        # Individuals seen at this station come first, then the most recently seen (D-450). The
-        # sort is stable, so two of the same standing keep the order of their codes.
-        return sorted(cards, key=lambda one: (not one.seen_at_station, -one.last_seen.toordinal()))
 
     def list_left_out_groups(
         self, coordinator: PersonId, request: PartitionRequest
@@ -15770,6 +15831,160 @@ class Annotation:
         """
         raise NotImplementedError
 
+    def _sighted(self, species: SpeciesId, sequence: SequenceId) -> list[identifying.Sighted]:
+        """Give the confirmed individuals of a species in the order that an expert compares them.
+
+        The individuals seen at the station of the sequence come first, then the most recently
+        seen (D-450). Steps that call it: list_known_individuals 4 and
+        list_candidate_individuals 4.
+
+        Args:
+            species: The species of the animal.
+            sequence: The animal's sequence, whose station decides the first group.
+
+        Returns:
+            The individuals with their last sighting and whether it lies at that station.
+        """
+        known = IndividualReads(self._own.connection).confirmed_of(species)
+        seen = {each for one in known for each in one.sightings} | {sequence}
+        facts = self._reads.facts_of(sorted(seen, key=str))
+        station = facts[sequence].station
+        return identifying.in_order_of_sighting(
+            identifying.Sighted(
+                known=one,
+                last_seen=max((facts[each].captured_at for each in one.sightings), default=None),
+                seen_at_station=any(facts[each].station == station for each in one.sightings),
+            )
+            for one in known
+        )
+
+    def _reference_photos_of(self, known: KnownIndividual) -> tuple[ReferencePhotoView, ...]:
+        # A photo shows its file state as Media keeps it, so a photo in «Papelera» or erased shows
+        # a mark in its place and the file is never fetched (UC-48 E8, D-956, D-968).
+        return tuple(
+            ReferencePhotoView(medium=medium, flank=flank, file_state=self._file_state_of(medium))
+            for medium, flank in known.photos
+        )
+
+    def _candidates_of(
+        self, track: TrackId, characteristics: AbstractSet[CharacteristicId]
+    ) -> list[IndividualCandidate]:
+        """List the individuals that an expert compares an animal with (UC-48 main.2).
+
+        An animal whose species field is not Final on a species that the organisation tells
+        apart has no candidate, since the rule asks for its individual only after the species is
+        Final (D-286).
+
+        Steps that call it: get_next_animal_to_identify 3 and list_candidate_individuals 4.
+
+        Args:
+            track: The animal's track.
+            characteristics: The characteristics that each individual must carry; none keeps all.
+
+        Returns:
+            The candidates, those seen at the animal's station first and the most recent first.
+
+        Raises:
+            shared_kernel.errors.UnknownIdentifierError: The file holds no such track.
+        """
+        reads = IdentifyingReads(self._own.connection)
+        sequence = reads.sequence_of(track)
+        if sequence is None:
+            message = f"no track {track} exists"
+            raise UnknownIdentifierError(message)
+        species = reads.species_of(track)
+        if species is None:
+            return []
+        return [
+            IndividualCandidate(
+                individual=each.known.individual,
+                code=each.known.code or "",
+                reference_photos=self._reference_photos_of(each.known),
+                characteristics=frozenset(
+                    identifier for identifier, _ in each.known.characteristics
+                ),
+                seen_at_this_station=each.seen_at_station,
+                last_seen=each.last_seen,
+            )
+            for each in self._sighted(species, sequence)
+            if identifying.carries_every(each.known, characteristics)
+        ]
+
+    def _her_individual_answers(
+        self, member: PersonId, track: TrackId
+    ) -> tuple[FieldOfASequenceId, list[IndividualAnswerRow]]:
+        """Read the answers on an animal's individual field, once she has answered it.
+
+        The earlier answers and the vote stay hidden until she answers (UC-48 main.2, D-274), so a
+        person with no answer of her own gets none of them.
+
+        Steps that call it: get_individual_outcome 2 and get_field_standing 2.
+
+        Args:
+            member: The expert or specialist.
+            track: The animal's track.
+
+        Returns:
+            The field's row and its current answers, the earliest first.
+
+        Raises:
+            shared_kernel.errors.UnknownIdentifierError: The track has no individual field or she
+                has no answer on it, which breaks P2 or P3.
+        """
+        reads = IdentifyingReads(self._own.connection)
+        field = reads.field_of_track(track, FieldKind.INDIVIDUAL)
+        if field is None:
+            message = f"track {track} has no individual field"
+            raise UnknownIdentifierError(message)
+        answers = reads.answers_on(field)
+        if not any(row.author == member for row in answers):
+            message = f"{member} has no answer on the individual field {field}"
+            raise UnknownIdentifierError(message)
+        return field, answers
+
+    def _standing_of(
+        self, field: FieldOfASequenceId, answers: list[IndividualAnswerRow]
+    ) -> FieldStanding:
+        """Give how the vote of an individual field stands under the rule in force (D-235).
+
+        Steps that call it: get_individual_outcome 3 and get_field_standing 3.
+
+        Args:
+            field: The field's row.
+            answers: The current answers on it, which name the views of each proposal.
+
+        Returns:
+            The state, the points of each option, the lead and what the field still needs.
+
+        Raises:
+            shared_kernel.errors.UnknownIdentifierError: The organisation has no rule yet, so no
+                vote can be read.
+        """
+        connection = self._own.connection
+        reading = FieldStates(connection).reading(field)
+        if reading is None:
+            message = f"the rule in force for field {field} is not known"
+            raise UnknownIdentifierError(message)
+        views: dict[IndividualId, frozenset[MediaId]] = {}
+        for row in answers:
+            if row.individual is not None:
+                views[row.individual] = views.get(row.individual, frozenset()) | set(row.views)
+        reads = IdentifyingReads(connection)
+        return identifying.standing_of(
+            reading,
+            observation_field=ReviewReads(connection).field_facts(field).observation_field,
+            answer_for=lambda option: identifying.option_answer(option, reads.state_of, views),
+        )
+
+    def _fields_set_aside(self, rows: Iterable[HeldRow]) -> list[FieldOfASequenceId]:
+        # A field that she set aside comes back after the others, in the order she set it aside
+        # (UC-16 V5.2, UC-48 V5.1). Each assignment keeps its own list on this computer.
+        return [
+            field
+            for held in sorted({row.assignment for row in rows}, key=str)
+            for field in self._need(self._work, "the unsaved work").open_work(held).set_aside_fields
+        ]
+
     def _find_answer_on_other_track(
         self, member: PersonId, individual: IndividualId, field: FieldOfASequence
     ) -> ObservationId | None:
@@ -15793,25 +16008,10 @@ class Annotation:
         Returns:
             The identifier of the answer, or None when no answer of hers names it on another track.
         """
-        connection = self._own.connection
-        rows = connection.execute(
-            "SELECT o.id, o.named_individual FROM observation o JOIN answer a ON a.id = o.id"
-            " JOIN field_of_a_sequence f ON f.id = o.field_of_a_sequence"
-            " WHERE a.classified_by = ? AND a.state = ? AND o.named_individual IS NOT NULL"
-            " AND f.sequence = ? AND f.track != ? ORDER BY o.id",
-            (
-                str(member),
-                AnswerState.CURRENT.value,
-                str(field.sequence),
-                str(field.track),
-            ),
-        ).fetchall()
-        for answer, named in rows:
-            # The individual she names now is no absorbed one, since the caller refused those
-            # (UC-48 E5), so it is its own code; her earlier answer may name an absorbed one.
-            if individual_kept(connection, IndividualId(UUID(str(named)))) == individual:
-                return ObservationId(UUID(str(answer)))
-        return None
+        found = IdentifyingReads(self._own.connection).answer_naming_on_other_track(
+            member, individual, sequence=field.sequence, track=field.track
+        )
+        return None if found is None else found[0]
 
     def _find_field_of_track(self, track: TrackId, kind: FieldKind) -> FieldOfASequence:
         """Read the field of a track that answers an observation field of one kind.
@@ -15828,18 +16028,14 @@ class Annotation:
         Raises:
             UnknownIdentifierError: When the track has no such field, because the caller broke P2.
         """
-        row = self._own.connection.execute(
-            "SELECT f.id FROM field_of_a_sequence f JOIN observation_field o ON o.id = f.field"
-            " WHERE f.track = ? AND o.kind = ? ORDER BY f.id LIMIT 1",
-            (str(track), kind.value),
-        ).fetchone()
-        if row is None:
+        found = IdentifyingReads(self._own.connection).field_of_track(track, kind)
+        if found is None:
             message = f"track {track} has no field of kind {kind.value}"
             raise UnknownIdentifierError(message)
-        return self._find_field(FieldOfASequenceId(UUID(str(row[0]))))
+        return self._find_field(found)
 
     def _find_species_to_identify(self, track: TrackId) -> SpeciesId:
-        """Read the species that the animal's species field settled on, if its individuals count.
+        """Read the species that the animal's species field became Final on, if it counts.
 
         Steps that call it: record_individual_answer 9 and 10.
 
@@ -15853,18 +16049,11 @@ class Annotation:
             InvalidInputError: When the species field is not Final, or its species is not on the
                 list of species identified individually, which breaks P4.
         """
-        species_field = self._find_field_of_track(track, FieldKind.SPECIES)
-        rows = self._own.connection.execute(
-            "SELECT v.field_value FROM field_of_a_sequence_final_values v"
-            " JOIN species s ON s.id = v.field_value"
-            " JOIN field_of_a_sequence f ON f.id = v.field_of_a_sequence"
-            " WHERE f.id = ? AND f.state = ? AND s.identified_individually = 1",
-            (str(species_field.id), FieldState.FINAL.value),
-        ).fetchall()
-        if len(rows) != 1:
+        species = IdentifyingReads(self._own.connection).species_of(track)
+        if species is None:
             message = f"the species of track {track} is not Final on a species of individuals"
             raise InvalidInputError(_TRACK_INPUT, message)
-        return SpeciesId(UUID(str(rows[0][0])))
+        return species
 
     def _find_assignment_for(
         self, member: PersonId, field: FieldOfASequence
