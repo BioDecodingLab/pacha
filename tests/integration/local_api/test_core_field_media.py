@@ -1,10 +1,11 @@
 """Service tests of the main journey's first steps through the composed core and the local API.
 
 A coordinator registers a survey, a camera, a deployment and its retrieval by hand, previews the
-card that the retrieval took out, imports it, and follows the import in the list of background
-work (D-1071, UC-13, UC-14, UC-50). The core gives the Field register and Media the views of each
-other's files and of Synchronisation's file, so every read goes to a real file opened read-only
-(D-1038, D-1057), and each record reaches the other module through the bus (D-1056).
+card that the retrieval took out, imports it alone or in an archive, reads the import's result,
+and follows the import in the list of background work (D-1071, UC-13, UC-14, UC-50). The core
+gives the Field register and Media the views of each other's files and of Synchronisation's file,
+so every read goes to a real file opened read-only (D-1038, D-1057), and each record reaches the
+other module through the bus (D-1056).
 """
 
 import datetime as dt
@@ -27,7 +28,13 @@ from pacha.local_api.launch_key import LaunchKey
 from pacha.local_api.no_record_file_read import NoRecordFileRead
 from pacha.media.adapters import ADAPTERS as MEDIA_ADAPTERS
 from pacha.media.adapters import MEDIA_STORE_FOLDER
-from pacha.shared_kernel.dtos import ClassificationTask, Period, SurveyData
+from pacha.shared_kernel.dtos import (
+    ArchiveConfirmation,
+    ArchiveSource,
+    ClassificationTask,
+    Period,
+    SurveyData,
+)
 from pacha.shared_kernel.enumerations import (
     DeploymentState,
     SamplingDesign,
@@ -35,7 +42,7 @@ from pacha.shared_kernel.enumerations import (
     TaskState,
     VisitAction,
 )
-from pacha.shared_kernel.files import Module
+from pacha.shared_kernel.files import Module, to_column
 from pacha.shared_kernel.identifiers import (
     CameraId,
     DeploymentId,
@@ -148,6 +155,15 @@ def _register_the_retrieval(journey: Journey) -> tuple[DeploymentId, VisitId]:
     ((visit,),) = journey.register("SELECT id FROM visit WHERE action = 'retrieval'")
     assert statuses == [204, 204, 204, 204]
     return DeploymentId(UUID(str(deployment))), VisitId(UUID(str(visit)))
+
+
+def _set_the_grouping_interval(journey: Journey, interval: dt.timedelta) -> None:
+    """Give the invented organisation its grouping interval, as its founding does (D-260)."""
+    with closing(sqlite3.connect(journey.files.path(Module.SYNCHRONISATION))) as owner:
+        owner.execute(
+            "UPDATE organisation SET default_grouping_interval = ?", (to_column(interval),)
+        )
+        owner.commit()
 
 
 def _card_of_three_photos(journey: Journey) -> Path:
@@ -289,3 +305,69 @@ def test_media_reads_the_task_and_the_empty_run_of_a_card_that_the_core_imported
     # The organisation has no current model, so no run follows the import, and the result shows
     # the empty run under the import's own task (MQ18 in docs/design/media.md).
     assert classification == ClassificationTask(task=named, models=(), sequence_count=0)
+
+
+def test_the_result_of_a_card_s_first_import_names_its_task_and_counts_no_repeated_file(
+    journey: Journey,
+) -> None:
+    _, visit = _register_the_retrieval(journey)
+    card = _card_of_three_photos(journey)
+    status = journey.act("/media/import_card", confirmation=_confirmation(card, visit))
+    tasks = journey.client.post(
+        "/desktop_shell/list_background_tasks", json={"member": str(COORDINATOR)}, headers=HEADERS
+    )
+
+    response = journey.client.post(
+        "/media/get_card_import_result",
+        json={"coordinator": str(COORDINATOR), "card_label": str(card), "visit": str(visit)},
+        headers=HEADERS,
+    )
+
+    assert (status, response.status_code) == (204, 200)
+    [listed] = [task["task"] for task in tasks.json()]
+    result = response.json()
+    # Media read the start of the import's task through the shell's view, so the first import
+    # replaced no file and added none to an earlier import (UC-14 main.4; MQ16 of media.md).
+    assert (result["import_task"], result["media_recorded"]) == (listed, 3)
+    assert (result["replaced_files"], result["added_files"]) == (0, 0)
+
+
+def test_the_result_of_an_archive_s_import_names_its_task_and_the_card_it_grouped(
+    journey: Journey,
+) -> None:
+    deployment, _ = _register_the_retrieval(journey)
+    _set_the_grouping_interval(journey, dt.timedelta(seconds=30))
+    archive = ArchiveSource(
+        location="this computer", top_folder=str(_card_of_three_photos(journey).parent)
+    )
+    confirmation = ArchiveConfirmation(
+        source=archive,
+        confirmed_deployments=frozenset({str(deployment)}),
+        survey_choices=(),
+        folder_mappings=(),
+        skipped_folders=frozenset(),
+    )
+    statuses = [
+        journey.act("/media/save_folder_name_pattern", folder_name_pattern="{station}_R{revision}"),
+        journey.act("/media/import_archive", confirmation=confirmation.model_dump(mode="json")),
+    ]
+    tasks = journey.client.post(
+        "/desktop_shell/list_background_tasks", json={"member": str(COORDINATOR)}, headers=HEADERS
+    )
+
+    response = journey.client.post(
+        "/media/get_archive_import_result",
+        json={"coordinator": str(COORDINATOR), "source": archive.model_dump(mode="json")},
+        headers=HEADERS,
+    )
+
+    assert (statuses, response.status_code) == ([204, 204], 200)
+    [listed] = [task["task"] for task in tasks.json()]
+    result = response.json()
+    [card] = result["imported_cards"]
+    # The archive's task joined the list under the archive's name, and the card's import under
+    # the same task, so both results name it (UC-14 V9.4; MQ19 of docs/design/media.md).
+    assert (result["task"], card["import_task"], card["media_recorded"]) == (listed, listed, 3)
+    # The import read the organisation's interval of 30 seconds from Synchronisation's file, so
+    # the three photos ten seconds apart make one sequence (UC-14 V9.3, D-260).
+    assert card["sequence_count"] == 1

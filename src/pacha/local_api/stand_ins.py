@@ -4,8 +4,7 @@ A stand-in refuses every call with NotImplementedError, which the local API answ
 operation that its task has not built (501, D-1114). Each stand-in waits for the task that
 builds an adapter (C12 of D-1066) or reads another module's data through its owner's view
 (D-1038). That task replaces the stand-in with one line in the file that hands the stand-in out:
-a module's ``<module>_parts.py``, or ``shell_releases.py`` for the folder of releases. Media's
-stand-in lives in ``media_stand_ins.py``.
+a module's ``<module>_parts.py``, or ``shell_releases.py`` for the folder of releases.
 """
 
 from collections.abc import Callable, Sequence

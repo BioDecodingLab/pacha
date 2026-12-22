@@ -155,7 +155,7 @@ from pacha.shared_kernel.identifiers import (
 from pacha.shared_kernel.package_lines import FIRST_VERSION, PublishedFacts, next_number
 from pacha.shared_kernel.paths import inside
 from pacha.shared_kernel.periods import period_window
-from pacha.shared_kernel.records import Verdict, card_named
+from pacha.shared_kernel.records import ArchiveId, Verdict, archive_named, card_named
 from pacha.shared_kernel.role_grants import role_grant_at
 from pacha.shared_kernel.services import TrustedClock
 from pacha.shared_kernel.values import (
@@ -3543,11 +3543,24 @@ class OrganisationView(ReadOnlyView):
         raise NotImplementedError
 
     def get_default_grouping_interval(self) -> dt.timedelta:
-        """Reads data that another module offers through this read-only view.
+        """Give the interval that groups the files of an archive's cards into sequences.
+
+        A new sequence starts when this much time passes after the previous firing (D-260). The
+        founding of the organisation sets 30 seconds, and the organisation's coordinator may set
+        another.
 
         Steps that call it: import_archive 2.
+
+        Returns:
+            The organisation's interval.
+
+        Raises:
+            UnknownIdentifierError: When this computer has founded or joined no organisation,
+                since the interval belongs to one.
+            ValueError: When the file holds two organisations, which no act writes, because a
+                data folder belongs to one organisation.
         """
-        raise NotImplementedError
+        return self._duration('SELECT "default_grouping_interval" FROM "organisation"')
 
     def get_arrival_tolerance(self) -> dt.timedelta:
         """Give how far a camera's clock may lie from a visit's time and still count as right.
@@ -3569,13 +3582,7 @@ class OrganisationView(ReadOnlyView):
             ValueError: When the file holds two organisations, which no act writes, because a
                 data folder belongs to one organisation.
         """
-        rows = self._owner_file.rows('SELECT "arrival_photo_tolerance" FROM "organisation"')
-        if not rows:
-            message = "this computer has founded or joined no organisation yet"
-            raise UnknownIdentifierError(message)
-        ((tolerance,),) = rows
-        # The column admits no NULL, so from_column gives the duration that the hint names.
-        return cast("dt.timedelta", from_column(dt.timedelta, tolerance))
+        return self._duration('SELECT "arrival_photo_tolerance" FROM "organisation"')
 
     def default_licences(self) -> DefaultLicences:
         """Give the licences that every export of the organisation starts with (UC-11 V4).
@@ -3633,6 +3640,16 @@ class OrganisationView(ReadOnlyView):
                 since the choice belongs to one.
         """
         return self._choice('SELECT "includes_people_media" FROM "organisation"')
+
+    def _duration(self, query: str) -> dt.timedelta:
+        """Read one of the organisation's durations from its row, such as a tolerance."""
+        rows = self._owner_file.rows(query)
+        if not rows:
+            message = "this computer has founded or joined no organisation yet"
+            raise UnknownIdentifierError(message)
+        ((duration,),) = rows
+        # The columns admit no NULL, so from_column gives the duration that the hint names.
+        return cast("dt.timedelta", from_column(dt.timedelta, duration))
 
     def _choice(self, query: str) -> bool:
         """Read one of the organisation's yes-or-no choices from its row, off while it is unset."""
@@ -4719,41 +4736,78 @@ class TaskView(ReadOnlyView):
         raise NotImplementedError
 
     def import_task_of(self, card: CardId | str | ArchiveSource) -> TaskId:
-        """Give the task of a card's latest import on this computer (UC-50).
+        """Give the task of the latest import of a card or an archive on this computer (UC-50).
 
-        A card's import names its card when its task joins the list, and an archive's import
-        names each card as its copy starts, so a card of an archive gives the archive's task
-        (UC-14 V9.4). A card imported twice gives the task of the later import (UC-14 V1).
+        A card's import names its card when its task joins the list. An archive's import names
+        its archive then, and each card as its copy starts, so a card of an archive gives the
+        archive's task (UC-14 V9.4). A card or an archive imported twice gives the task of the
+        later import (UC-14 V1, V10.2).
 
         Steps that call it: get_card_import_result 6 and get_archive_import_result 4.
 
         Args:
             card: The card, by its identifier or by its label, such as ST03_R1, which names
-                the same card on every computer; or an archive.
+                the same card on every computer; or an archive, by its location and top folder.
 
         Returns:
             The task.
 
         Raises:
+            UnknownIdentifierError: When no import on this computer names the card or the
+                archive.
+            ValueError: When the label is no folder name, such as a drive root.
+        """
+        task, _ = self._latest_import(card)
+        return task
+
+    def import_started_at(self, card: CardId | str) -> dt.datetime:
+        """Give when the latest import of a card on this computer started, an archive's included.
+
+        An import starts when its task joins the list, before it records any file (QA-9), so
+        Media counts from then the files that the import recorded or copied again (UC-14 V1.3).
+        The class diagrams lack the method; the planner added it on 18 November 2026 (D-1114).
+
+        Steps that call it, through Media's ChangeViews.import_started_at: get_card_import_result,
+        for the counts of MQ16 in docs/design/media.md; list_changed_sequences, for MQ9; and
+        get_archive_import_result, which shows only the cards that an import here names (MQ20).
+
+        Args:
+            card: The card, by its identifier or by its label, such as ST03_R1.
+
+        Returns:
+            The start, by PACHA's trusted time (D-371).
+
+        Raises:
             UnknownIdentifierError: When no import on this computer names the card.
             ValueError: When the label is no folder name, such as a drive root.
-            NotImplementedError: For an archive, since no import task names its archive yet.
         """
-        if isinstance(card, ArchiveSource):
-            message = "the list of background work names no archive's import yet"
-            raise NotImplementedError(message)
-        named = card_named(card) if isinstance(card, str) else card
+        _, started = self._latest_import(card)
+        return started
+
+    def _latest_import(self, subject: CardId | str | ArchiveSource) -> tuple[TaskId, dt.datetime]:
+        """Find the latest import task that names a card or an archive, and when it started."""
+        named: ArchiveId | CardId
+        if isinstance(subject, ArchiveSource):
+            named, what = archive_named(subject), f"the archive {subject.top_folder}"
+        else:
+            named = card_named(subject) if isinstance(subject, str) else subject
+            what = f"the card {subject}"
         rows = self._owner_file.rows(
-            'SELECT t."id" FROM "background_task" AS t'
+            'SELECT t."id", t."started_at" FROM "background_task" AS t'
             ' JOIN "task_works_on" AS w ON w."task" = t."id"'
             ' WHERE t."kind" IN (?, ?) AND w."works_on" = ?'
             ' ORDER BY t."started_at" DESC, t."id" DESC LIMIT 1',
             (TaskKind.IMPORT.value, TaskKind.ARCHIVE_IMPORT.value, to_column(named)),
         )
         if not rows:
-            message = f"this computer lists no import of the card {card}"
+            message = f"this computer lists no import of {what}"
             raise UnknownIdentifierError(message)
-        return TaskId(UUID(str(rows[0][0])))
+        ((task, started),) = rows
+        # The column admits no NULL, so from_column gives the time that the hint names.
+        return (
+            TaskId(UUID(str(task))),
+            cast("dt.datetime", from_column(dt.datetime, started)),
+        )
 
     def standing_of(self, task: TaskId) -> tuple[TaskKind, TaskState] | None:
         """Give what a task of the list of background work is, and where it stands.

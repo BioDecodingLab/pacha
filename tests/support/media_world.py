@@ -64,7 +64,13 @@ from pacha.shared_kernel.identifiers import (
     TaskId,
     VisitId,
 )
-from pacha.shared_kernel.records import Record, make_record
+from pacha.shared_kernel.records import (
+    ArchiveId,
+    Record,
+    archive_named,
+    card_named,
+    make_record,
+)
 from pacha.shared_kernel.services import OUTBOX_FILE, OneFolder, RecordOutbox, Withdrawal
 from pacha.shared_kernel.values import Interval
 from pacha.shared_kernel.views import Deployment, Visit
@@ -418,6 +424,28 @@ class FakeCardVisits:
         return self.taking.get((deployment, card))
 
 
+def _latest_import(shell: ShellSetup, subject: CardId | ArchiveId) -> BackgroundTask:
+    """Find the import that started last of those that name a card or an archive in the list.
+
+    An archive's import names each of its cards too, so a card of an archive finds the archive's
+    task (MQ18, MQ19 in docs/design/media.md).
+    """
+    rows = shell.own.connection.execute(
+        "SELECT task FROM task_works_on WHERE works_on = ?", (str(subject),)
+    )
+    naming = {uuid.UUID(str(task)) for (task,) in rows}
+    imports = [
+        task
+        for task in all_tasks(shell.own.connection)
+        if task.kind in {TaskKind.IMPORT, TaskKind.ARCHIVE_IMPORT} and task.task in naming
+    ]
+    if not imports:
+        message = f"this computer lists no import of {subject}"
+        raise UnknownIdentifierError(message)
+    # Two imports of one instant go by their identifiers, as in the shell's view.
+    return max(imports, key=lambda task: (task.started_at, str(task.task)))
+
+
 @dataclasses.dataclass
 class FakeCardWork:
     """The models' run and the import's task of a card, as Models and the shell would give them.
@@ -434,41 +462,29 @@ class FakeCardWork:
         """Give the run of the models in use over a card, with the import's task as its task.
 
         Args:
-            card: The card's identifier, which the fake does not read.
+            card: The card's identifier.
 
         Returns:
             The run, which classifies no sequence until a test names models.
         """
-        del card
-        task = self._last_import()
+        task = _latest_import(self.shell, card).task
         return ClassificationTask(task=task, models=self.models, sequence_count=0)
 
     def import_task_of(self, card_label: str) -> TaskId:
-        """Give the latest import task in the shell's list.
+        """Give the task of the card's latest import in the shell's list.
 
         Args:
-            card_label: The card's name, which the fake does not read.
+            card_label: The card's name, from its folder.
 
         Returns:
             The task.
         """
-        del card_label
-        return self._last_import()
+        return _latest_import(self.shell, card_named(card_label)).task
 
     def standing_of(self, task: TaskId) -> tuple[TaskKind, TaskState] | None:
         """Give the kind and the state of a task in the shell's list, or None when it holds none."""
         found = [t for t in all_tasks(self.shell.own.connection) if t.task == task]
         return (found[0].kind, found[0].state) if found else None
-
-    def _last_import(self) -> TaskId:
-        """Find the import task that started last."""
-        # An archive's cards import under the archive's task, which the list shows as theirs.
-        kinds = {TaskKind.IMPORT, TaskKind.ARCHIVE_IMPORT}
-        imports = [t for t in all_tasks(self.shell.own.connection) if t.kind in kinds]
-        if not imports:
-            message = "this computer lists no import"
-            raise UnknownIdentifierError(message)
-        return max(imports, key=lambda task: task.started_at).task
 
 
 @dataclasses.dataclass
@@ -476,7 +492,7 @@ class FakeChangeViews:
     """What other modules hold about changed media, as a test sets it.
 
     Attributes:
-        shell: The Desktop shell, whose list holds the archive's import task.
+        shell: The Desktop shell, whose list holds the import tasks of the cards and archives.
         authors: The people who answered each sequence.
         codes: The code of each batch.
         protected: The deployments whose station is protected.
@@ -507,30 +523,12 @@ class FakeChangeViews:
         return self.marks
 
     def import_started_at(self, card_label: str) -> dt.datetime:
-        """Give the start of the import that started last in the shell's list, an archive's too.
-
-        An archive's cards import under the archive's task, so its start is theirs (MQ11).
-        """
-        del card_label
-        kinds = {TaskKind.IMPORT, TaskKind.ARCHIVE_IMPORT}
-        imports = [t for t in all_tasks(self.shell.own.connection) if t.kind in kinds]
-        if not imports:
-            message = "this computer lists no import"
-            raise LookupError(message)
-        return max(task.started_at for task in imports)
+        """Give the start of the card's latest import in the shell's list, an archive's too."""
+        return _latest_import(self.shell, card_named(card_label)).started_at
 
     def archive_task_of(self, source: ArchiveSource) -> TaskId:
-        """Give the archive import task that started last in the shell's list."""
-        del source
-        imports = [
-            task
-            for task in all_tasks(self.shell.own.connection)
-            if task.kind is TaskKind.ARCHIVE_IMPORT
-        ]
-        if not imports:
-            message = "this computer lists no archive import"
-            raise LookupError(message)
-        return max(imports, key=lambda task: task.started_at).task
+        """Give the task of the archive's latest import in the shell's list."""
+        return _latest_import(self.shell, archive_named(source)).task
 
 
 @dataclasses.dataclass
