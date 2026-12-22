@@ -29,7 +29,7 @@ The following table defines each term that this page relies on, with one example
 | mutant and mutation score | A mutant is a small change that a tool, here mutmut, makes to the code. The mutation score is the share of mutants on which a test fails. | mutmut turns `<` into `<=` in the consensus rule, and a test must fail. |
 | benchmark | A test that times one path over several rounds and fails when the time misses its budget from the quality attributes. | pytest-benchmark times the check of one record file against the 20 ms of QA-4. |
 | physical core and hardware thread | A physical core is one processor core of the chip. A hardware thread is one of the instruction streams that a core runs at once; Linux numbers each as a CPU, and the threads of one core share its execution units. | CPUs 10 and 138 are the two threads of one core of the node, so work on CPU 10 can slow a benchmark on CPU 138. |
-| advisory and audit exception | An advisory is a published notice of a flaw in some releases of a package, with an identifier and a severity. An audit exception in `window/audit-exceptions.json` lets one advisory of a tool pass npm audit until its lapse date. | GHSA-7c32-79xj-j3jp flags every tar before 8.0.2, and its exception lapses on 1 January 2027. |
+| advisory and audit exception | An advisory is a published notice of a flaw in some releases of a package, with an identifier and a severity. An audit exception in `window/audit-exceptions.json` lets one advisory of a tool pass npm audit until its lapse date. | GHSA-7c32-79xj-j3jp flags every tar before 8.0.2, and its exception lapses on 21 January 2027. |
 | signal and trap | A signal is a short notice that the system sends a process, such as INT for Ctrl-C or TERM for kill and pkill. A trap is the shell's handler that runs when a given signal arrives. | `pkill -f scripts/check.sh` sends TERM, and the trap of `scripts/lib/stop.sh` writes the signal's name into the log. |
 | process group | A set of processes that one signal reaches at once. A process joins its parent's group unless it starts a group of its own. | The program starts `scripts/check.sh` in a group of its own, so the trap's TERM to that group reaches a check whose parent died. |
 | worktree | A second checkout of one clone, with its own folder and branch, that shares the clone's history and its git folder. | The program checks main in the worktree `main-check`, beside the worktree of each task. |
@@ -284,7 +284,9 @@ A tool's advisory passes the check npm-audit only while all four of the followin
 3. The audit of the shipped packages alone finds no flaw of high or critical severity.
 4. The day of the run lies between the entry's date and its lapse date, at most 30 days later.
 
-A fixed release lies outside the advisory's range and is later than the flagged install, so a downgrade fixes nothing.
+A fixed release lies outside the advisory's range and is later than the flagged install, so a downgrade fixes nothing. The fix of plist's advisory GHSA-rwwr-mcmf-whxp, for example, exists only from plist 5.0.1. On 22 December 2026, the latest releases of the three packages that require plist accepted only plist 3, so the advisory passed.
+
+An entry that nears its lapse date is renewed only while the other three conditions still hold. The renewed entry takes the day of its renewal as its date, so the limit of 30 days counts from the last time that someone checked the advisory.
 
 Condition 2 climbs from the flagged install through the packages that require it, because forcing a package outside a declared range breaks the package that declares it ([D-1114](decisions.md#how-the-coding-runs)). On 15 December 2026, node-gyp 13.2.0 accepted tar 8.0.2. Yet the latest @electron/rebuild and the arborist release that license-checker-rseidelsohn pins kept node-gyp at 12, whose releases accept only tar 7, so tar's advisories still passed.
 
