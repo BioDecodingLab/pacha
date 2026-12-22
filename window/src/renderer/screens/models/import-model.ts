@@ -1,7 +1,8 @@
 /**
- * The rules of the import of an external model (UC-28 main step 1, V2 and V3): what the dialog
- * holds while she types, which lines of the mapping she keeps or corrects, what is still missing,
- * and the declaration that `import_external_model` receives.
+ * The rules of the import of an external model (UC-28 main step 1, V2, V3, E1 and E3 to E5): what
+ * the dialog holds while she types, which lines of the mapping she keeps or corrects, what is still
+ * missing, the declaration that `import_external_model` receives, what she must confirm first and
+ * which dialog a refusal opens.
  *
  * The dialog draws and the core judges. These rules only decide what the window may send, so a
  * declaration that leaves the window is complete; the contract's own checks (P2 to P5, X1 to X4)
@@ -36,6 +37,24 @@ export type TrainingAnswer = Schemas['TrainingAnswer'];
 
 /** One dataset version, as `get_dataset_version_listing` reports it. */
 export type DatasetVersion = Schemas['DatasetVersionReport'];
+
+/** One restriction that a licence carries (D-849). */
+export type LicenceRestriction = Schemas['LicenceRestriction'];
+
+/** What a model needs of the hardware, as `get_hardware_need` gives it. */
+export type HardwareNeed = Schemas['HardwareNeed'];
+
+/** One check that the declared model fails, as `list_validation_failures` gives it. */
+export type ValidationFailure = Schemas['ValidationFailure'];
+
+/**
+ * The size of the weights and the free room, as `get_weights_room` gives them, in megabytes of
+ * 1,000,000 bytes.
+ */
+export type WeightsRoom = Schemas['WeightsRoom'];
+
+/** How the download of the weights ended, as `get_download_outcome` gives it, in bytes. */
+export type DownloadOutcome = Schemas['DownloadOutcome'];
 
 /** Where the model comes from: a named public source, or a weights file that she gives (D-920). */
 export const ImportSource = {
@@ -220,30 +239,62 @@ export interface MappingLine {
 }
 
 /**
- * Gives the lines of the mapping: PACHA's proposals, corrected by what she chose.
+ * Gives the lines of the mapping: PACHA's proposals, then the categories that match no value,
+ * each corrected by what she chose.
  *
- * A proposal that names a value the field no longer offers, a retired one, gives a line with no
- * value, so she maps it to a current value before the import (UC-28 V4.1).
+ * A category that matches no value gives a line with no value, so she maps it to one that the
+ * organisation has (UC-28 E5). A proposal that names a value the field no longer offers, a
+ * retired one, gives such a line too (UC-28 V4.1).
  *
- * @param proposals - The lines that `list_proposed_category_mappings` gave.
+ * @param categories - The proposals and the unmatched categories of the model.
  * @param choices - The values that she chose, by category.
  * @param values - The values that the field offers now.
- * @returns One line for each proposal, in the proposals' order.
+ * @returns One line for each category, the proposed ones first.
  */
 export function mappingLines(
-  proposals: readonly CategoryMapping[],
+  categories: ModelCategories,
   choices: Readonly<Record<string, string>>,
   values: readonly JobValue[],
 ): readonly MappingLine[] {
   const offered = new Set(currentValues(values).map((value) => value.value));
-  return proposals.map((proposal) => {
-    const chosen = choices[proposal.model_category];
-    const candidate = chosen ?? proposal.mapped_value;
+  const line = (category: string, proposed: string | undefined): MappingLine => {
+    const candidate = choices[category] ?? proposed;
     return {
-      category: proposal.model_category,
-      value: offered.has(candidate) ? candidate : undefined,
+      category,
+      value: candidate !== undefined && offered.has(candidate) ? candidate : undefined,
     };
-  });
+  };
+  return [
+    ...categories.proposed.map((mapping) => line(mapping.model_category, mapping.mapped_value)),
+    ...categories.unmatched.map((category) => line(category, undefined)),
+  ];
+}
+
+/** The categories that a model declares, as the two queries of the mapping split them. */
+export interface ModelCategories {
+  /** The categories that PACHA proposes a value for, with the value. */
+  readonly proposed: readonly CategoryMapping[];
+  /** The categories that match no value of the field (UC-28 E5). */
+  readonly unmatched: readonly string[];
+}
+
+/** A model that gives no category: none is read yet, or the file is no model (UC-28 E1). */
+export const NO_CATEGORIES: ModelCategories = { proposed: [], unmatched: [] };
+
+/**
+ * Lists the categories that the organisation has no value for and that she has not mapped yet.
+ *
+ * @param lines - The lines of the mapping.
+ * @param unmatched - The categories that match no value of the field.
+ * @returns The unmatched categories whose line has no value, in the lines' order (UC-28 E5).
+ */
+export function categoriesLeftUnmapped(
+  lines: readonly MappingLine[],
+  unmatched: readonly string[],
+): readonly string[] {
+  return lines
+    .filter((line) => line.value === undefined && unmatched.includes(line.category))
+    .map((line) => line.category);
 }
 
 /** The words of the rank of a species, as the Spanish screen writes them. */
@@ -298,7 +349,7 @@ export const Missing = {
   Job: 'job',
   /** A classifier names no detector. */
   Detector: 'detector',
-  /** The model has no category that PACHA could propose a value for. */
+  /** The model gives no category, so there is nothing to map. */
   Categories: 'categories',
   /** A line of the mapping has no value. */
   Mapping: 'mapping',
@@ -374,34 +425,29 @@ export function missingItems(
 }
 
 /**
- * Builds the declaration that `import_external_model` receives.
+ * Builds the declaration that the dialog holds, whether or not its mapping is complete.
  *
  * Only «Sí» carries a dataset version: the other two answers keep none, so a version she chose and
- * then abandoned never travels (UC-28 V3.1). The declaration names no station, so the core reads
- * it as every station of the version (D-922). Naming the training stations needs their
- * identifiers, which no operation gives the window: `StationPart.station` of the version listing is
- * typed `str`, and `DeclaredTraining.stations` takes `StationId` values. The gap is an
- * open point of `docs/screens/models.md`.
+ * then abandoned never travels (UC-28 V3.1). The declaration names no station, which the core reads
+ * as every station of the version (D-922). Naming the training stations needs their identifiers,
+ * which no operation gives the window: `StationPart.station` of the version listing is typed
+ * `str`, and `DeclaredTraining.stations` takes `StationId` values. The gap is an open point of
+ * `docs/screens/models.md`. A line with no value stays out of the mapping, which is how the core
+ * learns that a category is unmapped (UC-28 E1).
  *
- * @param draft - The dialog, with nothing missing.
+ * @param draft - The dialog.
  * @param job - The field that the model fills.
- * @param lines - The lines of the mapping, each with a value.
- * @param versions - The dataset versions of the listing.
- * @returns The declaration, or none when something is missing. No warning is accepted here: the
- *     warnings of the licence and the hardware are the task WS35-CHECKS.
+ * @param lines - The lines of the mapping.
+ * @returns The declaration with no accepted warning, or none while the dialog names no model or
+ *     no field.
  */
-export function declarationOf(
+export function draftDeclaration(
   draft: ImportDraft,
   job: string | undefined,
   lines: readonly MappingLine[],
-  versions: readonly DatasetVersion[],
 ): ModelImportDeclaration | undefined {
   const model = modelToImport(draft);
-  if (
-    model === undefined ||
-    job === undefined ||
-    missingItems(draft, job, lines, versions).length > 0
-  ) {
+  if (model === undefined || job === undefined) {
     return undefined;
   }
   const mapping = lines.flatMap((line) =>
@@ -423,6 +469,127 @@ export function declarationOf(
     },
     accepted_warnings: [],
   };
+}
+
+/**
+ * Builds the declaration that `import_external_model` receives.
+ *
+ * @param draft - The dialog, with nothing missing.
+ * @param job - The field that the model fills.
+ * @param lines - The lines of the mapping, each with a value.
+ * @param versions - The dataset versions of the listing.
+ * @returns The declaration, or none when something is missing.
+ */
+export function declarationOf(
+  draft: ImportDraft,
+  job: string | undefined,
+  lines: readonly MappingLine[],
+  versions: readonly DatasetVersion[],
+): ModelImportDeclaration | undefined {
+  return missingItems(draft, job, lines, versions).length > 0
+    ? undefined
+    : draftDeclaration(draft, job, lines);
+}
+
+/** What she must confirm before the import: the warnings of UC-28 E3 and E4. */
+export interface ImportWarnings {
+  /** What the licence forbids, or that nobody knows the licence; empty when it restricts nothing. */
+  readonly restrictions: readonly LicenceRestriction[];
+  /** What the model needs and this computer lacks, or none. */
+  readonly lacking: HardwareNeed | undefined;
+}
+
+/**
+ * Tells what she must confirm.
+ *
+ * The core counts a slowdown of 1 when this computer has the hardware that the model needs, so a
+ * slowdown above 1 is the sign that it lacks it (UC-28 E4).
+ *
+ * @param restrictions - What `get_licence_restriction` answered.
+ * @param need - What `get_hardware_need` answered.
+ * @returns The warnings, or none when the import asks for no confirmation.
+ */
+export function warningsOf(
+  restrictions: readonly LicenceRestriction[],
+  need: HardwareNeed,
+): ImportWarnings | undefined {
+  const lacking = need.slowdown > 1 ? need : undefined;
+  return restrictions.length === 0 && lacking === undefined ? undefined : { restrictions, lacking };
+}
+
+/**
+ * Names the inputs that the warnings depend on, so that a change of the licence or of the model
+ * asks for a new confirmation and a change of the mapping does not.
+ *
+ * @param licence - The licence, trimmed as the declaration carries it.
+ * @param model - The model to import.
+ * @returns A text that differs for every licence and every model.
+ */
+export function warningsKey(licence: string, model: ModelToImport | undefined): string {
+  return JSON.stringify([licence, model ?? null]);
+}
+
+/**
+ * Puts what she confirmed into the declaration (P4 and P5 of `import_external_model`).
+ *
+ * @param declaration - The declaration.
+ * @param warnings - The warnings that she saw and confirmed, or none.
+ * @returns The arguments of the import that the confirmation decides.
+ */
+export function confirmedImport(
+  declaration: ModelImportDeclaration,
+  warnings: ImportWarnings | undefined,
+): { readonly declaration: ModelImportDeclaration; readonly warning_confirmed: boolean } {
+  const accepted: ModelImportDeclaration['accepted_warnings'] = [];
+  if (warnings !== undefined && warnings.restrictions.length > 0) {
+    accepted.push('LicenceRestricted');
+  }
+  if (warnings?.lacking !== undefined) {
+    accepted.push('HardwareLacking');
+  }
+  return {
+    declaration: { ...declaration, accepted_warnings: accepted },
+    warning_confirmed: accepted.length > 0,
+  };
+}
+
+/** The refusals of the import that have a dialog of their own (UC-28 E1, E2, E6 and E7). */
+export const ImportRefusal = {
+  NotRunnable: 'not-runnable',
+  Unmapped: 'unmapped',
+  Registered: 'registered',
+  NoRoom: 'no-room',
+  Download: 'download',
+} as const;
+
+/** One of the refusals with a dialog of its own. */
+export type ImportRefusal = (typeof ImportRefusal)[keyof typeof ImportRefusal];
+
+/** Why the core refused a model that is not valid, which words the notice of UC-28 E1. */
+export type InvalidCause = typeof ImportRefusal.NotRunnable | typeof ImportRefusal.Unmapped;
+
+// The status and the name of the exception that each refusal carries in the local API: 409 for a
+// refusal of the contract, 503 for a download that failed (B1 of import_external_model).
+const REFUSALS: ReadonlyMap<string, ImportRefusal> = new Map([
+  ['409 ModelNotRunnable', ImportRefusal.NotRunnable],
+  ['409 CategoryUnmapped', ImportRefusal.Unmapped],
+  ['409 ModelAlreadyRegistered', ImportRefusal.Registered],
+  ['409 NoRoomForModelWeights', ImportRefusal.NoRoom],
+  ['503 ModelSourceUnavailable', ImportRefusal.Download],
+]);
+
+/**
+ * Tells which dialog a refusal of the import opens.
+ *
+ * @param status - The refusal's HTTP status.
+ * @param exception - The exception that the body names, if any.
+ * @returns The refusal, or none for a failure that the form words itself.
+ */
+export function refusalOf(
+  status: number,
+  exception: string | undefined,
+): ImportRefusal | undefined {
+  return REFUSALS.get(`${String(status)} ${exception ?? ''}`);
 }
 
 /** What the registered model needs from the form to name values and versions. */

@@ -63,20 +63,33 @@ export function failureText(result: FailedCall, texts: FailureTexts = FAILURE_TE
   }
 }
 
+/** A call of the import that did not succeed. */
+export type ImportFailure = Exclude<
+  OperationResult<'/models/import_external_model'>,
+  { outcome: 'done' }
+>;
+
+/**
+ * Gives the exception that the body of a refusal names.
+ *
+ * @param body - The body of a refusal, whose shape depends on its status.
+ * @returns The name, or none when the body names no exception.
+ */
+export function exceptionOf(body: object): string | undefined {
+  return 'exception' in body && typeof body.exception === 'string' ? body.exception : undefined;
+}
+
 /**
  * Words a refused import for the person.
  *
  * The refusals of the contract that an import raises, 409, and the statuses of a bad input, 422,
- * and of a cloud store that is needed, 507, add to the statuses of a read. The status 409 that
- * names a model registered already never reaches this function: the dialog answers it with the
- * notice of UC-28 E2.
+ * and of a cloud store that is needed, 507, add to the statuses of a read. The refusals with a
+ * dialog of their own never reach this function (UC-28 E1, E2, E6 and E7).
  *
  * @param result - The failed import.
  * @returns The text that the dialog shows.
  */
-export function importFailureText(
-  result: Exclude<OperationResult<'/models/import_external_model'>, { outcome: 'done' }>,
-): string {
+export function importFailureText(result: ImportFailure): string {
   if (result.outcome === CallOutcome.Refused) {
     switch (result.refusal.status) {
       case 409:

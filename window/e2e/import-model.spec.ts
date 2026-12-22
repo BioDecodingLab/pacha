@@ -1,8 +1,8 @@
 /**
  * The journeys of the import of an external model: Playwright opens the stories of the dialog in
- * the built Storybook and checks each state with axe, one path with the keyboard alone, and the
- * visual baselines at 1440, 1024 and 640 px wide (UC-28 main flow, V2, V3 and E2, D-402, D-403,
- * D-1119).
+ * the built Storybook and checks each state with axe, each exception with what she does next, one
+ * path with the keyboard alone, and the visual baselines at 1440, 1024 and 640 px wide (UC-28 main
+ * flow, V2, V3, E1 to E7 and E11, D-402, D-403, D-1119).
  *
  * The stories answer through a fake core, so the journey runs the dialog's own flow from the
  * button to the registered model without a core.
@@ -28,13 +28,21 @@ const STATES = [
   'missing',
   'refused',
   'fields-not-built',
+  'licence-warning',
+  'hardware-warning',
+  'not-runnable',
+  'unmatched-species',
+  'no-room',
+  'download-stopped',
 ] as const;
 
 type State = (typeof STATES)[number];
 
 // The states that carry a visual baseline at each width. Frames 61:6711 (filled), 885:114890
-// (registered) and 237:60482 (already registered) draw three of them; the other three are the
-// variants and states that the frames lack (D-1117).
+// (registered), 237:60482 (already registered), 881:114357 (licence warning), 237:60348 (not
+// runnable), 237:60616 (unmatched species), 237:60750 (no room) and 881:114704 (download
+// stopped) draw eight of them; the other four are the variants and states that the frames lack
+// (D-1117).
 const BASELINES = [
   'filled',
   'registered',
@@ -42,6 +50,12 @@ const BASELINES = [
   'classifier',
   'learned-from-photos',
   'weights-file',
+  'licence-warning',
+  'hardware-warning',
+  'not-runnable',
+  'unmatched-species',
+  'no-room',
+  'download-stopped',
 ] as const;
 
 test.skip(
@@ -86,8 +100,18 @@ async function settled(page: Page, state: State): Promise<void> {
     'weights-file': page.getByRole('combobox', { name: 'Valor de PACHA para animal' }),
     'already-registered': page.getByText(/ya está registrado desde el 28 sep/u),
     missing: page.getByRole('alert'),
-    refused: page.getByText(/PACHA no importó el modelo/u),
+    refused: page.getByText(/La nube de la organización no está disponible/u),
     'fields-not-built': page.getByText(/todavía no está construida/u),
+    'licence-warning': page.getByRole('button', { name: 'Registrar solo para uso local' }),
+    'hardware-warning': page.getByRole('button', { name: 'Confirmar e importar' }),
+    'not-runnable': page.getByRole('dialog', { name: 'No es un modelo que PACHA pueda correr' }),
+    'unmatched-species': page.getByRole('dialog', {
+      name: 'Nombra una especie que la organización no tiene',
+    }),
+    'no-room': page.getByRole('dialog', { name: 'No hay espacio para los pesos' }),
+    'download-stopped': page.getByRole('dialog', {
+      name: 'No se pudo descargar SpeciesNet v4',
+    }),
   };
   await expect(ready[state]).toBeVisible();
   if (state === 'filled') {
@@ -114,7 +138,14 @@ for (const state of STATES) {
   });
 }
 
-for (const state of ['filled', 'registered', 'already-registered'] as const) {
+for (const state of [
+  'filled',
+  'registered',
+  'already-registered',
+  'licence-warning',
+  'not-runnable',
+  'download-stopped',
+] as const) {
   test(`the state «${state}» has no violation in the dark mode`, async ({
     page,
     origin,
@@ -129,6 +160,84 @@ for (const state of ['filled', 'registered', 'already-registered'] as const) {
     expect(results.violations).toEqual([]);
   });
 }
+
+// What she does at each exception, and what the page shows next.
+const EXCEPTIONS = [
+  {
+    title: 'returns to step 1 from a file that PACHA cannot run (UC-28 E1)',
+    state: 'not-runnable',
+    press: 'Volver al paso 1',
+    next: { role: 'dialog', name: 'Importar un modelo' },
+  },
+  {
+    title: 'confirms a restrictive licence and registers the model (UC-28 E3)',
+    state: 'licence-warning',
+    press: 'Registrar solo para uso local',
+    next: { role: 'dialog', name: /está registrado/u },
+  },
+  {
+    title: 'confirms the hardware warning and registers the model (UC-28 E4)',
+    state: 'hardware-warning',
+    press: 'Confirmar e importar',
+    next: { role: 'dialog', name: /está registrado/u },
+  },
+  {
+    title: 'returns to step 1 to map a species that the organisation lacks (UC-28 E5)',
+    state: 'unmatched-species',
+    press: 'Volver al paso 1',
+    next: { role: 'combobox', name: 'Valor de PACHA para Pudu mephistophiles' },
+  },
+  {
+    title: 'ends the import when the weights do not fit (UC-28 E6)',
+    state: 'no-room',
+    press: 'Entendido',
+    next: { role: 'button', name: 'Importar un modelo externo' },
+  },
+  {
+    title: 'imports again after a download that stopped (UC-28 E7)',
+    state: 'download-stopped',
+    press: 'Importar otra vez',
+    next: { role: 'dialog', name: 'SpeciesNet v4 está registrado' },
+  },
+  {
+    title: 'declines a warning and leaves the list as it was (UC-28 E11)',
+    state: 'licence-warning',
+    press: 'Cancelar',
+    next: { role: 'button', name: 'Importar un modelo externo' },
+  },
+] as const;
+
+for (const { title, state, press, next } of EXCEPTIONS) {
+  test(`a practitioner ${title}`, async ({ page, origin, storyIds }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await openStory(page, origin, storyIds, `${STORY}${state}`);
+    await settled(page, state);
+
+    await page.getByRole('button', { name: press, exact: true }).click();
+
+    await expect(page.getByRole(next.role, { name: next.name })).toBeVisible();
+    const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+    expect(results.violations).toEqual([]);
+  });
+}
+
+test('a practitioner declines the licence warning with the keyboard alone (UC-28 E3, E11)', async ({
+  page,
+  origin,
+  storyIds,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openStory(page, origin, storyIds, `${STORY}licence-warning`);
+  await settled(page, 'licence-warning');
+  const dialog = page.getByRole('dialog', { name: 'Importar un modelo' });
+  await expect(dialog.getByRole('group', { name: 'Avisos antes de registrar' })).toBeFocused();
+
+  await tabTo(page, dialog.getByRole('button', { name: 'Cancelar' }));
+  await page.keyboard.press('Enter');
+
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Importar un modelo externo' })).toBeFocused();
+});
 
 // The dialog is taller than a short window, so a baseline grows the window until the whole dialog
 // fits with the veil's 24 px on each side. The height counts as settled once two readings agree,

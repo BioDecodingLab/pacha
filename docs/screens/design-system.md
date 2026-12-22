@@ -43,8 +43,8 @@ The following table lists the components. A screen gives each one its icon as a 
 | Card header | `CardHeader.tsx`, `card-header.css`, `IconTile.tsx` | «Contenido/Encabezado de tarjeta» [395:701] | Title, subtitle, icon and its tone (warning, success, info, violet or neutral), note, action. |
 | Segmented control | `SegmentedControl.tsx`, `segmented-control.css` | «Contenido/Segmentado» [395:700] | A name, two to five options, the chosen value, a layout (hugging, filling its column with options at their label's width, or equal-width options) and a regular or a compact size. |
 | Avatar | `Avatar.tsx`, `avatar.css` | «Avatar» [395:692] | A name, a tone, one of seven sizes. |
-| Text field, search field | `TextField.tsx`, `field.css` | «Sistema de diseño · Formularios» [72:510], «campo» [73:375] | Label, hint after the label, example text, icon, optional mark, a check that is an error with its message or a valid value, disabled. |
-| Select | `SelectField.tsx`, `field.css`, `menu.css` | «Lista desplegable» [72:546] | Label, hint after the label, options, chosen value, example text, a check that is an error with its message and icon or a valid value, disabled. A Radix select; its label may stay hidden for assistive tools. |
+| Text field, search field | `TextField.tsx`, `field.css` | «Sistema de diseño · Formularios» [72:510], «campo» [73:375] | Label, hint after the label, example text, icon, optional mark, a check that is an error with its message, a warning or a valid value, disabled. |
+| Select | `SelectField.tsx`, `field.css`, `menu.css` | «Lista desplegable» [72:546] | Label, hint after the label, options, chosen value, example text, a check that is an error with its message and icon, a warning or a valid value, disabled. A Radix select; its label may stay hidden for assistive tools. |
 | Switch | `Switch.tsx`, `switch.css` | «Interruptores» [72:574] | Label, state, disabled. A Radix switch. |
 | Choice chips | `ChoiceChips.tsx`, `choice-chips.css` | «Opciones» [72:602] | A name, options, the chosen values. A Radix toggle group. |
 | Slider | `Slider.tsx`, `slider.css` | «Deslizador» [72:620] | Label, value, bounds, step, how the value is written. A Radix slider. |
@@ -81,7 +81,7 @@ The following table gives the states that a screen meets, beyond the button's:
 
 | Component | State | What the person sees and hears |
 | --- | --- | --- |
-| Text field | Rest, focus, error, valid, disabled | A 1.5 px grey line; a 2 px amber line on focus; a red line, an icon and the message, read with the field; a green line and a tick, with a hidden message; a grey fill, out of the keyboard order. |
+| Text field | Rest, focus, error, warning, valid, disabled | A 1.5 px grey line, a 2 px amber line on focus, and a grey fill that leaves the keyboard order when disabled. An error, a warning and a valid value add a line and an icon; the first two show their message under the field, read with it, and a valid value hides it. |
 | Select | Closed, open | The chosen value and a caret; a list that the arrow keys, Home, End and letters move through. |
 | Switch and choice chips | On, off | The thumb at the right on green, or at the left with a ring; a chosen chip, dark with white text in the light mode and pale with dark text in the dark one, or an unchosen chip in the surface's colour with a grey line. A screen reader hears «on», «pressed». |
 | Data table | 1024 px and wider, below 1024 px, no row | A table whose first cell names its row; one card per row with the columns' names ([D-403](../decisions.md#phase-2-requirements-september-to-november-2026)); the empty state. |
@@ -112,6 +112,7 @@ The following table gives the states that a screen meets, beyond the button's:
 | The example text of a field, «opcional», the table's header, second lines, description and count, and the gallery headings use «Neutros/tinta 2», not «Neutros/tinta 3». | [D-1106](../decisions.md#rules-of-the-code) keeps «Neutros/tinta 3» away from text, and it reaches 3.0 to 1 on white. |
 | The focus line of a field, and the ring of the slider's thumb, take «Marca/ámbar ícono», not «Marca/ámbar». | «Marca/ámbar» reaches 2.2 to 1 on white, under the 3 to 1 that WCAG 2.2 asks of a focus indicator and of the control that shows a value. «Marca/ámbar ícono» reaches 3.6 to 1. |
 | A field's error message and the note of a figure card use «Estados/error tinta», not «Estados/error». | «Estados/error» reaches 3.3 to 1 on white; «Estados/error tinta» reaches 7.5 to 1. The red line and icon keep «Estados/error», which an icon may use at 3 to 1. |
+| The line of a field with a warning takes «Estados/aviso tinta», not «Estados/aviso línea» of frame 881:114357. | «Estados/aviso línea» reaches 1.6 to 1 on white, under the 3 to 1 of a control's edge ([D-1106](../decisions.md#rules-of-the-code)). |
 | The off thumb of a switch carries a ring: «Neutros/tinta 2» in the light mode, the dark inverse surface in the dark one. | The white thumb stands 1.5 to 1 from the grey track; the ring reaches 5.0 and 6.1 to 1. |
 | The red progress fill is «Estados/error fuerte» in the light mode. | «Estados/error» stands 2.7 to 1 from the light track; «Estados/error fuerte» reaches 5.4 to 1, and «Estados/error» 4.1 to 1 on the dark track. |
 | A disabled field takes «Neutros/fondo». | The Figma's #F1F3EF has no variable, and «Neutros/fondo» is within two steps of each channel. A disabled field keeps one line, as an input does, where the Figma wraps its address. |

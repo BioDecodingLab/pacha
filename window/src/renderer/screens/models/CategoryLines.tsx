@@ -2,8 +2,9 @@
  * The table «Categorías» of Figma frame 61:6711: each category of the model, an arrow, and the
  * value of PACHA that stands for it (UC-28 main step 1).
  *
- * PACHA proposes each line by the name, and she keeps or corrects it. A species shows as text with
- * its common name, its scientific name and its rank (CODING_RULES §3).
+ * PACHA proposes each line by the name, and she keeps or corrects it. A category that matches no
+ * value has an empty line, which she fills with a value that the organisation has (UC-28 E5). A
+ * species shows as text with its common name, its scientific name and its rank (CODING_RULES §3).
  */
 
 import type { ReactNode } from 'react';
@@ -11,10 +12,10 @@ import type { ReactNode } from 'react';
 import { Glyph } from '../../components/icons.tsx';
 import { SelectField } from '../../components/SelectField.tsx';
 import {
-  type CategoryMapping,
   ImportSource,
   type JobValue,
   type MappingLine,
+  type ModelCategories,
   valueLabel,
 } from './import-model.ts';
 import type { Read } from './import-reads.ts';
@@ -33,8 +34,8 @@ export interface CategoryLinesProps {
   readonly values: readonly JobValue[];
   /** The read of the field's values. */
   readonly valuesRead: Read<readonly JobValue[]>;
-  /** The read of the proposed lines. */
-  readonly proposalsRead: Read<readonly CategoryMapping[]>;
+  /** The read of the model's categories. */
+  readonly categoriesRead: Read<ModelCategories>;
   /** The lines, each with the value that stands for it now. */
   readonly lines: readonly MappingLine[];
   /** Called when she chooses a value for a category. */
@@ -51,7 +52,7 @@ function waitingText(props: CategoryLinesProps): string | undefined {
   if (props.job === undefined) {
     return IMPORT_TEXTS.needJob;
   }
-  if (props.valuesRead.kind === 'loading' || props.proposalsRead.kind === 'loading') {
+  if (props.valuesRead.kind === 'loading' || props.categoriesRead.kind === 'loading') {
     return IMPORT_TEXTS.reading;
   }
   return props.lines.length === 0 ? IMPORT_TEXTS.noLines : undefined;
@@ -64,12 +65,12 @@ function waitingText(props: CategoryLinesProps): string | undefined {
  * @returns The table's group.
  */
 export function CategoryLines(props: CategoryLinesProps): ReactNode {
-  const { valuesRead, proposalsRead, lines, values, onChoose, onRetry } = props;
+  const { valuesRead, categoriesRead, lines, values, onChoose, onRetry } = props;
   const failure =
     valuesRead.kind === 'failed'
       ? valuesRead
-      : proposalsRead.kind === 'failed'
-        ? proposalsRead
+      : categoriesRead.kind === 'failed'
+        ? categoriesRead
         : undefined;
   const waiting = failure === undefined ? waitingText(props) : undefined;
   return (

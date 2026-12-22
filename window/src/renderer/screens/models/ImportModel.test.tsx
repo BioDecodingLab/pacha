@@ -1,16 +1,15 @@
 /**
  * Component tests of the import of an external model against a fake core, one group per flow of
  * UC-28 that the screen covers: the main flow, V2, V3 and E2 (frames 61:6711, 885:114890,
- * 237:60080 and 237:60482). The refusals and warnings E1 and E3 to E7 belong to the task
- * WS35-CHECKS.
+ * 237:60080 and 237:60482). `ImportChecks.test.tsx` covers the refusals and warnings E1, E3 to E7
+ * and E11.
  */
 
 import { act, render, screen, waitFor, within } from '@testing-library/react';
-import userEvent, { type UserEvent } from '@testing-library/user-event';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import type { UserEvent } from '@testing-library/user-event';
+import { describe, expect, it } from 'vitest';
 
 import { LocalApiProvider } from '../../api/LocalApiContext.tsx';
-import type { FakeLocalApi } from '../../api/fake-local-api.ts';
 import { IDS, MEMBER, MODELS } from './fixtures.ts';
 import {
   DATASET_VERSIONS,
@@ -26,100 +25,23 @@ import {
   VALUES,
   VERSION_IDS,
 } from './import-fixtures.ts';
-import type { ModelImportDeclaration } from './import-model.ts';
+import {
+  arrange,
+  callsOf,
+  declarationsSent,
+  fillPublicDetector,
+  holdRead,
+  openDialog,
+  pick,
+  send,
+  SPECIES_OPTION,
+  MEGA_OPTION,
+  installBrowserStandIns,
+} from '../../testing/import-harness.tsx';
 import { IMPORT_FAILURES, IMPORT_TEXTS, REGISTERED_TEXTS } from './import-texts.ts';
 import { Models } from './Models.tsx';
 
-// Radix's select asks the browser for pointer capture and scrolling, and its radio group measures
-// each option with a ResizeObserver; jsdom lacks them, so the stand-ins exist only while these
-// tests run.
-const POINTER = ['hasPointerCapture', 'releasePointerCapture', 'scrollIntoView'] as const;
-class SilentResizeObserver {
-  observe = vi.fn();
-  unobserve = vi.fn();
-  disconnect = vi.fn();
-}
-beforeAll(() => {
-  for (const name of POINTER) {
-    Object.defineProperty(Element.prototype, name, { value: () => false, configurable: true });
-  }
-  vi.stubGlobal('ResizeObserver', SilentResizeObserver);
-});
-afterAll(() => {
-  for (const name of POINTER) {
-    Reflect.deleteProperty(Element.prototype, name);
-  }
-  vi.unstubAllGlobals();
-});
-
-const MEGA_OPTION = 'Microsoft AI for Good · MegaDetector v6 · compacto';
-const SPECIES_OPTION = 'Google · SpeciesNet v4 · estándar';
-
-function arrange(api: FakeLocalApi = importApi()): { api: FakeLocalApi; user: UserEvent } {
-  render(
-    <LocalApiProvider api={api}>
-      <Models member={MEMBER} />
-    </LocalApiProvider>,
-  );
-  return { api, user: userEvent.setup() };
-}
-
-async function openDialog(user: UserEvent): Promise<HTMLElement> {
-  await user.click(await screen.findByRole('button', { name: IMPORT_TEXTS.openHeader }));
-  return screen.findByRole('dialog', { name: IMPORT_TEXTS.title });
-}
-
-async function pick(
-  user: UserEvent,
-  dialog: HTMLElement,
-  label: string | RegExp,
-  option: string | RegExp,
-): Promise<void> {
-  await user.click(within(dialog).getByRole('combobox', { name: label }));
-  await user.click(await screen.findByRole('option', { name: option }));
-}
-
-// Chooses the public detector and types its licence, which leaves the dialog complete.
-async function fillPublicDetector(user: UserEvent, dialog: HTMLElement): Promise<void> {
-  await pick(user, dialog, IMPORT_TEXTS.publicSource, MEGA_OPTION);
-  await user.type(within(dialog).getByRole('textbox', { name: IMPORT_TEXTS.licence }), 'MIT');
-  await within(dialog).findByRole('combobox', { name: IMPORT_TEXTS.mappingLabel('animal') });
-}
-
-async function send(user: UserEvent, dialog: HTMLElement): Promise<void> {
-  await user.click(within(dialog).getByRole('button', { name: IMPORT_TEXTS.submit }));
-}
-
-function declarationsSent(api: FakeLocalApi): ModelImportDeclaration[] {
-  return api.calls
-    .filter((call) => call.path === '/models/import_external_model')
-    .map((call) => (call.input as { declaration: ModelImportDeclaration }).declaration);
-}
-
-// Keeps the answer of one read back until the returned function runs, for the inputs that
-// `matches` names, so a test sees the dialog while that read is still open.
-function holdRead(
-  api: FakeLocalApi,
-  path: string,
-  matches: (input: unknown) => boolean,
-): () => void {
-  let release: () => void = () => undefined;
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  const call = api.call.bind(api);
-  api.call = (async (called: string, input: unknown) => {
-    if (called === path && matches(input)) {
-      await gate;
-    }
-    return call(called as never, input as never);
-  }) as typeof api.call;
-  return release;
-}
-
-function callsOf(api: FakeLocalApi, path: string): unknown[] {
-  return api.calls.filter((call) => call.path === path).map((call) => call.input);
-}
+installBrowserStandIns();
 
 describe('opening the import (UC-28 main step 1)', () => {
   it('opens from the header button, and gives the focus back to it when she cancels', async () => {
@@ -972,24 +894,22 @@ describe('a model registered already (UC-28 E2)', () => {
     ).toBeVisible();
   });
 
-  it('keeps the other refusals of the contract in the form, with what she typed', async () => {
+  it('keeps a refusal that has no dialog of its own in the form, with what she typed', async () => {
     const { api, user } = arrange(
-      importApi().answer('/models/import_external_model', refusal(409, 'CategoryUnmapped')),
+      importApi().answer('/models/import_external_model', refusal(507)),
     );
     const dialog = await openDialog(user);
     await fillPublicDetector(user, dialog);
 
     await send(user, dialog);
 
-    expect(await within(dialog).findByRole('alert')).toHaveTextContent(IMPORT_FAILURES.refused);
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(IMPORT_FAILURES.cloud);
     expect(within(dialog).getByRole('textbox', { name: IMPORT_TEXTS.licence })).toHaveValue('MIT');
     expect(callsOf(api, '/models/list_registered_models')).toHaveLength(1);
   });
 
   it('names the missing items for the send that found them, and not while she edits after a complete send', async () => {
-    const { user } = arrange(
-      importApi().answer('/models/import_external_model', refusal(409, 'CategoryUnmapped')),
-    );
+    const { user } = arrange(importApi().answer('/models/import_external_model', refusal(507)));
     const dialog = await openDialog(user);
     await pick(user, dialog, IMPORT_TEXTS.publicSource, MEGA_OPTION);
     await within(dialog).findByRole('combobox', { name: IMPORT_TEXTS.mappingLabel('animal') });
@@ -998,7 +918,7 @@ describe('a model registered already (UC-28 E2)', () => {
     const licence = within(dialog).getByRole('textbox', { name: IMPORT_TEXTS.licence });
     await user.type(licence, 'MIT');
     await send(user, dialog);
-    await within(dialog).findByText(IMPORT_FAILURES.refused);
+    await within(dialog).findByText(IMPORT_FAILURES.cloud);
 
     await user.clear(licence);
 
@@ -1006,19 +926,17 @@ describe('a model registered already (UC-28 E2)', () => {
   });
 
   it('drops the refusal of an earlier send when the next send lacks something', async () => {
-    const { user } = arrange(
-      importApi().answer('/models/import_external_model', refusal(409, 'CategoryUnmapped')),
-    );
+    const { user } = arrange(importApi().answer('/models/import_external_model', refusal(507)));
     const dialog = await openDialog(user);
     await fillPublicDetector(user, dialog);
     await send(user, dialog);
-    await within(dialog).findByText(IMPORT_FAILURES.refused);
+    await within(dialog).findByText(IMPORT_FAILURES.cloud);
 
     await user.clear(within(dialog).getByRole('textbox', { name: IMPORT_TEXTS.licence }));
     await send(user, dialog);
 
     expect(await within(dialog).findByText('Falta completar: la licencia.')).toBeVisible();
-    expect(within(dialog).queryByText(IMPORT_FAILURES.refused)).toBeNull();
+    expect(within(dialog).queryByText(IMPORT_FAILURES.cloud)).toBeNull();
   });
 });
 

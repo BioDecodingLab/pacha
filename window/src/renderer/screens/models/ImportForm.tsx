@@ -3,13 +3,22 @@
  * licence, the mapping of its categories and what it learned from the organisation's photos
  * (UC-28 main step 1, V2 and V3).
  *
- * The form holds what she types and chooses, reads the core for what she may choose from, and
- * sends one declaration. The core judges it: the refusals and warnings of UC-28 E1 and E3 to E7
- * belong to the task WS35-CHECKS (D-1117).
+ * The form reads the core for what she may choose from, and hands a complete declaration to the
+ * dialog, which keeps what she typed and chose. It shows the warnings of the licence and the
+ * hardware above its buttons, and the button then names what she confirms (UC-28 E3 and E4). It
+ * hands to the dialog, for a notice, the categories that the organisation has no value for and a
+ * model that gives no category (UC-28 E5 and E1).
  */
 
 import { Dialog } from 'radix-ui';
-import { type ReactNode, type SyntheticEvent, useState } from 'react';
+import {
+  type MouseEvent,
+  type ReactNode,
+  type SyntheticEvent,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 
 import { useLocalApi } from '../../api/LocalApiContext.tsx';
 import type { PersonId } from '../../api/current-person.tsx';
@@ -23,19 +32,23 @@ import { SelectField } from '../../components/SelectField.tsx';
 import { TextField } from '../../components/TextField.tsx';
 import { CategoryLines } from './CategoryLines.tsx';
 import {
-  type CategoryMapping,
+  categoriesLeftUnmapped,
   currentValues,
   declarationOf,
   detectorsOf,
-  EMPTY_DRAFT,
+  draftDeclaration,
   type ImportDraft,
+  type ImportWarnings,
   ImportSource,
   mappingLines,
   type MappingLine,
+  Missing,
   missingItems,
+  type ModelCategories,
   modelLabel,
   modelToImport,
   modelToRead,
+  NO_CATEGORIES,
   proposalsKey,
   provenanceOf,
   publicKey,
@@ -44,18 +57,29 @@ import {
   type ModelImportDeclaration,
 } from './import-model.ts';
 import {
+  readCategories,
   readDatasetVersions,
   readJobValues,
-  readProposals,
   readPublicModels,
   listOf,
   readTargetFields,
   useRead,
 } from './import-reads.ts';
-import { IMPORT_TEXTS, missingText, RANK_LABELS } from './import-texts.ts';
+import { IMPORT_TEXTS, missingText, RANK_LABELS, restrictionText } from './import-texts.ts';
+import { ImportWarningsBlock } from './ImportWarnings.tsx';
 import { LearnedFrom } from './LearnedFrom.tsx';
 import { modelId, type ModelRow } from './model-view.ts';
 import { ReadFailure } from './ReadFailure.tsx';
+
+/** The categories that keep the dialog from sending, with what the notice of UC-28 E5 names. */
+export interface Unmatched {
+  /** The categories that the organisation has no value for and that she has not mapped. */
+  readonly categories: readonly string[];
+  /** The name of the field that the model fills. */
+  readonly field: string;
+  /** Whether the field's values are species. */
+  readonly species: boolean;
+}
 
 /** What the form needs. */
 export interface ImportFormProps {
@@ -63,42 +87,64 @@ export interface ImportFormProps {
   readonly member: PersonId;
   /** The organisation's models, from which a classifier picks its detector. */
   readonly models: readonly ModelRow[];
-  /** Whether the import runs; the form then ignores a second send and cannot be cancelled. */
+  /** What she has typed and chosen. */
+  readonly draft: ImportDraft;
+  /** Changes a part of the draft. */
+  readonly onChange: (patch: Partial<ImportDraft>) => void;
+  /** Whether a call runs; the form then ignores a second send and cannot be cancelled. */
   readonly busy: boolean;
-  /**
-   * Sends the declaration and gives the words of a failure, or none when the dialog moved on.
-   */
-  readonly onSubmit: (
-    declaration: ModelImportDeclaration,
-    context: ImportedContext,
-  ) => Promise<string | undefined>;
+  /** The warnings that she has seen and not confirmed yet, or none. */
+  readonly warnings: ImportWarnings | undefined;
+  /** The words of the failure of the last send, or none. */
+  readonly failure: string | undefined;
+  /** Whether a notice brought her back, which moves the focus to the start of the form. */
+  readonly returned: boolean;
+  /** Called on every send, so the words of the last failure go. */
+  readonly onSend: () => void;
+  /** Sends a complete declaration. */
+  readonly onSubmit: (declaration: ModelImportDeclaration, context: ImportedContext) => void;
+  /** Called when categories that the organisation lacks keep the dialog from sending. */
+  readonly onUnmatched: (unmatched: Unmatched) => void;
+  /** Called when the model gives no category, with the declaration to check. */
+  readonly onNoCategory: (declaration: ModelImportDeclaration) => void;
   /** Closes the dialog without importing. */
   readonly onCancel: () => void;
 }
 
-const NO_PROPOSALS: Loaded<readonly CategoryMapping[]> = { kind: 'ready', value: [] };
+const NO_CATEGORIES_READ: Loaded<ModelCategories> = { kind: 'ready', value: NO_CATEGORIES };
 
 /**
  * Draws the form and its two actions.
  *
- * @param props - The person, the models, the busy state and the two acts of the dialog.
+ * @param props - The person, the models, what she typed, the state of the send and the acts.
  * @returns The form, with the head of the dialog above it.
  */
 export function ImportForm({
   member,
   models,
+  draft,
+  onChange: change,
   busy,
+  warnings,
+  failure,
+  returned,
+  onSend,
   onSubmit,
+  onUnmatched,
+  onNoCategory,
   onCancel,
 }: ImportFormProps): ReactNode {
   const api = useLocalApi();
-  const [draft, setDraft] = useState<ImportDraft>(EMPTY_DRAFT);
   const [submitted, setSubmitted] = useState(false);
-  const [failure, setFailure] = useState<string>();
   const [rereads, setRereads] = useState(0);
-  const change = (patch: Partial<ImportDraft>): void => {
-    setDraft((before) => ({ ...before, ...patch }));
-  };
+  const form = useRef<HTMLFormElement>(null);
+  // Read once: the focus moves when a notice brings her back and never while she types.
+  const [focusStart] = useState(returned);
+  useEffect(() => {
+    if (focusStart) {
+      form.current?.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]')?.focus();
+    }
+  }, [focusStart]);
   const retry = (): void => {
     setRereads(rereads + 1);
   };
@@ -114,43 +160,81 @@ export function ImportForm({
     readJobValues(api, member, job ?? ''),
   );
   const toRead = modelToRead(draft);
-  const proposalKey = proposalsKey(draft, job);
-  const proposals = useRead(proposalKey === undefined ? undefined : `${base}/${proposalKey}`, () =>
-    toRead === undefined || job === undefined
-      ? Promise.resolve(NO_PROPOSALS)
-      : readProposals(api, member, toRead, job),
+  const categoriesKey = proposalsKey(draft, job);
+  const categories = useRead(
+    categoriesKey === undefined ? undefined : `${base}/${categoriesKey}`,
+    () =>
+      toRead === undefined || job === undefined
+        ? Promise.resolve(NO_CATEGORIES_READ)
+        : readCategories(api, member, toRead, job),
   );
   const learned = draft.training === 'LearnedFromOrganisationPhotos';
   const versions = useRead(learned ? base : undefined, () => readDatasetVersions(api, member));
 
   const jobValues = listOf(values);
   const versionList = listOf(versions);
-  const lines: readonly MappingLine[] = mappingLines(listOf(proposals), draft.choices, jobValues);
+  const read = categories.kind === 'ready' ? categories.value : NO_CATEGORIES;
+  const lines: readonly MappingLine[] = mappingLines(read, draft.choices, jobValues);
   const missing = missingItems(draft, job, lines, versionList);
   const detectors = detectorsOf(models);
   const isPublic = draft.source === ImportSource.Public;
   const chosen = modelToImport(draft);
+
+  // The one thing left to do may have a notice of its own: categories that the organisation lacks
+  // (UC-28 E5) or a model that gives no category (UC-28 E1). Anything else is named in the form.
+  const holdBack = (): void => {
+    const only = missing.length === 1 ? missing[0] : undefined;
+    const unmatched = categoriesLeftUnmapped(lines, read.unmatched);
+    if (only === Missing.Mapping && unmatched.length > 0) {
+      onUnmatched({
+        categories: unmatched,
+        field: offered.find((field) => field.field === job)?.name ?? '',
+        species: jobValues.some((value) => value.scientific_name !== null),
+      });
+      return;
+    }
+    const draftOnly = draftDeclaration(draft, job, lines);
+    if (only === Missing.Categories && categories.kind === 'ready' && draftOnly !== undefined) {
+      onNoCategory(draftOnly);
+      return;
+    }
+    setSubmitted(true);
+  };
 
   // A busy button ignores its click, and the click is what an Enter key in a field sends, so no
   // second send leaves while the first one runs.
   const handleSubmit = (event: SyntheticEvent<HTMLFormElement, SubmitEvent>): void => {
     event.preventDefault();
     const declaration = declarationOf(draft, job, lines, versionList);
-    setFailure(undefined);
+    onSend();
+    setSubmitted(false);
     if (declaration === undefined) {
-      setSubmitted(true);
+      holdBack();
       return;
     }
-    setSubmitted(false);
-    void onSubmit(declaration, {
+    onSubmit(declaration, {
       kind: draft.kind,
       valueNames: new Map(jobValues.map((value) => [value.value, valueLabel(value, RANK_LABELS)])),
       versionNames: new Map(versionList.map((version) => [version.version, version.name])),
-    }).then(setFailure);
+    });
   };
 
+  // The second click of a double click would confirm a warning that appeared between the two.
+  const ignoreRepeatedClick = (event: MouseEvent<HTMLButtonElement>): void => {
+    if (event.detail > 1) {
+      event.preventDefault();
+    }
+  };
+
+  const submitLabel =
+    warnings === undefined
+      ? IMPORT_TEXTS.submit
+      : warnings.restrictions.length > 0
+        ? IMPORT_TEXTS.submitLocal
+        : IMPORT_TEXTS.submitConfirmed;
+
   return (
-    <form className="import-model__form" onSubmit={handleSubmit} noValidate>
+    <form ref={form} className="import-model__form" onSubmit={handleSubmit} noValidate>
       <div className="dialog__head">
         <span className="dialog__icon" aria-hidden="true">
           <Glyph name="plus" />
@@ -349,6 +433,11 @@ export function ImportForm({
           placeholder={IMPORT_TEXTS.licencePlaceholder}
           value={draft.licence}
           autoComplete="off"
+          check={
+            warnings === undefined || warnings.restrictions.length === 0
+              ? undefined
+              : { kind: 'warning', message: restrictionText(warnings.restrictions) }
+          }
           onChange={(event) => {
             change({ licence: event.currentTarget.value });
           }}
@@ -359,7 +448,7 @@ export function ImportForm({
           job={job}
           values={currentValues(jobValues)}
           valuesRead={values}
-          proposalsRead={proposals}
+          categoriesRead={categories}
           lines={lines}
           onChoose={(category, value) => {
             change({ choices: { ...draft.choices, [category]: value } });
@@ -367,6 +456,16 @@ export function ImportForm({
           onRetry={retry}
         />
         <LearnedFrom draft={draft} versions={versions} onChange={change} onRetry={retry} />
+        {warnings === undefined ? null : (
+          <ImportWarningsBlock
+            warnings={warnings}
+            label={
+              chosen === undefined
+                ? ''
+                : modelLabel(chosen.model_name, chosen.model_version, chosen.model_size)
+            }
+          />
+        )}
         {submitted && missing.length > 0 ? (
           <Banner tone={BannerTone.Warning} icon={<Glyph name="warning" />} role="alert">
             {missingText(missing)}
@@ -392,8 +491,9 @@ export function ImportForm({
           variant={ButtonVariant.Primary}
           icon={<Glyph name="check-circle" />}
           busy={busy}
+          onClick={ignoreRepeatedClick}
         >
-          {IMPORT_TEXTS.submit}
+          {submitLabel}
         </Button>
       </ActionBar>
     </form>
