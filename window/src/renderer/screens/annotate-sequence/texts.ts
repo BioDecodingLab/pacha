@@ -166,6 +166,8 @@ export const SHORTCUT_TEXTS = {
     doubt: 'Duda: marca con tu duda los campos que aún no tienen respuesta',
     magnifier: 'Lupa: agranda el detalle bajo el puntero, solo en fotos',
     brightness: 'Brillo y contraste: abre o cierra la tarjeta',
+    reviewDone:
+      'Listo, siguiente: guarda tu respuesta y, una vez guardada, pasa a la siguiente duda',
     species: 'Etiquetar las pistas marcadas con la especie de ese número en la lista',
     search: 'Ir a la búsqueda de especies',
   },

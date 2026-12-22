@@ -18,6 +18,21 @@ export type SequenceToAnswer = Schemas['SequenceToAnswer'];
 /** One medium of the sequence, a photo or a clip. */
 export type MediaView = Schemas['MediaView'];
 
+/**
+ * One medium on the canvas. A medium under review can lack its time of taking, so the type says
+ * so with null, and the line above the stage then leaves the time out.
+ */
+export type CanvasMedium = Omit<MediaView, 'taken_at'> & { readonly taken_at: string | null };
+
+/**
+ * What the canvas draws of a sequence: its media and the place of its deployment. The annotation
+ * screen gives it a sequence to answer and the review screen a sequence under review, which both
+ * hold these two parts.
+ */
+export type CanvasSequence = Pick<SequenceToAnswer, 'deployment'> & {
+  readonly media: readonly CanvasMedium[];
+};
+
 /** The place and the moment of the sequence's deployment. */
 export type SequencePlace = Schemas['SequencePlace'];
 
@@ -43,7 +58,7 @@ export const HIDDEN_STATES: ReadonlySet<FileState> = new Set<FileState>([
  * @param medium - A medium of the sequence.
  * @returns False for a file in the recycle bin or erased, true otherwise.
  */
-export function asksForFile(medium: MediaView): boolean {
+export function asksForFile(medium: CanvasMedium): boolean {
   return medium.state === null || !HIDDEN_STATES.has(medium.state);
 }
 
@@ -90,7 +105,7 @@ export function heightBandLabel(place: SequencePlace): string | undefined {
  * @returns The medium's number among its kind, from 1, and how many media share its kind.
  */
 export function positionOfKind(
-  media: readonly MediaView[],
+  media: readonly CanvasMedium[],
   index: number,
 ): { readonly number: number; readonly count: number } {
   const shown = media[index];
@@ -105,11 +120,11 @@ export function positionOfKind(
  * Writes the line above the media: which medium shows, when the camera took it, the station
  * and the height band (UC-02 step 2, Figma frame 395:698).
  *
- * @param sequence - The sequence on the canvas.
+ * @param sequence - The media and the place of the sequence on the canvas.
  * @param index - The position of the shown medium.
  * @returns Text such as «Foto 1 de 3 · 16 may 2025, 14:11:12 · KUY03 · 3 000 a 3 500 m».
  */
-export function headerLine(sequence: SequenceToAnswer, index: number): string {
+export function headerLine(sequence: CanvasSequence, index: number): string {
   const shown = sequence.media[index];
   if (shown === undefined) {
     return sequence.deployment.station_code;
@@ -117,7 +132,7 @@ export function headerLine(sequence: SequenceToAnswer, index: number): string {
   const { number, count } = positionOfKind(sequence.media, index);
   const parts = [
     TEXTS.mediumOf(shown.kind, number, count),
-    takenAtLabel(shown.taken_at),
+    ...(shown.taken_at === null ? [] : [takenAtLabel(shown.taken_at)]),
     sequence.deployment.station_code,
   ];
   const band = heightBandLabel(sequence.deployment);

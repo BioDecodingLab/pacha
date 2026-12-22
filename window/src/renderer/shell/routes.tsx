@@ -17,6 +17,8 @@ import { CamerasScreen } from '../screens/cameras/Cameras.tsx';
 import { ImportCardScreen } from '../screens/import-card/ImportCardScreen.tsx';
 import { ModelsScreen } from '../screens/models/Models.tsx';
 import { SurveysScreen } from '../screens/surveys/Surveys.tsx';
+import { ReviewScreen } from '../screens/review-field/ReviewScreen.tsx';
+import { ROUTE_TEXTS as REVIEW_ROUTE } from '../screens/review-field/review-texts.ts';
 import { StartToAnnotate } from '../screens/start-to-annotate/StartToAnnotate.tsx';
 import { ROUTE_LABEL } from '../screens/take-a-batch/texts.ts';
 import { type NavigationGroup, type ScreenId, screenId } from './navigation.ts';
@@ -72,6 +74,13 @@ export const ROUTES: readonly ScreenRoute[] = [
     label: ROUTE_LABEL,
     icon: <Glyph name="pencil" />,
     Screen: StartToAnnotate,
+  },
+  {
+    id: screenId('revisar'),
+    group: ScreenGroup.MyWork,
+    label: REVIEW_ROUTE.label,
+    icon: <Glyph name="eye" />,
+    Screen: ReviewScreen,
   },
   {
     id: screenId('campanas'),
