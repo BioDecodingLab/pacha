@@ -22,6 +22,8 @@ from pathlib import Path
 import pytest
 import requests
 
+from tests.support.packed_core import names_gpl_library
+
 pytestmark = pytest.mark.installer
 
 _ADDRESS = "/desktop_shell/get_background_task"
@@ -32,8 +34,6 @@ _BODY = {"member": str(uuid.UUID(int=1)), "task": str(uuid.UUID(int=2))}
 # The packed core reported its port 9.0 s after its start and stopped in 3.8 s on the node at a
 # load average near 114; 60 s keeps a busier node from failing a sound core.
 _START_SECONDS = 60
-# Windows names a library without the prefix «lib», as in avcodec-63.dll.
-_GPL_LIBRARIES = ("x264", "x265", "postproc")
 _LIBRARY_SUFFIXES = (".so", ".dylib", ".dll")
 _PROGRAM_SUFFIX = ".exe" if sys.platform == "win32" else ""
 _TRAINING_PACK = ("torch", "torchvision", "onnx", "onnxscript")
@@ -110,7 +110,7 @@ def test_the_packed_core_carries_no_gpl_library_no_training_pack_and_no_build_to
 ) -> None:
     names = [path.name for path in packed_core.parent.rglob("*")]
 
-    assert not [name for name in names if name.removeprefix("lib").startswith(_GPL_LIBRARIES)]
+    assert not [name for name in names if names_gpl_library(name)]
     assert not [name for name in names if name in _TRAINING_PACK + _BUILD_TOOLS]
 
 
