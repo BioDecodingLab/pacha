@@ -229,21 +229,23 @@ export const RoleLost: Story = {
   },
 };
 
-/** E5: the media need more room than the computer has above the 2 GB it keeps free. */
+/**
+ * E5 in the scene of UC-01: a batch of 1.8 GB on a computer with 3.0 GB free, so 1.0 GB lies above
+ * the 2 GB and a smaller batch would fit.
+ */
 export const NoRoom: Story = {
   args: {
     makeApi: () =>
       core((setup) => {
         setup.freeAboveFloor = GIB;
         setup.mediaSizes = { [RECOMMENDED.batch]: Math.round(1.8 * GIB) };
-        setup.takeRefusal = 'NoRoomForBatchMedia';
       }),
   },
   play: async ({ canvasElement }) => {
     await listShown(canvasElement);
     await takeBatch(canvasElement);
     await within(canvasElement.ownerDocument.body).findByRole('dialog', {
-      name: 'Falta espacio en esta computadora',
+      name: 'No hay espacio para las fotos del lote',
     });
   },
 };
@@ -255,7 +257,6 @@ export const NoRoomAtAll: Story = {
       core((setup) => {
         setup.freeAboveFloor = 0;
         setup.mediaSizes = { [RECOMMENDED.batch]: Math.round(1.8 * GIB) };
-        setup.takeRefusal = 'NoRoomForBatchMedia';
       }),
   },
   play: async ({ canvasElement }) => {
@@ -264,6 +265,16 @@ export const NoRoomAtAll: Story = {
     await within(canvasElement.ownerDocument.body).findByRole('dialog', {
       name: 'Falta espacio en esta computadora',
     });
+  },
+};
+
+/** E5 when room came free between the refused take and the check: the list, with a banner. */
+export const RoomCameBack: Story = {
+  args: { makeApi: () => core((setup) => (setup.takeRefusal = 'NoRoomForBatchMedia')) },
+  play: async ({ canvasElement }) => {
+    await listShown(canvasElement);
+    await takeBatch(canvasElement);
+    await within(canvasElement).findByText(/Ya hay espacio para las fotos y videos/u);
   },
 };
 

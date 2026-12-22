@@ -49,6 +49,10 @@ The frame calls no operation of the catalog itself. Each screen reaches the core
 
 The sidebar, the rail and the narrow menu existed before this page; `shell/AppShell.tsx` and `shell/Sidebar.tsx` hold them.
 
+## How a screen adds its crumbs
+
+A screen calls `useScreenBar` with the levels below its own crumb, from the widest to the one on view, and builds that bar with `useMemo`. The route gives the crumbs down to the screen's own, such as «Anotar», so the screen of [take-a-batch.md](take-a-batch.md) adds only «Tomar un lote» and, on «Lote tomado», the batch's code. The bar leaves when the screen goes away, so a screen that hands none keeps the trail of its route. Below 1024 px the bar shows the last crumb alone, as the screen's name.
+
 ## The frame has seven states
 
 The following table lists the states, each shown by a story of `ApplicationFrame.stories.tsx`, `AppShell.stories.tsx` or `SignIn.stories.tsx`:

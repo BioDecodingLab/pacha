@@ -11,7 +11,7 @@
  * again by itself (E9).
  */
 
-import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 
 import type { components } from '../../../shared/api/schema.ts';
 import { useCurrentPerson, type PersonId } from '../../api/current-person.tsx';
@@ -23,6 +23,7 @@ import { Notice, NoticeKind } from '../../components/Notice.tsx';
 import { PageHeader } from '../../components/PageHeader.tsx';
 import { ProgressBar, ProgressTone } from '../../components/ProgressBar.tsx';
 import { CallOutcome } from '../../api/local-api.ts';
+import { useScreenBar } from '../../shell/screen-bar.tsx';
 import { FilterChips, OfferList } from './OfferList.tsx';
 import { OfferDetail } from './OfferDetail.tsx';
 import { ReviewDetail, ReviewList } from './ReviewOffers.tsx';
@@ -44,8 +45,11 @@ import {
   type BatchOffer,
   type ChipCounts,
   type ReviewOffer,
+  roomWords,
   selectedOf,
   selectedReview,
+  type Shortage,
+  shortageOf,
   sizeWords,
   type TakeKind,
   type TakeTarget,
@@ -56,6 +60,7 @@ import {
   anotherTakeText,
   type BannerText,
   EXCEPTIONS,
+  filteredLine,
   filterRule,
   leftOfferText,
   LOADING,
@@ -63,15 +68,18 @@ import {
   openReviewText,
   openText,
   PAGE_TITLE,
+  type Piece,
   plainBanner,
   PROBLEM_TEXTS,
   REVIEW,
   reviewSubtitle,
+  roomBackText,
   roomCaption,
   roomChip,
   roomNoneText,
-  roomSomeText,
+  roomSmallerText,
   subtitle,
+  TRAIL_CRUMB,
   waitingText,
 } from './texts.ts';
 import './take-a-batch.css';
@@ -106,9 +114,8 @@ interface Offering {
   readonly names: Names;
   /** A banner above the list: an exception that returned the person to step 1, or a failed take. */
   readonly notice: BannerText | undefined;
-  /** E5: the batch that did not fit and the room that its check found. */
-  readonly roomDialog:
-    { readonly target: TakeTarget; readonly room: Schemas['RoomCheck'] } | undefined;
+  /** E5: the batch that did not fit and what the check of the room says the computer lacks. */
+  readonly roomDialog: { readonly code: string; readonly shortage: Shortage } | undefined;
   /** Whether a take is under way. */
   readonly busy: boolean;
 }
@@ -167,8 +174,38 @@ function focusOf(stage: Stage): string | undefined {
   }
 }
 
+// What `show` takes in place of a batch to keep the one she has chosen when the list arrives, so a
+// row that she presses while the read runs stays chosen.
+const HER_CHOICE: unique symbol = Symbol('her choice');
+
+function chosenOn(stage: Stage): string | undefined {
+  return stage.kind === 'offering' ? stage.chosen : undefined;
+}
+
 function titleOf(kind: TakeKind): string {
   return kind === 'review' ? REVIEW.title : PAGE_TITLE;
+}
+
+// The code of the batch that she took, which the trail adds after «Tomar un lote».
+function takenCode(stage: Stage): string | undefined {
+  switch (stage.kind) {
+    case 'taken':
+      return stage.offer.code;
+    case 'taken-review':
+      return targetOfReview(stage.offer).code;
+    default:
+      return undefined;
+  }
+}
+
+// Frames 48:1817 and 48:2109 draw the trail «Anotar › Tomar un lote» on the list and add the
+// batch's code on «Lote tomado». The route gives the first crumb, so the screen adds the rest.
+function useTrail(code: string | undefined): void {
+  const bar = useMemo(() => {
+    const own = { label: TRAIL_CRUMB };
+    return { crumbs: code === undefined ? [own] : [own, { label: code }] };
+  }, [code]);
+  useScreenBar(bar);
 }
 
 function pause(milliseconds: number): Promise<void> {
@@ -243,10 +280,16 @@ function TakeFlow({
   const filterNow = useRef<BatchFilter>('All');
   const latest = useRef(0);
 
+  useTrail(takenCode(stage));
+
   // Reads the offers under a filter and shows them, or the stage that the reading names. A read
   // that ends after a newer one began is dropped, so a slow answer never replaces a newer one.
   // The review list has no filter, so the review kind ignores it.
-  async function show(filter: BatchFilter, notice?: BannerText, chosen?: string): Promise<void> {
+  async function show(
+    filter: BatchFilter,
+    notice?: BannerText,
+    chosen?: string | typeof HER_CHOICE,
+  ): Promise<void> {
     latest.current += 1;
     const mine = latest.current;
     filterNow.current = filter;
@@ -262,27 +305,22 @@ function TakeFlow({
     }
     switch (reading.kind) {
       case 'offers':
-        setStage({
+      case 'review-offers': {
+        const listing: AnnotationListing | ReviewListing =
+          reading.kind === 'offers'
+            ? { kind: 'annotation', offers: reading.offers, counts: reading.counts, filter }
+            : { kind: 'review', offers: reading.offers };
+        setStage((before) => ({
           kind: 'offering',
-          listing: { kind: 'annotation', offers: reading.offers, counts: reading.counts, filter },
-          chosen,
+          listing,
+          chosen: chosen === HER_CHOICE ? chosenOn(before) : chosen,
           names: known.current,
           notice,
           roomDialog: undefined,
           busy: false,
-        });
+        }));
         return;
-      case 'review-offers':
-        setStage({
-          kind: 'offering',
-          listing: { kind: 'review', offers: reading.offers },
-          chosen,
-          names: known.current,
-          notice,
-          roomDialog: undefined,
-          busy: false,
-        });
-        return;
+      }
       case 'open':
         setStage({ kind: 'open', assignment: reading.assignment, dialog: true });
         return;
@@ -370,6 +408,12 @@ function TakeFlow({
     };
   }, [waiting, retryMs]);
 
+  function closeRoom(): void {
+    setStage((before) =>
+      before.kind === 'offering' ? { ...before, roomDialog: undefined } : before,
+    );
+  }
+
   function setBusy(busy: boolean, notice?: BannerText): void {
     setStage((before) => (before.kind === 'offering' ? { ...before, busy, notice } : before));
   }
@@ -407,9 +451,17 @@ function TakeFlow({
             batch: target.batch,
           });
           if (room.outcome === CallOutcome.Done) {
+            // The chip and the pane show the room that the dialog states, not an older figure.
+            setRooms((before) => new Map(before).set(target.batch, room.answer));
+            const shortage = shortageOf(room.answer);
+            if (shortage === undefined) {
+              // Room came free between the refusal and this check, so no figure is short.
+              await show(filterNow.current, roomBackText(target.code), target.batch);
+              return;
+            }
             setStage((before) =>
               before.kind === 'offering'
-                ? { ...before, busy: false, roomDialog: { target, room: room.answer } }
+                ? { ...before, busy: false, roomDialog: { code: target.code, shortage } }
                 : before,
             );
             return;
@@ -433,7 +485,7 @@ function TakeFlow({
         waiting={waiting}
         rooms={rooms}
         onFilter={(filter) => {
-          void show(filter, undefined, stage.kind === 'offering' ? stage.chosen : undefined);
+          void show(filter, undefined, HER_CHOICE);
         }}
         onChoose={(batch) => {
           setStage((before) =>
@@ -448,10 +500,11 @@ function TakeFlow({
             before.kind === 'offering' ? { ...before, notice: undefined } : before,
           );
         }}
-        onCloseRoom={() => {
-          setStage((before) =>
-            before.kind === 'offering' ? { ...before, roomDialog: undefined } : before,
-          );
+        onCloseRoom={closeRoom}
+        onSeeSmaller={() => {
+          // Step 2 of E5 returns her to step 1, so the list is read again under her chip.
+          closeRoom();
+          void show(filterNow.current, undefined, HER_CHOICE);
         }}
         onCloseOpen={() => {
           setStage((before) => (before.kind === 'open' ? { ...before, dialog: false } : before));
@@ -476,6 +529,7 @@ interface StageViewProps {
   readonly onTake: (taken: Taken) => void;
   readonly onDismiss: () => void;
   readonly onCloseRoom: () => void;
+  readonly onSeeSmaller: () => void;
   readonly onCloseOpen: () => void;
   readonly onReload: () => void;
   readonly onStart: ((assignment: Schemas['AssignmentSummary']) => void) | undefined;
@@ -493,6 +547,7 @@ function StageView({
   onTake,
   onDismiss,
   onCloseRoom,
+  onSeeSmaller,
   onCloseOpen,
   onReload,
   onStart,
@@ -518,6 +573,7 @@ function StageView({
           onTake={onTake}
           onDismiss={onDismiss}
           onCloseRoom={onCloseRoom}
+          onSeeSmaller={onSeeSmaller}
         />
       );
     case 'open': {
@@ -556,8 +612,7 @@ function StageView({
           </EmptyState>
           {stage.dialog ? (
             <TakeDialog
-              tile={DialogTile.Amber}
-              icon={<Glyph name="stack" />}
+              mark={{ tile: DialogTile.Amber, icon: <Glyph name="stack" /> }}
               title={EXCEPTIONS.openTitle}
               description={text}
               actionLabel={goToMine === undefined ? EXCEPTIONS.understood : EXCEPTIONS.goToMine}
@@ -654,6 +709,18 @@ interface OfferingViewProps {
   readonly onTake: (taken: Taken) => void;
   readonly onDismiss: () => void;
   readonly onCloseRoom: () => void;
+  readonly onSeeSmaller: () => void;
+}
+
+// The line under the title: how many batches the person can take, or what her chip keeps
+// (frames 48:1817 and 237:16733).
+function descriptionOf(listing: AnnotationListing | ReviewListing): string {
+  if (listing.kind === 'review') {
+    return reviewSubtitle(listing.offers.length);
+  }
+  return listing.filter === 'All'
+    ? subtitle(listing.counts?.All ?? listing.offers.length)
+    : filteredLine(listing.offers.length, listing.counts?.All);
 }
 
 // Draws the list and the detail of the batches on offer, with the banner and the dialog of E5.
@@ -670,16 +737,15 @@ function OfferingView({
   onTake,
   onDismiss,
   onCloseRoom,
+  onSeeSmaller,
 }: OfferingViewProps): ReactNode {
   const { listing, names, notice, roomDialog, busy } = stage;
   const waits = waiting !== undefined;
+  // A chip that keeps nothing leaves the chips on screen. When the core counts no batch at all,
+  // every batch left the offer while she read the list, which is E3.
   const none =
-    listing.offers.length === 0 && (listing.kind === 'review' || listing.filter === 'All');
-  const total =
-    listing.kind === 'annotation'
-      ? (listing.counts?.All ?? listing.offers.length)
-      : listing.offers.length;
-  const description = listing.kind === 'annotation' ? subtitle(total) : reviewSubtitle(total);
+    listing.offers.length === 0 &&
+    (listing.kind === 'review' || listing.filter === 'All' || listing.counts?.All === 0);
   const banner =
     waiting !== undefined ? (
       <Banner text={waitingText(targetOf(waiting.taken).code)} />
@@ -688,7 +754,10 @@ function OfferingView({
     );
   return (
     <>
-      <PageHeader title={titleOf(listing.kind)} {...(none ? {} : { description })} />
+      <PageHeader
+        title={titleOf(listing.kind)}
+        {...(none ? {} : { description: descriptionOf(listing) })}
+      />
       {banner}
       {none ? (
         <EmptyState icon={<Glyph name="stack" />} title={EXCEPTIONS.noneTitle} headingLevel={2}>
@@ -717,7 +786,7 @@ function OfferingView({
         />
       )}
       {roomDialog === undefined ? null : (
-        <RoomDialog room={roomDialog.room} onClose={onCloseRoom} />
+        <RoomDialog {...roomDialog} onClose={onCloseRoom} onSeeSmaller={onSeeSmaller} />
       )}
     </>
   );
@@ -796,11 +865,12 @@ function AnnotationOffering({
             <span className="take-room-chip__icon" aria-hidden="true">
               <Glyph name="hard-drives" />
             </span>
-            {roomChip(sizeWords(room.free_above_floor))}
+            {roomChip(roomWords(room.free_above_floor))}
           </span>
         )}
       </div>
-      <p className="take-rule">{filterRule(offers.length, total)}</p>
+      {/* Under a chip, the line of V3 stands under the title instead (frame 237:16733). */}
+      {filter === 'All' ? <p className="take-rule">{filterRule(offers.length, total)}</p> : null}
       <div className="take-grid">
         <OfferList offers={offers} names={names} selected={chosen?.batch} onSelect={onChoose} />
         {chosen === undefined ? null : (
@@ -820,35 +890,73 @@ function AnnotationOffering({
 }
 
 interface RoomDialogProps {
-  readonly room: Schemas['RoomCheck'];
+  readonly code: string;
+  readonly shortage: Shortage;
   readonly onClose: () => void;
+  readonly onSeeSmaller: () => void;
 }
 
-// E5: how much room the batch needs, and how much the computer has above the 2 GB it keeps free.
-function RoomDialog({ room, onClose }: RoomDialogProps): ReactNode {
-  const needs = sizeWords(room.media_size);
-  const free = sizeWords(room.free_above_floor);
-  const text = room.free_above_floor > 0 ? roomSomeText(needs, free) : roomNoneText(needs);
+// E5: with no room above the floor she must free room first (frame 51:2767); with some room she
+// reads the figures and may look for a batch that fits (frame 907:120709).
+function RoomDialog({ code, shortage, onClose, onSeeSmaller }: RoomDialogProps): ReactNode {
+  const needs = sizeWords(shortage.needs);
+  if (shortage.kind === 'some-room') {
+    const pieces = roomSmallerText({
+      code,
+      needs,
+      free: roomWords(shortage.free),
+      above: roomWords(shortage.above),
+      short: sizeWords(shortage.short),
+    });
+    return (
+      <TakeDialog
+        title={EXCEPTIONS.roomSmallerTitle}
+        description={<RoomNotice pieces={pieces} />}
+        exit={{ label: EXCEPTIONS.understood, onPress: onClose }}
+        actionLabel={EXCEPTIONS.seeSmaller}
+        onAction={onSeeSmaller}
+        onClose={onClose}
+      />
+    );
+  }
   return (
     <TakeDialog
-      tile={DialogTile.Red}
-      icon={<Glyph name="hard-drives" />}
+      mark={{ tile: DialogTile.Red, icon: <Glyph name="hard-drives" /> }}
       title={EXCEPTIONS.roomTitle}
-      description={text}
+      description={roomNoneText(needs)}
       actionLabel={EXCEPTIONS.understood}
       actionGlyph="check"
       onAction={onClose}
       onClose={onClose}
     >
       <div className="take-room">
+        {/* This dialog shows only when no room is free, so the bar of room stays empty. */}
         <ProgressBar
           label={EXCEPTIONS.roomBar}
-          done={room.free_above_floor}
-          total={Math.max(room.media_size, 1)}
+          done={0}
+          total={Math.max(shortage.needs, 1)}
           tone={ProgressTone.Error}
         />
-        <p className="take-room__caption">{roomCaption(free, needs)}</p>
+        <p className="take-room__caption">{roomCaption(sizeWords(0), needs)}</p>
       </div>
     </TakeDialog>
+  );
+}
+
+// The amber box of frame 907:120709. It is the dialog's description, so it holds only phrasing
+// content, which a paragraph may hold.
+function RoomNotice({ pieces }: { readonly pieces: readonly Piece[] }): ReactNode {
+  return (
+    <span className="take-room-notice">
+      <span className="take-room-notice__icon" aria-hidden="true">
+        <Glyph name="hard-drives" />
+      </span>
+      <span>
+        {pieces.map(({ words, strong }, index) =>
+          // Two figures may read alike, so the place in the sentence is part of the key.
+          strong === true ? <strong key={`${String(index)}-${words}`}>{words}</strong> : words,
+        )}
+      </span>
+    </span>
   );
 }

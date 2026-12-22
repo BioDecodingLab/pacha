@@ -6,7 +6,7 @@
 
 The screen «Elige tu próximo lote» is the first screen of the group «Mi trabajo», at the address `#/anotar` under the sidebar entry «Anotar». An annotator sees the batches that still hold sequences she has not answered, with the one PACHA recommends and the reasons, filters them by day, night and proposals (UC-01 V3), takes one and reads her new assignment. An expert takes a review batch on the same screen ([UC-01](../use-cases/UC-01.md) V1): `TakeABatch` takes the kind of batch, and no route row mounts the review kind yet. The screen covers the main flow of UC-01, its variants V1 to V3 and the exceptions E1 to E9.
 
-Each exception ends in a stage or a banner of its own. A take that the cloud store has not confirmed keeps the list under the banner «Aún no sabemos si tu toma de … contó» and reads again by itself ([D-901](../decisions.md#phase-2-requirements-september-to-november-2026)). The page of the new assignment offers «Empezar a anotar» or «Empezar a revisar», and the dialog of E1 offers «Ir a mi lote»; each opens the work once a screen can start it. The screen follows frames 48:1817, 48:2109, 51:2738, 51:2767, 237:16511, 237:16622, 730:100216, 908:120023 and 908:120510 of the Figma, with the refinements that the table below records ([D-1117](../decisions.md#how-the-coding-runs)). The frames of the filter and of missing room still differ, and task W3c (#576) brings them ([D-1114](../decisions.md#how-the-coding-runs)).
+Each exception ends in a stage or a banner of its own. A take that the cloud store has not confirmed keeps the list under the banner «Aún no sabemos si tu toma de … contó» and reads again by itself ([D-901](../decisions.md#phase-2-requirements-september-to-november-2026)). The page of the new assignment offers «Empezar a anotar» or «Empezar a revisar», and the dialog of E1 offers «Ir a mi lote»; each opens the work once a screen can start it. The screen follows frames 48:1817, 48:2109, 51:2738, 51:2767, 237:16511, 237:16622, 237:16733, 907:120709, 730:100216, 908:120023 and 908:120510 of the Figma, with the refinements that the table below records ([D-1117](../decisions.md#how-the-coding-runs)).
 
 ## Background
 
@@ -33,7 +33,7 @@ The route table holds one row for the screen, in the group «Mi trabajo», and t
 
 | Operation | When | Use-case step |
 | --- | --- | --- |
-| `list_offered_batches` | At the start and at each change of chip, and again after an exception returns her to step 1 | main.1, V3.1, E2.2, E7.1, E8.2 |
+| `list_offered_batches` | At the start, at each change of chip, after an exception returns her to step 1 and on «Ver lotes más pequeños» | main.1, V3.1, E2.2, E5.2, E7.1, E8.2 |
 | `list_offered_review_batches` | The review kind's version of the list, with `local_media_only` false, at the start and after an exception | V1.1, V1.2, E7.2, E8.2 |
 | `get_offer_counts` | With each list, for the numbers of the chips and the total | V3.1 |
 | `get_room_check` | When an annotation batch is chosen, for its media size and the room above the floor; again when `take_batch` refuses with E5, for either kind | E5.1 |
@@ -44,7 +44,11 @@ The route table holds one row for the screen, in the group «Mi trabajo», and t
 | `get_survey` | Once for each survey on the list, for the row's name; the roles of an annotator and of an expert allow it | main.2, V1.2 |
 | `get_camera` | Once for each camera on the list, for the row's code | main.2 |
 
-## The screen moves through sixteen states
+## The top bar reads «Anotar › Tomar un lote»
+
+The screen hands the top bar its own crumb through `useScreenBar` ([application-frame.md](application-frame.md)). The list reads «Anotar › Tomar un lote», as frame 48:1817 draws it, and «Lote tomado» adds the batch's code, as frame 48:2109 draws it. A review take reads «Revisar › Tomar un lote» and the code, as frame 237:16511 draws it. The crumbs are text, because a press on «Tomar un lote» after a take would only meet the dialog of E1.
+
+## The screen moves through eighteen states
 
 Each state is a Storybook story of `Screens/Take a batch`, checked by axe in both colour modes. The following table lists them:
 
@@ -52,14 +56,16 @@ Each state is a Storybook story of `Screens/Take a batch`, checked by axe in bot
 | --- | --- | --- |
 | Offer | The chips, the recommended batch and the others, and the detail of the recommended one with the reasons | «Tomar un lote» [48:1817], dark [249:38054] |
 | Another batch chosen | The detail of the chosen batch, without reasons | [48:1817] |
-| Night batches | The list under one chip, with the recommendation drawn again among those batches (V3) | [48:1817], and «Filtra la lista» [237:16733] for the filter |
+| Night batches | The list under one chip, with the recommendation drawn again among those batches and the line of V3 under the title | [48:1817], and «Filtra la lista» [237:16733] for the line |
 | Nothing matches | The line «Ningún lote coincide con este filtro» under the chips | None; see the refinements |
 | Taken | The assignment, Issued, the media arriving with its bar, «Empezar a anotar» and the four steps that follow | «Lote tomado» [48:2109] |
 | Media arrived | The same page with a full bar, «Llegaron los 0,6 GB de fotos y videos» and the second step done | None; see the refinements |
 | Assignment open | The dialog «Ya tienes un lote abierto» with «Ir a mi lote», over the same words as a page (E1) | [51:2738] |
 | No batch | «No hay lotes para tomar», with no chips and no list (E3) | None |
 | Role lost | «Ya no puedes tomar lotes» (E4) | None |
-| No room | The dialog «Falta espacio en esta computadora», with the two figures and a bar (E5) | «Falta espacio» [51:2767], and «Queda espacio libre por encima de los 2 GB» [907:120709] |
+| Some room, not enough | The dialog «No hay espacio para las fotos del lote», with the figures of the room check and «Ver lotes más pequeños» (E5) | «Queda espacio libre por encima de los 2 GB» [907:120709] |
+| No room at all | The dialog «Falta espacio en esta computadora», with the two figures and a bar (E5) | «Falta espacio» [51:2767] |
+| Room came back | A warning above the list that says there is room for the batch's photos and videos (E5) | None; see the refinements |
 | Cloud down | «Tomar un lote necesita la nube», with «Volver a intentarlo» (E6) | None |
 | Banner on the list | A warning above the list for E2, E7 and E8, and for a failed take; «Entendido» removes it | [728:99369] for E2, [730:100216] for E7 and [908:120023] for E8 |
 | Waiting | The list under the banner «Aún no sabemos si tu toma de … contó», with the take button and the chips off and no button in the banner (E9) | [908:120510] |
@@ -68,6 +74,14 @@ Each state is a Storybook story of `Screens/Take a batch`, checked by axe in bot
 | No person | «Falta saber quién eres» in place of the list, before anybody signs in | None |
 
 A stage that replaces the page moves the focus to the page's heading, so a screen reader announces it. A banner keeps the list and the choice of chip, and «Entendido» removes it, except the banner of E9, which states what is true until the cloud store answers. The review kind shows the banners of E7, E8 and E9, the dialogs of E1 and E5 and the page of E3 with the same rules, and its stories carry the name «Review …».
+
+## How the screen filters the list and answers a lack of room
+
+Under a chip other than «Todos», the line below the title says how many batches match of how many and what makes a night batch and a batch with proposals. The line also says that «Todos» shows the whole list again and that PACHA records nothing (UC-01 V3, step 2). The new line replaces the subtitle and the line under the chips, as frame 237:16733 draws it.
+
+When `take_batch` refuses for lack of room, the screen reads `get_room_check` and words its figures. With some room above the 2 GB, the free space is that room plus the 2 GB, and the shortfall is the media's size minus the room. In the scene of UC-01 E5, a batch of 1.8 GB meets 3.0 GB free: 1.0 GB lies above the 2 GB, the media would stop 0.8 GB short, and a batch of up to 1.0 GB fits. The chip, the detail and the dialog cut every room figure down and never round it up, so 1.06 GB of room reads «1,0 GB» and «de hasta» names a size that fits.
+
+«Ver lotes más pequeños» closes the dialog and reads the list again under her chip, which returns her to step 1. The list keeps every size, because the filter of `list_offered_batches` has five values and none by size. The planner ruled so on 26 November 2026, and the ruling stays reopenable ([D-1114](../decisions.md#how-the-coding-runs)).
 
 ## How the page shows the media that arrive
 
@@ -108,14 +122,22 @@ The following table records where the screen departs from its frames ([D-1117](.
 | «Lote tomado» writes «A tu nombre: la anotas tú y la emitiste tú.» where the frame writes «A tu nombre, como anotadora y como quien la emitió.». | «anotadora» is a feminine noun, and the page speaks to every person who takes a batch. |
 | «Lote tomado» writes «Unos 20 min a tu ritmo» where the frame writes «Unos 20 minutos a tu ritmo». | Frame 48:1817 writes the same time «Unos 20 min» in the detail, so the time she chose reads alike after the take. |
 | The chip «1,1 GB libres en esta computadora» reads «1,1 GB libres sobre los 2 GB reservados», and the detail adds the same figure under the media size. | `get_room_check` returns the room above the floor, never below zero, so the free space of the disk is unknown. |
-| The key tag «A» on «Tomar este lote», «Empezar a anotar», «Ir a mi lote» and the «Entendido» of a banner is left out. | A shortcut of one character would break criterion 2.1.4 of WCAG 2.2 ([D-1106](../decisions.md#rules-of-the-code)). |
+| The key tag «A» on «Tomar este lote», «Empezar a anotar», «Ir a mi lote», the buttons of the dialog of E5 and the «Entendido» of a banner is left out. | A shortcut of one character would break criterion 2.1.4 of WCAG 2.2 ([D-1106](../decisions.md#rules-of-the-code)). |
 | «24 × tu mediana de 44 s con propuestas» reads «Las secuencias que te quedan × tu mediana por secuencia…». | The core returns the duration and not the medians. |
 | The line above the bar reads «Descargando 0,4 de 0,6 GB» and the step reads «0,4 de 0,6 GB. Puedes empezar con las secuencias que ya llegaron.», where the frame adds «· unos 40 s» to both. | The time left stays out by the planner's ruling of 26 November 2026: a background task of the kind Download carries a time left and names no assignment ([D-1114](../decisions.md#how-the-coding-runs), reopenable). |
 | Once every medium has arrived, the bar is full, the line reads «Llegaron los 0,6 GB de fotos y videos», the step reads «Fotos y videos llegaron» with a tick, and the lead says «ya están en esta computadora». | The frame draws only the arriving state, and a page that says «ya están llegando» beside a full bar would contradict itself ([D-1117](../decisions.md#how-the-coding-runs)). |
 | «Empezar a anotar» shows only when the window gives a start handler and the core could read the assignment, and «Volver al inicio» and «Ver la guía» are left out. | Without the assignment the button has nothing to open. The home and the guide do not exist yet, and a button with no destination would mislead. |
 | The dialog of E1 has the single action «Ir a mi lote» in place of «Devolver mi lote» and «Ir a mi lote». Its close button, Escape and a click outside close it, and when no start handler or no assignment exists, the action reads «Entendido». | The hand-back screen (UC-05) does not exist yet, so «Devolver mi lote» waits for task W3-LINKS (#578). |
 | The page behind the dialog of E1 holds «Ir a mi lote» too. | The frame draws only the dialog, and after the close button the page would hold no way to her batch. |
-| The dialog of E5 writes the two cases of UC-01 E5, draws a bar of the room above the floor against the media's size, and offers «Entendido» in place of «Cómo liberar espacio». | The frame's disk line («Disco C: …») needs the disk's size, and the screen that frees space (UC-15) does not exist yet. |
+| Both dialogs of E5 offer «Entendido» in place of «Cómo liberar espacio». | The screen that frees space (UC-15) does not exist yet, and task W3-LINKS (#578) brings the button. |
+| With no room at all, the dialog draws a bar of the room above the floor against the media's size in place of the frame's line «Disco C: …». | The disk line needs the disk's size, which no operation gives. |
+| The chip «Decidido el 20/10» under the title of frame [907:120709] is left out. | The chip marks a decision in the prototype, which the product does not show. |
+| A shortfall under 1 MB reads «1 MB». | A dialog that says the media would stop 0 MB short would contradict itself. |
+| With less than 1 MB of room above the floor, the screen shows the dialog of no room at all. | A dialog that offers a batch «de hasta 0 MB» would contradict itself. |
+| When the check after a refused take finds that the media fit, the screen returns to the list under a warning that says so. | Room may come free between the two reads, and a dialog would then state a shortfall that no longer exists. |
+| The line of V3 names only the listed batches, and says «vuelve a mostrar todos», when the core cannot count the offer. With one batch it says «el lote». | A failed count would make the total of frame 237:16733 wrong. |
+| Under a chip, a count of no batch at all shows the page «No hay lotes para tomar» (E3). | Every batch may leave the offer while she reads the list, and «0 de 0 lotes» would say nothing. |
+| Once somebody is signed in, every state of the screen shows «Tomar un lote» in the top bar, where the frames draw it on the list and on «Lote tomado». | The crumb names the screen, so it stays while the screen does. |
 | E2 and a failed take are warnings above the list that look like the banners of E7, E8 and E9, which the next rows describe. | Frame [728:99369] draws E2 as the same warning, and the revision of 22 October gives its words ([728:99800]). A failed take has no frame, and one kind of banner reads alike across the screen. |
 | The warning of E2 names its two causes in one sentence: nothing is left, or the batch already has its people. Frame [728:99369] writes a paragraph for each and adds chips that mark the prototype's decisions. | The core refuses both cases with `BatchNothingLeftForHolder`, so the screen cannot tell them apart. The chips belong to the prototype's review layer. |
 | E7, E8 and E9 are warnings above the list, built from the design system's notice, and a class of the screen sets the frames' values over it: a 1 px line in «Estados/aviso línea», a radius of 12 px, padding of 12 by 16 px, an 18 px icon and 14 px text. | The notice draws its warning with no line, a 13 px semibold text and a 16 px icon, and a notice without a button takes less padding. Frames [730:100216], [908:120023] and [908:120510] draw all three exceptions larger, so the banners follow them and keep the notice's fill, ink and live region ([D-1117](../decisions.md#how-the-coding-runs)). |
@@ -134,7 +156,6 @@ The following table records where the screen departs from its frames ([D-1117](.
 | The fills `#FFF8E6` of the chosen row and `#FFFBF0` of the reasons take «Estados/aviso 2». | The Figma has no variable for either, and «Estados/aviso 2» is the nearest pale amber. |
 | Secondary texts take «Neutros/tinta 2» where the frames use «Neutros/tinta 3». | «Neutros/tinta 3» reaches 2.8 to 1 on the mist background and never colours a text ([D-1106](../decisions.md#rules-of-the-code)). |
 | The Figma's 11 px labels take 12 px. | No text is smaller than 12 px ([D-1106](../decisions.md#rules-of-the-code)). |
-| The top bar's trail ends at «Anotar», where the frames add «Tomar un lote» and the batch's code. | The take-a-batch screen does not yet hand the frame its crumbs through `useScreenBar` (row «Screen's bar» of [application-frame.md](application-frame.md)). Task W3c (#576) adds them. |
 | Below 1200 px the detail goes under the list. | A row needs 590 px, and the frames draw no medium window ([D-403](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | The marks «Variantes y excepciones · UC-01 (12)» and «Casos E1, E2…» are left out. | Both marks belong to the prototype's review layer, which the product does not show. |
 | Sizes use 1024³ bytes for «GB». | The core's floor of 2 GB counts in that unit, so the figures that she compares with it agree. |
@@ -150,6 +171,5 @@ The following points wait for other tasks, each named by its key and issue:
 - **Names of holders and fields.** The planner must give `ReviewBatchOffer` the holders' names and the fields' names, or let an expert read them. The role matrix lets an expert call `list_observation_fields`, never `get_person`, and a later task then names both in the row and the detail.
 - **What E9 says of the connection.** Frame [908:120510] says «Se cortó tu conexión», while `NeverReachedCloudStore` does not say why the record is unconfirmed. Task W3-LOST (#577) words the case that the take never arrived.
 - **Links to other screens.** «Volver al inicio», «Ver la guía (2 min)», «Devolver mi lote» and «Cómo liberar espacio» belong to task W3-LINKS (#578), once tasks WS1 (#254), WS14 (#268), WS11 (#265) and WS18 (#272) have built their screens.
-- **The filter, the room dialog and the trail.** Task W3c (#576) brings the filter to frame [237:16733], the dialog of missing room to [907:120709] and the top bar's trail to «Anotar > Tomar un lote».
 - **Deployments of a batch.** UC-01 main.2 shows each batch's deployments, but an annotator may not call `get_deployment`. The planner ruled on 3 December 2026 under [D-1114](../decisions.md#how-the-coding-runs) that `BatchOffer` carries `deployment_codes`, and task W3-DEPLOY (#715) adds them to the row and the detail.
 - **What no operation returns.** The photos of a batch, «Este lote te pide», a batch's name, the order of the other batches, her medians and the disk's used space come from no operation of the catalog. The table of refinements keeps them until the Figma is reconciled ([D-1117](../decisions.md#how-the-coding-runs)).
