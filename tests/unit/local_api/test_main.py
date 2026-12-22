@@ -61,12 +61,13 @@ from tests.support.releases import InventedReleaseKey, Release, release
 
 THE_KEY: Final = "a-key-made-by-the-window-at-launch-0123456789"
 WAIT_SECONDS: Final = 30
-# Each act of the cloud store's port, with an invented organisation's folder, so that a store
-# without a sign-in is shown to refuse all seven.
+# Each act of the cloud store's port and the read in chunks of the folder of releases, with an
+# invented organisation's folder, so that a store without a sign-in is shown to refuse all eight.
 FOLDER: Final = "PACHA · Invented Camera Group"
 STORE_ACTS: Final[dict[str, Callable[[NoStoreSignedIn], object]]] = {
     "write_file": lambda store: store.write_file(f"{FOLDER}/person.json", b"{}"),
     "read_file": lambda store: store.read_file(f"{FOLDER}/person.json"),
+    "reading_in_chunks": lambda store: store.reading_in_chunks(f"{FOLDER}/shared/releases/a"),
     "list_files": lambda store: store.list_files(FOLDER),
     "remove_file": lambda store: store.remove_file(f"{FOLDER}/person.json"),
     "make_folder": lambda store: store.make_folder(FOLDER),

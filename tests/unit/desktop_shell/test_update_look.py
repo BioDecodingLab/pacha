@@ -1,6 +1,8 @@
 """When PACHA looks for a new version: at its opening, then once a day by the trusted clock."""
 
 import datetime as dt
+import functools
+from collections.abc import Callable
 
 import pytest
 from hypothesis import given
@@ -10,16 +12,17 @@ from pacha.desktop_shell.update_look import DAY, UpdateLook
 from tests.support.clock import FakeClock
 
 
-def _timer(clock: FakeClock) -> tuple[UpdateLook, list[dt.datetime]]:
+def _timer(clock: FakeClock) -> tuple[Callable[[], bool], list[dt.datetime]]:
     looked: list[dt.datetime] = []
-    return UpdateLook(clock, lambda: looked.append(clock.now())), looked
+    timer = UpdateLook(clock)
+    return functools.partial(timer.tick, lambda: looked.append(clock.now())), looked
 
 
 def test_the_first_tick_looks_because_pacha_has_just_opened() -> None:
     clock = FakeClock()
-    timer, looked = _timer(clock)
+    tick, looked = _timer(clock)
 
-    assert timer.tick()
+    assert tick()
 
     assert looked == [clock.now()]
 
@@ -47,20 +50,20 @@ def test_a_later_tick_looks_only_once_a_whole_day_has_passed(
     elapsed: dt.timedelta, *, looks: bool
 ) -> None:
     clock = FakeClock()
-    timer, _ = _timer(clock)
-    timer.tick()
+    tick, _ = _timer(clock)
+    tick()
     clock.advance(elapsed)
 
-    assert timer.tick() is looks
+    assert tick() is looks
 
 
 def test_the_day_counts_from_the_last_look_and_not_from_the_last_tick() -> None:
     clock = FakeClock()
-    timer, looked = _timer(clock)
-    timer.tick()
+    tick, looked = _timer(clock)
+    tick()
     for _ in range(3):
         clock.advance(dt.timedelta(hours=8))
-        timer.tick()
+        tick()
 
     assert len(looked) == 2
     assert looked[1] - looked[0] == dt.timedelta(hours=24)
@@ -75,12 +78,12 @@ def test_a_look_that_fails_still_counts_so_the_next_tick_does_not_look_again() -
         message = "the cloud store answers nothing"
         raise ConnectionError(message)
 
-    timer = UpdateLook(clock, silent)
+    timer = UpdateLook(clock)
     with pytest.raises(ConnectionError):
-        timer.tick()
+        timer.tick(silent)
     clock.advance(dt.timedelta(hours=1))
 
-    assert not timer.tick()
+    assert not timer.tick(silent)
     assert attempts == [1]
 
 
@@ -89,12 +92,12 @@ def test_a_look_follows_exactly_the_ticks_that_come_a_day_after_the_last_look(
     gaps: list[int],
 ) -> None:
     clock = FakeClock()
-    timer, looked = _timer(clock)
+    tick, looked = _timer(clock)
 
     results = []
     for gap in gaps:
         clock.advance(dt.timedelta(seconds=gap))
-        results.append(timer.tick())
+        results.append(tick())
 
     expected: list[bool] = []
     last: dt.datetime | None = None

@@ -47,6 +47,17 @@ class NoStoreSignedIn:
         """
         _no_store(path)
 
+    def reading_in_chunks(self, path: str) -> NoReturn:
+        """Refuse to read a file in chunks, since no store is reached.
+
+        Args:
+            path: The file's path from the store's root.
+
+        Raises:
+            CloudStoreError: Always.
+        """
+        _no_store(path)
+
     def list_files(self, folder: str) -> list[StoredFile]:
         """Refuse to list a folder, since no store is reached.
 

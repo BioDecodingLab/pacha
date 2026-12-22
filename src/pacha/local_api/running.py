@@ -7,11 +7,14 @@ while the core runs (UC-46 main.1, UC-44 main.1). The following parts make that 
   and it gives Media rclone's names of the organisation's folders.
 - One ``StoreClock`` asks the three time servers and keeps the computer's error (D-371).
 - This computer's key comes from the secure store before each act (D-580, D-885).
+- The folder of releases lies in the organisation's shared folder, read through the same store
+  (D-1074).
 - The folder rule files each record into the organisation's folders once this computer keeps
   their folder, keeps the coordinators' records out of the shared folder (D-354), and files each
   answer to a restricted field into the folder that the field's readers admit (D-955).
 """
 
+import functools
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -27,6 +30,7 @@ from pacha.local_api.core import (
 )
 from pacha.local_api.no_record_file_read import OrganisationFolderUnknownError
 from pacha.local_api.outside import OutsideServices
+from pacha.local_api.release_files import StoreReleaseFiles
 from pacha.local_api.shell_releases import UNBUILT
 from pacha.shared_kernel.dtos import SharedFolder
 from pacha.shared_kernel.enumerations import FolderKind
@@ -41,7 +45,10 @@ from pacha.synchronisation.adapters.clock import (
     SystemClock,
 )
 from pacha.synchronisation.adapters.notaries import NotaryList, Rfc3161StampChecker
-from pacha.synchronisation.adapters.organisation_folder import KeptOrganisationFolder
+from pacha.synchronisation.adapters.organisation_folder import (
+    KeptOrganisationFolder,
+    kept_folder_in,
+)
 from pacha.synchronisation.adapters.rclone import RcloneControl, RcloneStorageProvider
 from pacha.synchronisation.adapters.signed_in_store import SignedInStore
 from pacha.synchronisation.clock_rule import ClockEpisodes
@@ -177,9 +184,16 @@ def running_parts(outside: OutsideServices, control: RcloneControl | None, folde
             changes=store,
         )
         ports = KernelPorts(None, None, KeptFolderRule(kept, fields), clock, NO_COMPUTER_KEY)
+        # The folder of releases lies in the organisation's folder, so it reads through the one
+        # store too. The kept path comes through a read-only connection of its own, since the
+        # copy of an installer runs on a thread apart (D-1057, D-1074).
+        own_file = OwnerFile.of(folder, Module.SYNCHRONISATION)
+        releases = StoreReleaseFiles(store, functools.partial(kept_folder_in, own_file))
         # Media calls rclone itself for its cloud store and its backup places, so the one store
         # also names each folder for rclone, by the sign-in of the call (D-1050, D-263).
-        return SignedInParts(ports, exchange, keys, storage, secrets, rclone=store)
+        return SignedInParts(
+            ports, exchange, keys, storage, secrets, rclone=store, release_files=releases
+        )
 
     return parts_of
 

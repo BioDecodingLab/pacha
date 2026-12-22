@@ -1,12 +1,12 @@
 """The folder of releases: where PACHA finds a newer version of itself and downloads it (D-592).
 
-While the repository is private, the versions come from a folder of releases in the organisation's
+Until PACHA's preprint is out, the versions come from a folder of releases in the organisation's
 own cloud folder, which PACHA already reads (D-1074). Each version has a version record there,
 signed by PACHA's release key, and its installer beside it (D-1097; C50 of D-1075).
 ``ReleaseFolder`` reads the records, trusts only those that the release key signed, picks the
 newest of them, and downloads its package as background work of the shell on a thread of its own
-(D-1059). It only carries bytes through ``ReleaseFilesPort``, so the cloud store, which the release
-tasks serve, stays behind a protocol (C12 of D-1066).
+(D-1059). The files reach it through ``ReleaseFilesPort``, which only carries bytes, so the cloud
+store stays behind a protocol (C12 of D-1066).
 """
 
 import logging

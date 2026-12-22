@@ -1,8 +1,8 @@
 """Fakes for the folder of releases, and an invented release key that signs a test's records.
 
 The shell reads the folder through ``CloudStorePort`` and ``ReleaseFilesPort``, and checks each
-record against PACHA's release key through ``ReleaseKeyPort`` (D-592; C50 of D-1075). The release
-tasks build the real key and the real adapter, so a test signs with a key invented here and plugs
+record against PACHA's release key through ``ReleaseKeyPort`` (D-592; C50 of D-1075). A test has
+no private half of the real key and no cloud store, so it signs with a key invented here and plugs
 in a fake behind each protocol (C12 of D-1066). Nothing here is a real key: the seed is a counting
 sequence.
 """
@@ -22,7 +22,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from pacha.desktop_shell.domain import BackgroundTask, Version, VersionRecord
 from pacha.desktop_shell.downloads import Downloads
 from pacha.desktop_shell.errors import ReleaseFolderUnreachableError
-from pacha.desktop_shell.ports import ReleaseKeyPort
+from pacha.desktop_shell.ports import ReleaseFilesPort, ReleaseKeyPort
 from pacha.desktop_shell.releases import EVERY_PACKAGE, ReleaseFolder, Releases
 from pacha.shared_kernel.enumerations import TaskKind, TaskState
 from pacha.shared_kernel.identifiers import PersonId, StorageAccountId, TaskId
@@ -69,7 +69,7 @@ class InventedReleaseKey:
         return base64.b64encode(der).decode("ascii")
 
     def sign(self, text: bytes) -> bytes:
-        """Sign a text, as the release tasks' key signs a version record.
+        """Sign a text, as the release key signs a version record.
 
         Args:
             text: What to sign.
@@ -348,7 +348,7 @@ class FakeReleases:
 
 
 def real_parts(
-    files: FakeReleaseFiles,
+    files: ReleaseFilesPort,
     key: ReleaseKeyPort,
     work: BackgroundWork,
     updates: Path,
@@ -357,7 +357,7 @@ def real_parts(
     """Make the shell's parts over the real folder reader, with fakes behind its ports.
 
     Args:
-        files: The fake files of the folder of releases.
+        files: The files of the folder of releases, a test's fake or PACHA's own adapter.
         key: The release key that checks each record; a test's invented key or the real check.
         work: The shell's side of the kernel's background work.
         updates: The folder that holds each downloaded package.

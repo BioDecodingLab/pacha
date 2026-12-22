@@ -194,6 +194,8 @@ _HOME_VARIABLES: Final = frozenset({"XDG_CONFIG_HOME", "XDG_CACHE_HOME"})
 # rclone logs this line once its remote control listens; the port is the one the system chose.
 _LISTENING: Final = re.compile(r"Serving remote control on (http://127\.0\.0\.1:\d+/)")
 _NOT_FOUND: Final = 404
+# One mebibyte keeps a large file out of memory and still reports a copy's progress often.
+_DOWNLOAD_CHUNK: Final = 1_048_576
 # rclone's name for «editors can share» in the metadata of a Google Drive folder. A storage that
 # lists the name among its writable metadata allows PACHA to switch the setting off (D-357).
 _EDITORS_CAN_SHARE: Final = "writers-can-share"
@@ -301,12 +303,48 @@ class RcloneControl:
             StoredFileMissingError: When no file lies at the path.
             CloudStoreError: When rclone reports another failure.
         """
+        return self._send("GET", self._served(fs, path)).content
+
+    @contextlib.contextmanager
+    def downloading(self, fs: str, path: str) -> Iterator[Iterator[bytes]]:
+        """Read a file of a remote in chunks, through the files that the daemon serves.
+
+        An installer is too large to hold in memory, and the caller may stop the copy between
+        two chunks, so the bytes come as they arrive. Leaving the with block closes the
+        connection, whether the file ended or not.
+
+        Args:
+            fs: rclone's name of the store's root.
+            path: The file's path from that root.
+
+        Yields:
+            The file's bytes, one chunk after another.
+
+        Raises:
+            CloudStoreUnreachableError: When the daemon does not answer, or stops answering
+                between two chunks.
+            StoredFileMissingError: When no file lies at the path.
+            CloudStoreError: When rclone reports another failure.
+        """
+        answer = self._send("GET", self._served(fs, path), stream=True)
+        with contextlib.closing(answer):
+            yield self._chunks_of(answer)
+
+    def _served(self, fs: str, path: str) -> str:
         # The daemon serves a remote's files at /[fs]/path; quoting keeps a «#» or a space of a
         # name inside the path, and rclone decodes it back.
-        url = f"{self._address}{quote(f'[{fs}]', safe='')}/{quote(path)}"
-        return self._send("GET", url).content
+        return f"{self._address}{quote(f'[{fs}]', safe='')}/{quote(path)}"
 
-    def _send(
+    def _chunks_of(self, answer: requests.Response) -> Iterator[bytes]:
+        # A connection that breaks between two chunks reaches the caller as the store's failure,
+        # as a refused request does.
+        try:
+            yield from answer.iter_content(_DOWNLOAD_CHUNK)
+        except requests.RequestException as error:
+            message = f"rclone's remote control stopped answering at {self._address}: {error}"
+            raise CloudStoreUnreachableError(message) from error
+
+    def _send(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One per HTTP request part.
         self,
         method: str,
         url: str,
@@ -314,10 +352,17 @@ class RcloneControl:
         json: dict[str, object] | None = None,
         params: dict[str, str] | None = None,
         files: dict[str, tuple[str, bytes]] | None = None,
+        stream: bool = False,
     ) -> requests.Response:
         try:
             answer = self._session.request(
-                method, url, json=json, params=params, files=files, timeout=self._timeout
+                method,
+                url,
+                json=json,
+                params=params,
+                files=files,
+                timeout=self._timeout,
+                stream=stream,
             )
         except requests.RequestException as error:
             message = f"rclone's remote control did not answer at {self._address}: {error}"

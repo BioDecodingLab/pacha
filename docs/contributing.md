@@ -137,7 +137,7 @@ The following rules govern the build:
 - An installer's name must carry its version, so a build that lost the tag's version fails before any test runs.
 - Intel Macs get no disk image yet, although C47 of [D-1075](decisions.md#repository-release-and-documents) asks for one. ONNX Runtime's last wheel for them, 1.23.2, dates from October 2025 and fails the twelve-month rule of [D-1051](decisions.md#technology-of-the-modules).
 - The installers carry no code-signing certificate, so Windows warns before it installs one ([D-1065](decisions.md#repository-release-and-documents)). Making the repository public on 1 December 2026 bought no certificate ([ADR-0044](adr/0044-make-the-repository-public.md)). The release key signs each installer's version record instead, as the next section says.
-- The installers stay one day among the run's files, for a person to try; the release milestone publishes them ([D-1074](decisions.md#repository-release-and-documents)). GitHub counts that storage by the hour against the account's 500 MB: one day of the three installers, about 775 MB, uses about 19 of the month's 372 GB-hours.
+- The installers stay one day among the run's files, for a person to try and for a coordinator to copy, as the next section says ([D-1074](decisions.md#repository-release-and-documents)). GitHub counts that storage by the hour against the account's 500 MB: one day of the three installers, about 775 MB, uses about 19 of the month's 372 GB-hours.
 - No push and no pull request starts the workflow, a rule set while the private repository had few free minutes ([ADR-0028](adr/0028-private-repository-until-the-preprint-superseded.md)). Its runs have cost nothing since the repository went public, yet the workflow keeps its starts ([ADR-0044](adr/0044-make-the-repository-public.md)). A person may start it by hand. A ruleset refuses every version tag until the coordinator opens it for the release, and a task never pushes one.
 - The test strategy estimates a candidate tag at about 65 minutes ([testing](testing.md#the-same-tests-run-on-three-systems)). The last test run on the three systems took 4 minutes on Linux, 7 on Windows and 7 on macOS, and such runs have cost nothing since the repository went public ([ADR-0044](adr/0044-make-the-repository-public.md)).
 
@@ -169,8 +169,19 @@ The following rules govern the job:
 - The tool reads each record back as PACHA reads it and checks the signature with the public half, so a record that PACHA would refuse never leaves the job.
 - The notes of a record come from the section of `CHANGELOG.md` headed with the tag's version, such as `## 1.0.0`. The job fails when the section is missing or empty.
 - `--store-needs` in the workflow names the oldest version that reads every record file once the release is out ([D-592](decisions.md#phase-2-requirements-september-to-november-2026)). Raise it in the pull request of a release that writes a new format of record file.
-- The records stay one day among the run's files as `version records`, beside the installers. Copying them to the folder of releases belongs to a later task of the release milestone ([D-1074](decisions.md#repository-release-and-documents)).
+- The records stay one day among the run's files as `version records`, beside the installers. A coordinator of each organisation copies both into its folder of releases within that day, as the following steps say.
 - The job installs only the group `release` of `pyproject.toml`, which holds cryptography and pydantic, and keeps no cache, so no other package runs beside the key.
+
+A coordinator of each organisation puts a release into the organisation's folder of releases. The release run holds no credential of any organisation's cloud store, and only the coordinator of the repository changes its secrets (C26 of [D-1066](decisions.md#rules-of-the-code); [D-1074](decisions.md#repository-release-and-documents); the planner's point under [D-1114](decisions.md#how-the-coding-runs)). The following steps do it, within the day that GitHub keeps the run's files:
+
+1. Sign in to GitHub, open the run of the version's tag in GitHub Actions, and download its four artifacts: one for each installer and `version records`.
+2. Unpack the four ZIP files that GitHub gives, since PACHA reads no ZIP file. They hold three installers and three version records.
+3. Open the organisation's folder «PACHA · name», then its folder `shared`, and make the folder `releases` there if it is missing.
+4. Copy the three installers into `releases`, and then the three version records, with their names unchanged and no subfolder. Each record then lies beside its installer, such as `PACHA-1.0.0-x64.exe.version-record.json` beside `PACHA-1.0.0-x64.exe`.
+
+The installers go first because each computer looks once a day at its own time. A look that finds a record without its whole installer ends the download Failed, and that computer looks again a day later or at PACHA's next start.
+
+PACHA offers the newest version whose record the release key signed, so the files of older versions may stay.
 
 ## Every text a person reads follows channel 2 of the writing directive
 

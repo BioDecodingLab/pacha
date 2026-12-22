@@ -7,10 +7,11 @@ that holds one fake store per root stands in for rclone, so a call at any other 
 rclone fails at a folder that does not exist (C12 of D-1066).
 """
 
+import contextlib
 import hashlib
 import string
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import PurePath, PurePosixPath, PureWindowsPath
 from typing import Final
 
@@ -99,6 +100,10 @@ class _RootsControl(RcloneControl):
 
     def download(self, fs: str, path: str) -> bytes:
         return self._store(fs, path).read_file(path)
+
+    @contextlib.contextmanager
+    def downloading(self, fs: str, path: str) -> Iterator[Iterator[bytes]]:
+        yield iter([self._store(fs, path).read_file(path)])
 
     def _store(self, root: str, path: str) -> FakeCloudStore:
         self.reached.append((root, path))
@@ -191,9 +196,15 @@ def test_a_folder_on_either_drive_allows_no_sharing_setting(root: str) -> None:
     assert provider.sharing_lock_of(_ORGANISATION) is SharingLock.NOT_ALLOWED
 
 
+def _read_in_chunks(store: SignedInStore) -> bytes:
+    with store.reading_in_chunks(f"Z:/{_FILE}") as chunks:
+        return b"".join(chunks)
+
+
 _ACTS: Final[dict[str, tuple[Callable[[SignedInStore], object], list[str]]]] = {
     "write_file": (lambda store: store.write_file(f"Z:/{_FILE}", b"{}"), [_FILE]),
     "read_file": (lambda store: store.read_file(f"Z:/{_FILE}"), [_FILE]),
+    "reading_in_chunks": (_read_in_chunks, [_FILE]),
     "list_files": (lambda store: store.list_files(f"Z:/{_FOLDER}"), [_FOLDER]),
     "list_folders": (lambda store: store.list_folders(f"Z:/{_FOLDER}"), [_FOLDER]),
     "remove_file": (lambda store: store.remove_file(f"Z:/{_FILE}"), [_FILE]),
