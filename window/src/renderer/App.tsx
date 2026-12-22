@@ -1,7 +1,7 @@
 /**
  * The window's application: the frame around the screens of the route table, connected to the
- * core through the preload script's bridge, and the founding screens and the card that replaces
- * the client outside the frame.
+ * core through the preload script's bridge, and the founding screens, the sign-up screens and
+ * the card that replaces the client outside the frame.
  *
  * The window asks the core who uses PACHA when it opens, and every screen acts for her. A
  * founding makes the window ask again when the core wrote the organisation, so the founder can
@@ -23,6 +23,9 @@ import {
 import { BackgroundWorkTools } from './screens/background-work/BackgroundWorkTools.tsx';
 import { FoundOrganisation } from './screens/founding/FoundOrganisation.tsx';
 import { ReplaceClient } from './screens/founding/ReplaceClient.tsx';
+import { FollowUps } from './screens/sign-up/FollowUps.tsx';
+import { SignUp } from './screens/sign-up/SignUp.tsx';
+import { SIGN_UP_TEXTS } from './screens/sign-up/texts.ts';
 import { SynchronisationTools } from './screens/synchronisation/SynchronisationTools.tsx';
 import { APPLICATION_NAME, ApplicationFrame } from './shell/ApplicationFrame.tsx';
 import { screenId } from './shell/navigation.ts';
@@ -56,6 +59,15 @@ export const REPLACE_CLIENT_SCREEN = screenId('reemplazar-cliente');
 /** The window's title while the card that replaces the client shows. */
 export const REPLACE_CLIENT_TITLE = `Reemplazar el cliente · ${APPLICATION_NAME}`;
 
+/**
+ * The address of the sign-up screens, `#/registrarse`, which stand outside the frame, since an
+ * invited person has no sidebar before she signs up (UC-44).
+ */
+export const SIGN_UP_SCREEN = screenId('registrarse');
+
+/** The window's title while the sign-up screens show. */
+export const SIGN_UP_TITLE = `${SIGN_UP_TEXTS.windowTitle} · ${APPLICATION_NAME}`;
+
 /** What the application takes besides the bridge, which a test or a story replaces. */
 export interface AppProps {
   /** The client of the local API; the window's bridge gives it, and a story gives a fake. */
@@ -71,8 +83,8 @@ export interface AppProps {
  * Draws the application.
  *
  * @param props - The client and the listener of heavy work, whose defaults are the bridge's.
- * @returns The founding screens when the address names them, otherwise the frame with the
- *     screen that the address names.
+ * @returns The founding or sign-up screens when the address names them, otherwise the frame
+ *     with the screen that the address names.
  */
 export function App({ api: given, onHeavyWorkChange }: AppProps): ReactNode {
   // The client is made once per window; the bridge exists before any page script runs.
@@ -98,7 +110,13 @@ function Screens({ api, onHeavyWorkChange }: ScreensProps): ReactNode {
   const [addressed] = useScreenAddress();
   const refreshSignIn = useRefreshSignIn();
   const signIn = useSignInState();
-  const roles = useSignedInPerson()?.roles ?? NO_ROLES;
+  const person = useSignedInPerson();
+  const roles = person?.roles ?? NO_ROLES;
+  // Once she leaves the offer of another organisation, it does not return until the next start,
+  // whatever screen she visits. FollowUps leaves with the frame on some screens, so the answer
+  // lives here (UC-44 V6.1).
+  const [offerAnswered, setOfferAnswered] = useState(false);
+  const signingUp = addressed === SIGN_UP_SCREEN;
   const founding = addressed === FOUNDING_SCREEN;
   const replacing = addressed === REPLACE_CLIENT_SCREEN;
   useEffect(() => {
@@ -106,12 +124,29 @@ function Screens({ api, onHeavyWorkChange }: ScreensProps): ReactNode {
       document.title = FOUNDING_TITLE;
     } else if (replacing) {
       document.title = REPLACE_CLIENT_TITLE;
+    } else if (signingUp) {
+      document.title = SIGN_UP_TITLE;
     }
-  }, [founding, replacing]);
+  }, [founding, replacing, signingUp]);
   // An empty address opens the frame's start screen.
   const openStart = (): void => {
     window.location.hash = '';
   };
+  const openFounding = (): void => {
+    window.location.hash = `#/${FOUNDING_SCREEN}`;
+  };
+  if (signingUp) {
+    // A sign-up made a person where there was none, as a founding does.
+    const endSignUp = (): void => {
+      refreshSignIn();
+      openStart();
+    };
+    return (
+      <LocalApiProvider api={api}>
+        <SignUp onDone={endSignUp} onRegistered={refreshSignIn} onFoundInstead={openFounding} />
+      </LocalApiProvider>
+    );
+  }
   if (founding) {
     // The founding made a person where there was none, so the window asks who she is as soon as
     // the organisation exists, for the acts of the ready card, and again before it opens the
@@ -133,7 +168,7 @@ function Screens({ api, onHeavyWorkChange }: ScreensProps): ReactNode {
       </LocalApiProvider>
     );
   }
-  return (
+  const frame = (
     <ApplicationFrame
       routes={routes}
       api={api}
@@ -145,5 +180,22 @@ function Screens({ api, onHeavyWorkChange }: ScreensProps): ReactNode {
         </>
       }
     />
+  );
+  // The wrapper stays also before the window knows her, so the frame is not drawn anew once it
+  // does.
+  return (
+    <LocalApiProvider api={api}>
+      <FollowUps
+        member={person}
+        onChanged={refreshSignIn}
+        onFoundInstead={openFounding}
+        offerAnswered={offerAnswered}
+        onOfferAnswered={() => {
+          setOfferAnswered(true);
+        }}
+      >
+        {frame}
+      </FollowUps>
+    </LocalApiProvider>
   );
 }

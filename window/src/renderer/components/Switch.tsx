@@ -21,6 +21,8 @@ export interface SwitchProps {
   readonly onCheckedChange: (checked: boolean) => void;
   /** Whether the switch takes no input. */
   readonly disabled?: boolean | undefined;
+  /** The ID of a sentence that describes the switch, such as why it must stay on. */
+  readonly describedBy?: string | undefined;
 }
 
 /**
@@ -38,6 +40,7 @@ export function Switch({
   checked,
   onCheckedChange,
   disabled = false,
+  describedBy,
 }: SwitchProps): ReactNode {
   const id = useId();
   return (
@@ -48,6 +51,7 @@ export function Switch({
         checked={checked}
         onCheckedChange={onCheckedChange}
         disabled={disabled}
+        aria-describedby={describedBy}
       >
         <RadixSwitch.Thumb className="switch__thumb" />
       </RadixSwitch.Root>

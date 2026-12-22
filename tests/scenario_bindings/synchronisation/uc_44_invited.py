@@ -44,7 +44,11 @@ _ROLES: Final = {"annotator": Role.ANNOTATOR, "expert": Role.EXPERT}
 """The role that each step names."""
 
 # What each pending step waits for. The board's tasks build each part; the scenario names it.
-_SCREEN: Final = "task WS3 (#256), the sign-up screen, whose text no operation of the core carries"
+_SWITCH: Final = "English screen texts and their switch, which no task on the board builds (D-775)"
+_SCREEN: Final = (
+    "a step that reads the window, since no operation of the core carries this text; the"
+    " component test of the sign-up screens proves it"
+)
 _GOOGLE: Final = (
     "Google's consent screen, which no fake plays; a check needs a Google test account"
     " (choice 6 of the test strategy)"
@@ -98,6 +102,11 @@ def _adrian_opens_pacha(world: SignUpWorld, found: re.Match[str]) -> None:
 
 
 @INVITED.step(Keyword.THEN, r'PACHA starts in Spanish, with the switch "Español \| English" .*')
+def _the_language_switch(world: SignUpWorld, found: re.Match[str]) -> None:
+    del world
+    wait(found, _SWITCH)
+
+
 @INVITED.step(Keyword.THEN, r"PACHA tells him that the log of record files shows, .*")
 @INVITED.step(Keyword.THEN, r"PACHA tells him that every member can read the log, .*")
 @INVITED.step(Keyword.THEN, r"PACHA tells him that the other members can read his answers, .*")

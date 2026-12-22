@@ -771,7 +771,8 @@ The steps of the main flow, V4 to V7, E2, E3 and E15 whose claim no merged code 
 
 | Steps | Waits for |
 |---|---|
-| The start in Spanish with its language switch, the two sentences on the log of record files, and the sentence on what other members read (main) | Task WS3 (#256), the sign-up screen. No operation of the core carries these texts. |
+| The start in Spanish with its language switch (main) | English screen texts and the switch, which no task on the board builds ([D-775](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| The two sentences on the log of record files, and the sentence on what other members read (main) | A step that reads the window. The component test of the [sign-up screens](../screens/sign-up.md) proves them, and no operation of the core carries these texts. |
 | Google's warning for a client that Google has not verified (main) | A Google test account (choice 6 of the test strategy). No fake plays Google's consent screen. |
 | Her review batch arrives at the first synchronisation (V4) | The first exchange of a computer that a member adds, which `register_computer_key` does not run; no task on the board builds it. |
 | PACHA tells the coordinators that Nuria added a computer (V4) | Task S-KEY-NOTICE (#863), which makes a coordinator's computer tell its coordinator of a new key that waits. On main, the shell lists `ComputerAdded` only once a stamp makes the registration count, after this step. |
