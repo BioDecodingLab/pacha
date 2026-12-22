@@ -59,9 +59,10 @@ from pacha.shared_kernel.values import SentFile
 from pacha.shared_kernel.work import BackgroundWork, TaskProgress
 from pacha.synchronisation.access_check import AccessCheck
 from pacha.synchronisation.answer_moves import AnswerMover
+from pacha.synchronisation.arrival_check import FormatReaders
 from pacha.synchronisation.bundles import Bundling
 from pacha.synchronisation.errors import KeyFilesNotRemembered
-from pacha.synchronisation.exchange_parts import FolderPlan, ThisComputer
+from pacha.synchronisation.exchange_parts import FolderPlan, SignerSource, ThisComputer
 from pacha.synchronisation.exchange_store import (
     ExchangeEntry,
     ExchangeOutcome,
@@ -117,6 +118,8 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         outbox: RecordOutbox,
         cloud: CloudStore,
         folders: FolderPlan,
+        signers: SignerSource,
+        readers: FormatReaders,
         bus: RecordBus,
         work: BackgroundWork,
         clock: TrustedClock,
@@ -141,6 +144,10 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
             outbox: The records that wait to be sent.
             cloud: The cloud store's files.
             folders: The folders this computer writes.
+            signers: The secure store that gives this computer's signer, whose public key tells
+                the files that this computer signed (UC-10 E12).
+            readers: The readers of the record file, one for each format that this version of
+                PACHA reads, the same that the receiving half judges with (D-1093).
             bus: The event bus, which hands the arrived records to the modules (D-1056).
             work: The list of background work, kept by the Desktop shell (D-1059).
             clock: The trusted clock (D-371).
@@ -166,6 +173,8 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         self._outbox = outbox
         self._cloud = cloud
         self._folders = folders
+        self._signers = signers
+        self._readers = readers
         self._bus = bus
         self._work = work
         self._clock = clock
@@ -363,13 +372,14 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
             tally: What the exchange did so far.
             last_ended: The outcome of the last exchange that received, which is this one once it
                 has received. None before the first exchange of this computer's key, and while
-                received records wait for the modules. Only a completed exchange is sure to have
-                received and applied every file that it found in the store.
+                received records wait for the modules.
         """
         # The copies join the outbox before anything is packed, so they go up before an act that
         # takes readers away (UC-10 V7). Every send looks for them, since the removal of a
         # misplaced copy sends the outbox even after the exchange itself failed (UC-10 E22.1).
-        held_back = tally.held_back = _write_copies(self._mover, last_ended)
+        held_back = tally.held_back = _write_copies(
+            self._mover, holds_every_file=self._holds_every_file(last_ended)
+        )
         last = self._store.last_send(self._computer.key)
         if self._policy.sends(trigger, None if last is None else now - last):
             packs = _every if self._room is None else self._room.packs
@@ -384,6 +394,17 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
             sent = self._outgoing.send(path)
             tally.sent_files += sent.files
             tally.sent_records += sent.records
+
+    def _holds_every_file(self, last_ended: ExchangeOutcome | None) -> bool:
+        """Tell whether this computer applied every file that its last exchange found in the store.
+
+        Only a completed exchange is sure to have received them all. It still leaves unread a file
+        of a newer format, which may hold another coordinator's restriction of a field, so such a
+        file counts as missing until the update reads it (UC-10 E6, QA-0).
+        """
+        return last_ended is ExchangeOutcome.COMPLETED and not self._store.files_in(
+            FileState.LEFT_UNREAD
+        )
 
     def _send_freed(
         self, started: dt.datetime, tally: _Tally, ended: tuple[ExchangeOutcome, str | None]
@@ -486,10 +507,16 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
 
         The name of a file carries the first 16 characters of its key (D-582), so only such
         names are read. A file's key comes from its signed first line and never from its name
-        (UC-10 E21). A file that this computer already judged needs no second download, and one
-        that failed its check counts as no file of this key.
+        (UC-10 E21). A file that this computer already judged needs no second download. One that
+        failed its check, or that this version still leaves unread, counts as no file of this key.
+
+        A file that this computer neither judged nor left unread counts by its first line alone.
+        Anyone who can edit the folder can write such a file, but a file that a restored computer
+        forgot may fail its check too, once someone edited it. A new key that was not needed costs
+        less than a number sent twice, after which other computers reject genuine files (E12).
         """
         prefix = self._computer.key[:_KEY_PREFIX]
+        readable_now = self._store.left_unread_in(self._readers.by_format)
         found: list[SentFile] = []
         for folder in self._folders.written():
             for _, stored in sorted(self._listing.look([folder]).files.items()):
@@ -502,6 +529,16 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
                     # rejects it and uploads the original (UC-10 E13, E21.1), so it never makes
                     # this computer stop sending and ask for a new key (E12).
                     continue
+                if row is not None and row.state is FileState.LEFT_UNREAD:
+                    # Two kinds of file lie here, and only a reader of the format tells them apart:
+                    # this computer's own file with its number raised in place, which must not stop
+                    # it from sending (UC-10 E13), and a file that it forgot when a restore brought
+                    # back an older version of PACHA. The update brings the reader, whose check
+                    # only the forgotten file passes, so this computer asks for a new key before it
+                    # sends (E12). Until then, this look downloads none of these files.
+                    if stored.path in readable_now:
+                        self._add_if_ours(found, stored.path, must_pass_check=True)
+                    continue
                 if row is not None and row.fingerprint is not None and row.number is not None:
                     if row.key == self._computer.key and row.folder is not None:
                         found.append(
@@ -513,19 +550,32 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
                             )
                         )
                     continue
-                self._add_if_ours(found, stored.path)
+                self._add_if_ours(found, stored.path, must_pass_check=False)
         return found
 
-    def _add_if_ours(self, found: list[SentFile], path: str) -> None:
+    def _add_if_ours(self, found: list[SentFile], path: str, *, must_pass_check: bool) -> None:
+        content = self._cloud.read_file(path)
         try:
-            sent = sent_file_of(self._cloud.read_file(path))
+            sent = sent_file_of(content)
         except HalfSentFileError:
             # This computer's own upload stopped halfway, so its local copy goes up again (D-590).
             return
         except ValueError:
+            # The first line names no key here. A later format may give it other fields, so a
+            # restored computer recognises its own file of that format only after the update.
             return
-        if sent.key == self._computer.key:
+        if sent.key == self._computer.key and (not must_pass_check or self._passes_check(content)):
             found.append(sent)
+
+    def _passes_check(self, content: bytes) -> bool:
+        """Tell whether a file passes the check of its format as one that this computer signed.
+
+        The check gets no previous file. A restored computer may have sent another file under the
+        number before, and a file that it forgot would then fail its place in the series, although
+        this key signed it (UC-10 E12).
+        """
+        public_key = self._signers.signer_of(self._computer.key).public_key()
+        return self._readers.check(content, public_key, None).accepted
 
     def _apply(
         self, outcome: ExchangeOutcome, reason: str | None
@@ -575,22 +625,20 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
             progress.fail(reason or outcome.value)
 
 
-def _write_copies(
-    mover: AnswerMover | None, last_ended: ExchangeOutcome | None
-) -> frozenset[RecordId]:
+def _write_copies(mover: AnswerMover | None, *, holds_every_file: bool) -> frozenset[RecordId]:
     """Write the answer copies that a change of a field's readers asks for (UC-43 V7.4).
 
     Args:
         mover: The writer of the copies, or None on a computer that copies none.
-        last_ended: The outcome of the last exchange that received, or None when none is known to
-            have applied all that arrived.
+        holds_every_file: Whether this computer applied every file that its last exchange found in
+            the store.
 
     Returns:
         The records that this send leaves in the outbox, none without a mover.
     """
     if mover is None:
         return frozenset()
-    return mover.write(holds_every_file=last_ended is ExchangeOutcome.COMPLETED)
+    return mover.write(holds_every_file=holds_every_file)
 
 
 def _make_third_folder(maker: ThirdFolderMaker) -> None:

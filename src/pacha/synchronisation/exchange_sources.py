@@ -30,7 +30,7 @@ from pacha.shared_kernel.work import BackgroundWork
 from pacha.synchronisation.access_check import AccessAlert, AccessCheck
 from pacha.synchronisation.act_check import MembershipCheck
 from pacha.synchronisation.answer_moves import AnswerMover, MovedFields
-from pacha.synchronisation.arrival_check import rust_file_check
+from pacha.synchronisation.arrival_check import FORMAT_READERS
 from pacha.synchronisation.bundles import (
     BundledArrivals,
     BundleServices,
@@ -631,7 +631,7 @@ class FoundedExchange(ExchangeRun):
             cloud=services.cloud,
             folders=services.folders,
             keys=keys,
-            check=rust_file_check,
+            readers=FORMAT_READERS,
             stamps=services.stamps,
             clock=parts.clock,
             organisation=computer.organisation,
@@ -649,6 +649,8 @@ class FoundedExchange(ExchangeRun):
             outbox=parts.outbox,
             cloud=services.cloud,
             folders=services.folders,
+            signers=parts.secrets,
+            readers=FORMAT_READERS,
             bus=parts.bus,
             work=parts.work,
             clock=parts.clock,

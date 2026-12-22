@@ -17,6 +17,7 @@ from pacha.synchronisation.adapters.rclone import RcloneControl, RcloneDaemon, R
 from pacha.synchronisation.exchange_store import FileState
 from pacha.synchronisation.file_parts import last_line_of, with_stamps
 from tests.support.exchange_world import SHARED, world_in
+from tests.support.newer_format import READERS_OF_1_1, after_the_update, writing_format_2
 
 REQUEST = SynchronisationTrigger.REQUEST
 
@@ -131,6 +132,39 @@ def test_a_forged_file_in_the_store_is_rejected_and_stays_there(
         assert rejected.key == nadia.key
         assert not iker.arrived()
         assert path.exists()
+
+
+def test_an_older_computer_leaves_a_newer_file_unread_and_applies_it_once_after_its_update(
+    rclone_control: RcloneControl, tmp_path: Path
+) -> None:
+    cloud, folder = _store(rclone_control, tmp_path)
+    with world_in(tmp_path / "world", cloud) as world:
+        olga = world.computer("olga", readers=READERS_OF_1_1)
+        iker = world.computer("iker")
+        olga.append(2)
+        with writing_format_2():
+            olga.synchronise(REQUEST)
+        world.advance()
+        (own,) = iker.append(1)
+        iker.synchronise(REQUEST)
+        world.advance()
+        olga.synchronise(REQUEST)
+        before_the_update = [a.record.identifier for a in iker.arrived()]
+        left_unread = len(iker.store.files_in(FileState.LEFT_UNREAD))
+        sent = {path: path.read_bytes() for path in folder.rglob("*.jsonl")}
+
+        updated = after_the_update(world, iker)
+        for _ in range(2):
+            updated.synchronise(REQUEST)
+            world.advance()
+
+        # Iker's own answer went up while Olga's file waited unread. After the update, Olga's
+        # records take the places before it, since the notaries stamped them first (D-694).
+        assert (left_unread, before_the_update) == (1, [own.identifier])
+        verdicts = [(a.key, a.record.verdict) for a in updated.arrived()]
+        assert verdicts == [(a.key, a.record.verdict) for a in olga.arrived()]
+        assert [key.record for key, _ in verdicts][2:] == [own.identifier]
+        assert {path: path.read_bytes() for path in folder.rglob("*.jsonl")} == sent
 
 
 def _edit_the_first(files: list[Path]) -> Path:

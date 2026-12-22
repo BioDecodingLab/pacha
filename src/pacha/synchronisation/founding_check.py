@@ -15,7 +15,7 @@ from pacha.shared_kernel.dtos import ExistingOrganisation
 from pacha.shared_kernel.identifiers import OrganisationId, PersonId
 from pacha.shared_kernel.records import Record, decode_record, fingerprint_of
 from pacha.synchronisation import records as record_bodies
-from pacha.synchronisation.arrival_check import rust_file_check
+from pacha.synchronisation.arrival_check import FORMAT_READERS
 from pacha.synchronisation.file_parts import first_line_of, record_lines_of
 from pacha.synchronisation.ports import FoundingRecordReading
 
@@ -108,7 +108,7 @@ def _signed_founding(
     if founding.computer_key != first.key:
         return None
     # The founding file is the first of its key's series, so it names no earlier file (D-581).
-    checked = rust_file_check(content, bytes.fromhex(founding.computer_public_key), None)
+    checked = FORMAT_READERS.check(content, bytes.fromhex(founding.computer_public_key), None)
     if not checked.accepted or not checked.records_match[position]:
         return None
     kept = [record for record, match in zip(records, checked.records_match, strict=True) if match]

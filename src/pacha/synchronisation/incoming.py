@@ -19,6 +19,13 @@ A file counts only after the following, in this order (D-370, D-581, D-590):
    kept, marked repeated or rejected, and adds nothing, unless its stamps give the earlier
    arrival: then it takes that file's place (UC-10 E16, E17, D-601).
 
+Before these steps, the turn reads the format number of the file's first line. A number above every
+format of ``FormatReaders`` marks a file that a newer version of PACHA wrote. The file gets no
+verdict: the turn leaves it unread, keeps its path and its format, and applies nothing from it. The
+first exchange after the update reads the file from the store and judges it as a new one, so its
+records join the others in arrival order (UC-10 E6, D-592, D-1091). Under any version, the turn also
+reads again a file left unread whose content changed, or that left the store and came back.
+
 A record applies once. Once the turn has kept every new file, the arrival check of acts judges
 each record against the membership at its arrival (pacha.synchronisation.act_check). The records
 of all files reach the bus in the order of their arrival, never in the order this computer
@@ -53,7 +60,7 @@ from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.services import TrustedClock
 from pacha.shared_kernel.values import Fingerprint
 from pacha.synchronisation.act_check import ActCheck, KeyHolders
-from pacha.synchronisation.arrival_check import Checked, FileCheck
+from pacha.synchronisation.arrival_check import Checked, FormatReaders
 from pacha.synchronisation.bundles import BundledArrivals, RepeatedBundleCheck
 from pacha.synchronisation.domain import SHARED_FOLDER
 from pacha.synchronisation.exchange_parts import FolderPlan, SigningKeys
@@ -115,7 +122,8 @@ class Received:
     """What one receiving turn did.
 
     Attributes:
-        files: The files that this computer judged for the first time, rejected ones included.
+        files: The files that this computer judged for the first time, rejected ones included. A
+            file left unread for its format got no verdict, so it is not among them (UC-10 E6).
         records: The records that arrived for the first time.
         listed: Each record file of the readable folders, by path, as the turn listed them.
         changed: The listed paths whose content changed since the repair last looked at them,
@@ -138,7 +146,7 @@ class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per
         cloud: CloudStore,
         folders: FolderPlan,
         keys: SigningKeys,
-        check: FileCheck,
+        readers: FormatReaders,
         stamps: StampChecker,
         clock: TrustedClock,
         organisation: OrganisationId,
@@ -155,7 +163,8 @@ class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per
             cloud: The cloud store's files.
             folders: The folders this computer may read.
             keys: The public keys of the registered computer keys.
-            check: The arrival check of a record file.
+            readers: The readers of the record file, one for each format that this version of
+                PACHA reads, which give each file its arrival check (D-1093).
             stamps: The check of a notary's stamp.
             clock: The trusted clock, which dates the sight of each file (D-371).
             organisation: The organisation whose files this computer applies (UC-10 E22).
@@ -174,7 +183,7 @@ class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per
         self._cloud = cloud
         self._folders = folders
         self._keys = keys
-        self._check = check
+        self._readers = readers
         self._stamps = stamps
         self._clock = clock
         self._organisation = organisation
@@ -203,9 +212,20 @@ class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per
             # it keeps nothing of it, and a copy put back at the same path is judged anew
             # (UC-10 E22.1, D-970). The arrival check kept none of its lines.
             seen = self._store.known_paths()
-            self._store.forget_rejected(sorted(seen - listed.keys()), OTHER_FOLDER)
-            new = sorted(listed.keys() - seen)
+            gone = sorted(seen - listed.keys())
+            self._store.forget_rejected(gone, OTHER_FOLDER)
+            # The listing shows a file that comes back as added and never as changed, so the row
+            # of a file left unread would keep an original from being read when someone puts it
+            # back after its edited copy left (UC-10 E6, E13).
+            self._store.forget_unread(gone)
+            new = sorted(listed.keys() - (seen - self._unread_to_try(looked.changed)))
             for path, content in self._new_files(new, listed):
+                if self._leave_if_newer(path, content):
+                    continue
+                # A file that an earlier exchange left unread is judged as a new one, so its
+                # first sight dates from this reading. The earlier exchange read the format
+                # number alone, and a coordinator's witness vouches for the whole file from its
+                # first sight (D-908).
                 records += self._admit(path, content, None)
                 files += 1
             records += self._retry_waiting()
@@ -226,7 +246,9 @@ class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per
         The store kept the copy under the path of the file that this computer accepted, so no
         listing shows it as new. The copy is read and judged as on a computer that lacked the
         file, so a copy that fails its check is marked rejected with the reason (UC-10 E13.1,
-        E16.1).
+        E16.1). A copy that names a newer format is judged too, and rejected, where ``receive``
+        would leave a new file unread. PACHA never rewrites a file for a new format (D-592), so
+        at the path of a held file only an edit changes that number.
 
         Args:
             paths: The paths of the altered copies, each of which a whole copy now replaces as
@@ -256,6 +278,32 @@ class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per
             if files:
                 self._judge_acts()
         return Received(files=files, records=records)
+
+    def _unread_to_try(self, changed: frozenset[str]) -> set[str]:
+        """Name the files left unread that this turn reads again, from the store (UC-10 E6.2).
+
+        A file whose format this version now reads is one, since the update brought its reader.
+        The row kept no bytes, so a file that was half sent when the older version saw it is read
+        whole (D-590). A file whose content changed is one too: someone may have raised the number
+        of a file and put the original back, whose records would otherwise stay missing here.
+
+        Args:
+            changed: The listed paths whose content changed, as the store's list of changes
+                names them.
+        """
+        unread = {file.path for file in self._store.files_in(FileState.LEFT_UNREAD)}
+        return self._store.left_unread_in(self._readers.by_format) | (unread & changed)
+
+    def _leave_if_newer(self, path: str, content: bytes) -> bool:
+        """Leave a file unread when its format is a newer one, and tell whether it was (UC-10 E6).
+
+        The row of a file left unread takes the place of any earlier row of the path.
+        """
+        newer = self._readers.newer_format_of(content)
+        if newer is None:
+            return False
+        self._store.leave_unread(path, newer, self._clock.now())
+        return True
 
     def _new_files(
         self, paths: list[str], listed: Mapping[str, StoredFile]
@@ -324,9 +372,13 @@ class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per
             if stored == self._store.held.content_of(file.fingerprint):
                 return 0
             self._store.withdraw(file, _UNVOUCHED)
-        # A file that the store no longer holds leaves with nothing in its place, as on a
-        # computer that read the store after the file went.
-        return 0 if stored is None else self._admit(path, stored, file)
+        if stored is None:
+            # A file that the store no longer holds leaves with nothing in its place, as on a
+            # computer that read the store after the file went.
+            return 0
+        if self._leave_if_newer(path, stored):
+            return 0
+        return self._admit(path, stored, file)
 
     def _retry_waiting(self) -> int:
         """Apply the files whose key the records of this turn made trusted; return their records.
@@ -516,7 +568,7 @@ class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per
         return self._judge(base, content, parts, public_key)
 
     def _judge(self, base: ReceivedFile, content: bytes, parts: "_Parts", public_key: bytes) -> int:
-        checked = self._check(content, public_key, self._previous(base))
+        checked = self._readers.check(content, public_key, self._previous(base))
         fingerprint = checked.fingerprint
         reason = self._refusal_of(checked, parts.last.stamps)
         if reason is not None or fingerprint is None:
@@ -688,7 +740,7 @@ class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per
             public_key = self._keys.public_key_of(successor.key)
             if content is None or public_key is None:
                 continue
-            checked = self._check(content, public_key, file.fingerprint)
+            checked = self._readers.check(content, public_key, file.fingerprint)
             if checked.reason is None:
                 continue
             if waiting:
@@ -757,7 +809,7 @@ class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per
         public_key = None if waiting.key is None else self._keys.public_key_of(waiting.key)
         if public_key is None:
             return 0
-        checked = self._check(content, public_key, self._previous(waiting))
+        checked = self._readers.check(content, public_key, self._previous(waiting))
         if not checked.accepted:
             # The file passed at its first sight, so only a predecessor that arrived since can
             # refuse it. A computer that read that predecessor first rejected the file with the

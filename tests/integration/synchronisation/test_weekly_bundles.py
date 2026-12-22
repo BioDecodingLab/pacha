@@ -876,6 +876,30 @@ def test_a_refused_bundle_record_leaves_each_file_as_the_store_holds_it(
     assert not read_later
 
 
+def test_a_store_copy_of_a_newer_format_stays_unread_when_its_bundle_record_is_refused(
+    tmp_path: Path,
+) -> None:
+    with bundle_world(tmp_path) as (world, store):
+        olga = world.computer("olga")
+        week = send_days(world, olga, 7)
+        packed = {path.removeprefix("shared/"): store.files[path] for path in week}
+        _plant(olga, store, _Crafted(packed, tuple(sorted(packed)), frozenset(packed)))
+        olga.synchronise(REQUEST)
+        world.advance()
+        world.acts = _BundlesRefused()
+        # The number keeps its length, so the bundle still delivers the copy that Olga packed.
+        store.files[week[0]] = store.files[week[0]].replace(b'"format":1,', b'"format":2,', 1)
+        iker = world.computer("iker", bundles=True)
+
+        iker.synchronise(REQUEST)
+
+        (left,) = iker.store.files_in(FileState.LEFT_UNREAD)
+    # The refused record vouches for nothing, so the store's copy decides, and only a newer
+    # version of PACHA reads that copy (UC-10 E6, D-370). The row keeps nothing of the copy that
+    # the bundle delivered.
+    assert (left.path, left.number, left.fingerprint) == (week[0], None, None)
+
+
 def test_the_files_of_a_bundle_record_that_stops_counting_come_from_the_store(
     tmp_path: Path,
 ) -> None:

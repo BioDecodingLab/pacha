@@ -25,7 +25,9 @@ The following four rules decide when the copies and her later answers go up:
 - An answer that she gives under a restriction waits until the restriction arrived. The computer of
   another coordinator, whose earlier act admits more people, would otherwise read the answer first
   and copy it for them (UC-43 V5.2, QA-0). An exchange that did not complete may bring an answer
-  without its restriction too, so no act that counts copies anything until one completes.
+  without its restriction too, so no act that counts copies anything until one completes. A file
+  left unread for its newer format may hold a restriction as well, and it holds the copies back
+  until the update reads it (UC-10 E6).
 - No act that counts copies anything while a version of the field lies in a file without proof of
   its place: two stamps or a coordinator's valid witness. A late stamp may still change which
   version counts (UC-10 E11.1), and no folder gives a copy back (QA-0).

@@ -169,7 +169,7 @@ For example, an annotator of reliability 0.80 adds ln(0.80 / 0.20) points, or 1,
   | --- | --- | --- |
   | File | 0 | Accepted; the entry goes on with the file's own fingerprint. |
   | File | 1 | The form breaks [D-581](decisions.md#records-and-trust). |
-  | File | 2 | The format is not 1, so another adapter reads it ([D-1093](decisions.md#design-points-fixed-before-the-code)). |
+  | File | 2 | The format is not 1, so the file belongs to another reader of `FORMAT_READERS` ([D-1093](decisions.md#design-points-fixed-before-the-code)). |
   | File | 3 | The list holds another number of fingerprints than the file has records. |
   | File | 4 | The first line names another key than the public key's. |
   | File | 5 | The signature fails. |

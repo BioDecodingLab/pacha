@@ -486,6 +486,44 @@ def test_a_computer_restored_from_a_backup_refuses_to_send(tmp_path: Path) -> No
         assert len(restored.outbox.records_for(SHARED)) == 1
 
 
+def _with_another_folder(signed: bytes) -> bytes:
+    return signed.replace(b'"folder":"shared"', b'"folder":"other"', 1)
+
+
+def _with_another_answer(signed: bytes) -> bytes:
+    return signed.replace(b'"n":0', b'"n":7', 1)
+
+
+def _without_its_first_record(signed: bytes) -> bytes:
+    first_line, _, *rest = signed.splitlines(keepends=True)
+    return b"".join([first_line, *rest])
+
+
+@pytest.mark.parametrize(
+    "edit", [_with_another_folder, _with_another_answer, _without_its_first_record]
+)
+def test_an_edit_never_hides_a_file_that_a_restored_computer_forgot(
+    tmp_path: Path, edit: Callable[[bytes], bytes]
+) -> None:
+    with world_in(tmp_path) as world:
+        iker = world.computer("iker")
+        iker.append(2)
+        iker.synchronise(REQUEST)
+        ((path, signed),) = world.store.files.items()
+        edited = edit(signed)
+        world.store.files[path] = edited
+        restored = world.computer("restored", signer=iker.signer)
+        restored.append()
+
+        with pytest.raises(KeyFilesNotRemembered):
+            restored.synchronise(REQUEST)
+
+        # Whatever the edit broke, a second file under the forgotten number would cost the other
+        # computers the genuine files that follow the first one (UC-10 E12.1, D-581).
+        assert edited != signed
+        assert world.store.files == {path: edited}
+
+
 def test_an_exchange_logs_its_counts(tmp_path: Path) -> None:
     with world_in(tmp_path) as world:
         iker = world.computer("iker")

@@ -2,14 +2,9 @@
 
 Iker's laptop runs a real Desktop shell over the data folder that holds its Synchronisation file and
 its outbox, with a fake behind the folder of releases and an invented release key (D-592; C50 of
-D-1075). The exchange runs through the real record-file check, so a file of a newer format meets
-the check that refuses it. Every step's text is the feature file's.
-
-A step whose effect another task builds reports pending where the scenario reaches it (D-1114):
-
-- E6, the restart that installs version 1.1, and the files that version 1.1 applies after it: the
-  record files that the check refused for their format are never read again, and no task makes
-  the check read a second format (UC-10 E6.2; contract B3 of synchronise).
+D-1075). The exchange runs through the real table of formats and the real record-file check. In
+E6, Olga's computer runs version 1.1, which writes an invented second format. Iker's laptop starts
+that version over its own files at the restart. Every step's text is the feature file's.
 
 The install itself belongs to the window, which no scenario drives. The scenarios check what the
 install takes: the version that the core names after it checks the kept record and the package
@@ -19,16 +14,16 @@ installed PACHA updates itself in tests/integration/installer/test_update.py (D-
 
 import datetime as dt
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
-from typing import TYPE_CHECKING, Final, NoReturn
-
-import pytest
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Final
 
 from pacha.desktop_shell.domain import Version
 from pacha.desktop_shell.install_check import ReadyVersion, find_ready_version
 from pacha.desktop_shell.releases import Releases, result_of
 from pacha.shared_kernel.dtos import UpdateOffer
 from pacha.shared_kernel.enumerations import SynchronisationTrigger, TaskKind, TaskState
+from pacha.shared_kernel.identifiers import RecordId
+from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.services import OUTBOX_FILE
 from pacha.shared_kernel.views import OutboxView, OwnerFile
 from pacha.synchronisation.exchange_store import FileState
@@ -36,7 +31,7 @@ from tests.acceptance.steps.scenario import Step
 from tests.support.clock import START
 from tests.support.desktop_shell import ShellSetup, shell_in
 from tests.support.exchange_world import SHARED, Computer
-from tests.support.newer_format import rewrite_the_only_file
+from tests.support.newer_format import READERS_OF_1_1, after_the_update, writing_format_2
 from tests.support.releases import (
     FakeReleaseFiles,
     InventedReleaseKey,
@@ -55,16 +50,27 @@ UPDATE_FLOWS: Final = frozenset({"V5", "E6"})
 _NOTES: Final = "The batch screen shows the sequences that wait."
 _RUNNING: Final = Version(1, 0)
 _DAY: Final = START.replace(hour=0, minute=0)
-_AFTER_RESTART: Final = (
-    "the task that makes the check read a second record format and read again the files that it "
-    "refused for their format (UC-10 E6.2; contract B3 of synchronise)"
-)
 
 type Handler = Callable[["Uc10World", Step], bool]
 
 
 def _at(hour: int, minute: int) -> dt.datetime:
     return _DAY.replace(hour=hour, minute=minute)
+
+
+@dataclass
+class _SentInTwoFormats:
+    """The records that the computers of E6 sent, by the format of their files.
+
+    Attributes:
+        older: The records that went up in files of the first format.
+        newer: The records that went up in files of version 1.1's format.
+        cloud: The store's files when Iker restarts, by path.
+    """
+
+    older: list[Record] = field(default_factory=list)
+    newer: list[Record] = field(default_factory=list)
+    cloud: dict[str, bytes] = field(default_factory=dict)
 
 
 @dataclass
@@ -77,6 +83,7 @@ class UpdateEpisode:
         files: The folder of releases, which holds version 1.1.
         offered: Version 1.1 as the folder holds it.
         key: The release key that checks each record.
+        sent: What E6 sent in each format, and the store at Iker's restart.
     """
 
     laptop: Computer
@@ -85,6 +92,7 @@ class UpdateEpisode:
     offered: Release
     key: InventedReleaseKey
     parts: Releases | None = None
+    sent: _SentInTwoFormats = field(default_factory=_SentInTwoFormats)
 
     def start(self) -> None:
         """Make the shell's parts over the laptop's files, as PACHA's start does."""
@@ -249,18 +257,23 @@ def _version_one_one_waits_for_the_next_start(world: "Uc10World", _step: Step) -
 
 
 def _ikers_laptop_runs_one_zero(world: "Uc10World", _step: Step) -> bool:
-    episode = _episode_of(world, "iker", "olga", start=_at(9, 30))
-    episode.laptop.append(2)
+    episode = _episode_of(world, "iker", start=_at(9, 30))
+    episode.sent.older += episode.laptop.append(2)
     return True
 
 
 def _olgas_newest_files_are_in_the_newer_format(world: "Uc10World", _step: Step) -> bool:
-    olga = world.computers["olga"]
-    olga.append(2)
+    episode = _update(world)
+    olga = world.computers["olga"] = world.world.computer("olga", readers=READERS_OF_1_1)
+    # Olga sent one file before her own update, and two after it.
+    episode.sent.older += olga.append(1)
     olga.synchronise(SynchronisationTrigger.REQUEST)
-    # The file that version 1.1 writes differs in its first line, which names the format.
-    rewrite_the_only_file(world.world.store, olga.signer, number=2)
     world.world.advance(5)
+    for _ in range(2):
+        episode.sent.newer += olga.append(2)
+        with writing_format_2():
+            olga.synchronise(SynchronisationTrigger.REQUEST)
+        world.world.advance(5)
     return True
 
 
@@ -281,13 +294,13 @@ def _pacha_says_version_one_one_is_needed_and_downloads_it(world: "Uc10World", _
 
 
 def _ikers_laptop_applies_none_of_the_newer_files(world: "Uc10World", _step: Step) -> bool:
-    laptop = _update(world).laptop
-    refused = laptop.store.files_in(FileState.REJECTED)
-    olga = world.computers["olga"].key
+    episode = _update(world)
+    laptop = episode.laptop
+    # The laptop leaves both files unread and rejects none, and Olga's older file applies.
     return (
-        len(refused) == 1
-        and "format" in (refused[0].reason or "")
-        and all(arrival.record.key != olga for arrival in laptop.arrived())
+        len(laptop.store.files_in(FileState.LEFT_UNREAD)) == 2
+        and laptop.store.files_in(FileState.REJECTED) == []
+        and _arrived_on(laptop) == _identifiers(episode.sent.older)
     )
 
 
@@ -308,12 +321,46 @@ def _ikers_answers_keep_going_up_and_version_one_one_reads_them(
     return iker.outbox.records_for(SHARED) == [] and len(read) == 2
 
 
-def _iker_restarts_at_the_end_of_the_day(_world: "Uc10World", step: Step) -> NoReturn:
-    pytest.skip(f"pending: the step «{step.text}» of UC-10 {step.flow} waits for {_AFTER_RESTART}")
+def _identifiers(records: list[Record]) -> list[RecordId]:
+    return sorted(record.identifier for record in records)
 
 
-def _version_one_one_applies_what_it_left_unread(_world: "Uc10World", step: Step) -> NoReturn:
-    pytest.skip(f"pending: the step «{step.text}» of UC-10 {step.flow} waits for {_AFTER_RESTART}")
+def _arrived_on(computer: Computer) -> list[RecordId]:
+    """List the records that arrived on a computer; one that applied twice would come twice."""
+    return _identifiers([arrival.record for arrival in computer.arrived()])
+
+
+def _iker_restarts_at_the_end_of_the_day(world: "Uc10World", _step: Step) -> bool:
+    episode = _update(world)
+    assert _the_next_start_installs_one_one(episode)  # nosec B101 # The restart installs it.
+    world.world.advance(8 * 60)
+    episode.sent.cloud = dict(world.world.store.files)
+    episode.laptop = world.computers["iker"] = after_the_update(world.world, episode.laptop)
+    return True
+
+
+def _the_next_synchronisation_runs(world: "Uc10World", _step: Step) -> bool:
+    _update(world).laptop.synchronise(SynchronisationTrigger.CLOCK)
+    return True
+
+
+def _version_one_one_applies_what_it_left_unread(world: "Uc10World", _step: Step) -> bool:
+    episode = _update(world)
+    return episode.laptop.store.files_in(FileState.LEFT_UNREAD) == [] and _arrived_on(
+        episode.laptop
+    ) == _identifiers(episode.sent.older + episode.sent.newer)
+
+
+def _version_one_one_reads_the_older_files_and_rewrites_none(
+    world: "Uc10World", _step: Step
+) -> bool:
+    episode = _update(world)
+    stored = world.world.store.files
+    # Olga's computer ran version 1.1 when it read Iker's file of the first format.
+    return (
+        set(_identifiers(episode.sent.older)) <= set(_arrived_on(world.computers["olga"]))
+        and episode.sent.cloud.items() <= stored.items()
+    )
 
 
 GIVEN: Final[Mapping[str, Handler]] = {
@@ -331,7 +378,7 @@ WHEN: Final[Mapping[str, Handler]] = {
     "Iker does not restart": _iker_does_not_restart,
     "Iker's laptop synchronises": _ikers_laptop_synchronises,
     "Iker restarts at the end of the day": _iker_restarts_at_the_end_of_the_day,
-    "the next synchronisation runs": _iker_restarts_at_the_end_of_the_day,
+    "the next synchronisation runs": _the_next_synchronisation_runs,
 }
 THEN: Final[Mapping[str, Handler]] = {
     "PACHA downloads version 1.1 in the background and checks its signature": (
@@ -357,5 +404,5 @@ THEN: Final[Mapping[str, Handler]] = {
         _version_one_one_applies_what_it_left_unread
     ),
     "version 1.1 reads the older files as well, so nothing in the cloud is rewritten for the "
-    "new format": _version_one_one_applies_what_it_left_unread,
+    "new format": _version_one_one_reads_the_older_files_and_rewrites_none,
 }
