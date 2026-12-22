@@ -21,7 +21,7 @@ from pacha.shared_kernel.values import ArrivalKey
 from pacha.synchronisation.restricted_fields import ThirdFolder, note_admitting_act
 from pacha.synchronisation.tables import open_own_file
 from tests.support.bus import stamp_at
-from tests.support.synchronisation import EveryFieldVersionCounts
+from tests.support.moved_answers import FieldRows
 
 _FIRST_KEY: Final = ComputerKeyId("a" * 64)
 _SECOND_KEY: Final = ComputerKeyId("b" * 64)
@@ -44,13 +44,14 @@ def _note(
 
 
 def _makers(third: ThirdFolder) -> list[ComputerKeyId]:
-    return [key for key in (_FIRST_KEY, _SECOND_KEY, _THIRD_KEY) if third.waits_for(key)]
+    key = third.awaited_key()
+    return [] if key is None else [key]
 
 
 def test_the_act_that_arrived_first_names_the_maker_whatever_order_the_acts_land_in(
     connection: sqlite3.Connection,
 ) -> None:
-    third = ThirdFolder(connection, EveryFieldVersionCounts())
+    third = ThirdFolder(connection, FieldRows())
 
     _note(connection, _LOW, _THIRD_KEY, 3)
     _note(connection, _HIGH, _FIRST_KEY, 1)
@@ -62,7 +63,7 @@ def test_the_act_that_arrived_first_names_the_maker_whatever_order_the_acts_land
 def test_of_two_acts_with_the_same_stamp_the_lower_record_identifier_names_the_maker(
     connection: sqlite3.Connection,
 ) -> None:
-    third = ThirdFolder(connection, EveryFieldVersionCounts())
+    third = ThirdFolder(connection, FieldRows())
     # Files of two computers may carry the same stamp, and every computer then orders their
     # acts by record identifier (D-694, D-1091).
     _note(connection, _HIGH, _SECOND_KEY, 1)
@@ -75,11 +76,74 @@ def test_of_two_acts_with_the_same_stamp_the_lower_record_identifier_names_the_m
 def test_an_act_handed_again_at_an_earlier_stamp_takes_its_new_place(
     connection: sqlite3.Connection,
 ) -> None:
-    third = ThirdFolder(connection, EveryFieldVersionCounts())
+    third = ThirdFolder(connection, FieldRows())
     _note(connection, _LOW, _FIRST_KEY, 3)
     _note(connection, _HIGH, _SECOND_KEY, 2)
 
     # The act's file moved to an earlier stamp, and the replay hands the act again (D-1091).
     _note(connection, _LOW, _FIRST_KEY, 1)
+
+    assert _makers(third) == [_FIRST_KEY]
+
+
+def test_the_signer_makes_the_folder_while_her_act_waits_and_the_store_holds_it_only_then(
+    connection: sqlite3.Connection,
+) -> None:
+    third = ThirdFolder(connection, FieldRows())
+    note_admitting_act(connection, _LOW, _FIRST_KEY, None)
+    waits, admitted = _makers(third), third.admitted()
+
+    third.mark_made()
+
+    # The copies of the earlier answers go up before the act, so the folder comes first (UC-10 V7).
+    assert (waits, admitted) == ([_FIRST_KEY], False)
+    assert (_makers(third), third.admitted()) == ([], True)
+
+
+def test_the_folder_of_an_act_that_lost_serves_the_act_that_she_makes_again(
+    connection: sqlite3.Connection,
+) -> None:
+    third = ThirdFolder(connection, FieldRows(refused={_LOW}))
+    note_admitting_act(connection, _LOW, _FIRST_KEY, None)
+    third.mark_made()
+    _note(connection, _LOW, _FIRST_KEY, 1)
+
+    note_admitting_act(connection, _MIDDLE, _FIRST_KEY, None)
+
+    # The store holds the folder already, so her second act waits for nothing (UC-43 E10.2).
+    assert (_makers(third), third.admitted()) == ([], True)
+
+
+def test_the_store_still_holds_the_folder_that_she_made_for_an_act_that_lost(
+    connection: sqlite3.Connection,
+) -> None:
+    third = ThirdFolder(connection, FieldRows(refused={_LOW}))
+    note_admitting_act(connection, _LOW, _FIRST_KEY, None)
+    third.mark_made()
+
+    _note(connection, _LOW, _FIRST_KEY, 1)
+
+    # An answer that she gave under the act may still wait for the folder in her outbox, and it
+    # would never leave if her computer took the folder as missing (UC-43 E10).
+    assert (_makers(third), third.admitted()) == ([], True)
+
+
+def test_an_arrived_act_names_the_maker_before_an_act_that_waits(
+    connection: sqlite3.Connection,
+) -> None:
+    third = ThirdFolder(connection, FieldRows())
+    note_admitting_act(connection, _LOW, _FIRST_KEY, None)
+
+    _note(connection, _HIGH, _SECOND_KEY, 1)
+
+    assert _makers(third) == [_SECOND_KEY]
+
+
+def test_an_act_handed_again_as_waiting_keeps_its_arrival(connection: sqlite3.Connection) -> None:
+    third = ThirdFolder(connection, FieldRows())
+    _note(connection, _LOW, _FIRST_KEY, 1)
+
+    note_admitting_act(connection, _LOW, _FIRST_KEY, None)
+    _note(connection, _HIGH, _SECOND_KEY, 2)
 
     assert _makers(third) == [_FIRST_KEY]

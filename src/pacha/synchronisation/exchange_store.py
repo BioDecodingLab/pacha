@@ -22,6 +22,12 @@ loses the count, or moves to an earlier stamp, leaves a row in ``vacated_place``
 place. The count of arrivals up to every later checkpoint then grows, so each subscriber that
 went past the copy replays and counts what a computer that read the files in another order
 counts (C52 of D-1079).
+
+An answer copy brings the answer that it carries into the history, at the place where the answer
+itself arrived (``answer_copies``). The answer counts from its original while this computer holds
+one, and otherwise from the first copy that counts. A later record that reuses the answer's
+identifier with other content loses to that copy, as it loses to the original on a computer that
+holds it (UC-10 E17.2, ``overtaken_records``).
 """
 
 # pylint: disable=too-many-lines  # One transaction writes several tables of the exchange, so their statements stay together (D-577).
@@ -52,6 +58,7 @@ from pacha.shared_kernel.records import Record, Verdict, decode_record, fingerpr
 from pacha.shared_kernel.services import RecordOutbox
 from pacha.shared_kernel.values import ArrivalKey, Fingerprint
 from pacha.synchronisation.act_check import ActCheck, ArrivedAct
+from pacha.synchronisation.answer_copies import keep_answer_rows
 from pacha.synchronisation.file_parts import record_lines_of, store_name_matches
 from pacha.synchronisation.held_files import HeldFile, HeldFiles
 from pacha.synchronisation.records import COMPUTER_KEY_REVOCATION, FILE_STAMPS, WITNESS_RECORD
@@ -261,6 +268,12 @@ _REVOKED_KEY: Final = (
     "SELECT 1 FROM record WHERE type = ? AND verdict = ?"
     " AND json_extract(body, '$.computer_key') = ? LIMIT 1"
 )
+# The records of a type in the files that carry one mark, such as that of a lone stamp. Only an
+# accepted file carries one (``Dating``).
+_BODIES_IN_FILES_MARKED: Final = (
+    "SELECT record.body FROM record JOIN received_file ON received_file.fingerprint = record.file"
+    " WHERE record.type = ? AND received_file.reason = ?"
+)
 # A held file's paths are those of the rows that hold it whole: the accepted file and each copy
 # marked repeated. A rejected row of the same fingerprint holds no whole copy. Such a row shows a
 # file withdrawn from its series (UC-10 E14.2, D-581), or a copy whose stamps were removed or
@@ -340,11 +353,60 @@ _VACATED_AFTER: Final = (
     " AND (?3 IS NULL OR place.arrived_at < ?3)"
     " ORDER BY place.arrived_at, place.identifier, place.number"
 )
+# The bus reads a copy's answer once the arrival check judged the copy, so no module hears an answer
+# that the check has still to refuse (D-370). Every carried row gives one arrival at the answer's
+# own place, which no handler hears when the copy does not count, when another copy comes first or
+# when the record table holds the identifier in a record that no copy overtakes. A copy gains or
+# loses the count only when some record lands before it or leaves. A module that finished its last
+# pass lies past the copy, so that record changes the count of its arrivals and the module replays
+# (C52 of D-1079). The replay rests on a copy that states its answer's true arrival, which comes
+# before its own. A false copy that states a later one may gain the count while a stopped module
+# lies before that place, and the module then hears the answer there with no replay.
+_CARRIED_AFTER: Final = (
+    "SELECT carried.identifier, carried.type, carried.version, carried.author, carried.key,"
+    " carried.time, carried.superseded_record, carried.body, ?4, NULL, carried.arrived_at,"
+    " carried.line, copy.verdict <> ?4"
+    " OR EXISTS (SELECT 1 FROM record AS original WHERE original.id = carried.identifier"
+    " AND original.id NOT IN (SELECT value FROM json_each(?5)))"
+    " OR EXISTS (SELECT 1 FROM carried_answer AS other"
+    " JOIN record AS twin ON twin.id = other.copy AND twin.verdict = ?4"
+    " WHERE other.identifier = carried.identifier AND (other.arrived_at, other.line, other.copy)"
+    " < (carried.arrived_at, carried.line, carried.copy)) AS silent"
+    " FROM carried_answer AS carried JOIN record AS copy ON copy.id = carried.copy"
+    " WHERE (?1 IS NULL OR (carried.arrived_at, carried.identifier) > (?1, ?2))"
+    " AND (?3 IS NULL OR (copy.arrived_at < ?3 AND carried.arrived_at < ?3))"
+    " ORDER BY carried.arrived_at, carried.identifier, silent, carried.line, carried.copy"
+)
+# Of two records with one identifier and other content, the one that arrived first counts, and two
+# with one stamp count by their lines (UC-10 E17.2, ``_keep_record``). The first copy that counts
+# gives the answer's line and arrival here. A record with the answer's own line is the original,
+# which no copy overtakes, whatever arrival it has. The two files are those of the copy and of the
+# overtaken record, which the coordinators' notice names.
+_OVERTAKEN: Final = (
+    "SELECT record.id,"
+    " (SELECT MIN(path) FROM received_file WHERE fingerprint = copy.file AND state = ?3),"
+    " (SELECT MIN(path) FROM received_file WHERE fingerprint = record.file AND state = ?3)"
+    " FROM carried_answer AS carried"
+    " JOIN record AS copy ON copy.id = carried.copy AND copy.verdict = ?1"
+    " JOIN record ON record.id = carried.identifier"
+    " WHERE record.line <> carried.line"
+    " AND (carried.arrived_at, carried.line) < (record.arrived_at, record.line)"
+    " AND (?2 IS NULL OR copy.arrived_at < ?2)"
+    " AND NOT EXISTS (SELECT 1 FROM carried_answer AS other"
+    " JOIN record AS twin ON twin.id = other.copy AND twin.verdict = ?1"
+    " WHERE other.identifier = carried.identifier AND (other.arrived_at, other.line, other.copy)"
+    " < (carried.arrived_at, carried.line, carried.copy))"
+)
 _VACATE: Final = "INSERT INTO vacated_place (arrived_at, identifier) VALUES (?, ?)"
+# The count takes a carried answer once its copy is judged, as the list above does.
 _COUNT_THROUGH: Final = (
     "SELECT (SELECT COUNT(*) FROM record WHERE (arrived_at, identifier) <= (?1, ?2))"
     " + (SELECT COUNT(*) FROM reused_record WHERE (arrived_at, identifier) <= (?1, ?2))"
     " + (SELECT COUNT(*) FROM vacated_place WHERE (arrived_at, identifier) <= (?1, ?2))"
+    " + (SELECT COUNT(*) FROM carried_answer AS carried"
+    " JOIN record AS copy ON copy.id = carried.copy"
+    " WHERE (carried.arrived_at, carried.identifier) <= (?1, ?2)"
+    " AND (?3 IS NULL OR copy.arrived_at < ?3))"
 )
 # A withdrawal takes out the copies that its file brought and every vacated place of their
 # identifiers, so no vacated place stays without the record that the history lists it with.
@@ -356,6 +418,8 @@ _LEAVING: Final = (
     "SELECT (SELECT COUNT(*) FROM record WHERE file = ?1)"
     " + (SELECT COUNT(*) FROM reused_record WHERE file = ?1)"
     " + (SELECT COUNT(*) FROM vacated_place WHERE identifier IN (SELECT value FROM json_each(?2)))"
+    " + (SELECT COUNT(*) FROM carried_answer WHERE copy IN (SELECT id FROM record"
+    " WHERE file = ?1))"
 )
 _KEPT_ACCEPTED: Final = (
     "SELECT held_file.fingerprint, held_file.content, MIN(received_file.arrived_at)"
@@ -368,6 +432,10 @@ _MOVE_TO_RECORD: Final = (
     " body, verdict, reason, arrived_at, file, line) SELECT identifier, identifier, type,"
     " version, author, key, time, superseded_record, body, ?, ?, arrived_at, file, line"
     " FROM reused_record WHERE line = ?"
+)
+_RECORD_WITH: Final = (
+    "SELECT identifier, type, version, author, key, time, superseded_record, body, verdict,"
+    " reason FROM record WHERE id = ?"
 )
 # The reason that a reused copy carries when the bus hands it on. It says no more than the
 # order, since the first copy may itself fail its arrival check (D-601).
@@ -600,6 +668,32 @@ class ExchangeStore:
                         )
                     )
         return carried
+
+    def bodies_without_proof(self, record_type: str) -> list[Mapping[str, object]]:
+        """Give the bodies of a type's records in the files whose place in the order may change.
+
+        A file waits until a stamp or a valid witness comes, and it counts provisionally from one
+        stamp until the second comes (UC-10 E11.1, E11.2). Two stamps or a valid witness prove
+        its place, so a file marked ``Dating.WITNESSED`` is left out (D-908).
+
+        Args:
+            record_type: The type of the records.
+
+        Returns:
+            The bodies from the files that wait for their stamps, then those from the files that
+            count from one stamp.
+        """
+        waiting = [
+            record.body
+            for file in self.files_in(FileState.WAITING_FOR_STAMPS)
+            if file.content is not None
+            for record in map(decode_record, record_lines_of(file.content))
+            if record.type == record_type
+        ]
+        one_stamp = self._own.connection.execute(
+            _BODIES_IN_FILES_MARKED, (record_type, Dating.ONE_STAMP.value)
+        ).fetchall()
+        return [*waiting, *(json.loads(str(body)) for (body,) in one_stamp)]
 
     def previous_in_series(
         self, key: ComputerKeyId, folder: str, number: int
@@ -856,15 +950,15 @@ class ExchangeStore:
     ) -> None:
         """Take out the records that a counted file brought, write its new row, keep ``records``.
 
-        The records and reused copies that the file brought leave, with every vacated place of
-        their identifiers. Each record whose counted copy left counts from its earliest copy in
-        a file that still counts, at that copy's stamp, and each line that lost its reused copy
-        takes its earliest one there (D-601, UC-10 E17.1). ``records`` then come back at the
-        arrival of the new row, unjudged. The arrival check of acts judges again every record
-        from the earlier of the two arrivals on, since an act that moved may allow or refuse
-        them: the first record at the old arrival waits for the check, and the records that come
-        back wait too (D-370, D-694). The history adds two to every count for each arrival that
-        left, so every module replays (``ArrivalHistory``).
+        The records and reused copies that the file brought leave, with every vacated place of their
+        identifiers and every answer that its answer copies carry. Each record whose counted copy
+        left counts from its earliest copy in a file that still counts, at that copy's stamp, and
+        each line that lost its reused copy takes its earliest one there (D-601, UC-10 E17.1).
+        ``records`` then come back at the arrival of the new row, unjudged. The arrival check of
+        acts judges again every record from the earlier of the two arrivals on, since an act that
+        moved may allow or refuse them: the first record at the old arrival waits for the check, and
+        the records that come back wait too (D-370, D-694). The history adds two to every count for
+        each arrival that left, so every module replays (``ArrivalHistory``).
         """
         fingerprint, arrived_at = _counted(file)
         connection = self.held.connection()
@@ -880,6 +974,10 @@ class ExchangeStore:
             connection.execute(_REPLACE_FILE, _file_row(row))
             connection.execute(
                 "DELETE FROM refused_act WHERE id IN (SELECT id FROM record WHERE file = ?)",
+                (fingerprint,),
+            )
+            connection.execute(
+                "DELETE FROM carried_answer WHERE copy IN (SELECT id FROM record WHERE file = ?)",
                 (fingerprint,),
             )
             connection.execute("DELETE FROM record WHERE file = ?", (fingerprint,))
@@ -1078,6 +1176,27 @@ class ExchangeStore:
         return None if row is None else ExchangeOutcome(str(row[0]))
 
 
+def overtaken_records(connection: sqlite3.Connection) -> dict[RecordId, ReusedCopy]:
+    """Name the records that reuse the identifier of a copied answer and arrived after it.
+
+    A computer that holds only the copy keeps such a record in its record table, where a computer
+    that holds the original keeps it among the reused copies. The history marks the record as
+    reused on both, so both count the same answer (UC-10 E17.2, D-694).
+
+    Args:
+        connection: The connection of the module's own file.
+
+    Returns:
+        The files of the copy that counts and of the record, by the record's identifier.
+    """
+    (unjudged,) = connection.execute(_UNJUDGED_FROM, (_NOT_COUNTED, _UNJUDGED)).fetchone()
+    rows = connection.execute(_OVERTAKEN, (_COUNTS, unjudged, to_column(FileState.ACCEPTED)))
+    return {
+        RecordId(uuid.UUID(str(record))): ReusedCopy(counted_in=str(copy), kept_in=str(kept))
+        for record, copy, kept in rows
+    }
+
+
 class ArrivalHistory(ArrivedRecords):
     """The records that arrived on this computer, in arrival order, for the bus (D-694, D-1091)."""
 
@@ -1097,9 +1216,10 @@ class ArrivalHistory(ArrivedRecords):
 
         Returns:
             The arrived records, up to the first record that waits for the arrival check of
-            acts, with the reused copies and the vacated places among them. Each key is no
-            smaller than the one before: a reused copy or a vacated place shares the key of the
-            counted copy when both came with one stamp, and follows it.
+            acts, with the reused copies, the vacated places and the answers of the answer
+            copies among them. Each key is no smaller than the one before: a reused copy or a
+            vacated place shares the key of the counted copy when both came with one stamp, and
+            follows it.
         """
         connection = self._own.connection
         (unjudged,) = connection.execute(_UNJUDGED_FROM, (_NOT_COUNTED, _UNJUDGED)).fetchone()
@@ -1114,11 +1234,17 @@ class ArrivalHistory(ArrivedRecords):
             (stamp, identifier, unjudged, _NOT_COUNTED, _REUSED, to_column(FileState.ACCEPTED)),
         ).fetchall()
         vacated = connection.execute(_VACATED_AFTER, (stamp, identifier, unjudged)).fetchall()
+        overtaken = overtaken_records(connection)
+        named = json.dumps([str(record) for record in overtaken])
+        carried = connection.execute(
+            _CARRIED_AFTER, (stamp, identifier, unjudged, _COUNTS, named)
+        ).fetchall()
         return list(
             heapq.merge(
-                (_arrival(row) for row in rows),
+                (_marked(_arrival(row), overtaken) for row in rows),
                 (_reused_arrival(row) for row in reused),
                 (_vacated_arrival(row) for row in vacated),
+                (_carried_arrival(row) for row in carried),
                 key=_arrival_order,
             )
         )
@@ -1126,27 +1252,30 @@ class ArrivalHistory(ArrivedRecords):
     def count_through(self, checkpoint: ArrivalKey) -> int:
         """Count the records that arrived up to a checkpoint, the checkpoint's record included.
 
-        A withdrawal takes out the records and reused copies of its file and the vacated places
-        of their identifiers (``ExchangeStore.withdraw``). Each such arrival adds two to every
-        count, so every withdrawal raises the count at every checkpoint and every module
-        replays (UC-10 E14.2, D-585). One per arrival would only cancel an arrival that left
-        before the checkpoint. For example, file 2 leaves with its one record and nothing lands
-        before a checkpoint at 10:40: the records alone count 119 where they counted 120, one
-        per arrival gives 120 again and no module replays, while two give 121. A copy that
-        counts again after a withdrawal joins as any arrival does, and adds one where it lands.
+        A withdrawal takes out the records and reused copies of its file, the vacated places of
+        their identifiers and the answers of its answer copies (``ExchangeStore.withdraw``). Each
+        such arrival adds two to every count, so every withdrawal raises the count at every
+        checkpoint and every module replays (UC-10 E14.2, D-585). One per arrival would only cancel
+        an arrival that left before the checkpoint. For example, file 2 leaves with its one record
+        and nothing lands before a checkpoint at 10:40: the records alone count 119 where they
+        counted 120, one per arrival gives 120 again and no module replays, while two give 121. A
+        copy that counts again after a withdrawal joins as any arrival does, and adds one where it
+        lands.
 
         Args:
             checkpoint: The arrival key to count up to.
 
         Returns:
-            The number of arrived records whose key is at most the checkpoint, the reused
-            copies and the vacated places included, plus two for each arrival that a withdrawal
-            took out. ``after`` lists each arrival that the first term counts. A cut between two
-            arrivals with one key therefore leaves a count that the checkpoint does not hold,
-            and the subscriber replays.
+            The number of arrived records whose key is at most the checkpoint, the reused copies,
+            the vacated places and the carried answers included, plus two for each arrival that a
+            withdrawal took out. ``after`` lists each arrival that the first term counts. A cut
+            between two arrivals with one key therefore leaves a count that the checkpoint does not
+            hold, and the subscriber replays.
         """
-        row = self._own.connection.execute(
-            _COUNT_THROUGH, (to_column(checkpoint.stamp), str(checkpoint.record))
+        connection = self._own.connection
+        (unjudged,) = connection.execute(_UNJUDGED_FROM, (_NOT_COUNTED, _UNJUDGED)).fetchone()
+        row = connection.execute(
+            _COUNT_THROUGH, (to_column(checkpoint.stamp), str(checkpoint.record), unjudged)
         ).fetchone()
         return int(row[0]) + 2 * HeldFiles(self._own).withdrawn_arrivals()
 
@@ -1155,27 +1284,25 @@ class OwnWaitingRecords(WaitingRecords):
     """The records made on this computer that have not arrived yet (D-1091).
 
     They wait in the outbox, or they went up in a file that still waits for its stamps (D-597).
+    The outbox tells which files are this computer's, since the module's rows may not: a replay
+    clears them, and the registration of a new key may itself wait for its stamps (UC-10 E12.3).
+    Without that registration, the computer would find no key and exchange nothing any more.
     """
 
     def __init__(
-        self,
-        store: ExchangeStore,
-        outbox: RecordOutbox,
-        folders: Iterable[SharedFolder],
-        key: ComputerKeyId,
+        self, store: ExchangeStore, outbox: RecordOutbox, folders: Iterable[SharedFolder]
     ) -> None:
         """Say where this computer's waiting records are.
 
         Args:
             store: The exchange's rows.
-            outbox: The outbox, which holds the records not yet sent.
+            outbox: The outbox, which holds the records not yet sent and remembers every key of
+                this computer.
             folders: The folders that this computer writes.
-            key: This computer's key.
         """
         self._store = store
         self._outbox = outbox
         self._folders = tuple(folders)
-        self._key = key
 
     def waiting(self) -> Iterable[WaitingRecord]:
         """List the waiting records, in the order this computer made them.
@@ -1192,7 +1319,9 @@ class OwnWaitingRecords(WaitingRecords):
                 read = ReadRecord.read(line)
                 found[read.record.identifier] = WaitingRecord(read.record, read.fingerprint)
         for file in self._store.files_in(FileState.WAITING_FOR_STAMPS):
-            if file.key == self._key and file.content is not None:
+            if file.content is None or file.key is None:
+                continue
+            if self._outbox.remembers_key(file.key):
                 for line in record_lines_of(file.content):
                     read = ReadRecord.read(line)
                     found.setdefault(
@@ -1300,6 +1429,8 @@ def _count_again(
         if counted in reused:
             connection.execute(_MOVE_TO_RECORD, (_NOT_COUNTED, _UNJUDGED, counted))
             connection.execute("DELETE FROM reused_record WHERE line = ?", (counted,))
+            moved = connection.execute(_RECORD_WITH, (identifier,)).fetchone()
+            keep_answer_rows(connection, _stored_record(moved, checked=False))
         else:
             copy = earliest[counted]
             _put_record(connection, copy.read, copy.stamp, copy.file)
@@ -1350,6 +1481,7 @@ def _put_record(
             read.fingerprint,
         ),
     )
+    keep_answer_rows(connection, record)
 
 
 def _reused_row(read: ReadRecord, stamp: str, file: Fingerprint) -> tuple[object, ...]:
@@ -1491,9 +1623,24 @@ def _reused_arrival(row: Sequence[object]) -> Arrival:
     return Arrival(arrival.key, arrival.record, arrival.fingerprint, files)
 
 
+def _marked(arrival: Arrival, overtaken: Mapping[RecordId, ReusedCopy]) -> Arrival:
+    """Mark a record that a copied answer overtakes as reused, and leave any other as it is."""
+    files = overtaken.get(arrival.key.record)
+    if files is None:
+        return arrival
+    marks = {"verdict": Verdict.NOT_COUNTED, "reason": _REUSED}
+    record = arrival.record.model_copy(update=marks)
+    return Arrival(arrival.key, record, arrival.fingerprint, files)
+
+
 def _vacated_arrival(row: Sequence[object]) -> Arrival:
     arrival = _arrival(row)
     return Arrival(arrival.key, arrival.record, arrival.fingerprint, vacated=True)
+
+
+def _carried_arrival(row: Sequence[object]) -> Arrival:
+    arrival = _arrival(row[:12])
+    return Arrival(arrival.key, arrival.record, arrival.fingerprint, vacated=bool(row[12]))
 
 
 def _arrival_order(arrival: Arrival) -> tuple[str, str, int, str]:

@@ -51,3 +51,47 @@ def test_a_difference_beside_a_column_left_out_still_shows(tmp_path: Path) -> No
     laptop = _computer(tmp_path / "laptop", "Iker I.", "Nadia Invented", error=40)
 
     assert office != laptop
+
+
+def _computer_that_received(folder: Path, *shared_folders: str) -> Fingerprint:
+    """Digest a computer that received one refused act from each of the shared folders given."""
+    folder.mkdir()
+    files = ModuleFiles(folder)
+    files.create(Module.SYNCHRONISATION)
+    for name in shared_folders:
+        records = f"{folder}/drive/{name}/records"
+        rows = {
+            "listed_item": {"folder": records, "item": "2030-01-07/a-0001.jsonl"},
+            "received_file": {
+                "path": f"{records}/2030-01-07/a-0001.jsonl",
+                "fingerprint": f"file of {name}",
+            },
+            "record": {
+                "id": f"record of {name}",
+                "identifier": f"act of {name}",
+                "file": f"file of {name}",
+            },
+            "refused_act": {"id": f"refusal of {name}", "record": f"act of {name}"},
+        }
+        for table, row in rows.items():
+            files.arrange(Module.SYNCHRONISATION, table, row)
+    files.arrange(
+        Module.SYNCHRONISATION,
+        "subscriber_checkpoint",
+        {"subscriber": "synchronisation", "arrived": len(shared_folders)},
+    )
+    return derived_digest(files.owner_file(Module.SYNCHRONISATION), Module.SYNCHRONISATION)
+
+
+def test_what_came_through_the_coordinators_folder_is_left_out(tmp_path: Path) -> None:
+    coordinator = _computer_that_received(tmp_path / "office", "coordinators")
+    member = _computer_that_received(tmp_path / "laptop")
+
+    assert coordinator == member
+
+
+def test_what_came_through_another_folder_still_shows(tmp_path: Path) -> None:
+    reader = _computer_that_received(tmp_path / "office", "third")
+    member = _computer_that_received(tmp_path / "laptop")
+
+    assert reader != member

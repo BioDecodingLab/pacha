@@ -27,7 +27,7 @@ from typing import Final, Protocol, Self
 
 from pacha.shared_kernel.dtos import SharedFolder
 from pacha.shared_kernel.enumerations import FolderKind
-from pacha.shared_kernel.identifiers import OrganisationId
+from pacha.shared_kernel.identifiers import ComputerKeyId, OrganisationId
 from pacha.shared_kernel.record_files import (
     FORMAT_VERSION,
     FirstLine,
@@ -72,6 +72,21 @@ _TABLES: Final = (
         folder TEXT NOT NULL,
         number INTEGER NOT NULL
     ) STRICT""",
+    # A computer restored or copied takes a new key, while the records that it made before keep
+    # naming the old one (UC-10 E12.3). Only this file outlives an update of the module's tables
+    # (S2 of D-1061), so the keys sit here, and each appended record adds its key.
+    """CREATE TABLE IF NOT EXISTS outbox_keys (
+        key TEXT PRIMARY KEY
+    ) STRICT""",
+)
+# An outbox file of an earlier version gains the table of keys, empty, at its next opening. Its
+# record files and its waiting records then give the keys that this computer signed with before the
+# update, so an act that already left is still recognised as this computer's (UC-10 E12.3). At any
+# other opening the table holds these keys already, and the statement adds nothing. The line is a
+# BLOB, which SQLite may read as its binary form of JSON, so the CAST tells that it holds text.
+_KEYS_OF_AN_EARLIER_VERSION: Final = (
+    "INSERT OR IGNORE INTO outbox_keys (key) SELECT key FROM outbox_files"
+    " UNION SELECT json_extract(CAST(line AS TEXT), '$.key') FROM outbox_records"
 )
 
 
@@ -184,13 +199,13 @@ class TypeFolderRule:
 class RecordOutbox:
     """Holds the records that wait to be sent, in the order they were made.
 
-    Synchronisation and membership owns the outbox, which keeps three tables in a SQLite file of
+    Synchronisation and membership owns the outbox, which keeps four tables in a SQLite file of
     its own, ``OUTBOX_FILE``: the waiting records, the marks of those that a written record file
-    carries, and the record files written from them. That file sits apart from the module's
-    file, which an update may rebuild from the record files (S2 of D-1061); no rebuild drops the
-    outbox's file, so no waiting record is lost (D-577). Use the outbox in a ``with`` block,
-    which closes the file at the end (C10 of D-1066). One lock serialises its calls, so the
-    local API's threads may share it.
+    carries, the record files written from them, and the keys that signed this computer's records.
+    That file sits apart from the module's file, which an update may rebuild from the record files
+    (S2 of D-1061); no rebuild drops the outbox's file, so no waiting record is lost (D-577). Use
+    the outbox in a ``with`` block, which closes the file at the end (C10 of D-1066). One lock
+    serialises its calls, so the local API's threads may share it.
     """
 
     def __init__(self, database: Path, folders: FolderRule) -> None:
@@ -205,7 +220,7 @@ class RecordOutbox:
         self._lock = threading.Lock()
         # The lock serialises every call, so one connection may serve the local API's threads.
         self._connection = sqlite3.connect(database, isolation_level=None, check_same_thread=False)
-        for statement in (*_PRAGMAS, *_TABLES):
+        for statement in (*_PRAGMAS, *_TABLES, _KEYS_OF_AN_EARLIER_VERSION):
             self._connection.execute(statement)
 
     def __enter__(self) -> Self:
@@ -247,11 +262,35 @@ class RecordOutbox:
         Raises:
             ValueError: When a record has the identifier of a waiting record with other content.
         """
+        self._keep([(self._folders.folder_of(record), record) for record in records])
+
+    def append_to(self, folder: SharedFolder, *records: Record) -> None:
+        """Write records to disk as ``append`` does, for a folder that the caller names.
+
+        A coordinator's computer copies the earlier answers of a field into the folder of the act
+        that changed its readers (UC-10 V7). The rule of folders knows no such copy and would send
+        each one to the shared folder, which every member reads, so the caller names the folder
+        (D-955).
+
+        Args:
+            folder: The folder whose record file will carry the records.
+            *records: The records of one act.
+
+        Raises:
+            ValueError: When a record has the identifier of a waiting record with other content.
+        """
+        self._keep([(folder, record) for record in records])
+
+    def _keep(self, filed: list[tuple[SharedFolder, Record]]) -> None:
         rows = [
-            (str(record.identifier), self._folders.folder_of(record).folder, encode_record(record))
-            for record in records
+            (str(record.identifier), folder.folder, encode_record(record))
+            for folder, record in filed
         ]
+        keys = {record.key for _, record in filed}
         with self._transaction() as connection:
+            connection.executemany(
+                "INSERT OR IGNORE INTO outbox_keys (key) VALUES (?)", [(key,) for key in keys]
+            )
             for identifier, folder, line in rows:
                 kept = connection.execute(
                     "SELECT line FROM outbox_records WHERE identifier = ?", (identifier,)
@@ -290,6 +329,22 @@ class RecordOutbox:
                 is not None
                 for file in files
             )
+
+    def remembers_key(self, key: ComputerKeyId) -> bool:
+        """Say whether this computer ever made a record under a key.
+
+        A restored or copied computer takes a new key and forgets the private part of the old one
+        (UC-10 E12.3, D-601), so the secure store no longer tells which earlier acts it signed.
+
+        Args:
+            key: The key that an act names.
+
+        Returns:
+            True for the present key and for every earlier key of this computer.
+        """
+        with self._transaction() as connection:
+            found = connection.execute("SELECT 1 FROM outbox_keys WHERE key = ?", (key,))
+            return found.fetchone() is not None
 
     def records_for(self, folder: SharedFolder) -> list[Record]:
         """List the records that wait for a folder, in the order they were appended.

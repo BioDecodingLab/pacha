@@ -22,11 +22,11 @@ from pacha.shared_kernel.frozen import FrozenModel
 from pacha.shared_kernel.records import Record, Verdict
 from pacha.shared_kernel.values import ArrivalKey, Fingerprint
 from pacha.synchronisation import (
+    answer_moves,
     card_changes,
     commitments,
     licences,
     records,
-    restricted_fields,
     transfer_restarts,
     weights,
 )
@@ -223,9 +223,10 @@ HANDLERS: Final[Mapping[str, AnyHandlerFactory[OwnFile]]] = MappingProxyType(
         # The commitment that each member accepts at sign-up keeps one row per record, and the
         # latest that arrived gives its text (pacha.synchronisation.commitments, D-959).
         **commitments.HANDLERS,
-        # Annotation's record of a field's version that admits experts and specialists names
-        # the computer that makes the third folder (pacha.synchronisation.restricted_fields).
-        **restricted_fields.HANDLERS,
+        # Annotation's record of a field's version may change who reads the field. The computer
+        # that signed it copies the field's earlier answers, and makes the third folder when the
+        # version admits experts and specialists (pacha.synchronisation.answer_moves).
+        **answer_moves.HANDLERS,
     }
 )
 
@@ -244,6 +245,9 @@ HANDLERS: Final[Mapping[str, AnyHandlerFactory[OwnFile]]] = MappingProxyType(
 # arrival key of its last restart, so a replay restarts no upload twice.
 # The table third_folder_act stays out too: its rows name the computer that makes the third
 # folder and whether this computer made it, so a replay makes no folder twice.
+# The table field_to_move stays out: the exchange clears a field once it copied the field's
+# answers, and a replay notes the field again. The table copied_answer stays out as well, since
+# its rows are the copies that this computer wrote, so a replay writes no copy twice.
 _DERIVED_TABLES: Final = (
     "organisation",
     "role_grant",
@@ -259,6 +263,7 @@ _DERIVED_TABLES: Final = (
     "model_weights",
     "confidentiality_commitment",
     "display_name_record",
+    "field_readers",
 )
 REBUILT: Final[Mapping[str, DerivedRows]] = MappingProxyType(
     dict.fromkeys(_DERIVED_TABLES, EVERY_ROW)

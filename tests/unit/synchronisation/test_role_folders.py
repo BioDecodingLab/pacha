@@ -134,7 +134,13 @@ def test_a_computer_of_no_organisation_reads_and_writes_nothing(own: OwnFile) ->
 
 
 @pytest.mark.usefixtures("third_held")
-def test_a_coordinator_still_writes_the_shared_folder_alone(own: OwnFile) -> None:
+def test_a_coordinator_writes_every_folder_that_she_reads(own: OwnFile) -> None:
     plan = _plan(own, _People(roles={Role.COORDINATOR}))
 
-    assert list(plan.written()) == [FOLDERS[FolderKind.SHARED_FOLDER]]
+    # A copy of a restricted answer waits for the folder of the field's readers, so a computer
+    # that wrote the shared folder alone would never send it (UC-43 V7.4).
+    assert list(plan.written()) == [
+        FOLDERS[FolderKind.SHARED_FOLDER],
+        FOLDERS[FolderKind.COORDINATORS_FOLDER],
+        FOLDERS[FolderKind.THIRD_FOLDER],
+    ]

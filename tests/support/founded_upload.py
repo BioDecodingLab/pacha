@@ -48,10 +48,10 @@ from tests.support.exchange_world import (
 )
 from tests.support.founding import DETAILS, PLACE, FakeActivity, FakeOpenAssignments, access
 from tests.support.media_upload import FakeMediaFiles, StoreHashes, note_cards
+from tests.support.moved_answers import FieldRows
 from tests.support.secret_stores import FakeComputerKeyStore
 from tests.support.storage_console import ConsoleScript, ScriptedStorage
 from tests.support.synchronisation import (
-    EveryFieldVersionCounts,
     FakeCloudStore,
     FakeDiskLock,
     FakeInterfaceLocale,
@@ -132,7 +132,7 @@ def founded_uploader[S: FakeCloudStore](  # noqa: PLR0913  # pylint: disable=too
         open_own_file(folder) as own,
         RecordOutbox(folder / OUTBOX_FILE, OneFolder(SHARED)) as outbox,
     ):
-        bus = RecordBus(ArrivalHistory(own), ThisComputersWaiting(own, outbox, folders, secrets))
+        bus = RecordBus(ArrivalHistory(own), ThisComputersWaiting(own, outbox, folders))
         bus.subscribe(SynchronisationSubscriber(own).subscriber)
         # Media's records of the card's files would note the card, as in the composed core.
         note_cards(own, media)
@@ -160,7 +160,7 @@ def founded_uploader[S: FakeCloudStore](  # noqa: PLR0913  # pylint: disable=too
             secrets,
             services,
             folder / "outgoing",
-            EveryFieldVersionCounts(),
+            FieldRows(),
             UploadParts(media=media, shared_copy_of=lambda _content: None, apart=apart),
         )
         service = Synchronisation(
@@ -176,7 +176,7 @@ def founded_uploader[S: FakeCloudStore](  # noqa: PLR0913  # pylint: disable=too
                 disk_lock=FakeDiskLock(),
                 exchange=FoundedExchange(parts),
                 activity=FakeActivity(),
-                waiting=ThisComputersWaiting(own, outbox, folders, secrets),
+                waiting=ThisComputersWaiting(own, outbox, folders),
             ),
         )
         service.found_organisation(access(), PLACE, DETAILS)

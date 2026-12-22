@@ -2,8 +2,10 @@
 
 Before a founding or a sign-up no record has a folder and the exchange reaches none. Once the
 folder is kept, a record of a type that only coordinators read goes to the coordinators' folder,
-any other to the shared folder, and the exchange sends the shared folder. The exchange reads the
-room of the drive that holds the folder from that drive's root, as the store reads its files.
+any other to the shared folder. ``KeptFolders`` then gives the shared folder alone, while the
+running core exchanges every folder that the person's roles open (``role_folders.RoleFolders``).
+The exchange reads the room of the drive that holds the folder from that drive's root, as the
+store reads its files.
 """
 
 import dataclasses

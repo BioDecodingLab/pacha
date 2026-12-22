@@ -119,7 +119,7 @@ def _service(folder: Path, secrets: FakeComputerKeyStore) -> Iterator[Synchronis
             disk_lock=FakeDiskLock(),
             exchange=NoExchange(),
             activity=FakeActivity(),
-            waiting=ThisComputersWaiting(own, out, FolderList((SHARED,)), secrets),
+            waiting=ThisComputersWaiting(own, out, FolderList((SHARED,))),
         )
         yield Synchronisation(own, collaborators)
 

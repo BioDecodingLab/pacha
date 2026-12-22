@@ -32,6 +32,7 @@ from uuid import UUID
 import duckdb
 
 from pacha.shared_kernel import dtos
+from pacha.shared_kernel.bus import ArrivedRecords
 from pacha.shared_kernel.dtos import (
     AgreementScope,
     AnalysisFilters,
@@ -2066,19 +2067,61 @@ class FieldView(ReadOnlyView):
         coordinator then (QA-5), and marks a version that a rival overtook as not counted
         (UC-43 E10, D-370). A version that only waits shows to its author alone (D-577).
 
+        A version may arrive before the version that it replaces, and it keeps its mark when that
+        earlier version then loses. Annotation leaves both out of the field, so the view follows
+        the versions back to the one that replaces none: the field's creation, or the first change
+        of a field that PACHA gave (D-580).
+
         Args:
             version: The record of the field's version.
 
         Returns:
-            True when the version arrived and counts; False while it waits, after it lost, and
-            for a version that this computer forgot or never received.
+            True when the version and every version before it arrived and count; False when one of
+            them waits, lost, was forgotten or never reached this computer.
         """
+        # UNION drops a row that the walk already gave, so a forged version that replaces itself
+        # cannot keep the walk going.
         rows = self._owner_file.rows(
-            'SELECT 1 FROM "field_version"'
-            ' WHERE "id" = ? AND "arrived_stamp" IS NOT NULL AND "counts" = 1',
+            'WITH RECURSIVE "counted" ("supersedes") AS ('
+            'SELECT "supersedes" FROM "field_version"'
+            ' WHERE "id" = ? AND "arrived_stamp" IS NOT NULL AND "counts" = 1'
+            ' UNION SELECT before."supersedes" FROM "counted"'
+            ' JOIN "field_version" before ON before."id" = "counted"."supersedes"'
+            ' WHERE before."arrived_stamp" IS NOT NULL AND before."counts" = 1)'
+            ' SELECT 1 FROM "counted" WHERE "supersedes" IS NULL',
             (to_column(version),),
         )
         return bool(rows)
+
+    def has_reached(self, arrival: ArrivalKey, history: ArrivedRecords) -> bool:
+        """Tell whether Annotation handled every record that arrived up to a place in the history.
+
+        A handler that fails, as on a full disk, leaves Annotation behind until its next catch-up
+        from its checkpoint (D-1091). ``version_counts`` answers False meanwhile for a version
+        that may count, so Synchronisation and membership asks here before it trusts that answer.
+
+        A record may also land before the checkpoint, which then stays past the record until
+        Annotation replays. The count beside the checkpoint tells of such a record, as it does to
+        the bus (C52 of D-1079).
+
+        Args:
+            arrival: The arrival key of the last record that the caller asks about.
+            history: The records that arrived on this computer.
+
+        Returns:
+            True when the checkpoint lies at the arrival or past it and no record landed before
+            the checkpoint since Annotation saved it.
+        """
+        rows = self._owner_file.rows(
+            'SELECT "stamp", "record", "arrived" FROM "subscriber_checkpoint"'
+            ' WHERE "subscriber" = ?',
+            (Module.ANNOTATION.value,),
+        )
+        if not rows:
+            return False
+        stamp, record, arrived = rows[0]
+        checkpoint = ArrivalKey(dt.datetime.fromisoformat(str(stamp)), RecordId(UUID(str(record))))
+        return arrival <= checkpoint and history.count_through(checkpoint) == arrived
 
     def values_at_level(self, request: ExportRequest) -> list[FieldValue]:
         """Reads data that another module offers through this read-only view.

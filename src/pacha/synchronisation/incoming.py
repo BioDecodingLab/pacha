@@ -46,6 +46,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Final
 
+from pacha.shared_kernel.dtos import SharedFolder
 from pacha.shared_kernel.identifiers import ComputerKeyId, OrganisationId
 from pacha.shared_kernel.record_files import FirstLine, LastLine
 from pacha.shared_kernel.records import Record
@@ -54,6 +55,7 @@ from pacha.shared_kernel.values import Fingerprint
 from pacha.synchronisation.act_check import ActCheck, KeyHolders
 from pacha.synchronisation.arrival_check import Checked, FileCheck
 from pacha.synchronisation.bundles import BundledArrivals, RepeatedBundleCheck
+from pacha.synchronisation.domain import SHARED_FOLDER
 from pacha.synchronisation.exchange_parts import FolderPlan, SigningKeys
 from pacha.synchronisation.exchange_store import (
     Dating,
@@ -195,7 +197,7 @@ class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per
         files = 0
         records = 0
         try:
-            looked = self._listing.look(self._folders.readable())
+            looked = self._listing.look(_shared_last(self._folders.readable()))
             listed = looked.files
             # A misplaced copy that left the store leaves no row behind, so a computer that took
             # it keeps nothing of it, and a copy put back at the same path is judged anew
@@ -800,6 +802,17 @@ def _witness_mark(proven: dt.datetime, stamped: dt.datetime) -> Dating | None:
 
 def _earlier(arrival: dt.datetime | None, applied: ReceivedFile) -> bool:
     return arrival is not None and applied.arrived_at is not None and arrival < applied.arrived_at
+
+
+def _shared_last(folders: Sequence[SharedFolder]) -> list[SharedFolder]:
+    """Order the folders of a turn's listing so that the shared folder comes last.
+
+    An answer to a restricted field goes up after the restriction, which lies in the shared folder
+    (``answer_moves``). Both may go up while the turn lists the folders. A shared folder listed
+    first would then show no restriction beside an answer that the next folder shows, and a
+    coordinator's computer would copy the answer to people whom the restriction shuts out (QA-0).
+    """
+    return sorted(folders, key=lambda each: each.folder.rpartition("/")[2] == SHARED_FOLDER)
 
 
 def _misplacement(path: str, folder: str) -> str | None:

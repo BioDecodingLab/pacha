@@ -29,6 +29,7 @@ from pacha.shared_kernel.services import RecordOutbox, TrustedClock
 from pacha.shared_kernel.work import BackgroundWork
 from pacha.synchronisation.access_check import AccessAlert, AccessCheck
 from pacha.synchronisation.act_check import MembershipCheck
+from pacha.synchronisation.answer_moves import AnswerMover, MovedFields
 from pacha.synchronisation.arrival_check import rust_file_check
 from pacha.synchronisation.bundles import (
     BundledArrivals,
@@ -73,8 +74,6 @@ from pacha.synchronisation.restricted_fields import (
 from pacha.synchronisation.room_ports import StoreNotices, StoreRoom
 from pacha.synchronisation.room_watch import RoomWatch
 from pacha.synchronisation.witnesses import ClockErrorCheck, NotaryWatch, RoleRows, Witnessing
-
-_NO_KEY: Final = ComputerKeyId("")
 
 
 class FolderList(FolderPlan):
@@ -142,7 +141,8 @@ def folders_held(
     Founding makes the shared folder and the coordinators' folder (D-779). The third folder joins
     them once an act that admits experts and specialists to a field arrives here and Annotation
     counts it (D-955), so a reader of the store skips it before then. The signer of that act makes
-    the folder at its next exchange, so until then a reader may still find no third folder there.
+    the folder before the act leaves her computer, which holds the folder from that moment, even
+    when a rival then wins over the act.
 
     Args:
         own: The module's own file, which keeps the acts that admit experts and specialists.
@@ -150,7 +150,7 @@ def folders_held(
         fields: Which versions of a field Annotation counts.
 
     Returns:
-        The folders by kind, the third folder only once such an act counts.
+        The folders by kind, the third folder only once ``ThirdFolder.admitted`` tells of it.
     """
     folders = folders_in(root)
     if ThirdFolder(own.connection, fields).admitted():
@@ -545,8 +545,9 @@ class ExchangeParts:  # pylint: disable=too-many-instance-attributes  # One fiel
         secrets: The secure store, which signs each file with this computer's key (D-885).
         services: The services outside PACHA.
         outgoing: The folder where a packed file waits until the store holds it whole (D-590).
-        fields: Which versions of a field Annotation counts, through Annotation's ``FieldView``,
-            so the third folder follows only an act that counts (D-955, D-1057).
+        fields: The readers of each field and the versions that Annotation counts, through its
+            ``FieldView``, so the third folder and the answer copies follow only an act that
+            counts (D-955, D-1057).
         uploads: The parts that the upload of a card's files uses beyond the module's own, or
             None for a core that uploads no media, such as one whose tests exchange records
             alone.
@@ -562,7 +563,7 @@ class ExchangeParts:  # pylint: disable=too-many-instance-attributes  # One fiel
     secrets: SecretStore
     services: ExchangeServices
     outgoing: Path
-    fields: FieldVersionsSource
+    fields: MovedFields
     uploads: UploadParts | None = None
     notices: StoreNotices | None = None
 
@@ -678,8 +679,9 @@ class FoundedExchange(ExchangeRun):
                 holders=ChainHolders(parts.own),
                 notices=parts.notices,
             ),
-            third=self._third_folder(computer),
+            third=self._third_folder(),
             listing=listing,
+            mover=self._mover(computer),
         ).run(member, trigger, scope)
         if carries_media(scope, store.last_outcome(computer.key)):
             self._upload_media(member, computer)
@@ -775,19 +777,33 @@ class FoundedExchange(ExchangeRun):
             clock=parts.clock,
         )
 
-    def _third_folder(self, computer: ThisComputer) -> ThirdFolderMaker | None:
+    def _third_folder(self) -> ThirdFolderMaker | None:
         """Give the making of the third folder in the kept root, or None while the root is unknown.
 
         The maker reads which acts Annotation counts, so this computer makes the folder only when
-        its key signed the first counted act that admits experts and specialists (UC-43 V5.2,
-        D-955).
+        it signed the first counted act that admits experts and specialists (UC-43 V5.2, D-955).
         """
         parts = self._parts
         kept = parts.services.kept
         root = None if kept is None else kept.last()
         if root is None:
             return None
-        return ThirdFolderMaker(parts.own, parts.fields, parts.services.cloud, root, computer.key)
+        return ThirdFolderMaker(parts.own, parts.fields, parts.services.cloud, root, parts.outbox)
+
+    def _mover(self, computer: ThisComputer) -> AnswerMover | None:
+        """Give the copies of moved answers in the kept root, or None while the root is unknown."""
+        parts = self._parts
+        root = None if parts.services.kept is None else parts.services.kept.last()
+        if root is None:
+            return None
+        return AnswerMover(
+            own=parts.own,
+            fields=parts.fields,
+            folders=folders_in(root),
+            held=lambda: folders_held(parts.own, root, parts.fields),
+            outbox=parts.outbox,
+            maker=RecordMaker(parts.clock, computer.key),
+        )
 
     def _access_check(self, computer: ThisComputer) -> AccessCheck | None:
         """Give the access check over the organisation's folders, when the core can run it.
@@ -815,7 +831,7 @@ class FoundedExchange(ExchangeRun):
                 outbox=parts.outbox,
             ),
             waiting=OwnWaitingRecords(
-                ExchangeStore(parts.own), parts.outbox, services.folders.written(), computer.key
+                ExchangeStore(parts.own), parts.outbox, services.folders.written()
             ),
         )
 
@@ -847,26 +863,22 @@ class FoundedExchange(ExchangeRun):
 
 
 class ThisComputersWaiting(WaitingRecords):
-    """This computer's records that have not arrived, with its key read anew at every call.
+    """This computer's records that have not arrived, with its folders read anew at every call.
 
-    The founding makes the key while the core runs, so the bus asks the module's file each time.
+    A founding or a role opens folders while the core runs, so the bus asks the plan each time.
     """
 
-    def __init__(
-        self, own: OwnFile, outbox: RecordOutbox, folders: FolderPlan, secrets: SecretStore
-    ) -> None:
+    def __init__(self, own: OwnFile, outbox: RecordOutbox, folders: FolderPlan) -> None:
         """Keep where the waiting records lie.
 
         Args:
             own: The module's own file.
             outbox: The outbox, which holds the records not yet sent.
             folders: The folders that this computer writes.
-            secrets: The secure store, which tells this computer's key.
         """
         self._own = own
         self._outbox = outbox
         self._folders = folders
-        self._secrets = secrets
 
     def waiting(self) -> list[WaitingRecord]:
         """List the waiting records, in the order this computer made them.
@@ -875,7 +887,5 @@ class ThisComputersWaiting(WaitingRecords):
             The records in the outbox and in this computer's files that wait for their stamps,
             each with the fingerprint of its stored line.
         """
-        computer = this_computer(self._own, self._secrets)
-        key = _NO_KEY if computer is None else computer.key
         store = ExchangeStore(self._own)
-        return list(OwnWaitingRecords(store, self._outbox, self._folders.written(), key).waiting())
+        return list(OwnWaitingRecords(store, self._outbox, self._folders.written()).waiting())

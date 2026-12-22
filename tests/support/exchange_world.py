@@ -8,6 +8,8 @@ protocols of the module (C12 of D-1066), and each test builds a world of its own
 folder, so tests run in parallel (D-1119).
 """
 
+# pylint: disable=too-many-lines  # One world wires every part of the exchange, so its parts stay together.
+
 import datetime as dt
 import hashlib
 import shutil
@@ -94,6 +96,7 @@ from pacha.synchronisation.witnesses import (
 )
 from tests.support.clock import START, FakeClock
 from tests.support.founding import FakeActivity, FakeOpenAssignments
+from tests.support.moved_answers import FieldMoves
 from tests.support.records import signer_for_test
 from tests.support.secret_stores import FakeComputerKeyStore
 from tests.support.synchronisation import (
@@ -605,6 +608,7 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
         clock_error: ClockErrorCheck | None = None,
         named_holders: Mapping[ComputerKeyId, PersonId] | None = None,
         changes: StoreChanges | None = None,
+        moves: FieldMoves | None = None,
     ) -> Computer:
         """Add a computer with its own folder, key, files and exchange.
 
@@ -642,6 +646,9 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
                 a coordinator's countersignature would; None adds none (D-954).
             changes: The store's whole listings and lists of changes, which the computer's
                 kept listing asks (UC-10 main.2); None lists each folder whole.
+            moves: Who may read each field, so that the computer files the answers by their
+                field's readers and copies the earlier ones; None files every answer in the
+                plan's first folder (UC-43 V7.4).
 
         Returns:
             The computer.
@@ -667,12 +674,14 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
             types = COORDINATOR_RECORD_TYPES | REGISTER_COORDINATOR_TYPES
             table = dict.fromkeys(types, kind) if kind in folders else {}
             rule = TypeFolderRule(folders, table)
+        if moves is not None:
+            rule = moves.rule(rule)
         outbox = self.stack.enter_context(RecordOutbox(folder / OUTBOX_FILE, rule))
         store = ExchangeStore(own)
         history = ArrivalHistory(own)
         key = signer.key
         this = ThisComputer(organisation=organisation, key=key)
-        waiting = OwnWaitingRecords(store, outbox, plan.written(), key)
+        waiting = OwnWaitingRecords(store, outbox, plan.written())
         bus = RecordBus(history, waiting)
         collector = Collector()
         if reacts:
@@ -784,6 +793,8 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
                 notices=notices,
             ),
             listing=listing,
+            third=None if moves is None else moves.third(own, self.cloud, outbox),
+            mover=None if moves is None else moves.mover(own, outbox, RecordMaker(clock, key)),
         )
         made = Computer(
             name=name,

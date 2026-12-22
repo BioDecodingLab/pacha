@@ -13,9 +13,9 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 import pytest
+from pydantic import JsonValue
 
 from pacha.desktop_shell.subscriber import DesktopShellSubscriber
 from pacha.desktop_shell.tables import open_own_file as open_shell_file
@@ -24,14 +24,16 @@ from pacha.shared_kernel.enumerations import (
     NoticeKind,
     RefusedActReason,
     Role,
+    SynchronisationScope,
     SynchronisationTrigger,
 )
 from pacha.shared_kernel.files import OwnFile
 from pacha.shared_kernel.identifiers import OrganisationId, PersonId, RecordId
-from pacha.shared_kernel.records import Verdict
+from pacha.shared_kernel.records import Verdict, encode_record, fingerprint_of
 from pacha.shared_kernel.values import Fingerprint
 from pacha.synchronisation import records
 from pacha.synchronisation.act_check import MembershipCheck
+from pacha.synchronisation.answer_copies import ANSWER_COPY, AnswerCopyBody
 from pacha.synchronisation.exchange_sources import FolderList
 from pacha.synchronisation.exchange_store import FileState
 from pacha.synchronisation.file_parts import last_line_of, lines_of
@@ -40,9 +42,7 @@ from pacha.synchronisation.written_types import WRITTEN_AS
 from tests.support.exchange_world import Computer, World, world_in
 from tests.support.membership import found, grant, person_of, put, revoke, sign_up
 from tests.support.notice_audience import FakeAudience
-
-if TYPE_CHECKING:
-    from pydantic import JsonValue
+from tests.support.store_room import KeptNotices
 
 REQUEST = SynchronisationTrigger.REQUEST
 
@@ -331,7 +331,8 @@ def test_every_type_that_a_module_writes_under_its_own_name_counts_from_a_member
         org.world.advance()
         made = {
             kind: put(org.olga, kind, {"id": str(uuid.uuid4())}).identifier
-            for kind in sorted(WRITTEN_AS)
+            # An answer copy counts only with a body that reads, so its own test writes one.
+            for kind in sorted(WRITTEN_AS.keys() - {ANSWER_COPY})
         }
         org.olga.synchronise(REQUEST)
 
@@ -796,3 +797,83 @@ def _with_stamps(content: bytes, stamps: list[str]) -> bytes:
     lines = lines_of(content)
     lines[-1] = json.dumps(last, separators=(",", ":")).encode()
     return b"\n".join(lines) + b"\n"
+
+
+def _copy_of_an_answer(org: _Organisation) -> dict[str, JsonValue]:
+    """Write the body of a true copy of an annotator's answer."""
+    (answer,) = org.iker.append(1)
+    line = encode_record(answer)
+    body: dict[str, JsonValue] = AnswerCopyBody(
+        answer=answer.identifier,
+        fingerprint=fingerprint_of(line),
+        line=line.decode(),
+        arrived_at=org.world.clock.now(),
+    ).model_dump(mode="json")
+    return body
+
+
+def _with_a_false_line(body: dict[str, JsonValue]) -> dict[str, JsonValue]:
+    return {**body, "line": str(body["line"]).replace('"n":0', '"n":9')}
+
+
+_FALSE_LINE = "the answer that it carries is not the one that its fingerprint names"
+
+
+def test_an_answer_copy_counts_only_while_its_line_matches_its_fingerprint(tmp_path: Path) -> None:
+    with _organisation(tmp_path) as org:
+        body = _copy_of_an_answer(org)
+        true = put(org.olga, ANSWER_COPY, body)
+        false = put(org.olga, ANSWER_COPY, _with_a_false_line(body))
+
+        org.olga.synchronise(REQUEST)
+
+        verdicts = _verdicts(org.olga)
+        assert verdicts[str(true.identifier)] == (Verdict.COUNTS, None)
+        assert verdicts[str(false.identifier)] == (Verdict.NOT_COUNTED, _FALSE_LINE)
+        assert _refused_acts(org.olga) == {str(false.identifier): RefusedActReason.UNREADABLE.value}
+
+
+@pytest.mark.parametrize("role", [Role.ANNOTATOR, Role.EXPERT, Role.SPECIALIST])
+def test_an_answer_copy_of_a_member_who_is_no_coordinator_counts_for_nothing(
+    tmp_path: Path, role: Role
+) -> None:
+    with _organisation(tmp_path) as org:
+        grant(org.olga, org.iker.author, role, org.world.clock.now())
+        org.olga.synchronise(REQUEST)
+        org.world.advance()
+
+        # An expert manages a field, but only a coordinator changes who reads it (UC-43 V7.1).
+        his = put(org.iker, ANSWER_COPY, _copy_of_an_answer(org))
+        org.iker.synchronise(REQUEST)
+        org.olga.synchronise(REQUEST)
+
+        refused = {str(his.identifier): RefusedActReason.ACT_NOT_ALLOWED.value}
+        assert _refused_acts(org.olga) == refused
+
+
+def test_the_coordinators_hear_of_each_false_answer_copy_and_of_no_other_refused_act(
+    tmp_path: Path,
+) -> None:
+    notices = KeptNotices()
+    with _organisation(tmp_path) as org:
+        body = _copy_of_an_answer(org)
+        false = [put(org.olga, ANSWER_COPY, _with_a_false_line(body)) for _ in range(2)]
+        # The author alone hears of an act that her role does not allow or that no version of
+        # PACHA can read (UC-10 E18, E23).
+        his = put(org.iker, ANSWER_COPY, body)
+        unknown = put(org.olga, "NoSuchType", {})
+        nadia = org.world.computer("nadia", author=org.olga.author, reacts=True, notices=notices)
+        org.olga.synchronise(REQUEST)
+        org.iker.synchronise(REQUEST)
+
+        nadia.service.synchronise(org.olga.author, REQUEST, SynchronisationScope.RECORDS_AND_MEDIA)
+
+        assert _refused_acts(nadia).keys() == {
+            str(record.identifier) for record in (*false, his, unknown)
+        }
+        # Each notice names its copy's file, as for an edited file (UC-10 E13).
+        text = f"{_FALSE_LINE}: {_files_of(org.world, org.olga)[-1]}"
+        told = {(kind, occasion): words for (_, kind, occasion), words in notices.told.items()}
+        assert told == {
+            (NoticeKind.RECORD_NOT_COUNTED, str(copy.identifier)): text for copy in false
+        }
