@@ -17,7 +17,7 @@ from pacha.shared_kernel.work import TaskProgress
 class CloudStorePort(Protocol):
     """Hides the folder of releases in the cloud store behind a protocol, so a test plugs in a fake.
 
-    While the repository is private, the versions come from a folder of releases in the
+    Until PACHA's preprint is out, the versions come from a folder of releases in the
     organisation's own cloud folder, which PACHA already reads (D-1074). The version records of
     that folder are the records of D-1097, and the folder's reader takes only those whose form
     reads and whose signature the release key made, since any member may drop a file into it.
@@ -78,8 +78,8 @@ class ReleaseFilesPort(Protocol):
     """Hides the files of the folder of releases behind a protocol, so a test plugs in a fake.
 
     The folder's reader (``ReleaseFolder``) parses the version records and checks the digest of
-    each package; this port only carries bytes (C12 of D-1066). The release tasks build its
-    adapter over the cloud store that PACHA already reads (D-1074).
+    each package; this port only carries bytes (C12 of D-1066). The local API's
+    ``StoreReleaseFiles`` serves it over the cloud store that PACHA already reads (D-1074).
     """
 
     def version_records(self, account: StorageAccountId | None) -> list[bytes]:

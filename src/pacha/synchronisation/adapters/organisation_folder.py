@@ -7,7 +7,10 @@ adapter the folder shared with the person (UC-44 main.2). The planner's ruling o
 under D-1114 puts the place in Synchronisation and membership's own file.
 """
 
+import sqlite3
+
 from pacha.shared_kernel.files import OwnFile
+from pacha.shared_kernel.views import OwnerFile
 from pacha.synchronisation.ports import OrganisationFolderStore
 
 
@@ -56,7 +59,26 @@ class KeptOrganisationFolder(OrganisationFolderStore):
             The path of «PACHA · name» from the store's root, or None before this computer
             founded or joined an organisation.
         """
-        row = self._own.connection.execute(
-            "SELECT root FROM organisation_folder WHERE id = 1"
-        ).fetchone()
-        return None if row is None else str(row[0])
+        return _kept_root(self._own.connection)
+
+
+def kept_folder_in(owner: OwnerFile) -> str | None:
+    """Give the kept path through a read-only connection of its own, which any thread may open.
+
+    The copy of a new version's installer runs on a thread of its own, and a connection of the
+    module's own file serves only the core's thread (D-1057).
+
+    Args:
+        owner: Synchronisation and membership's own file.
+
+    Returns:
+        The path of «PACHA · name» from the store's root, or None before this computer founded
+        or joined an organisation.
+    """
+    with owner.reading() as connection:
+        return _kept_root(connection)
+
+
+def _kept_root(connection: sqlite3.Connection) -> str | None:
+    row = connection.execute("SELECT root FROM organisation_folder WHERE id = 1").fetchone()
+    return None if row is None else str(row[0])

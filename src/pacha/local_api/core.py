@@ -10,6 +10,7 @@ One thread opens the files and runs every call, because the bus and Python's SQL
 refuse any other thread.
 """
 
+import functools
 from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager, ExitStack, suppress
 from dataclasses import dataclass, field
@@ -26,10 +27,12 @@ from pacha.annotation.subscriber import AnnotationSubscriber
 from pacha.annotation.tables import open_own_file as open_annotation_file
 from pacha.desktop_shell.changes import ListChanges
 from pacha.desktop_shell.domain import Version
+from pacha.desktop_shell.ports import ReleaseFilesPort
 from pacha.desktop_shell.releases import Releases
 from pacha.desktop_shell.store_notices import ShellStoreNotices
 from pacha.desktop_shell.subscriber import DesktopShellSubscriber
 from pacha.desktop_shell.tables import open_own_file as open_desktop_shell_file
+from pacha.desktop_shell.update_look import UpdateLook
 from pacha.desktop_shell.work import ShellWork
 from pacha.field_register.adapters import ADAPTERS as REGISTER_ADAPTERS
 from pacha.field_register.records import COORDINATOR_RECORD_TYPES as REGISTER_COORDINATOR_TYPES
@@ -58,6 +61,7 @@ from pacha.local_api.no_store_signed_in import NoStoreSignedIn
 from pacha.local_api.no_trusted_time import NoTrustedTime
 from pacha.local_api.operations import Operation, OperationInput
 from pacha.local_api.publication_parts import publication_wiring
+from pacha.local_api.release_files import NO_RELEASE_FOLDER
 from pacha.local_api.shell_releases import UNBUILT, releases_while
 from pacha.local_api.started_bin import erase_due, started_bin
 from pacha.local_api.synchronisation_in_force import SynchronisationInForce
@@ -98,6 +102,7 @@ from pacha.synchronisation.exchange_sources import (
 from pacha.synchronisation.exchange_store import ArrivalHistory
 from pacha.synchronisation.ports import (
     SecretStore,
+    SecretStoreError,
     StorageProviderPort,
     TimeSourceError,
 )
@@ -109,6 +114,7 @@ from pacha.synchronisation.tables import open_own_file as open_synchronisation_f
 
 if TYPE_CHECKING:
     from pacha.annotation.service import Annotation
+    from pacha.desktop_shell.service import DesktopShell
     from pacha.shared_kernel.identifiers import PersonId
 
 # CoreThread moved to core_thread.py, and every caller that imports it from here keeps working.
@@ -279,6 +285,9 @@ gives a folder or states the time (D-371). The running core composes its own por
 _HAND_BACK_OVERDUE: Final = "hand_back_overdue_assignments"
 """The catalog's name of PACHA's hand-back, which the enforcement point reads (S1 of D-1061)."""
 
+_DOWNLOAD_NEW_VERSION: Final = "download_new_version"
+"""The catalog's name of the act that the daily look makes (S1 of D-1061)."""
+
 NO_STORE_SIGNED_IN: Final = ExchangeServices(
     cloud=NoStoreSignedIn(),
     folders=FolderList(()),
@@ -322,6 +331,7 @@ class SignedInParts:
         storage: Synchronisation and membership's storage provider, over the exchange's store.
         secrets: The operating system's secure store (D-885).
         rclone: Names each path of the store as rclone reaches it; None when no rclone runs.
+        release_files: The folder of releases over the store; by default none is in reach.
     """
 
     ports: KernelPorts
@@ -330,6 +340,7 @@ class SignedInParts:
     storage: StorageProviderPort
     secrets: SecretStore
     rclone: RcloneNames | None = None
+    release_files: ReleaseFilesPort = NO_RELEASE_FOLDER
 
 
 type PartsOf = Callable[[OwnFile], SignedInParts]
@@ -435,7 +446,7 @@ def _exchanges_of(exchange: Synchronises, shared: _Shared) -> AutomaticExchanges
     )
 
 
-class Core:
+class Core:  # pylint: disable=too-many-instance-attributes  # One per part that it runs.
     """The composed core: one service per module behind the one enforcement point.
 
     Only the thread that opened the core may call it, as the bus requires. A founding makes this
@@ -474,6 +485,7 @@ class Core:
             SynchronisationInForce(self._services_in_force), shared
         )
         """The exchanges that the clock, an urgent act and the closing start (D-565)."""
+        self._updates: Final = UpdateLook(shared.signed.ports.clock)
         self.apart: Final = shared.apart
         """The threads of long work, whose steps ``CoreThread`` runs on the core's thread."""
 
@@ -554,7 +566,7 @@ class Core:
                 people,
                 work,
                 signed,
-                releases_while(closing, folder, work, running),
+                releases_while(closing, folder, work, running, signed.release_files),
             )
             # The threads of long work stop before the files close, since their steps write them,
             # and the conclusions of work that changed something outside PACHA's files run
@@ -625,6 +637,33 @@ class Core:
         self._services_in_force()
         for start in self._composed.after_exchange:
             start()
+
+    def look_for_new_version(self) -> None:
+        """Look for a new version of PACHA when the day's look is due (UC-10 V5.1; D-592).
+
+        The clock's tick calls it, so the first look follows PACHA's opening. A computer of no
+        organisation has no folder of releases, so its ticks count no look, and the first tick
+        after a founding or a sign-up looks at once, as an exchange does. A core without a
+        trusted time looks at no tick, since no computer's clock decides when a day has passed
+        (D-371).
+        """
+        # A computer without a trusted time, or whose secure store is silent, meets that fault at
+        # every tick, and a log line each time would push the refused acts out of the log (QA-5).
+        # The exchange of the same tick already logs the store's refusal.
+        with suppress(SecretStoreError, TimeSourceError):
+            member = self._this_member()
+            if member is not None:
+                self._updates.tick(functools.partial(self._download_new_version, member))
+
+    def _this_member(self) -> "PersonId | None":
+        return FoundedMember(
+            self._shared.files[Module.SYNCHRONISATION], self._shared.signed.secrets
+        ).member()
+
+    def _download_new_version(self, member: "PersonId") -> None:
+        services = self._services_in_force()
+        self._enforcement.admit(_DOWNLOAD_NEW_VERSION, member, {"member": member})
+        cast("DesktopShell", services[Module.DESKTOP_SHELL]).download_new_version(member)
 
     def _services_in_force(self) -> Mapping[Module, object]:
         key = key_in_force(self._shared.signed.keys, self._composed.key)

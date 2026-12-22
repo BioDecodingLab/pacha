@@ -8,14 +8,16 @@ following, each for the storage that holds a path:
 - the storage's room, which the exchange's reserve reads (D-891);
 - the folder's whole listing with each file's time, from which an exchange finds the files that
   changed since its last listing (UC-10 main.2);
-- rclone's name of the path, through which Media's cloud store and backup places call rclone.
+- rclone's name of the path, through which Media's cloud store and backup places call rclone;
+- the bytes of a file in chunks, through which PACHA copies a new version's installer (D-592).
 
 A person signs in and founds while the core runs (UC-46 main.1, UC-44 main.1), so the store reads
 which remote serves a path at each call, as ``FoundedExchange`` reads this computer at each run.
 """
 
+import contextlib
 import dataclasses
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 
 from pacha.synchronisation.adapters.network_drives import DriveRoot, drive_root_of
 from pacha.synchronisation.adapters.provider_hashes import RcloneHashes
@@ -91,6 +93,24 @@ class SignedInStore(CloudStore, ProviderHashes, StoreRoom, StoreChanges):
         """
         store, root = self._store_of(path)
         return store.read_file(root.inside(path))
+
+    @contextlib.contextmanager
+    def reading_in_chunks(self, path: str) -> Iterator[Iterator[bytes]]:
+        """Read a file in chunks, so that a large one never fills memory.
+
+        Args:
+            path: The file's path from the store's root.
+
+        Yields:
+            The file's bytes, one chunk after another.
+
+        Raises:
+            CloudStoreError: When no signed-in storage holds the path, the store refuses, or it
+                stops answering between two chunks.
+        """
+        control, root = self._reach(path)
+        with control.downloading(root.remote, root.inside(path)) as chunks:
+            yield chunks
 
     def list_files(self, folder: str) -> list[StoredFile]:
         """List the files of a folder and of the folders inside it.

@@ -1,10 +1,9 @@
 """The parts that the core's start gives the Desktop shell to offer and download a version of PACHA.
 
-The shell reads the folder of releases and checks each version record through ports. The release
-key's check is built: it holds the public half that the repository names (C50 of D-1075). The
-folder's adapter over the cloud store that PACHA already reads is not (D-1074), so its stand-in
-refuses each call, and the local API answers that the operation is not built (501, D-1114). The
-parts took a file of their own when ``core.py`` neared Pylint's limit of 1,000 lines.
+The shell reads the folder of releases and checks each version record through ports. The files
+come from the cloud store that PACHA already reads (D-1074), and the release key's check holds
+the public half that the repository names (C50 of D-1075). The parts took a file of their own
+when ``core.py`` neared Pylint's limit of 1,000 lines.
 """
 
 from contextlib import ExitStack
@@ -12,9 +11,9 @@ from pathlib import Path
 from typing import Final
 
 from pacha.desktop_shell.domain import Version
+from pacha.desktop_shell.ports import ReleaseFilesPort
 from pacha.desktop_shell.release_key import packed_release_key
 from pacha.desktop_shell.releases import ReleaseFolder, Releases, package_suffix_of
-from pacha.local_api.stand_ins import ReleaseFilesNotBuilt
 from pacha.shared_kernel.services import OUTBOX_FILE
 from pacha.shared_kernel.views import OutboxView, OwnerFile
 from pacha.shared_kernel.work import BackgroundWork
@@ -29,21 +28,23 @@ The window hands the installed core its version at each launch (S9 of D-1061), s
 runs from the source, as the tests start it, lacks one (C24 of D-1066)."""
 
 
-def releases_of(folder: Path, work: BackgroundWork, running: Version) -> Releases:
+def releases_of(
+    folder: Path, work: BackgroundWork, running: Version, files: ReleaseFilesPort
+) -> Releases:
     """Make the shell's parts for the data folder.
 
     Args:
         folder: PACHA's data folder, which holds the outbox's file and the downloaded versions.
         work: The shell's side of the kernel's background work, which the download reports through.
         running: The version of PACHA that runs, which the window handed the core at its launch.
+        files: The folder of releases.
 
     Returns:
-        The parts, with the release key's check and the stand-in that refuses the folder until a
-        task builds its adapter.
+        The parts, with the folder's reader and the release key's check.
     """
     key = packed_release_key()
     cloud = ReleaseFolder(
-        ReleaseFilesNotBuilt(),
+        files,
         key,
         work,
         folder / UPDATES_FOLDER,
@@ -56,7 +57,11 @@ def releases_of(folder: Path, work: BackgroundWork, running: Version) -> Release
 
 
 def releases_while(
-    closing: ExitStack, folder: Path, work: BackgroundWork, running: Version
+    closing: ExitStack,
+    folder: Path,
+    work: BackgroundWork,
+    running: Version,
+    files: ReleaseFilesPort,
 ) -> Releases:
     """Make the shell's parts, whose copies stop and report when ``closing`` closes.
 
@@ -68,10 +73,11 @@ def releases_while(
         folder: PACHA's data folder.
         work: The shell's side of the kernel's background work.
         running: The version of PACHA that runs.
+        files: The folder of releases.
 
     Returns:
         The parts of ``releases_of``.
     """
-    parts = releases_of(folder, work, running)
+    parts = releases_of(folder, work, running, files)
     closing.callback(parts.downloads.close)
     return parts

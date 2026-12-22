@@ -1,12 +1,13 @@
-"""The one thread that runs every call of the core, and the clock that starts its exchanges.
+"""The one thread that runs every call of the core, and the clock that starts its timed work.
 
 Python's SQLite connections and the bus serve only the thread that opened them, so every call
-of the local API, every exchange that the clock starts and the exchange after an urgent act run
-on this one thread, one at a time (D-1056, D-1057). The clock runs on a thread of its own and
-only hands its ticks to the core's thread. Long work, such as the upload of a card's files, runs
-apart on threads of its own and hands its writes back the same way (D-1059). Closing the core
-stops the clock, runs the closing exchange and then closes the files (D-565). Closing the window
-leaves all of this running, since PACHA stays in the system tray until «Salir de PACHA» (D-1060).
+of the local API, every exchange and every look for a new version that the clock starts, and the
+exchange after an urgent act run on this one thread, one at a time (D-1056, D-1057). The clock
+runs on a thread of its own and only hands its ticks to the core's thread. Long work, such as the
+upload of a card's files, runs apart on threads of its own and hands its writes back the same way
+(D-1059). Closing the core stops the clock, runs the closing exchange and then closes the files
+(D-565). Closing the window leaves all of this running, since PACHA stays in the system tray until
+«Salir de PACHA» (D-1060).
 """
 
 import asyncio
@@ -31,7 +32,8 @@ EXCHANGE_TICK: Final = dt.timedelta(minutes=1)
 """How often the clock asks the core whether five minutes have passed since its last exchange.
 
 The timer reads the trusted clock at each tick, so a tick every minute starts each exchange at
-most a minute late (D-583)."""
+most a minute late (D-583). The same tick asks whether a day has passed since the last look for a
+new version (D-592)."""
 
 _LOG: Final = logging.getLogger(__name__)
 
@@ -259,10 +261,11 @@ class CoreThread:
         return await asyncio.wrap_future(self._thread.submit(self._call, operation, checked))
 
     def tick(self) -> bool:
-        """Let the timer start a clock exchange on the core's thread, when one is due.
+        """Let the timers start on the core's thread what is due: an exchange and a look.
 
         After an exchange that completed, the core hands back the assignments whose time limit
-        has passed (UC-05 V4.1) and starts the check of the cloud store (UC-10 E20.1).
+        has passed (UC-05 V4.1) and starts the check of the cloud store (UC-10 E20.1). Each tick
+        also lets the core look for a new version of PACHA once a day (UC-10 V5.1).
 
         Returns:
             True when an exchange ran.
@@ -283,6 +286,8 @@ class CoreThread:
         exchanged = self._automatic(self._core.exchanges.tick)
         if exchanged:
             self._after_exchange()
+        # The look follows its own day, whether or not an exchange ran (D-592).
+        self._log_failure("the look for a new version", self._core.look_for_new_version)
         return exchanged
 
     def _after_exchange(self) -> None:

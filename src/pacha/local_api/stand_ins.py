@@ -4,10 +4,10 @@ A stand-in refuses every call with NotImplementedError, which the local API answ
 operation that its task has not built (501, D-1114). Each stand-in waits for the task that
 builds an adapter (C12 of D-1066) or reads another module's data through its owner's view
 (D-1038). That task replaces the stand-in with one line in the file that hands the stand-in out:
-a module's ``<module>_parts.py``, or ``shell_releases.py`` for the folder of releases.
+a module's ``<module>_parts.py``.
 """
 
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from pathlib import Path
 from typing import NoReturn
 
@@ -31,7 +31,6 @@ from pacha.shared_kernel.identifiers import (
     ObservationFieldId,
     PersonId,
     SequenceId,
-    StorageAccountId,
 )
 from pacha.shared_kernel.views import OwnerFile, PendingWorkView, SearchView
 
@@ -106,42 +105,6 @@ class SearchNotBuilt(SearchView):
         """
         del name_part, roles  # No view reads the names.
         not_built("the names that a person may find")
-
-
-class ReleaseFilesNotBuilt:
-    """Serves the files of the folder of releases, which no adapter serves yet.
-
-    While the repository is private, the versions come from a folder of releases in the
-    organisation's own cloud folder (D-1074). The release tasks build the adapter over the cloud
-    store, and until then each call raises NotImplementedError, which the local API answers as an
-    operation that its task has not built (501).
-    """
-
-    def version_records(self, account: StorageAccountId | None) -> list[bytes]:
-        """Refuse to read the version records, since no adapter reads the folder.
-
-        Args:
-            account: The storage account whose folder to read, or None for the organisation's.
-
-        Raises:
-            NotImplementedError: Always.
-        """
-        del account  # No adapter reads the folder.
-        not_built("the folder of releases")
-
-    def copy_package(self, package: str, destination: Path, report: Callable[[int], bool]) -> bool:
-        """Refuse to copy a package, since no adapter reads the folder.
-
-        Args:
-            package: The package's file name.
-            destination: The local file to write.
-            report: The caller's report of the bytes copied.
-
-        Raises:
-            NotImplementedError: Always.
-        """
-        del package, destination, report  # No adapter reads the folder.
-        not_built("the folder of releases")
 
 
 class ModelsPartsNotBuilt:

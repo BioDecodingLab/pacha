@@ -69,6 +69,7 @@ class _Exchanges:
         return True
 
 
+# pylint: disable-next=too-many-instance-attributes  # Each test arranges a switch or reads a note.
 class _Core:
     def __init__(self) -> None:
         self.jobs: list[str] = []
@@ -76,6 +77,9 @@ class _Core:
         self.subscriber_fails = False
         self.hand_back_fails = False
         self.start_fails = False
+        self.look_fails = False
+        # The looks stand apart from the jobs, since every tick ends with one.
+        self.looks: list[str] = []
         self.apart = ThreadsApart()
 
     def call(self, operation: object, checked: object) -> object:
@@ -102,6 +106,12 @@ class _Core:
         if self.start_fails:
             message = "the module's file refused the start"
             raise sqlite3.OperationalError(message)
+
+    def look_for_new_version(self) -> None:
+        self.looks.append(threading.current_thread().name)
+        if self.look_fails:
+            message = "the folder's answer was not one PACHA reads"
+            raise ValueError(message)
 
     def close(self) -> None:
         self.apart.close()
@@ -432,3 +442,28 @@ def test_a_conclusion_asks_the_core_thread_to_run_it_as_a_plain_step_does() -> N
 
 def _thread_name() -> str:
     return threading.current_thread().name.rsplit("_", 1)[0]
+
+
+@pytest.mark.parametrize("exchanged", [True, False], ids=["after an exchange", "without one"])
+def test_every_tick_lets_the_core_look_for_a_new_version_on_its_thread(*, exchanged: bool) -> None:
+    core = _Core()
+    core.exchanges.outcome = exchanged
+    with _opened(core) as thread:
+        thread.tick()
+
+    assert len(core.looks) == 1
+    assert core.looks[0].startswith("pacha-core")
+
+
+def test_a_failing_look_leaves_a_log_line_and_the_tick_still_reports_its_exchange(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    core = _Core()
+    core.look_fails = True
+    with caplog.at_level(logging.WARNING), _opened(core) as thread:
+        ran = thread.tick()
+
+    assert ran
+    assert [record.getMessage() for record in caplog.records] == [
+        "the look for a new version stopped: ValueError"
+    ]
