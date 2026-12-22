@@ -1,4 +1,4 @@
-import { act, render, screen, within } from '@testing-library/react';
+import { act, cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -6,7 +6,7 @@ import type { PachaBridge } from '../shared/bridge.ts';
 import { App } from './App.tsx';
 import { FakeLocalApi } from './api/fake-local-api.ts';
 import { CallOutcome } from './api/local-api.ts';
-import { RETRY_AFTER_MS } from './api/sign-in.tsx';
+import { RETRY_AFTER_MS, type Role } from './api/sign-in.tsx';
 import { DeferredSignIn, done, NORA, SIGNED_IN_PATH } from './api/sign-in-fixtures.ts';
 import { MAIN_TASKS } from './screens/background-work/fixtures.ts';
 
@@ -183,6 +183,19 @@ describe('App, the four states of the reading of the person', () => {
       path: '/desktop_shell/list_background_tasks',
       input: { member: NORA.person },
     });
+  });
+
+  it("gives the person's roles to the synchronisation pill, which asks the outbox summary only for roles that the core admits", async () => {
+    const asksOutbox = async (roles: readonly Role[]): Promise<boolean> => {
+      const api = new FakeLocalApi().answer(SIGNED_IN_PATH, done({ ...NORA, roles: [...roles] }));
+      render(<App api={api} onHeavyWorkChange={vi.fn()} />);
+      await settle();
+      cleanup();
+      return api.calls.some(({ path }) => path === '/synchronisation/get_outbox_summary');
+    };
+
+    expect(await asksOutbox(['coordinator'])).toBe(false);
+    expect(await asksOutbox(['coordinator', 'expert'])).toBe(true);
   });
 
   it('says that no core answers and shows the screen once the core answers by itself', async () => {

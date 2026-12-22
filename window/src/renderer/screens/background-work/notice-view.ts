@@ -1,10 +1,11 @@
 /**
  * The rule that groups the notices by the day they were raised, as the Figma's list does with
  * «Hoy» and «Ayer» (frame 128:13338). The dialog of the background work uses the same days to
- * say when a task finished.
+ * say when a task finished; the rule of the days is in `text/calendar-day.ts`.
  */
 
 import type { components } from '../../../shared/api/schema.ts';
+import { CalendarDay, calendarDayOf } from '../../text/calendar-day.ts';
 import { NOTICES, storeFindingText, type StoreFinding } from './texts.ts';
 
 type Notice = components['schemas']['Notice'];
@@ -27,37 +28,6 @@ export interface NoticeDay {
 }
 
 const DATE = new Intl.DateTimeFormat('es', { day: 'numeric', month: 'long', year: 'numeric' });
-
-// The local calendar day, so «Hoy» means the person's day, not the day in UTC.
-function dayKey(moment: Date): string {
-  return `${moment.getFullYear().toString()}-${moment.getMonth().toString()}-${moment.getDate().toString()}`;
-}
-
-/** Where a moment falls among the person's calendar days, counted from the present. */
-export const CalendarDay = {
-  Today: 'today',
-  Yesterday: 'yesterday',
-  /** Any day before yesterday. */
-  Earlier: 'earlier',
-} as const;
-
-/** One of the calendar days of a moment. */
-export type CalendarDay = (typeof CalendarDay)[keyof typeof CalendarDay];
-
-/**
- * Tells on which calendar day a past moment falls, from the present.
- *
- * @param moment - The moment, such as when a notice was raised.
- * @param now - The present.
- * @returns Today, yesterday or earlier.
- */
-export function calendarDayOf(moment: Date, now: Date): CalendarDay {
-  if (dayKey(moment) === dayKey(now)) {
-    return CalendarDay.Today;
-  }
-  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
-  return dayKey(moment) === dayKey(yesterday) ? CalendarDay.Yesterday : CalendarDay.Earlier;
-}
 
 /**
  * Names the day of a moment, measured from the present.

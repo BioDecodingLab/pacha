@@ -7,7 +7,7 @@
  */
 
 import type { components } from '../../../shared/api/schema.ts';
-import type { CalendarDay } from './notice-view.ts';
+import type { CalendarDay } from '../../text/calendar-day.ts';
 
 type TaskKind = components['schemas']['TaskKind'];
 type TaskState = components['schemas']['TaskState'];
