@@ -1,0 +1,337 @@
+/*
+ * The export screen of Figma frames 58:5368, 58:5621 and 959:174266 (D-1117). Every colour is a
+ * token of the design system, so the dark mode follows by itself.
+ */
+
+.export {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  padding: 28px 32px 40px;
+}
+
+/* The narrow window of D-403 keeps one column with the Figma's 16 px margins. */
+@media (width < 1024px) {
+  .export {
+    padding: 20px 16px 32px;
+  }
+}
+
+.export h1:focus {
+  outline: none;
+}
+
+.export__loading {
+  margin: 0;
+  font: var(--text-cuerpo-14-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+.export__failure {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: flex-start;
+}
+
+.export__form {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+/* The card of what the package includes: 16 px between its two groups, 18 px radius. */
+.export__includes {
+  display: flex;
+  gap: 16px;
+  padding: 16px 20px;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: 18px;
+  background: var(--color-neutros-superficie);
+}
+
+/* The groups take the widths of the frame: 330 px for «Incluye» and 742 px for «No incluye». */
+.export__includes-group {
+  display: flex;
+  flex: 330 1 0;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.export__includes-group--wide {
+  flex-grow: 742;
+}
+
+/* The two lists of «No incluye» stand 16 px apart, 400 px and 326 px wide in the frame. */
+.export__columns-of-lists {
+  display: flex;
+  gap: 16px;
+}
+
+.export__columns-of-lists > :first-child {
+  flex: 400 1 0;
+}
+
+.export__columns-of-lists > :last-child {
+  flex: 326 1 0;
+}
+
+.export__includes-title {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin: 0;
+  font: var(--text-cuerpo-14-negrita);
+  color: var(--color-neutros-tinta);
+}
+
+.export__includes-glyph {
+  display: inline-flex;
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+.export__includes-glyph--yes {
+  color: var(--color-estados-exito-tinta);
+}
+
+.export__includes-glyph--no {
+  color: var(--color-estados-error-tinta);
+}
+
+/* The Figma sets each item after a middle dot, which the marker stands in for. */
+.export__list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  font: var(--text-etiqueta-13-regular);
+  color: var(--color-neutros-tinta-2);
+  list-style: none;
+}
+
+.export__list li::before {
+  content: '· ';
+}
+
+@media (width < 1024px) {
+  .export__includes {
+    flex-direction: column;
+  }
+
+  .export__columns-of-lists {
+    flex-direction: column;
+  }
+
+  .export__columns-of-lists > :first-child,
+  .export__columns-of-lists > :last-child {
+    flex: none;
+  }
+}
+
+.export__columns {
+  display: grid;
+  grid-template-areas:
+    'content metadata'
+    'submit metadata';
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: auto 1fr;
+  gap: 24px;
+  align-items: start;
+}
+
+.export__area-content {
+  grid-area: content;
+}
+
+.export__area-metadata {
+  grid-area: metadata;
+}
+
+.export__area-submit {
+  grid-area: submit;
+}
+
+@media (width < 1024px) {
+  .export__columns {
+    grid-template-areas:
+      'content'
+      'metadata'
+      'submit';
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto;
+  }
+}
+
+.export__card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 16px 20px;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: var(--radius-card);
+  background: var(--color-neutros-superficie);
+}
+
+/* The segmented control hugs its options, as frame 58:5368 draws it, so nothing stretches it. */
+.export__group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: flex-start;
+}
+
+/* The Figma sets these notes in «Neutros/tinta 2» too, at 13 px. */
+.export__note {
+  margin: 0;
+  font: var(--text-etiqueta-13-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+.export__error {
+  margin: 0;
+  font: var(--text-etiqueta-12-seminegrita);
+  color: var(--color-estados-error-tinta);
+}
+
+.export__defaults {
+  display: flex;
+}
+
+.export__problems {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.export__problems p {
+  margin: 0;
+}
+
+.export__problems-title {
+  font: var(--text-cuerpo-14-negrita);
+}
+
+.export__problems-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding-inline-start: 18px;
+}
+
+.export__writing {
+  gap: 14px;
+}
+
+.export__writing-state {
+  margin: 0;
+  font: var(--text-cuerpo-15-seminegrita);
+  color: var(--color-neutros-tinta);
+}
+
+.export__figures {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.export__figures-title {
+  margin: 0;
+  font: var(--text-subtitulo-16-negrita);
+  color: var(--color-neutros-tinta);
+}
+
+.export__stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+}
+
+@media (width < 1024px) {
+  .export__stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.export__know {
+  display: grid;
+  grid-template-columns: 160px minmax(0, 1fr);
+  gap: 10px 12px;
+  margin: 16px 0 0;
+}
+
+/* The Figma sets the labels in «Neutros/tinta 3», which never colours text (D-1106). */
+.export__know-label {
+  font: var(--text-etiqueta-13-media);
+  color: var(--color-neutros-tinta-2);
+}
+
+.export__know-value {
+  margin: 0;
+  font: var(--text-cuerpo-14-media);
+  color: var(--color-neutros-tinta);
+}
+
+/* Below 1024 px each label stands over its value, and a gap sets the pairs apart. These rules
+   follow the base ones, which have the same specificity. */
+@media (width < 1024px) {
+  .export__know {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+
+  .export__know-value {
+    margin-block-end: 10px;
+  }
+}
+
+.export__know-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* The dialog of frame 959:174266 is 600 px wide, 40 px wider than the design system's. */
+.export-dialog {
+  width: min(600px, 100%);
+  --dialog-icon-fill: var(--color-estados-exito);
+  --dialog-icon-ink: var(--color-estados-exito-tinta);
+}
+
+.export-dialog__heading {
+  margin: 0;
+  font: var(--text-cuerpo-15-seminegrita);
+  color: var(--color-neutros-tinta);
+}
+
+.export-dialog__list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding-inline-start: 18px;
+  font: var(--text-cuerpo-14-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+/* A paragraph in place of the list, when nothing stays out. */
+p.export-dialog__list {
+  padding-inline-start: 0;
+}
+
+/* The Figma sets the note in «Neutros/tinta 3», which never colours text (D-1106). */
+.export-dialog__note {
+  margin: 0;
+  font: var(--text-etiqueta-13-media);
+  color: var(--color-neutros-tinta-2);
+}

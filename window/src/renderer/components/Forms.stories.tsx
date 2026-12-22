@@ -214,6 +214,36 @@ export const Disabled: Story = {
   },
 };
 
+/** A hint after the label says what the field takes, and joins the field's description. */
+export const WithHint: Story = {
+  args: { label: 'Autores', hint: 'con su rol y sin correo' },
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByLabelText('Autores')).toHaveAccessibleDescription(
+      'con su rol y sin correo',
+    );
+  },
+};
+
+/** A select in error shows the icon and the message, and reads both after its hint. */
+export const SelectWithError: Story = {
+  render: () => (
+    <SelectField<Campaign>
+      label="Campaña"
+      hint="una sola"
+      options={CAMPAIGNS}
+      value={undefined}
+      onValueChange={fn()}
+      placeholder="Elige una campaña"
+      check={{ kind: 'error', message: 'Falta la campaña.' }}
+    />
+  ),
+  play: async ({ canvasElement }) => {
+    const select = within(canvasElement).getByRole('combobox', { name: 'Campaña' });
+    await expect(select).toHaveAttribute('aria-invalid', 'true');
+    await expect(select).toHaveAccessibleDescription('una sola Falta la campaña.');
+  },
+};
+
 function CampaignSelect(): ReactNode {
   const [value, setValue] = useState<Campaign | undefined>(undefined);
   return (

@@ -48,7 +48,8 @@ export function Banner({ tone, icon, role, children }: BannerProps): ReactNode {
       <span className="banner__icon" aria-hidden="true">
         {icon}
       </span>
-      <p className="banner__text">{children}</p>
+      {/* A div, since a screen may pass a title, paragraphs and a list. */}
+      <div className="banner__text">{children}</div>
     </div>
   );
 }

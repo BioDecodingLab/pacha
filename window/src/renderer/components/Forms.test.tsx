@@ -40,6 +40,29 @@ describe('TextField', () => {
     expect(screen.getByText('La carpeta existe.')).toHaveClass('visually-hidden');
   });
 
+  it('reads the hint after the label as a description of the field', () => {
+    render(<TextField label="Destino" hint="carpeta o unidad" />);
+
+    expect(screen.getByText('carpeta o unidad')).toBeVisible();
+    expect(screen.getByRole('textbox', { name: 'Destino' })).toHaveAccessibleDescription(
+      'carpeta o unidad',
+    );
+  });
+
+  it('reads the hint and the message of an error together', () => {
+    render(
+      <TextField
+        label="Destino"
+        hint="carpeta o unidad"
+        check={{ kind: 'error', message: 'Escribe la carpeta.' }}
+      />,
+    );
+
+    expect(screen.getByRole('textbox', { name: 'Destino' })).toHaveAccessibleDescription(
+      'carpeta o unidad Escribe la carpeta.',
+    );
+  });
+
   it('describes nothing and marks nothing while no check has run', () => {
     render(<TextField label="Nombre" />);
 
@@ -70,6 +93,10 @@ describe('TextField', () => {
 
 describe('SelectField', () => {
   const OPTIONS = [{ value: 'a', label: 'animal' }];
+  const LICENCES = [
+    { value: 'a', label: 'CC0' },
+    { value: 'b', label: 'CC BY 4.0' },
+  ];
 
   it('shows its label above the field and names the field by it', () => {
     render(
@@ -96,6 +123,42 @@ describe('SelectField', () => {
       screen.getByText('Valor de PACHA para animal').closest('.visually-hidden'),
     ).not.toBeNull();
     expect(screen.getByRole('combobox', { name: 'Valor de PACHA para animal' })).toBeVisible();
+  });
+
+  it('marks an error as invalid, draws its icon and reads its message with the field', () => {
+    render(
+      <SelectField
+        label="Licencia de las fotos"
+        options={LICENCES}
+        value={undefined}
+        onValueChange={vi.fn()}
+        placeholder="Elige una licencia"
+        check={{ kind: 'error', message: 'Falta la licencia de las fotos.' }}
+      />,
+    );
+
+    const select = screen.getByRole('combobox', { name: 'Licencia de las fotos' });
+    expect(select).toHaveAttribute('aria-invalid', 'true');
+    expect(select).toHaveAccessibleDescription('Falta la licencia de las fotos.');
+    expect(select).toHaveClass('field__box--error');
+    expect(screen.getByText('Falta la licencia de las fotos.')).toBeVisible();
+  });
+
+  it('reads the hint as a description of the field and marks nothing before a check ran', () => {
+    render(
+      <SelectField
+        label="Licencia de los datos"
+        hint="una por defecto"
+        options={LICENCES}
+        value="b"
+        onValueChange={vi.fn()}
+      />,
+    );
+
+    const select = screen.getByRole('combobox', { name: 'Licencia de los datos' });
+    expect(select).toHaveAccessibleDescription('una por defecto');
+    expect(select).not.toHaveAttribute('aria-invalid');
+    expect(select).not.toHaveClass('field__box--error');
   });
 });
 

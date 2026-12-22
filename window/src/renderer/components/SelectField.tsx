@@ -10,7 +10,7 @@ import { Select } from 'radix-ui';
 import { type ReactNode, useId } from 'react';
 
 import { Glyph } from './icons.tsx';
-import { FieldFrame } from './TextField.tsx';
+import { type FieldCheck, FieldFrame } from './TextField.tsx';
 import './field.css';
 import './menu.css';
 
@@ -36,6 +36,10 @@ export interface SelectFieldProps<Value extends string> {
   readonly placeholder?: string | undefined;
   /** Whether the person may leave the field empty. */
   readonly optional?: boolean | undefined;
+  /** A few words after the label that say what the field takes, as «se fija en la campaña» does. */
+  readonly hint?: string | undefined;
+  /** The outcome of the screen's check of the choice, if it ran. */
+  readonly check?: FieldCheck | undefined;
   /** Whether the label stays out of sight and reaches only assistive tools. */
   readonly labelHidden?: boolean | undefined;
   /** Whether the field takes no input. */
@@ -58,11 +62,18 @@ export function SelectField<Value extends string>({
   onValueChange,
   placeholder,
   optional = false,
+  hint,
+  check,
   labelHidden = false,
   disabled = false,
 }: SelectFieldProps<Value>): ReactNode {
   const controlId = useId();
   const messageId = useId();
+  const hintId = useId();
+  const descriptions = [
+    hint === undefined ? undefined : hintId,
+    check === undefined ? undefined : messageId,
+  ].filter((id) => id !== undefined);
   // Radix reports every choice as a plain string, so the handler finds the option again and
   // hands the caller its own typed value.
   const handleChange = (chosen: string): void => {
@@ -77,6 +88,9 @@ export function SelectField<Value extends string>({
       controlId={controlId}
       messageId={messageId}
       optional={optional}
+      hint={hint}
+      hintId={hintId}
+      check={check}
       labelHidden={labelHidden}
     >
       <Select.Root
@@ -87,7 +101,9 @@ export function SelectField<Value extends string>({
       >
         <Select.Trigger
           id={controlId}
-          className={`field__box field__box--select${disabled ? ' field__box--disabled' : ''}`}
+          className={`field__box field__box--select${check === undefined ? '' : ` field__box--${check.kind}`}${disabled ? ' field__box--disabled' : ''}`}
+          aria-invalid={check?.kind === 'error' || undefined}
+          aria-describedby={descriptions.length === 0 ? undefined : descriptions.join(' ')}
         >
           <span className="field__value">
             <Select.Value placeholder={placeholder} />
@@ -95,6 +111,11 @@ export function SelectField<Value extends string>({
           <Select.Icon className="field__caret">
             <Glyph name="caret-down" />
           </Select.Icon>
+          {check === undefined ? null : (
+            <span className={`field__state field__state--${check.kind}`} aria-hidden="true">
+              <Glyph name={check.kind === 'error' ? 'warning-circle' : 'check-circle'} />
+            </span>
+          )}
         </Select.Trigger>
         <Select.Portal>
           <Select.Content className="menu" position="popper" sideOffset={6}>
