@@ -784,6 +784,17 @@ class ExpertsInForceView:
         """
         self._people = people
 
+    def organisation_of(self, person: PersonId) -> OrganisationId | None:
+        """Give the organisation that a person's records name, even after her deletion.
+
+        Args:
+            person: The person.
+
+        Returns:
+            Her organisation, or None when no record of hers arrived.
+        """
+        return self._people.organisation_on_record(person)
+
     def experts_at(self, organisation: OrganisationId, arrival: ArrivalKey) -> ExpertsOnHand:
         """Give the organisation's experts and specialists on hand when a record arrived.
 
@@ -797,6 +808,22 @@ class ExpertsInForceView:
         return ExpertsOnHand(
             experts=self._people.with_role_on_arrival(organisation, Role.EXPERT, arrival),
             specialists=self._people.with_role_on_arrival(organisation, Role.SPECIALIST, arrival),
+        )
+
+    def active_experts_at(self, organisation: OrganisationId, arrival: ArrivalKey) -> ExpertsOnHand:
+        """Give the experts and specialists on hand who were active when a record arrived.
+
+        Args:
+            organisation: The organisation.
+            arrival: The record's arrival key (D-1091).
+
+        Returns:
+            The people of ``experts_at`` without those a coordinator had set inactive by then.
+        """
+        on_hand = self.experts_at(organisation, arrival)
+        inactive = self._people.inactive_on_arrival(arrival)
+        return ExpertsOnHand(
+            experts=on_hand.experts - inactive, specialists=on_hand.specialists - inactive
         )
 
 

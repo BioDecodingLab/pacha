@@ -163,6 +163,15 @@ from pacha.annotation.escalation_records import (
     GiveBackHandler,
     NoFirstVersion,
 )
+from pacha.annotation.experts_check import CHECK_TABLES
+from pacha.annotation.experts_check_records import (
+    FOLLOW_UPS,
+    PERSON,
+    PERSON_REMOVAL,
+    ROLE_GRANT,
+    CheckFollower,
+    ExpertsChangeHandler,
+)
 from pacha.annotation.field_records import (
     FIELD_CONSENSUS_SETTING,
     FIELD_TABLES,
@@ -1390,6 +1399,9 @@ class OrganisationSettingsHandler:
         organisation = str(_uuid(body, "organisation"))
         schedule = body["calibration_schedule"]
         listed = body["national_threat_list"]
+        size = int(str(body["experts_check_size"]))
+        check = json.dumps(body["experts_check"], sort_keys=True)
+        set_by = self._set_by(organisation, check, arrival)
         self._connection.execute(
             "DELETE FROM organisation_settings WHERE organisation = ?", (organisation,)
         )
@@ -1399,8 +1411,9 @@ class OrganisationSettingsHandler:
         self._connection.execute(
             "INSERT INTO organisation_settings (id, organisation, assignment_idle_days,"
             " reminder_field_count, reminder_wait_days, national_threat_list, experts_check_size,"
-            " calibration_clock_on, has_active_expert, calibration_schedule)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)",
+            " calibration_clock_on, has_active_expert, calibration_schedule, experts_check,"
+            " check_arrived_at, check_arrived_record)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)",
             (
                 str(record.identifier),
                 organisation,
@@ -1408,11 +1421,45 @@ class OrganisationSettingsHandler:
                 int(str(body["reminder_field_count"])),
                 int(str(body["reminder_wait_days"])),
                 None if listed is None else str(listed),
-                int(str(body["experts_check_size"])),
+                size,
                 int(schedule is not None),
                 None if schedule is None else json.dumps(schedule, sort_keys=True),
+                check,
+                *set_by,
             ),
         )
+
+    def _set_by(
+        self, organisation: str, check: str, arrival: ArrivalKey
+    ) -> tuple[str | None, str | None]:
+        """Give the arrival of the record that set the experts' check in force.
+
+        Each settings record carries every setting, so a change of the idle days carries the check
+        along. The draw hashes the stamp of the record that set the check, and an expert who
+        joined after that record takes part, so a check that is carried along keeps its arrival
+        (UC-47 V6, D-1114).
+
+        Args:
+            organisation: The organisation.
+            check: The check that the record carries, whose own time tells two settings of the same
+                values apart.
+            arrival: The record's arrival key.
+
+        Returns:
+            The stamp and the record; None for both while the starting check stands.
+        """
+        before = self._connection.execute(
+            "SELECT experts_check, check_arrived_at, check_arrived_record"
+            " FROM organisation_settings WHERE organisation = ?",
+            (organisation,),
+        ).fetchone()
+        if before is None:
+            starting = OrganisationSettings.starting(OrganisationId(uuid.UUID(organisation)))
+            before = (json.dumps(starting.experts_check.body(), sort_keys=True), None, None)
+        kept_check, stamp, setter = before
+        if str(kept_check) == check:
+            return None if stamp is None else str(stamp), None if setter is None else str(setter)
+        return str(to_column(arrival.stamp)), str(arrival.record)
 
 
 def _time_limit(value: object) -> int | None:
@@ -1520,6 +1567,12 @@ HANDLERS: Final[Mapping[str, HandlerFactory[OwnFile]]] = MappingProxyType(
         # (UC-05 E2.1; D-370).
         HAND_BACK: HandBackHandler,
         OrganisationSettings.record_type: OrganisationSettingsHandler,
+        # An expert who joins or leaves may start the experts' check: by a grant, by its removal,
+        # by a person's record that sets the expert inactive or active again, or by the record of
+        # the expert's deletion (UC-47 V6, D-726, UC-36).
+        ROLE_GRANT: ExpertsChangeHandler,
+        PERSON: ExpertsChangeHandler,
+        PERSON_REMOVAL: ExpertsChangeHandler,
         # A coordinator's field whose answers she showed leaves her review work, and her answers
         # on a sequence she showed close (UC-52, UC-09 V3; D-744, D-1018).
         SHOWN_FIELD: ShownFieldHandler,
@@ -1594,6 +1647,8 @@ REBUILT: Final[Mapping[str, DerivedRows]] = MappingProxyType(
                 "review_queue_entry",
                 *CATALOGUE_TABLES,
                 *CALIBRATION_TABLES,
+                # The experts' checks derive from arrivals, as the review queue does (UC-47 V6).
+                *CHECK_TABLES,
                 *FIELD_TABLES,
                 *RULE_SETTING_TABLES,
                 *ANSWER_TABLES,
@@ -1648,10 +1703,13 @@ class AnnotationSubscriber:
                 and then no lift counts. A lift asks only about its author (UC-11 V5), so this
                 reader takes no organisation.
         """
-        # Five kinds of handler read outside services, so they get their ports here (C12 of D-1066):
+        # Some kinds of handler read outside services, so they get their ports here (C12 of
+        # D-1066):
         # - the takes;
         # - the reassignments, which issue a take that waits for them;
         # - the consensus rule;
+        # - the records by which an expert joins or leaves, which may start the experts' check;
+        # - the records of FOLLOW_UPS, whose arrival may make such a check due;
         # - the threat category proposals;
         # - the lifts of the not-public mark.
         # Every other handler comes from the table as it is.
@@ -1668,6 +1726,13 @@ class AnnotationSubscriber:
             # coordinator at the arrival, since the arrival check admits the types from every role
             # that writes them (UC-43 V5, V7, QA-5, D-190).
             OBSERVATION_FIELD: partial(ObservationFieldHandler, coordinators=coordinators),
+            ROLE_GRANT: partial(ExpertsChangeHandler, experts=experts),
+            PERSON: partial(ExpertsChangeHandler, experts=experts),
+            PERSON_REMOVAL: partial(ExpertsChangeHandler, experts=experts),
+        }
+        factories |= {
+            kind: partial(CheckFollower.over, factories[kind], follow_up, experts=experts)
+            for kind, follow_up in FOLLOW_UPS.items()
         }
         self.subscriber: Final = Subscriber.over(Module.ANNOTATION, own, factories, REBUILT)
 

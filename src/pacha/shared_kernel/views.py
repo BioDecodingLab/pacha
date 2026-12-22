@@ -3770,15 +3770,35 @@ class StoreRoomView(ReadOnlyView):
 # The grants of one role in an organisation whose records arrived and count before a key, each
 # with whether a removal's record did too. The exchange keeps every arrived record in the module's
 # file, with its arrival, before any module handles it (D-1091). A removal names the grant's record
-# as the one it supersedes and carries its instant (D-265).
+# as the one it supersedes and carries its instant (D-265). A deletion takes the person's row away
+# and leaves her records and grants (D-228), so the records alone say who belongs to the
+# organisation: a deleted person counts until the record of her removal arrived.
 _ROLE_ON_ARRIVAL: Final = (
     'SELECT g."person", g."validity", g."removed_at", EXISTS (SELECT 1 FROM "record" x'
     ' WHERE x."superseded_record" = g."id" AND x."verdict" = ?'
     """ AND json_extract(x."body", '$.removed_at') IS NOT NULL"""
     ' AND (x."arrived_at", x."id") <= (?, ?)) FROM "role_grant" g'
-    ' JOIN "person" p ON p."id" = g."person" JOIN "record" r ON r."id" = g."id"'
-    ' WHERE p."organisation" = ? AND g."role" = ? AND r."verdict" = ?'
+    ' JOIN "record" r ON r."id" = g."id" WHERE g."role" = ? AND r."verdict" = ?'
     ' AND (r."arrived_at", r."id") <= (?, ?)'
+    """ AND g."person" IN (SELECT json_extract(p."body", '$.person') FROM "record" p"""
+    """ WHERE p."type" = 'Person' AND json_extract(p."body", '$.organisation') = ?"""
+    ' AND p."verdict" = ? AND (p."arrived_at", p."id") <= (?, ?))'
+    """ AND g."person" NOT IN (SELECT json_extract(d."body", '$.person') FROM "record" d"""
+    """ WHERE d."type" = 'PersonRemoval' AND d."verdict" = ?"""
+    ' AND (d."arrived_at", d."id") <= (?, ?))'
+)
+# Every counted record of a person names the one organisation that she belongs to (D-776).
+_ORGANISATION_ON_RECORD: Final = (
+    """SELECT json_extract("body", '$.organisation') FROM "record" WHERE "type" = 'Person'"""
+    """ AND "verdict" = ? AND json_extract("body", '$.person') = ? LIMIT 1"""
+)
+# The people's records that name a status and count, in arrival order up to a key, so the last one
+# of each person tells her status then. A person's record without a status changes other data.
+_STATUS_ON_ARRIVAL: Final = (
+    """SELECT json_extract("body", '$.person'), json_extract("body", '$.status')"""
+    """ FROM "record" WHERE "type" = 'Person' AND "verdict" = ?"""
+    """ AND json_extract("body", '$.status') IS NOT NULL"""
+    ' AND ("arrived_at", "id") <= (?, ?) ORDER BY "arrived_at", "id"'
 )
 
 
@@ -3995,6 +4015,25 @@ class PeopleView(ReadOnlyView):
         (organisation,) = rows[0]
         return OrganisationId(UUID(str(organisation)))
 
+    def organisation_on_record(self, person: PersonId) -> OrganisationId | None:
+        """Read the organisation that a person's arrived records name, even after her deletion.
+
+        ``organisation_of`` reads her row, which a deletion takes away. Her records stay (D-228),
+        so a computer that replays them reads the same organisation as one that handled them
+        before the deletion (C52 of D-1079). Annotation asks it when an expert joins or leaves
+        (UC-47 V6, D-726).
+
+        Args:
+            person: The person.
+
+        Returns:
+            Her organisation, or None when no record of hers arrived and counts.
+        """
+        rows = self._owner_file.rows(
+            _ORGANISATION_ON_RECORD, (to_column(Verdict.COUNTS), to_column(person))
+        )
+        return OrganisationId(UUID(str(rows[0][0]))) if rows else None
+
     def with_role(self, organisation: OrganisationId, role: Role) -> set[PersonId]:
         """Reads data that another module offers through this read-only view.
 
@@ -4011,9 +4050,11 @@ class PeopleView(ReadOnlyView):
         arrived, which decide the waiver of an absent expert (D-273, D-947). A grant counts once
         its own record had arrived before the given key, and its removal once the removal's
         record had. Every computer orders the records by the same keys, so a grant whose record
-        arrives after an answer changes nothing for that answer (D-694, D-1091). The grant's
-        instants and the removal's instant are then read at the key's stamp, as
-        ``role_grant_at`` decides, and the reading needs no clock.
+        arrives after an answer changes nothing for that answer (D-694, D-1091). A person's own
+        record and the record of her deletion count from their arrival in the same way, so a
+        deletion that arrives later changes no earlier reading (UC-36). The grant's instants and
+        the removal's instant are then read at the key's stamp, as ``role_grant_at`` decides,
+        and the reading needs no clock.
 
         Args:
             organisation: The organisation.
@@ -4026,7 +4067,14 @@ class PeopleView(ReadOnlyView):
         counted_before = (to_column(Verdict.COUNTS), to_column(arrival.stamp), str(arrival.record))
         rows = self._owner_file.rows(
             _ROLE_ON_ARRIVAL,
-            (*counted_before, to_column(organisation), role.value, *counted_before),
+            (
+                *counted_before,
+                role.value,
+                *counted_before,
+                to_column(organisation),
+                *counted_before,
+                *counted_before,
+            ),
         )
         return frozenset(
             PersonId(UUID(str(person)))
@@ -4036,6 +4084,30 @@ class PeopleView(ReadOnlyView):
                 _instant_of(removed_at) if removal_arrived and removed_at is not None else None,
                 arrival.stamp,
             ).in_force
+        )
+
+    def inactive_on_arrival(self, arrival: ArrivalKey) -> frozenset[PersonId]:
+        """Read the people whom a coordinator had set inactive when a record arrived.
+
+        A person starts active, and each record that names a status counts from its own arrival,
+        so every computer reads the same people at the same key (D-694, D-1091, UC-36). Annotation
+        asks it for the experts' check, in which only active experts take part (D-742).
+
+        Args:
+            arrival: The record's arrival key, such as the one of an expert's leaving.
+
+        Returns:
+            The people whose latest status by then was inactive.
+        """
+        rows = self._owner_file.rows(
+            _STATUS_ON_ARRIVAL,
+            (to_column(Verdict.COUNTS), to_column(arrival.stamp), str(arrival.record)),
+        )
+        latest = {str(person): str(status) for person, status in rows}
+        return frozenset(
+            PersonId(UUID(person))
+            for person, status in latest.items()
+            if status == PersonStatus.INACTIVE.value
         )
 
     def mark_guide_closed(self, person: PersonId) -> None:

@@ -120,6 +120,7 @@ from pacha.annotation.domain import (
     ConsensusRule,
     EnteringDoubt,
     Escalation,
+    ExpertsCheckChoice,
     FieldHolders,
     FieldOfASequence,
     FieldReliability,
@@ -536,6 +537,7 @@ from pacha.shared_kernel.enumerations import (
     ReopenCause,
     ReviewReason,
     Role,
+    ScheduleFrequency,
     SequenceOrder,
     TakeResult,
     TaxonRank,
@@ -3409,7 +3411,7 @@ class Annotation:
             message = f"field {field_of_a_sequence} has no {direction.value.lower()} doubtful field"
             raise UnknownIdentifierError(message)
         return self._under_review(
-            found, reviewing.in_batch_order(of_assignment, taken), of_assignment
+            member, found, reviewing.in_batch_order(of_assignment, taken), of_assignment
         )
 
     def get_adjusted_proposal(
@@ -5314,7 +5316,7 @@ class Annotation:
             return None
         first = ordered[0]
         of_assignment = [row for row in every if row.assignment == first.assignment]
-        return self._under_review(first, ordered, of_assignment)
+        return self._under_review(member, first, ordered, of_assignment)
 
     def get_next_sequence(
         self, annotator: PersonId, assignment: AssignmentId
@@ -10671,21 +10673,7 @@ class Annotation:
             )
             raise IdleDaysBelowOne(message)
         revised = a_settings.change_assignment_idle_days(assignment_idle_days)
-        now = self._clock.now()
-        # A change of the settings is a new record that supersedes the version in force; the
-        # starting settings have no record, so the first change supersedes none (D-265, D-580).
-        self._outbox.append(
-            Record(
-                identifier=RecordId(new_record_id(now)),
-                type=OrganisationSettings.record_type,
-                version=1,
-                author=coordinator,
-                key=self._key,
-                time=now,
-                superseded_record=a_settings.record,
-                body=revised.body(),
-            )
-        )
+        self._outbox.append(self._settings_record(coordinator, revised))
 
     def set_calibration_schedule(
         self, coordinator: PersonId, schedule: CalibrationSchedule
@@ -10711,8 +10699,17 @@ class Annotation:
             coordinator: A person with this identifier exists and holds the coordinator role (UC-47
                 pre).
             schedule: The contract states no precondition on this argument.
+
+        Raises:
+            ValueError: When a schedule other than never lacks its day or its hour, or sets a
+                day or an hour outside its range; the screen offers only whole days and hours.
         """
-        raise NotImplementedError
+        people = self._need(self._people, "the people view")
+        a_settings = self._find_settings(people.organisation_of(coordinator))
+        # «Never» turns the Clock off, so the organisation keeps no schedule (Q1, D-712).
+        kept = None if schedule.frequency is ScheduleFrequency.NEVER else schedule
+        revised = a_settings.change_calibration_schedule(kept)
+        self._outbox.append(self._settings_record(coordinator, revised))
 
     def set_experts_check(self, coordinator: PersonId, setting: ExpertsCheckSetting) -> None:
         """Sets when and how many sequences the experts check.
@@ -10736,8 +10733,17 @@ class Annotation:
             coordinator: A person with this identifier exists and holds the coordinator role (UC-47
                 pre).
             setting: Every expert or specialist of the setting exists (UC-47 V6.1).
+
+        Raises:
+            ValueError: When the setting asks for no sequence or waits for no Final sequence.
         """
-        raise NotImplementedError
+        # P2 and P3 hold by the screen, which offers the active experts and specialists and keeps
+        # three chosen (UC-47 V6.1). A chosen person who leaves takes no part in the next check,
+        # which reads the experts on hand at its start (pacha.annotation.experts_check).
+        people = self._need(self._people, "the people view")
+        a_settings = self._find_settings(people.organisation_of(coordinator))
+        revised = a_settings.change_experts_check(setting, self._clock.now())
+        self._outbox.append(self._settings_record(coordinator, revised))
 
     def split_value(
         self,
@@ -13821,15 +13827,23 @@ class Annotation:
         # The doubt may lie on another animal's row than the held one, so the reason comes from
         # every row of the doubtful field (C103).
         rows = self._own.connection.execute(
-            "SELECT f.sequence, f.field, f.state, f.answers_still_needed, COALESCE(("
+            # The batch of an experts' check holds each field for the check itself, whatever entry
+            # an earlier doubt left on the field (UC-47 V6).
+            "SELECT f.sequence, f.field, f.state, f.answers_still_needed,"
+            " CASE WHEN r.is_experts_check = 1 THEN ? ELSE COALESCE(("
             " SELECT q.reason FROM field_of_a_sequence o"
             " JOIN review_queue_entry q ON q.field_of_a_sequence = o.id"
             " WHERE o.sequence = f.sequence AND o.field = f.field"
-            " ORDER BY q.entered_queue_at DESC, q.id DESC LIMIT 1), ?) FROM held_field h"
+            " ORDER BY q.entered_queue_at DESC, q.id DESC LIMIT 1), ?) END FROM held_field h"
+            " JOIN review_batch r ON r.id = h.review_batch"
             " JOIN field_of_a_sequence f ON f.id = h.field_of_a_sequence"
             " WHERE h.review_batch IN (SELECT value FROM json_each(?)) AND h.held = 1"
             " ORDER BY f.sequence, f.field",
-            (ReviewReason.FLAG.value, json.dumps([str(batch) for batch in batches])),
+            (
+                ReviewReason.RANDOM_CHECK.value,
+                ReviewReason.FLAG.value,
+                json.dumps([str(batch) for batch in batches]),
+            ),
         ).fetchall()
         if held is not None:
             kept = {str(each) for each in held}
@@ -14194,6 +14208,7 @@ class Annotation:
 
     def _under_review(
         self,
+        member: PersonId,
         first: HeldRow,
         pool: list[HeldRow],
         of_assignment: list[HeldRow],
@@ -14204,6 +14219,7 @@ class Annotation:
         enters the result: the field shows only who flagged it and why it waits (D-735, D-749).
 
         Args:
+            member: The expert or specialist to whom the screen shows the field.
             first: The field to show.
             pool: The doubtful fields that make up «fields» and «sequences_left».
             of_assignment: Every field of the assignment that holds the first one, for its place.
@@ -14224,7 +14240,7 @@ class Annotation:
                     observation_field=facts.observation_field,
                     animal=facts.track,
                     state=facts.state,
-                    reasons=reads.reasons_of(row.field),
+                    reasons=reads.reasons_of(row.field, member),
                     flagged_by=None if flagger is None else people.display_name_of(flagger),
                     answers_needed=()
                     if reading is None
@@ -15624,7 +15640,8 @@ class Annotation:
         row = self._own.connection.execute(
             "SELECT id, assignment_idle_days, reminder_field_count, reminder_wait_days,"
             " national_threat_list, experts_check_size, calibration_clock_on, has_active_expert,"
-            " calibration_schedule FROM organisation_settings WHERE organisation = ?",
+            " calibration_schedule, experts_check FROM organisation_settings"
+            " WHERE organisation = ?",
             (str(organisation),),
         ).fetchone()
         if row is None:
@@ -15637,6 +15654,7 @@ class Annotation:
             reminder_wait_days=int(row[3]),
             national_threat_list=None if row[4] is None else str(row[4]),
             experts_check_size=int(row[5]),
+            experts_check=ExpertsCheckChoice.from_body(json.loads(str(row[9]))),
             calibration_clock_on=bool(row[6]),
             has_active_expert=bool(row[7]),
             calibration_schedule=None
@@ -15645,6 +15663,32 @@ class Annotation:
                 CalibrationFrequency(schedule["frequency"]), schedule["day"], schedule["hour"]
             ),
             record=RecordId(UUID(str(row[0]))),
+        )
+
+    def _settings_record(self, coordinator: PersonId, revised: OrganisationSettings) -> Record:
+        """Write the record of a change of the settings, signed by the coordinator.
+
+        A change of the settings is a new record that carries every setting and supersedes the
+        version in force. The starting settings have no record, so the first change supersedes
+        none (D-265, D-580).
+
+        Args:
+            coordinator: The coordinator who changed a setting.
+            revised: The settings after her change, naming the record of the version they revise.
+
+        Returns:
+            The record, which counts once it arrives (UC-07 V7.2, UC-47 V4.2, V6.2).
+        """
+        now = self._clock.now()
+        return Record(
+            identifier=RecordId(new_record_id(now)),
+            type=OrganisationSettings.record_type,
+            version=1,
+            author=coordinator,
+            key=self._key,
+            time=now,
+            superseded_record=revised.record,
+            body=revised.body(),
         )
 
     def _check_ranges(

@@ -50,6 +50,19 @@ _AHEAD: Final = (
     "what the consensus rule puts ahead, which the second and third evidence levels take (D-530)"
 )
 
+# The experts answer the same Final sequences blind to measure their own error, and every computer
+# draws them alike from arrivals, so no record carries a check (UC-47 V6, D-1085).
+_EXPERTS_CHECK: Final = (
+    "the planner's ruling under D-1114 on UC-47 V6: the record of set_experts_check carries the "
+    "whole setting, and every computer starts each experts' check at the same arrival and draws "
+    "the same sequences, one review batch for each expert taking part"
+)
+
+_FINAL_SEQUENCES: Final = (
+    "QA-8 and UC-47 V6.1: a check starts once the organisation or a survey holds the number of "
+    "Final sequences that the setting asks, counted from the fields that every computer holds"
+)
+
 # A coordinator shows the answers of a field on purpose, and the shown field then names the field
 # and the person (A91), because the class diagram gives the association class only its time. The
 # sequence and the mark of the whole sequence tell which of her answers close (D-744, D-1018).
@@ -178,6 +191,8 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         "alone, so its sequence leaves the batch as complete only once the record arrived, at "
         "the stamp that every computer gives",
         (flag("arrived", "bool: its record arrived; false while it waits"),),
+        # The experts' check reads the surveys of one sequence at each judged record (UC-47 V6).
+        indexes=(("sequence",),),
     ),
     Addition(
         "calibration",
@@ -236,6 +251,33 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         "escalation, only when the later escalation that took it has arrived and counted",
         (flag("arrived", "bool: its record arrived and counted; false while it waits"),),
     ),
+    # An organisation starts one experts' check at most at each arrival stamp, which the records of
+    # one file share. The file keeps what each check served, whom it asked and what it drew, so a
+    # later record of the file can replace the check, and the same record handed again starts none
+    # (UC-47 V6, C52 of D-1079).
+    Addition(
+        "experts_check",
+        _EXPERTS_CHECK,
+        (
+            required("id", "TEXT", "the check, the same on every computer"),
+            required("organisation", "TEXT", "OrganisationId"),
+            flag("whole", "bool: it draws from the organisation, not from its surveys alone"),
+            required("surveys", "TEXT", "JSON list of SurveyId: the campaigns that it served"),
+            required("started_at", "TEXT", "DateTime (D-371): the arrival that started it"),
+            required("started_record", "TEXT", "RecordId: the last record that set the check"),
+            required("experts", "TEXT", "JSON list of PersonId: the experts taking part"),
+            required("sequences", "TEXT", "JSON list of SequenceId: the sequences drawn"),
+        ),
+        indexes=(("organisation",),),
+    ),
+    # An expert joined or left while fewer Final sequences existed than the setting asks, so the
+    # check waits until they exist (UC-47 V6.1).
+    Addition(
+        "experts_check_waiting",
+        _EXPERTS_CHECK,
+        (required("organisation", "TEXT", "OrganisationId: its next check waits"),),
+        key=("organisation",),
+    ),
     # The draw of the random check and the blank sweep reads when each field of a
     # sequence last became Final and whether it is Final as blank (D-1085, D-1095).
     Addition(
@@ -258,6 +300,13 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         "field_of_a_sequence",
         _AHEAD,
         (optional("number_ahead", "REAL", "Optional[float]: its number ahead, not Final"),),
+    ),
+    # The author's computer shows the field while its record waits, and no other computer has it,
+    # so the experts' check reads a field only from its arrival (UC-47 V6, C52 of D-1079).
+    Addition(
+        "field_of_a_sequence",
+        _EXPERTS_CHECK,
+        (optional("arrived_at", "TEXT", "Optional[DateTime] (D-371): none while it waits"),),
     ),
     Addition(
         "field_of_a_sequence_final_values",
@@ -300,6 +349,28 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         ),
         indexes=(("entity",),),
     ),
+    # Each arriving answer may start an experts' check, and QA-8 leaves it 36 ms, so the file keeps
+    # which sequences are Final and in which surveys, and a count reads no field again.
+    Addition(
+        "final_sequence",
+        _FINAL_SEQUENCES,
+        (
+            required("sequence", "TEXT", "SequenceId: its fields are all Final"),
+            required("organisation", "TEXT", "OrganisationId"),
+        ),
+        key=("sequence",),
+        indexes=(("organisation",),),
+    ),
+    Addition(
+        "final_sequence_surveys",
+        _FINAL_SEQUENCES,
+        (
+            required("survey", "TEXT", "SurveyId: an annotation batch of it held the sequence"),
+            required("sequence", "TEXT", "SequenceId: its fields are all Final"),
+        ),
+        key=("survey", "sequence"),
+        indexes=(("sequence",),),
+    ),
     Addition(
         "individual",
         _CATALOGUE_VERSIONS,
@@ -338,6 +409,18 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         "so the row keeps the verdict that the arrival check gave",
         (flag("counted", "bool: 0 once the arrival check refused it"),),
     ),
+    # The draw of the experts' check hashes the arrival stamp of the record that set the check, and
+    # each settings record carries the whole check, so the row keeps which record changed it last
+    # (UC-47 V6, D-1114).
+    Addition(
+        "organisation_settings",
+        _EXPERTS_CHECK,
+        (
+            required("experts_check", "TEXT", "JSON: when the check runs and who takes part"),
+            optional("check_arrived_at", "TEXT", "Optional[DateTime]: when that check arrived"),
+            optional("check_arrived_record", "TEXT", "Optional[RecordId]: the record that set it"),
+        ),
+    ),
     Addition(
         "reference_photo",
         _CATALOGUE_VERSIONS,
@@ -368,6 +451,11 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
             ),
         ),
         indexes=(("removed",),),
+    ),
+    Addition(
+        "review_batch",
+        _EXPERTS_CHECK,
+        (optional("checked_by", "TEXT", "Optional[PersonId]: the expert of an experts' check"),),
     ),
     # A drawn field keeps its entry while it stays Final, so a later draw of its sequence
     # compares the field's last Final arrival with the earlier draw's, record included,
@@ -411,6 +499,7 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
             required("person", "TEXT", "A91: PersonId, the coordinator who showed them"),
             required("sequence", "TEXT", "SequenceId: the field's sequence"),
             flag("closes_answers", "bool: she showed the whole sequence, so her answers close"),
+            optional("arrived_at", "TEXT", "Optional[DateTime] (D-371): none while it waits"),
         ),
         indexes=(("field_of_a_sequence",), ("sequence", "person")),
     ),

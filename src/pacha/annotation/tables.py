@@ -361,6 +361,28 @@ TABLES: Final = Tables(
             ") STRICT"
         ),
         (
+            'CREATE TABLE "experts_check" (\n'
+            '  "id" TEXT NOT NULL PRIMARY KEY, -- the check, the same on every computer\n'
+            '  "organisation" TEXT NOT NULL, -- OrganisationId\n'
+            "  -- bool: it draws from the organisation, not from its surveys alone\n"
+            '  "whole" INTEGER NOT NULL\n'
+            '    CHECK ("whole" IN (0, 1)),\n'
+            "  -- JSON list of SurveyId: the campaigns that it served\n"
+            '  "surveys" TEXT NOT NULL,\n'
+            '  "started_at" TEXT NOT NULL, -- DateTime (D-371): the arrival that started it\n'
+            "  -- RecordId: the last record that set the check\n"
+            '  "started_record" TEXT NOT NULL,\n'
+            '  "experts" TEXT NOT NULL, -- JSON list of PersonId: the experts taking part\n'
+            '  "sequences" TEXT NOT NULL -- JSON list of SequenceId: the sequences drawn\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "experts_check_waiting" (\n'
+            "  -- OrganisationId: its next check waits\n"
+            '  "organisation" TEXT NOT NULL PRIMARY KEY\n'
+            ") STRICT"
+        ),
+        (
             'CREATE TABLE "field_consensus_setting" (\n'
             '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the FieldConsensusSetting\n'
             '  "agreeing_answers" INTEGER NOT NULL, -- int\n'
@@ -392,7 +414,8 @@ TABLES: Final = Tables(
             '  "final_record" TEXT, -- Optional[RecordId]: that arrival\'s record\n'
             '  "final_blank" INTEGER\n'
             '    CHECK ("final_blank" IN (0, 1)), -- Optional[bool]: Final as blank\n'
-            '  "number_ahead" REAL -- Optional[float]: its number ahead, not Final\n'
+            '  "number_ahead" REAL, -- Optional[float]: its number ahead, not Final\n'
+            '  "arrived_at" TEXT -- Optional[DateTime] (D-371): none while it waits\n'
             ") STRICT"
         ),
         (
@@ -447,6 +470,20 @@ TABLES: Final = Tables(
             '  "body" TEXT NOT NULL, -- JSON: the entity as the version gives it\n'
             '  "arrived_stamp" TEXT, -- Optional[DateTime] (D-1091): its arrival\n'
             '  "counts" INTEGER NOT NULL -- bool: judged once, when the record arrives\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "final_sequence" (\n'
+            '  "sequence" TEXT NOT NULL PRIMARY KEY, -- SequenceId: its fields are all Final\n'
+            '  "organisation" TEXT NOT NULL -- OrganisationId\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "final_sequence_surveys" (\n'
+            "  -- SurveyId: an annotation batch of it held the sequence\n"
+            '  "survey" TEXT NOT NULL,\n'
+            '  "sequence" TEXT NOT NULL, -- SequenceId: its fields are all Final\n'
+            '  PRIMARY KEY ("survey", "sequence")\n'
             ") STRICT"
         ),
         (
@@ -672,7 +709,10 @@ TABLES: Final = Tables(
             '    CHECK ("calibration_clock_on" IN (0, 1)), -- bool\n'
             '  "has_active_expert" INTEGER NOT NULL\n'
             '    CHECK ("has_active_expert" IN (0, 1)), -- bool\n'
-            '  "calibration_schedule" TEXT -- Optional[Schedule]\n'
+            '  "calibration_schedule" TEXT, -- Optional[Schedule]\n'
+            '  "experts_check" TEXT NOT NULL, -- JSON: when the check runs and who takes part\n'
+            '  "check_arrived_at" TEXT, -- Optional[DateTime]: when that check arrived\n'
+            '  "check_arrived_record" TEXT -- Optional[RecordId]: the record that set it\n'
             ") STRICT"
         ),
         (
@@ -754,7 +794,8 @@ TABLES: Final = Tables(
             '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of its Batch row\n'
             '  "is_experts_check" INTEGER NOT NULL\n'
             '    CHECK ("is_experts_check" IN (0, 1)), -- bool\n'
-            '  "cut_by" TEXT -- A110: SpeciesGroup\n'
+            '  "cut_by" TEXT, -- A110: SpeciesGroup\n'
+            '  "checked_by" TEXT -- Optional[PersonId]: the expert of an experts\' check\n'
             ") STRICT"
         ),
         (
@@ -808,7 +849,8 @@ TABLES: Final = Tables(
             '  "sequence" TEXT NOT NULL, -- SequenceId: the field\'s sequence\n'
             "  -- bool: she showed the whole sequence, so her answers close\n"
             '  "closes_answers" INTEGER NOT NULL\n'
-            '    CHECK ("closes_answers" IN (0, 1))\n'
+            '    CHECK ("closes_answers" IN (0, 1)),\n'
+            '  "arrived_at" TEXT -- Optional[DateTime] (D-371): none while it waits\n'
             ") STRICT"
         ),
         (
@@ -942,6 +984,7 @@ TABLES: Final = Tables(
         ('CREATE INDEX "batch_assignment_by_batch"\n  ON "batch_assignment" ("batch")'),
         ('CREATE INDEX "batch_membership_by_batch"\n  ON "batch_membership" ("batch")'),
         ('CREATE INDEX "batch_membership_by_freeing"\n  ON "batch_membership" ("freeing")'),
+        ('CREATE INDEX "batch_membership_by_sequence"\n  ON "batch_membership" ("sequence")'),
         ('CREATE INDEX "behaviour_span_by_observation"\n  ON "behaviour_span" ("observation")'),
         ('CREATE INDEX "behaviour_span_by_value"\n  ON "behaviour_span" ("value")'),
         ('CREATE INDEX "bounding_box_by_observation"\n  ON "bounding_box" ("observation")'),
@@ -960,6 +1003,7 @@ TABLES: Final = Tables(
             'CREATE INDEX "escalation_escalated_fields_by_field_of_a_sequence"\n'
             '  ON "escalation_escalated_fields" ("field_of_a_sequence")'
         ),
+        ('CREATE INDEX "experts_check_by_organisation"\n  ON "experts_check" ("organisation")'),
         (
             'CREATE INDEX "field_consensus_setting_by_consensus_rule"\n'
             '  ON "field_consensus_setting" ("consensus_rule")'
@@ -978,6 +1022,11 @@ TABLES: Final = Tables(
             '  ON "field_value_replacing_values" ("replacing_values")'
         ),
         ('CREATE INDEX "field_version_by_entity"\n  ON "field_version" ("entity")'),
+        ('CREATE INDEX "final_sequence_by_organisation"\n  ON "final_sequence" ("organisation")'),
+        (
+            'CREATE INDEX "final_sequence_surveys_by_sequence"\n'
+            '  ON "final_sequence_surveys" ("sequence")'
+        ),
         ('CREATE INDEX "give_back_by_escalation"\n  ON "give_back" ("escalation")'),
         ('CREATE INDEX "give_back_by_field"\n  ON "give_back" ("field")'),
         (
