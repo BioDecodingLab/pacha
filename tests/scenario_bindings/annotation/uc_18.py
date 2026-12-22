@@ -2,13 +2,14 @@
 
 Flow E1 asks where an expert's answer on a field that is not Final belongs: a field that waits in
 the review queue points to a review batch, and a field that nobody answered points to Annotate
-sequence. Both steps call ``get_answer_place`` and change nothing. Every other flow reports
-pending, with its reason, until the task that builds its operations binds its steps.
+sequence. Both steps call ``get_answer_place`` and change nothing. Flow E4 reads the photos that the
+expert's computer lacks and fetches them again, and its steps live in ``uc_18_media``. Every other
+flow reports pending, with its reason, until the task that builds its operations binds its steps.
 """
 
 import re
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import Callable, Iterator
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, NoReturn, Self
@@ -17,8 +18,10 @@ import pytest
 
 from pacha.shared_kernel.enumerations import AnswerPlace
 from pacha.shared_kernel.identifiers import FieldOfASequenceId
-from tests.acceptance.steps.scenario import PENDING, Step
+from tests.acceptance.steps.scenario import PENDING, Keyword, Step
+from tests.scenario_bindings.annotation.uc_18_media import MissingMediaFlow
 from tests.support.annotation import PartitionWorld
+from tests.support.media_world import MediaWorld
 from tests.support.review_queries import ReviewQueue
 from tests.support.scenario_worlds import digest_of, unknown_step
 
@@ -61,11 +64,15 @@ class CorrectionWorld:
         queue: The review queue of tests/support/review_queries.py; its first field is the sex.
         asked: The field whose place Greta asked, once she asked.
         before: The digest of the module's file when she asked.
+        open_media: Opens Media's world for flow E4, in a folder of the scenario's own.
+        missing: The steps of flow E4, once one of them ran.
     """
 
     queue: ReviewQueue
     asked: FieldOfASequenceId | None = None
     before: bytes = b""
+    open_media: Callable[[], MediaWorld] | None = None
+    missing: MissingMediaFlow | None = None
 
     @classmethod
     @contextmanager
@@ -78,8 +85,12 @@ class CorrectionWorld:
         Yields:
             The world.
         """
-        with PartitionWorld.open(folder) as world:
-            yield cls(ReviewQueue.take(world))
+        with ExitStack() as stack, PartitionWorld.open(folder / "annotation") as world:
+
+            def open_media() -> MediaWorld:
+                return stack.enter_context(MediaWorld.open(folder / "media"))
+
+            yield cls(ReviewQueue.take(world), open_media=open_media)
 
     @property
     def world(self) -> PartitionWorld:
@@ -93,6 +104,8 @@ class CorrectionWorld:
             step: The step to arrange.
         """
         if step.text in _BACKGROUND:
+            return
+        if step.flow == "E4" and self._missing().run(Keyword.GIVEN, step):
             return
         _refuse_other_flows(step)
         if _SEX_WAITS.fullmatch(step.text):
@@ -113,6 +126,8 @@ class CorrectionWorld:
         Args:
             step: The step to perform.
         """
+        if step.flow == "E4" and self._missing().run(Keyword.WHEN, step):
+            return
         _refuse_other_flows(step)
         if (asks := _ASKS.fullmatch(step.text)) is None:
             self._unknown(step)
@@ -134,6 +149,8 @@ class CorrectionWorld:
         Returns:
             True when it holds.
         """
+        if step.flow == "E4" and self._missing().run(Keyword.THEN, step):
+            return True
         _refuse_other_flows(step)
         if step.text in _PLACES:
             return self._place() is _PLACES[step.text]
@@ -142,9 +159,17 @@ class CorrectionWorld:
             return self.snapshot() == self.before
         return self._unknown(step)
 
+    def _missing(self) -> MissingMediaFlow:
+        if self.missing is None:
+            assert self.open_media is not None, "the world was opened with Media's opener"
+            scene = self.queue.scene
+            self.missing = MissingMediaFlow(scene.expert, scene.fields[0], self.open_media)
+        return self.missing
+
     def snapshot(self) -> bytes:
-        """Digest the module's file and what the world's fakes kept."""
-        return digest_of(self.world)
+        """Digest the module's file and what the world's fakes kept, and Media's once opened."""
+        media = b"" if self.missing is None else self.missing.snapshot()
+        return digest_of(self.world) + media
 
     def _unknown(self, step: Step) -> NoReturn:
         unknown_step("UC-18", step)

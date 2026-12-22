@@ -79,6 +79,7 @@ from tests.support.media import (
     FakeComputers,
     FakeLocalWork,
     FakeMediaStore,
+    FakeQueryViews,
     FakeSourceFolder,
 )
 from tests.support.media_samples import INVENTED_POSITION, exif, photo
@@ -766,6 +767,7 @@ class MediaWorld:
         ports: The ports that the service was given, which a test may change for its own service.
         people: The people whom the organisation holds, which a test gives her roles.
         holdings: The media that the cloud store holds, as Synchronisation keeps them.
+        queries: What the other modules' views answer to the queries on media.
     """
 
     folder: Path
@@ -782,6 +784,7 @@ class MediaWorld:
     ports: MediaPorts
     people: FakePeople
     holdings: FakeCloudHoldings
+    queries: FakeQueryViews
 
     @classmethod
     @contextlib.contextmanager
@@ -813,6 +816,7 @@ class MediaWorld:
             cloud = FakeMediaCloud()
             people = FakePeople()
             holdings = FakeCloudHoldings()
+            queries = FakeQueryViews()
             reads.station_visits[STATION] = [reads.visit]
             ports = MediaPorts(
                 outbox=outbox,
@@ -832,6 +836,7 @@ class MediaWorld:
                 people=people,
                 cloud_holdings=holdings,
                 local_work=FakeLocalWork(),
+                queries=queries,
             )
             service = MediaService(own, ports)
             yield cls(
@@ -849,6 +854,7 @@ class MediaWorld:
                 ports,
                 people,
                 holdings,
+                queries,
             )
 
     def confirmation(self, card_folder: str, **changes: object) -> CardImportConfirmation:

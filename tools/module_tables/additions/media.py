@@ -68,6 +68,36 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         ),
         key=("card",),
     ),
+    # The progress of a freeing is a record kept in the core (UC-41 E6.1, CE-2; D-577), and
+    # only Media knows which files it removed, so this computer notes each run and the
+    # outcome of each file in its own file. The latest run is the last row written. A run that
+    # never ends means the computer went off, and a run that ended on a dropped connection
+    # keeps the files it did not reach (QF1 to QF3 in docs/design/media.md).
+    Addition(
+        "freeing_file",
+        "file of a freeing (UC-41)",
+        (
+            required("run", "TEXT", "FreeingRunId: the freeing run that took the file in hand"),
+            required("media", "TEXT", "MediaId: the medium whose local file the run frees"),
+            required("outcome", "TEXT", "FreedOutcome: waiting, removed or kept"),
+            optional("reason", "TEXT", "Optional[KeptReason]: why a kept file stays"),
+        ),
+        key=("run", "media"),
+    ),
+    Addition(
+        "freeing_run",
+        "freeing run (UC-41 main.3)",
+        (
+            required("id", "TEXT", "FreeingRunId: one run of free_space"),
+            required("task", "TEXT", "TaskId: the task of the list that shows the run"),
+            flag("ended", "bool: the run came to its end; a run that did not was cut short"),
+            optional(
+                "interrupted_by",
+                "TEXT",
+                "Optional[FreeSpaceInterruption]: why a run that ended did not finish",
+            ),
+        ),
+    ),
     Addition(
         "held_sequence",
         "hold on a sequence (D-681)",
@@ -77,6 +107,22 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
             required("hold", "TEXT", "SequenceHold: an answer or a batch"),
             optional("batch", "TEXT", "Optional[BatchId]: the batch that holds it"),
         ),
+    ),
+    # A computer that refuses the media of an assignment tells the coordinators with the
+    # person, the batch and the figures (UC-07 E8.1). The design names no record for the
+    # report, so the table holds what a later task's reaction writes, and the query only reads
+    # it (QR8 in docs/design/media.md).
+    Addition(
+        "media_shortfall",
+        "shortfall report (UC-07 E8.1)",
+        (
+            required("person", "TEXT", "PersonId: the person whose computer refused the media"),
+            required("batch", "TEXT", "BatchId: the batch whose media did not fit"),
+            required("sequences_waiting", "INTEGER", "int: the sequences that wait for media"),
+            required("room_needed", "INTEGER", "int: the bytes that those media need"),
+            required("room_free_above_floor", "INTEGER", "int: the bytes free above the floor"),
+        ),
+        key=("person", "batch"),
     ),
     # The design reads what a restore returned from the backup place, and no port keeps
     # it, while a medium's rows cannot tell a file that a run wrote from one that never

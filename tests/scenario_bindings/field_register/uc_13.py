@@ -15,6 +15,7 @@ operation, as V1, V5, V7 and V12 do with the effort report and the camera operat
 import contextlib
 import dataclasses
 import datetime as dt
+import hashlib
 import re
 import zipfile
 from collections.abc import Callable, Iterator
@@ -55,6 +56,7 @@ from tests.contract_bindings.field_register.epicollect import (
     visit_entry,
 )
 from tests.contract_bindings.field_register.import_queries import FORM
+from tests.scenario_bindings.field_register.uc_13_card_dates import CardDatesFlow
 from tests.scenario_bindings.field_register.uc_13_deployments import FLOWS, DeploymentFlows
 from tests.support.field_register import (
     COORDINATOR,
@@ -63,6 +65,7 @@ from tests.support.field_register import (
     RegisterWorld,
     typed_time,
 )
+from tests.support.media_world import MediaWorld
 
 _WAITING: Final = {
     "main-retrieve": "the nights marked «hora no recuperable», which no merged task derives",
@@ -74,7 +77,6 @@ _WAITING: Final = {
     "V13": "its steps, which a later task binds",
     "V14": "its steps, which a later task binds",
     "V16": "its steps, which a later task binds",
-    "E6": "the card import of Media, which no merged task binds",
     "E14": "its steps, which a later task binds",
     "E15": "its steps, which a later task binds",
 }
@@ -102,7 +104,7 @@ def _step(keyword: Keyword, pattern: str) -> Callable[[Callable[..., None]], Cal
 
 
 @dataclasses.dataclass
-# pylint: disable-next=too-many-public-methods  # One handler per step of the flows it runs.
+# pylint: disable-next=too-many-public-methods,too-many-instance-attributes  # One handler per step, and one attribute per flow's state.
 class ManageDeploymentsWorld:
     """One computer's register with its fake Epicollect project.
 
@@ -115,10 +117,13 @@ class ManageDeploymentsWorld:
         matrix: The spreadsheet that the coordinator gave.
         export: The export of the project that the coordinator gave.
         flows: The steps of the flows that read deployments, in uc_13_deployments.py.
+        card_dates: The steps of flow E6, which join the register with Media, in
+            uc_13_card_dates.py.
     """
 
     register: RegisterWorld
     flows: DeploymentFlows
+    card_dates: CardDatesFlow
     refused: Exception | None = None
     preview: ImportPreview | None = None
     lists: tuple[int, int, int, int] = (0, 0, 0, 0)
@@ -139,12 +144,14 @@ class ManageDeploymentsWorld:
         return True
 
     def snapshot(self) -> bytes:
-        """Digest the register's file and the records made."""
-        return self.register.snapshot()
+        """Digest the register's file and the records made, and Media's once flow E6 opened it."""
+        return hashlib.sha256(self.register.snapshot() + self.card_dates.snapshot()).digest()
 
     def _run(self, keyword: Keyword, step: Step) -> None:
         if step.flow in FLOWS:
             self.flows.run(keyword, step)
+            return
+        if step.flow == "E6" and self.card_dates.run(keyword, step):
             return
         if step.flow in _WAITING:
             pytest.skip(
@@ -631,7 +638,7 @@ def _from_file(path: str) -> ImportRequest:
 
 @contextlib.contextmanager
 def open_world(folder: Path) -> Iterator[ManageDeploymentsWorld]:
-    """Open a fresh register in the scenario's folder.
+    """Open a fresh register in the scenario's folder, with Media's world opened on demand.
 
     Args:
         folder: A folder of the scenario's own.
@@ -639,5 +646,9 @@ def open_world(folder: Path) -> Iterator[ManageDeploymentsWorld]:
     Yields:
         The world.
     """
-    with RegisterWorld.open(folder) as register:
-        yield ManageDeploymentsWorld(register, DeploymentFlows(register))
+    with contextlib.ExitStack() as stack, RegisterWorld.open(folder / "register") as register:
+        yield ManageDeploymentsWorld(
+            register,
+            DeploymentFlows(register),
+            CardDatesFlow(register, lambda: stack.enter_context(MediaWorld.open(folder / "media"))),
+        )

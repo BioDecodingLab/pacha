@@ -9,7 +9,10 @@ file of its own, because beside the other modules' stand-ins it once went over P
 import datetime as dt
 
 from pacha.local_api.stand_ins import not_built
-from pacha.shared_kernel.dtos import ArchiveSource, DatasetVersionMark
+from pacha.shared_kernel.dtos import (
+    ArchiveSource,
+    DatasetVersionMark,
+)
 from pacha.shared_kernel.identifiers import (
     BatchCode,
     BatchId,
