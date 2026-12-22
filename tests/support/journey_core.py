@@ -72,6 +72,53 @@ class _Present:
 
 
 @contextmanager
+def shared_services(folder: Path, *, listings: int = 1) -> Iterator[Mapping[str, str]]:
+    """Start the outside services that every computer of a journey shares.
+
+    Computers of one organisation reach the same drive, the same two notaries and the same time
+    server, so a journey with several cores starts them once (D-1119).
+
+    Args:
+        folder: The folder that receives the drive, the notaries' files and the file of replaced
+            services.
+        listings: How many times the file lists each notary, each time under another name. A core
+            rests each listed notary for 15 seconds after it asks it, so a test that sends files
+            faster than that needs more listings than one.
+
+    Yields:
+        The environment variables that make a core use these services. The services stop when the
+        block ends.
+    """
+    drive = folder / "drive"
+    (drive / PLACE_NAME).mkdir(parents=True, exist_ok=True)
+    with ExitStack() as running:
+        running_notaries = []
+        for name in _NOTARIES:
+            notary = running.enter_context(local_notary(folder / name.replace(" ", "-")))
+            root = folder / f"{name.replace(' ', '-')}-root.pem"
+            root.write_bytes(notary.root.public_bytes(Encoding.PEM))
+            running_notaries.append((name, notary.address, str(root)))
+        # The two servers alternate in the list, so the two stamps of a file come from two servers
+        # (UC-10 E11.2, D-597).
+        notaries = [
+            ReplacedNotary(
+                name=name if listings == 1 else f"{name} {turn}", address=address, root=root
+            )
+            for turn in range(1, listings + 1)
+            for name, address, root in running_notaries
+        ]
+        port = running.enter_context(ntp_server(_Present()))
+        replaced = ReplacedServices(notaries=tuple(notaries), time_servers=(f"127.0.0.1:{port}",))
+        services = folder / SERVICES_FILE
+        services.write_text(replaced.model_dump_json(), encoding="utf-8")
+        yield {
+            NETWORK_DRIVES_VARIABLE: str(drive),
+            REPLACED_SERVICES_VARIABLE: str(services),
+            KEYRING_VARIABLE: KEYRING_BACKEND,
+        }
+
+
+@contextmanager
 def journey_services(folder: Path) -> Iterator[Mapping[str, str]]:
     """Start the outside services of a journey and name them in the core's environment.
 
@@ -83,26 +130,8 @@ def journey_services(folder: Path) -> Iterator[Mapping[str, str]]:
         The environment variables that make the core use these services. The services stop when
         the block ends.
     """
-    drive = folder / "drive"
-    (drive / PLACE_NAME).mkdir(parents=True, exist_ok=True)
-    data = folder / "core"
-    with ExitStack() as running:
-        notaries = []
-        for name in _NOTARIES:
-            notary = running.enter_context(local_notary(folder / name.replace(" ", "-")))
-            root = folder / f"{name.replace(' ', '-')}-root.pem"
-            root.write_bytes(notary.root.public_bytes(Encoding.PEM))
-            notaries.append(ReplacedNotary(name=name, address=notary.address, root=str(root)))
-        port = running.enter_context(ntp_server(_Present()))
-        replaced = ReplacedServices(notaries=tuple(notaries), time_servers=(f"127.0.0.1:{port}",))
-        services = folder / SERVICES_FILE
-        services.write_text(replaced.model_dump_json(), encoding="utf-8")
-        yield {
-            DATA_FOLDER_VARIABLE: str(data),
-            NETWORK_DRIVES_VARIABLE: str(drive),
-            REPLACED_SERVICES_VARIABLE: str(services),
-            KEYRING_VARIABLE: KEYRING_BACKEND,
-        }
+    with shared_services(folder) as shared:
+        yield {**shared, DATA_FOLDER_VARIABLE: str(folder / "core")}
 
 
 def main(arguments: Sequence[str]) -> int:

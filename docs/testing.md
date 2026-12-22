@@ -4,7 +4,7 @@
 
 ## Overview
 
-This page states how PACHA is tested: the layers of the safety net, the tool of each layer, the operation contract tests ([D-1119](decisions.md#rules-of-the-code)), the shape of each module's suite, the tests that gate a release and the rule for real data. The scenarios of the expanded use cases are the basis of the test cases, so they become the acceptance tests ([D-1047](decisions.md#rules-of-the-code)). [D-1047](decisions.md#rules-of-the-code) sets the layers, drawn from Robust Python, Part IV, and from the test layers of Architecture Patterns with Python. [D-1051](decisions.md#technology-of-the-modules) swaps tools that lack a recent release, [D-1046](decisions.md#technology-of-the-modules) gives the Rust code its own tests, [D-1105](decisions.md#rules-of-the-code) fixes the static checks, and [D-1107](decisions.md#repository-release-and-documents) keeps real files out of the repository. The Gherkin files of the six use cases of the main journey exist, one scenario per flow ([D-1071](decisions.md#repository-release-and-documents)). Step definitions bind each scenario's steps to the operations they call, so a scenario reports pending until its operations have bodies ([D-1114](decisions.md#how-the-coding-runs), [D-1119](decisions.md#rules-of-the-code)). Contract tests under `tests/contracts/` check the boundaries between the window, the core, the models worker and the Rust loops, and fixtures under `tests/support/` give each test its own data, ports, random stream and clock ([D-1119](decisions.md#rules-of-the-code)).
+This page states how PACHA is tested: the layers of the safety net, the tool of each layer, the operation contract tests ([D-1119](decisions.md#rules-of-the-code)), the shape of each module's suite, the tests that gate a release and the rule for real data. The scenarios of the expanded use cases are the basis of the test cases, so they become the acceptance tests ([D-1047](decisions.md#rules-of-the-code)). [D-1047](decisions.md#rules-of-the-code) sets the layers, drawn from Robust Python, Part IV, and from the test layers of Architecture Patterns with Python. [D-1051](decisions.md#technology-of-the-modules) swaps tools that lack a recent release, [D-1046](decisions.md#technology-of-the-modules) gives the Rust code its own tests, [D-1105](decisions.md#rules-of-the-code) fixes the static checks, and [D-1107](decisions.md#repository-release-and-documents) keeps real files out of the repository. The Gherkin files of the six use cases of the main journey exist, one scenario per flow, and one test runs that journey on five computers ([D-1071](decisions.md#repository-release-and-documents)). Step definitions bind each scenario's steps to the operations they call, so a scenario reports pending until its operations have bodies ([D-1114](decisions.md#how-the-coding-runs), [D-1119](decisions.md#rules-of-the-code)). Contract tests under `tests/contracts/` check the boundaries between the window, the core, the models worker and the Rust loops, and fixtures under `tests/support/` give each test its own data, ports, random stream and clock ([D-1119](decisions.md#rules-of-the-code)).
 
 ## Background
 
@@ -53,6 +53,7 @@ The following table defines each term the page relies on. Tool and test names th
 | Pydantic | Pydantic 2, in strict mode, checks the data at every boundary of PACHA ([D-1047](decisions.md#rules-of-the-code)). | The shared kernel holds the Pydantic models of the record envelope, the verdict and the typed identifiers ([D-1050](decisions.md#technology-of-the-modules)). |
 | boundary contract test | A test of the messages or rules at a boundary between two parts that two tasks build apart, written before either part ([D-1119](decisions.md#rules-of-the-code)). | Each operation of the catalog must have exactly one address of the local API. |
 | audit hook | A function that Python calls at each audited event, such as the opening of a SQLite file or the bind of a socket, before the event takes place. | A guard refuses a bind to port 8000 before the socket takes the port. |
+| running core | The Python core of one computer, started as the window starts it, with its own data folder and launch key (S9 of [D-1061](decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). | The main journey starts five, one for each person. |
 | fake | An object that stands in for an outside service behind the service's protocol and keeps a simpler inside (C12 of [D-1066](decisions.md#rules-of-the-code)). | `FakeClock` gives the time that the test sets. |
 | CodeQL | GitHub's code scanning, which analyses the product's code and the tests on main and on every pull request. | Its first analysis of main reported a substring test of a URL and a bare SHA-256 of a password, both in tests. |
 
@@ -431,6 +432,35 @@ The core that `serve` starts reaches four outside services through `OutsideServi
 A journey's file looks like `{"notaries": [{"name": "Test notary A", "address": "http://127.0.0.1:41234/", "root": "a/root.pem"}], "time_servers": ["127.0.0.1:41235"]}`, and a service that the file leaves out keeps the release's value. Only a core that runs from the source reads the file: the installers carry the packed core alone (C46 to C48 of [D-1075](decisions.md#repository-release-and-documents)), and PyInstaller marks it as frozen, so no setting of an installed PACHA replaces a notary or a time source. `served_core` in `tests/support/outside.py` runs `serve` on a thread and gives the core's address, and `tests/integration/local_api/test_running_core.py` founds, synchronises and restarts through it. `test_running_core.py` also starts the core with a bundled rclone that is missing, that may not run or that ends at once, and the core still answers.
 
 A journey of the window that needs a running core starts `python -m tests.support.journey_core <folder>` in place of the window's own start. The program starts a network drive, two notaries and a time server that states the present, all in the journey's folder. It names them in the variables above and gives the core a keyring that keeps keys in memory. Then it runs the core's own entry, so the journey writes the launch key on the standard input and reads the port from the standard output. Electron starts no core outside an installation, so `e2e/signed-in-person.spec.ts` replaces the handler of the bridge's channel in the main process with a relay that sends each call to that core with the key. `tests/integration/local_api/test_journey_core.py` checks the services, the time server and a founding through the program, and the journey skips where `uv`, `rclone` or `openssl` is missing.
+
+## One test runs the main journey on five computers
+
+`tests/integration/local_api/test_main_journey.py` runs the main journey of [D-1071](decisions.md#repository-release-and-documents) through the local API. A founder, three annotators and one expert each work at a running core of their own. The cores share one drive that rclone serves as a local remote, two notaries and one time server. Every act calls an operation of the catalog, so the test writes no record itself and each rule exists once ([D-1047](decisions.md#rules-of-the-code)).
+
+The test follows these steps:
+
+1. The founder founds an invented organisation on a network drive ([UC-44](use-cases/UC-44.md)).
+2. Each member signs up, and the founder countersigns each key and grants each role ([UC-36](use-cases/UC-36.md)).
+3. The founder registers a survey, a camera, a deployment and a visit ([UC-13](use-cases/UC-13.md)). The founder then imports an invented card ([UC-14](use-cases/UC-14.md)).
+4. The founder cuts one batch, and each annotator takes it and answers its three sequences ([UC-06](use-cases/UC-06.md), [UC-01](use-cases/UC-01.md), [UC-02](use-cases/UC-02.md)).
+5. The expert takes the review batch of the flagged field and makes it Final ([UC-16](use-cases/UC-16.md)).
+6. The founder exports the Camtrap DP package of the Final fields, which `frictionless` validates ([UC-11](use-cases/UC-11.md)).
+
+`tests/support/running_cores.py` plays the computers. `playing(folder)` opens the shared services, `start(name)` starts a core with its own data folder and launch key, and `call` calls an operation by its catalog name. `finished_work` reads the list of background work until every task ended, because an export runs apart from the call. The test lists each notary 20 times, since a core rests each listed notary for 15 seconds after it asks it.
+
+At the end, each member's computer must give the same digest as the founder's for every module's file (QA-4). `tests/support/derived_state.py` names the parts that the comparison leaves out, and it compares every other table. The following table gives those parts:
+
+| Module's file | Left out | Why the record files give it to one computer only |
+| --- | --- | --- |
+| Annotation | `last_batch_size` | A coordinator's computer keeps the size that the coordinator used last ([D-498](decisions.md#phase-2-requirements-september-to-november-2026)). |
+| Synchronisation and membership | `clock_error`, `exchange_log`, `listing_mark`, `received_file`, `store_room`, `uploaded_medium` | Each computer measures its own clock and notes its own exchanges, listings, downloads, store counts and uploads. |
+| Synchronisation and membership | `organisation_folder` | A computer that signs up keeps the founder's first key there ([UC-44](use-cases/UC-44.md)). |
+| Synchronisation and membership | `full_name` and `contact` of `person` | No record carries them, so they stay where a person typed them ([D-770](decisions.md#phase-2-requirements-september-to-november-2026)). |
+| Field register | `location_name` and `position` of `station` | Only a coordinator's computer holds a station's exact place (QA-0, [D-354](decisions.md#privacy-and-storage)). |
+| Models and datasets | `classification_owed`, `fill_owed` | Each computer lists the work that it still owes the models. |
+| Desktop shell | `background_task`, `notice`, `progress_record`, `task_works_on` | The background work and the notices belong to one computer ([D-1059](decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). |
+
+The coordinator's queries `list_observation_fields` and `get_observation_field_by_name` answer 501 until their task builds them. The test therefore reads the identifiers of the default field «Tipo de observación» through the read-only view of the founder's file.
 
 ## Real data stays outside the repository
 

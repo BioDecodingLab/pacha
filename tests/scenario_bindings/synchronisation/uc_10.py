@@ -95,6 +95,15 @@ _FLOWS_WAITING: Final = {
         "task S3-FILES, which tells the coordinators about a rejected file, and the storage "
         "adapter naming the account that wrote a key registration"
     ),
+    "E4": (
+        "the notice that tells the authors and the coordinators of an expert's correction, which "
+        "no handler of the Desktop shell raises; FieldReopened is listed only for an exclusion "
+        "and a calibration"
+    ),
+    "E5": (
+        "a way to keep an answer waiting until the record it depends on arrives, and the notice "
+        "RecordMissing after a day, which no module writes"
+    ),
     "E30": (
         "the steps of a coordinator's new laptop, which no binding holds yet; its commands "
         "register_computer_key and revoke_computer_key exist"
