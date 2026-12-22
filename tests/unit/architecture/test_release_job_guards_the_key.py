@@ -5,19 +5,26 @@ C50 of D-1075). These tests read the workflow as text, as the neighbouring test 
 starts does, since pyproject.toml declares no YAML reader. They hold the rules that keep the key
 out of other jobs, out of logs and out of a candidate's run: one step reads the secret, the job
 runs only at a release tag, it installs no more than its group of packages and it caches nothing.
+Two more tests keep an excepted flaw out of every signed version (D-1114).
 """
 
+import ast
 import re
+import sys
+import tomllib
 from pathlib import Path
 
 import pytest
 
-WORKFLOW = Path(__file__).resolve().parents[3] / ".github" / "workflows" / "installers.yml"
+ROOT = Path(__file__).resolve().parents[3]
+WORKFLOW = ROOT / ".github" / "workflows" / "installers.yml"
 SECRET = "RELEASE_SIGNING_KEY"  # noqa: S105 -- the name of a GitHub secret, never its value.
 # A line that opens a job or a step: a job at two spaces under `jobs:`, a step as a list item.
 _JOB = re.compile(r"^  (?P<name>[A-Za-z_][\w-]*):\s*$")
 _STEP = re.compile(r"^      - ")
 _COMMIT = re.compile(r"@[0-9a-f]{40}\b")
+# Keys that let a step fail without stopping the job, or run after another step failed.
+_OUTLIVES_A_FAILURE = re.compile(r"^\s+(?:- )?(?:if|continue-on-error):", re.MULTILINE)
 # Commands that print the environment, or every command that runs, into the job's log.
 _PRINTS = re.compile(r"\b(printenv|set -x|set -o xtrace)\b|\becho\b|\benv\s*(\||$)")
 
@@ -102,6 +109,51 @@ def test_the_sign_job_installs_only_its_group_of_packages() -> None:
 
     assert "uv sync --frozen --only-group release" in text
     assert "uv sync --frozen\n" not in text
+
+
+def test_the_sign_job_refuses_an_excepted_flaw_before_it_reads_the_secret() -> None:
+    steps = ["\n".join(step) for step in _steps(_job("sign"))]
+    refusing = [i for i, step in enumerate(steps) if "-m tools.pip_audit_exceptions" in step]
+    signing = next(i for i, step in enumerate(steps) if SECRET in step)
+
+    assert len(refusing) == 1
+    # The option ends its line, so no «|| true» after it hides a refusal from the job.
+    assert re.search(r"--release audit-exceptions\.json$", steps[refusing[0]], re.MULTILINE)
+    assert refusing[0] < signing
+    assert not [step for step in steps if _OUTLIVES_A_FAILURE.search(step)]
+
+
+def _imported_names(module: Path) -> set[str]:
+    """Give each name that a module imports, with its dots, such as «tools.npm_lock.LockFile»."""
+    names: set[str] = set()
+    for node in ast.walk(ast.parse(module.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Import):
+            names.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            names.update(f"{node.module}.{alias.name}" for alias in node.names)
+    return names
+
+
+def test_the_refusal_imports_only_the_packages_that_the_sign_job_installs() -> None:
+    """Any other package is missing in the job, which would then stop at every release tag."""
+    groups = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    installed = {re.split(r"\W", package)[0] for package in groups["dependency-groups"]["release"]}
+    waiting, read, others = ["pip_audit_exceptions"], set[str](), set[str]()
+
+    while waiting:
+        module = waiting.pop()
+        read.add(module)
+        for name in _imported_names(ROOT / "tools" / f"{module}.py"):
+            package, _, rest = name.partition(".")
+            if package != "tools":
+                others.add(package)
+            elif (imported := rest.split(".")[0]) not in read:
+                waiting.append(imported)
+
+    # The filter reaches npm_registry only through npm_audit_exceptions, so the walk went on past
+    # the filter's own imports.
+    assert "npm_registry" in read
+    assert others - sys.stdlib_module_names <= installed
 
 
 def test_the_sign_job_prints_neither_the_environment_nor_its_commands() -> None:

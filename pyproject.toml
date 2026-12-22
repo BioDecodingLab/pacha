@@ -183,6 +183,12 @@ ignore = [
 # Every public module, class and function carries a Google docstring (C4 of D-1063).
 convention = "google"
 
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+# In every release of Pillow up to 13.0.0, a division or a modulo of ImageMath by -1 crashes the
+# process on one pixel value. audit-exceptions.json lets pip-audit pass that flaw only because
+# PACHA never calls ImageMath (D-1114), so the ban leaves together with that entry.
+"PIL.ImageMath".msg = "ImageMath can crash the process (GHSA-rr9w-vmjp-9cg9)."
+
 [tool.ruff.lint.mccabe]
 # Ruff's complexity rule replaces mccabe (ADR-0015, D-1051).
 max-complexity = 10

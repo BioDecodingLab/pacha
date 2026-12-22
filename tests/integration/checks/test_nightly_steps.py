@@ -225,6 +225,17 @@ def test_the_window_tests_draw_from_the_nights_first_seed() -> None:
     assert "SEED_VARIABLE = 'PACHA_FAST_CHECK_SEED';" in FAST_CHECK_SEED.read_text(encoding="utf-8")
 
 
+def test_the_nightly_audit_judges_the_python_packages_as_the_check_does() -> None:
+    # Both scripts call the one function of scripts/lib/advisories.sh, so an exception passes
+    # and lapses in the nightly run as it does in the check pip-audit (D-1114).
+    nightly = NIGHTLY_SCRIPT.read_text(encoding="utf-8")
+    lines = nightly.splitlines()
+
+    assert 'step pip-audit python_audit "$OUT"' in lines
+    assert ". scripts/lib/advisories.sh" in lines
+    assert "run pip-audit" not in nightly
+
+
 def test_the_installer_keeps_mutmut_in_the_project_environment() -> None:
     # A sync of the project's own environment without --inexact would remove the nightly group,
     # mutmut included, from under the mutation step that runs beside the installer. A sync that

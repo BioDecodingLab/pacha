@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# The queue in front of cargo-deny's advisory database, which scripts/check.sh and
-# scripts/nightly.sh both use.
+# The audits of the dependencies' published flaws that scripts/check.sh and scripts/nightly.sh
+# share: the queue in front of cargo-deny's advisory database, and python_audit, which runs
+# pip-audit and judges its report.
 #
 # cargo-deny keeps the database of known flaws in $CARGO_HOME/advisory-dbs, one copy that every
 # worktree on the computer shares. Each run locks that copy for its whole check, and a run that
@@ -89,4 +90,22 @@ with_fetch_retries() {
   done
   rm -f "$output"
   return "$status"
+}
+
+# Audit every locked package from PyPI, the tools' included, into the folder of the run's
+# reports, and judge each flaw with tools/pip_audit_exceptions.py: a flaw passes only while no
+# fixed release exists and audit-exceptions.json lists it (D-1114). Both scripts define `run`,
+# which starts a command in the project's environment.
+python_audit() {
+  local out=$1
+  # The Rust loops come from this repository, so they have no hash to require; cargo-deny
+  # audits their crates instead.
+  uv export --frozen --all-groups --format requirements-txt --no-emit-project --no-emit-local \
+    --quiet -o "$out/requirements.txt" || return 1
+  # pip-audit exits 1 on a flaw and on a failure of its own alike, so the filter gives the
+  # verdict. The report of an earlier run goes first: without a new one, the filter fails.
+  rm -f "$out/pip-audit.json"
+  run pip-audit -r "$out/requirements.txt" --disable-pip --require-hashes \
+    --progress-spinner off --format json --output "$out/pip-audit.json"
+  run python -m tools.pip_audit_exceptions audit-exceptions.json "$out/pip-audit.json"
 }

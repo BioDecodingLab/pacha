@@ -134,6 +134,12 @@ jobs:
       # runs beside the key (C26 of D-1066). The group «release» of pyproject.toml names them.
       - name: Install the packages that the signing needs
         run: uv sync --frozen --only-group release
+      # The checks let pip-audit pass a flaw that has no fixed release, but no signed version may
+      # carry one (D-1114).
+      - name: Refuse a version while a flaw of its packages is excepted
+        run: |
+          uv run --frozen --no-sync python -m tools.pip_audit_exceptions \
+            --release audit-exceptions.json
       # GitHub's encrypted secret RELEASE_SIGNING_KEY holds the private half in PEM form. Only this
       # step reads it, only through its environment, and the tool prints no part of it. A person
       # with admin rights stores the secret before the first release (docs/contributing.md).

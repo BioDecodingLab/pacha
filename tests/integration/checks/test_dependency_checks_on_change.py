@@ -24,7 +24,7 @@ from tests.support.throwaway_git import isolated_git_environment
 
 REPOSITORY = Path(__file__).resolve().parents[3]
 CHECK_SCRIPT = REPOSITORY / "scripts" / "check.sh"
-LIBRARIES = ("base.sh", "licences.sh", "window.sh")
+LIBRARIES = ("base.sh", "licences.sh", "advisories.sh", "window.sh")
 BASH = shutil.which("bash") or "bash"
 GIT = shutil.which("git") or "git"
 PYTHON_CHECKS = ("pip-audit", "pip-licenses")
@@ -34,10 +34,13 @@ EVERY_CHECK = PYTHON_CHECKS + WINDOW_CHECKS
 MAIN_FILES = (
     "uv.lock",
     "pyproject.toml",
+    "audit-exceptions.json",
     "rust/pyproject.toml",
     "scripts/check.sh",
+    "scripts/lib/advisories.sh",
     "scripts/lib/licences.sh",
     "scripts/lib/window.sh",
+    "tools/pip_audit_exceptions.py",
     "tools/npm_audit_exceptions.py",
     "tools/npm_lock.py",
     "tools/npm_registry.py",
@@ -48,17 +51,23 @@ MAIN_FILES = (
 )
 # Each stand-in logs the check that called it and its words, joined by spaces, since
 # window_licences joins its own words with «;». `run python -c` prints the MIT
-# text, which check_licences looks for in Peewee's licence file. A RECORD_FAILS of 1 fails the
-# printing of the record, as an unreadable exceptions file would.
+# text, which check_licences looks for in Peewee's licence file. A call through `run` or `uv`
+# fails when its words hold the text of FAILING, as the printing of an unreadable exceptions file
+# would.
 STAND_INS = """
 run() {
   local IFS=' '
   echo "$CHECK_NAME run $*" >>"$TOOL_LOG"
   if [ "$1 ${2-}" = "python -c" ]; then echo "$MIT_TEXT"; fi
-  if [ "${4-}" = --record ] && [ "$RECORD_FAILS" = 1 ]; then return 1; fi
+  if [ -n "$FAILING" ] && [[ "$*" == *"$FAILING"* ]]; then return 1; fi
   return 0
 }
-uv() { local IFS=' '; echo "$CHECK_NAME uv $*" >>"$TOOL_LOG"; }
+uv() {
+  local IFS=' '
+  echo "$CHECK_NAME uv $*" >>"$TOOL_LOG"
+  if [ -n "$FAILING" ] && [[ "$*" == *"$FAILING"* ]]; then return 1; fi
+  return 0
+}
 npm() { local IFS=' '; echo "$CHECK_NAME npm $*" >>"$TOOL_LOG"; }
 npx() { local IFS=' '; echo "$CHECK_NAME npx $*" >>"$TOOL_LOG"; }
 """
@@ -76,7 +85,11 @@ CHECK_FUNCTIONS = {
     "npm-audit": "check_npm_audit",
     "npm-licences": "check_npm_licences",
 }
-RECORD_COMMAND = "run python -m tools.npm_audit_exceptions --record window/audit-exceptions.json"
+# The command with which each skipped audit prints the record of its exceptions.
+RECORD_COMMANDS = {
+    "pip-audit": "run python -m tools.pip_audit_exceptions --record audit-exceptions.json",
+    "npm-audit": "run python -m tools.npm_audit_exceptions --record window/audit-exceptions.json",
+}
 
 # The program runs scripts/check.sh only on the node, which runs Linux (D-1119).
 pytestmark = pytest.mark.skipif(
@@ -113,7 +126,7 @@ def _definitions(script: str) -> str:
     """Give the parts of check.sh that the four checks need, in the script's order.
 
     The parts are the functions start, skip_when_unchanged, the four checks and the summary,
-    and the three arrays of inputs. Each opens at the first column and closes with a line that
+    and the four arrays of inputs. Each opens at the first column and closes with a line that
     holds only `}` or `)`.
     """
     names = (
@@ -128,6 +141,7 @@ def _definitions(script: str) -> str:
     parts = []
     for array in (
         "PYTHON_DEPENDENCY_INPUTS",
+        "PYTHON_AUDIT_INPUTS",
         "PYTHON_LICENCE_INPUTS",
         "WINDOW_DEPENDENCY_INPUTS",
     ):
@@ -196,17 +210,17 @@ class Throwaway:
         self.git("switch", "--quiet", "--create", "task/one")
         self.commit(changes, "feat: a branch")
 
-    def run_checks(self, *, record_fails: bool = False) -> ChecksRun:
+    def run_checks(self, *, failing: str = "") -> ChecksRun:
         """Run the four checks at once as check.sh starts them, then the summary.
 
         Args:
-            record_fails: True to fail the printing of the exceptions' record.
+            failing: Words of the tool calls that fail; without them, every call succeeds.
 
         Returns:
             The summary's status and lines, each check's status and the tools it called.
         """
         out = self.folder / "out"
-        out.mkdir()
+        out.mkdir(exist_ok=True)
         tool_log = self.folder / "tools.log"
         tool_log.touch()
         sources = [
@@ -228,7 +242,7 @@ class Throwaway:
         )
         environment = dict(self.environment) | {
             "TOOL_LOG": str(tool_log),
-            "RECORD_FAILS": "1" if record_fails else "0",
+            "FAILING": failing,
         }
         result = subprocess.run(  # noqa: S603 -- the test runs bash on check.sh's own functions.
             [BASH, "-uo", "pipefail", "-c", program],
@@ -264,8 +278,20 @@ class Throwaway:
         pytest.param({"window/package-lock.json": "{}\n"}, WINDOW_CHECKS, id="window-lock-file"),
         pytest.param({"window/package.json": "{}\n"}, WINDOW_CHECKS, id="window-package-file"),
         pytest.param({"window/audit-exceptions.json": None}, WINDOW_CHECKS, id="exceptions-gone"),
+        # pip-audit's filter reads its entries with npm audit's filter.
         pytest.param(
-            {"tools/npm_audit_exceptions.py": "x = 1\n"}, WINDOW_CHECKS, id="exceptions-filter"
+            {"tools/npm_audit_exceptions.py": "x = 1\n"},
+            ("pip-audit", *WINDOW_CHECKS),
+            id="exceptions-filter",
+        ),
+        pytest.param({"audit-exceptions.json": None}, ("pip-audit",), id="python-exceptions-gone"),
+        pytest.param(
+            {"tools/pip_audit_exceptions.py": "x = 1\n"},
+            ("pip-audit",),
+            id="python-exceptions-filter",
+        ),
+        pytest.param(
+            {"scripts/lib/advisories.sh": "true\n"}, ("pip-audit",), id="python-audit-script"
         ),
         pytest.param({"tools/npm_lock.py": "x = 1\n"}, WINDOW_CHECKS, id="filter-lock-module"),
         pytest.param(
@@ -338,21 +364,83 @@ def test_the_summary_prints_each_skip_with_its_reason_and_passes(tmp_path: Path)
         ), run.summary
 
 
-def test_a_skipped_npm_audit_still_prints_the_record_of_the_exceptions(tmp_path: Path) -> None:
+@pytest.mark.parametrize("audit", RECORD_COMMANDS)
+def test_a_skipped_audit_still_prints_the_record_of_its_exceptions(
+    tmp_path: Path, audit: str
+) -> None:
     throwaway = Throwaway(tmp_path)
     throwaway.branch({"docs/guide.md": "a new page\n"})
 
     run = throwaway.run_checks()
 
-    assert run.tools["npm-audit"] == [RECORD_COMMAND]
-    assert run.statuses["npm-audit"] == "skipped"
+    assert run.tools[audit] == [RECORD_COMMANDS[audit]]
+    assert run.statuses[audit] == "skipped"
 
 
-def test_a_skipped_check_that_fails_its_record_fails_the_run(tmp_path: Path) -> None:
+@pytest.mark.parametrize("audit", RECORD_COMMANDS)
+def test_a_skipped_audit_that_fails_its_record_fails_the_run(tmp_path: Path, audit: str) -> None:
     throwaway = Throwaway(tmp_path)
     throwaway.branch({"docs/guide.md": "a new page\n"})
 
-    run = throwaway.run_checks(record_fails=True)
+    run = throwaway.run_checks(failing="--record")
 
-    assert run.statuses["npm-audit"] == "failed"
+    assert run.statuses[audit] == "failed"
     assert run.exit_status == 1
+
+
+@pytest.mark.parametrize(
+    ("failing", "status"),
+    [
+        pytest.param("pip-audit -r", "passed", id="pip-audit-finds-an-excepted-flaw"),
+        pytest.param("tools.pip_audit_exceptions audit-", "failed", id="the-filter-refuses"),
+    ],
+)
+def test_the_filter_alone_gives_the_verdict_of_pip_audit(
+    tmp_path: Path, failing: str, status: str
+) -> None:
+    throwaway = Throwaway(tmp_path)
+    throwaway.branch({"uv.lock": "a new lock\n"})
+
+    run = throwaway.run_checks(failing=failing)
+
+    assert run.statuses["pip-audit"] == status
+
+
+def test_pip_audit_fails_without_an_audit_when_uv_exports_no_list_of_packages(
+    tmp_path: Path,
+) -> None:
+    throwaway = Throwaway(tmp_path)
+    throwaway.branch({"uv.lock": "a new lock\n"})
+
+    run = throwaway.run_checks(failing="export --frozen")
+
+    assert run.statuses["pip-audit"] == "failed"
+    assert [call.split()[:2] for call in run.tools["pip-audit"]] == [["uv", "export"]]
+
+
+def test_the_filter_judges_a_new_report_on_every_locked_package_and_never_an_earlier_one(
+    tmp_path: Path,
+) -> None:
+    """pip-audit fails alike on a flaw and on its own failure, which leaves no new report."""
+    throwaway = Throwaway(tmp_path)
+    throwaway.branch({"uv.lock": "a new lock\n"})
+    earlier = tmp_path / "out" / "pip-audit.json"
+    earlier.parent.mkdir()
+    earlier.write_text("{}", encoding="utf-8")
+
+    run = throwaway.run_checks()
+
+    assert run.tools["pip-audit"] == [
+        # Without --all-groups, the audit would leave out the tools of the groups that uv does
+        # not install by default, such as mutmut and PyInstaller.
+        (
+            "uv export --frozen --all-groups --format requirements-txt --no-emit-project"
+            f" --no-emit-local --quiet -o {earlier.parent}/requirements.txt"
+        ),
+        (
+            f"run pip-audit -r {earlier.parent}/requirements.txt --disable-pip --require-hashes"
+            f" --progress-spinner off --format json --output {earlier}"
+        ),
+        f"run python -m tools.pip_audit_exceptions audit-exceptions.json {earlier}",
+    ]
+    assert not earlier.exists()

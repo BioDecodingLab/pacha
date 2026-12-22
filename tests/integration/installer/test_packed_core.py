@@ -2,10 +2,11 @@
 
 The core refuses every call without the launch key and answers the right key from the Desktop
 shell's file (S9 of D-1061). Its folder carries FFmpeg under the LGPL, no GPL encoder and no
-training pack (C49 of D-1075, TC-2), the licences of the LGPL libraries travel beside it, and
-rclone runs beside it (D-263). The script sets PACHA_PACKED_CORE; the other test runs leave
-these tests out by their marker. The same tests run on Linux, Windows and macOS, wherever a
-version tag builds an installer (D-1104).
+training pack (C49 of D-1075, TC-2), and leaves out the module of Pillow that holds a flaw
+(D-1114). The licences of the LGPL libraries travel beside it, and rclone runs beside it
+(D-263). The script sets PACHA_PACKED_CORE; the other test runs leave these tests out by their
+marker. The same tests run on Linux, Windows and macOS, wherever a version tag builds an
+installer (D-1104).
 """
 
 import json
@@ -111,6 +112,15 @@ def test_the_packed_core_carries_no_gpl_library_no_training_pack_and_no_build_to
 
     assert not [name for name in names if name.removeprefix("lib").startswith(_GPL_LIBRARIES)]
     assert not [name for name in names if name in _TRAINING_PACK + _BUILD_TOOLS]
+
+
+def test_the_packed_core_leaves_out_the_flawed_module_of_pillow(packed_core: Path) -> None:
+    """The entry of Pillow's flaw in audit-exceptions.json says that PACHA never reaches it."""
+    names = [path.name for path in packed_core.parent.rglob("*")]
+
+    # Pillow's main module shows that the search reads the folder that would hold the other one.
+    assert [name for name in names if name.startswith("_imaging.")]
+    assert not [name for name in names if name.startswith("_imagingmath")]
 
 
 def test_the_ffmpeg_that_the_core_carries_is_built_under_the_lgpl(packed_core: Path) -> None:
