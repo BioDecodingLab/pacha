@@ -1,0 +1,12 @@
+{
+  "exceptions": [
+    {
+      "advisory": "GHSA-rr9w-vmjp-9cg9",
+      "package": "pillow",
+      "reason": "A division or a modulo of Pillow's ImageMath by -1 crashes the process on one 32-bit pixel value, and no release of Pillow is free of it. Neither PACHA nor a package that it ships calls ImageMath, and Ruff refuses the import in PACHA's code. Pillow names 13.1.0, due on 2 January 2027, as the fixed release.",
+      "issue": 908,
+      "added": "2026-12-22",
+      "lapses": "2027-01-09"
+    }
+  ]
+}

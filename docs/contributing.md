@@ -163,6 +163,7 @@ An installed PACHA accepts only versions that its own public half checks. A new 
 
 The following rules govern the job:
 
+- The job refuses every version while `audit-exceptions.json` lists a flaw that pip-audit may pass, so no signed version carries one ([D-1114](decisions.md#how-the-coding-runs)). Lock the fixed release and remove the entry before the release tag.
 - Only one step reads the secret, and it reads it through an environment variable, so no argument or log line holds it. The tool prints no part of the key, and a test runs it over invented keys to show that.
 - The tool refuses to sign when the secret is not the key whose public half the repository holds, so a wrong secret fails the job before any record exists.
 - The tool reads each record back as PACHA reads it and checks the signature with the public half, so a record that PACHA would refuse never leaves the job.

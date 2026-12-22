@@ -124,15 +124,6 @@ mutation() {
   run python -m tools.mutation_score mutants
 }
 
-audit() {
-  # The Rust loops come from this repository, so they have no hash to require; the step
-  # rust-audit checks their crates.
-  uv export --frozen --all-groups --format requirements-txt --no-emit-project --no-emit-local \
-    --quiet -o "$OUT/requirements.txt" || return 1
-  run pip-audit -r "$OUT/requirements.txt" --disable-pip --require-hashes \
-    --progress-spinner off
-}
-
 RUST=rust/Cargo.toml
 # The date matches FUZZ_TOOLCHAIN in scripts/install-rust-tools.sh.
 FUZZ_TOOLCHAIN=nightly-2026-11-10
@@ -205,7 +196,7 @@ step_beside mutation mutation
 step "tests-seed-$FIRST_SEED" tests_with_seed "$FIRST_SEED"
 step "tests-seed-$SECOND_SEED" tests_with_seed "$SECOND_SEED"
 step benchmarks benchmarks
-step pip-audit audit
+step pip-audit python_audit "$OUT"
 step rust-tests rust_tests
 step rust-fuzz rust_fuzz
 step rust-mutation rust_mutation

@@ -228,19 +228,23 @@ check_tests() {
 PYTHON_DEPENDENCY_INPUTS=(uv.lock pyproject.toml scripts/lib/licences.sh scripts/check.sh)
 # pip-licenses also reads the licence of the Rust loops' package, which rust/pyproject.toml
 # declares and uv rebuilds whenever that file changes. pip-audit leaves the loops out, as
-# check_audit says, so a branch that changes only that file runs pip-licenses alone.
+# python_audit says, so a branch that changes only that file runs pip-licenses alone.
 PYTHON_LICENCE_INPUTS=("${PYTHON_DEPENDENCY_INPUTS[@]}" rust/pyproject.toml)
 
+# pip-audit also reads the exceptions that the coordinator's ruling of 22 December 2026 allows
+# (D-1114), the filter that judges them, the module that reads their entries, and the script
+# that holds python_audit.
+PYTHON_AUDIT_INPUTS=(
+  "${PYTHON_DEPENDENCY_INPUTS[@]}" audit-exceptions.json tools/pip_audit_exceptions.py
+  tools/npm_audit_exceptions.py scripts/lib/advisories.sh
+)
+
 check_audit() {
-  if skip_when_unchanged "${PYTHON_DEPENDENCY_INPUTS[@]}"; then
-    return 0
+  if skip_when_unchanged "${PYTHON_AUDIT_INPUTS[@]}"; then
+    run python -m tools.pip_audit_exceptions --record audit-exceptions.json
+    return
   fi
-  # The Rust loops come from this repository, so they have no hash to require; cargo-deny
-  # audits their crates instead.
-  uv export --frozen --all-groups --format requirements-txt --no-emit-project --no-emit-local \
-    --quiet -o "$OUT/requirements.txt" || return 1
-  run pip-audit -r "$OUT/requirements.txt" --disable-pip --require-hashes \
-    --progress-spinner off
+  python_audit "$OUT"
 }
 
 # Reads the licence file of a package of UNNAMED_LICENCES, which scripts/lib/licences.sh lists.

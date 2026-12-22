@@ -96,7 +96,8 @@ class ExceptedAdvisory(BaseModel):
 
     Attributes:
         advisory: The advisory's GitHub identifier.
-        package: The npm package that the advisory flags.
+        package: The package that the advisory flags: one of npm here, one of PyPI in the file
+            that tools/pip_audit_exceptions.py judges.
         reason: Why the advisory may pass, in words.
         issue: The number of the issue that tracks the advisory.
         added: The day the entry was added or last renewed.
@@ -563,6 +564,28 @@ def _fixed_releases(advisory: Advisory, requirer: Requirer, releases: Sequence[s
     ]
 
 
+def verdict_on(label: str, entry: ExceptedAdvisory, cause: str | None) -> Verdict:
+    """Give the verdict on an advisory that the exceptions file lists.
+
+    Args:
+        label: The advisory and its package, as the check's log names them.
+        entry: The advisory's entry in the exceptions file.
+        cause: Why the advisory fails although the file lists it, or None when it passes.
+
+    Returns:
+        The cause when the advisory fails, or its lapse date, issue and reason when it passes.
+    """
+    if cause is not None:
+        return Verdict(passed=False, line=f"{label} fails: {cause}")
+    return Verdict(
+        passed=True,
+        line=(
+            f"{label} passes until {entry.lapses.isoformat()}, tracked in issue"
+            f" #{entry.issue}: {entry.reason}"
+        ),
+    )
+
+
 def _why_it_fails(
     advisory: Advisory,
     entry: ExceptedAdvisory,
@@ -607,15 +630,7 @@ def judge(
     if entry is None:
         return Verdict(passed=False, line=f"{label} fails: no exception lists it: {advisory.title}")
     cause = _why_it_fails(advisory, entry, shipped_pass=shipped_pass, today=today, sources=sources)
-    if cause is not None:
-        return Verdict(passed=False, line=f"{label} fails: {cause}")
-    return Verdict(
-        passed=True,
-        line=(
-            f"{label} passes until {entry.lapses.isoformat()}, tracked in issue"
-            f" #{entry.issue}: {entry.reason}"
-        ),
-    )
+    return verdict_on(label, entry, cause)
 
 
 def check(
@@ -722,6 +737,22 @@ def record_line(entry: ExceptedAdvisory) -> str:
     )
 
 
+def entries_or_complaint(exceptions: Path) -> tuple[ExceptedAdvisory, ...] | None:
+    """Read the exceptions file, or print why it cannot be read.
+
+    Args:
+        exceptions: The exceptions file.
+
+    Returns:
+        The entries, or None after the complaint.
+    """
+    try:
+        return read_exceptions(exceptions.read_text(encoding="utf-8"))
+    except (OSError, ValidationError) as error:
+        _print(f"cannot read the exceptions file: {error}")
+        return None
+
+
 def print_record(exceptions: Path) -> int:
     """Print the dated record of the exceptions file, one line per entry, without an audit.
 
@@ -734,10 +765,8 @@ def print_record(exceptions: Path) -> int:
     Returns:
         0 when the file reads, 1 otherwise.
     """
-    try:
-        entries = read_exceptions(exceptions.read_text(encoding="utf-8"))
-    except (OSError, ValidationError) as error:
-        _print(f"cannot read the exceptions file: {error}")
+    entries = entries_or_complaint(exceptions)
+    if entries is None:
         return 1
     if not entries:
         _print("the exceptions file lists no advisory")
