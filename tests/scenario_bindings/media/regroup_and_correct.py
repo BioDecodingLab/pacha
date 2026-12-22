@@ -11,10 +11,26 @@ import datetime as dt
 import uuid
 from typing import Final
 
+import pytest
+
 from pacha.media.domain import Card
-from pacha.shared_kernel.dtos import ClockCheck, ControlPhotoTime, ModelInUse, SequenceSummary
-from pacha.shared_kernel.identifiers import ModelId, ObservationFieldId, SequenceId
+from pacha.media.errors import SequencesBlockRegroup
+from pacha.shared_kernel.dtos import (
+    ClockCheck,
+    ControlPhotoTime,
+    MediaMoveWarning,
+    ModelInUse,
+    SequenceSummary,
+)
+from pacha.shared_kernel.identifiers import (
+    BatchId,
+    MediaId,
+    ModelId,
+    ObservationFieldId,
+    SequenceId,
+)
 from tests.contract_bindings.media.correct_clock import CONTROL, retrieval
+from tests.contract_bindings.media.move_media import TARGET, TARGET_VISIT
 from tests.support.media_world import (
     RETRIEVAL,
     FakeCardWork,
@@ -32,6 +48,7 @@ _DEER_GAP: Final = 45
 _VISIT_GAP: Final = 400
 _FAST: Final = dt.timedelta(hours=1)
 _FIRST: Final = local(2025, 10, 20, 8, 0)
+_BATCH: Final = BatchId(uuid.UUID(int=603))
 _DETECTOR: Final = ModelInUse(
     model=ModelId(uuid.UUID(int=601)),
     name="Invented detector",
@@ -64,15 +81,17 @@ def _bursts() -> dict[str, bytes]:
 
 @dataclasses.dataclass
 class RegroupAndCorrect:
-    """The cards of UC-14 V8 and V14 and what their steps keep between them.
+    """The cards of UC-14 V8, V12, V14 and E12 and what their steps keep between them.
 
     Attributes:
         world: The office computer's world.
         check: The clock check that she opens before the correction (UC-14 V14.1).
+        selected: The media that she selects to move (UC-14 V12).
     """
 
     world: MediaWorld
     check: ClockCheck | None = None
+    selected: set[MediaId] = dataclasses.field(default_factory=set)
 
     def import_split_visits(self) -> None:
         """Import CAM06_R5 at 30 seconds, which splits each deer visit in two (UC-14 V8)."""
@@ -93,6 +112,93 @@ class RegroupAndCorrect:
             self.world.coordinator, Card.id_of("CAM06_R5")
         )
         assert not blocked, "a sequence of the card carries answers or sits in a batch"
+
+    def import_held(self, card: str, sequences: int, *, answered: int) -> None:
+        """Import a card of lone photos and hold its first sequences by answers.
+
+        Args:
+            card: The card's label.
+            sequences: The sequences of the card, one photo each.
+            answered: The sequences that an answer holds, as Annotation's records say.
+        """
+        self.world.source.add_card(f"/cards/{card}", burst(_FIRST, [_VISIT_GAP] * (sequences - 1)))
+        self.world.import_card(f"/cards/{card}")
+        self.world.shell.later()
+        held = self._card_sequences()
+        assert len(held) == sequences, f"the card made {len(held)} sequences, not {sequences}"
+        for sequence in held[:answered]:
+            self.world.hold("Answer", sequence)
+
+    def hold_in_batch(self, count: int) -> None:
+        """Put the last sequences of the card, which no answer holds, in one open batch.
+
+        Args:
+            count: The sequences of the open batch (UC-14 V12).
+        """
+        for sequence in self._card_sequences()[-count:]:
+            self.world.hold("BatchMembership", sequence, batch=str(_BATCH))
+
+    def _card_sequences(self) -> list[SequenceId]:
+        """Give the sequences of the only card imported, in one order at every read."""
+        return [
+            SequenceId(uuid.UUID(sequence))
+            for sequence in sorted({row.sequence for row in self.world.card_media()})
+        ]
+
+    def refuse_regroup(self, card: str, seconds: int) -> None:
+        """Try to regroup a card whose sequences carry answers, which PACHA refuses (UC-14 E12).
+
+        Args:
+            card: The card's label.
+            seconds: The new grouping interval.
+        """
+        with pytest.raises(SequencesBlockRegroup):
+            self.world.service.regroup_sequences(
+                self.world.coordinator, Card.id_of(card), dt.timedelta(seconds=seconds)
+            )
+
+    def answered_listed(self, card: str, count: int) -> bool:
+        """Check the sequences that block the regrouping, each held by its answers (UC-14 E12.1).
+
+        Args:
+            card: The card's label.
+            count: The sequences that the step names.
+
+        Returns:
+            Whether the list holds exactly that many, all answered and in no batch.
+        """
+        blocked = self.world.service.list_sequences_blocking_regroup(
+            self.world.coordinator, Card.id_of(card)
+        )
+        return len(blocked) == count and all(
+            each.carries_answers and each.open_batch is None for each in blocked
+        )
+
+    def select_to_move(self) -> None:
+        """Select the media of card CAM06_R5 and the other deployment (UC-14 V12.1)."""
+        self.world.reads.taking[TARGET, Card.id_of("CAM06_R5")] = TARGET_VISIT
+        self.selected = {MediaId(uuid.UUID(row.id)) for row in self.world.card_media()}
+
+    def warned(self, answered: int, in_batch: int) -> bool:
+        """Read what PACHA tells her before the move, and compare both counts (UC-14 V12.1).
+
+        Args:
+            answered: The sequences with answers that the step names.
+            in_batch: The sequences in an open batch that the step names.
+
+        Returns:
+            Whether the warning holds both.
+        """
+        warning = self.world.service.get_media_move_warning(
+            self.world.coordinator, self.selected, TARGET
+        )
+        return warning == MediaMoveWarning(
+            sequences_with_answers=answered, sequences_in_open_batches=in_batch
+        )
+
+    def confirm_move(self) -> None:
+        """Move the selected media to the other deployment (UC-14 V12.2)."""
+        self.world.service.move_media(self.world.coordinator, self.selected, TARGET)
 
     def run_in_progress(self) -> None:
         """Give the card's models' run an invented detector, as Models and datasets lists it.

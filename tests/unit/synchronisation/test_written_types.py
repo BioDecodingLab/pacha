@@ -97,3 +97,10 @@ def test_a_licence_record_has_the_writers_of_the_organisation() -> None:
     # The founder writes the organisation in the founding file, and a coordinator changes its
     # default licences later (UC-11 V4), so the arrival check admits no other author.
     assert WRITERS["LicenceRecord"] == ("found_organisation", "set_default_licences")
+
+
+def test_a_held_field_counts_from_the_review_partition_and_from_the_experts_escalation() -> None:
+    # The contracts of accept_partition and change_batch list the ReviewBatch alone, so without
+    # the holdings' own writers every computer would refuse the doubtful fields of a review batch
+    # that a coordinator cut (UC-06 main.3).
+    assert set(WRITERS["HeldField"]) == {"accept_partition", "change_batch", "escalate_fields"}

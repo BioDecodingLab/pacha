@@ -106,6 +106,11 @@ _PROTECTION: Final = (
     "the move's later steps read the station's protection (D-949), the generalised position "
     "and the models' new run, which the adapters of ChangeViews and CardWork do not read yet"
 )
+_MOVE_RESULT: Final = (
+    "get_media_move_result reads the station's protection (D-949) and the dataset versions' "
+    "marks through ChangeViews, whose adapter in pacha.media.change_views raises "
+    "NotImplementedError"
+)
 _MODELS_RESTART: Final = (
     "the models' run that restarts on regrouped sequences belongs to Models and datasets "
     "(issue 228), which no merged task builds"
@@ -120,10 +125,6 @@ _CARD_RESULT: Final = (
 _PROVIDER_COPY: Final = (
     "the copy inside the storage provider and Drive's daily limit wait for a later task "
     "(MI29 in docs/design/media.md)"
-)
-_ANSWERS: Final = (
-    "the answers and the open batch of the scenario come from Annotation's records, which "
-    "task E1 arranges for UC-14 V12 and E12"
 )
 _SHARING: Final = (
     "a storage provider's refusal needs its client, which no task has built yet (MR6 in "
@@ -267,8 +268,25 @@ class ImportScenarioWorld:
         return [
             (r"the 2,106 files of card CAM03_R3 are recorded", self._recorded_card),
             (r"from the models alone$", lambda _s, _m: _pending(_CARD_RESULT)),
-            (r"212 sequences of card CAM13_R4 carry answers", lambda _s, _m: _pending(_ANSWERS)),
-            (r"card CAM06_R5 was imported into CAM04's", lambda _s, _m: _pending(_ANSWERS)),
+            (
+                r"^(\d+) sequences of card CAM13_R4 carry answers$",
+                # Some sequences carry no answer, so the list must tell the two kinds apart.
+                lambda _s, m: self.later.import_held(
+                    "CAM13_R4", int(m[1]) + 40, answered=int(m[1])
+                ),
+            ),
+            # The next step gives the sequences of this card, so that step imports it.
+            (r"card CAM06_R5 was imported into CAM04's", _none),
+            (
+                r"of its (\d+) sequences, (\d+) carry answers",
+                lambda _s, m: self.later.import_held("CAM06_R5", int(m[1]), answered=int(m[2])),
+            ),
+            (
+                r"another (\d+) sequences sit in the open batch of Bruno",
+                lambda _s, m: self.later.hold_in_batch(int(m[1])),
+            ),
+            # The scenario waits at the move's result before any step reads the dataset marks.
+            (r"a dataset version already holds some of the card's sequences", _none),
             (r"are not shared with Greta's account", lambda _s, _m: _pending(_SHARING)),
             (r"left 37 files that failed their check", lambda _s, _m: self._cut_short()),
             (
@@ -637,7 +655,15 @@ class ImportScenarioWorld:
             ),
             (r"gives card CAM03_R3 again$", lambda _: self._give_recorded()),
             (r"gives card CAM05_R4 again$", lambda _: self.again.give_again()),
-            (r"^Greta confirms$", lambda _: world.import_card(self.folder)),
+            (r"^Greta confirms$", self._confirm),
+            (
+                r"moves the card's media to CAM06's deployment",
+                lambda _: self.later.select_to_move(),
+            ),
+            (
+                r"tries to regroup card CAM13_R4 with (\d+) seconds",
+                self._regroup_refused,
+            ),
             (r"^Greta cancels the import$", _none_step),
             (r"Greta gives the card again$", self._give_again),
             (r"imports card CAM04_R6", lambda _: self._import_refused()),
@@ -783,6 +809,20 @@ class ImportScenarioWorld:
         )
         self._preview(plain_request(self.folder, arrival_photo_answers=(answer,)))
 
+    def _confirm(self, step: Step) -> None:
+        """Confirm what she was shown: the move of UC-14 V12, or else the import."""
+        if step.flow == "V12":
+            self.later.confirm_move()
+        else:
+            self.world.import_card(self.folder)
+
+    def _regroup_refused(self, step: Step) -> None:
+        """Try the regrouping that the answers block, keeping what it must leave (UC-14 E12)."""
+        self.before = self.world.snapshot()
+        found = re.search(r"with (\d+) seconds", step.text)
+        assert found is not None, "the step names the interval"
+        self.later.refuse_regroup("CAM13_R4", int(found[1]))
+
     def then(self, step: Step) -> bool:
         """Tell whether the step's claim holds, reading through the queries and the rows."""
         if step.flow in RESTORE_FLOWS:
@@ -823,6 +863,18 @@ class ImportScenarioWorld:
             ),
             (r"measures the card's share of night media again", lambda _: _pending_claim(_NIGHT)),
             (r"^nothing changes$", lambda _: self.world.snapshot() == self.before),
+            (
+                r"lists the (\d+) sequences that carry answers",
+                lambda m: self.later.answered_listed("CAM13_R4", int(m[1])),
+            ),
+            (
+                r"says that (\d+) sequences carry answers and (\d+) sit in an open batch",
+                lambda m: self.later.warned(int(m[1]), int(m[2])),
+            ),
+            (
+                r"makes station CAM06 protected before the move shows, so",
+                lambda _: _pending_claim(_MOVE_RESULT),
+            ),
             (
                 r"^PACHA copies nothing$",
                 lambda _: not world.store.copies and not world.card_media(),
