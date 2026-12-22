@@ -341,7 +341,7 @@ def founding_world(  # noqa: PLR0913  # pylint: disable=too-many-arguments,too-m
             activity=activity,
             # The queries read this computer's records that have not arrived from the outbox
             # and the module's file, as the composed core does (D-1091).
-            waiting=ThisComputersWaiting(own, out, FolderList((SHARED,)), secrets),
+            waiting=ThisComputersWaiting(own, out, FolderList((SHARED,))),
         )
         yield FoundingWorld(
             folder,

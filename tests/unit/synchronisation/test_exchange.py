@@ -294,6 +294,26 @@ def test_a_store_that_cannot_be_reached_ends_the_exchange_without_an_error(
         ]
 
 
+def test_an_exchange_that_cannot_reach_the_store_hands_no_waiting_record_to_the_modules_again(
+    tmp_path: Path,
+) -> None:
+    with world_in(tmp_path) as world:
+        iker = world.computer("iker")
+        iker.append(2)
+        world.store.unreachable = True
+
+        for _ in range(2):
+            iker.synchronise(REQUEST)
+        while_offline = len(iker.collector.handled)
+        world.store.unreachable = False
+        iker.synchronise(REQUEST)
+
+        # A season's waiting answers would otherwise hold the core's one thread at each attempt
+        # of a computer in the field (D-379).
+        assert while_offline == 0
+        assert [arrival is None for _, arrival in iker.collector.handled] == [False, False]
+
+
 def test_the_exchange_is_listed_as_background_work_that_finishes(tmp_path: Path) -> None:
     with world_in(tmp_path) as world:
         iker = world.computer("iker")

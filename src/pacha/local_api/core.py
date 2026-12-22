@@ -310,13 +310,12 @@ def _bus_of(
     exchange: ExchangeServices,
     own: OwnFile,
     outbox: RecordOutbox,
-    secrets: SecretStore,
 ) -> RecordBus:
     """Make the bus over the history that the ports give, or over the exchange's own history."""
     arrived = ArrivalHistory(own) if ports.arrived is None else ports.arrived
     waiting = ports.waiting
     if waiting is None:
-        waiting = ThisComputersWaiting(own, outbox, exchange.folders, secrets)
+        waiting = ThisComputersWaiting(own, outbox, exchange.folders)
     return RecordBus(arrived, waiting)
 
 
@@ -549,9 +548,7 @@ class Core:  # pylint: disable=too-many-instance-attributes  # One per part that
             with suppress(TimeSourceError):
                 signed.exchange.time.check()
             # The bus reads the history from Synchronisation's own file (D-1057, D-1091).
-            bus = _bus_of(
-                signed.ports, signed.exchange, files[Module.SYNCHRONISATION], outbox, signed.secrets
-            )
+            bus = _bus_of(signed.ports, signed.exchange, files[Module.SYNCHRONISATION], outbox)
             for module, subscriber in _subscribers(people).items():
                 bus.subscribe(subscriber(files[module]).subscriber)
             # Every module lists its long work through the shell's file, which only the shell's

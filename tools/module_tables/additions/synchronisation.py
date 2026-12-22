@@ -28,6 +28,11 @@ _LISTING: Final = (
     "since this computer's last listing, from the storage's list of changes (UC-10 main.2)"
 )
 
+_ANSWER_COPIES: Final = (
+    "task S12-COPY under D-1114: signed copies move a field's earlier answers when its readers "
+    "change (UC-43 V7.4, UC-10 V7), and the design leaves the copy's rows to the code"
+)
+
 ADDITIONS: Final[tuple[Addition, ...]] = (
     # The row outlives the receiving turn, so a turn cut short, or a record judged again, still
     # leaves the next turn to take from the store each file whose record does not count (D-694).
@@ -39,6 +44,27 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
             required("record", "TEXT", "RecordId: the Bundle record whose bundle delivered it"),
         ),
         key=("path",),
+    ),
+    # One row per answer copy that arrived, which lets the history hand on the answer at the
+    # answer's own place whatever order the copy and the original came in (D-694).
+    Addition(
+        "carried_answer",
+        _ANSWER_COPIES,
+        (
+            required("copy", "TEXT", "RecordId: the answer copy that carries the answer"),
+            required("identifier", "TEXT", "RecordId: the carried answer"),
+            required("type", "TEXT", "the carried record's type"),
+            required("version", "INTEGER", "int: the carried record's format version"),
+            required("author", "TEXT", "PersonId: who answered"),
+            required("key", "TEXT", "ComputerKeyId: the key that the answer names"),
+            required("time", "TEXT", "DateTime: when the person answered"),
+            optional("superseded_record", "TEXT", "RecordId: the version that it replaces"),
+            required("body", "TEXT", "the answer's body as the JSON of its line"),
+            required("arrived_at", "TEXT", "DateTime (D-371): when the answer itself arrived"),
+            required("line", "TEXT", "Fingerprint: the SHA-256 of the answer's line (D-1092)"),
+        ),
+        key=("copy",),
+        indexes=(("identifier",),),
     ),
     # Media's record of a card file notes its card, and the upload reads only the noted
     # cards, so a season whose files are all up costs the exchange no read (D-1056, D-379).
@@ -81,6 +107,18 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         ),
         key=("record",),
     ),
+    # The copies that this computer wrote, which its own files bring back only once they are
+    # stamped, so an exchange before then writes no second copy (C52 of D-1079). A row names the
+    # line, since two records may reuse one identifier and each needs a copy of its own (UC-10 E17).
+    Addition(
+        "copied_answer",
+        _ANSWER_COPIES,
+        (
+            required("line", "TEXT", "Fingerprint: the answer's line that this computer copied"),
+            required("folder", "TEXT", "the folder of the copy"),
+        ),
+        key=("line", "folder"),
+    ),
     # Each Person record that gives a display name keeps one row with its place in the record
     # series, so that of two equal names the one whose record comes first counts on every
     # computer (D-933, D-1091). A refused record keeps its row, marked refused, so that handing
@@ -113,6 +151,31 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
             required("outcome", "TEXT", "ExchangeOutcome"),
             optional("reason", "TEXT", "Optional[str]: why the exchange stopped"),
         ),
+    ),
+    # The versions of the observation fields as their records state them. Each act that changed a
+    # field's readers names the key of the computer that copies the field's answers for it.
+    Addition(
+        "field_readers",
+        _ANSWER_COPIES,
+        (
+            required("record", "TEXT", "RecordId: the version's ObservationField record"),
+            required("field", "TEXT", "ObservationFieldId: the field"),
+            optional("readers", "TEXT", "FieldReaders: who may read it; none for a deletion"),
+            required("number", "INTEGER", "int: the version's number"),
+            required("author", "TEXT", "PersonId: the coordinator who signed the version"),
+            required("computer_key", "TEXT", "ComputerKeyId: the key that signed it"),
+            optional("arrival_stamp", "TEXT", "DateTime (D-371); none while it waits"),
+        ),
+        key=("record",),
+        indexes=(("field",),),
+    ),
+    # The fields whose answers the next exchange looks at. No handler may write records, so the
+    # handlers note the field and the exchange writes the copies.
+    Addition(
+        "field_to_move",
+        _ANSWER_COPIES,
+        (required("field", "TEXT", "ObservationFieldId: a field that may lack answer copies"),),
+        key=("field",),
     ),
     Addition(
         "founding_record",
@@ -265,8 +328,8 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
             required("record", "TEXT", "RecordId: an act that admits experts and specialists"),
             required("computer_key", "TEXT", "ComputerKeyId: the key that signed it"),
             # The act's arrival stamp, which with its record orders it beside an act that
-            # lands late (D-1091).
-            required("arrival_stamp", "TEXT", "DateTime (D-371): the later stamp of its file"),
+            # lands late (D-1091). An act that waits on the computer that signed it has none.
+            optional("arrival_stamp", "TEXT", "DateTime (D-371): the later stamp of its file"),
             flag("made", "bool: this computer made the folder while this act named its maker"),
         ),
         key=("record",),

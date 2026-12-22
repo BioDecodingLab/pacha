@@ -104,8 +104,9 @@ class ExchangeTimer:
         return True
 
 
-# A module that fails to apply its records stops an exchange too, so the clock exchange after it
-# also sends at once: one send early at most (UC-10 E2.1, CE-4).
+# A module that fails to apply its records stops an exchange too. While a module keeps failing,
+# each clock exchange therefore sends at once, every five minutes and not every fifteen (UC-10 V1,
+# E2.1, D-583).
 _CONNECTION_LOST: Final = frozenset({ExchangeOutcome.UNREACHABLE, ExchangeOutcome.STOPPED})
 
 

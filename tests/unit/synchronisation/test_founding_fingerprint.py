@@ -32,7 +32,12 @@ from pacha.shared_kernel.identifiers import (
     OrganisationId,
     PersonId,
 )
-from pacha.shared_kernel.record_files import FORMAT_VERSION, FirstLine, write_record_file
+from pacha.shared_kernel.record_files import (
+    FORMAT_VERSION,
+    Ed25519Signer,
+    FirstLine,
+    write_record_file,
+)
 from pacha.shared_kernel.records import Record, decode_record, encode_record, make_record
 from pacha.shared_kernel.services import OUTBOX_FILE, OneFolder, RecordOutbox
 from pacha.shared_kernel.values import Fingerprint
@@ -42,6 +47,7 @@ from pacha.synchronisation.exchange_store import (
     ExchangeStore,
     OwnWaitingRecords,
     ReadRecord,
+    ReceivedFile,
 )
 from pacha.synchronisation.store import MembershipRows
 from pacha.synchronisation.subscriber import SynchronisationSubscriber
@@ -224,11 +230,31 @@ def test_a_waiting_founding_takes_the_fingerprint_of_the_line_that_the_outbox_st
         RecordOutbox(tmp_path / OUTBOX_FILE, OneFolder(SHARED)) as outbox,
     ):
         _store_as_earlier_version(tmp_path / OUTBOX_FILE, record, line)
-        waiting = OwnWaitingRecords(ExchangeStore(own), outbox, [SHARED], KEY)
+        waiting = OwnWaitingRecords(ExchangeStore(own), outbox, [SHARED])
         _bus(own, waiting).catch_up()
         kept = _kept(own)
 
     assert kept == _sha256(line)
+
+
+def _waiting_founding(signer: Ed25519Signer, line: bytes) -> ReceivedFile:
+    """Give a file of a founding's line that went up and still waits for its stamps."""
+    first = FirstLine(
+        format=FORMAT_VERSION,
+        organisation=ORGANISATION,
+        folder=SHARED.folder,
+        key=signer.key,
+        number=1,
+        previous=None,
+    )
+    written = write_record_file(first, [line], signer)
+    return replace(
+        waiting_file("founding", written.fingerprint),
+        key=signer.key,
+        folder=SHARED.folder,
+        number=1,
+        content=written.content,
+    )
 
 
 def test_a_founding_held_only_in_a_file_that_waits_for_its_stamps_keeps_the_sha256_of_its_line(
@@ -240,34 +266,39 @@ def test_a_founding_held_only_in_a_file_that_waits_for_its_stamps_keeps_the_sha2
     signer = signer_for_test()
     record = _founding(FakeClock(), key=signer.key)
     line = _keys_reversed(record)
-    first = FirstLine(
-        format=FORMAT_VERSION,
-        organisation=ORGANISATION,
-        folder=SHARED.folder,
-        key=signer.key,
-        number=1,
-        previous=None,
-    )
-    written = write_record_file(first, [line], signer)
-    file = replace(
-        waiting_file("founding", written.fingerprint),
-        key=signer.key,
-        folder=SHARED.folder,
-        number=1,
-        content=written.content,
-    )
+
+    with (
+        open_own_file(tmp_path) as own,
+        RecordOutbox(tmp_path / OUTBOX_FILE, OneFolder(SHARED)) as outbox,
+    ):
+        outbox.append(record)
+        outbox.remove([record])
+        store = ExchangeStore(own)
+        store.note_file(_waiting_founding(signer, line))
+        waiting = OwnWaitingRecords(store, outbox, [SHARED])
+        _bus(own, waiting).catch_up()
+        kept = _kept(own)
+
+    assert kept == _sha256(line)
+
+
+def test_a_founding_in_another_computers_file_sets_nothing_before_its_stamps(
+    tmp_path: Path,
+) -> None:
+    signer = signer_for_test()
+    line = encode_record(_founding(FakeClock(), key=signer.key))
 
     with (
         open_own_file(tmp_path) as own,
         RecordOutbox(tmp_path / OUTBOX_FILE, OneFolder(SHARED)) as outbox,
     ):
         store = ExchangeStore(own)
-        store.note_file(file)
-        waiting = OwnWaitingRecords(store, outbox, [SHARED], signer.key)
-        _bus(own, waiting).catch_up()
+        store.note_file(_waiting_founding(signer, line))
+        _bus(own, OwnWaitingRecords(store, outbox, [SHARED])).catch_up()
         kept = _kept(own)
 
-    assert kept == _sha256(line)
+    # The outbox remembers no record under that key, so no author here sees her own act (D-577).
+    assert kept is None
 
 
 @st.composite

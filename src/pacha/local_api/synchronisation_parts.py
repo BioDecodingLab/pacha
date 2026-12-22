@@ -74,6 +74,6 @@ def synchronisation_wiring(parts: ComposedModule) -> Synchronisation:
         disk_lock=OsDiskLock(parts.folder),
         exchange=exchange,
         activity=PersonActivityNotBuilt(),
-        waiting=ThisComputersWaiting(parts.own, parts.outbox, parts.exchange.folders, secrets),
+        waiting=ThisComputersWaiting(parts.own, parts.outbox, parts.exchange.folders),
     )
     return Synchronisation(parts.own, collaborators)

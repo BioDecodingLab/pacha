@@ -1,11 +1,12 @@
-"""The folders that a computer reads, by the roles in force of its person (D-354, D-955).
+"""The folders that a computer reads and writes, by its person's roles in force (D-354, D-955).
 
 Every member reads the shared folder. A coordinator also reads the coordinators' folder, and a
 coordinator, an expert or a specialist reads the third folder once the store holds it
 (``domain.folders_of``). The computer always reads the shared folder, since its person's own
 records, her roles included, reach it there first. For example, Olga, an expert, reads the shared
 folder and, once a field admits experts and specialists, the third folder; the coordinators'
-folder stays closed to her.
+folder stays closed to her. A computer sends its record files to the same folders, so a copy of a
+restricted answer reaches the folder of the field's readers (UC-43 V7.4).
 """
 
 from collections.abc import Sequence
@@ -17,7 +18,7 @@ from pacha.shared_kernel.files import OwnFile
 from pacha.shared_kernel.identifiers import ComputerKeyId, PersonId
 from pacha.synchronisation.domain import folders_of
 from pacha.synchronisation.exchange_parts import FolderPlan
-from pacha.synchronisation.exchange_sources import folders_held, folders_in
+from pacha.synchronisation.exchange_sources import folders_held
 from pacha.synchronisation.ports import OrganisationFolderStore, TimeSourceError
 from pacha.synchronisation.restricted_fields import FieldVersionsSource
 
@@ -44,7 +45,7 @@ class ComputersKey(Protocol):
 
 
 class RoleFolders(FolderPlan):
-    """The folders of the kept organisation, read by the roles in force at each call."""
+    """The folders of the kept organisation, by the roles in force at each call."""
 
     def __init__(
         self,
@@ -72,14 +73,13 @@ class RoleFolders(FolderPlan):
     def written(self) -> Sequence[SharedFolder]:
         """List the folders whose record files this computer sends.
 
-        A computer writes the shared folder alone, as before task S2-LIST, so a record filed in
-        another folder waits in the outbox (D-354).
+        A record filed in a folder that her roles do not open, or that the store does not hold
+        yet, waits in the outbox (D-354).
 
         Returns:
-            The shared folder, or none before this computer founded or joined.
+            The folders that ``readable`` gives.
         """
-        root = self._kept.last()
-        return () if root is None else (folders_in(root)[FolderKind.SHARED_FOLDER],)
+        return self.readable()
 
     def readable(self) -> Sequence[SharedFolder]:
         """List the folders whose record files this computer receives.

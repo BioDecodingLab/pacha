@@ -232,6 +232,7 @@ def test_the_derived_tables_are_the_ones_the_handlers_write_and_never_the_person
     assert set(REBUILT) == {
         "organisation",
         "role_grant",
+        "field_readers",
         "founding_record",
         "computer_key",
         "computer_key_revocation",

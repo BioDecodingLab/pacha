@@ -64,11 +64,11 @@ from tests.support.exchange_world import (
     world_in,
 )
 from tests.support.founding import CLIENT, DETAILS, PLACE, FakeActivity, FakeOpenAssignments, access
+from tests.support.moved_answers import FieldRows
 from tests.support.secret_stores import FakeComputerKeyStore
 from tests.support.storage_console import ConsoleScript, ScriptedStorage
 from tests.support.store_room import KeptNotices
 from tests.support.synchronisation import (
-    EveryFieldVersionCounts,
     FakeCloudStore,
     FakeDiskLock,
     FakeInterfaceLocale,
@@ -123,7 +123,7 @@ def _founder_computer(
         open_own_file(folder) as own,
         RecordOutbox(folder / OUTBOX_FILE, OneFolder(SHARED)) as outbox,
     ):
-        waiting = ThisComputersWaiting(own, outbox, folders, secrets)
+        waiting = ThisComputersWaiting(own, outbox, folders)
         bus = RecordBus(ArrivalHistory(own), waiting)
         bus.subscribe(SynchronisationSubscriber(own).subscriber)
         services = ExchangeServices(
@@ -143,7 +143,7 @@ def _founder_computer(
             secrets,
             services,
             folder / "outgoing",
-            EveryFieldVersionCounts(),
+            FieldRows(),
             notices=notices,
         )
         collaborators = Collaborators(

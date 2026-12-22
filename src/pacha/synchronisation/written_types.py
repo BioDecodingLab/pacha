@@ -20,6 +20,11 @@ from pacha.synchronisation.act_writers import RECORD_WRITERS
 # type of each kind; the subscriber of that module still judges which kind the record removes.
 WRITTEN_AS: Final[Mapping[str, tuple[str, ...]]] = MappingProxyType(
     {
+        # A coordinator's computer writes the copies of a field's earlier answers when she changes
+        # who may read the field, and no contract writes their record. The copy therefore keeps
+        # the writers of the consensus setting that a restriction writes, so it counts only from
+        # a coordinator (UC-43 V7.4, D-190).
+        "AnswerCopy": ("FieldConsensusSetting",),
         "BatchMembership": ("AnnotationBatch", "Batch"),
         "BegunVersionRemoval": ("BegunVersion removal",),
         "BroughtPhoto": ("ReferencePhoto",),

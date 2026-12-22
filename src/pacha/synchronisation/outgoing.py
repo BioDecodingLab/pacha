@@ -21,12 +21,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
-from pacha.shared_kernel.dtos import SharedFolder
 from pacha.shared_kernel.identifiers import PersonId, RecordId
 from pacha.shared_kernel.record_files import discard_partial_files, save_whole
 from pacha.shared_kernel.records import Record, decode_record, make_record
 from pacha.shared_kernel.services import RecordOutbox, TrustedClock
 from pacha.shared_kernel.values import Fingerprint
+from pacha.synchronisation.answer_copies import ANSWER_COPY
 from pacha.synchronisation.exchange_parts import FolderPlan, SignerSource, ThisComputer
 from pacha.synchronisation.exchange_store import ExchangeStore, FileState, ReceivedFile
 from pacha.synchronisation.file_parts import (
@@ -40,6 +40,7 @@ from pacha.synchronisation.file_parts import (
 )
 from pacha.synchronisation.ports import CloudStore, NotaryPort
 from pacha.synchronisation.records import FILE_STAMPS
+from pacha.synchronisation.restricted_fields import OBSERVATION_FIELD
 from pacha.synchronisation.stamps import STAMPS_NEEDED, decode_stamp, encode_stamp
 
 if TYPE_CHECKING:
@@ -154,6 +155,27 @@ class Outgoing:  # pylint: disable=too-many-instance-attributes  # The sending h
         """
         return sorted(self._outgoing.glob(f"*{FILE_SUFFIX}"))
 
+    def files_to_send(self) -> list[Path]:
+        """List the waiting files in the order they go up, answer copies before their act.
+
+        A coordinator's act on a field's readers goes to the shared folder, and the copies of the
+        field's earlier answers go to the folder of the new readers. That folder's files go up
+        first, so the values lie there before any computer learns of the act (UC-10 V7). Files of
+        one folder keep their order, since each names the one before it (D-581).
+
+        Returns:
+            The paths of ``waiting_files``, each once.
+        """
+        files = [(path, *self._folder_and_types(path)) for path in self.waiting_files()]
+        copies = {folder for _, folder, types in files if ANSWER_COPY in types}
+        acts = {folder for _, folder, types in files if OBSERVATION_FIELD in types}
+        first = copies - acts
+        return [path for path, folder, _ in sorted(files, key=lambda file: file[1] not in first)]
+
+    def _folder_and_types(self, path: Path) -> tuple[str, frozenset[str]]:
+        folder = first_line_of(path.read_bytes()).folder
+        return folder, frozenset(record.type for record in self.records_in(path))
+
     def records_in(self, path: Path) -> list[Record]:
         """Read the records of one local file.
 
@@ -209,14 +231,13 @@ class Outgoing:  # pylint: disable=too-many-instance-attributes  # The sending h
             The number of records queued.
         """
         queued = 0
-        written = {folder.folder: folder for folder in self._folders.written()}
+        written = {folder.folder for folder in self._folders.written()}
         for file in self._unstamped_files():
-            folder = None if file.folder is None else written.get(file.folder)
             if (
                 file.key != self._computer.key
-                or folder is None
+                or file.folder not in written
                 or file.fingerprint is None
-                or self._queued(folder, file.fingerprint)
+                or self._queued(file.fingerprint)
             ):
                 continue
             # A file that counts from a witness keeps its bytes in the held files only.
@@ -250,9 +271,12 @@ class Outgoing:  # pylint: disable=too-many-instance-attributes  # The sending h
         ]
         return [*self._store.files_in(FileState.WAITING_FOR_STAMPS), *provisional]
 
-    def _queued(self, folder: SharedFolder, fingerprint: Fingerprint) -> bool:
+    def _queued(self, fingerprint: Fingerprint) -> bool:
+        # The stamps' record waits for the folder of its own type, which may differ from the
+        # folder of the file that it names, so the search covers every written folder.
         return any(
             record.type == FILE_STAMPS and record.body.get("file") == fingerprint
+            for folder in self._folders.written()
             for record in self._outbox.records_for(folder)
         )
 

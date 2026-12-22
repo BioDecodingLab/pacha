@@ -12,8 +12,8 @@ The check reads the following, each as the records that arrived before the act l
   envelope names must also be its author's, since the sender writes the envelope;
 - the author's access: removed from the organisation, or set inactive;
 - her roles in force: one operation that writes the record's type must admit them;
-- whether PACHA can read the act: a type that no operation writes, or a membership body that
-  does not read.
+- whether PACHA can read the act: a type that no operation writes, a membership body that does
+  not read, or an answer copy whose line does not match its fingerprint.
 """
 
 import datetime as dt
@@ -28,6 +28,7 @@ from pacha.shared_kernel.frozen import FrozenModel
 from pacha.shared_kernel.identifiers import ComputerKeyId, PersonId, RecordId
 from pacha.shared_kernel.records import Record
 from pacha.synchronisation import records
+from pacha.synchronisation.answer_copies import ANSWER_COPY, AnswerCopyBody
 from pacha.synchronisation.domain import points_beyond_sign_up
 from pacha.synchronisation.role_matrix import ROLE_MATRIX
 from pacha.synchronisation.written_types import WRITERS
@@ -57,6 +58,7 @@ _OTHER_KEY: Final = "the key that signed it is registered to another person"
 _NAMED_KEY: Final = "the key that it names is registered to another person"
 _UNKNOWN_TYPE: Final = "no version of PACHA writes a record of this type"
 _UNREADABLE_BODY: Final = "its body does not read as a record of its type"
+_FALSE_COPY: Final = "the answer that it carries is not the one that its fingerprint names"
 _ACCESS_ENDED: Final = "its author's access had ended when it arrived"
 _NO_MEMBER: Final = "its author was no member of the organisation when it arrived"
 _NO_ROLE: Final = "its author held no role that allows it when it arrived"
@@ -235,7 +237,8 @@ class Membership:
         if writers is None:
             return ActRefusal(RefusedActReason.UNREADABLE, _UNKNOWN_TYPE)
         if not _readable(record):
-            return ActRefusal(RefusedActReason.UNREADABLE, _UNREADABLE_BODY)
+            words = _FALSE_COPY if record.type == ANSWER_COPY else _UNREADABLE_BODY
+            return ActRefusal(RefusedActReason.UNREADABLE, words)
         return self._author_refusal(record, act.arrival.key.stamp, writers, founding)
 
     def _key_refusal(self, act: ArrivedAct) -> ActRefusal | None:
@@ -370,6 +373,12 @@ _BODIES: Final[Mapping[str, type[FrozenModel]]] = MappingProxyType(
         records.PERSON_REMOVAL: records.PersonRemovalBody,
     }
 )
+# The types whose bodies the check reads before it judges their authors. An answer copy changes no
+# membership, but its body must prove the line that it carries: the bus hands the carried answer
+# on, and no later check looks at it (UC-10 E13, D-1092).
+_CHECKED_BODIES: Final[Mapping[str, type[FrozenModel]]] = MappingProxyType(
+    {**_BODIES, ANSWER_COPY: AnswerCopyBody}
+)
 
 
 class MembershipCheck(ActCheck):
@@ -455,7 +464,7 @@ def _about_herself(record: Record, holder_of: Callable[[ComputerKeyId], PersonId
 
 
 def _readable(record: Record) -> bool:
-    model = _BODIES.get(record.type)
+    model = _CHECKED_BODIES.get(record.type)
     if model is None:
         return True
     try:

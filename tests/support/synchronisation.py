@@ -33,7 +33,7 @@ from keyring.errors import PasswordDeleteError
 from pacha.local_api.loopback import bind_loopback_socket
 from pacha.shared_kernel.dtos import SharedFolder
 from pacha.shared_kernel.enumerations import DiskLockAdvice, DiskLockState, FieldReaders
-from pacha.shared_kernel.identifiers import ComputerKeyId, ObservationFieldId, RecordId
+from pacha.shared_kernel.identifiers import ComputerKeyId, ObservationFieldId
 from pacha.shared_kernel.services import TrustedClock
 from pacha.shared_kernel.values import Fingerprint
 from pacha.synchronisation.domain import RecordFile, StampAnswer
@@ -374,15 +374,6 @@ class FakeFieldReaders:
             The readers that the test set.
         """
         return self.of.get(field)
-
-
-class EveryFieldVersionCounts:
-    """A fake of Annotation's ``FieldView`` for the third folder, which counts every version."""
-
-    def version_counts(self, version: RecordId) -> bool:
-        """Count every version; a test of a refused version reads Annotation's real view."""
-        del version  # Every version counts here, so the version itself decides nothing.
-        return True
 
 
 @dataclass

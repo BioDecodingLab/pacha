@@ -45,6 +45,23 @@ TABLES: Final = Tables(
             ") STRICT"
         ),
         (
+            'CREATE TABLE "carried_answer" (\n'
+            "  -- RecordId: the answer copy that carries the answer\n"
+            '  "copy" TEXT NOT NULL PRIMARY KEY,\n'
+            '  "identifier" TEXT NOT NULL, -- RecordId: the carried answer\n'
+            '  "type" TEXT NOT NULL, -- the carried record\'s type\n'
+            '  "version" INTEGER NOT NULL, -- int: the carried record\'s format version\n'
+            '  "author" TEXT NOT NULL, -- PersonId: who answered\n'
+            '  "key" TEXT NOT NULL, -- ComputerKeyId: the key that the answer names\n'
+            '  "time" TEXT NOT NULL, -- DateTime: when the person answered\n'
+            '  "superseded_record" TEXT, -- RecordId: the version that it replaces\n'
+            '  "body" TEXT NOT NULL, -- the answer\'s body as the JSON of its line\n'
+            "  -- DateTime (D-371): when the answer itself arrived\n"
+            '  "arrived_at" TEXT NOT NULL,\n'
+            '  "line" TEXT NOT NULL -- Fingerprint: the SHA-256 of the answer\'s line (D-1092)\n'
+            ") STRICT"
+        ),
+        (
             'CREATE TABLE "changed_card" (\n'
             '  "card" TEXT NOT NULL PRIMARY KEY, -- CardId: the card whose media changed\n'
             '  "record" TEXT NOT NULL -- RecordId: the latest record that named it\n'
@@ -91,6 +108,14 @@ TABLES: Final = Tables(
             ") STRICT"
         ),
         (
+            'CREATE TABLE "copied_answer" (\n'
+            "  -- Fingerprint: the answer's line that this computer copied\n"
+            '  "line" TEXT NOT NULL,\n'
+            '  "folder" TEXT NOT NULL, -- the folder of the copy\n'
+            '  PRIMARY KEY ("line", "folder")\n'
+            ") STRICT"
+        ),
+        (
             'CREATE TABLE "countersignature" (\n'
             '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the Countersignature\n'
             '  "key" TEXT NOT NULL, -- ComputerKeyId\n'
@@ -122,6 +147,24 @@ TABLES: Final = Tables(
             '  "received_records" INTEGER NOT NULL, -- int: records received\n'
             '  "outcome" TEXT NOT NULL, -- ExchangeOutcome\n'
             '  "reason" TEXT -- Optional[str]: why the exchange stopped\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "field_readers" (\n'
+            "  -- RecordId: the version's ObservationField record\n"
+            '  "record" TEXT NOT NULL PRIMARY KEY,\n'
+            '  "field" TEXT NOT NULL, -- ObservationFieldId: the field\n'
+            '  "readers" TEXT, -- FieldReaders: who may read it; none for a deletion\n'
+            '  "number" INTEGER NOT NULL, -- int: the version\'s number\n'
+            '  "author" TEXT NOT NULL, -- PersonId: the coordinator who signed the version\n'
+            '  "computer_key" TEXT NOT NULL, -- ComputerKeyId: the key that signed it\n'
+            '  "arrival_stamp" TEXT -- DateTime (D-371); none while it waits\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "field_to_move" (\n'
+            "  -- ObservationFieldId: a field that may lack answer copies\n"
+            '  "field" TEXT NOT NULL PRIMARY KEY\n'
             ") STRICT"
         ),
         (
@@ -389,8 +432,7 @@ TABLES: Final = Tables(
             "  -- RecordId: an act that admits experts and specialists\n"
             '  "record" TEXT NOT NULL PRIMARY KEY,\n'
             '  "computer_key" TEXT NOT NULL, -- ComputerKeyId: the key that signed it\n'
-            "  -- DateTime (D-371): the later stamp of its file\n"
-            '  "arrival_stamp" TEXT NOT NULL,\n'
+            '  "arrival_stamp" TEXT, -- DateTime (D-371): the later stamp of its file\n'
             "  -- bool: this computer made the folder while this act named its maker\n"
             '  "made" INTEGER NOT NULL\n'
             '    CHECK ("made" IN (0, 1))\n'
@@ -433,6 +475,8 @@ TABLES: Final = Tables(
             '  "id" TEXT NOT NULL PRIMARY KEY -- the identifier of the WitnessRecord\n'
             ") STRICT"
         ),
+        ('CREATE INDEX "carried_answer_by_identifier"\n  ON "carried_answer" ("identifier")'),
+        ('CREATE INDEX "field_readers_by_field"\n  ON "field_readers" ("field")'),
         ('CREATE INDEX "person_by_contact"\n  ON "person" ("contact")'),
         ('CREATE INDEX "person_by_display_name"\n  ON "person" ("display_name")'),
         ('CREATE INDEX "person_by_full_name"\n  ON "person" ("full_name")'),

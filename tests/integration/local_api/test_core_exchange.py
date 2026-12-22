@@ -213,10 +213,10 @@ def _with_uploads(
 
 
 def _with_kept_folder(services: ExchangeServices) -> tuple[ExchangeServices, FolderRule]:
-    """Give the exchange the folder plan and the folder rule that the running core composes."""
-    # The running core reads the kind of each folder from the kept folder, exchanges the shared
-    # folder alone until task S2-LIST, and files a record that only coordinators read into the
-    # coordinators' folder (D-354, D-970).
+    """Give the exchange the kept shared folder and the folder rule of the running core."""
+    # The running core exchanges every folder that the person's roles open (``RoleFolders``). The
+    # records of these tests lie in the shared folder alone, so ``KeptFolders`` serves here. The
+    # rule still files a record that only coordinators read into their folder (D-354, D-970).
     kept = _KeptRoot(_ROOT)
     return dataclasses.replace(services, folders=KeptFolders(kept), kept=kept), KeptFolderRule(
         kept, FakeFieldReaders()

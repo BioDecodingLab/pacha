@@ -326,9 +326,7 @@ def _check_access(world: SignUpWorld) -> None:
         kinds=kinds,
         clock=office.clock,
         alert=alert,
-        waiting=ThisComputersWaiting(
-            office.own, office.outbox, FolderList((SHARED,)), office.secrets
-        ),
+        waiting=ThisComputersWaiting(office.own, office.outbox, FolderList((SHARED,))),
     )
     check.run(world.people[CELIA])
 

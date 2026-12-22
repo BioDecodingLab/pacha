@@ -276,6 +276,39 @@ def test_the_outbox_remembers_the_files_it_wrote_and_no_other(tmp_path: Path) ->
         assert not outbox.remembers_sending([other_folder])
 
 
+def test_the_outbox_remembers_a_key_after_its_records_left_and_pacha_started_again(
+    tmp_path: Path,
+) -> None:
+    record = sample_record()
+
+    with RecordOutbox(tmp_path / OUTBOX_FILE, OneFolder(_SHARED)) as outbox:
+        outbox.append(record)
+        outbox.remove([record])
+    with RecordOutbox(tmp_path / OUTBOX_FILE, OneFolder(_SHARED)) as reopened:
+        # No waiting record and no file names the key any more, so only the kept key can tell.
+        assert reopened.remembers_key(record.key)
+        assert not reopened.remembers_key(signer_for_test().key)
+
+
+@pytest.mark.parametrize("state", ["sent in a file", "waiting"])
+def test_an_outbox_of_an_earlier_version_remembers_the_keys_that_it_signed_with(
+    tmp_path: Path, state: str
+) -> None:
+    signer = signer_for_test()
+    record = sample_record(signer.key)
+    with RecordOutbox(tmp_path / OUTBOX_FILE, OneFolder(_SHARED)) as outbox:
+        outbox.append(record)
+        if state == "sent in a file":
+            _write_waiting(outbox, _SHARED, signer, tmp_path / "1.jsonl")
+            outbox.remove([record])
+    with closing(sqlite3.connect(tmp_path / OUTBOX_FILE)) as earlier:
+        # An earlier version of PACHA kept no table of keys.
+        earlier.execute("DROP TABLE outbox_keys")
+
+    with RecordOutbox(tmp_path / OUTBOX_FILE, OneFolder(_SHARED)) as updated:
+        assert updated.remembers_key(signer.key)
+
+
 def test_a_file_cut_while_saved_is_forgotten_and_written_again_whole(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

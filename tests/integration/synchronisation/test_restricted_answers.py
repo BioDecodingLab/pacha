@@ -8,6 +8,7 @@ the organisation are invented.
 """
 
 import dataclasses
+import datetime as dt
 import sqlite3
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
@@ -17,11 +18,16 @@ from typing import Final
 
 import pytest
 
+from pacha.annotation.tables import open_own_file as open_annotation_file
 from pacha.local_api.running import running_parts
 from pacha.shared_kernel.enumerations import FieldReaders, FolderKind
 from pacha.shared_kernel.files import Module, OwnFile
 from pacha.shared_kernel.identifiers import ComputerKeyId, ObservationFieldId, PersonId
-from pacha.shared_kernel.records import Record, Verdict
+from pacha.shared_kernel.records import (
+    Record,
+    Verdict,
+    new_record_id,
+)
 from pacha.shared_kernel.services import OUTBOX_FILE, RecordOutbox
 from pacha.shared_kernel.views import FieldView, OwnerFile
 from pacha.synchronisation.adapters.organisation_folder import KeptOrganisationFolder
@@ -31,9 +37,10 @@ from pacha.synchronisation.restricted_fields import ANSWER, ThirdFolder, ThirdFo
 from pacha.synchronisation.subscriber import SynchronisationSubscriber
 from pacha.synchronisation.tables import open_own_file
 from tests.support.annotation_founding import founding_record
-from tests.support.bus import arrival
+from tests.support.bus import History, arrival
 from tests.support.clock import START, FakeClock
 from tests.support.fields import COORDINATOR, EXPERT, FieldScene, draft, value_row
+from tests.support.moved_answers import OneKey
 from tests.support.outside import NO_OUTSIDE
 from tests.support.records import sample_record
 from tests.support.synchronisation import FakeCloudStore, InMemoryKeyring
@@ -129,8 +136,8 @@ def test_an_answer_saved_after_the_mark_arrived_waits_for_the_coordinators_folde
         computer.scene.world.arrive(mark)
         after = computer.save(field)
 
-        # The answer saved before the mark reached this computer stays where it went; task
-        # S12-COPY moves the earlier answers (UC-43 V5.2).
+        # The answer saved before the mark reached this computer stays where it went, and the
+        # computer that signed the mark copies it into the field's folder (UC-43 V7.4).
         assert computer.folder_of(before) == _FOLDERS[FolderKind.SHARED_FOLDER].folder
         assert computer.folder_of(after) == _FOLDERS[FolderKind.COORDINATORS_FOLDER].folder
         assert not computer.third().admitted()
@@ -186,7 +193,7 @@ def test_a_mark_that_waits_or_does_not_count_admits_no_third_folder(tmp_path: Pa
 
 
 def _maker(computer: _Computer, cloud: FakeCloudStore, key: ComputerKeyId) -> ThirdFolderMaker:
-    return ThirdFolderMaker(computer.own, computer.fields, cloud, _ROOT, key)
+    return ThirdFolderMaker(computer.own, computer.fields, cloud, _ROOT, OneKey(key))
 
 
 def test_the_computer_that_signed_the_first_admitting_act_makes_the_third_folder_once(
@@ -309,6 +316,97 @@ def test_the_view_counts_a_version_only_once_it_arrived(tmp_path: Path) -> None:
         assert computer.fields.version_counts(mark.identifier)
 
 
+def test_a_version_counts_only_once_the_version_that_it_replaces_arrived(tmp_path: Path) -> None:
+    with _computer(tmp_path) as computer:
+        first = computer.restrict(
+            _field(computer), FieldReaders.COORDINATORS_EXPERTS_AND_SPECIALISTS
+        )
+        second = first.model_copy(
+            update={
+                "identifier": new_record_id(START + dt.timedelta(seconds=1)),
+                "superseded_record": first.identifier,
+                "body": {**first.body, "version": 3},
+            }
+        )
+        # The file of the first version still waits for its stamps, so the second arrives alone.
+        computer.scene.world.arrive(second)
+        without_the_first = computer.fields.version_counts(second.identifier)
+        computer.scene.world.bus.hand_on_waiting([first])
+        while_the_first_waits = computer.fields.version_counts(second.identifier)
+
+        computer.scene.world.arrive(first)
+
+        assert (without_the_first, while_the_first_waits) == (False, False)
+        assert computer.fields.version_counts(second.identifier)
+
+
+def test_a_forged_version_that_replaces_itself_counts_for_nothing(tmp_path: Path) -> None:
+    with _computer(tmp_path) as computer:
+        version = computer.restrict(
+            _field(computer), FieldReaders.COORDINATORS_EXPERTS_AND_SPECIALISTS
+        )
+        forged = version.model_copy(update={"superseded_record": version.identifier})
+
+        computer.scene.world.arrive(forged)
+
+        # No computer of PACHA writes such a record, and a walk without an end would stop every
+        # later exchange.
+        assert not computer.fields.version_counts(forged.identifier)
+
+
+def test_annotation_reached_the_arrivals_up_to_its_checkpoint_and_no_later_one(
+    tmp_path: Path,
+) -> None:
+    with _computer(tmp_path) as computer:
+        world = computer.scene.world
+        world.minutes += 2
+        earlier, last, unhandled = (
+            arrival(sample_record(), minute)
+            for minute in (world.minutes - 1, world.minutes, world.minutes + 1)
+        )
+        world.history.land(earlier, last)
+        world.bus.catch_up()
+        world.history.land(unhandled)
+
+        reached = [
+            computer.fields.has_reached(each.key, world.history)
+            for each in (earlier, last, unhandled)
+        ]
+
+        assert reached == [True, True, False]
+
+
+def test_annotation_reached_no_place_while_a_record_that_landed_late_waits_for_its_replay(
+    tmp_path: Path,
+) -> None:
+    with _computer(tmp_path) as computer:
+        world = computer.scene.world
+        world.minutes += 2
+        late, last = (
+            arrival(sample_record(), minute) for minute in (world.minutes - 1, world.minutes)
+        )
+        world.history.land(last)
+        world.bus.catch_up()
+
+        # A full disk may stop Annotation before it clears its rows for the replay, and its
+        # checkpoint then stays past a record that it never judged (C52 of D-1079).
+        world.history.land(late)
+        before_the_replay = computer.fields.has_reached(late.key, world.history)
+        world.bus.catch_up()
+
+        assert not before_the_replay
+        assert computer.fields.has_reached(late.key, world.history)
+
+
+def test_annotation_that_handled_no_record_reached_no_arrival(tmp_path: Path) -> None:
+    with open_annotation_file(tmp_path):
+        first = arrival(sample_record(), 1)
+
+        view = FieldView(OwnerFile.of(tmp_path, Module.ANNOTATION))
+
+        assert not view.has_reached(first.key, History())
+
+
 def test_the_third_folder_comes_with_editors_can_share_off(tmp_path: Path) -> None:
     # Founding makes the other two folders so, and the third folder keeps restricted answers
     # from every member who may not read them (UC-46 main.4; D-357, D-955).
@@ -366,7 +464,7 @@ def test_a_restarted_subscriber_resumes_from_its_checkpoint_and_makes_no_second_
     with open_own_file(tmp_path) as own:
         restarted = SynchronisationSubscriber(own)
         fields = FieldView(OwnerFile.of(tmp_path, Module.ANNOTATION))
-        ThirdFolderMaker(own, fields, cloud, _ROOT, mark.key).make()
+        ThirdFolderMaker(own, fields, cloud, _ROOT, OneKey(mark.key)).make()
 
         assert restarted.checkpoint == checkpoint
         assert checkpoint is not None

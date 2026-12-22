@@ -8,11 +8,12 @@ following parts make the rule:
 
 - ``AnswerFolderRule`` files an answer by its field's readers and hands every other record to the
   rule of record types (C11 and C17 of D-1066).
-- ``ThirdFolderHandler`` keeps each arrived act that admits experts and specialists to a field.
+- ``ThirdFolderHandler`` keeps each act that admits experts and specialists to a field. The
+  handler of field versions calls it (``answer_moves``), since one handler serves each type.
 - ``ThirdFolder`` names the first of those acts in arrival order that Annotation counts, as
   Annotation's ``FieldView`` tells, so this module copies none of Annotation's rules.
 - ``ThirdFolderMaker`` makes the third folder in the cloud store at the next exchange of the
-  computer whose key signed that act, before that exchange sends anything.
+  computer that signed that act, before that exchange sends anything.
 
 Synchronisation may not import Annotation (C14 of D-1066), so this module names Annotation's
 record types and the keys of their bodies by the text that the records carry.
@@ -21,12 +22,11 @@ record types and the keys of their bodies by the text that the records carry.
 import datetime as dt
 import sqlite3
 import uuid
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Final, Protocol
 
-from pacha.shared_kernel.bus import AnyHandlerFactory
 from pacha.shared_kernel.dtos import SharedFolder
 from pacha.shared_kernel.enumerations import FieldReaders, FolderKind
 from pacha.shared_kernel.files import OwnFile
@@ -75,13 +75,32 @@ class FieldVersionsSource(Protocol):
     """
 
     def version_counts(self, version: RecordId) -> bool:
-        """Tell whether a field's version arrived on this computer and counts.
+        """Tell whether a field's version counts, together with every version before it.
+
+        A version that arrives before the one that it replaces loses with it when a rival wins
+        over that earlier one (UC-43 E10), so the version alone does not decide.
 
         Args:
             version: The record of the field's version.
 
         Returns:
-            True when the version arrived and Annotation counts it; False otherwise.
+            True when the version and every version before it arrived and Annotation counts each
+            of them; False otherwise.
+        """
+        raise NotImplementedError
+
+
+class KeyMemory(Protocol):
+    """Remembers the keys that this computer held, as ``RecordOutbox`` does (C12 of D-1066)."""
+
+    def remembers_key(self, key: ComputerKeyId) -> bool:
+        """Say whether this computer ever made a record under a key.
+
+        Args:
+            key: The key that an act names.
+
+        Returns:
+            True for the present key and for every earlier key of this computer.
         """
         raise NotImplementedError
 
@@ -158,13 +177,16 @@ def _field_of(answer: Record) -> ObservationFieldId | None:
         return None
 
 
-# One row per arrived act that admits experts and specialists to a field, with the key that signed
-# it, its arrival stamp, and whether this computer made the folder while that act named its maker.
+# One row per act that admits experts and specialists to a field, with the key that signed it, its
+# arrival stamp, and whether this computer made the folder while that act named its maker.
 # A replay hands an act again, at an earlier stamp once its file moved there, so the row takes the
 # latest stamp and keeps «made»; this computer then makes the folder once (D-1091, C52 of D-1079).
+# An act of this computer enters without a stamp while it waits, and handing it so again keeps the
+# stamp that its arrival gave.
 _NOTE: Final = (
     "INSERT INTO third_folder_act (record, computer_key, arrival_stamp, made) VALUES (?, ?, ?, 0)"
-    " ON CONFLICT (record) DO UPDATE SET arrival_stamp = excluded.arrival_stamp"
+    " ON CONFLICT (record) DO UPDATE"
+    " SET arrival_stamp = COALESCE(excluded.arrival_stamp, arrival_stamp)"
 )
 _ACTS: Final = "SELECT record, computer_key, arrival_stamp FROM third_folder_act"
 _ANY_MADE: Final = "SELECT 1 FROM third_folder_act WHERE made = 1 LIMIT 1"
@@ -172,25 +194,44 @@ _MADE: Final = "UPDATE third_folder_act SET made = 1 WHERE record = ?"
 
 
 def note_admitting_act(
-    connection: sqlite3.Connection, record: RecordId, key: ComputerKeyId, arrival: ArrivalKey
+    connection: sqlite3.Connection,
+    record: RecordId,
+    key: ComputerKeyId,
+    arrival: ArrivalKey | None,
 ) -> None:
-    """Keep an arrived act that admits experts and specialists, beside every other such act.
+    """Keep an act that admits experts and specialists, beside every other such act.
 
     Args:
         connection: The connection of the module's own file.
         record: The act's record.
         key: The key that signed the act.
-        arrival: The act's arrival key, which orders it beside the other acts.
+        arrival: The act's arrival key, which orders it beside the other acts; None while it
+            waits on the computer that signed it.
     """
-    connection.execute(_NOTE, (str(record), str(key), arrival.stamp.isoformat()))
+    stamp = None if arrival is None else arrival.stamp.isoformat()
+    connection.execute(_NOTE, (str(record), str(key), stamp))
 
 
 @dataclass(frozen=True, slots=True)
 class _AdmittingAct:
-    """An arrived act that admits experts and specialists, with the key that signed it."""
+    """An act that admits experts and specialists, with the key that signed it.
 
-    arrival: ArrivalKey
+    ``arrival`` is None while the act waits on this computer, which signed it.
+    """
+
+    record: RecordId
     key: ComputerKeyId
+    arrival: ArrivalKey | None
+
+    @classmethod
+    def read(cls, row: Sequence[object]) -> "_AdmittingAct":
+        """Read a row of ``third_folder_act``, in the order of ``_ACTS``."""
+        identifier, key, stamp = row
+        record = RecordId(uuid.UUID(str(identifier)))
+        arrival = (
+            None if stamp is None else ArrivalKey(dt.datetime.fromisoformat(str(stamp)), record)
+        )
+        return cls(record, ComputerKeyId(str(key)), arrival)
 
 
 class ThirdFolder:
@@ -200,7 +241,9 @@ class ThirdFolder:
     admit them (D-955). The store holds the folder only once a field admits experts and
     specialists. The first act in arrival order that Annotation counts names the folder's
     maker, so every computer that holds the same arrived acts names the same computer (D-1091,
-    D-694). An act that Annotation refuses admits nobody and names no maker.
+    D-694). An act that Annotation refuses admits nobody and names no maker. While no such act
+    arrived, an act that waits on this computer names this computer, since the store must hold the
+    folder before the act leaves the outbox (``answer_moves``).
     """
 
     def __init__(self, connection: sqlite3.Connection, fields: FieldVersionsSource) -> None:
@@ -214,49 +257,50 @@ class ThirdFolder:
         self._fields = fields
 
     def admitted(self) -> bool:
-        """Tell whether an act that admits experts and specialists arrived and counts.
+        """Tell whether the store holds the third folder, as far as this computer knows.
 
         Returns:
-            True once such an act counts; the folder exists in the store from the next exchange
-            of the computer that signed the first one.
-        """
-        return self._maker() is not None
-
-    def waits_for(self, key: ComputerKeyId) -> bool:
-        """Tell whether the folder waits for the computer of a key to make it.
-
-        Args:
-            key: This computer's key.
-
-        Returns:
-            True when that key signed the first counted act and this computer made no folder.
+            True once an act that admits experts and specialists arrived and counts, since its
+            signer made the folder before the act left her computer. True also from the moment
+            this computer made the folder, even after a rival won over the act that asked for it.
+            An answer that she gave under the lost act can then still leave the outbox, and the
+            folder serves the change that she makes again (UC-43 E10.2).
         """
         maker = self._maker()
-        if maker is None or maker.key != key:
-            return False
-        return self._connection.execute(_ANY_MADE).fetchone() is None
+        return self._made() or (maker is not None and maker.arrival is not None)
+
+    def awaited_key(self) -> ComputerKeyId | None:
+        """Name the key whose computer has still to make the folder.
+
+        Returns:
+            The key that signed the act that names the maker; None when no act asks for the
+            folder, and when this computer made it.
+        """
+        maker = self._maker()
+        return None if maker is None or self._made() else maker.key
 
     def mark_made(self) -> None:
         """Note that this computer made the folder, so no later exchange makes it again."""
         maker = self._maker()
         if maker is not None:
-            self._connection.execute(_MADE, (str(maker.arrival.record),))
+            self._connection.execute(_MADE, (str(maker.record),))
+
+    def _made(self) -> bool:
+        """Tell whether this computer ever made the folder, whichever act asked for it."""
+        return self._connection.execute(_ANY_MADE).fetchone() is not None
 
     def _maker(self) -> _AdmittingAct | None:
-        """Give the first act in arrival order that Annotation counts, or None while none does."""
-        acts = sorted(
-            (
-                _AdmittingAct(
-                    ArrivalKey(
-                        dt.datetime.fromisoformat(str(stamp)), RecordId(uuid.UUID(str(record)))
-                    ),
-                    ComputerKeyId(str(key)),
-                )
-                for record, key, stamp in self._connection.execute(_ACTS)
-            ),
-            key=lambda act: act.arrival,
-        )
-        return next((act for act in acts if self._fields.version_counts(act.arrival.record)), None)
+        """Give the first arrived act that Annotation counts, or else an act that waits here."""
+        acts = [_AdmittingAct.read(row) for row in self._connection.execute(_ACTS)]
+        counted = [
+            (act.arrival, act)
+            for act in acts
+            if act.arrival is not None and self._fields.version_counts(act.record)
+        ]
+        if counted:
+            return min(counted, key=lambda placed: placed[0])[1]
+        waiting = [act for act in acts if act.arrival is None]
+        return min(waiting, key=lambda act: act.record, default=None)
 
 
 class ThirdFolderHandler:
@@ -271,20 +315,17 @@ class ThirdFolderHandler:
         self._own = own
 
     def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
-        """Keep a field's version that admits experts and specialists, once it arrived.
+        """Keep a field's version that admits experts and specialists, waiting or arrived.
 
         The computer whose key signed the first such act that counts makes the folder (the
         planner's decision of 17 December 2026 under D-1114). Annotation judges whether a
         version counts, so the handler keeps every admitting act and ``ThirdFolder`` asks
-        Annotation later. A version that waits keeps nothing, since only arrival orders the acts
-        of several computers (D-1091). A record handled twice keeps one row.
+        Annotation later. A record handled twice keeps one row.
 
         Args:
             record: The ObservationField record; its verdict is None while it waits.
             arrival: The record's arrival key, or None while it waits.
         """
-        if arrival is None:
-            return
         if record.body.get("readers") != FieldReaders.COORDINATORS_EXPERTS_AND_SPECIALISTS:
             return
         note_admitting_act(self._own.connection, record.identifier, record.key, arrival)
@@ -294,50 +335,45 @@ class ThirdFolderHandler:
 class ThirdFolderMaker:
     """Makes the third folder in the cloud store, on the computer that ``ThirdFolder`` names.
 
-    ``ThirdFolder`` names the computer whose key signed the first act that admits experts and
-    specialists and that Annotation counts.
+    ``ThirdFolder`` names the key that signed the first act that admits experts and specialists
+    and that Annotation counts, or the key of this computer's own act while only that act waits.
+    The outbox remembers whether the key was this computer's, since an act keeps naming the key that
+    signed it after a restored or copied computer took a new one (UC-10 E12.3).
 
     Attributes:
         own: The module's own file, which keeps the acts that admit experts and specialists.
         fields: Which versions of a field Annotation counts.
         cloud: The cloud store.
         root: The path of «PACHA · name» from the store's root, which holds the third folder.
-        key: This computer's key.
+        keys: Every key that this computer held.
     """
 
     own: OwnFile
     fields: FieldVersionsSource
     cloud: CloudStore
     root: str
-    key: ComputerKeyId
+    keys: KeyMemory
 
     def make(self) -> None:
-        """Make the folder once if ``key`` signed the first counted act that admits its readers.
+        """Make the folder once if this computer signed the act that names the folder's maker.
 
-        The act admits experts and specialists, and Annotation counts it, as ``ThirdFolder``
-        tells. The exchange calls the maker before it sends, so the folder exists before any answer
-        goes there. The store makes the folder as founding makes the other two, with «editors
-        can share» off where the storage allows it, so no reader of the restricted answers
-        shares them on (UC-46 main.4; D-357, D-955). Sharing the folder with experts and
-        specialists waits for the task that shares a folder on a grant, since the storage port
-        has no method that shares one.
+        ``ThirdFolder`` tells which act that is. The exchange calls the maker before it sends, so
+        the folder exists before any answer goes there. The store makes the folder as founding makes
+        the other two, with «editors can share» off where the storage allows it, so no reader of the
+        restricted answers shares them on (UC-46 main.4; D-357, D-955). Sharing the folder with
+        experts and specialists waits for the task that shares a folder on a grant, since the
+        storage port has no method that shares one.
 
         Raises:
             CloudStoreError: When the store did not make the folder; no act is marked made, so
                 the next exchange makes it.
         """
         with self.own.transaction() as connection:
-            waits = ThirdFolder(connection, self.fields).waits_for(self.key)
-        if not waits:
+            key = ThirdFolder(connection, self.fields).awaited_key()
+        if key is None or not self.keys.remembers_key(key):
             return
         self.cloud.make_folders(self.root, (THIRD_FOLDER,))
         # The mark follows the store's answer, so a folder that the store did not make stays
         # unmarked for the next exchange.
         with self.own.transaction() as connection:
             ThirdFolder(connection, self.fields).mark_made()
-
-
-HANDLERS: Final[Mapping[str, AnyHandlerFactory[OwnFile]]] = MappingProxyType(
-    {OBSERVATION_FIELD: ThirdFolderHandler}
-)
-"""The handler of Annotation's field versions, which may admit experts and specialists."""

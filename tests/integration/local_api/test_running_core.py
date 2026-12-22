@@ -235,7 +235,7 @@ def test_the_served_core_founds_on_a_network_drive_and_sends_the_founding(
     # The founding's records left the outbox once their file reached the drive (UC-10 main.2).
     # The access check writes a record only when it runs after the founder's grant has arrived
     # and finds a folder open to everyone else; the new folders open to no one else (D-812).
-    assert [kind for _, kind in _outbox(world.data)] == ["SurveyForCoordinators"]
+    assert _outbox(world.data) == []
     # Neither rclone's file of sign-ins nor PACHA's own login of the drive reaches a log line or
     # a reply (QA-0, TC-9).
     seen = caplog.text + "".join(replies)
@@ -276,12 +276,14 @@ def test_a_restarted_core_reaches_the_same_folder_without_a_new_sign_in(world: _
     survey_lines = [line for line in _record_lines(shared) if _SURVEY_NAME in line]
     assert len(survey_lines) == 1
     assert str(key) in survey_lines[0]
-    # The folder rule keeps the survey's record for coordinators out of the shared folder, and
-    # it waits until task S2-LIST lets a coordinator's computer send that folder (D-354). The
-    # later checks may run after the founder's grant has arrived, but the new folders open to no
-    # one else, so the access check adds no record (UC-10 E10, D-812).
-    coordinators = (world.organisation_folder / COORDINATORS_FOLDER).as_posix().lstrip("/")
-    assert _outbox(world.data) == [(coordinators, "SurveyForCoordinators")]
+    # The folder rule keeps the survey's record for coordinators out of the shared folder, and a
+    # coordinator's computer sends it to the coordinators' folder (D-354). The later checks may
+    # run after the founder's grant has arrived, but the new folders open to no one else, so the
+    # access check adds no record (UC-10 E10, D-812).
+    for_coordinators = _record_lines(world.organisation_folder / COORDINATORS_FOLDER)
+    assert any('"SurveyForCoordinators"' in line for line in for_coordinators)
+    assert not any('"SurveyForCoordinators"' in line for line in _record_lines(shared))
+    assert _outbox(world.data) == []
 
 
 def test_before_a_founding_a_founding_outside_every_drive_answers_503_and_records_nothing(

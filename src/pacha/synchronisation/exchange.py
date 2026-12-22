@@ -14,12 +14,17 @@ keeps its outcome: the records still wait in the outbox, and the next exchange s
 (D-590, D-591). A store that refuses the computer or is full ends the exchange in the same way.
 ``RoomWatch`` reads the store's room before the exchange sends and keeps the state that the local
 API's enforcement point reads (D-594). Next, the exchange makes the third folder when this
-computer's key signed the first counted act that admits experts and specialists to a field
-(``restricted_fields``, D-955); a refusal of the store stops no sending. While the store counts
-as full, the exchange packs only the records of the reserve. While only the reserve is left, it
-sends only the files that hold an act of the reserve, and the other files stay local, so their
-answers wait in the outbox (D-891). An exchange that ends while only the reserve is left logs the
-outcome ``full`` (UC-10 E3.1).
+computer signed the first act that admits experts and specialists to a field
+(``restricted_fields``, D-955). The exchange then writes the answer copies that a change of a
+field's readers asks for, and sends them before an act that takes readers away (``answer_moves``,
+UC-10 V7). A store that refuses the third folder holds back only the acts that admit experts and
+specialists, each with the later records of its field. A restriction on its way holds back the
+answers that its signer gave under it, and a second send of the same exchange takes them along once
+the restriction arrived (QA-2). While the store counts as full, the
+exchange packs only the records of the reserve. While only the reserve is left, the exchange sends
+only the files that hold an act of the reserve, and the other files stay local, so their answers
+wait in the outbox (D-891). An exchange that ends while only the reserve is left logs the outcome
+``full`` (UC-10 E3.1).
 
 Once the records apply, a coordinator's computer removes each misplaced copy that the arrival
 check found and sends the removal at once, as an urgent act (UC-10 E22.1, D-970). At its end,
@@ -47,12 +52,13 @@ from pacha.shared_kernel.enumerations import (
     SynchronisationTrigger,
     TaskKind,
 )
-from pacha.shared_kernel.identifiers import PersonId
+from pacha.shared_kernel.identifiers import PersonId, RecordId
 from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.services import RecordOutbox, TrustedClock
 from pacha.shared_kernel.values import SentFile
 from pacha.shared_kernel.work import BackgroundWork, TaskProgress
 from pacha.synchronisation.access_check import AccessCheck
+from pacha.synchronisation.answer_moves import AnswerMover
 from pacha.synchronisation.bundles import Bundling
 from pacha.synchronisation.errors import KeyFilesNotRemembered
 from pacha.synchronisation.exchange_parts import FolderPlan, ThisComputer
@@ -87,11 +93,15 @@ _LOG: Final = logging.getLogger(__name__)
 
 @dataclass
 class _Tally:
-    """What an exchange did so far, which a failure halfway leaves as it stood."""
+    """What an exchange did so far, which a failure halfway leaves as it stood.
+
+    ``held_back`` names the records that the last send left in the outbox (``AnswerMover``).
+    """
 
     sent_files: int = 0
     sent_records: int = 0
     received: Received = field(default_factory=Received)
+    held_back: frozenset[RecordId] = frozenset()
 
 
 class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange shares each service with its two halves.
@@ -119,6 +129,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         witnessing: Witnessing | None = None,
         third: ThirdFolderMaker | None = None,
         listing: RecordListing | None = None,
+        mover: AnswerMover | None = None,
     ) -> None:
         """Set the exchange over its two halves and the services it shares with them.
 
@@ -145,6 +156,8 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
             listing: The listing of the record files, which the receiving half shares, so both
                 ask only for the changes since the last listing (UC-10 main.2); None lists each
                 folder whole.
+            mover: The copies of a field's earlier answers, which follow a change of its
+                readers; None copies none (UC-43 V7.4).
         """
         self._computer = computer
         self._store = store
@@ -166,6 +179,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         self._witnessing = witnessing
         self._third = third
         self._listing = WholeListings(cloud) if listing is None else listing
+        self._mover = mover
 
     def run(
         self, member: PersonId, trigger: SynchronisationTrigger, scope: SynchronisationScope
@@ -191,6 +205,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         outcome = ExchangeOutcome.COMPLETED
         reason: str | None = None
         reached = False
+        before = self._store.last_outcome(self._computer.key)
         try:
             self._outgoing.remembers()
             self._refuse_unremembered_files()
@@ -205,7 +220,9 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
             # the folder that holds it (UC-43 V5.2, D-955).
             if self._third is not None:
                 _make_third_folder(self._third)
-            self._send(trigger, started, tally)
+            # What the drop received reaches the modules only after this send, so no act may trust
+            # yet that this computer knows every restriction (QA-0).
+            self._send(trigger, started, tally, None if tally.received.files else before)
             received = self._incoming.receive()
             tally.received = _sum(tally.received, received)
             self._outgoing.carry_stamps(member)
@@ -234,8 +251,17 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         # A file judged here may change the arrival order without a new record: a copy that
         # reuses an identifier joins it, and an earlier copy vacates the place of a later one.
         # Every subscriber must hear of both (UC-10 E17.2, C52 of D-1079).
-        if tally.received.files or tally.received.records:
+        arrived = tally.received.files or tally.received.records
+        # An exchange that did not complete may have left records that no module applied. The next
+        # one that completes hands them on even when it receives nothing, since a completed
+        # exchange has applied all that arrived. One that fails leaves them to the exchange after
+        # it: a computer without a connection would otherwise hand every waiting record to each
+        # module again at each attempt, and work would wait meanwhile (D-379).
+        if arrived or (
+            outcome is ExchangeOutcome.COMPLETED and before is not ExchangeOutcome.COMPLETED
+        ):
             outcome, reason = self._apply(outcome, reason)
+        outcome, reason = self._send_freed(started, tally, (outcome, reason))
         # The removal follows the records of this exchange, since a role granted or removed in
         # them decides whether this computer's person may remove a copy (D-190). It runs even
         # after the store refused a write, because the copy must leave at once (D-970).
@@ -322,20 +348,70 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
             return None
         return int((self._clock.now() - last) / dt.timedelta(minutes=1))
 
-    def _send(self, trigger: SynchronisationTrigger, now: dt.datetime, tally: _Tally) -> None:
+    def _send(
+        self,
+        trigger: SynchronisationTrigger,
+        now: dt.datetime,
+        tally: _Tally,
+        last_ended: ExchangeOutcome | None,
+    ) -> None:
+        """Pack what waits and send it, after the answer copies that it needs.
+
+        Args:
+            trigger: What started the send.
+            now: The time of the exchange.
+            tally: What the exchange did so far.
+            last_ended: The outcome of the last exchange that received, which is this one once it
+                has received. None before the first exchange of this computer's key, and while
+                received records wait for the modules. Only a completed exchange is sure to have
+                received and applied every file that it found in the store.
+        """
+        # The copies join the outbox before anything is packed, so they go up before an act that
+        # takes readers away (UC-10 V7). Every send looks for them, since the removal of a
+        # misplaced copy sends the outbox even after the exchange itself failed (UC-10 E22.1).
+        held_back = tally.held_back = _write_copies(self._mover, last_ended)
         last = self._store.last_send(self._computer.key)
         if self._policy.sends(trigger, None if last is None else now - last):
-            self._outgoing.pack(_every if self._room is None else self._room.packs)
+            packs = _every if self._room is None else self._room.packs
+            self._outgoing.pack(lambda record: record.identifier not in held_back and packs(record))
         # A file that an earlier exchange left half sent goes first, whatever the trigger, since
         # nothing incomplete counts until the file is whole in the store (D-590). While only the
         # reserve is left, a file without an act of the reserve stays local, a half-sent one too,
         # since a full store refuses its completion as well (D-891).
-        for path in self._outgoing.waiting_files():
+        for path in self._outgoing.files_to_send():
             if self._room is not None and not self._room.sends(self._outgoing.records_in(path)):
                 continue
             sent = self._outgoing.send(path)
             tally.sent_files += sent.files
             tally.sent_records += sent.records
+
+    def _send_freed(
+        self, started: dt.datetime, tally: _Tally, ended: tuple[ExchangeOutcome, str | None]
+    ) -> tuple[ExchangeOutcome, str | None]:
+        """Send the records that waited for an act of hers which this exchange brought back.
+
+        Her answers after a restriction wait until it arrived (``AnswerMover.held_back``). The next
+        exchange that the clock lets send may come 15 minutes later, while QA-2 gives her answers
+        10 minutes after the connection returns. An exchange that stopped sends nothing more, since
+        the store has just failed or a module has still to apply the act (D-590).
+        """
+        if self._mover is None or ended[0] is not ExchangeOutcome.COMPLETED:
+            return ended
+        if tally.held_back <= self._mover.held_back():
+            return ended
+        return self._send_again(started, tally, ended)
+
+    def _send_again(
+        self, started: dt.datetime, tally: _Tally, ended: tuple[ExchangeOutcome, str | None]
+    ) -> tuple[ExchangeOutcome, str | None]:
+        """Send what waits as an urgent act, after the exchange has received."""
+        try:
+            self._send(SynchronisationTrigger.URGENT_ACT, started, tally, ended[0])
+        except CloudStoreError as error:
+            # The exchange reached the store before this send, so a lost connection stops the send
+            # halfway.
+            return _outcome_of(error, reached=True), str(error)
+        return ended
 
     def _remove_copies(
         self,
@@ -355,12 +431,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         """
         if self._copies is None or not self._copies.remove_found(member):
             return ended
-        try:
-            self._send(SynchronisationTrigger.URGENT_ACT, started, tally)
-        except CloudStoreError as error:
-            # The removal itself reached the store, so a lost connection stops the send halfway.
-            return _outcome_of(error, reached=True), str(error)
-        return ended
+        return self._send_again(started, tally, ended)
 
     def _watch_bundles(
         self, member: PersonId, ended: tuple[ExchangeOutcome, str | None]
@@ -504,11 +575,30 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
             progress.fail(reason or outcome.value)
 
 
+def _write_copies(
+    mover: AnswerMover | None, last_ended: ExchangeOutcome | None
+) -> frozenset[RecordId]:
+    """Write the answer copies that a change of a field's readers asks for (UC-43 V7.4).
+
+    Args:
+        mover: The writer of the copies, or None on a computer that copies none.
+        last_ended: The outcome of the last exchange that received, or None when none is known to
+            have applied all that arrived.
+
+    Returns:
+        The records that this send leaves in the outbox, none without a mover.
+    """
+    if mover is None:
+        return frozenset()
+    return mover.write(holds_every_file=last_ended is ExchangeOutcome.COMPLETED)
+
+
 def _make_third_folder(maker: ThirdFolderMaker) -> None:
     """Make the third folder, and let the exchange go on when the store refuses it.
 
     Only the answers of the third folder need the folder, so after a refusal the exchange still
     sends the records of the other folders, and the next exchange tries the folder again (D-955).
+    An act that admits experts and specialists waits in the outbox (``AnswerMover.write``).
     """
     try:
         maker.make()
