@@ -5230,7 +5230,7 @@ class SightingView(FrozenModel):
 
     track: TrackId
     station: str
-    height_band: HeightBand
+    height_band: HeightBand | None
     seen_at: dt.datetime
     media: tuple[SightingMedium, ...]
 

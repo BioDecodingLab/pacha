@@ -26,7 +26,7 @@ from pacha.shared_kernel.dtos import (
     SequenceAnswer,
     UnsavedWork,
 )
-from pacha.shared_kernel.enumerations import BatchKind, Role
+from pacha.shared_kernel.enumerations import BatchKind, FileState, Role
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
     BatchId,
@@ -305,6 +305,21 @@ class PartitionReads(Protocol):
 
         Returns:
             The facts of every one of them.
+        """
+
+    def station_code_of(self, deployment: DeploymentId) -> str:
+        """Give the code of the station where a deployment's camera stood.
+
+        A sighting of an individual names its place by this code and a height band, never by
+        coordinates (UC-49 main-retrieve.2, D-874).
+
+        Steps that call it: get_individual_detail 3.
+
+        Args:
+            deployment: The deployment of the sighting's sequence.
+
+        Returns:
+            The station's code, such as EST07.
         """
 
     def height_band_of(self, deployment: DeploymentId) -> dtos.HeightBand | None:
@@ -608,6 +623,31 @@ class MediaReads(Protocol):
 
         Returns:
             The size in bytes.
+        """
+
+    def file_state(self, medium: MediaId) -> FileState:
+        """Give where the file of a medium stands, a photo brought from outside included.
+
+        Steps that call it: get_individual 3.1.1, get_individual_by_code 3.1.1,
+        list_candidate_individuals 4.1 and list_known_individuals 5.2.1.
+
+        Args:
+            medium: The medium.
+
+        Returns:
+            Its state; available while no record says otherwise.
+        """
+
+    def erase_reason(self, medium: MediaId) -> str | None:
+        """Give why a coordinator erased the file of a medium (D-956).
+
+        Steps that call it: get_individual 3.1.1.
+
+        Args:
+            medium: The medium.
+
+        Returns:
+            The coordinator's reason, or None for a file that nobody erased.
         """
 
     def get_media(self, a_sequence: SequenceId) -> list[dtos.MediaView]:

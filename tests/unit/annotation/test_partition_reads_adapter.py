@@ -264,6 +264,16 @@ def test_the_code_of_a_deployment_comes_from_the_register(
     assert code == "ST22 CAM 207 2030-01-01"
 
 
+def test_the_place_of_a_sighting_is_the_code_of_the_deployments_station(
+    module_files: ModuleFiles, reads: PartitionViews
+) -> None:
+    arrange = PartitionFiles(module_files)
+    (row,) = module_files.arrange(Module.FIELD_REGISTER, "station", {"code": "KUY03"})
+    placed = arrange.deployment(StationId(uuid.UUID(row)))
+
+    assert reads.station_code_of(placed.deployment) == "KUY03"
+
+
 def test_the_band_of_a_sequence_comes_from_its_stations_altitude_in_the_register(
     module_files: ModuleFiles, reads: PartitionViews
 ) -> None:

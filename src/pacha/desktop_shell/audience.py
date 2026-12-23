@@ -75,8 +75,8 @@ class NoticeAudience(Protocol):
         """List the fields that stopped being Final because of one record.
 
         Args:
-            as_of: The arrival key of a record that excludes answers or changes the consensus
-                rule's values; its record identifier names the record.
+            as_of: The arrival key of a record that excludes answers, changes the consensus
+                rule's values or undoes a merge; its record identifier names the record.
 
         Returns:
             Each field that left Final through it, with the authors of the answers it held at that

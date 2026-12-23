@@ -102,6 +102,12 @@ def _calibration_case() -> Case:
     return calibration, FakeAudience(reopened={calibration.identifier: reopened})
 
 
+def _undone_merge_case() -> Case:
+    undone = act("Merge", EXPERT, undone_at="2030-01-07T09:30:00Z")
+    reopened = (ReopenedField(FIELD_ONE, frozenset({ANNOTATOR})),)
+    return undone, FakeAudience(reopened={undone.identifier: reopened})
+
+
 def _prepared_calibration_case() -> Case:
     return act("CalibrationPrepared", COORDINATOR_ONE), FakeAudience()
 
@@ -164,6 +170,7 @@ def _access_removal_case() -> Case:
 _CASES: dict[str, Callable[[], Case]] = {
     "GiveBack": _give_back_case,
     "Discard": _exclusion_case,
+    "Merge": _undone_merge_case,
     "Calibration": _calibration_case,
     "CalibrationPrepared": _prepared_calibration_case,
     "ComputerKeyRegistration": _new_computer_case,
@@ -312,6 +319,20 @@ def test_a_discard_of_another_command_lists_nothing_though_fields_reopen(
     )
     with shell_in(tmp_path) as shell:
         _arrive(shell, audience, other)
+
+        assert not _told(shell)
+        assert not audience.asked
+
+
+def test_a_merge_still_in_force_lists_nothing_though_the_view_reports_reopened_fields(
+    tmp_path: Path,
+) -> None:
+    merge = act("Merge", EXPERT, undone_at=None)
+    audience = FakeAudience(
+        reopened={merge.identifier: (ReopenedField(FIELD_ONE, frozenset({ANNOTATOR})),)}
+    )
+    with shell_in(tmp_path) as shell:
+        _arrive(shell, audience, merge)
 
         assert not _told(shell)
         assert not audience.asked

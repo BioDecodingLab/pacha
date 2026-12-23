@@ -224,9 +224,9 @@ def test_a_scenario_whose_operations_have_bodies_is_not_pending(
 def test_a_use_case_without_a_binding_fails_with_the_path_to_write(tmp_path: Path) -> None:
     del tmp_path
     with pytest.raises(
-        pytest.fail.Exception, match=r"write tests/scenario_bindings/annotation/uc_49\.py"
+        pytest.fail.Exception, match=r"write tests/scenario_bindings/annotation/uc_43\.py"
     ):
-        opener_of("annotation", "UC-49")
+        opener_of("annotation", "UC-43")
 
 
 @pytest.fixture

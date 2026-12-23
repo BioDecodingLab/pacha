@@ -233,6 +233,7 @@ class FakeReads:  # pylint: disable=too-many-instance-attributes  # One fake ser
         untested: Whether the current model is marked untested.
         bands: The height band of each deployment whose station has an altitude.
         codes: The code of each deployment that a test names.
+        stations: The code of the station of each deployment that a test names.
         hooks: Calls that run once, in order, at the next ``sequences_of``; a test uses one to
             make another computer's lock arrive while a command runs (UC-06 E3.1).
     """
@@ -248,7 +249,19 @@ class FakeReads:  # pylint: disable=too-many-instance-attributes  # One fake ser
     untested: bool = False
     bands: dict[DeploymentId, HeightBand] = field(default_factory=dict)
     codes: dict[DeploymentId, str] = field(default_factory=dict)
+    stations: dict[DeploymentId, str] = field(default_factory=dict)
     hooks: list[Callable[[], None]] = field(default_factory=list)
+
+    def station_code_of(self, deployment: DeploymentId) -> str:
+        """Give the code of the deployment's station that the test named.
+
+        Args:
+            deployment: The deployment.
+
+        Returns:
+            Its station's code; a deployment the test did not name fails the call.
+        """
+        return self.stations[deployment]
 
     def height_band_of(self, deployment: DeploymentId) -> HeightBand | None:
         """Give the band of the deployment, so a read of another deployment finds none.
@@ -748,6 +761,7 @@ class PartitionWorld:  # pylint: disable=too-many-instance-attributes  # One mod
             heartbeats=self.heartbeats,
             work=self.work if work is None else work,
             people=self.people,
+            experts=self.experts,
             media=media,
             models=self.models,
             store=self.store,

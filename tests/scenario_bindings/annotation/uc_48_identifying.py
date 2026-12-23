@@ -54,12 +54,12 @@ from tests.support.scenario_worlds import unknown_step
 _BOUND: Final = frozenset({"main", "V5", "V6", "V7", "E1", "E3", "E4", "E5"})
 _NO_NOTICE: Final = "a Desktop shell reaction that sends the notice, which no task built"
 _WAITING: Final = {
-    "V1": "UC-49's list_individuals, get_individual_by_code and get_individual_detail",
+    "V1": "its steps, which no task wrote yet",
     "V2": "its steps, which no task wrote yet",
     "V3": "its steps, which no task wrote yet",
     "E2": _NO_NOTICE,
     "E8": "the coordinator's choice to answer from the remaining views, which has no operation",
-    "E9": f"UC-49's list_individuals, which keeps its skeleton body, and {_NO_NOTICE}",
+    "E9": _NO_NOTICE,
     "E10": _NO_NOTICE,
 }
 _Handler = Callable[["IdentifyingFlows", Step, re.Match[str]], bool | None]

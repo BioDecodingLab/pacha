@@ -399,6 +399,26 @@ class AnswersExcludedNotice(_FieldsReopened):
         self.tell_coordinators(record, arrival, self.tell_authors(record, arrival))
 
 
+class MergeUndoneNotice(_FieldsReopened):
+    """Tells the authors of the answers on each field that an undone merge reopened (UC-49 V5).
+
+    An expert who undoes a merge gives each answer back to the code it names. A field that the
+    merge made Final may then fall short of the rule, so its authors and every coordinator are
+    told (D-943). The merge itself takes no field out of Final, so its own record tells nobody.
+    """
+
+    def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
+        """List a notice for each author of an answer on a reopened field, and each coordinator.
+
+        Args:
+            record: A Merge record; only a version that records an undoing counts.
+            arrival: The record's arrival key, or None while the record waits.
+        """
+        if arrival is None or not counted(record, arrival) or record.body.get("undone_at") is None:
+            return
+        self.tell_coordinators(record, arrival, self.tell_authors(record, arrival))
+
+
 class CalibrationAcceptedNotice(_FieldsReopened):
     """Tells the authors of the answers on each field that stopped being Final (UC-47 main.4).
 
@@ -748,6 +768,7 @@ REACTIONS: Final[Mapping[str, tuple[ReactionMaker, ...]]] = MappingProxyType(
     {
         "GiveBack": (GiveBackNotice,),
         "Discard": (AnswersExcludedNotice,),
+        "Merge": (MergeUndoneNotice,),
         "Calibration": (CalibrationAcceptedNotice,),
         "CalibrationPrepared": (CalibrationAwaitsNotice,),
         "ComputerKeyRegistration": (ComputerAddedNotice,),

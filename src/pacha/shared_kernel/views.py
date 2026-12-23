@@ -2786,12 +2786,43 @@ class MediaView(ReadOnlyView):
         raise NotImplementedError
 
     def file_state(self, medium: MediaId) -> FileState:
-        """Reads data that another module offers through this read-only view.
+        """Give where the file of a medium stands, a photo brought from outside included.
+
+        Media keeps the state on the medium's own row, which a photo of the catalogue has
+        although no card holds it (UC-49 main-create.2).
 
         Steps that call it: get_individual 3.1.1, get_individual_by_code 3.1.1,
         list_candidate_individuals 4.1 and list_known_individuals 5.2.1.
+
+        Args:
+            medium: The medium.
+
+        Returns:
+            Its state; available for a medium that Media's file does not hold yet, since no
+            record has said otherwise.
         """
-        raise NotImplementedError
+        rows = self._owner_file.rows(
+            'SELECT "file_state" FROM "media" WHERE "id" = ?', (to_column(medium),)
+        )
+        return FileState(str(rows[0][0])) if rows else FileState.AVAILABLE
+
+    def erase_reason(self, medium: MediaId) -> str | None:
+        """Give why a coordinator erased the file of a medium (D-956).
+
+        Steps that call it: get_individual 3.1.1.
+
+        Args:
+            medium: The medium.
+
+        Returns:
+            The coordinator's reason, or None for a file that nobody erased.
+        """
+        rows = self._owner_file.rows(
+            'SELECT "file_state_reason" FROM "media" WHERE "id" = ? AND "file_state" = ?',
+            (to_column(medium), FileState.ERASED.value),
+        )
+        reason = rows[0][0] if rows else None
+        return None if reason is None else str(reason)
 
     def media_of(self, track: TrackId) -> list[MediaId]:
         """Reads data that another module offers through this read-only view.

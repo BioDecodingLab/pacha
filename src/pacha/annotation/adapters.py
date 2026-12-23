@@ -490,6 +490,17 @@ class PartitionViews:
         """
         return self._views.deployments.get_code(deployment)
 
+    def station_code_of(self, deployment: DeploymentId) -> str:
+        """Read the code of the deployment's station through the Field register's view.
+
+        Args:
+            deployment: The deployment of a sighting's sequence.
+
+        Returns:
+            The station's code.
+        """
+        return self._views.deployments.readings_of({deployment})[deployment].station_code
+
     def height_band_of(self, deployment: DeploymentId) -> HeightBand | None:
         """Read the band of the deployment's station through the Field register's view.
 

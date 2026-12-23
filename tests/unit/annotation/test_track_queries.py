@@ -17,12 +17,13 @@ from typing import Final
 
 import pytest
 
-from pacha.shared_kernel.dtos import BehaviourSpanView
+from pacha.shared_kernel.dtos import BehaviourSpanView, PhotoUpload
 from pacha.shared_kernel.enumerations import (
     AssignmentState,
     BoxKind,
     BoxOrigin,
     FileState,
+    Flank,
     GuidePartName,
     Role,
     TrackKind,
@@ -901,3 +902,20 @@ def test_the_preview_of_a_track_that_a_give_or_a_join_ended_is_refused(tmp_path:
 
         with pytest.raises(UnknownIdentifierError):
             scene.world.service.get_animal_preview(scene.holder, scene.sequence, scene.track)
+
+
+def test_a_known_individual_gives_a_brought_photo_the_state_of_its_file(tmp_path: Path) -> None:
+    with open_scene(tmp_path) as scene:
+        give_facts(scene.world, scene.offer.sequences)
+        catalogue = _identify(scene)
+        photos = (PhotoUpload(file="left.jpg", flank=Flank.LEFT),)
+        oso = catalogue.individual(catalogue.draft("T-01", photos=photos))
+        # A brought photo lies in no sequence, so only Media's row of the medium tells its state.
+        medium = catalogue.medium_of(oso, Flank.LEFT)
+        scene.world.media.states[medium] = FileState.RETAINED
+
+        (card,) = scene.world.service.list_known_individuals(
+            scene.holder, scene.sequence, scene.track
+        )
+
+        assert [photo.file_state for photo in card.reference_photos] == [FileState.RETAINED]

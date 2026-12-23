@@ -6,7 +6,13 @@ alone, so ``core.py`` stays under Pylint's limit of 1,000 lines.
 """
 
 from pacha.annotation.adapters import ADAPTERS as ANNOTATION_ADAPTERS
-from pacha.annotation.adapters import ConsultViews, LocalWorkTables, OwnerViews, PartitionViews
+from pacha.annotation.adapters import (
+    ConsultViews,
+    ExpertsInForceView,
+    LocalWorkTables,
+    OwnerViews,
+    PartitionViews,
+)
 from pacha.annotation.service import Annotation
 from pacha.local_api.composed_module import ComposedModule
 from pacha.local_api.handing_outbox import HandingOutbox
@@ -39,6 +45,9 @@ def annotation_wiring(parts: ComposedModule) -> Annotation:
         # The unsaved work lives in Annotation's own file, where no replay clears it (D-1050).
         work=LocalWorkTables(parts.own),
         people=parts.people,
+        # A read of a waiting undoing waives an absent expert with the same experts as the
+        # subscriber, so both judge a field alike (D-273, D-947).
+        experts=ExpertsInForceView(parts.people),
         media=media_view(parts.folder),
         # The take measures the folder that Media's store makes when the core opens, so the take
         # and Media's MediaStore.free_space measure one disk (UC-01 E5, D-593).
