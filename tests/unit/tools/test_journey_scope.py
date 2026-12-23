@@ -444,6 +444,11 @@ def test_a_screen_that_another_screen_draws_also_runs_the_spec_of_that_other_scr
             {"e2e/application-frame.spec.ts", "e2e/smoke.spec.ts", "e2e/cameras.spec.ts"},
             id="sidebar-label-that-the-route-table-imports",
         ),
+        pytest.param(
+            "src/renderer/screens/take-a-batch/TakeABatch.tsx",
+            {"e2e/take-a-batch.spec.ts", "e2e/start-to-review.spec.ts"},
+            id="screen-that-the-review-row-draws",
+        ),
     ],
 )
 def test_a_change_of_the_window_runs_the_journeys_that_open_it(

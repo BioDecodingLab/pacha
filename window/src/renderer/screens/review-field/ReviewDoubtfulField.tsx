@@ -10,7 +10,15 @@
  */
 
 import { Tooltip } from 'radix-ui';
-import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  type ReactNode,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import { CallOutcome } from '../../api/local-api.ts';
 import { useLocalApi } from '../../api/LocalApiContext.tsx';
@@ -40,6 +48,19 @@ export interface ReviewDoubtfulFieldProps {
   readonly assignment?: string | undefined;
   /** Takes her to the home once she ended her batch; the button shows only when this is given. */
   readonly onHome?: (() => void) | undefined;
+  /**
+   * Whether the screen takes the focus once it shows what it read, because the control that held
+   * the focus left with the screen before (WCAG 2.2, criterion 2.4.3).
+   */
+  readonly takeFocus?: boolean | undefined;
+  /**
+   * Called when her review work holds no doubtful field and she is in no batch to end, so that
+   * the row can offer her the next one. `movedHere` says whether one of her acts brought her
+   * here, after which the next screen takes the focus.
+   */
+  readonly onNoFieldWaits?: ((movedHere: boolean) => void) | undefined;
+  /** Called when she closes the card of her ended batch, so that the row starts again. */
+  readonly onEndedCardClosed?: (() => void) | undefined;
 }
 
 // The keys of this screen's «Atajos» dialog: the two view tools and the act of the footer. The
@@ -165,13 +186,16 @@ function useReviewBar(shown: ShownField | undefined, facts: BatchFacts, tools: R
 /**
  * Draws the review screen.
  *
- * @param props - The person, her assignment if any, and the way home.
+ * @param props - The person, her assignment if any, the way home and what the row does next.
  * @returns The screen.
  */
 export function ReviewDoubtfulField({
   member,
   assignment: given,
   onHome,
+  takeFocus = false,
+  onNoFieldWaits,
+  onEndedCardClosed,
 }: ReviewDoubtfulFieldProps): ReactNode {
   const flow = useReviewFlow(member, given);
   // The last answered field that she saw in this visit, for «Revisar mis respuestas» (UC-16 V6.2).
@@ -217,13 +241,24 @@ export function ReviewDoubtfulField({
   // After a move, such as the next field, an arrow of the pager or the way back to her answers, the
   // control that she pressed leaves with the field, so the screen takes the focus when the field
   // shows, and her letter keys work on it at once (WCAG 2.2 criterion 2.4.3).
-  const movedOn = useRef(false);
+  const movedOn = useRef(takeFocus);
   useEffect(() => {
     if (movedOn.current && flow.stage.kind !== 'loading') {
       movedOn.current = false;
       scope.current?.focus();
     }
   }, [flow.stage]);
+  // A read that finds no field while she is in no batch hands the screen back to the row before
+  // the window paints, so the sentence «No tienes dudas» never shows to a person who has offers.
+  const nothingWaits = flow.stage.kind === 'nothing' && flow.assignment === undefined;
+  const handBack = useEffectEvent(() => {
+    onNoFieldWaits?.(movedOn.current);
+  });
+  useLayoutEffect(() => {
+    if (nothingWaits) {
+      handBack();
+    }
+  }, [nothingWaits]);
   const moveOn = (): void => {
     movedOn.current = true;
     flow.next();
@@ -252,6 +287,11 @@ export function ReviewDoubtfulField({
           scope={scope}
           onHome={onHome}
           onLook={lookAtAnswers}
+          onCardClosed={onEndedCardClosed}
+          onRetry={() => {
+            movedOn.current = true;
+            flow.again();
+          }}
           onMove={moveTo}
           noticeRef={setNoticeSlot}
         />
@@ -286,6 +326,8 @@ function Stage({
   scope,
   onHome,
   onLook,
+  onCardClosed,
+  onRetry,
   onMove,
   noticeRef,
 }: {
@@ -294,6 +336,8 @@ function Stage({
   readonly scope: React.RefObject<HTMLElement | null>;
   readonly onHome: (() => void) | undefined;
   readonly onLook: (() => void) | undefined;
+  readonly onCardClosed: (() => void) | undefined;
+  readonly onRetry: () => void;
   readonly onMove: (direction: 'Previous' | 'Next') => void;
   readonly noticeRef: (slot: HTMLElement | null) => void;
 }): ReactNode {
@@ -313,7 +357,7 @@ function Stage({
           title={stage.message}
           headingLevel={2}
           action={
-            <Button variant={ButtonVariant.Secondary} onClick={flow.again}>
+            <Button variant={ButtonVariant.Secondary} onClick={onRetry}>
               {REVIEW_TEXTS.retry}
             </Button>
           }
@@ -325,7 +369,13 @@ function Stage({
   }
   if (stage.kind === 'nothing') {
     return (
-      <ReviewEnd member={member} assignment={flow.assignment} onHome={onHome} onLook={onLook} />
+      <ReviewEnd
+        member={member}
+        assignment={flow.assignment}
+        onHome={onHome}
+        onLook={onLook}
+        onCardClosed={onCardClosed}
+      />
     );
   }
   const { under } = stage.shown;

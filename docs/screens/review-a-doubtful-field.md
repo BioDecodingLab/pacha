@@ -6,7 +6,7 @@
 
 The review screen shows an expert the doubtful field that waits for her, answers hidden, and then shows what her answer did. She sees the sequence on the canvas of the annotation screen, why the field is in her queue and what would make it Final, with the value unnamed ([D-735](../decisions.md#phase-2-requirements-september-to-november-2026), [D-746](../decisions.md#phase-2-requirements-september-to-november-2026)). She chooses a value, and the screen checks it against the consistency rules and saves it. The earlier answers, the model's proposals, the flag's doubt and the conversation then appear, and her answer is locked ([D-737](../decisions.md#phase-2-requirements-september-to-november-2026)).
 
-After her answer, the card «Qué hizo tu respuesta» names the consensus rule in plain words: the value ahead with its points, its lead over the next value, the lead that the rule asks and the answers still needed. She can set a field aside, move to the field before or after, go back to her answers, and end her batch when none is left (UC-16 main flow, V5, V6, V11 and E5). The escalation, the comment, the boxes and the blank sweep of UC-16 belong to other tasks.
+After her answer, the card «Qué hizo tu respuesta» names the consensus rule in plain words: the value ahead with its points, its lead over the next value, the lead that the rule asks and the answers still needed. She can set a field aside, move to the field before or after, go back to her answers, and end her batch when none is left (UC-16 main flow, V5, V6, V11 and E5). When no field waits, an expert sees the review batches on offer and takes one ([take a batch](take-a-batch.md), UC-01 V1). The escalation, the comment, the boxes and the blank sweep of UC-16 belong to other tasks.
 
 ## Background
 
@@ -26,7 +26,20 @@ The following table defines each term that this page relies on, with one example
 
 ## Route and how the screen opens
 
-The row «Revisar» of the sidebar, in the group «Mi trabajo», opens `#/revisar`. `ReviewScreen` takes the person from the window and gives `ReviewDoubtfulField` no assignment, so the core chooses her first field from all her review work: escalated fields first, then the least certain (UC-16 step 1). The assignment that the field names then carries the rest of the session, and the batch's code comes from `get_assignment`. A window with no person shows «Falta saber quién eres».
+The row «Revisar» of the sidebar, in the group «Mi trabajo», opens `#/revisar`. `ReviewScreen` takes the person and her roles from the sign-in and first gives `ReviewDoubtfulField` no assignment. The core then chooses her first field from all her review work: escalated fields first, then the least certain (UC-16 step 1). A window with no person shows «Falta saber quién eres».
+
+The first read decides what the row shows:
+
+| The first read gives | What the row shows |
+| --- | --- |
+| A field of her review batch, or a field escalated to her by name | The review canvas, and no offer. |
+| No field, to an expert | The review batches on offer under «Elige tu próximo lote de revisión» (UC-01 V1). |
+| No field, to any other role | «No tienes dudas por responder.», since only the expert role takes a review batch ([D-413](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| A failure | Its cause with «Volver a intentarlo», and no offer. |
+
+«Empezar a revisar» on the page of a taken batch opens the canvas on the new assignment. She may hold a review batch that has no field left for her: the dialog of UC-01 E1 then names it, and «Ir a mi lote» opens the canvas, which asks whether she ends the batch (UC-16 V6). Closing the card of an ended batch starts the row again, so the offers show when no field waits. When the control that she used leaves with its screen, the screen that follows takes the focus ([D-1106](../decisions.md#rules-of-the-code)).
+
+The assignment of a field of a batch carries the rest of the session, and the batch's code comes from `get_assignment`. A field that an expert escalated to her belongs to no batch, so it gives the session no assignment. The next read then covers all her work again, and the offers show when nothing is left.
 
 The canvas is the one of the annotation screen, moved to `Canvas.tsx` and given a slot at the end of its header, where the review puts the pager «‹ Duda 7 de 62 ›». The other screen draws the canvas as before.
 
@@ -50,7 +63,7 @@ The screen calls the following operations of the local API, with the inputs that
 | `get_assignment` | With each assignment, and after the end | Gives the batch's code and tells whether the assignment is open or Complete. |
 | `end_batch` | At «Terminar el lote» | Ends the batch. A refusal keeps the question open and names its cause. |
 
-The screen has the following states:
+The offers call the operations of [take a batch](take-a-batch.md). The screen has the following states:
 
 | State | What the screen shows |
 | --- | --- |
@@ -60,7 +73,8 @@ The screen has the following states:
 | Blocked or failed | A band at the foot of the stage when a rule at the level Error breaks, or a line above the footer when a call failed. Nothing saved. |
 | Second look | The dialog «Mira otra vez la cuenta», or «Mira otra vez tu respuesta» for a warning that names no count. |
 | Revealed | Her saved answer, the reasons with the doubt, the earlier answers, «Qué hizo tu respuesta» and her locked answer. The tab «Conversación» turns on beside «Etiquetar». |
-| Nothing left | The question «¿Quieres terminar el lote de revisión?» with her two counts, then «Tu asignación de revisión quedó Completada» with a button «Cerrar». After it closes, the plain state «Terminaste el lote de revisión …». |
+| Nothing left in the batch | The question «¿Quieres terminar el lote de revisión?» with her two counts, then «Tu asignación de revisión quedó Completada» with a button «Cerrar». After it closes, the row starts again. |
+| No field and no batch | For an expert, the review batches on offer; for another role, «No tienes dudas por responder.». |
 
 ## Blind answer, then the reveal
 
@@ -91,7 +105,7 @@ The arrows of the pager call `get_adjacent_doubtful_field`. The field she left k
 
 When no field is left, the screen asks «¿Quieres terminar el lote de revisión?» with her answered and escalated counts. «Revisar mis respuestas» and Escape take her back to the last answered field that she saw in this visit, with her answer, the reveal and the pager ([UC-16 V6](../use-cases/UC-16.md)). A field that she answered earlier counts once she reaches it with the arrows, since it opens with its reveal. When she saw no answered field in this visit, it closes the question and leaves a button that asks again.
 
-«Terminar el lote» calls `end_batch` once and reads the assignment: only a Complete assignment writes «Tu asignación de revisión quedó Completada», and any other state writes «Terminaste tu lote de revisión». Without the cloud store the end is refused and the assignment stays open ([D-370](../decisions.md#records-and-trust)). «Cerrar» on the card of the ended batch leaves the dialog, so the keyboard is never trapped ([D-1106](../decisions.md#rules-of-the-code)).
+«Terminar el lote» calls `end_batch` once and reads the assignment: only a Complete assignment writes «Tu asignación de revisión quedó Completada», and any other state writes «Terminaste tu lote de revisión». Without the cloud store the end is refused and the assignment stays open ([D-370](../decisions.md#records-and-trust)). «Cerrar» on the card of the ended batch leaves the dialog, so the keyboard is never trapped ([D-1106](../decisions.md#rules-of-the-code)), and the row starts again.
 
 ## Refinements of the Figma
 
@@ -123,7 +137,6 @@ The planner decides each point ([D-1114](../decisions.md#how-the-coding-runs)), 
 | Point | What the screen does |
 | --- | --- |
 | The issue lists no `end_batch` and no `get_assignment`, yet UC-16 V6 calls both. | The screen calls them as the annotation screen does. |
-| The row «Revisar» has no step that takes a review batch. The take-a-batch screen offers review batches ([take a batch](take-a-batch.md)), but no route mounts that kind. | The screen asks the core for the first doubtful field of her whole review work, and says that she has none when the core answers none. The planner decides whether the row shows the offers first, as «Anotar» does. |
 | `get_observation_field` admits experts and coordinators only, so a specialist ([UC-16 V9](../use-cases/UC-16.md)) gets no names. | The screen shows the read's failure and a retry. |
 | No read gives back the work that `set_aside_field` keeps. | A field she set aside returns blind, with no choice restored, until a read gives it. |
 | A sequence with several doubtful fields ([UC-16 V4](../use-cases/UC-16.md)). | The screen shows the first field of the sequence, and the next read gives the others. |
@@ -133,3 +146,4 @@ The planner decides each point ([D-1114](../decisions.md#how-the-coding-runs)), 
 | An individual field ([UC-48](../use-cases/UC-48.md)). | The screen says that the field is answered when she identifies an individual. |
 | The proposals carry no detector threshold today. | The row leaves «umbral del detector» out when the core gives none. |
 | `local_media_only` for a computer whose store is unreachable ([UC-16 E4](../use-cases/UC-16.md)). | The screen always asks for fields with the cloud store in reach. |
+| A field escalated to her while she works on a batch, though [UC-16](../use-cases/UC-16.md) step 1 puts escalated fields first. | The next read names the batch, so the field waits until she ends the batch or leaves the row «Revisar». When she returns to the row, the first read covers all her review work. |

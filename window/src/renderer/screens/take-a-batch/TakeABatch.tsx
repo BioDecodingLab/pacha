@@ -218,8 +218,8 @@ function pause(milliseconds: number): Promise<void> {
 export interface TakeABatchProps {
   /**
    * The kind of batch the person takes: an annotator takes annotation batches, and an expert
-   * takes review batches (UC-01 V1). The window gives the review kind to the row that the review
-   * task adds; the default is the annotation kind.
+   * takes review batches (UC-01 V1). The row «Revisar» gives the review kind; the default is the
+   * annotation kind.
    */
   readonly kind?: TakeKind;
   /** How long to wait after a take before reading the cloud store again; tests give 0. */
@@ -233,6 +233,11 @@ export interface TakeABatchProps {
    * window has none, and not while the core could not read the assignment to start it on.
    */
   readonly onStart?: ((assignment: Schemas['AssignmentSummary']) => void) | undefined;
+  /**
+   * Whether the title takes the focus once the list shows, because the control that held the
+   * focus left with the screen before (WCAG 2.2, criterion 2.4.3).
+   */
+  readonly takeFocus?: boolean | undefined;
 }
 
 /**
@@ -266,6 +271,7 @@ function TakeFlow({
   settleMs = SETTLE_MS,
   retryMs = RETRY_MS,
   onStart,
+  takeFocus = false,
 }: TakeFlowProps): ReactNode {
   const api = useLocalApi();
   const [stage, setStage] = useState<Stage>({ kind: 'loading' });
@@ -364,7 +370,9 @@ function TakeFlow({
   // Each stage that replaces the page moves the focus to the heading, so a screen reader
   // announces where the person stands (WCAG 2.2, criterion 2.4.3; D-1106). The dialog of an open
   // assignment takes the focus first, and the heading takes it back when the dialog closes.
-  const headingFocus = focusOf(stage);
+  // The list takes it too when it replaces a screen that she was using.
+  const headingFocus =
+    focusOf(stage) ?? (takeFocus && stage.kind === 'offering' ? stage.kind : undefined);
   useEffect(() => {
     const heading = screen.current?.querySelector('h1');
     if (headingFocus !== undefined && heading !== null && heading !== undefined) {

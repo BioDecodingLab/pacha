@@ -7,7 +7,8 @@
  * ends it. «Revisar mis respuestas» takes her back to the last answered field that she saw in this
  * visit, with the pager (V6.2); without such a field it leaves her with the batch and the button
  * that asks again, as the annotation screen does. The card of the ended batch has a button that
- * closes it, so no dialog traps her (WCAG 2.2, criterion 2.1.2).
+ * closes it, so no dialog traps her (WCAG 2.2, criterion 2.1.2). Closing it starts the row
+ * «Revisar» again when the screen asks for that, and leaves the plain state otherwise.
  */
 
 import { Dialog } from 'radix-ui';
@@ -46,7 +47,10 @@ function Counts({ facts }: { readonly facts: EndFacts }): ReactNode {
 export interface ReviewEndProps {
   /** The person who reviews. */
   readonly member: string;
-  /** Her assignment, or undefined when she never saw a field and nothing can end. */
+  /**
+   * Her assignment, or undefined when she saw no field of a batch and the screen was given none,
+   * so nothing can end.
+   */
   readonly assignment: string | undefined;
   /** Takes her to the home once she ended her batch; the button shows only when this is given. */
   readonly onHome?: (() => void) | undefined;
@@ -56,16 +60,25 @@ export interface ReviewEndProps {
    * it then opens with its reveal.
    */
   readonly onLook?: (() => void) | undefined;
+  /** Called when she closes the card of the ended batch, so the screen can start again. */
+  readonly onCardClosed?: (() => void) | undefined;
 }
 
 /**
  * Draws what stands in place of the canvas when no doubtful field is left: the question at once,
  * then the plain state with the button that asks it again.
  *
- * @param props - Her, her assignment, the way home and the way back to her answers.
+ * @param props - Her, her assignment, the way home, the way back to her answers and what
+ *   closing the ended card does.
  * @returns The state and its dialog.
  */
-export function ReviewEnd({ member, assignment, onHome, onLook }: ReviewEndProps): ReactNode {
+export function ReviewEnd({
+  member,
+  assignment,
+  onHome,
+  onLook,
+  onCardClosed,
+}: ReviewEndProps): ReactNode {
   if (assignment === undefined) {
     return (
       <div className="annotate__state" role="status">
@@ -73,7 +86,15 @@ export function ReviewEnd({ member, assignment, onHome, onLook }: ReviewEndProps
       </div>
     );
   }
-  return <ReviewEndOf member={member} assignment={assignment} onHome={onHome} onLook={onLook} />;
+  return (
+    <ReviewEndOf
+      member={member}
+      assignment={assignment}
+      onHome={onHome}
+      onLook={onLook}
+      onCardClosed={onCardClosed}
+    />
+  );
 }
 
 // Where she stands in the end of her batch. The states exclude each other, so the question and the
@@ -91,11 +112,13 @@ function ReviewEndOf({
   assignment,
   onHome,
   onLook,
+  onCardClosed,
 }: {
   readonly member: string;
   readonly assignment: string;
   readonly onHome: (() => void) | undefined;
   readonly onLook: (() => void) | undefined;
+  readonly onCardClosed: (() => void) | undefined;
 }): ReactNode {
   const [phase, setPhase] = useState<Phase>({ kind: 'asking' });
   const [attempt, setAttempt] = useState(0);
@@ -163,6 +186,7 @@ function ReviewEndOf({
           onHome={onHome}
           onClose={() => {
             setPhase({ kind: 'finished', ended: phase.ended });
+            onCardClosed?.();
           }}
           onClosed={() => {
             settled.current?.focus();
