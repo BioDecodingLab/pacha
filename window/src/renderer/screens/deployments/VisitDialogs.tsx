@@ -1,6 +1,7 @@
 /**
  * The dialogs of what the team found in the field: a visit that never reached Epicollect (frame
- * 786:104945; UC-13 V11) and a card among several that was lost or cannot be read (V12).
+ * 786:104945; UC-13 V11) and a card among several that was lost or cannot be read (V12). A
+ * visit that waits in Epicollect is offered for registration instead of saved (E15).
  */
 
 import { type ReactNode, useState } from 'react';
@@ -20,6 +21,8 @@ import { CARD_PROBLEM_TEXTS, HAND_VISIT_TEXTS as TEXTS } from './act-texts.ts';
 import { cardIdOf, cardsTakenOut, type HandAction, momentOf } from './act-view.ts';
 import { dateConflictsText, type Names, unavailableCameraText } from './change-refusal.ts';
 import { formatDayHere, parseNumber, parseOffsetMinutes } from './deployment-view.ts';
+import { checkRegistration } from './registration.ts';
+import { type EntryOffer, EntryOfferBody, entryOfferFrame } from './SaveDialogs.tsx';
 import { VISIT_TEXTS } from './texts.ts';
 
 const NEW_PLACE = 'new';
@@ -28,6 +31,8 @@ const NEW_PLACE = 'new';
 export interface VisitDialogProps extends ActDialogProps, Names {
   /** Why the stations could not be read, which leaves a relocation without its choices. */
   readonly stationsFailure?: string | undefined;
+  /** Opens the register's import for an entry of the visit's day (UC-13 E15). */
+  readonly onRegisterEntry: (day: string) => void;
 }
 
 type Answer = 'none' | 'yes' | 'no';
@@ -48,6 +53,7 @@ export function VisitDialog({
   stationsFailure,
   onClose,
   onDone,
+  onRegisterEntry,
 }: VisitDialogProps): ReactNode {
   const api = useLocalApi();
   const act = useAct();
@@ -63,6 +69,8 @@ export function VisitDialog({
   const [clockWrong, setClockWrong] = useState<Answer>('none');
   const [clockShowed, setClockShowed] = useState('');
   const [problem, setProblem] = useState<string | undefined>();
+  // The visit that was looked up, while an entry of Epicollect that waits holds it.
+  const [waiting, setWaiting] = useState<Pick<EntryOffer, 'action' | 'place' | 'day'>>();
   const relocation = action === 'relocation';
   const newPlace = relocation && station === NEW_PLACE;
   // Only an Active deployment can end again, so an ended one takes only a missed revision.
@@ -84,6 +92,14 @@ export function VisitDialog({
           location_name: place.name.trim(),
           coordinates: { latitude, longitude },
         };
+  };
+
+  const placeOf = (asked: string): string => {
+    if (asked === detail.station) {
+      return detail.place.location_name ?? detail.place.code;
+    }
+    const listed = stations.find((item) => item.station === asked);
+    return listed?.locationName ?? listed?.code ?? '';
   };
 
   const invalid = (): string | undefined => {
@@ -129,6 +145,28 @@ export function VisitDialog({
       return;
     }
     await act.run(async () => {
+      // UC-13 E15.1: PACHA says where the visit already is before it saves it. An entry of a
+      // relocation starts a deployment at the new point (V9.2), and a new station holds none.
+      const asked = relocation ? (newPlace ? undefined : station) : detail.station;
+      let unlooked = false;
+      if (asked !== undefined) {
+        const day = moment.slice(0, 10);
+        const found = await checkRegistration(
+          api,
+          member,
+          { camera: detail.camera, station: asked, day, action },
+          offset,
+        );
+        if (found.kind === 'stopped') {
+          act.setFailure(found.message);
+          return;
+        }
+        if (found.kind === 'waiting') {
+          setWaiting({ action, place: placeOf(asked), day });
+          return;
+        }
+        unlooked = found.kind === 'unlooked';
+      }
       const idOf = async (label: string): Promise<string | null> =>
         label.trim() === '' ? null : await cardIdOf(label.trim());
       const at = momentOf(moment, offset) ?? '';
@@ -151,7 +189,7 @@ export function VisitDialog({
         },
       });
       if (recorded.outcome === CallOutcome.Done) {
-        onDone({ notice: TEXTS.saved });
+        onDone({ notice: unlooked ? `${TEXTS.saved} ${TEXTS.unlooked}` : TEXTS.saved });
         return;
       }
       act.setFailure(await refusal(recorded, at));
@@ -174,120 +212,143 @@ export function VisitDialog({
       }}
     />
   );
-  return (
-    <DialogFrame
-      onClose={onClose}
-      title={TEXTS.title}
-      description={`${name} · ${TEXTS.intro}`}
-      icon={<Glyph name="plus" />}
-      wide
-    >
-      <form className="deployments__dialog-form" onSubmit={submitted(send)} noValidate>
-        <div className="deployments__fields">
-          <div className="deployments__pair">
-            <SelectField<HandAction>
-              label={TEXTS.action}
-              value={action}
-              options={choices.map((value) => ({
-                value,
-                label: TEXTS.actions[value],
-              }))}
-              onValueChange={(chosen) => {
-                setAction(chosen);
-                setProblem(undefined);
-                act.setFailure(undefined);
-              }}
-            />
-            {text(TEXTS.moment, moment, setMoment, 'datetime-local')}
-          </div>
-          <Labelled label={TEXTS.on} wide>
-            <SegmentedControl<'yes' | 'no'>
-              label={TEXTS.on}
-              layout={SegmentLayout.Equal}
-              value={on}
-              onValueChange={setOn}
-              options={[
-                { value: 'yes', label: TEXTS.yes },
-                { value: 'no', label: TEXTS.no },
-              ]}
-            />
-          </Labelled>
-          <div className="deployments__pair">
-            {text(TEXTS.cardOut, cardOut, setCardOut)}
-            {text(TEXTS.cardIn, cardIn, setCardIn)}
-          </div>
-          <p className="deployments__outside">{TEXTS.cardsHint}</p>
-          {action === 'swap' ? (
-            <SelectField
-              label={TEXTS.brought}
-              value={brought}
-              options={cameras
-                .filter((item) => item.state === 'Registered')
-                .map((item) => ({ value: item.camera, label: item.identifier }))}
-              onValueChange={(chosen) => {
-                setBrought(chosen);
-                setProblem(undefined);
-              }}
-            />
-          ) : null}
-          {relocation ? (
-            <SelectField
-              label={TEXTS.station}
-              value={station}
-              options={[
-                ...stations
-                  .filter((item) => item.station !== detail.station)
-                  .map((item) => ({ value: item.station, label: item.code })),
-                { value: NEW_PLACE, label: TEXTS.otherStation },
-              ]}
-              onValueChange={(chosen) => {
-                setStation(chosen);
-                setProblem(undefined);
-              }}
-            />
-          ) : null}
-          {newPlace ? (
-            <div className="deployments__quad">
-              {text(TEXTS.code, place.code, (code) => {
-                setPlace({ ...place, code });
-              })}
-              {text(TEXTS.place, place.name, (next) => {
-                setPlace({ ...place, name: next });
-              })}
-              {text(TEXTS.latitude, place.latitude, (latitude) => {
-                setPlace({ ...place, latitude });
-              })}
-              {text(TEXTS.longitude, place.longitude, (longitude) => {
-                setPlace({ ...place, longitude });
-              })}
-            </div>
-          ) : null}
-          <Labelled label={TEXTS.clockWrong}>
-            <SegmentedControl<Answer>
-              label={TEXTS.clockWrong}
-              value={clockWrong}
-              onValueChange={setClockWrong}
-              options={[
-                { value: 'none', label: TEXTS.noAnswer },
-                { value: 'yes', label: TEXTS.yes },
-                { value: 'no', label: TEXTS.no },
-              ]}
-            />
-          </Labelled>
-          {clockWrong === 'yes'
-            ? text(TEXTS.clockShowed, clockShowed, setClockShowed, 'datetime-local')
-            : null}
+  const offer: EntryOffer | undefined =
+    waiting === undefined
+      ? undefined
+      : {
+          ...waiting,
+          camera,
+          onCorrect: () => {
+            setWaiting(undefined);
+          },
+          onRegister: () => {
+            onClose();
+            onRegisterEntry(waiting.day);
+          },
+        };
+  // One frame holds the form and the offer, so that closing it gives the focus back to the
+  // button that opened the visit (D-1106), and the fields keep what she typed (E15.2).
+  const frame =
+    offer === undefined
+      ? {
+          onClose,
+          title: TEXTS.title,
+          description: `${name} · ${TEXTS.intro}`,
+          icon: <Glyph name="plus" />,
+          wide: true,
+        }
+      : entryOfferFrame(offer);
+  const form = (
+    <form className="deployments__dialog-form" onSubmit={submitted(send)} noValidate>
+      <div className="deployments__fields">
+        <div className="deployments__pair">
+          <SelectField<HandAction>
+            label={TEXTS.action}
+            value={action}
+            options={choices.map((value) => ({
+              value,
+              label: TEXTS.actions[value],
+            }))}
+            onValueChange={(chosen) => {
+              setAction(chosen);
+              setProblem(undefined);
+              act.setFailure(undefined);
+            }}
+          />
+          {text(TEXTS.moment, moment, setMoment, 'datetime-local')}
         </div>
-        <Banner tone={BannerTone.Info} icon={<Glyph name="info" />}>
-          {active ? TEXTS.after[action](camera) : TEXTS.pastRevision}
-        </Banner>
-        <FailureBanner message={problem ?? act.failure ?? stationsFailure} />
-        <DialogActions
-          confirmLabel={TEXTS.confirm}
-          confirmIcon={<Glyph name="check-circle" />}
-          busy={act.busy}
-        />
-      </form>
+        <Labelled label={TEXTS.on} wide>
+          <SegmentedControl<'yes' | 'no'>
+            label={TEXTS.on}
+            layout={SegmentLayout.Equal}
+            value={on}
+            onValueChange={setOn}
+            options={[
+              { value: 'yes', label: TEXTS.yes },
+              { value: 'no', label: TEXTS.no },
+            ]}
+          />
+        </Labelled>
+        <div className="deployments__pair">
+          {text(TEXTS.cardOut, cardOut, setCardOut)}
+          {text(TEXTS.cardIn, cardIn, setCardIn)}
+        </div>
+        <p className="deployments__outside">{TEXTS.cardsHint}</p>
+        {action === 'swap' ? (
+          <SelectField
+            label={TEXTS.brought}
+            value={brought}
+            options={cameras
+              .filter((item) => item.state === 'Registered')
+              .map((item) => ({ value: item.camera, label: item.identifier }))}
+            onValueChange={(chosen) => {
+              setBrought(chosen);
+              setProblem(undefined);
+            }}
+          />
+        ) : null}
+        {relocation ? (
+          <SelectField
+            label={TEXTS.station}
+            value={station}
+            options={[
+              ...stations
+                .filter((item) => item.station !== detail.station)
+                .map((item) => ({ value: item.station, label: item.code })),
+              { value: NEW_PLACE, label: TEXTS.otherStation },
+            ]}
+            onValueChange={(chosen) => {
+              setStation(chosen);
+              setProblem(undefined);
+            }}
+          />
+        ) : null}
+        {newPlace ? (
+          <div className="deployments__quad">
+            {text(TEXTS.code, place.code, (code) => {
+              setPlace({ ...place, code });
+            })}
+            {text(TEXTS.place, place.name, (next) => {
+              setPlace({ ...place, name: next });
+            })}
+            {text(TEXTS.latitude, place.latitude, (latitude) => {
+              setPlace({ ...place, latitude });
+            })}
+            {text(TEXTS.longitude, place.longitude, (longitude) => {
+              setPlace({ ...place, longitude });
+            })}
+          </div>
+        ) : null}
+        <Labelled label={TEXTS.clockWrong}>
+          <SegmentedControl<Answer>
+            label={TEXTS.clockWrong}
+            value={clockWrong}
+            onValueChange={setClockWrong}
+            options={[
+              { value: 'none', label: TEXTS.noAnswer },
+              { value: 'yes', label: TEXTS.yes },
+              { value: 'no', label: TEXTS.no },
+            ]}
+          />
+        </Labelled>
+        {clockWrong === 'yes'
+          ? text(TEXTS.clockShowed, clockShowed, setClockShowed, 'datetime-local')
+          : null}
+      </div>
+      <Banner tone={BannerTone.Info} icon={<Glyph name="info" />}>
+        {active ? TEXTS.after[action](camera) : TEXTS.pastRevision}
+      </Banner>
+      <FailureBanner message={problem ?? act.failure ?? stationsFailure} />
+      <DialogActions
+        confirmLabel={TEXTS.confirm}
+        confirmIcon={<Glyph name="check-circle" />}
+        busy={act.busy}
+      />
+    </form>
+  );
+  return (
+    <DialogFrame {...frame}>
+      {offer === undefined ? form : <EntryOfferBody {...offer} />}
     </DialogFrame>
   );
 }

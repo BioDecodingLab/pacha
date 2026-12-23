@@ -213,6 +213,7 @@ export const HAND_VISIT_TEXTS = {
   needsStation: 'Elige la estación nueva.',
   needsNewStation: 'Escribe el código, el nombre y las dos coordenadas de la estación.',
   saved: 'PACHA anotó la visita, marcada como añadida a mano.',
+  unlooked: 'PACHA no pudo buscar en Epicollect si una entrada ya tiene esta visita.',
   after: {
     revision: (camera: string): string =>
       `La cámara ${camera} sigue «Desplegada» y el despliegue sigue Activo.`,

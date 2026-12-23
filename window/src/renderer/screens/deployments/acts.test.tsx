@@ -2,8 +2,9 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import userEvent, { type UserEvent } from '@testing-library/user-event';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
+import type { components } from '../../../shared/api/schema.ts';
 import { LocalApiProvider } from '../../api/LocalApiContext.tsx';
-import type { OperationPath } from '../../api/local-api.ts';
+import { CallOutcome, type OperationPath } from '../../api/local-api.ts';
 import { Deployments, type DeploymentsProps } from './Deployments.tsx';
 import { DeploymentAccess, type DeploymentSummary, NO_FILTERS } from './deployment-view.ts';
 import {
@@ -37,6 +38,8 @@ afterAll(() => {
     Reflect.deleteProperty(Element.prototype, name);
   }
 });
+
+type Schemas = components['schemas'];
 
 const ACTIVE = DEPLOYMENT.d0401;
 
@@ -1399,6 +1402,200 @@ describe('UC-13 V11: a visit added by hand', () => {
         coordinates: { latitude: -0.45, longitude: -78.55 },
       },
     });
+  });
+});
+
+describe('UC-13 E15: a visit that is registered or waits in Epicollect', () => {
+  const COLLEAGUE = '10000000-0000-4000-8000-000000000002';
+
+  type Found = Partial<Schemas['ExistingRegistration']>;
+
+  const holding = (found: Found, api: DeploymentsCore = deploymentsApi()): DeploymentsCore =>
+    api.answer(
+      '/field_register/get_existing_registration',
+      done({
+        registered_visit: null,
+        registered_by: null,
+        registered_at: null,
+        entry_not_registered: null,
+        ...found,
+      }),
+    );
+
+  const added = (api: DeploymentsCore) => inputsOf(api, '/field_register/add_visit_by_hand');
+
+  async function typeVisit(user: UserEvent, moment = '2026-06-16T10:00'): Promise<HTMLElement> {
+    const dialog = await openAct(user, 'Añadir una visita');
+    write(dialog, 'Fecha y hora', moment);
+    return dialog;
+  }
+
+  it('asks with the camera, the station, the day as typed and the action', async () => {
+    const { api, user } = arrange();
+    const dialog = await typeVisit(user, '2026-06-16T21:00');
+    await choose(user, dialog, /Acción/, 'Retiro de cámara');
+
+    await press(user, dialog, 'Anotar la visita');
+
+    await gone();
+    expect(inputsOf(api, '/field_register/get_existing_registration')).toEqual([
+      {
+        coordinator: MEMBER,
+        camera: CAMERA.r202,
+        station: STATION.st04,
+        day: '2026-06-16',
+        action: 'retrieval',
+      },
+    ]);
+    expect(added(api)).toHaveLength(1);
+    // PACHA did look the visit up, so no notice says that it could not.
+    expect(screen.queryAllByText(/no pudo buscar en Epicollect/)).toEqual([]);
+  });
+
+  it('asks about a relocation at the new station, and offers its entry there', async () => {
+    const api = holding({ entry_not_registered: 'e-1' });
+    const { user } = arrange(api);
+    const dialog = await typeVisit(user);
+    await choose(user, dialog, /Acción/, 'Reubicación');
+    await choose(user, dialog, /Estación nueva/, 'ST03');
+
+    await press(user, dialog, 'Anotar la visita');
+
+    expect(
+      await screen.findByRole('dialog', { name: 'Esta visita ya está en Epicollect' }),
+    ).toHaveAccessibleDescription(/una reubicación de RIV 202 en Mirador alto el 16 jun 2026/);
+    expect(inputsOf(api, '/field_register/get_existing_registration')).toMatchObject([
+      { station: STATION.st03, action: 'relocation' },
+    ]);
+    expect(added(api)).toEqual([]);
+  });
+
+  it('asks nothing about a relocation to a new station, which holds no visit', async () => {
+    const api = holding({ entry_not_registered: 'e-1' });
+    const { user } = arrange(api);
+    const dialog = await typeVisit(user);
+    await choose(user, dialog, /Acción/, 'Reubicación');
+    await choose(user, dialog, /Estación nueva/, 'Una que no está en la lista');
+    write(dialog, 'Código de la estación', 'ST30');
+    write(dialog, 'Nombre del lugar', 'Loma');
+    write(dialog, 'Latitud', '-0,45');
+    write(dialog, 'Longitud', '-78,55');
+
+    await press(user, dialog, 'Anotar la visita');
+
+    await gone();
+    expect(inputsOf(api, '/field_register/get_existing_registration')).toEqual([]);
+    expect(added(api)).toHaveLength(1);
+  });
+
+  it('offers the entry that waits, and opens the import from the day of the visit', async () => {
+    const onRegisterEntry = vi.fn();
+    const api = holding({ entry_not_registered: 'e-1' });
+    const { user } = arrange(api, { onRegisterEntry });
+    await acts();
+    // The list of stations does not arrive, so the offer names the deployment's own station.
+    api.hold('/field_register/list_deployments');
+    await press(user, await typeVisit(user), 'Anotar la visita');
+    const offer = await screen.findByRole('dialog', { name: 'Esta visita ya está en Epicollect' });
+    expect(offer).toHaveAccessibleDescription(
+      'Una entrada de Epicollect que aún no registraste tiene una revisión de RIV 202 en Quebrada seca el 16 jun 2026. ¿Quieres registrar esa entrada en su lugar?',
+    );
+
+    await press(user, offer, 'Registrar la entrada');
+
+    await gone();
+    expect(onRegisterEntry).toHaveBeenCalledExactlyOnceWith('2026-06-16');
+    expect(added(api)).toEqual([]);
+  });
+
+  it('brings back what she typed with «Corregir», and saves the corrected visit', async () => {
+    const api = holding({ entry_not_registered: 'e-1' });
+    const { user } = arrange(api);
+    const dialog = await typeVisit(user);
+    write(dialog, 'Tarjeta retirada', 'ST04_R4');
+    await press(user, dialog, 'Anotar la visita');
+    await press(user, await screen.findByRole('dialog', { name: /en Epicollect/ }), 'Corregir');
+
+    const form = screen.getByRole('dialog', { name: 'Añadir una visita' });
+    expect(within(form).getByLabelText('Fecha y hora')).toHaveValue('2026-06-16T10:00');
+    expect(within(form).getByLabelText('Tarjeta retirada')).toHaveValue('ST04_R4');
+    expect(added(api)).toEqual([]);
+    holding({}, api);
+    write(form, 'Fecha y hora', '2026-06-17T10:00');
+    await press(user, form, 'Anotar la visita');
+
+    await gone();
+    expect(added(api)).toMatchObject([{ visit: { moment: '2026-06-17T10:00:00-05:00' } }]);
+  });
+
+  it('corrects at Escape too, and then gives the focus back to the button of the visit', async () => {
+    const { user } = arrange(holding({ entry_not_registered: 'e-1' }));
+    await press(user, await typeVisit(user), 'Anotar la visita');
+    await screen.findByRole('dialog', { name: /en Epicollect/ });
+    await user.keyboard('{Escape}');
+
+    await press(user, screen.getByRole('dialog', { name: 'Añadir una visita' }), 'Cancelar');
+
+    await waitFor(async () => {
+      expect(within(await acts()).getByRole('button', { name: 'Añadir una visita' })).toHaveFocus();
+    });
+  });
+
+  it.each([
+    ['a colleague', COLLEAGUE, 'Nora la registró el 16 jun 2026, 10:10.'],
+    ['herself', MEMBER, 'La registraste tú el 16 jun 2026, 10:10.'],
+    ['a visit typed by hand', null, 'Se escribió a mano.'],
+  ])('saves nothing and says who registered the visit: %s', async (_, by, words) => {
+    const api = holding({
+      registered_visit: DEPLOYMENT.d0401,
+      registered_by: by,
+      registered_at: by === null ? null : '2026-06-16T15:10:00Z',
+      // A registered visit counts first, although an entry that waits holds it too.
+      entry_not_registered: 'e-1',
+    }).answer(
+      '/synchronisation/get_person',
+      done({ display_name: 'Nora', full_name: 'Nora Salcedo' } as never),
+    );
+    const { user } = arrange(api);
+    const dialog = await typeVisit(user);
+
+    await press(user, dialog, 'Anotar la visita');
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      `Esa visita ya está registrada: la misma acción, con la misma cámara, en la misma estación y el mismo día. ${words}`,
+    );
+    expect(added(api)).toEqual([]);
+  });
+
+  it('saves when Epicollect cannot be asked, and says so', async () => {
+    const api = deploymentsApi().answer('/field_register/get_existing_registration', {
+      outcome: CallOutcome.Refused,
+      refusal: { status: 503, body: { exception: 'EpicollectRefused' } },
+    } as never);
+    const { user } = arrange(api);
+
+    await press(user, await typeVisit(user), 'Anotar la visita');
+
+    await gone();
+    expect(added(api)).toHaveLength(1);
+    expect(
+      await screen.findAllByText(
+        /no pudo buscar en Epicollect si una entrada ya tiene esta visita/,
+      ),
+    ).not.toEqual([]);
+  });
+
+  it('saves nothing when the question fails otherwise, and says why', async () => {
+    const api = deploymentsApi().answer('/field_register/get_existing_registration', {
+      outcome: CallOutcome.CoreUnavailable,
+    });
+    const { user } = arrange(api);
+    const dialog = await typeVisit(user);
+
+    await press(user, dialog, 'Anotar la visita');
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('PACHA todavía no responde');
+    expect(added(api)).toEqual([]);
   });
 });
 

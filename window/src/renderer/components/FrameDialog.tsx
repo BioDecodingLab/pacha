@@ -3,8 +3,9 @@
  * its own form and actions.
  *
  * ConfirmDialog of the design system takes one sentence of text, while the Figma's dialogs of the
- * surveys and of the catalogue of individuals hold warnings, fields and tables, so this frame
- * keeps ConfirmDialog's look and focus rules and lets each dialog draw its body (D-1117).
+ * surveys, of the field register and of the catalogue of individuals hold warnings, fields and
+ * tables, so this frame keeps ConfirmDialog's look and focus rules and lets each dialog draw its
+ * body (D-1117).
  */
 
 import { Dialog } from 'radix-ui';
@@ -17,8 +18,11 @@ import { Glyph } from './icons.tsx';
 /** The widths that the frames draw: 600 px for most, 680 px for a form and 880 px for a table. */
 export type FrameWidth = 'narrow' | 'form' | 'table';
 
-/** The colour of the icon's tile: amber for an addition or a warning, blue for information. */
-export type FrameIconTone = 'amber' | 'blue';
+/**
+ * The colour of the icon's tile: amber for an addition or a warning, blue for information, and
+ * pale green for the questions of an import, which only reads.
+ */
+export type FrameIconTone = 'amber' | 'blue' | 'green';
 
 /** What the frame shows. */
 export interface FrameDialogProps {
@@ -30,7 +34,7 @@ export interface FrameDialogProps {
   readonly description: string;
   /** The icon of the tile; a dialog without one has no tile. */
   readonly icon?: ReactNode;
-  /** The colour of the tile; amber unless the frame draws it blue. */
+  /** The colour of the tile; amber unless the frame draws it blue or pale green. */
   readonly iconTone?: FrameIconTone | undefined;
   /** How wide the dialog is. */
   readonly width?: FrameWidth | undefined;

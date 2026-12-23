@@ -43,3 +43,6 @@ export const Form: Story = { args: { width: 'form', iconTone: 'blue' } };
 
 /** 880 px, the width of a dialog that holds a table. */
 export const Table: Story = { args: { width: 'table' } };
+
+/** A pale green tile, the look of the questions of an import, which only reads. */
+export const Green: Story = { args: { iconTone: 'green' } };

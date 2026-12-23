@@ -6,16 +6,21 @@
 
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import type { components } from '../../../shared/api/schema.ts';
 
 import { LocalApiProvider } from '../../api/LocalApiContext.tsx';
 import { CallOutcome, type OperationPath } from '../../api/local-api.ts';
+import { CONNECTED } from '../field-register/fixtures.ts';
 import { Campaigns, CampaignTab } from './CampaignsScreen.tsx';
 import { Deployments, type DeploymentsProps } from './Deployments.tsx';
 import {
   DeploymentAccess,
   type DeploymentDetail,
   type DeploymentSummary,
+  emptyForm,
+  type FormValues,
+  NEW_STATION,
 } from './deployment-view.ts';
 import {
   CAMERA,
@@ -47,6 +52,8 @@ afterAll(() => {
 afterEach(() => {
   window.location.hash = '';
 });
+
+type Schemas = components['schemas'];
 
 function arrange(
   api: DeploymentsCore = deploymentsApi(),
@@ -1021,14 +1028,20 @@ describe('UC-13 V1: a camera placed where the last deployment ended', () => {
     };
     // The core lists a station's deployments by start, so the one it proposes comes after an
     // older one (FRQ3-7).
-    const api = deploymentsApi().answer(
-      '/field_register/get_proposed_previous_deployment',
-      done({
-        new_deployment: DEPLOYMENT.created,
-        proposed: last,
-        station_deployments: [older, last],
-      }),
-    );
+    const api = deploymentsApi()
+      .answer(
+        '/field_register/get_proposed_previous_deployment',
+        done({
+          new_deployment: DEPLOYMENT.created,
+          proposed: last,
+          station_deployments: [older, last],
+        }),
+      )
+      // Epicollect cannot be asked, which the message after the dialog still says (V11).
+      .answer('/field_register/get_existing_registration', {
+        outcome: CallOutcome.Refused,
+        refusal: { status: 503, body: { exception: 'EpicollectRefused' } },
+      } as never);
     await openForm(api);
     await fillListed(/RIV 205/, /ST16 · Filo del páramo/);
 
@@ -1053,7 +1066,7 @@ describe('UC-13 V1: a camera placed where the last deployment ended', () => {
 
     expect(
       await screen.findByText(
-        /quedó Activo\. Los dos despliegues quedaron en el mismo grupo: 204 noches-cámara juntas; los 53 días entre ellos no cuentan\./,
+        /quedó Activo\. PACHA no pudo buscar en Epicollect.* Los dos despliegues quedaron en el mismo grupo: 204 noches-cámara juntas; los 53 días entre ellos no cuentan\./,
       ),
     ).toBeVisible();
     expect(inputsOf(api, '/field_register/join_deployment_group')).toEqual([
@@ -1524,5 +1537,242 @@ describe('«Campañas y despliegues»: the tabs', () => {
       'aria-selected',
       'true',
     );
+  });
+});
+
+describe('UC-13 E15: a placement that is registered or waits in Epicollect', () => {
+  const COLLEAGUE = '10000000-0000-4000-8000-000000000002';
+
+  // A placement typed by hand at a station that holds deployments, since a new one holds no visit.
+  const typed: FormValues = {
+    ...emptyForm(-300),
+    camera: CAMERA.r205,
+    station: STATION.st04,
+    start: '2026-10-19T09:30',
+    delay: '30',
+    capture: '3 fotos',
+    surveys: [SURVEY.m26],
+  };
+
+  function answering(registration: Partial<Schemas['ExistingRegistration']>): DeploymentsCore {
+    const api = deploymentsApi();
+    api.answer(
+      '/field_register/get_existing_registration',
+      done({
+        registered_visit: null,
+        registered_by: null,
+        registered_at: null,
+        entry_not_registered: null,
+        ...registration,
+      }),
+    );
+    return api;
+  }
+
+  it('saves nothing twice when the placement is registered', async () => {
+    const api = arrange(answering({ registered_visit: DEPLOYMENT.d0302 }), { form: typed });
+    await screen.findByRole('button', { name: 'Guardar el despliegue' });
+
+    await save();
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Ese despliegue ya está registrado');
+    expect(inputsOf(api, '/field_register/create_deployment')).toEqual([]);
+  });
+
+  it('offers the entry of that day instead of saving', async () => {
+    const onRegisterEntry = vi.fn();
+    const api = arrange(answering({ entry_not_registered: 'e-1' }), {
+      form: typed,
+      onRegisterEntry,
+    });
+    await screen.findByRole('button', { name: 'Guardar el despliegue' });
+    await save();
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Registrar la entrada' }));
+
+    expect(onRegisterEntry).toHaveBeenCalledExactlyOnceWith('2026-10-19');
+    expect(inputsOf(api, '/field_register/create_deployment')).toEqual([]);
+    expect(inputsOf(api, '/field_register/get_existing_registration')).toMatchObject([
+      { camera: CAMERA.r205, station: STATION.st04, day: '2026-10-19', action: 'placement' },
+    ]);
+  });
+
+  it('asks about no visit for a new station, which holds none', async () => {
+    const api = arrange(answering({}), {
+      form: {
+        ...typed,
+        station: NEW_STATION,
+        stationCode: 'ST22',
+        locationName: 'Mirador',
+        latitude: '-0,4291',
+        longitude: '-78,5302',
+      },
+    });
+    await screen.findByRole('button', { name: 'Guardar el despliegue' });
+
+    await save();
+
+    await waitFor(() => {
+      expect(inputsOf(api, '/field_register/list_date_conflicts')).toHaveLength(1);
+    });
+    expect(inputsOf(api, '/field_register/get_existing_registration')).toEqual([]);
+  });
+
+  it('keeps what she typed after «Corregir», and saves nothing', async () => {
+    const api = arrange(answering({ entry_not_registered: 'e-1' }), { form: typed });
+    await screen.findByRole('button', { name: 'Guardar el despliegue' });
+    await save();
+    const offer = await screen.findByRole('dialog', {
+      name: 'Esta instalación ya está en Epicollect',
+    });
+    expect(offer).toHaveAccessibleDescription(
+      'Una entrada de Epicollect que aún no registraste tiene una instalación de RIV 205 en Quebrada seca el 19 oct 2026. ¿Quieres registrar esa entrada en su lugar?',
+    );
+
+    await userEvent.click(within(offer).getByRole('button', { name: 'Corregir' }));
+
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByLabelText('Inicio')).toHaveValue('2026-10-19T09:30');
+    expect(inputsOf(api, '/field_register/create_deployment')).toEqual([]);
+  });
+
+  it.each([
+    ['a colleague', COLLEAGUE, 'Nora lo registró el 19 oct 2026, 09:10.'],
+    ['herself', MEMBER, 'Lo registraste tú el 19 oct 2026, 09:10.'],
+    ['a visit typed by hand', null, 'Su visita se escribió a mano.'],
+  ])('says who registered the placement and when: %s', async (_, by, words) => {
+    const api = answering({
+      registered_visit: DEPLOYMENT.d0302,
+      registered_by: by,
+      registered_at: by === null ? null : '2026-10-19T14:10:00Z',
+    });
+    api.answer(
+      '/synchronisation/get_person',
+      done({ display_name: 'Nora', full_name: 'Nora Salcedo' } as never),
+    );
+    arrange(api, { form: typed });
+    await screen.findByRole('button', { name: 'Guardar el despliegue' });
+
+    await save();
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(`el mismo día. ${words}`);
+  });
+
+  it('names another coordinator when the name of who registered it cannot be read', async () => {
+    const api = answering({
+      registered_visit: DEPLOYMENT.d0302,
+      registered_by: COLLEAGUE,
+      registered_at: '2026-10-19T14:10:00Z',
+    });
+    api.answer('/synchronisation/get_person', { outcome: CallOutcome.CoreUnavailable });
+    arrange(api, { form: typed });
+    await screen.findByRole('button', { name: 'Guardar el despliegue' });
+
+    await save();
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Otra persona de coordinación lo registró el 19 oct 2026, 09:10.',
+    );
+  });
+
+  it('records by hand when Epicollect cannot be asked, and says so', async () => {
+    const api = deploymentsApi();
+    api.answer('/field_register/get_existing_registration', {
+      outcome: CallOutcome.Refused,
+      refusal: { status: 503, body: { exception: 'EpicollectRefused' } },
+    } as never);
+    arrange(api, { form: typed });
+    await screen.findByRole('button', { name: 'Guardar el despliegue' });
+
+    await save();
+
+    expect(await screen.findByText(/no pudo buscar en Epicollect/)).toBeVisible();
+    expect(inputsOf(api, '/field_register/create_deployment')).toHaveLength(1);
+  });
+
+  it.each([
+    ['no core answers', { outcome: CallOutcome.CoreUnavailable }],
+    [
+      'the core refuses the role',
+      { outcome: CallOutcome.Refused, refusal: { status: 403, body: {} } },
+    ],
+  ])('saves nothing when the check of the placement fails as %s', async (_, failure) => {
+    const api = deploymentsApi();
+    api.answer('/field_register/get_existing_registration', failure as never);
+    arrange(api, { form: typed });
+    await screen.findByRole('button', { name: 'Guardar el despliegue' });
+
+    await save();
+
+    expect(await screen.findByRole('alert')).toBeVisible();
+    expect(inputsOf(api, '/field_register/create_deployment')).toEqual([]);
+  });
+
+  it('offers an entry that arrives while a warning waits, instead of saving', async () => {
+    const api = answering({});
+    api.answer(
+      '/field_register/get_survey_period_check',
+      done({ nights_outside_all_surveys: 80, survey_periods: [] }),
+    );
+    arrange(api, { form: typed });
+    await screen.findByRole('button', { name: 'Guardar el despliegue' });
+    await save();
+    await screen.findByRole('button', { name: 'Guardar así' });
+    api.answer(
+      '/field_register/get_existing_registration',
+      done({
+        registered_visit: null,
+        registered_by: null,
+        registered_at: null,
+        entry_not_registered: 'e-1',
+      }),
+    );
+
+    await userEvent.click(screen.getByRole('button', { name: 'Guardar así' }));
+
+    expect(await screen.findByRole('dialog')).toHaveTextContent(
+      'nunca guarda una visita dos veces',
+    );
+    expect(inputsOf(api, '/field_register/create_deployment')).toEqual([]);
+  });
+
+  it('offers the entry again at a second save, so no save gets past it', async () => {
+    const api = arrange(answering({ entry_not_registered: 'e-1' }), { form: typed });
+    await screen.findByRole('button', { name: 'Guardar el despliegue' });
+    await save();
+    await userEvent.click(await screen.findByRole('button', { name: 'Corregir' }));
+
+    await save();
+
+    expect(await screen.findByRole('button', { name: 'Registrar la entrada' })).toBeVisible();
+    expect(inputsOf(api, '/field_register/create_deployment')).toEqual([]);
+  });
+
+  it('opens the register’s search for the entry’s day once, from the offer', async () => {
+    const api = answering({ entry_not_registered: 'e-1' });
+    api.answer('/field_register/get_epicollect_connection', done(CONNECTED as never));
+    render(
+      <LocalApiProvider api={api}>
+        <Campaigns
+          member={MEMBER}
+          access={DeploymentAccess.Coordinator}
+          today={TODAY}
+          tab={CampaignTab.Deployments}
+          deployments={{ form: typed }}
+        />
+      </LocalApiProvider>,
+    );
+    await screen.findByRole('button', { name: 'Guardar el despliegue' });
+    await save();
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Registrar la entrada' }));
+
+    const search = await screen.findByRole('dialog', { name: 'Importar desde Epicollect' });
+    expect(within(search).getByLabelText('Desde')).toHaveValue('2026-10-19');
+    await userEvent.keyboard('{Escape}');
+    await userEvent.click(screen.getByRole('tab', { name: 'Campañas' }));
+    await userEvent.click(screen.getByRole('tab', { name: 'Registro de campo' }));
+    await screen.findByRole('button', { name: 'Buscar entradas nuevas' });
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 });

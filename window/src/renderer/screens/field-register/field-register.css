@@ -1,0 +1,373 @@
+/*
+ * The tab «Registro de campo» and the import's page, frames 128:12929, 61:6396, 61:6425 and
+ * 789:106371 (D-1117). Every colour is a token of the design system, so the dark mode follows
+ * by itself. No text is smaller than 12 px (D-1106).
+ */
+
+.field-register,
+.field-register__home,
+.register-mapping,
+.register-form,
+.register-doubt,
+.register-deleted,
+.register-rebuilds,
+.register-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.field-register__home[hidden] {
+  display: none;
+}
+
+.register-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding: 20px;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: var(--radius-card);
+  background: var(--color-neutros-superficie);
+  box-shadow: var(--shadow-sombra-tarjeta);
+  overflow-wrap: anywhere;
+}
+
+.register-card h2,
+.register-card h3,
+.register-deleted h3 {
+  margin: 0;
+  color: var(--color-neutros-tinta);
+  font: var(--text-subtitulo-17-negrita);
+}
+
+.field-register p,
+.field-register ul,
+.register-facts {
+  margin: 0;
+  color: var(--color-neutros-tinta-2);
+  font: var(--text-cuerpo-14-regular);
+}
+
+.register-card__head,
+.register-card__foot,
+.register-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+/* The icon stays beside its note when the note takes two lines. */
+.register-card__foot {
+  flex-wrap: nowrap;
+  justify-content: flex-start;
+}
+
+.register-card__foot svg {
+  flex: none;
+  width: 20px;
+  height: 20px;
+}
+
+.register-actions {
+  justify-content: flex-end;
+}
+
+.register-actions--start {
+  justify-content: flex-start;
+}
+
+.register-form > button,
+.register-card > button,
+.register-rebuilds > button {
+  align-self: flex-start;
+}
+
+/* The dialogs are drawn outside the tab, so they reset the paragraphs and lists again. */
+.register-facts p,
+.register-facts ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* A rule parts a dialog's actions from its body, as frames 61:6396 and 61:6425 do. */
+.frame-dialog > .register-actions {
+  margin-top: 18px;
+  padding-top: 18px;
+  border-top: 1px solid var(--color-neutros-linea);
+}
+
+.register-facts {
+  display: grid;
+  grid-template-columns: minmax(96px, 160px) minmax(0, 1fr);
+  gap: 8px 16px;
+  overflow-wrap: anywhere;
+}
+
+.register-facts__row {
+  display: contents;
+}
+
+.register-facts dt {
+  font: var(--text-etiqueta-13-regular);
+}
+
+.register-facts dd {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  color: var(--color-neutros-tinta);
+}
+
+.register-choice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+/* The radio stays in the tree for the keyboard; the chip around it shows its state. */
+.register-choice__chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 0 14px;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: 999px;
+  color: var(--color-neutros-tinta-2);
+  font: var(--text-etiqueta-13-seminegrita);
+  cursor: pointer;
+}
+
+.register-choice__chip input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+/* The chosen chip is filled with the ink, as frames 61:6396 and 789:106371 draw it. */
+.register-choice__chip:has(input:checked) {
+  border-color: var(--color-neutros-tinta);
+  background: var(--color-neutros-tinta);
+  color: var(--color-neutros-superficie);
+}
+
+.register-choice__chip:has(input:focus-visible) {
+  outline: 2px solid var(--color-marca-bosque);
+  outline-offset: 2px;
+}
+
+.register-facts .register-choice {
+  flex-direction: column;
+  align-items: flex-start;
+}
+.register-include {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  min-height: 24px;
+}
+.register-facts summary {
+  min-height: 24px;
+  cursor: pointer;
+}
+.register-deleted {
+  padding: 16px;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: var(--radius-card);
+  background: var(--color-neutros-fondo);
+}
+.register-mapping__data svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-right: 8px;
+  color: var(--color-neutros-tinta-2);
+  vertical-align: middle;
+}
+/* Frame 128:12929 gives every select one width, so the arrows and the states line up
+   (D-1117). The width holds the labels of most meanings on one line. */
+.register-mapping__data > div {
+  display: inline-grid;
+  width: 272px;
+  max-width: calc(100% - 24px);
+  vertical-align: middle;
+}
+.register-surveys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  color: var(--color-neutros-tinta);
+  font: var(--text-cuerpo-14-regular);
+}
+
+.register-surveys label {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  min-height: 24px;
+}
+
+.register-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 32px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--color-neutros-tinta-2);
+  font: var(--text-cuerpo-14-regular);
+}
+
+.register-steps li {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.register-steps__mark {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: 50%;
+  font: var(--text-etiqueta-12-seminegrita);
+}
+
+.register-steps__mark svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* The done step is filled green and a line joins each step to the next (frame 128:12929). */
+.register-steps li:first-child .register-steps__mark {
+  border-color: var(--color-estados-exito-tinta);
+  background: var(--color-estados-exito-tinta);
+  color: var(--color-neutros-superficie);
+}
+.register-steps li:not(:last-child)::after {
+  content: '';
+  width: 48px;
+  height: 2px;
+  margin-left: 12px;
+  background: var(--color-neutros-linea);
+}
+
+.register-steps [aria-current='step'] {
+  color: var(--color-neutros-tinta);
+  font: var(--text-cuerpo-14-seminegrita);
+}
+
+.register-steps [aria-current='step'] .register-steps__mark {
+  border-color: var(--color-marca-ambar);
+  background: var(--color-marca-ambar);
+  color: var(--color-marca-tinta-sobre-ambar);
+}
+
+.register-mapping__layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 280px;
+  gap: 16px;
+  align-items: start;
+}
+
+.register-mapping__aside {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.register-table {
+  width: 100%;
+  border-collapse: collapse;
+  color: var(--color-neutros-tinta);
+  font: var(--text-cuerpo-14-regular);
+  overflow-wrap: anywhere;
+}
+
+.register-table caption {
+  text-align: left;
+  font: var(--text-cuerpo-14-seminegrita);
+}
+
+.register-table th,
+.register-table td {
+  padding: 10px 8px;
+  border-bottom: 1px solid var(--color-neutros-linea);
+  text-align: left;
+  vertical-align: top;
+}
+
+.register-table small {
+  display: block;
+  color: var(--color-neutros-tinta-2);
+  font: var(--text-etiqueta-12-regular);
+}
+
+.register-table td > button {
+  margin: 0 8px 8px 0;
+}
+
+.register-table button[aria-pressed='true'] {
+  outline: 2px solid var(--color-neutros-tinta);
+  outline-offset: 1px;
+}
+
+.register-list textarea {
+  width: 100%;
+  padding: 8px;
+  border: 1px solid var(--color-neutros-tinta-2);
+  border-radius: var(--radius-field);
+  background: var(--color-neutros-superficie);
+  color: var(--color-neutros-tinta);
+  font: var(--text-cuerpo-14-regular);
+}
+
+@media (width < 1024px) {
+  .register-mapping__layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Below the narrow width the tables read as cards (D-402, D-403). */
+@media (width < 700px) {
+  .register-table thead {
+    position: absolute;
+    overflow: hidden;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+  }
+
+  .register-table tr,
+  .register-table th,
+  .register-table td {
+    display: block;
+  }
+
+  /* A card has no column head, so a cell that needs one names its column itself. */
+  .register-table td[data-label]::before {
+    content: attr(data-label) ': ';
+    color: var(--color-neutros-tinta-2);
+    font: var(--text-etiqueta-12-seminegrita);
+  }
+
+  .register-facts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

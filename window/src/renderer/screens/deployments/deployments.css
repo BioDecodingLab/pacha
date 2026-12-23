@@ -625,3 +625,20 @@
   --dialog-icon-fill: var(--color-estados-exito);
   --dialog-icon-ink: var(--color-estados-exito-tinta);
 }
+
+/* Frame 870:112150 draws the offer of an entry 560 px wide, with 18 px above the line of its
+   buttons. */
+.camera-dialog:has(.deployments__offer) {
+  width: min(560px, 100%);
+}
+
+/* The frame writes the title on one line, which the forms' room for the close button breaks. */
+.camera-dialog:has(.deployments__offer) .camera-dialog__head {
+  padding-right: 16px;
+}
+
+.deployments__offer {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}

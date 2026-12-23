@@ -33,6 +33,7 @@ const STATES = [
   'coordinates-far',
   'outside-surveys',
   'previous',
+  'entry-waiting',
   'acts',
   'end-card',
   'ended',
@@ -52,6 +53,7 @@ const STATES = [
   'reason',
   'visit-swap',
   'visit-relocation',
+  'visit-entry-waiting',
   'delete-empty',
   'reopen-offered',
   'reopen-refused',
@@ -81,6 +83,8 @@ const READY: Readonly<Record<string, string | RegExp>> = {
 const DIALOGS: ReadonlyMap<string, string> = new Map([
   ['conflicts', 'Volver al formulario'],
   ['previous', 'Unir al grupo'],
+  ['entry-waiting', 'Registrar la entrada'],
+  ['visit-entry-waiting', 'Registrar la entrada'],
   ['end-card', 'Terminar'],
   ['correct', 'Guardar los cambios'],
   ['period-warning', 'Registrar así'],
@@ -106,7 +110,8 @@ const DIALOGS: ReadonlyMap<string, string> = new Map([
 
 // The states that the Figma draws, which carry a visual baseline at each width: frames 718:100093
 // (list and expert), 718:98682 and 54:3587 (form), 718:99199 (outside the surveys), 237:34117
-// (dates that clash), 867:111323 (previous deployment) and 54:3887 (the acts). The acts' dialogs
+// (dates that clash), 867:111323 (previous deployment), 870:112150 (an entry that waits) and
+// 54:3887 (the acts). The acts' dialogs
 // and results follow 61:6494 (end), 786:105435 (ended), 788:105279 (period), 786:104945 (visit),
 // 61:6466 (delete), 789:105484 (restore) and 789:105916 (restored).
 const BASELINES = [
@@ -116,6 +121,7 @@ const BASELINES = [
   'outside-surveys',
   'conflicts',
   'previous',
+  'entry-waiting',
   'acts',
   'end-card',
   'ended',

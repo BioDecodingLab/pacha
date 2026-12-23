@@ -419,11 +419,12 @@ def test_a_screen_of_the_window_runs_its_own_story_spec_and_the_electron_journey
 
 
 def test_a_screen_that_another_screen_draws_also_runs_the_spec_of_that_other_screen() -> None:
-    # The tab «Despliegues» draws the surveys under the same header, so a change of the surveys
-    # screen can change the deployments' stories.
+    # The tabs «Despliegues» and «Registro de campo» share their screen with the surveys, so a
+    # change of the surveys screen can change the stories of both.
     running = _running(REPOSITORY_WINDOW, "src/renderer/screens/surveys/Surveys.tsx")
 
-    assert running == {"e2e/surveys.spec.ts", "e2e/deployments.spec.ts"} | REPOSITORY_ELECTRON_SPECS
+    drawing = {"e2e/surveys.spec.ts", "e2e/deployments.spec.ts", "e2e/field-register.spec.ts"}
+    assert running == drawing | REPOSITORY_ELECTRON_SPECS
 
 
 @pytest.mark.parametrize(

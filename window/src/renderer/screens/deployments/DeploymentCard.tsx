@@ -57,6 +57,8 @@ export interface DeploymentCardProps {
   readonly onActed: (done: ActDone) => void;
   /** Reads the page again, after another person changed the deployment. */
   readonly onReload: () => void;
+  /** Opens the register's import for an entry of the given day (UC-13 E15). */
+  readonly onRegisterEntry: (day: string) => void;
 }
 
 /**
@@ -74,6 +76,7 @@ export function DeploymentCard({
   surveys,
   onActed,
   onReload,
+  onRegisterEntry,
 }: DeploymentCardProps): ReactNode {
   const api = useLocalApi();
   const headingId = useId();
@@ -237,6 +240,7 @@ export function DeploymentCard({
           revision={revision}
           onActed={onActed}
           onReload={onReload}
+          onRegisterEntry={onRegisterEntry}
         />
       ) : (
         <Banner tone={BannerTone.Info} icon={<Glyph name="info" />}>
