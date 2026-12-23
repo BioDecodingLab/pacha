@@ -13,7 +13,8 @@ import { AvatarTone } from '../../components/Avatar.tsx';
 import type { PersonCardProps } from '../../components/PersonCard.tsx';
 import { ApplicationFrame } from '../../shell/ApplicationFrame.tsx';
 import { screenId } from '../../shell/navigation.ts';
-import { ROUTES, RouteTable } from '../../shell/routes.tsx';
+import { RouteTable } from '../../shell/routes.tsx';
+import { storyRows } from '../../shell/story-rows.ts';
 import { Campaigns, type CampaignsProps, CampaignTab } from './CampaignsScreen.tsx';
 import { DeploymentAccess, type FormValues, NEW_STATION } from './deployment-view.ts';
 import {
@@ -54,7 +55,7 @@ function CampaignsInFrame({ api, ...props }: StoryProps): ReactNode {
   const [routes] = useState(
     () =>
       new RouteTable(
-        ROUTES.map((route) =>
+        storyRows(CAMPAIGNS_ID).map((route) =>
           route.id === CAMPAIGNS_ID
             ? { ...route, Screen: () => <Campaigns {...props} today={TODAY} /> }
             : route,

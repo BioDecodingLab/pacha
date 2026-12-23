@@ -11,7 +11,8 @@ import type { FakeLocalApi } from '../../api/fake-local-api.ts';
 import { AvatarTone } from '../../components/Avatar.tsx';
 import { ApplicationFrame } from '../../shell/ApplicationFrame.tsx';
 import { screenId } from '../../shell/navigation.ts';
-import { ROUTES, RouteTable } from '../../shell/routes.tsx';
+import { RouteTable } from '../../shell/routes.tsx';
+import { storyRows } from '../../shell/story-rows.ts';
 import { Campaigns, CampaignTab } from '../deployments/CampaignsScreen.tsx';
 import { DeploymentAccess } from '../deployments/deployment-view.ts';
 import {
@@ -40,7 +41,7 @@ function RegisterInFrame({ api }: { readonly api: FakeLocalApi }): ReactNode {
   const [routes] = useState(
     () =>
       new RouteTable(
-        ROUTES.map((route) =>
+        storyRows(CAMPAIGNS_ID).map((route) =>
           route.id === CAMPAIGNS_ID
             ? {
                 ...route,

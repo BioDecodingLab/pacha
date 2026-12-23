@@ -43,6 +43,31 @@ export default defineConfig(
   },
   storybook.configs['flat/recommended'],
   {
+    // The stories of a screen, and the frames that they share, draw the sidebar in the screen's
+    // pictures. The live route table would put the row of each new screen into the pictures of
+    // every other screen, so they take their rows from storyRows (D-1114, D-1119). The block
+    // covers each story and each file of a screen's folder, so a new frame is covered too; the
+    // component tests take no pictures.
+    files: ['src/renderer/**/*.stories.tsx', 'src/renderer/screens/**/*.{ts,tsx}'],
+    ignores: ['**/*.test.{ts,tsx}'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: ['**/routes.tsx'],
+              importNames: ['ROUTES'],
+              message:
+                'The live route table changes the pictures of other screens with each new row. ' +
+                'Take the rows of your stories from storyRows of shell/story-rows.ts.',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
     files: ['src/shared/api/schema.ts'],
     rules: {
       // openapi-typescript writes a response's headers as an index signature, and the check

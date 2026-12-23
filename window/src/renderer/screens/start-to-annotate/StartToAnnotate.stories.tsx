@@ -12,7 +12,9 @@ import { expect, within } from 'storybook/test';
 import { CurrentPersonProvider } from '../../api/current-person.tsx';
 import { AvatarTone } from '../../components/Avatar.tsx';
 import { ApplicationFrame } from '../../shell/ApplicationFrame.tsx';
-import { ROUTES, RouteTable } from '../../shell/routes.tsx';
+import { screenId } from '../../shell/navigation.ts';
+import { RouteTable } from '../../shell/routes.tsx';
+import { storyRows } from '../../shell/story-rows.ts';
 import { contentOfDataAddress, MEDIA } from '../annotate-sequence/fixtures.ts';
 import clipAddress from '../annotate-sequence/fixtures/clip.webm?inline';
 import dayAddress from '../annotate-sequence/fixtures/day.png?inline';
@@ -30,6 +32,8 @@ const CONTENTS: Readonly<Record<string, string>> = Object.fromEntries(
   MEDIA.map((view, index) => [view.medium, [DAY, DAY, NIGHT, CLIP][index] ?? DAY]),
 );
 
+const ANNOTATE_ID = screenId('anotar');
+
 // The row «Anotar» takes no waits from the window, so the stories give the take none.
 function InstantRow(): ReactNode {
   return <StartToAnnotate settleMs={0} retryMs={0} />;
@@ -46,7 +50,9 @@ function JourneyInFrame({ makeApi }: StoryProps): ReactNode {
   const [routes] = useState(
     () =>
       new RouteTable(
-        ROUTES.map((route) => (route.id === 'anotar' ? { ...route, Screen: InstantRow } : route)),
+        storyRows(ANNOTATE_ID).map((route) =>
+          route.id === ANNOTATE_ID ? { ...route, Screen: InstantRow } : route,
+        ),
       ),
   );
   return (

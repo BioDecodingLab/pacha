@@ -11,7 +11,9 @@ import { expect, within } from 'storybook/test';
 import { SignInProvider } from '../../api/sign-in.tsx';
 import { AvatarTone } from '../../components/Avatar.tsx';
 import { ApplicationFrame } from '../../shell/ApplicationFrame.tsx';
-import { ROUTES, RouteTable } from '../../shell/routes.tsx';
+import { screenId } from '../../shell/navigation.ts';
+import { RouteTable } from '../../shell/routes.tsx';
+import { storyRows } from '../../shell/story-rows.ts';
 import { contentOfDataAddress, MEDIA } from '../annotate-sequence/fixtures.ts';
 import nightAddress from '../annotate-sequence/fixtures/night.png?inline';
 import { REVIEW } from '../take-a-batch/texts.ts';
@@ -26,6 +28,8 @@ const NIGHT = contentOfDataAddress(nightAddress);
 const CONTENTS: Readonly<Record<string, string>> = Object.fromEntries(
   MEDIA.slice(0, 3).map((view) => [view.medium, NIGHT]),
 );
+
+const REVIEW_ID = screenId('revisar');
 
 // The row takes no waits from the window, so the stories give the take none.
 function InstantRow(): ReactNode {
@@ -45,7 +49,9 @@ function RowInFrame({ makeApi, roleName }: StoryProps): ReactNode {
   const [routes] = useState(
     () =>
       new RouteTable(
-        ROUTES.map((route) => (route.id === 'revisar' ? { ...route, Screen: InstantRow } : route)),
+        storyRows(REVIEW_ID).map((route) =>
+          route.id === REVIEW_ID ? { ...route, Screen: InstantRow } : route,
+        ),
       ),
   );
   return (

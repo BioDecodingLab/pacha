@@ -12,7 +12,8 @@ import { CallOutcome } from '../../api/local-api.ts';
 import { AvatarTone } from '../../components/Avatar.tsx';
 import { ApplicationFrame } from '../../shell/ApplicationFrame.tsx';
 import { screenId } from '../../shell/navigation.ts';
-import { ROUTES, RouteTable } from '../../shell/routes.tsx';
+import { RouteTable } from '../../shell/routes.tsx';
+import { storyRows } from '../../shell/story-rows.ts';
 import { contentOfDataAddress, MEDIA } from '../annotate-sequence/fixtures.ts';
 import nightAddress from '../annotate-sequence/fixtures/night.png?inline';
 import {
@@ -45,15 +46,15 @@ interface StoryProps {
 }
 
 // The row «Revisar» of the window's route table keeps its place, and the story swaps only its
-// screen for one that names the fake core's expert, so the sidebar shows the window as a person
-// meets it.
+// screen for one that names the fake core's expert, so the sidebar marks «Revisar» as the window
+// does.
 const REVIEW_ID = screenId('revisar');
 
 function ReviewInFrame({ api }: StoryProps): ReactNode {
   const [routes] = useState(
     () =>
       new RouteTable(
-        ROUTES.map((route) =>
+        storyRows(REVIEW_ID).map((route) =>
           route.id === REVIEW_ID
             ? { ...route, Screen: () => <ReviewDoubtfulField member={EXPERT} /> }
             : route,

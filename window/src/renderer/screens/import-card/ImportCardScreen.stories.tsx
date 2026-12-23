@@ -8,7 +8,9 @@ import type { FakeLocalApi } from '../../api/fake-local-api.ts';
 import { CallOutcome, type LocalApi } from '../../api/local-api.ts';
 import { AvatarTone } from '../../components/Avatar.tsx';
 import { ApplicationFrame } from '../../shell/ApplicationFrame.tsx';
-import { ROUTES, RouteTable } from '../../shell/routes.tsx';
+import { screenId } from '../../shell/navigation.ts';
+import { RouteTable } from '../../shell/routes.tsx';
+import { storyRows } from '../../shell/story-rows.ts';
 import {
   anotherVisitPreview,
   COORDINATOR,
@@ -31,7 +33,7 @@ import {
   WITHOUT_TIME_FILES,
 } from './fixtures.ts';
 
-const routes = new RouteTable(ROUTES);
+const routes = new RouteTable(storyRows(screenId('tarjetas')));
 
 interface ScreenStoryProps {
   /** The fake core behind the screen. */

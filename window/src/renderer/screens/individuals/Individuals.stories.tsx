@@ -10,7 +10,8 @@ import { userEvent, within } from 'storybook/test';
 import { AvatarTone } from '../../components/Avatar.tsx';
 import { ApplicationFrame } from '../../shell/ApplicationFrame.tsx';
 import { screenId } from '../../shell/navigation.ts';
-import { ROUTES, RouteTable } from '../../shell/routes.tsx';
+import { RouteTable } from '../../shell/routes.tsx';
+import { storyRows } from '../../shell/story-rows.ts';
 import { bytesOfBase64 } from '../annotate-sequence/sequence-view.ts';
 import {
   ANNOTATOR,
@@ -35,7 +36,7 @@ function IndividualsInFrame({ makeApi, ...props }: StoryProps): ReactNode {
   const [routes] = useState(
     () =>
       new RouteTable(
-        ROUTES.map((route) =>
+        storyRows(INDIVIDUALS_ID).map((route) =>
           route.id === INDIVIDUALS_ID
             ? { ...route, Screen: () => <Individuals {...props} /> }
             : route,

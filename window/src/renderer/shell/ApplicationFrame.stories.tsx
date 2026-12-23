@@ -6,8 +6,8 @@ import { FakeLocalApi } from '../api/fake-local-api.ts';
 import { AvatarTone } from '../components/Avatar.tsx';
 import { Glyph } from '../components/icons.tsx';
 import { ApplicationFrame } from './ApplicationFrame.tsx';
-import { screenId } from './navigation.ts';
-import { RouteTable, type ScreenRoute, ScreenGroup } from './routes.tsx';
+import { NAVIGATION_RULES } from './navigation-rules.ts';
+import { RouteTable } from './routes.tsx';
 import '../../../.storybook/galleries.css';
 
 // A stand-in screen that names itself, since the screens arrive with their own tasks.
@@ -18,29 +18,13 @@ function standIn(label: string): () => ReactNode {
 }
 
 // The square stands in for the Phosphor icons, which arrive with the screens that use them.
-function route(id: string, group: ScreenGroup, label: string): ScreenRoute {
-  return { id: screenId(id), group, label, icon: <Glyph name="square" />, Screen: standIn(label) };
-}
-
-// The sixteen entries of the Figma's navigation rules, frame 73:450, in their five groups.
-const coordinatorRoutes = new RouteTable([
-  route('inicio', ScreenGroup.MyWork, 'Inicio'),
-  route('anotar', ScreenGroup.MyWork, 'Anotar'),
-  route('revisar', ScreenGroup.MyWork, 'Revisar'),
-  route('conversaciones', ScreenGroup.MyWork, 'Conversaciones'),
-  route('lotes', ScreenGroup.Coordinate, 'Lotes'),
-  route('personas', ScreenGroup.Coordinate, 'Personas'),
-  route('campanas', ScreenGroup.Coordinate, 'Campañas y despliegues'),
-  route('camaras', ScreenGroup.Coordinate, 'Cámaras'),
-  route('tarjetas', ScreenGroup.Coordinate, 'Tarjetas y medios'),
-  route('analisis', ScreenGroup.Analyse, 'Análisis'),
-  route('conjuntos', ScreenGroup.Analyse, 'Conjuntos de datos'),
-  route('exportar', ScreenGroup.Analyse, 'Exportar'),
-  route('modelos', ScreenGroup.Models, 'Modelos'),
-  route('entrenar', ScreenGroup.Models, 'Entrenar y evaluar'),
-  route('inferencia', ScreenGroup.Models, 'Inferencia'),
-  route('ajustes', ScreenGroup.Organisation, 'Ajustes'),
-]);
+const coordinatorRoutes = new RouteTable(
+  NAVIGATION_RULES.map((rule) => ({
+    ...rule,
+    icon: <Glyph name="square" />,
+    Screen: standIn(rule.label),
+  })),
+);
 
 // Each story opens the screen of its address, and the address returns to none after it.
 function atAddress(hash: string): () => () => void {

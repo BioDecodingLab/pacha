@@ -11,7 +11,8 @@ import type { FakeLocalApi } from '../../api/fake-local-api.ts';
 import type { components } from '../../../shared/api/schema.ts';
 import { ApplicationFrame } from '../../shell/ApplicationFrame.tsx';
 import { screenId } from '../../shell/navigation.ts';
-import { ROUTES, RouteTable } from '../../shell/routes.tsx';
+import { RouteTable } from '../../shell/routes.tsx';
+import { storyRows } from '../../shell/story-rows.ts';
 import { Batches, type BatchesProps } from './Batches.tsx';
 import {
   COORDINATOR,
@@ -47,7 +48,7 @@ function BatchesInFrame({ api, entered = true, ...props }: StoryProps): ReactNod
   const [routes] = useState(
     () =>
       new RouteTable(
-        ROUTES.map((route) =>
+        storyRows(BATCHES_ID).map((route) =>
           route.id === BATCHES_ID
             ? {
                 ...route,

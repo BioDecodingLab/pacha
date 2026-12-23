@@ -14,7 +14,8 @@ import { AvatarTone } from '../../components/Avatar.tsx';
 import type { PersonCardProps } from '../../components/PersonCard.tsx';
 import { ApplicationFrame } from '../../shell/ApplicationFrame.tsx';
 import { screenId } from '../../shell/navigation.ts';
-import { ROUTES, RouteTable } from '../../shell/routes.tsx';
+import { RouteTable } from '../../shell/routes.tsx';
+import { storyRows } from '../../shell/story-rows.ts';
 import { DatasetVersions, type DatasetVersionsProps } from './DatasetVersions.tsx';
 import { MEMBER, PREVIEW, versionsApi } from './fixtures.ts';
 import { TEXTS } from './texts.ts';
@@ -38,7 +39,7 @@ function VersionsInFrame({ api, ...props }: StoryProps): ReactNode {
   const [routes] = useState(
     () =>
       new RouteTable(
-        ROUTES.map((route) =>
+        storyRows(SCREEN).map((route) =>
           route.id === SCREEN ? { ...route, Screen: () => <DatasetVersions {...props} /> } : route,
         ),
       ),

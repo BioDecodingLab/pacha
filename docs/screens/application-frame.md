@@ -38,6 +38,7 @@ The frame calls no operation of the catalog itself. Each screen reaches the core
 | Part | Files | Figma frame | What it does |
 | --- | --- | --- | --- |
 | Route table | `shell/routes.tsx` | «Sistema de diseño · Navegación» [73:450] | Orders the screens in the five groups «Mi trabajo», «Coordinar», «Analizar», «Modelos» and «Organización», drops empty groups and refuses two rows with one identifier. A row may set `crumb`, the last crumb of the top bar when it differs from the label, as «Modelos › Registro». |
+| Rows for stories and tests | `shell/story-rows.ts`, `shell/navigation-rules.ts` | «Sistema de diseño · Navegación» [73:450] | `story-rows.ts` picks the sidebar rows of a screen's stories. `navigation-rules.ts` holds the sixteen entries of the frame for the coordinator's stories and for the test of the route table. |
 | Address | `shell/screen-route.ts` | none | Reads the screen from `#/<id>`; an address that names no screen opens the sidebar's first screen. The skip link moves the focus to the content without changing the address. |
 | Frame | `shell/ApplicationFrame.tsx`, `App.tsx` | «Inicio · compacta 1280 × 720» [153:15532] | Draws the shell, the top bar and the screen, and names the window «Lotes · PACHA» after the screen on view. |
 | Top bar | `shell/TopBar.tsx`, `styles/shell.css` | «Navegación/Barra superior» [395:689] | Shows the breadcrumbs of the screen's group and label, the search and the screen's tools, which are the synchronisation pill ([page](synchronisation.md)), the pill of the background work and the notices bell ([page](background-work-and-notices.md)); below 1024 px the screen's name takes the place of the breadcrumbs. Ctrl K opens the search. |
@@ -81,11 +82,23 @@ The following table lists the states, each shown by a story of `ApplicationFrame
 | While the window waits for the person or no core answers, an empty state with a level 1 title takes the screen's place. | The Figma draws neither state, and a screen's own «Falta saber quién eres» would say that nobody is known while the core only starts. |
 | The tray icon's menu holds «Abrir PACHA» above «Salir de PACHA», with a separator between them. | The Figma draws no tray menu, and [D-1060](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) names only «Salir de PACHA». A person who closed the window needs a way back to it while the core keeps working. |
 
+## A new screen redraws its own visual baselines alone
+
+The stories of a screen take their sidebar rows from `storyRows` in `shell/story-rows.ts`, so the row of a new screen changes no visual baseline of another screen ([D-1114](../decisions.md#rules-of-the-code)). The function gives the story's own entry, the entries of a fixed list and the rows that the sidebar never shows. The fixed list holds the entries that the sidebar showed when the list arrived. The lint refuses an import of the live table in a story or in a screen's folder, except in a test ([D-1119](../decisions.md#rules-of-the-code)).
+
+A task that adds a screen follows these rules:
+
+1. Add one row to `ROUTES` at its place in frame 73:450, with its import.
+2. Take the rows of the screen's stories from `storyRows`. A story that mounts `App` shows the live table, so it has no visual baseline.
+3. Commit new visual baselines of the screen's own spec file alone. When a visual baseline of another screen changes, find out how the change reached that screen before you redraw it.
+4. Write the screen's page in `docs/screens/`, and leave the row `screens/` of `docs/README.md` unchanged.
+5. Leave the fixed list unchanged. Only a pull request that adds no screen may extend the list, and that pull request redraws the visual baselines.
+
 ## Open points
 
 The following points wait for other tasks:
 
-- The route table is empty: each screen task adds its row, and the first row of «Mi trabajo» becomes the window's start screen.
+- Some entries of frame 73:450 have no row yet, and each arrives with its screen task. Until «Inicio» arrives, «Anotar» is the window's start screen ([take-a-batch.md](take-a-batch.md)).
 - The search box shows once the task of the search gives the frame its handler. The person's card waits for task W-CARD ([#543](https://github.com/BioDecodingLab/pacha/issues/543)), which reads the name and roles from `useSignedInPerson`.
 - Every person sees every group of the sidebar. The rules of frame 73:450 show each role only its own groups: an annotator sees «Mi trabajo», and a coordinator sees all five. Task W-CARD ([#543](https://github.com/BioDecodingLab/pacha/issues/543)) filters the groups by the roles that `useSignedInPerson` gives.
 - The narrow frames show a group «Datos», while the navigation rules of frame 73:450 name «Analizar» and «Modelos»; the code follows the rules frame, for the Figma's reconciliation.
@@ -95,6 +108,8 @@ The following points wait for other tasks:
 The following tests cover the frame:
 
 - Unit and component tests with Vitest: the route table, with a property test that every screen shows once; the address; the client's outcomes; the core's list names against the core's own enumeration; the top bar's shortcut; and the frame with a fake client in each layout.
+- Tests of the stories' rows in `shell/story-rows.test.tsx`: a property test that a new row leaves the rows of every other screen unchanged, an example of the rows that a story gets, and the error for an entry without a row.
+- A test in `shell/routes.test.tsx` that holds each row that frame 73:450 names to the frame's identifier, label, group and order. The sixteen entries stand in `shell/navigation-rules.ts`, and the coordinator's stories of the frame draw them too.
 - Tests of the sign-in in `api/sign-in.test.tsx`, `App.test.tsx` and `App.founding.test.tsx`: the four states of the reading, a property test that a failed reading never drops a known person, the retry two seconds after each failed answer, a core that answers a retry late, a late answer dropped, and the new reading when a founding ends.
 - Stories `Shell/SignIn` with a clean axe scan: waiting, no core and a known person in both modes, and no person in the light mode.
 - Stories, each with a clean axe scan: the coordinator's frame in both modes, the home screen, the frame with no screen, and the gallery of the navigation components.
