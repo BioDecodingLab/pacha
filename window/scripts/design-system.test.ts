@@ -84,6 +84,7 @@ describe('the components’ style sheets', () => {
       'dialog.css',
       'empty-state.css',
       'field.css',
+      'frame-dialog.css',
       'icon-tile.css',
       'menu.css',
       'notice.css',

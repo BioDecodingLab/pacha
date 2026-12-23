@@ -20,6 +20,7 @@ import { CampaignsScreen } from '../screens/deployments/CampaignsScreen.tsx';
 import { ExportPackageScreen } from '../screens/export-package/ExportPackage.tsx';
 import { ImportCardScreen } from '../screens/import-card/ImportCardScreen.tsx';
 import { DatasetVersionsScreen } from '../screens/dataset-versions/DatasetVersions.tsx';
+import { IndividualsScreen } from '../screens/individuals/Individuals.tsx';
 import { ModelsScreen } from '../screens/models/Models.tsx';
 import { ReviewScreen } from '../screens/review-field/ReviewScreen.tsx';
 import { ROUTE_TEXTS as REVIEW_ROUTE } from '../screens/review-field/review-texts.ts';
@@ -145,6 +146,15 @@ export const ROUTES: readonly ScreenRoute[] = [
     label: 'Regla de consenso',
     icon: <Glyph name="gear" />,
     Screen: ConsensusRuleScreen,
+  },
+  {
+    id: screenId('individuos'),
+    group: ScreenGroup.Organisation,
+    section: 'Ajustes',
+    label: 'Catálogo de individuos',
+    crumb: 'Individuos',
+    icon: <Glyph name="fingerprint" />,
+    Screen: IndividualsScreen,
   },
   // The bell of the top bar opens the notices, and the Figma's sidebar has no entry for them
   // (frame 128:13338).

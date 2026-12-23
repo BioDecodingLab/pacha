@@ -1,31 +1,39 @@
 /**
- * The frame of every dialog of the surveys screen: a title, a line under it and a body that
- * holds its own form and actions.
+ * The frame of a dialog that draws its own body: a title, a line under it and a body that holds
+ * its own form and actions.
  *
- * ConfirmDialog of the design system takes one sentence of text, while the Figma's survey
- * dialogs hold warnings, fields and tables, so this frame keeps ConfirmDialog's look and focus
- * rules and lets each dialog draw its body (D-1117).
+ * ConfirmDialog of the design system takes one sentence of text, while the Figma's dialogs of the
+ * surveys and of the catalogue of individuals hold warnings, fields and tables, so this frame
+ * keeps ConfirmDialog's look and focus rules and lets each dialog draw its body (D-1117).
  */
 
 import { Dialog } from 'radix-ui';
 import { type ReactNode, useRef } from 'react';
 
-import { Glyph } from '../../components/icons.tsx';
-import '../../components/dialog.css';
-import './surveys.css';
+import './dialog.css';
+import './frame-dialog.css';
+import { Glyph } from './icons.tsx';
+
+/** The widths that the frames draw: 600 px for most, 680 px for a form and 880 px for a table. */
+export type FrameWidth = 'narrow' | 'form' | 'table';
+
+/** The colour of the icon's tile: amber for an addition or a warning, blue for information. */
+export type FrameIconTone = 'amber' | 'blue';
 
 /** What the frame shows. */
-export interface SurveyDialogProps {
+export interface FrameDialogProps {
   /** Called when the dialog asks to close: Cancel, the close button, Escape or a click outside. */
   readonly onClose: () => void;
   /** The title, which names the act: «Borrar Monitoreo 2025». */
   readonly title: string;
   /** The line under the title, such as the survey's period. */
   readonly description: string;
-  /** The icon of the amber tile that the Figma's dialogs of an addition draw; others have none. */
+  /** The icon of the tile; a dialog without one has no tile. */
   readonly icon?: ReactNode;
-  /** Whether the dialog holds a table, which the Figma draws 880 px wide instead of 600. */
-  readonly wide?: boolean | undefined;
+  /** The colour of the tile; amber unless the frame draws it blue. */
+  readonly iconTone?: FrameIconTone | undefined;
+  /** How wide the dialog is. */
+  readonly width?: FrameWidth | undefined;
   /** The body: the dialog's warnings, fields and actions. */
   readonly children: ReactNode;
 }
@@ -40,14 +48,15 @@ export interface SurveyDialogProps {
  * @param props - The texts, the tile, the width and the body.
  * @returns The dialog, drawn in a portal at the end of the page.
  */
-export function SurveyDialog({
+export function FrameDialog({
   onClose,
   title,
   description,
   icon,
-  wide = false,
+  iconTone = 'amber',
+  width = 'narrow',
   children,
-}: SurveyDialogProps): ReactNode {
+}: FrameDialogProps): ReactNode {
   const opener = useRef<HTMLElement | null>(null);
   return (
     <Dialog.Root
@@ -61,7 +70,7 @@ export function SurveyDialog({
       <Dialog.Portal>
         <Dialog.Overlay className="dialog-veil">
           <Dialog.Content
-            className={`dialog dialog--plain survey-dialog${wide ? ' survey-dialog--wide' : ''}`}
+            className={`dialog dialog--plain frame-dialog frame-dialog--${width}`}
             onOpenAutoFocus={() => {
               opener.current =
                 document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -71,9 +80,12 @@ export function SurveyDialog({
               opener.current?.focus();
             }}
           >
-            <div className="survey-dialog__head">
+            <div className="frame-dialog__head">
               {icon === undefined ? null : (
-                <span className="dialog__icon survey-dialog__icon" aria-hidden="true">
+                <span
+                  className={`dialog__icon frame-dialog__icon frame-dialog__icon--${iconTone}`}
+                  aria-hidden="true"
+                >
                   {icon}
                 </span>
               )}

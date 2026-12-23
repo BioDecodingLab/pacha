@@ -1,0 +1,37 @@
+/* The frame of a dialog with its own body (FrameDialog.tsx): its widths, its head and the tile
+   of its icon (D-1117). */
+
+.frame-dialog--narrow {
+  width: min(600px, 100%);
+}
+
+/* Frame 959:171354 draws «Nuevo individuo» 680 px wide. */
+.frame-dialog--form {
+  width: min(680px, 100%);
+}
+
+.frame-dialog--table {
+  width: min(880px, 100%);
+}
+
+.frame-dialog__head {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+  margin-bottom: 18px;
+  padding-right: 32px;
+}
+
+/* Frames 701:96265 and 701:96832 draw the tile of an addition as ConfirmDialog's 48 px tile,
+   filled with «Estados/aviso» and inked with «Neutros/tinta», which keeps far above 3:1 in both
+   modes (D-1106, D-1117). */
+.frame-dialog__icon--amber {
+  --dialog-icon-fill: var(--color-estados-aviso);
+  --dialog-icon-ink: var(--color-neutros-tinta);
+}
+
+/* Frame 959:171354 draws the tile of «Nuevo individuo» blue. */
+.frame-dialog__icon--blue {
+  --dialog-icon-fill: var(--color-estados-informacion-suave);
+  --dialog-icon-ink: var(--color-estados-informacion-tinta);
+}
