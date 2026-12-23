@@ -420,6 +420,15 @@ TABLES: Final = Tables(
             ") STRICT"
         ),
         (
+            'CREATE TABLE "field_of_a_sequence_final_ranks" (\n'
+            '  "field_of_a_sequence" TEXT NOT NULL, -- FieldOfASequenceId: a species field\n'
+            '  "rank" TEXT NOT NULL, -- TaxonRank: a rank that is Final\n'
+            '  "taxon" TEXT NOT NULL, -- Taxon (consensus.taxa): the taxon agreed at the rank\n'
+            '  "field_value" TEXT, -- Optional[FieldValueId]: the list\'s value of it\n'
+            '  PRIMARY KEY ("field_of_a_sequence", "rank")\n'
+            ") STRICT"
+        ),
+        (
             'CREATE TABLE "field_of_a_sequence_final_values" (\n'
             '  "field_of_a_sequence" TEXT NOT NULL, -- A84: FieldOfASequence, Final\n'
             '  "field_value" TEXT NOT NULL, -- A84: FieldValue, a value it reached\n'
@@ -885,6 +894,14 @@ TABLES: Final = Tables(
             '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the SpeciesGroup\n'
             '  "name" TEXT NOT NULL, -- str\n'
             '  "organisation" TEXT NOT NULL -- OrganisationId\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "species_taxonomic_group" (\n'
+            '  "species" TEXT NOT NULL, -- A196: Species, a value of the species list\n'
+            '  "rank" TEXT NOT NULL, -- TaxonRank: family, order or class\n'
+            '  "taxonomic_group" TEXT NOT NULL, -- A196: TaxonomicGroup of that rank\n'
+            '  PRIMARY KEY ("species", "rank")\n'
             ") STRICT"
         ),
         (

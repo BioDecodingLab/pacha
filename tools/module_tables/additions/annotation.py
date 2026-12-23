@@ -310,6 +310,20 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         (optional("arrived_at", "TEXT", "Optional[DateTime] (D-371): none while it waits"),),
     ),
     Addition(
+        "field_of_a_sequence_final_ranks",
+        "D-293 and D-702: every rank of a species field becomes Final on its own, so the ranks "
+        "that are Final lie beside the field's state, and a query names the genus while the "
+        "species is still Open. The values of the settled rank stay in "
+        "field_of_a_sequence_final_values, whose readers take one species for each field",
+        (
+            required("field_of_a_sequence", "TEXT", "FieldOfASequenceId: a species field"),
+            required("rank", "TEXT", "TaxonRank: a rank that is Final"),
+            required("taxon", "TEXT", "Taxon (consensus.taxa): the taxon agreed at the rank"),
+            optional("field_value", "TEXT", "Optional[FieldValueId]: the list's value of it"),
+        ),
+        key=("field_of_a_sequence", "rank"),
+    ),
+    Addition(
         "field_of_a_sequence_final_values",
         "the planner's ruling of 26 November 2026 under D-1114: the values that each "
         "Final field took (A84) lie beside its state, so a query or another module's view "
@@ -503,6 +517,17 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
             optional("arrived_at", "TEXT", "Optional[DateTime] (D-371): none while it waits"),
         ),
         indexes=(("field_of_a_sequence",), ("sequence", "person")),
+    ),
+    Addition(
+        "species_taxonomic_group",
+        "A196 gives a species one taxonomic group for each rank, and an answer counts at every "
+        "rank above its own (D-293). species.taxonomic_group keeps only the finest of them",
+        (
+            required("species", "TEXT", "A196: Species, a value of the species list"),
+            required("rank", "TEXT", "TaxonRank: family, order or class"),
+            required("taxonomic_group", "TEXT", "A196: TaxonomicGroup of that rank"),
+        ),
+        key=("species", "rank"),
     ),
     Addition(
         "unsaved_answer",

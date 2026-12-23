@@ -1,13 +1,11 @@
 """The scenario binding of UC-02, Annotate sequence, for the flows whose every operation has a body.
 
-The flows main, V1, V2, V3, V5, V7, V11, V13, V14, V18, V19, V20, E1, E5, E8, E12 and E14 run
-now. V3 stops at its fourth step, which counts a coarser rank at every rank above it (D-272,
-D-702). The consensus rule of issue #83 votes on the values as given and has no ranks yet, so the
-task that adds the ranks adds V3's later steps. V1, V7 and V14 have their steps in
-``uc_02_following.py``, where Models and datasets fills the boxes. V5, V13 and V18 have their steps
-in ``uc_02_proposals.py``, ``uc_02_stretch.py`` and ``uc_02_guide.py``. Every other flow reports
-pending with its reason from ``uc_02_waiting.py``, and the task that binds a flow's steps adds the
-flow to ``_MINE``.
+The flows main, V1, V2, V3, V5, V7, V11, V13, V14, V16, V18, V19, V20, E1, E5, E8, E12 and E14
+run now. V1, V7 and V14 have their steps in ``uc_02_following.py``, where Models and datasets fills
+the boxes. V3, V5, V13, V16 and V18 have their steps in ``uc_02_ranks.py``,
+``uc_02_proposals.py``, ``uc_02_stretch.py``, ``uc_02_recompute.py`` and ``uc_02_guide.py``. Every
+other flow reports pending with its reason from ``uc_02_waiting.py``, and the task that binds a
+flow's steps adds the flow to ``_MINE``.
 
 The world wires the real service, outbox, bus and subscriber over a file of its own, and fakes
 what other modules do (tests/support/answers.py). Its batch asks a list field that plays the
@@ -80,6 +78,7 @@ from tests.scenario_bindings.annotation.uc_02_complete import SEQUENCES, Complet
 from tests.scenario_bindings.annotation.uc_02_following import FollowingSteps
 from tests.scenario_bindings.annotation.uc_02_guide import GuideSteps
 from tests.scenario_bindings.annotation.uc_02_proposals import ProposalSteps
+from tests.scenario_bindings.annotation.uc_02_ranks import RankSteps
 from tests.scenario_bindings.annotation.uc_02_recompute import RecomputeSteps
 from tests.scenario_bindings.annotation.uc_02_repair import SEQUENCES as REPAIR_SEQUENCES
 from tests.scenario_bindings.annotation.uc_02_repair import RepairSteps
@@ -88,6 +87,7 @@ from tests.scenario_bindings.annotation.uc_02_waiting import WAITING
 from tests.support.annotation import PartitionWorld, wording_of
 from tests.support.annotation_founding import founding_record
 from tests.support.answers import START, AnswerScene, given_value, unseen
+from tests.support.consensus import FakeExperts
 from tests.support.media_beside import snapshot_of
 
 _BAND: Final = HeightBand(from_metres=3500, to_metres=4000)
@@ -118,13 +118,6 @@ _MINE: Final = frozenset(
 )
 """The flows whose steps this binding performs; every other flow reports pending."""
 _STEPS_WAIT: Final = "its steps wait for the task that builds the rest of UC-02's operations"
-# No code yet counts a coarser rank at every rank above it, or sends the finer rank to the experts
-# by itself (UC-02 V3.2). The consensus rule votes on the values as given, and the ranks of D-272
-# and D-702 extend it in a later task.
-_RANKS_WAIT: Final = (
-    f"{PENDING} UC-02 flow V3: a genus that counts at every rank above it, and the species sent"
-    " to the experts by itself, wait for the ranks of the consensus rule (D-272, D-702)"
-)
 # E12's three instants, which the scenario gives on the days of the fake clock's start (a Monday).
 _LAPTOP_TIME: Final = dt.datetime(2030, 1, 7, 23, 0, tzinfo=dt.UTC)
 _DESKTOP_TIME: Final = dt.datetime(2030, 1, 8, 9, 0, tzinfo=dt.UTC)
@@ -164,6 +157,8 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
         following: The steps of V1, V7 and V14, where the filling model follows an animal.
         proposals: The steps of V5, which accept proposals and remove an animal.
         recompute: The steps of V16, which make the proposals again on a brighter copy.
+        experts: The experts on hand for the consensus rule; one is, whom no step names.
+        ranks: The steps of V3, which answer a genus.
     """
 
     world: PartitionWorld
@@ -181,16 +176,18 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
     landed: set[object] = field(default_factory=set)
     folder: Path | None = None
     stack: ExitStack | None = None
+    experts: FakeExperts = field(default_factory=FakeExperts)
     guides: GuideSteps = field(init=False)
     stretch: StretchSteps = field(init=False)
     following: FollowingSteps = field(init=False)
     proposals: ProposalSteps = field(init=False)
     complete: CompleteSteps = field(init=False)
     repair: RepairSteps = field(init=False)
+    ranks: RankSteps = field(init=False)
     recompute: RecomputeSteps = field(init=False)
 
     def __post_init__(self) -> None:
-        """Make the steps of V5, V13, V16, V18, V19, E1 and E14, over this world."""
+        """Make the steps of the flows that have a module of their own, over this world."""
         self.recompute = RecomputeSteps(self)
         self.complete = CompleteSteps(self)
         self.repair = RepairSteps(self)
@@ -198,6 +195,7 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
         self.guides = GuideSteps(self)
         self.stretch = StretchSteps(self)
         self.following = FollowingSteps(self)
+        self.ranks = RankSteps(self, self.experts)
 
     @classmethod
     @contextmanager
@@ -210,8 +208,10 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
         Yields:
             The world.
         """
-        with PartitionWorld.open(folder) as world, ExitStack() as stack:
-            yield cls(world, folder=folder, stack=stack)
+        experts = FakeExperts()
+        experts.grant(Role.EXPERT, START)
+        with PartitionWorld.open(folder, experts=experts) as world, ExitStack() as stack:
+            yield cls(world, folder=folder, stack=stack, experts=experts)
 
     @property
     def _scene(self) -> AnswerScene:
@@ -276,6 +276,7 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
             self.stretch,
             self.following,
             self.recompute,
+            self.ranks,
         )
         if any(part.given(step) for part in parts):
             return
@@ -284,10 +285,6 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
             "an organisation with the default consensus rule": self._found,
             'annotator "Nora" is identified': self._identify,
             "a sequence with one track of a small animal": self._small_cat,
-            "a sequence shows a small spotted cat that is a tigrillo or a margay": self._small_cat,
-            # The batch asks the list field that plays the species. The rank that a rule accepts
-            # for a species group has no table yet, and only a step that waits reads it.
-            "the batch asks the species for small cats": lambda _: None,
             "Nora opens PACHA for the first time": self._first_time,
             "the batch asks the species, the count, the behaviour, the sex and the life stage": (
                 lambda _: self.ask("behaviour", "sex", "life stage")
@@ -330,7 +327,7 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
         scene = self.scene
         self.world.media.orders[scene.sequence] = scene.media
         self.repair.arranged()
-        self._one_animal_track()
+        self.one_animal_track()
         # The species and the count fill their Camtrap DP columns, which the count rule and the
         # raised counts read (UC-02 E5).
         self._column(scene.listed, SPECIES_COLUMN)
@@ -338,7 +335,7 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
 
     def _small_cat(self, step: Step) -> None:
         del step
-        self._one_animal_track()
+        self.one_animal_track()
         if "Leopardus" not in self.values:
             self.add_value("Leopardus")
 
@@ -349,13 +346,13 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
                 (column, str(observation_field)),
             )
 
-    def _one_animal_track(self) -> None:
+    def one_animal_track(self) -> None:
+        """Make the sequence's one track an animal, whose species takes one value (D-688)."""
         scene = self._scene
         with self.world.own.transaction() as connection:
             connection.execute(
                 "UPDATE track SET kind = ? WHERE id = ?", (TrackKind.ANIMAL.value, str(scene.track))
             )
-            # The species takes one value, unlike the behaviour (D-688).
             connection.execute(
                 "UPDATE observation_field SET several_values = 0 WHERE id = ?", (str(scene.listed),)
             )
@@ -527,13 +524,13 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
             self.following,
             self.proposals,
             self.recompute,
+            self.ranks,
         )
         if any(part.when(step) for part in parts):
             return
         text = step.text
         acts: dict[str, Callable[[Step], None]] = {
             "Nora flags the species and writes no doubt": self._flag,
-            'Nora answers the genus "Leopardus"': self._genus,
             "Nora asks for the next sequence of the batch": self._open_next,
             "Nora asks for the first sequence": self._open_first,
             'Nora answers the species "Andean fox"': self._name_species,
@@ -562,18 +559,19 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
         assert act is not None  # _unknown raises, so an act exists past this line.
         act(step)
 
-    def _record_now(self, species: FieldAnswer) -> None:
-        # V2 and V3 save at once: the species and the count of the one track.
+    def record_now(self, species: FieldAnswer) -> None:
+        """Save the species and the count of the one track at once, as V2 and V3 do.
+
+        Args:
+            species: Nora's answer to the species.
+        """
         scene = self._scene
         scene.record(scene.answer(species, number=str(len(self._tracks()))))
         self._land_what_was_written()
 
     def _flag(self, step: Step) -> None:
         del step
-        self._record_now(self._scene.flag(None))
-
-    def _genus(self, step: Step) -> None:
-        self._record_now(self._scene.chose(self.values[step.quoted[0]]))
+        self.record_now(self._scene.flag(None))
 
     def _ask_next(self, step: Step) -> None:
         del step
@@ -725,6 +723,7 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
             self.proposals,
             self.repair,
             self.recompute,
+            self.ranks,
         ):
             read = steps.then(step)
             if read is not None:
@@ -768,10 +767,6 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
                 self._missing_sex
             ),
         }
-        if step.text.startswith('PACHA keeps "Leopardus" as the answer of Nora'):
-            if not self._kept_genus(step):
-                return False
-            pytest.skip(_RANKS_WAIT)
         check = holds.get(step.text)
         if check is None:
             self._unknown(step)
@@ -845,15 +840,6 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
             and (kind, flagged) == (AnswerKind.UNKNOWN.value, 1)
             and doubt_on == [(str(self._scene.listed),)]
         )
-
-    def _kept_genus(self, step: Step) -> bool:
-        kind, counted, flagged, _field, _number, answer = self._species_answer()
-        named = self.world.rows(
-            "SELECT field_value FROM observation_values WHERE observation = ?", str(answer)
-        )
-        return (kind, counted, flagged) == (AnswerKind.VALUE.value, 1, 0) and named == [
-            (str(self.values[step.quoted[0]]),)
-        ]
 
     def _labelling(self, step: Step) -> bool:
         # She labels: the proposals show, surest first, beside the media in the camera's order

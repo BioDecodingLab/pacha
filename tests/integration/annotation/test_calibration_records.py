@@ -25,15 +25,17 @@ from pacha.annotation.defaults import DEFAULT_RULE, FieldRole
 from pacha.annotation.errors import AnswersChangedSincePreview
 from pacha.annotation.rule_records import RuleReads
 from pacha.local_api.core import folder_rule_of
-from pacha.shared_kernel.dtos import SharedFolder
-from pacha.shared_kernel.enumerations import FieldKind, FolderKind, Role
+from pacha.shared_kernel.dtos import AcceptedRank, SharedFolder
+from pacha.shared_kernel.enumerations import FieldKind, FolderKind, Role, TaxonRank
 from pacha.shared_kernel.files import to_column
 from pacha.shared_kernel.identifiers import (
     CalibrationId,
+    FieldValueId,
     ObservationFieldId,
     PersonId,
     RecordId,
     SequenceId,
+    SpeciesId,
 )
 from pacha.shared_kernel.records import Verdict, make_record
 from pacha.shared_kernel.values import ArrivalKey
@@ -323,6 +325,37 @@ def test_a_rule_version_that_arrives_after_a_calibration_rules_with_its_figures(
         states.append(_state(scene, field))
 
         assert states == [("Open",), ("Final",), ("Open",)]
+
+
+def test_a_calibration_keeps_the_genus_that_the_version_accepts(tmp_path: Path) -> None:
+    with PartitionWorld.open(tmp_path) as world:
+        scene = CalibrationScene.found(world)
+        rules = scene.rules
+        genus = SpeciesId(uuid.uuid4())
+        rules.add_species(genus, "Leopardus")
+        with world.own.transaction() as connection:
+            connection.execute(
+                "UPDATE species SET rank = 'genus', \"group\" = ? WHERE id = ?",
+                (str(rules.group), str(genus)),
+            )
+        people = [PersonId(uuid.uuid4()) for _ in range(3)]
+        field = scene.confirm(
+            SequenceId(uuid.uuid4()),
+            rules.field(FieldRole.SPECIES),
+            FieldValueId(genus),
+            voters=tuple((person, Role.ANNOTATOR) for person in people),
+        )
+        states = []
+        rules.change(1, accepted_ranks=())
+        states.append(_state(scene, str(field)))
+        rules.change(
+            2, accepted_ranks=(AcceptedRank(species_group=rules.group, rank=TaxonRank.GENUS),)
+        )
+        states.append(_state(scene, str(field)))
+        world.arrive(calibration_of(scene, people, 0.8, None))
+        states.append(_state(scene, str(field)))
+
+        assert states == [("Open",), ("Final",), ("Final",)]
 
 
 def test_the_judge_weighs_a_field_figure_at_both_weights_and_a_group_figure_as_an_animal(

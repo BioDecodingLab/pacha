@@ -451,7 +451,8 @@ def answer_view(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # Each 
         row: The answer as the file keeps it.
         author: The display name of its author.
         tracks: The tracks she drew or fixed, with her boxes.
-        doubt_text: The words of the doubt that flags the answer, or None.
+        doubt_text: The words of the doubt that flags the answer, or the ready doubt with which
+            PACHA sent the finer ranks of a coarser answer to the experts (UC-02 V3), or None.
         points: What the answer adds to the vote, or None when it gives no vote.
         count: The number she answered in a number field, or None.
         rank: The taxon rank of the species she chose, or None for any other answer.
@@ -469,7 +470,9 @@ def answer_view(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # Each 
         comment=row.comment,
         tracks=tracks,
         flagged=row.flagged,
-        doubt=dtos.Doubt(reason=ReviewReason.FLAG, text=doubt_text) if row.flagged else None,
+        doubt=dtos.Doubt(reason=ReviewReason.FLAG, text=doubt_text)
+        if row.flagged or doubt_text is not None
+        else None,
         counted_as_vote=points is not None,
         points=points,
         not_blind=row.not_blind,

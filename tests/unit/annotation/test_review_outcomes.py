@@ -43,14 +43,23 @@ def _queue(tmp_path: Path) -> object:
 # The outcome after her answer.
 
 
+def _answered_and_waiting(queue: ReviewQueue) -> FieldOfASequenceId:
+    # Her answer lets the rule derive the entries that the answers give. No answer gives this
+    # reason, so its entry stays.
+    row = queue.scene.fields[1]
+    queue.queue(row, ReviewReason.INDIVIDUAL_TO_CONFIRM)
+    queue.answer(row=row)
+    return row
+
+
 def test_the_outcome_names_the_vote_the_lead_asked_and_the_answers_still_needed(
     queue: ReviewQueue,
 ) -> None:
-    queue.answer(row=queue.scene.fields[1])
+    row = _answered_and_waiting(queue)
 
-    outcome = queue.world.service.get_field_outcome(queue.scene.expert, queue.scene.fields[1])
+    outcome = queue.world.service.get_field_outcome(queue.scene.expert, row)
 
-    assert outcome.field == queue.scene.fields[1]
+    assert outcome.field == row
     assert outcome.state is FieldState.OPEN
     assert [
         (each.value, each.points, each.agreeing_people) for each in outcome.standing.options
@@ -68,8 +77,7 @@ def test_the_outcome_names_the_vote_the_lead_asked_and_the_answers_still_needed(
 def test_the_outcome_says_a_field_left_the_queue_once_no_entry_of_it_waits(
     queue: ReviewQueue,
 ) -> None:
-    row = queue.scene.fields[1]
-    queue.answer(row=row)
+    row = _answered_and_waiting(queue)
     with queue.world.own.transaction() as connection:
         connection.execute(
             "UPDATE review_queue_entry SET waiting = 0 WHERE field_of_a_sequence = ?", (str(row),)
@@ -156,7 +164,9 @@ def test_the_earlier_answers_leave_out_one_that_a_coordinator_discarded(
     assert shown.earlier_answers == ()
 
 
-def test_an_earlier_answer_shows_its_comment_and_its_points(queue: ReviewQueue) -> None:
+def test_an_earlier_answer_without_a_flag_shows_its_comment_and_its_points_and_no_doubt(
+    queue: ReviewQueue,
+) -> None:
     annotator = queue.scene.scene.person("annotator", Role.ANNOTATOR)
     ReviewVotes(queue).cast(
         annotator, queue.scene.values[1], role=Role.ANNOTATOR, comment="the tail looks long"
@@ -171,6 +181,7 @@ def test_an_earlier_answer_shows_its_comment_and_its_points(queue: ReviewQueue) 
         True,
         _RULE.annotator,
     )
+    assert earlier.doubt is None
 
 
 def test_an_earlier_answer_under_a_doubt_shows_the_words_of_the_doubt(queue: ReviewQueue) -> None:
@@ -183,6 +194,27 @@ def test_an_earlier_answer_under_a_doubt_shows_the_words_of_the_doubt(queue: Rev
     assert earlier.flagged is True
     assert earlier.doubt is not None
     assert earlier.doubt.text == "tigrillo or margay"
+
+
+def test_an_earlier_answer_that_flags_a_genus_keeps_the_words_of_its_own_doubt(
+    queue: ReviewQueue,
+) -> None:
+    votes = ReviewVotes(queue)
+    votes.cast(
+        queue.flagger,
+        votes.add_genus(),
+        role=Role.ANNOTATOR,
+        flagged=True,
+        doubt="the head is hidden",
+    )
+    queue.answer()
+
+    shown = queue.world.service.get_answered_field(queue.scene.expert, queue.scene.field)
+
+    # PACHA adds its ready doubt only to a coarser answer that flags nothing (UC-02 V3).
+    (earlier,) = shown.earlier_answers
+    assert earlier.doubt is not None
+    assert earlier.doubt.text == "the head is hidden"
 
 
 def test_an_earlier_answer_flagged_with_no_words_shows_a_doubt_with_no_text(
