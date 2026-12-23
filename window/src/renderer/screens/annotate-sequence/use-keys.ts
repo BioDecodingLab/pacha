@@ -7,14 +7,24 @@ import { type RefObject, useEffect, useEffectEvent } from 'react';
 
 import { isTextEntry } from './text-entry.ts';
 
+// The keys that press the control under the focus (WAI-ARIA keyboard practices).
+const PRESSING_KEYS: ReadonlySet<string> = new Set(['Enter', ' ']);
+
+const CONTROLS = 'button, a[href], summary, input, select, textarea, [role="button"], video';
+
+function isControl(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest(CONTROLS) !== null;
+}
+
 /**
  * Calls the handler of a letter key pressed inside the screen and outside a text field.
  *
  * WCAG 2.2 criterion 2.1.4 lets a shortcut of one letter work only while its component has the
  * focus, so the keys listen on the screen alone: a letter pressed in the sidebar or the top bar
  * does nothing (D-1106). A letter typed in a text field stays text, and a letter pressed on a
- * checkbox or a button still works. A key that she holds down calls its handler once, so a held
- * «A» never saves a second answer.
+ * checkbox or a button still works. Enter and Space press the control that holds the focus, so
+ * their handlers take them only off a control. A key that she holds down calls its handler once,
+ * so a held «A» never saves a second answer.
  *
  * @param scope - The screen's element, whose keys the handlers take.
  * @param handlers - The handler of each key, by its lower-case letter.
@@ -27,7 +37,7 @@ export function useKeys(
     if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) {
       return;
     }
-    if (isTextEntry(event.target)) {
+    if (isTextEntry(event.target) || (PRESSING_KEYS.has(event.key) && isControl(event.target))) {
       return;
     }
     const handler = handlers[event.key.toLowerCase()];

@@ -38,6 +38,13 @@ import {
   TRACKS,
   VEHICLE_TRACK,
 } from './fixtures.ts';
+import { ALL_PARTS, PROPOSED, proposalsCore, RUNNING_STAGES } from './proposal-fixtures.ts';
+import {
+  GUIDE_TEXTS,
+  type GuidePartName,
+  PREVIEW_TEXTS,
+  PROPOSAL_TEXTS,
+} from './proposal-texts.ts';
 import clipAddress from './fixtures/clip.webm?inline';
 import dayAddress from './fixtures/day.png?inline';
 import nightAddress from './fixtures/night.png?inline';
@@ -700,3 +707,123 @@ export const ReadyToRaise: Story = {
     }),
   },
 };
+
+const findProposals: NonNullable<Story['play']> = async ({ canvasElement }) => {
+  await within(canvasElement).findByRole('region', { name: PROPOSAL_TEXTS.cardLabel });
+};
+
+/**
+ * The card «Tu respuesta, campo por campo» with what two models propose, as frame 47:3005 draws
+ * it where they name two species for one animal (UC-02 V5 and E6).
+ */
+export const Proposals: Story = {
+  args: { api: proposalsCore(CONTENTS) },
+  play: findProposals,
+};
+
+/** The same card where every proposal agrees, as frame 182:16785 draws it (UC-02 V5). */
+export const AgreedProposals: Story = {
+  args: {
+    api: proposalsCore(CONTENTS, {
+      ...PROPOSED,
+      proposals: PROPOSED.proposals.slice(0, 2),
+    }),
+  },
+  play: findProposals,
+};
+
+/** The frames of one animal, which «Ver» shows with its boxes before she answers (UC-02 V5). */
+export const AnimalFrames: Story = {
+  args: { api: proposalsCore(CONTENTS) },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await userEvent.click(
+      await canvas.findByRole('button', { name: PROPOSAL_TEXTS.previewLabel('Animal 2') }),
+    );
+    const dialog = await within(document.body).findByRole('dialog', {
+      name: PREVIEW_TEXTS.title('Animal 2'),
+    });
+    await within(dialog).findByRole('img', { name: /cuadro 1 de 2/ });
+  },
+};
+
+/** A sequence that this computer still prepares, as frame 143:14526 draws it (UC-02 E7). */
+export const Preparing: Story = {
+  args: {
+    api: proposalsCore(CONTENTS, { ...PROPOSED, tracks: [], proposals: [] }).answer(
+      '/media/get_preparation_progress',
+      { outcome: CallOutcome.Done, answer: RUNNING_STAGES },
+    ),
+  },
+  play: async ({ canvasElement }) => {
+    await within(canvasElement).findByText(/^Preparando ·/);
+  },
+};
+
+/** A sequence without tracks whose preparation the core does not give, so no act saves. */
+export const PreparationUnreadable: Story = {
+  args: {
+    api: proposalsCore(CONTENTS, { ...PROPOSED, tracks: [], proposals: [] }).answer(
+      '/media/get_preparation_progress',
+      {
+        outcome: CallOutcome.Refused,
+        refusal: { status: 503, body: { exception: 'CloudStoreUnavailable' } },
+      },
+    ),
+  },
+  play: async ({ canvasElement }) => {
+    await within(canvasElement).findByRole('alert');
+  },
+};
+
+/** A sequence of a blind batch, which shows no proposal, as component 492:961 draws it. */
+export const Blind: Story = {
+  args: { api: proposalsCore(CONTENTS, { ...PROPOSED, blind: true, proposals: [] }) },
+  play: async ({ canvasElement }) => {
+    await within(canvasElement).findByText(PROPOSAL_TEXTS.blindTitle);
+  },
+};
+
+const guideCore = (): AnnotationCore =>
+  proposalsCore(CONTENTS).answer('/annotation/list_guide_parts', {
+    outcome: CallOutcome.Done,
+    answer: ALL_PARTS,
+  });
+
+/** The first step of the guide, over the photos, as frame 142:14182 draws it (UC-02 V18). */
+export const GuidePhotos: Story = {
+  args: { api: guideCore() },
+  play: async () => {
+    await within(document.body).findByRole('dialog', { name: GUIDE_TEXTS.parts.Media.title });
+  },
+};
+
+// Walks the guide to one of its parts, since each step is a state of the screen.
+function guideAt(part: GuidePartName): NonNullable<Story['play']> {
+  return async () => {
+    const body = within(document.body);
+    for (const earlier of ALL_PARTS.slice(
+      0,
+      ALL_PARTS.findIndex((one) => one.part === part),
+    )) {
+      await body.findByRole('dialog', { name: GUIDE_TEXTS.parts[earlier.part].title });
+      await userEvent.click(await body.findByRole('button', { name: GUIDE_TEXTS.next }));
+    }
+    await body.findByRole('dialog', { name: GUIDE_TEXTS.parts[part].title });
+  };
+}
+
+/** The second step of the guide, over the tracks, as frame 142:14587 draws it. */
+export const GuideTracks: Story = { args: { api: guideCore() }, play: guideAt('Tracks') };
+
+/** The third step of the guide, over the proposals, as frame 142:14999 draws it. */
+export const GuideProposals: Story = {
+  args: { api: guideCore() },
+  play: guideAt('ModelProposals'),
+};
+
+/** The fourth step of the guide, over the timeline, as frame 142:15411 draws it. */
+export const GuideTimeline: Story = { args: { api: guideCore() }, play: guideAt('Timeline') };
+
+/** The last step of the guide, over the answer, as frame 520:92511 draws it. */
+export const GuideAnswer: Story = { args: { api: guideCore() }, play: guideAt('Answer') };

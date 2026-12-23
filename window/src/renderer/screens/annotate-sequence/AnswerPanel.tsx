@@ -4,8 +4,8 @@
  * of her batch (UC-02 step 3; Figma frames 46:841, 490:948 and 368:43721).
  *
  * The panel changes nothing in PACHA. It keeps her marks in a draft that the task which saves
- * the answer reads. The tabs «Pistas y cajas» and «Conversación», the proposals of the models
- * and the acts of the footer come with later tasks.
+ * the answer reads. The tabs «Pistas y cajas» and «Conversación» come with later tasks, and the
+ * card above the tracks and the acts of the footer come from the answer area.
  */
 
 import { type KeyboardEvent, type ReactNode, useId, useRef } from 'react';
@@ -36,6 +36,7 @@ import {
 } from './answer-draft.ts';
 import { ANSWER_TEXTS } from './answer-texts.ts';
 import { FieldsCard } from './FieldsCard.tsx';
+import { PREPARING_TEXTS } from './proposal-texts.ts';
 import { countOfSpecies, raiseCount, type RaisedCounts } from './raised-counts.ts';
 import { RaiseCount } from './RaiseCount.tsx';
 import { SpeciesCard } from './SpeciesCard.tsx';
@@ -45,6 +46,14 @@ import './answer-panel.css';
 
 /** What the panel shows and does. */
 export interface AnswerPanelProps {
+  /** The card above the fields: the proposals, the preparation or the blind batch's note. */
+  readonly lead?: ReactNode;
+  /** Whether this computer still prepares the sequence (UC-02 E7). */
+  readonly preparing?: boolean;
+  /** Whether the tracker has not ended, so the sequence may still gain its tracks. */
+  readonly awaitingTracks?: boolean | undefined;
+  /** Whether the core has not said yet how far the preparation of the sequence is. */
+  readonly stagesUnread?: boolean | undefined;
   /** The tracks of the sequence, in its order. */
   readonly tracks: readonly TrackView[];
   /** The fields that she answers, in the order of list_fields_to_answer. */
@@ -108,6 +117,7 @@ export function AnswerPanel(props: AnswerPanelProps): ReactNode {
         onValueChange={() => undefined}
         layout={SegmentLayout.Fill}
       />
+      {props.lead}
       <TracksCard {...props} />
       <YourAnswerCard
         tracks={tracks}
@@ -116,6 +126,8 @@ export function AnswerPanel(props: AnswerPanelProps): ReactNode {
         draft={draft}
         raised={raised}
         onRaisedChange={onRaisedChange}
+        preparing={props.preparing === true}
+        stagesUnread={props.stagesUnread === true}
       />
       {species === undefined ? null : <SpeciesCard field={species} editing={editing} />}
       <FieldsCard fields={fields} editing={editing} />
@@ -132,6 +144,8 @@ function TracksCard({
   statuses,
   selected,
   onSelectedChange,
+  awaitingTracks,
+  stagesUnread,
 }: AnswerPanelProps): ReactNode {
   const listId = useId();
   const species = speciesFieldOf(fields);
@@ -157,13 +171,24 @@ function TracksCard({
     }
     return ANSWER_TEXTS.noSpecies;
   };
+  // Tracks may still come while the tracker runs, and while nobody knows whether it has ended.
+  let noTracks: string = ANSWER_TEXTS.noTracks;
+  if (awaitingTracks === true) {
+    noTracks = PREPARING_TEXTS.tracksToCome;
+  } else if (stagesUnread === true) {
+    noTracks = PREPARING_TEXTS.tracksUnknown;
+  }
   // A sequence of people and vehicles alone has no animal to select, and «Tu respuesta» says why.
   let hint: string | null = null;
   if (animals.length > 0) {
     hint = selected.length === 0 ? ANSWER_TEXTS.noSelection : ANSWER_TEXTS.selectionHint;
   }
   return (
-    <section className="answer-card answer-card--lifted" aria-label={ANSWER_TEXTS.tracksTitle}>
+    <section
+      className="answer-card answer-card--lifted"
+      aria-label={ANSWER_TEXTS.tracksTitle}
+      data-guide="tracks"
+    >
       <CardHeader
         title={ANSWER_TEXTS.tracksTitle}
         subtitle={ANSWER_TEXTS.tracksSubtitle}
@@ -171,7 +196,7 @@ function TracksCard({
         iconTone={TileTone.Neutral}
       />
       {tracks.length === 0 ? (
-        <p className="answer-note">{ANSWER_TEXTS.noTracks}</p>
+        <p className="answer-note">{noTracks}</p>
       ) : (
         <>
           <ul id={listId} className="answer-tracks" aria-label={ANSWER_TEXTS.tracksList}>
@@ -236,7 +261,11 @@ function YourAnswerCard({
   draft,
   raised,
   onRaisedChange,
+  preparing,
+  stagesUnread,
 }: {
+  readonly preparing: boolean;
+  readonly stagesUnread: boolean;
   readonly tracks: readonly TrackView[];
   readonly fields: readonly FieldToAnswer[];
   readonly statuses: readonly FieldStatus[];
@@ -279,6 +308,8 @@ function YourAnswerCard({
         icon={<Glyph name="list-checks" />}
         iconTone={TileTone.Violet}
       />
+      {preparing ? <p className="answer-note">{PREPARING_TEXTS.answerToCome}</p> : null}
+      {stagesUnread ? <p className="answer-note">{PREPARING_TEXTS.answerUnknown}</p> : null}
       {askSpecies ? (
         <p className="answer-note answer-note--lead">{ANSWER_TEXTS.noSpeciesYet}</p>
       ) : null}

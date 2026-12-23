@@ -49,6 +49,10 @@ export interface SequenceFooterProps extends SequenceActions {
   readonly saving?: SaveAct | undefined;
   /** Whether «Duda» has nothing to flag now, so its button waits instead of doing nothing. */
   readonly doubtDisabled?: boolean | undefined;
+  /** Whether no answer can save yet, while this computer still prepares the sequence. */
+  readonly saveDisabled?: boolean | undefined;
+  /** Whether «Luego» waits for an act of the card, so a press is never lost. */
+  readonly laterDisabled?: boolean | undefined;
 }
 
 /** The keys of the footer's acts, as frame 379:78662 writes them. */
@@ -64,6 +68,8 @@ export function SequenceFooter({
   problem,
   saving,
   doubtDisabled,
+  saveDisabled,
+  laterDisabled,
   onDone,
   onDoubt,
   onBlank,
@@ -76,7 +82,7 @@ export function SequenceFooter({
     return null;
   }
   return (
-    <footer className="annotate-footer" aria-label={TEXTS.footerLabel}>
+    <footer className="annotate-footer" aria-label={TEXTS.footerLabel} data-guide="answer">
       {problem === undefined ? null : (
         <Banner tone={BannerTone.Error} icon={<Glyph name="warning-circle" />} role="alert">
           {problem}
@@ -90,7 +96,7 @@ export function SequenceFooter({
           icon={<Glyph name="check-circle" />}
           shortcut={FOOTER_KEYS.done}
           busy={saving === 'done'}
-          disabled={saving === 'blank'}
+          disabled={saving === 'blank' || saveDisabled === true}
           onClick={onDone}
         >
           {TEXTS.done}
@@ -103,7 +109,7 @@ export function SequenceFooter({
               variant={ButtonVariant.Soft}
               icon={<Glyph name="question" />}
               shortcut={FOOTER_KEYS.doubt}
-              disabled={doubtDisabled === true}
+              disabled={doubtDisabled === true || saveDisabled === true}
               onClick={onDoubt}
             >
               {TEXTS.doubt}
@@ -115,7 +121,7 @@ export function SequenceFooter({
               icon={<Glyph name="prohibit" />}
               shortcut={FOOTER_KEYS.blank}
               busy={saving === 'blank'}
-              disabled={saving === 'done'}
+              disabled={saving === 'done' || saveDisabled === true}
               onClick={onBlank}
             >
               {TEXTS.blank}
@@ -126,7 +132,12 @@ export function SequenceFooter({
       {links ? (
         <div className="annotate-footer__links">
           {onLater === undefined ? null : (
-            <Button variant={ButtonVariant.Text} icon={<Glyph name="clock" />} onClick={onLater}>
+            <Button
+              variant={ButtonVariant.Text}
+              icon={<Glyph name="clock" />}
+              disabled={laterDisabled}
+              onClick={onLater}
+            >
               {TEXTS.later}
             </Button>
           )}

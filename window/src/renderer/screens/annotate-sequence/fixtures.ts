@@ -218,7 +218,7 @@ export const VEHICLE_TRACK: TrackView = track(5, 'vehicle');
 /** The sequence that get_next_sequence returns, with 106 left, itself included. */
 export const SEQUENCE: SequenceToAnswer = {
   sequence: '0190f2a4-7c3e-7d1a-9b2c-3d4e5f600010',
-  blind: true,
+  blind: false,
   deployment: {
     station_code: 'KUY03',
     date: '2025-05-16',
@@ -353,7 +353,22 @@ export class AnnotationCore implements LocalApi {
   onListChanged(listener: Parameters<LocalApi['onListChanged']>[0]): () => void {
     return this.#others.onListChanged(listener);
   }
+
+  /**
+   * Tells every listener that a list changed, as the core does over its WebSocket.
+   *
+   * @param list - The changed list.
+   */
+  announce(list: Parameters<FakeLocalApi['announce']>[0]): void {
+    this.#others.announce(list);
+  }
 }
+
+// Every stage of the preparation has ended, since she saves only then (UC-02 E7.2).
+const NO_STAGE_LEFT: OperationResult<'/media/get_preparation_progress'> = {
+  outcome: CallOutcome.Done,
+  answer: { stages: [], stages_left: 0 },
+};
 
 /**
  * Makes the fake core of a sequence whose media all open.
@@ -374,7 +389,8 @@ export function sequenceCore(
     .answer('/annotation/count_sequences_left', { outcome: CallOutcome.Done, answer: 106 })
     .answer('/annotation/list_rule_violations', { outcome: CallOutcome.Done, answer: [] })
     .answer('/annotation/record_sequence_answers', { outcome: CallOutcome.Done, answer: undefined })
-    .answer('/annotation/get_current_answer', { outcome: CallOutcome.Done, answer: null });
+    .answer('/annotation/get_current_answer', { outcome: CallOutcome.Done, answer: null })
+    .answer('/media/get_preparation_progress', NO_STAGE_LEFT);
   for (const view of sequence?.media ?? []) {
     const content = contents[view.medium];
     if (content !== undefined) {
@@ -494,6 +510,7 @@ export function savingCore(
     .answer('/annotation/list_rule_violations', { outcome: CallOutcome.Done, answer: [] })
     .answer('/annotation/record_sequence_answers', { outcome: CallOutcome.Done, answer: undefined })
     .answer('/annotation/get_current_answer', { outcome: CallOutcome.Done, answer: null })
+    .answer('/media/get_preparation_progress', NO_STAGE_LEFT)
     .answer('/annotation/get_next_sequence', { outcome: CallOutcome.Done, answer: SEQUENCE })
     .afterSave('/annotation/get_next_sequence', {
       outcome: CallOutcome.Done,

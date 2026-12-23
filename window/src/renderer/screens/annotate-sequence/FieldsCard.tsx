@@ -97,7 +97,7 @@ function FieldSection({
   );
   if (isDone(statuses, field)) {
     return (
-      <div className="answer-field">
+      <div className="answer-field" data-field={field.field}>
         {label}
         <DoneNote />
       </div>
@@ -105,7 +105,7 @@ function FieldSection({
   }
   if (field.kind === 'individual') {
     return (
-      <div className="answer-field">
+      <div className="answer-field" data-field={field.field}>
         {label}
         <p className="answer-note">{ANSWER_TEXTS.notBuilt}</p>
       </div>
@@ -138,7 +138,7 @@ function FieldSection({
       : markOfValue(draft, selected, field.field, value);
   const mixed = items.some((item) => markOf(item.value) === 'mixed');
   return (
-    <div className="answer-field">
+    <div className="answer-field" data-field={field.field}>
       {label}
       <ChoiceGroup
         labelledBy={labelId}
@@ -191,7 +191,7 @@ function NumberSection({
   return (
     // The group names the box and its «No se ve» button after the field, so a screen reader hears
     // which field the button answers.
-    <div className="answer-field" role="group" aria-labelledby={labelId}>
+    <div className="answer-field" role="group" aria-labelledby={labelId} data-field={field.field}>
       {label}
       <div className="field__box answer-number">
         <input

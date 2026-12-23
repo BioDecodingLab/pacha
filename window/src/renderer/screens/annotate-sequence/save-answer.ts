@@ -25,6 +25,7 @@ import {
   type TrackView,
 } from './answer-draft.ts';
 import { ANSWER_TEXTS } from './answer-texts.ts';
+import type { AcceptedValues } from './proposals.ts';
 import { countOfSpecies, NO_RAISED, raisedCountsOf, type RaisedCounts } from './raised-counts.ts';
 import type { SequenceToAnswer } from './sequence-view.ts';
 import { SAVE_TEXTS } from './texts.ts';
@@ -67,14 +68,16 @@ export function durationText(milliseconds: number): string {
   return parts === '' ? 'PT0S' : `PT${parts}`;
 }
 
-function valueAnswer(field: string, value: string): FieldAnswer {
+// A value that she accepted from a model travels as accepted, with that model; every other value
+// is her own choice (UC-02 V5.4).
+function valueAnswer(field: string, value: string, model?: string): FieldAnswer {
   return {
     field,
     kind: 'value',
     value,
     doubt: null,
-    origin: 'ChosenByAnnotator',
-    model: null,
+    origin: model === undefined ? 'ChosenByAnnotator' : 'AcceptedProposal',
+    model: model ?? null,
   };
 }
 
@@ -102,16 +105,20 @@ function doubtAnswer(field: string): FieldAnswer {
   };
 }
 
-function answersOfEntry(field: FieldToAnswer, entry: FieldDraft): readonly FieldAnswer[] {
+function answersOfEntry(
+  field: FieldToAnswer,
+  entry: FieldDraft,
+  models: Readonly<Record<string, string>> | undefined,
+): readonly FieldAnswer[] {
   switch (entry.kind) {
     case 'not visible':
       return [notVisibleAnswer(field.field)];
     case 'doubt':
       return [doubtAnswer(field.field)];
     case 'number':
-      return [valueAnswer(field.field, String(entry.value))];
+      return [valueAnswer(field.field, String(entry.value), models?.[String(entry.value)])];
     case 'values':
-      return entry.values.map((value) => valueAnswer(field.field, value));
+      return entry.values.map((value) => valueAnswer(field.field, value, models?.[value]));
   }
 }
 
@@ -163,6 +170,7 @@ function countOf(
  * @param draft - What she marked.
  * @param timeOnScreen - How long the sequence was on her screen, in milliseconds.
  * @param raised - The counts she raised above the tracks of a species (UC-02 step 3, E5).
+ * @param accepted - The values that she accepted from a model, which travel with that model.
  * @returns The answer, or undefined when the sequence has no animal to answer for. A count that
  *   she raised travels as the count of each animal of its species and as an entry of
  *   `raised_counts`, and the answer asks for no second look until she confirms it.
@@ -173,6 +181,7 @@ export function answerOfDraft(
   draft: AnswerDraft,
   timeOnScreen: number,
   raised: RaisedCounts = NO_RAISED,
+  accepted: AcceptedValues = {},
 ): SequenceAnswer | undefined {
   const animals = sequence.tracks.filter(isAnimal);
   if (animals.length === 0) {
@@ -193,7 +202,7 @@ export function answerOfDraft(
       if (entry === undefined) {
         continue;
       }
-      fieldAnswers.push(...answersOfEntry(field, entry));
+      fieldAnswers.push(...answersOfEntry(field, entry, accepted[track.track]?.[field.field]));
     }
     // A span records a stretch of the track that she marked, and the core keeps each one for good
     // (UC-02 V13.1, record_sequence_answers Q18 to Q21). A behaviour for the whole track already
