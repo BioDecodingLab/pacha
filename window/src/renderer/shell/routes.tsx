@@ -13,6 +13,7 @@ import type { Crumb } from '../components/Breadcrumbs.tsx';
 import { Glyph } from '../components/icons.tsx';
 import { NOTICES_SCREEN } from '../screens/background-work/BackgroundWorkTools.tsx';
 import { NoticesScreen } from '../screens/background-work/NoticesScreen.tsx';
+import { BatchesScreen } from '../screens/batches/Batches.tsx';
 import { CamerasScreen } from '../screens/cameras/Cameras.tsx';
 import { ConsensusRuleScreen } from '../screens/consensus-rule/ConsensusRule.tsx';
 import { CampaignsScreen } from '../screens/deployments/CampaignsScreen.tsx';
@@ -86,6 +87,13 @@ export const ROUTES: readonly ScreenRoute[] = [
     label: REVIEW_ROUTE.label,
     icon: <Glyph name="eye" />,
     Screen: ReviewScreen,
+  },
+  {
+    id: screenId('lotes'),
+    group: ScreenGroup.Coordinate,
+    label: 'Lotes',
+    icon: <Glyph name="stack" />,
+    Screen: BatchesScreen,
   },
   {
     id: screenId('campanas'),

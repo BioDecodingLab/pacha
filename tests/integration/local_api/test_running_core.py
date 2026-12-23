@@ -576,6 +576,16 @@ def _record_lia(world: _World, replies: list[str]) -> tuple[str, str, object]:
     return founder, lia, code
 
 
+def _stating_the_present(computer: _World) -> _World:
+    """Give the computer a time source that states the present instant."""
+    # A fake source states one instant, and each core counts on from it by its own stopwatch.
+    # With the founder's instant, Lia's role would start after her clock's time whenever the
+    # founder's core ran longer than hers. A source read after Marta recorded Lia states a later
+    # time, as a real source does (D-371).
+    present = TimeSources((FakeServerTime(dt.datetime.now(dt.UTC)),))
+    return replace(computer, outside=replace(computer.outside, time=present))
+
+
 def _share_the_folder_with_every_account(world: _World, monkeypatch: pytest.MonkeyPatch) -> None:
     """Play the one answer that waits for the sign-in of a web storage (task S19)."""
 
@@ -595,6 +605,7 @@ def test_a_recorded_member_joins_with_her_code_and_both_computers_hold_one_perso
     replies: list[str] = []
     founder, lia, code = _record_lia(world, replies)
     _share_the_folder_with_every_account(world, monkeypatch)
+    lias = _stating_the_present(lias)
 
     with _her_own_secure_store(monkeypatch):
         with served_core(_LAUNCH, lias.data, lias.outside) as core:

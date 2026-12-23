@@ -14,6 +14,7 @@ import type { ReactNode } from 'react';
 
 const GLYPH_PATHS = {
   'arrow-counter-clockwise': 'M4 12a8 8 0 1 0 2.5-5.8M6 3.5v3.7h3.7',
+  'arrow-fat-up': 'M12 4l8 8h-4v8H8v-8H4z',
   'arrow-left': 'M20 12H4M10 6l-6 6 6 6',
   'arrow-right': 'M4 12h16M14 6l6 6-6 6',
   'arrow-u-up-left': 'M9 14L4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3',
@@ -43,6 +44,8 @@ const GLYPH_PATHS = {
   database:
     'M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3',
   eye: 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
+  'eye-slash':
+    'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM4 4l16 16',
   film: 'M4 5h16v14H4zM8 5v14M16 5v14M4 9h4M4 15h4M16 9h4M16 15h4',
   flag: 'M5 21V4M5 4h11l-2 4 2 4H5',
   'folder-open': 'M3 19V6h6l2 2h8v3M3 19l3-8h16l-3 8z',

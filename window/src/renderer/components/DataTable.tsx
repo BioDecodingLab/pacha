@@ -29,6 +29,8 @@ export interface DataColumn<Row> {
    * themselves, which the Figma draws without a header.
    */
   readonly headerHidden?: boolean | undefined;
+  /** A control of the header row before the name, such as a box that marks every row. */
+  readonly headerControl?: ReactNode;
 }
 
 /** Where the bar of a table puts its tools. */
@@ -129,6 +131,7 @@ export function DataTable<Row>({
           <tr>
             {columns.map((column) => (
               <th key={column.key} scope="col" className="data-table__header">
+                {column.headerControl}
                 {column.headerHidden === true ? (
                   <span className="visually-hidden">{column.header}</span>
                 ) : (
