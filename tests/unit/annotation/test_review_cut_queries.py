@@ -422,10 +422,16 @@ def _change(kind: ChangeKind, batches: tuple[BatchId, ...], *parts: SequenceId) 
     )
 
 
-def _shown(batch: BatchSummary) -> tuple[str, int, list[tuple[str, str]]]:
-    """Give what a preview and a created batch must share: group, sequences and doubts."""
+def _shown(batch: BatchSummary) -> tuple[object, ...]:
+    """Give what a preview and a created batch must share: group, sequences, doubts and figures."""
     doubts = sorted((str(each.sequence), str(each.field)) for each in batch.doubtful_fields)
-    return str(batch.species_group), batch.sequences, doubts
+    return str(batch.species_group), batch.sequences, doubts, *_figures(batch)
+
+
+def _figures(batch: BatchSummary) -> tuple[int, float, dict[ObservationFieldId, tuple[int, int]]]:
+    """Give the answers a batch still needs, its share complete and the Final fields of each."""
+    progress = {each.field: (each.final, each.asked) for each in batch.progress}
+    return batch.answers_still_needed, batch.share_complete, progress
 
 
 def _change_batches(
@@ -442,7 +448,7 @@ def _change_batches(
     scene.world.service.change_batch(ALMA, lock, change)
     scene.world.arrive(*(each for act in scene.world.outbox.appended[written:] for each in act))
     made = scene.world.service.list_created_batches(ALMA, lock)
-    assert sorted(map(_shown, preview)) == sorted(map(_shown, made))
+    assert sorted(map(_shown, preview), key=str) == sorted(map(_shown, made), key=str)
     return {batch.batch: batch.species_group for batch in made}
 
 
@@ -476,15 +482,19 @@ def test_two_batches_that_share_a_sequence_merge_into_one_that_holds_every_doubt
     # One more doubt for each group, so that both batches ask the species and the count (D-513).
     counted = scene.sequence()
     scene.answer(scene.row(counted), jay)
-    scene.doubt(counted, COUNT)
+    final = scene.doubt(counted, COUNT)
     scene.answer(scene.doubt(), mouse)
     lock = scene.accept()
     batches = tuple(b.batch for b in scene.world.service.list_created_batches(ALMA, lock))
+    scene.change("UPDATE field_of_a_sequence SET state = 'Final' WHERE id = ?", str(final))
 
     (merged,) = _change_batches(scene, ChangeKind.MERGE, batches)
 
     summary = scene.world.service.get_held_sequences(ALMA, scene.request()).batches
     assert [(b.batch, b.sequences, len(b.doubtful_fields)) for b in summary] == [(merged, 3, 4)]
+    # One count of four doubtful fields is Final, and each of the three others waits for one answer.
+    # Nobody doubted the species of the mouse on the shared sequence, so it waits for no expert.
+    assert _figures(summary[0]) == (3, 0.25, {SPECIES: (0, 2), COUNT: (1, 2)})
 
 
 def test_review_batches_of_other_fields_merge_neither_in_the_preview_nor_in_the_act(

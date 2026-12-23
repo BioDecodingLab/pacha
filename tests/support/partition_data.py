@@ -41,6 +41,7 @@ from pacha.shared_kernel.identifiers import (
 from pacha.shared_kernel.records import new_record_id
 from tests.support.annotation import (
     REQUEST_SIZE,
+    SEEDED_ARRIVAL,
     PartitionWorld,
     proposed_annotation,
     station_scope,
@@ -190,9 +191,10 @@ def give_state(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # A row 
         connection.execute(
             "INSERT INTO field_of_a_sequence (id, state, final_kind, final_number, lead,"
             " answers_still_needed, needs_another_expert, final_under_waiver,"
-            " names_sensitive_species, disputed_blank, sequence, shown_by, field, track)"
-            " VALUES (?, ?, NULL, NULL, 0.0, ?, 0, 0, 0, 0, ?, '[]', ?, NULL)",
-            (identifier, state.value, still_needed, str(sequence), str(field)),
+            " names_sensitive_species, disputed_blank, refused, arrived_at, sequence, shown_by,"
+            " field, track)"
+            " VALUES (?, ?, NULL, NULL, 0.0, ?, 0, 0, 0, 0, 0, ?, ?, '[]', ?, NULL)",
+            (identifier, state.value, still_needed, SEEDED_ARRIVAL, str(sequence), str(field)),
         )
         if waiting:
             connection.execute(

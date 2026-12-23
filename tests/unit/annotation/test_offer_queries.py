@@ -424,6 +424,24 @@ def test_a_field_she_escalated_to_nobody_returns_once_another_expert_answers_it(
     assert [need.sequence for need in shown.doubtful_fields] == [offer.sequences[0]]
 
 
+def test_a_field_returns_to_her_offer_for_an_animal_flagged_after_she_escalated_another(
+    scene: OfferScene,
+) -> None:
+    eva = scene.expert("Eva")
+    offer = scene.review(doubts=1)
+    sequence, field = offer.sequences[0], offer.fields[0]
+    scene.queue(sequence, field, ReviewReason.FLAG, waiting=True)
+    scene.escalate_to_nobody(eva, sequence, field)
+    service = scene.scene.world.service
+    before = service.list_offered_review_batches(eva, local_media_only=False)
+
+    scene.flag_another_animal(sequence, field)
+    after = service.list_offered_review_batches(eva, local_media_only=False)
+
+    assert before == []
+    assert [(shown.batch, shown.fields_left) for shown in after] == [(offer.batch, 1)]
+
+
 def test_a_field_she_escalated_to_a_named_expert_stays_in_her_review_offer(
     scene: OfferScene,
 ) -> None:

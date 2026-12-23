@@ -51,6 +51,7 @@ from pacha.shared_kernel.records import new_record_id
 from pacha.shared_kernel.values import ArrivalKey
 from tests.support.annotation import PartitionWorld
 from tests.support.annotation_founding import ORGANISATION, founding_record
+from tests.support.annotation_records import field_record
 from tests.support.assign_queries import seed_vote
 from tests.support.calibration_contract import CalibrationScene, calibration_of
 from tests.support.identification import left_and_right
@@ -704,6 +705,39 @@ def test_a_review_batch_needs_only_the_doubtful_fields_that_it_holds(
     assert preview.effect.batches_holding_more == ()
 
 
+def test_a_review_batch_needs_the_experts_of_every_animal_of_a_field_that_it_holds(
+    organisation: AnsweredFields,
+) -> None:
+    (ana,) = organisation.annotators(1)
+    iris, eva = organisation.experts(2)
+    other = _other_species(organisation)
+    sensitive = organisation.answered((ana,))
+    ordinary = organisation.answered((ana,), value=other)
+    held = organisation.held_review((ordinary,), (iris, eva))
+    for sequence, value in ((sensitive, None), (ordinary, other)):
+        organisation.answered(
+            (iris,), sequence=sequence, value=value, batch=held, author=Role.EXPERT
+        )
+    # The sensitive animal is a second animal of the sequence whose species the batch holds.
+    with organisation.world.own.transaction() as connection:
+        connection.execute(
+            "UPDATE field_of_a_sequence SET sequence = ?, track = ? WHERE id = ?",
+            (str(ordinary), str(uuid.uuid4()), str(organisation.row(sensitive))),
+        )
+
+    preview = organisation.world.service.get_rule_preview(
+        organisation.rule.coordinator,
+        bare_parameters(
+            sensitive_species=frozenset({organisation.rule.species}), sensitive_species_experts=3
+        ),
+    )
+
+    # The sensitive species asks three experts, while Iris and Eva hold the batch (UC-16 V4).
+    assert preview.effect.batches_needing_more == (
+        BatchEffect(batch=BatchCode(held.code), people_difference=1),
+    )
+
+
 def test_a_person_with_two_takes_of_a_batch_fills_one_place(organisation: AnsweredFields) -> None:
     ada, bea, cleo = organisation.annotators(3)
     held = organisation.held_batch(1, (ada, bea, cleo))
@@ -741,6 +775,27 @@ def test_an_asked_field_with_a_row_takes_its_own_need_only(organisation: Answere
     # and Bea. The field has its row, so it never takes the four people of an unanswered field.
     assert preview.effect.batches_needing_more == (
         BatchEffect(batch=BatchCode(held.code), people_difference=1),
+    )
+
+
+def test_an_asked_field_whose_record_waits_takes_the_need_of_an_unanswered_field(
+    organisation: AnsweredFields,
+) -> None:
+    held = organisation.held_batch(1, organisation.annotators(3))
+    (sequence,) = held.offer.sequences
+    # Another annotator's first answer created the species field, and its record still waits.
+    organisation.world.outbox.append(
+        field_record(organisation.world, sequence, organisation.rule.field(FieldRole.SPECIES), None)
+    )
+
+    preview = organisation.world.service.get_rule_preview(
+        organisation.rule.coordinator, bare_parameters(minimum_agreeing_people=5)
+    )
+
+    # The rule reads the field from its arrival on, so the field asks five people as an unanswered
+    # one does, and the batch of three needs two more.
+    assert preview.effect.batches_needing_more == (
+        BatchEffect(batch=BatchCode(held.code), people_difference=2),
     )
 
 

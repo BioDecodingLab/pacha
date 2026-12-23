@@ -19,6 +19,7 @@ from pacha.shared_kernel.identifiers import (
 )
 from pacha.shared_kernel.records import Record
 from tests.support.annotation import PartitionWorld
+from tests.support.annotation_records import record_seeded_fields
 from tests.support.batch_acts import REASON, ActScene
 
 DISCARD_REASON: Final = "she counted from the wrong photos"
@@ -169,12 +170,14 @@ class AssignmentActScene:
 
         The scene never reads the clock here, so the stamps follow the last record that landed.
         A record that lands before the checkpoint makes the subscriber clear its derived rows and
-        replay every arrived record, as a file that comes late does (D-597, D-1091).
+        replay every arrived record, as a file that comes late does (D-597, D-1091). The records
+        of the seeded fields therefore land first.
 
         Args:
             records: The records, in the order of their stamps.
             order: Their positions in the order this computer receives them.
         """
+        record_seeded_fields(self.world)
         self.world.receive(records, order)
 
     def state(self) -> AssignmentState:

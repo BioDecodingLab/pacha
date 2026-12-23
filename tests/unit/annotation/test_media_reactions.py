@@ -42,12 +42,14 @@ from tests.support.take import Offer, Scene
 # records arrive, since the scene writes those rows without records.
 _FIELD_COLUMNS = (
     "SELECT id, state, lead, answers_still_needed, needs_another_expert, final_under_waiver,"
-    " names_sensitive_species, disputed_blank, sequence, shown_by, field FROM field_of_a_sequence"
+    " names_sensitive_species, disputed_blank, refused, arrived_at, sequence, shown_by, field"
+    " FROM field_of_a_sequence"
 )
 _GIVE_FIELD = (
     "INSERT INTO field_of_a_sequence (id, state, lead, answers_still_needed,"
     " needs_another_expert, final_under_waiver, names_sensitive_species, disputed_blank,"
-    " sequence, shown_by, field) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    " refused, arrived_at, sequence, shown_by, field)"
+    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 )
 
 # Two media that two sequences share in the property test, so a record may move a medium.

@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from pacha.annotation.distribution_reads import DistributionReads
+from pacha.annotation.doubt_reads import DoubtRows
 from pacha.shared_kernel.dtos import ConversationMessage
 from pacha.shared_kernel.enumerations import (
     AnswerKind,
@@ -241,9 +242,11 @@ class ConsultRows:
         statement = (
             "SELECT q.reason, q.entered_queue_at, q.field_of_a_sequence, f.sequence,"
             " f.field, f.needs_another_expert,"
+            # The batch may hold the field through the row of another animal (UC-16 V4).
             " (SELECT h.review_batch FROM held_field h JOIN batch b ON b.id = h.review_batch"
-            "  WHERE h.field_of_a_sequence = f.id AND h.held = 1 AND b.state = 'Open'"
-            "  ORDER BY b.code, b.id LIMIT 1)"
+            "  JOIN field_of_a_sequence named ON named.id = h.field_of_a_sequence"
+            "  WHERE named.sequence = f.sequence AND named.field = f.field"
+            "  AND h.held = 1 AND b.state = 'Open' ORDER BY b.code, b.id LIMIT 1)"
             " FROM review_queue_entry q JOIN field_of_a_sequence f ON f.id = q.field_of_a_sequence"
             " WHERE q.waiting = 1 AND (? IS NULL OR f.sequence IN (SELECT value FROM json_each(?)))"
             " ORDER BY q.entered_queue_at, q.id"
@@ -570,15 +573,11 @@ class ConsultRows:
                 "   WHERE batch = ? AND (held = 1 OR freed_because = ?))",
                 (str(batch), str(batch), MembershipEnd.COMPLETE.value),
             )
+            for field, state in rows:
+                states[str(field)].append(FieldState(str(state)))
         else:
-            rows = self._connection.execute(
-                "SELECT f.field, f.state FROM held_field h"
-                " JOIN field_of_a_sequence f ON f.id = h.field_of_a_sequence"
-                " WHERE h.review_batch = ? AND h.held = 1",
-                (str(batch),),
-            )
-        for field, state in rows:
-            states[str(field)].append(FieldState(str(state)))
+            for row in DoubtRows(self._connection).held_by(batch):
+                states[str(row.doubt.field)].append(row.state)
         return tuple(_progress_of(states[field]) for field in sorted(states))
 
     def value_names(self, values: Iterable[FieldValueId]) -> dict[FieldValueId, str]:

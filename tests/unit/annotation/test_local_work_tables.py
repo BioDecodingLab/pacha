@@ -116,8 +116,10 @@ def _hold(files: ModuleFiles, batch: BatchId, *sequences: SequenceId, held: bool
     files.arrange(Module.ANNOTATION, "batch_membership", *rows)
 
 
-def _field_of(files: ModuleFiles, sequence: SequenceId) -> FieldOfASequenceId:
-    row = {"sequence": sequence, "field": _SPECIES}
+def _field_of(
+    files: ModuleFiles, sequence: SequenceId, field: ObservationFieldId = _SPECIES
+) -> FieldOfASequenceId:
+    row = {"sequence": sequence, "field": field}
     return FieldOfASequenceId(
         uuid.UUID(files.arrange(Module.ANNOTATION, "field_of_a_sequence", row)[0])
     )
@@ -230,7 +232,9 @@ def _review_fields(
     files: ModuleFiles, batch: BatchId, sequence: SequenceId
 ) -> tuple[FieldOfASequenceId, FieldOfASequenceId, FieldOfASequenceId]:
     """Arrange the field a review batch holds, one that left it, and one of another review batch."""
-    doubtful, left, other = (_field_of(files, sequence) for _ in range(3))
+    doubtful, left, other = (
+        _field_of(files, sequence, ObservationFieldId(uuid.uuid4())) for _ in range(3)
+    )
     held = [
         {"review_batch": batch, "field_of_a_sequence": doubtful, "held": True},
         {"review_batch": batch, "field_of_a_sequence": left, "held": False},
@@ -285,6 +289,25 @@ def test_field_work_opens_only_with_the_review_batch_or_escalation_that_holds_it
     assert annotating.fields == {}
     assert reviewing.fields == {doubtful: kept[doubtful]}
     assert escalation.set_aside_fields == (escalated,)
+
+
+def test_a_review_batch_opens_her_work_on_every_animal_of_a_field_it_holds(
+    module_files: ModuleFiles, work: LocalWorkTables
+) -> None:
+    batch, sequence = _batch(), _sequence()
+    held, another_animal = (_field_of(module_files, sequence) for _ in range(2))
+    elsewhere = _field_of(module_files, _sequence())
+    module_files.arrange(
+        Module.ANNOTATION,
+        "held_field",
+        {"review_batch": batch, "field_of_a_sequence": held, "held": True},
+    )
+    kept = _keep_work_on(work, _ALMA, another_animal, elsewhere)
+
+    reviewing = work.open_work(_review(module_files, _ALMA, batch))
+
+    # The holding names the species of one animal and covers that of the other (UC-16 V4, V5.1).
+    assert reviewing.fields == {another_animal: kept[another_animal]}
 
 
 def test_field_work_opens_in_the_order_she_set_it_aside_and_a_field_kept_again_moves_to_the_end(

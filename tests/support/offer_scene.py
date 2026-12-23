@@ -33,8 +33,11 @@ from pacha.shared_kernel.identifiers import (
     SequenceId,
     StationId,
     SurveyId,
+    TrackId,
 )
 from pacha.shared_kernel.records import Record
+from tests.support.annotation import SEEDED_ARRIVAL
+from tests.support.answers import insert_row
 from tests.support.take import Offer, Scene
 
 SURVEY: Final = SurveyId(uuid.UUID(int=26))
@@ -383,7 +386,21 @@ class OfferScene:
             reason: Why the field went to the experts.
             waiting: Whether the entry still waits for an expert.
         """
-        row = self._field_row(sequence, observation_field)
+        self._enter_queue(self._field_row(sequence, observation_field), reason, waiting=waiting)
+
+    def flag_another_animal(
+        self, sequence: SequenceId, observation_field: ObservationFieldId
+    ) -> None:
+        """Seed the row of one more animal of a field, whose flag waits for an expert.
+
+        Args:
+            sequence: The sequence.
+            observation_field: The field, which the review batch holds with another animal's row.
+        """
+        row = insert_row(self.scene.world, sequence, observation_field, TrackId(uuid.uuid4()))
+        self._enter_queue(str(row), ReviewReason.FLAG, waiting=True)
+
+    def _enter_queue(self, row: str, reason: ReviewReason, *, waiting: bool) -> None:
         with self.scene.world.own.transaction() as connection:
             connection.execute(
                 "INSERT INTO review_queue_entry (id, reason, entered_queue_at, waiting, raised_by,"
@@ -466,11 +483,12 @@ class OfferScene:
             connection.execute(
                 "INSERT INTO field_of_a_sequence (id, state, lead, answers_still_needed,"
                 " needs_another_expert, final_under_waiver, names_sensitive_species,"
-                " disputed_blank, sequence, shown_by, field, track)"
-                " VALUES (?, 'Open', 0.0, ?, 0, 0, 0, 0, ?, '[]', ?, ?)",
+                " disputed_blank, refused, arrived_at, sequence, shown_by, field, track)"
+                " VALUES (?, 'Open', 0.0, ?, 0, 0, 0, 0, 0, ?, ?, '[]', ?, ?)",
                 (
                     row,
                     answers_still_needed,
+                    SEEDED_ARRIVAL,
                     str(sequence),
                     str(observation_field),
                     str(uuid.uuid4()),

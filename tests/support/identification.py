@@ -24,7 +24,7 @@ from pacha.shared_kernel.identifiers import (
     SpeciesId,
     TrackId,
 )
-from tests.support.annotation import PartitionWorld
+from tests.support.annotation import SEEDED_ARRIVAL, PartitionWorld
 from tests.support.catalogue import EXPERT, Catalogue, give_species
 from tests.support.review_answers import ReviewScene
 
@@ -124,9 +124,15 @@ class IdentificationScene:  # pylint: disable=too-many-instance-attributes  # On
                 connection.execute(
                     "INSERT INTO field_of_a_sequence (id, state, lead, answers_still_needed,"
                     " needs_another_expert, final_under_waiver, names_sensitive_species,"
-                    " disputed_blank, sequence, shown_by, field, track)"
-                    " VALUES (?, 'Open', 0.0, 0, 0, 0, 0, 0, ?, '[]', ?, ?)",
-                    (str(found), str(self.sequence), str(self.species_field), str(track)),
+                    " disputed_blank, refused, arrived_at, sequence, shown_by, field, track)"
+                    " VALUES (?, 'Open', 0.0, 0, 0, 0, 0, 0, 0, ?, ?, '[]', ?, ?)",
+                    (
+                        str(found),
+                        SEEDED_ARRIVAL,
+                        str(self.sequence),
+                        str(self.species_field),
+                        str(track),
+                    ),
                 )
             connection.execute(
                 "UPDATE field_of_a_sequence SET state = 'Final' WHERE id = ?", (str(found),)

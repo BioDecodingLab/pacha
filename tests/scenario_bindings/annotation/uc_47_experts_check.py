@@ -28,6 +28,8 @@ from pacha.shared_kernel.identifiers import (
     SequenceId,
 )
 from pacha.shared_kernel.records import Record
+from tests.support.annotation import SEEDED_ARRIVAL
+from tests.support.annotation_records import created_field
 from tests.support.answers import give_facts
 from tests.support.calibration_page import VALERIA, Act, FlowSteps
 from tests.support.experts_check_scene import ANNOTATORS, CheckComputer, CheckRecords
@@ -222,16 +224,15 @@ class ExpertsCheckSteps(FlowSteps):
         )
 
     def _keeps_the_check_blind(self) -> bool:
-        fields = {
-            FieldOfASequenceId(uuid.UUID(str(self.rows[each].identifier))) for each in self._drawn()
-        }
+        fields = {created_field(self.rows[each]) for each in self._drawn()}
         experts = [str(expert) for expert in self._experts()]
         rows = self.page.world.rows(
             "SELECT o.field_of_a_sequence, f.shown_by, a.not_blind FROM answer a"
             " JOIN observation o ON o.id = a.id"
             " JOIN field_of_a_sequence f ON f.id = o.field_of_a_sequence"
-            " WHERE a.classified_by IN (?, ?, ?) AND f.arrived_at IS NOT NULL",
+            " WHERE a.classified_by IN (?, ?, ?) AND f.arrived_at <> ?",
             *experts,
+            SEEDED_ARRIVAL,
         )
         return (
             {FieldOfASequenceId(uuid.UUID(str(asked))) for asked, _, _ in rows} == fields

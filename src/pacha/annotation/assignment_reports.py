@@ -250,9 +250,12 @@ _AN_ASSIGNMENT: Final = (
     " ORDER BY a.issued_at, a.id"
 )
 
+# The batch may have held the escalated field through the row of another animal (UC-16 V4).
 _AN_ESCALATED_BATCH: Final = (
     "SELECT h.review_batch FROM escalation_escalated_fields e"
-    " JOIN held_field h ON h.field_of_a_sequence = e.field_of_a_sequence"
+    " JOIN field_of_a_sequence f ON f.id = e.field_of_a_sequence"
+    " JOIN field_of_a_sequence named ON named.sequence = f.sequence AND named.field = f.field"
+    " JOIN held_field h ON h.field_of_a_sequence = named.id"
     " JOIN batch b ON b.id = h.review_batch WHERE e.escalation = ? ORDER BY h.held, b.code LIMIT 1"
 )
 

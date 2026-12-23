@@ -3,7 +3,8 @@
 The commands of UC-02 V1, V7, V9 and V14 write these records (pacha.annotation.service):
 
 - A Track record starts a new animal, and a FieldOfASequence record gives it its «Tipo de
-  observación» field (D-802).
+  observación» field (D-802). Her first answer to each other field of a track writes such a
+  record too (UC-02 main.3).
 - A BoundingBox record places a box, or moves one to another animal as a new version that
   supersedes the one it replaces (D-265).
 - A RemovalRecord whose body names what it removes ends a box, an answer or a behaviour span
@@ -35,6 +36,10 @@ from typing import Final
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from pacha.annotation.domain import BoundingBox, FieldOfASequence, Track
+from pacha.annotation.sequence_fields import (
+    let_answer_bring_refused_field,
+    read_sequence_field,
+)
 from pacha.annotation.shown_records import set_locks_of_the_sequence, shown_by_text
 from pacha.shared_kernel.bus import DerivedRows
 from pacha.shared_kernel.enumerations import (
@@ -50,7 +55,6 @@ from pacha.shared_kernel.identifiers import (
     AssignmentId,
     FieldOfASequenceId,
     MediaId,
-    ObservationFieldId,
     ObservationId,
     PersonId,
     SequenceId,
@@ -68,8 +72,8 @@ BOX_ROWS: Final = DerivedRows(
 )
 """The box rows that these handlers derive: the placed and filled ones, which a replay rebuilds.
 
-A track and its field are written once and never changed by a later record, so a replay that
-hands their records again leaves the same rows, and their tables stay out of the rebuild.
+A track is written once and never changed by a later record, so a replay that hands its record
+again leaves the same row, and its table stays out of the rebuild.
 """
 
 _OPEN_STATES: Final = (
@@ -103,12 +107,6 @@ class _TrackBody(_Keys):
     sequence: SequenceId
     number: int
     origin: TrackOrigin
-
-
-class _FieldBody(_Keys):
-    sequence: SequenceId
-    field: ObservationFieldId
-    track: TrackId | None
 
 
 class _BoxBody(_Keys):
@@ -188,7 +186,11 @@ class TrackHandler:
 
 
 class FieldOfASequenceHandler:
-    """Derives the field of a sequence that covers a new track, Unannotated until it counts."""
+    """Derives a field of a sequence, which stays Unannotated until an answer on it counts.
+
+    The first answers of two annotators may each bring a record of one field, so the row takes
+    the identifier that the record's body gives, and the second record finds the row there.
+    """
 
     def __init__(self, own: OwnFile) -> None:
         """Keep the module's own file, which the subscriber's transaction has open.
@@ -205,34 +207,52 @@ class FieldOfASequenceHandler:
             record: The field's record.
             arrival: The record's arrival key, or None while the record waits.
         """
-        body = _keys(_FieldBody, record)
+        body = read_sequence_field(record)
         if body is None:
             return
+        field = str(body.identifier)
         self._connection.execute(
             "INSERT OR IGNORE INTO field_of_a_sequence (id, state, final_kind, final_number,"
             " lead, answers_still_needed, needs_another_expert, final_under_waiver,"
-            " names_sensitive_species, disputed_blank, sequence, shown_by, field, track)"
-            " VALUES (?, ?, NULL, NULL, 0.0, 0, 0, 0, 0, 0, ?, ?, ?, ?)",
+            " names_sensitive_species, disputed_blank, refused, sequence, shown_by, field, track)"
+            " VALUES (?, ?, NULL, NULL, 0.0, 0, 0, 0, 0, 0, 0, ?, ?, ?, ?)",
             (
-                str(record.identifier),
+                field,
                 FieldState.UNANNOTATED.value,
                 to_column(body.sequence),
                 # A coordinator may have shown the field before its own record arrived (D-1091).
-                shown_by_text(self._connection, FieldOfASequenceId(record.identifier)),
+                shown_by_text(self._connection, body.identifier),
                 to_column(body.field),
                 None if body.track is None else to_column(body.track),
             ),
         )
-        # The row shows at once to its author, while the experts' check, which every computer
-        # starts alike, reads a field only from its record's arrival (UC-47 V6, D-1085).
-        if arrival is not None and record.verdict is not Verdict.NOT_COUNTED:
-            self._connection.execute(
-                "UPDATE field_of_a_sequence SET arrived_at = ? WHERE id = ?",
-                (to_column(arrival.stamp), str(record.identifier)),
-            )
+        if arrival is not None:
+            self._keep_arrival(body.identifier, record, arrival)
         # A new field of the sequence is one more that a person must have shown before she showed
         # the whole sequence (C52 of D-1079).
         set_locks_of_the_sequence(self._connection, body.sequence)
+
+    def _keep_arrival(self, field: FieldOfASequenceId, record: Record, arrival: ArrivalKey) -> None:
+        if record.verdict is Verdict.NOT_COUNTED:
+            # A refused record creates no field, and its row stays for the answers that name it
+            # (D-370). The row keeps no arrival until a record of the field counts or an answer of
+            # another person does, so a read of arrived rows alone leaves it out until then. The
+            # mark tells record_sequence_answers that the next answer still has to create the
+            # field.
+            self._connection.execute(
+                "UPDATE field_of_a_sequence SET refused = 1 WHERE id = ?", (str(field),)
+            )
+            let_answer_bring_refused_field(self._connection, field)
+            return
+        # The row shows at once to its author. The draw of the random check, a batch's sequences
+        # and the experts' check must come out alike on every computer, so they read a field only
+        # from its arrival (UC-47 V6, D-1085). The bus hands the records in arrival order and
+        # replays them all when one lands late, so of two records of one field the first handled
+        # is the earlier, and its stamp stays (D-1091).
+        self._connection.execute(
+            "UPDATE field_of_a_sequence SET arrived_at = ? WHERE id = ? AND arrived_at IS NULL",
+            (to_column(arrival.stamp), str(field)),
+        )
 
 
 class BoundingBoxHandler:

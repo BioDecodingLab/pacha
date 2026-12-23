@@ -21,6 +21,7 @@ from pacha.shared_kernel.identifiers import (
     RecordId,
     SequenceId,
     StationId,
+    TrackId,
 )
 from pacha.shared_kernel.records import Record, Verdict, new_record_id
 from tests.support.annotation import (
@@ -30,6 +31,7 @@ from tests.support.annotation import (
     proposed_review,
     station_scope,
 )
+from tests.support.annotation_records import created_field, field_record
 from tests.support.bus import arrival
 
 _COORDINATOR = PersonId(uuid.UUID(int=1))
@@ -316,6 +318,86 @@ def test_a_review_batch_goes_to_coordinators_only_whichever_record_arrives_first
         other.arrive(batch)
 
         assert _offer(other) == [(1,)]
+
+
+def test_a_review_batch_holds_the_arrived_row_of_a_field_rather_than_one_that_waits(
+    world: PartitionWorld,
+) -> None:
+    # Of the rows of a field that is answered per animal, the batch holds the one that arrived
+    # first, so a row that waits never holds the doubt. The waiting row has the lower identifier
+    # here, and no other computer has it.
+    world.give_field(_OPEN_FIELD, FieldReaders.EVERY_MEMBER)
+    waiting, arrived = sorted(
+        (field_record(world, _SEQUENCES[0], _OPEN_FIELD, TrackId(uuid.uuid4())) for _ in range(2)),
+        key=lambda record: str(created_field(record)),
+    )
+    lock = _locked(world)
+    world.arrive(arrived)
+    world.outbox.append(waiting)
+    world.service.accept_partition(
+        _COORDINATOR, lock, [proposed_review(((_SEQUENCES[0], _OPEN_FIELD),))], REQUEST_SIZE
+    )
+
+    world.arrive(*_of_type(_last_act(world), "ReviewBatch", "HeldField"))
+
+    assert world.rows("SELECT field_of_a_sequence FROM held_field") == [
+        (str(created_field(arrived)),)
+    ]
+
+
+def test_a_doubt_whose_only_row_waits_enters_no_review_batch(world: PartitionWorld) -> None:
+    world.give_field(_OPEN_FIELD, FieldReaders.EVERY_MEMBER)
+    lock = _locked(world)
+    world.outbox.append(_animal(world))
+
+    with pytest.raises(ValueError, match="does not exist"):
+        world.service.accept_partition(
+            _COORDINATOR, lock, [proposed_review(((_SEQUENCES[0], _OPEN_FIELD),))], REQUEST_SIZE
+        )
+
+
+def _animal(world: PartitionWorld) -> Record:
+    return field_record(world, _SEQUENCES[0], _OPEN_FIELD, TrackId(uuid.uuid4()))
+
+
+def _animal_before(world: PartitionWorld, whole: Record) -> Record:
+    """Draw an animal whose row sorts before the row of the whole sequence by its identifier."""
+    drawn = _animal(world)
+    while str(created_field(drawn)) > str(created_field(whole)):
+        drawn = _animal(world)
+    return drawn
+
+
+@pytest.mark.parametrize(
+    ("whole_sequence_after", "holds_whole"),
+    [(None, False), (0, True), (1, False)],
+    ids=["animals alone", "whole sequence in the same file", "whole sequence in a later file"],
+)
+def test_a_review_batch_holds_the_first_row_that_arrived_and_breaks_a_tie_in_a_fixed_order(
+    world: PartitionWorld,
+    whole_sequence_after: int | None,
+    holds_whole: bool,  # noqa: FBT001  # pytest passes each parametrized value by keyword.
+) -> None:
+    world.give_field(_OPEN_FIELD, FieldReaders.EVERY_MEMBER)
+    whole = field_record(world, _SEQUENCES[0], _OPEN_FIELD)
+    animals = [_animal_before(world, whole), *(_animal(world) for _ in range(4))]
+    lowest, *others = sorted(animals, key=lambda record: str(created_field(record)))
+    lock = _locked(world)
+    minute = world.minutes + 1
+    # The records of one file share its stamp. The row with the lowest identifier comes last there,
+    # so the order in which the rows were written gives another one.
+    world.history.land(*(arrival(record, minute) for record in (*others, lowest)))
+    if whole_sequence_after is not None:
+        world.history.land(arrival(whole, minute + whole_sequence_after))
+    world.bus.catch_up()
+
+    world.service.accept_partition(
+        _COORDINATOR, lock, [proposed_review(((_SEQUENCES[0], _OPEN_FIELD),))], REQUEST_SIZE
+    )
+
+    assert world.rows("SELECT field_of_a_sequence FROM held_field") == [
+        (str(created_field(whole if holds_whole else lowest)),)
+    ]
 
 
 def test_a_review_batch_returns_to_everyone_when_its_only_kept_holding_does_not_count(

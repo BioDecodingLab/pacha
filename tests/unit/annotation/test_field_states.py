@@ -12,7 +12,6 @@ from pathlib import Path
 
 import pytest
 
-from pacha.annotation.box_records import FIELD_OF_A_SEQUENCE
 from pacha.annotation.consensus.field_states import (
     FieldStates,
     answered_field,
@@ -23,10 +22,11 @@ from pacha.annotation.consensus.field_states import (
 from pacha.annotation.errors import BatchNothingLeftForHolder
 from pacha.annotation.subscriber import FOUNDING_RECORD
 from pacha.shared_kernel.enumerations import AssignmentKind
-from pacha.shared_kernel.identifiers import FieldOfASequenceId
-from pacha.shared_kernel.records import Record, Verdict, make_record
+from pacha.shared_kernel.identifiers import FieldOfASequenceId, TrackId
+from pacha.shared_kernel.records import Record, Verdict
 from pacha.shared_kernel.values import ArrivalKey
-from tests.support.annotation import KEY, PartitionWorld
+from tests.support.annotation import PartitionWorld
+from tests.support.annotation_records import created_field, field_record
 from tests.support.answers import AnswerScene
 from tests.support.clock import START
 from tests.support.consensus import FoundedBatch, Voter, VoteScene
@@ -53,28 +53,29 @@ def test_a_field_that_its_record_creates_reads_unannotated_with_three_still_need
     scene: VoteScene,
 ) -> None:
     # A new track brings its fields through records, after the founding's rule (D-235).
-    made = make_record(
-        scene.world.clock,
-        record_type=FIELD_OF_A_SEQUENCE,
-        version=1,
-        author=scene.first.person,
-        key=KEY,
-        body={
-            "sequence": str(scene.answers.sequence),
-            "field": str(scene.answers.listed),
-            "track": str(uuid.uuid4()),
-        },
-    )
-    field = str(made.identifier)
+    answers = scene.answers
+    made = field_record(scene.world, answers.sequence, answers.listed, TrackId(uuid.uuid4()))
+    field = created_field(made)
 
     scene.world.arrive(made)
 
-    assert recorded_field(scene.world.own.connection, made, None) == [
-        FieldOfASequenceId(made.identifier)
-    ]
+    assert recorded_field(scene.world.own.connection, made, None) == [field]
     assert scene.world.rows(
-        "SELECT state, lead, answers_still_needed FROM field_of_a_sequence WHERE id = ?", field
+        "SELECT state, lead, answers_still_needed FROM field_of_a_sequence WHERE id = ?",
+        str(field),
     ) == [("Unannotated", 0.0, 3)]
+
+
+def test_a_record_whose_body_names_no_track_key_creates_no_field(scene: VoteScene) -> None:
+    # A field of the whole sequence says so with an empty track, so a body without the key is
+    # malformed, and guessing would put the field on the whole sequence.
+    made = field_record(scene.world, scene.answers.sequence, scene.answers.listed)
+    body = {key: value for key, value in made.body.items() if key != "track"}
+    before = scene.world.rows("SELECT id FROM field_of_a_sequence")
+
+    scene.world.arrive(made.model_copy(update={"body": body}))
+
+    assert scene.world.rows("SELECT id FROM field_of_a_sequence") == before
 
 
 def test_a_waiting_answer_leaves_the_field_unannotated(scene: VoteScene) -> None:

@@ -28,7 +28,7 @@ from pacha.shared_kernel.identifiers import (
     SpeciesGroupId,
     SpeciesId,
 )
-from tests.support.annotation import PartitionWorld
+from tests.support.annotation import SEEDED_ARRIVAL, PartitionWorld
 from tests.support.calibration_contract import foreign_field
 from tests.support.rule_contract import RuleScene
 
@@ -64,13 +64,15 @@ class _Checks:
             connection.execute(
                 "INSERT INTO field_of_a_sequence (id, state, final_kind, final_number, lead,"
                 " answers_still_needed, needs_another_expert, final_under_waiver,"
-                " names_sensitive_species, disputed_blank, sequence, shown_by, field)"
-                " VALUES (?, ?, ?, ?, 5.0, 0, 0, 0, 0, 0, ?, '[]', ?)",
+                " names_sensitive_species, disputed_blank, refused, arrived_at, sequence,"
+                " shown_by, field)"
+                " VALUES (?, ?, ?, ?, 5.0, 0, 0, 0, 0, 0, 0, ?, ?, '[]', ?)",
                 (
                     str(field),
                     state,
                     final_kind,
                     number,
+                    SEEDED_ARRIVAL,
                     str(uuid.uuid4()),
                     str(asked),
                 ),

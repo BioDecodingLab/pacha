@@ -416,7 +416,9 @@ TABLES: Final = Tables(
             '  "final_blank" INTEGER\n'
             '    CHECK ("final_blank" IN (0, 1)), -- Optional[bool]: Final as blank\n'
             '  "number_ahead" REAL, -- Optional[float]: its number ahead, not Final\n'
-            '  "arrived_at" TEXT -- Optional[DateTime] (D-371): none while it waits\n'
+            '  "arrived_at" TEXT, -- Optional[DateTime] (D-371): none while it waits\n'
+            '  "refused" INTEGER NOT NULL\n'
+            '    CHECK ("refused" IN (0, 1)) -- bool: a record of it was refused\n'
             ") STRICT"
         ),
         (

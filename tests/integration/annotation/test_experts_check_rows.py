@@ -29,6 +29,7 @@ from pacha.shared_kernel.files import database_digest
 from pacha.shared_kernel.identifiers import PersonId, SequenceId, SurveyId
 from pacha.shared_kernel.records import Record, Verdict
 from pacha.shared_kernel.values import ArrivalKey
+from tests.support.annotation_records import created_field
 from tests.support.bus import stamp_at
 from tests.support.consensus import FakeExperts
 from tests.support.experts_check_scene import CheckComputer, CheckRecords
@@ -101,7 +102,7 @@ def test_the_answer_that_completes_enough_sequences_starts_one_check_with_a_batc
         for expert in sorted([pacha.irene, pacha.bea], key=str)
     ]
     # Each expert answers every Final field of the drawn sequences, the first one's two included.
-    assert held == [sorted(str(row.identifier) for row in (sex, stage, other))] * 2
+    assert held == [sorted(str(created_field(row)) for row in (sex, stage, other))] * 2
 
 
 def test_the_draw_hashes_the_arrival_of_the_setting_and_of_the_answer_that_started_it(
@@ -190,7 +191,7 @@ def test_a_removed_tracks_fields_neither_hold_the_sequence_back_nor_enter_a_batc
 
     assert while_the_track_stood == []
     assert starts == [removed]
-    assert held == [str(whole_sequence.identifier)]
+    assert held == [str(created_field(whole_sequence))]
 
 
 def test_a_withdrawn_sequence_neither_counts_nor_enters_the_draw(tmp_path: Path) -> None:
@@ -229,7 +230,7 @@ def test_a_field_kept_to_fewer_readers_neither_counts_nor_enters_a_batch(tmp_pat
         drawn, held = pacha.drawn(), computer.held_by(pacha.irene)
 
     assert with_restricted_fields_alone == []
-    assert (drawn, held) == ([{SECOND}], [str(read_by_all.identifier)])
+    assert (drawn, held) == ([{SECOND}], [str(created_field(read_by_all))])
 
 
 def test_a_restriction_that_arrives_takes_the_fields_final_sequences_out(tmp_path: Path) -> None:

@@ -32,6 +32,7 @@ from pacha.shared_kernel.records import new_record_id
 from tests.contracts.operations.contract import Call, Clause
 from tests.support.annotation import (
     REQUEST_SIZE,
+    SEEDED_ARRIVAL,
     PartitionWorld,
     proposed_annotation,
     proposed_review,
@@ -96,9 +97,10 @@ class PartitionContractWorld:  # pylint: disable=too-many-instance-attributes  #
                 connection.execute(
                     "INSERT INTO field_of_a_sequence (id, state, final_kind, final_number, lead,"
                     " answers_still_needed, needs_another_expert, final_under_waiver,"
-                    " names_sensitive_species, disputed_blank, sequence, shown_by, field, track)"
-                    " VALUES (?, 'Open', NULL, NULL, 0.0, 1, 0, 0, 0, 0, ?, '[]', ?, NULL)",
-                    (str(uuid.uuid4()), str(sequence), str(fld)),
+                    " names_sensitive_species, disputed_blank, refused, arrived_at, sequence,"
+                    " shown_by, field, track)"
+                    " VALUES (?, 'Open', NULL, NULL, 0.0, 1, 0, 0, 0, 0, 0, ?, ?, '[]', ?, NULL)",
+                    (str(uuid.uuid4()), SEEDED_ARRIVAL, str(sequence), str(fld)),
                 )
         self.proposals = [annotation, proposed_review(doubts)]
 

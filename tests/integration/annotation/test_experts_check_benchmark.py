@@ -21,6 +21,7 @@ from pacha.shared_kernel.enumerations import ExpertsCheckTrigger, Role
 from pacha.shared_kernel.files import to_column
 from pacha.shared_kernel.identifiers import SequenceId, SurveyId
 from pacha.shared_kernel.records import Record
+from tests.support.annotation_records import created_field
 from tests.support.bus import stamp_at
 from tests.support.consensus import FakeExperts
 from tests.support.experts_check_scene import (
@@ -59,7 +60,7 @@ def _fill(computer: CheckComputer, records: CheckRecords) -> None:
                         columns,
                         (str(uuid.uuid5(uuid.UUID(one), str(place))), one, asked, arrived),
                     ),
-                    str(template.identifier),
+                    str(created_field(template)),
                 )
                 for one in sequences
                 for place in range(FIELDS_PER_SEQUENCE)

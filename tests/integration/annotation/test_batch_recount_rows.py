@@ -46,9 +46,11 @@ from pacha.shared_kernel.identifiers import (
 )
 from pacha.shared_kernel.records import Record, new_record_id
 from pacha.shared_kernel.values import ArrivalKey
+from tests.support.annotation import SEEDED_ARRIVAL
 from tests.support.annotation_founding import founding_record
-from tests.support.annotation_records import replayed_digest
+from tests.support.annotation_records import field_record, replayed_digest
 from tests.support.clock import FakeClock
+from tests.support.consensus import open_track
 from tests.support.field_delete_contract import AnnotatedBatch, value_ids
 from tests.support.field_update_contract import change, text
 from tests.support.fields import EXPERT, FieldScene, draft, value_row
@@ -58,8 +60,9 @@ _FOUNDING: Final = founding_record(FakeClock())
 _COMPLETE: Final = MembershipEnd.COMPLETE.value
 _STATE: Final = (
     "INSERT INTO field_of_a_sequence (id, state, lead, answers_still_needed, needs_another_expert,"
-    " final_under_waiver, names_sensitive_species, disputed_blank, sequence, shown_by, field,"
-    " track) VALUES (?, ?, 0.0, 0, 0, 0, 0, 0, ?, '[]', ?, ?)"
+    " final_under_waiver, names_sensitive_species, disputed_blank, refused, arrived_at,"
+    " sequence, shown_by, field, track)"
+    " VALUES (?, ?, 0.0, 0, 0, 0, 0, 0, 0, ?, ?, '[]', ?, ?)"
 )
 _LATER: Final = ArrivalKey(dt.datetime(2030, 1, 1, tzinfo=dt.UTC), RecordId(uuid.uuid4()))
 
@@ -147,6 +150,7 @@ def _state(
             (
                 str(uuid.uuid4()),
                 state,
+                SEEDED_ARRIVAL,
                 str(sequence),
                 str(field),
                 None if track is None else str(track),
@@ -394,18 +398,8 @@ def test_a_record_that_waits_frees_nothing_until_it_arrives(scene: FieldScene, e
     assert (while_it_waits, _free(scene, offer.batch)) == (set(), {str(offer.sequences[0])})
 
 
-# A track whose removal arrived holds nothing back, and one whose removal waits still does.
-
-
-def _drawn_track(scene: FieldScene, sequence: SequenceId) -> uuid.UUID:
-    track = uuid.uuid4()
-    with scene.world.own.transaction() as connection:
-        connection.execute(
-            "INSERT INTO track (id, number, kind, origin, sequence, individual)"
-            " VALUES (?, 1, 'animal', 'drawn', ?, NULL)",
-            (str(track), str(sequence)),
-        )
-    return track
+# A track whose removal arrived holds nothing back, and one whose removal waits still does. A field
+# whose record waits holds nothing back yet.
 
 
 def _removal(scene: FieldScene, track: uuid.UUID, annotator: Annotator) -> Record:
@@ -434,7 +428,7 @@ def _batch_with_an_animal_to_remove(scene: FieldScene) -> tuple[Fields, Offer, R
     fields = _fields(scene)
     offer, _cut_records = _cut(scene, (fields.tail, fields.height), sequences=2)
     annotator, _taken = _take(scene, offer, "annotator")
-    removed = _drawn_track(scene, offer.sequences[0])
+    removed = open_track(scene.world, offer.sequences[0])
     _state(scene, offer.sequences[0], fields.height, track=uuid.uuid4())
     _state(scene, offer.sequences[0], fields.height, "Open", track=removed)
     return fields, offer, _removal(scene, removed, annotator)
@@ -482,6 +476,25 @@ def test_a_removal_that_waits_frees_nothing_until_it_arrives(scene: FieldScene) 
     )[0][0]
     assert (while_it_waits, _free(scene, offer.batch)) == (set(), {str(offer.sequences[0])})
     assert _ended_at(scene, offer.batch, offer.sequences[0]) == stamp
+
+
+def test_a_field_that_waits_holds_no_sequence_in_the_batch_until_it_arrives(
+    scene: FieldScene,
+) -> None:
+    # An annotator's first answer to another animal created its height, and the record waits on
+    # her computer. Every other computer frees the sequence at the retirement's stamp.
+    fields = _fields(scene)
+    offer, _cut_records = _cut(scene, (fields.tail, fields.height), sequences=2)
+    sequence = offer.sequences[0]
+    _state(scene, sequence, fields.height, track=uuid.uuid4())
+    created = field_record(scene.world, sequence, fields.height, open_track(scene.world, sequence))
+    scene.world.outbox.append(created)
+
+    scene.world.arrive(*_save(scene, fields.tail, change(retired=True)))
+    while_it_waits = _free(scene, offer.batch)
+    scene.world.arrive(created)
+
+    assert (while_it_waits, _free(scene, offer.batch)) == ({str(sequence)}, set())
 
 
 def test_a_freed_sequence_returns_when_the_judge_leaves_one_of_its_fields_open(
@@ -907,10 +920,10 @@ def _agree(
     """Let three annotators take the batch and answer one field of a sequence alike.
 
     Three agreeing answers make the field Final under the rule's first version. The records of
-    the takes and the answers arrive, and the function gives them in arrival order.
+    the field, the takes and the answers arrive, and the function gives them in arrival order.
     """
-    scene.world.give_field_of_a_sequence(sequence, field)
-    arrived: list[Record] = []
+    arrived = [field_record(scene.world, sequence, field)]
+    scene.world.arrive(*arrived)
     answers: list[Record] = []
     for number in range(3):
         annotator, taken = _take(scene, offer, f"annotator {number}")

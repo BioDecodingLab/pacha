@@ -54,11 +54,13 @@ _STAYS_OF_BATCH: Final = (
     " AND (m.held = 1 OR m.freed_because = ?) AND (?3 IS NULL OR m.sequence = ?3)"
     " ORDER BY m.sequence"
 )
-# The rows of a track whose removal arrived stay out of the sequence's state, as the screen reads
-# it. A removal that waits is on its author's computer alone, so it hides nothing here until it
-# arrives (D-370, C52 of D-1079).
+# A field or a removal that waits is on its author's computer alone, and a refused record creates
+# no field (D-370). A field therefore enters the sequence's state at its arrival, and the rows of
+# an ended track leave it at the arrival of that track's removal, as the screen reads the state
+# (C52 of D-1079).
 STATES_OF_SEQUENCE: Final = (
     "SELECT s.id, s.field, s.state FROM field_of_a_sequence s WHERE s.sequence = ?"
+    " AND s.arrived_at IS NOT NULL"
     " AND NOT EXISTS (SELECT 1 FROM removal_record r"
     " WHERE r.removed = s.track AND r.arrived_at IS NOT NULL)"
 )

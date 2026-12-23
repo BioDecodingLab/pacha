@@ -73,6 +73,7 @@ from pacha.annotation.consensus.taxa import NO_ACCEPTED_RANKS, NO_PLACEMENT
 from pacha.annotation.defaults import RULE_PARAMETERS, RuleValues
 from pacha.annotation.experts_check import ExpertsChecks
 from pacha.annotation.merges import OptionMove, arrived_moves
+from pacha.annotation.sequence_fields import read_sequence_field
 from pacha.annotation.shown_records import lock_work_answer
 from pacha.shared_kernel.bus import RecordHandler, reaction_name
 from pacha.shared_kernel.enumerations import (
@@ -1030,9 +1031,9 @@ def recorded_field(
 ) -> list[FieldOfASequenceId]:
     """Give the field of a sequence that a record of its own creates, such as a new track's.
 
-    The new field has no answer yet, and the rule gives it the answers it still needs from the
-    start (D-235). The field's row takes the record's identifier, and FieldStates skips a row
-    that the file lacks, such as one whose body went unread.
+    A new field has no answer yet, and the rule gives it the answers it still needs from the
+    start (D-235). The answer of the same act may come first, since their identifiers sort at
+    random inside their file (D-1091), and the rule then reads that answer here.
 
     Args:
         connection: The connection to Annotation's own file, which the name does not read.
@@ -1040,10 +1041,11 @@ def recorded_field(
         arrival: The record's arrival key, which the field does not read.
 
     Returns:
-        The field of a sequence that the record creates.
+        The field of a sequence that the record creates, or nothing when its body was unread.
     """
-    del connection, arrival  # The record's identifier names the row.
-    return [FieldOfASequenceId(record.identifier)]
+    del connection, arrival  # The record's body alone names the field.
+    body = read_sequence_field(record)
+    return [] if body is None else [body.identifier]
 
 
 def ended_fields(

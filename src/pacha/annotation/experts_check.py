@@ -96,13 +96,13 @@ CHECK_TABLES: Final = (
 )
 """The tables that only the experts' check writes, which a replay clears and rebuilds."""
 
-# A field that waits is on its author's computer alone, and a replay in another order finds the
-# rows of fields that arrive later, so a field counts once its own record had arrived. A row's
-# identifier is its record's, which completes the arrival key (D-1091).
+# A field that waits is on its author's computer alone, and a refused record creates none
+# (D-370). A field therefore counts from its arrival on, which a record of the field gives or,
+# after a refusal, the first answer to it that counts.
 _FIELDS_OF_SEQUENCE: Final = (
     "SELECT f.id, f.field, f.state, o.organisation FROM field_of_a_sequence f"
     " JOIN observation_field o ON o.id = f.field"
-    " WHERE f.sequence = ? AND f.arrived_at IS NOT NULL AND (f.arrived_at, f.id) <= (?, ?)"
+    " WHERE f.sequence = ? AND f.arrived_at IS NOT NULL"
     " AND NOT EXISTS (SELECT 1 FROM removal_record r"
     " WHERE r.removed = f.track AND r.arrived_at IS NOT NULL)"
     " ORDER BY f.id"
@@ -308,7 +308,7 @@ class ExpertsChecks:
         """
         reached: dict[OrganisationId, set[SurveyId]] = {}
         for sequence in sequences:
-            organisation = self._final_in(sequence, arrival)
+            organisation = self._final_in(sequence)
             entered = self._keep(sequence, organisation)
             if organisation is not None and entered is not None:
                 reached.setdefault(organisation, set()).update(entered)
@@ -356,17 +356,16 @@ class ExpertsChecks:
             )
         self._start_due(organisation, (), arrival, experts_changed=True)
 
-    def _final_in(self, sequence: SequenceId, arrival: ArrivalKey) -> OrganisationId | None:
+    def _final_in(self, sequence: SequenceId) -> OrganisationId | None:
         # The organisation of a Final sequence, or None while the check may not draw it.
         if self._connection.execute(_WITHDRAWN, (str(sequence),)).fetchone() is not None:
             return None
-        fields = self._fields_of(sequence, arrival)
+        fields = self._fields_of(sequence)
         if not fields or any(each.state is not FieldState.FINAL for each in fields):
             return None
         return fields[0].organisation
 
-    def _fields_of(self, sequence: SequenceId, arrival: ArrivalKey) -> list[_CheckedField]:
-        key = (str(sequence), to_column(arrival.stamp), str(arrival.record))
+    def _fields_of(self, sequence: SequenceId) -> list[_CheckedField]:
         return [
             _CheckedField(
                 FieldOfASequenceId(uuid.UUID(str(field))),
@@ -374,7 +373,7 @@ class ExpertsChecks:
                 OrganisationId(uuid.UUID(str(organisation))),
             )
             for field, observation_field, state, organisation in self._connection.execute(
-                _FIELDS_OF_SEQUENCE, key
+                _FIELDS_OF_SEQUENCE, (str(sequence),)
             ).fetchall()
             if self._is_open(ObservationFieldId(uuid.UUID(str(observation_field))))
         ]
@@ -504,7 +503,7 @@ class ExpertsChecks:
         finals = self._finals(organisation, None if whole else campaigns)
         drawn = (
             drawn_for_the_check(
-                finals - self._shown_by(part, finals, arrival),
+                finals - self._shown_by(part, finals),
                 settings.arrival.stamp,
                 arrival.stamp,
                 settings.size,
@@ -531,7 +530,7 @@ class ExpertsChecks:
         if drawn:
             # A batch names one survey at most, so a check of several names none.
             survey = next(iter(campaigns)) if not whole and len(campaigns) == 1 else None
-            fields = [each.field for one in drawn for each in self._fields_of(one, arrival)]
+            fields = [each.field for one in drawn for each in self._fields_of(one)]
             for expert in sorted(part, key=str):
                 self._write_batch(check, expert, survey, arrival, fields)
 
@@ -546,7 +545,7 @@ class ExpertsChecks:
         return frozenset(SequenceId(uuid.UUID(str(sequence))) for (sequence,) in found)
 
     def _shown_by(
-        self, part: frozenset[PersonId], finals: frozenset[SequenceId], arrival: ArrivalKey
+        self, part: frozenset[PersonId], finals: frozenset[SequenceId]
     ) -> frozenset[SequenceId]:
         # Only a field that the check would ask loses its blind answer, so a shown field that the
         # check leaves out, such as a restricted one, keeps its sequence in the draw (D-782).
@@ -557,7 +556,7 @@ class ExpertsChecks:
         return frozenset(
             sequence
             for sequence in finals & shown.keys()
-            if any(each.field in shown[sequence] for each in self._fields_of(sequence, arrival))
+            if any(each.field in shown[sequence] for each in self._fields_of(sequence))
         )
 
     def _write_batch(

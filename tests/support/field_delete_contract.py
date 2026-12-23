@@ -29,6 +29,7 @@ from pacha.shared_kernel.identifiers import (
 )
 from pacha.shared_kernel.records import Record, new_record_id
 from tests.contracts.operations.contract import Call, Clause
+from tests.support.annotation_records import field_record
 from tests.support.field_binding import FieldBinding
 from tests.support.fields import EXPERT, FieldScene, draft, value_row
 from tests.support.take import Scene
@@ -178,7 +179,9 @@ class AnnotatedBatch:
 
 
 def annotate(scene: FieldScene, field: ObservationFieldId) -> AnnotatedBatch:
-    """Cut an open batch that asks a field, let an annotator take it and land both records.
+    """Cut an open batch that asks a field, let an annotator take it and create the field's row.
+
+    The records of the batch, of the take and of the field of the sequence land here.
 
     Args:
         scene: The founded organisation, whose people view knows the annotator it makes.
@@ -193,11 +196,11 @@ def annotate(scene: FieldScene, field: ObservationFieldId) -> AnnotatedBatch:
     scene.world.media.sizes[offer.batch] = 1_000
     scene.world.service.take_batch(annotator, offer.batch)
     written = batches.written()
-    scene.world.arrive(*written)
     sequence = offer.sequences[0]
-    scene.world.give_field_of_a_sequence(sequence, field)
+    landed = [*written, field_record(scene.world, sequence, field)]
+    scene.world.arrive(*landed)
     return AnnotatedBatch(
-        offer.batch, annotator, AssignmentId(written[-1].identifier), sequence, field, written
+        offer.batch, annotator, AssignmentId(written[-1].identifier), sequence, field, landed
     )
 
 

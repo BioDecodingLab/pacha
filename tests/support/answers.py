@@ -1,9 +1,10 @@
 """A batch that an annotator took, with one track and the fields she answers (UC-02).
 
 The scene cuts a batch of one sequence that asks a list field, which takes several values, and a
-number field. The annotator takes it, and the scene seeds what no record gives yet: the track,
-its two boxes, its fields of the sequence and the values of the list field, among them a value
-whose Camtrap DP term is a person.
+number field. The annotator takes it, and the scene seeds the track, its two boxes, its fields of
+the sequence and the values of the list field, among them a value whose Camtrap DP term is a
+person. In PACHA her first answer to a field creates that field of the sequence, which
+tests/unit/annotation/test_first_answers.py covers; a seeded row spares the other tests that act.
 """
 
 import datetime as dt
@@ -13,6 +14,7 @@ from dataclasses import dataclass
 from typing import Final, Self
 
 from pacha.annotation.domain import Answer, SequenceFacts
+from pacha.annotation.sequence_fields import field_identifier
 from pacha.shared_kernel.dtos import BehaviourSpanView, FieldAnswer, SequenceAnswer, TrackAnswer
 from pacha.shared_kernel.enumerations import AnswerKind, AnswerOrigin, Role
 from pacha.shared_kernel.files import to_column
@@ -33,7 +35,7 @@ from pacha.shared_kernel.identifiers import (
     SurveyId,
     TrackId,
 )
-from tests.support.annotation import PartitionWorld, wording_of
+from tests.support.annotation import SEEDED_ARRIVAL, PartitionWorld, wording_of
 from tests.support.take import Offer, Scene
 
 START: Final = dt.datetime(2030, 1, 7, 9, 30, tzinfo=dt.UTC)
@@ -190,7 +192,7 @@ class AnswerScene:  # pylint: disable=too-many-instance-attributes  # One scene 
         state: str = "Open",
         needed: int = 1,
     ) -> None:
-        """Seed the row of one field for one track, as the preparation of a batch will.
+        """Seed the row of one field for one track, as an earlier answer to the field left it.
 
         Args:
             observation_field: The field.
@@ -365,7 +367,7 @@ def insert_row(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # A row 
     state: str = "Open",
     needed: int = 1,
 ) -> FieldOfASequenceId:
-    """Seed the row of one field of a sequence, for one track or for the whole sequence.
+    """Seed the row of one field of a sequence, under the identifier that its record would give.
 
     Args:
         world: The wired module.
@@ -378,23 +380,47 @@ def insert_row(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # A row 
     Returns:
         The new row.
     """
-    row = FieldOfASequenceId(uuid.uuid4())
+    row = field_identifier(sequence, observation_field, track)
     with world.own.transaction() as connection:
         connection.execute(
             "INSERT INTO field_of_a_sequence (id, state, lead, answers_still_needed,"
             " needs_another_expert, final_under_waiver, names_sensitive_species,"
-            " disputed_blank, sequence, shown_by, field, track)"
-            " VALUES (?, ?, 0.0, ?, 0, 0, 0, 0, ?, '[]', ?, ?)",
+            " disputed_blank, refused, arrived_at, sequence, shown_by, field, track)"
+            " VALUES (?, ?, 0.0, ?, 0, 0, 0, 0, 0, ?, ?, '[]', ?, ?)",
             (
                 str(row),
                 state,
                 needed,
+                SEEDED_ARRIVAL,
                 str(sequence),
                 str(observation_field),
                 None if track is None else str(track),
             ),
         )
     return row
+
+
+def answer_on(sequence: SequenceId, track: TrackId, *given: FieldAnswer) -> SequenceAnswer:
+    """Write an answer to one track of a sequence, with no span, raised count or comment.
+
+    Args:
+        sequence: The sequence.
+        track: The track.
+        *given: The answers to the track's fields.
+
+    Returns:
+        The answer.
+    """
+    return SequenceAnswer(
+        sequence=sequence,
+        track_answers=(TrackAnswer(track=track, field_answers=given, behaviour_spans=()),),
+        blank=False,
+        marked_camera_setup=False,
+        raised_counts=(),
+        comment=None,
+        time_on_screen=dt.timedelta(seconds=5),
+        second_look_confirmed=False,
+    )
 
 
 def unseen(observation_field: ObservationFieldId) -> FieldAnswer:

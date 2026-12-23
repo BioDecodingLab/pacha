@@ -302,12 +302,19 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         _AHEAD,
         (optional("number_ahead", "REAL", "Optional[float]: its number ahead, not Final"),),
     ),
-    # The author's computer shows the field while its record waits, and no other computer has it,
-    # so the experts' check reads a field only from its arrival (UC-47 V6, C52 of D-1079).
+    # The author's computer shows the field while its record waits, and no other computer has it.
+    # The experts' check, the draw of the random check and the state of a batch's sequences
+    # therefore read a field only from its arrival (UC-47 V6, D-1085, C52 of D-1079).
     Addition(
         "field_of_a_sequence",
         _EXPERTS_CHECK,
         (optional("arrived_at", "TEXT", "Optional[DateTime] (D-371): none while it waits"),),
+    ),
+    Addition(
+        "field_of_a_sequence",
+        "D-370 and D-1114: a refused record creates no field, so the next answer to the field "
+        "writes its record again",
+        (flag("refused", "bool: a record of it was refused"),),
     ),
     Addition(
         "field_of_a_sequence_final_ranks",

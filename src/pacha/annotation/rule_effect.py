@@ -38,6 +38,7 @@ from pacha.annotation.consensus.judgement import FieldJudgement, RuleVersion
 from pacha.annotation.consensus.proposed import ProposedVersion
 from pacha.annotation.consensus.rule import EXPERT_ROLES, Rule
 from pacha.annotation.domain import BatchAssignment
+from pacha.annotation.doubt_reads import DoubtRows
 from pacha.annotation.rule_reading import values_of
 from pacha.annotation.rule_records import RuleReads
 from pacha.annotation.species_groups import NO_GROUPS, SpeciesGroups
@@ -63,6 +64,7 @@ from pacha.shared_kernel.enumerations import (
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
     BatchCode,
+    BatchId,
     FieldOfASequenceId,
     FieldValueId,
     ObservationFieldId,
@@ -92,13 +94,6 @@ _OPEN_BATCHES: Final = (
     " ORDER BY b.code"
 )
 
-# The doubtful fields that a review batch still holds. A field that left the batch asks nothing
-# more of its people, so only the held ones count toward its need (D-545).
-_DOUBTFUL: Final = (
-    "SELECT field_of_a_sequence FROM held_field WHERE review_batch = ? AND held = 1"
-    " ORDER BY field_of_a_sequence"
-)
-
 _STILL_HELD: Final = (
     "SELECT sequence FROM batch_membership WHERE batch = ? AND held = 1"
     " AND freed_because IS NULL ORDER BY sequence"
@@ -124,13 +119,14 @@ _ASKED_BY: Final = (
     "SELECT observation_field FROM annotation_batch_asked_fields WHERE annotation_batch = ?"
 )
 
-# The fields that a batch asks of a sequence and that have no row there yet: a sequence gets a
-# field's row only once an answer or a track gives it one (D-235). Such a field takes what an
-# unanswered field takes, as the batch's limit counts it (UC-07 step 2).
+# The fields that a batch asks of a sequence and that have no arrived row there yet: a sequence
+# gets a field's row only once an answer or a track gives it one (D-235), and ASKED_FIELDS reads
+# that row from its arrival on. Such a field takes what an unanswered field takes, as the batch's
+# limit counts it (UC-07 step 2).
 _UNANSWERED: Final = (
     "SELECT f.observation_field FROM annotation_batch_asked_fields f WHERE f.annotation_batch = ?"
     " AND NOT EXISTS (SELECT 1 FROM field_of_a_sequence s"
-    "  WHERE s.sequence = ? AND s.field = f.observation_field)"
+    "  WHERE s.sequence = ? AND s.field = f.observation_field AND s.arrived_at IS NOT NULL)"
     " ORDER BY f.observation_field"
 )
 
@@ -520,8 +516,10 @@ class RuleEffects:
             )
 
     def _review_batch(self, batch: str, code: BatchCode, takes: tuple[_Take, ...]) -> _HeldBatch:
-        doubtful = self._connection.execute(_DOUBTFUL, (batch,)).fetchall()
-        asked = tuple(self._asked(str(row), review=True) for (row,) in doubtful)
+        # A field that left the batch asks nothing more of its people, so only the held ones count
+        # toward its need, each with the rows that held_by gives (D-545, UC-16 V4).
+        held = DoubtRows(self._connection).held_by(BatchId(uuid.UUID(batch)))
+        asked = tuple(self._asked(str(row.identifier), review=True) for row in held)
         return _HeldBatch(
             batch, code, review=True, sequences=(), asked=asked, unanswered=frozenset(), takes=takes
         )

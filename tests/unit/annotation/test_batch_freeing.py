@@ -10,6 +10,8 @@ import json
 import uuid
 from pathlib import Path
 
+import pytest
+
 from pacha.annotation.domain import BatchAssignment
 from pacha.shared_kernel.enumerations import NotCountedReason, Role
 from pacha.shared_kernel.files import to_column
@@ -162,15 +164,19 @@ def test_a_sequence_that_media_withdrew_never_keeps_an_assignment_open_after_a_f
         assert completed == to_column(stamp_at(world.minutes))
 
 
+@pytest.mark.parametrize(
+    ("removal", "state"), [("arrived", "Complete"), ("waiting", "Being worked")]
+)
 def test_an_assignment_completes_when_only_an_ended_track_keeps_a_sequence_open(
-    tmp_path: Path,
+    tmp_path: Path, removal: str, state: str
 ) -> None:
     """The rows of a track that a removal ended stay out of the sequence's state (UC-06 V8.2).
 
     The annotator answered the first of 3 sequences, and a second annotator answered the second,
     whose live fields are Final. A track that a removal ended keeps an Open row there. The freeing
     takes the third sequence, and the first annotator has nothing more to answer, so the first
-    annotator's assignment is Complete; the second annotator still owes the first sequence.
+    annotator's assignment is Complete; the second annotator still owes the first sequence. A
+    removal that waits is on its author's computer alone, so it completes nothing (D-370).
     """
     with PartitionWorld.open(tmp_path) as world:
         act = ActScene.taken(world)
@@ -193,8 +199,12 @@ def test_an_assignment_completes_when_only_an_ended_track_keeps_a_sequence_open(
         ended = act.answers.add_track(second)
         with world.own.transaction() as connection:
             connection.execute(
-                "INSERT INTO removal_record (id, removed) VALUES (?, ?)",
-                (str(uuid.uuid4()), str(ended)),
+                "INSERT INTO removal_record (id, removed, arrived_at) VALUES (?, ?, ?)",
+                (
+                    str(uuid.uuid4()),
+                    str(ended),
+                    to_column(stamp_at(world.minutes)) if removal == "arrived" else None,
+                ),
             )
         _free(act)
         act.land()
@@ -204,7 +214,7 @@ def test_an_assignment_completes_when_only_an_ended_track_keeps_a_sequence_open(
             for holder, state in world.rows("SELECT holder, state FROM assignment")
         }
         assert act.held() == set(act.offer.sequences[:2])
-        assert states[str(act.answers.holder)] == "Complete"
+        assert states[str(act.answers.holder)] == state
         assert states[str(other)] == "Issued"
 
 

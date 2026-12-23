@@ -435,7 +435,8 @@ def _iker_answers_a_batch(world: "Uc10World") -> tuple[list[Record], list[Record
     folder = nadia.folder / "annotation"
     folder.mkdir()
     world.annotation = world.keep_open(open_annotation_file(folder))
-    # The rows go over before Iker answers, so Nadia's fields start with no answer.
+    # The rows go over before Iker answers, so Nadia's file starts without the fields of the
+    # sequence that his first answers create.
     copy_seeded_rows(scene.own, world.annotation)
     nadia.bus.subscribe(AnnotationSubscriber(world.annotation).subscriber)
     batch.answer(batch.take(), "Animal", "Camina")
@@ -533,8 +534,9 @@ def _fields(world: "Uc10World") -> list[tuple[object, ...]]:
 
 
 def _nadia_takes_file_0003_in_its_place(world: "Uc10World", _step: Step) -> bool:
-    # Iker's answer to the observation type and the behaviour is the first that each field
-    # gets, so both fields leave «Unannotated» (UC-10 E14.2, D-1056).
+    # Iker's answers are the first to the observation type and the behaviour, so his file creates
+    # both fields (D-1114). Nadia's file therefore holds neither before the file comes, and both
+    # Open after it (UC-10 E14.2, D-1056).
     answers = [record for record in world.sent["0003"] if record.type == "Answer"]
     counted = world.annotation.connection.execute(
         "SELECT COUNT(*) FROM answer WHERE counted = 1"
@@ -542,8 +544,8 @@ def _nadia_takes_file_0003_in_its_place(world: "Uc10World", _step: Step) -> bool
     return (
         verdicts(world, "nadia", world.sent["0003"]) == {Verdict.COUNTS}
         and counted == (len(answers),)
-        and {state for state, _ in world.fields} == {"Unannotated"}
-        and {state for state, _ in _fields(world)} == {"Open"}
+        and world.fields == []
+        and [state for state, _ in _fields(world)] == ["Open", "Open"]
     )
 
 

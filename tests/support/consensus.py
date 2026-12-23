@@ -7,19 +7,21 @@ The list field takes one value per answer here; the vote on a field with several
 tests of its own.
 """
 
+import dataclasses
 import datetime as dt
 import json
 import uuid
-from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Self
 
 from pacha.annotation.consensus.experts import ExpertsOnHand
 from pacha.annotation.defaults import FieldRole
-from pacha.shared_kernel.dtos import FieldAnswer, SequenceAnswer, TrackAnswer
+from pacha.annotation.sequence_fields import field_identifier
+from pacha.shared_kernel.dtos import FieldAnswer, SequenceAnswer
 from pacha.shared_kernel.enumerations import AnswerKind, AnswerOrigin, AssignmentKind, Role
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
+    FieldOfASequenceId,
     FieldValueId,
     ObservationFieldId,
     OrganisationId,
@@ -32,7 +34,7 @@ from pacha.shared_kernel.records import Record, Verdict
 from pacha.shared_kernel.values import ArrivalKey
 from tests.support.annotation import PartitionWorld
 from tests.support.annotation_founding import founding_record
-from tests.support.answers import AnswerScene, given_value
+from tests.support.answers import AnswerScene, answer_on, given_value
 from tests.support.take import Offer, Scene
 
 
@@ -359,11 +361,12 @@ class FoundedBatch:
     The fields are the founding's observation type, which takes one value, and its behaviour,
     which takes several (D-688). Their rows and values come from the founding record, unlike
     the fields that other scenes seed by hand, which a replay after a late record would clear.
+    The first answer to each field creates the field of the sequence, as it does in PACHA.
 
     Attributes:
         world: The wired module.
-        offer: The batch of one sequence.
-        track: The sequence's one track.
+        offer: The batch.
+        track: The track of the first sequence that the annotators answer.
         kinds: The observation type and the values of its list, by their Spanish names.
         behaviours: The behaviour and the values of its list, by their Spanish names.
     """
@@ -375,13 +378,16 @@ class FoundedBatch:
     behaviours: tuple[ObservationFieldId, dict[str, FieldValueId]]
 
     @classmethod
-    def found(cls, world: PartitionWorld, founding: Record | None = None) -> Self:
-        """Found the organisation, cut the batch and seed its track and fields of the sequence.
+    def found(
+        cls, world: PartitionWorld, founding: Record | None = None, *, sequences: int = 1
+    ) -> Self:
+        """Found the organisation, cut the batch and seed its track, whose fields come by answers.
 
         Args:
             world: A fresh world.
             founding: The founding record that arrives, such as one that another computer of a
                 test sent; None makes one at the clock's instant.
+            sequences: How many sequences the batch holds; the first one has the track.
 
         Returns:
             The batch, on offer, with no take yet.
@@ -389,18 +395,41 @@ class FoundedBatch:
         founding = founding_record(world.clock) if founding is None else founding
         world.arrive(founding)
         kinds, behaviours = (
-            _founded(world, founding.identifier, role)
+            founded_field(world, founding.identifier, role)
             for role in (FieldRole.OBSERVATION_TYPE, FieldRole.BEHAVIOUR)
         )
-        offer = Scene(world).annotation_batch(sequences=1, founded=(kinds[0], behaviours[0]))
+        offer = Scene(world).annotation_batch(
+            sequences=sequences, founded=(kinds[0], behaviours[0])
+        )
         world.media.sizes[offer.batch] = 1_000
-        track = open_track(world, offer.sequences[0], (kinds[0], behaviours[0]))
+        track = open_track(world, offer.sequences[0])
         return cls(world, offer, track, kinds, behaviours)
 
     @property
     def sequence(self) -> SequenceId:
-        """The batch's one sequence."""
+        """The batch's first sequence, which the annotators answer."""
         return self.offer.sequences[0]
+
+    @property
+    def kind_row(self) -> FieldOfASequenceId:
+        """The row of the observation type of the animal that the track shows."""
+        return field_identifier(self.sequence, self.kinds[0], self.track)
+
+    def with_more_animals(self, count: int) -> list[Self]:
+        """Seed more animals on the batch's first sequence, and give the batch over each animal.
+
+        Args:
+            count: How many animals to add.
+
+        Returns:
+            The batch over each animal, the one whose observation type has the highest identifier
+            first, so that the order of the identifiers is never the order of arrival.
+        """
+        added = [
+            dataclasses.replace(self, track=open_track(self.world, self.sequence))
+            for _ in range(count)
+        ]
+        return sorted((self, *added), key=lambda animal: str(animal.kind_row), reverse=True)
 
     def take(self) -> Voter:
         """Let a new annotator take the batch, without landing her take.
@@ -465,15 +494,12 @@ class FoundedBatch:
         ]
 
 
-def open_track(
-    world: PartitionWorld, sequence: SequenceId, fields: Iterable[ObservationFieldId]
-) -> TrackId:
-    """Seed one track of a sequence and an unannotated row for each field asked of it.
+def open_track(world: PartitionWorld, sequence: SequenceId) -> TrackId:
+    """Seed one track of a sequence, whose fields the first answers create.
 
     Args:
         world: The wired module.
         sequence: The sequence.
-        fields: The fields that its batch asks of the track.
 
     Returns:
         The track.
@@ -485,14 +511,6 @@ def open_track(
             " VALUES (?, 1, 'animal', 'drawn', ?, NULL)",
             (str(track), str(sequence)),
         )
-        for observation_field in fields:
-            connection.execute(
-                "INSERT INTO field_of_a_sequence (id, state, lead, answers_still_needed,"
-                " needs_another_expert, final_under_waiver, names_sensitive_species,"
-                " disputed_blank, sequence, shown_by, field, track)"
-                " VALUES (?, 'Unannotated', 0.0, 3, 0, 0, 0, 0, ?, '[]', ?, ?)",
-                (str(uuid.uuid4()), str(sequence), str(observation_field), str(track)),
-            )
     return track
 
 
@@ -530,17 +548,9 @@ def record_track(
         track: Its track.
         *given: Her answer to each field.
     """
-    answer = SequenceAnswer(
-        sequence=sequence,
-        track_answers=(TrackAnswer(track=track, field_answers=given, behaviour_spans=()),),
-        blank=False,
-        marked_camera_setup=False,
-        raised_counts=(),
-        comment=None,
-        time_on_screen=dt.timedelta(seconds=5),
-        second_look_confirmed=False,
+    world.service.record_sequence_answers(
+        voter.person, voter.assignment, sequence, answer_on(sequence, track, *given)
     )
-    world.service.record_sequence_answers(voter.person, voter.assignment, sequence, answer)
 
 
 def land_waiting(world: PartitionWorld) -> None:
@@ -554,9 +564,19 @@ def land_waiting(world: PartitionWorld) -> None:
     world.arrive(*[record for record in written if record.identifier not in landed])
 
 
-def _founded(
+def founded_field(
     world: PartitionWorld, founding: RecordId, role: FieldRole
 ) -> tuple[ObservationFieldId, dict[str, FieldValueId]]:
+    """Give the identifier of a field that the founding created, and the values of its list.
+
+    Args:
+        world: The world where the founding record arrived.
+        founding: The founding record.
+        role: The field's role among the default fields.
+
+    Returns:
+        The field and the identifiers of its values, by their Spanish names.
+    """
     # The subscriber derives a default field's identifier from the founding record and the
     # field's role, and the founding tests pin that rule (pacha.annotation.subscriber).
     observation_field = ObservationFieldId(

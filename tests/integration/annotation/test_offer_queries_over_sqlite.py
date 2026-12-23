@@ -142,7 +142,7 @@ def _answer_thirty(
     offer = scene.scene.annotation_batch(sequences=_PER_KIND, founded=(observation_field,))
     scene.describe(offer.sequences, night=turn.night)
     world.media.sizes[offer.batch] = 1_000
-    tracks = [open_track(world, s, (observation_field,)) for s in offer.sequences]
+    tracks = [open_track(world, s) for s in offer.sequences]
     others = [take_batch(world, offer) for _ in range(turn.others)]
     voters = [take_batch(world, offer, person), *others]
     land_waiting(world)
