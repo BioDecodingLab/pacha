@@ -24,7 +24,8 @@ from pacha.publication import subscriber as publication_subscriber
 from pacha.synchronisation import records as membership_records
 from pacha.synchronisation import subscriber as membership_subscriber
 from pacha.synchronisation.act_writers import RECORD_WRITERS
-from pacha.synchronisation.written_types import WRITERS, WRITTEN_AS
+from pacha.synchronisation.writers import WRITERS
+from pacha.synchronisation.written_types import WRITTEN_AS
 
 
 def _handled() -> Iterator[str]:

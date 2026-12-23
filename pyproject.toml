@@ -322,8 +322,8 @@ exclude_also = [
 # whose silent errors would spread to every computer. In Annotation that is the rule's package.
 # In Synchronisation and membership it is the seven modules that check a record file at arrival
 # and decide whether its records count, the check of each act and the trust of each key
-# included. written_types.py, which the check of acts reads, stays out: its one function runs
-# while the module loads, before mutmut picks a mutant, so no mutant of it takes effect. On 3
+# included. writers.py, which the check of acts reads, stays out: its one function runs while
+# the module loads, before mutmut picks a mutant, so no mutant of it takes effect. On 3
 # December 2026, with all of Synchronisation and membership, mutmut held 7,609 mutants and had
 # tested 5,694 when the nightly run hit its limit of 240 minutes.
 source_paths = [

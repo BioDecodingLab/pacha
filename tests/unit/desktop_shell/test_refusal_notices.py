@@ -17,7 +17,7 @@ from pacha.shared_kernel.files import OwnFile
 from pacha.shared_kernel.identifiers import PersonId
 from pacha.shared_kernel.records import Record, Verdict
 from pacha.shared_kernel.values import KeptActs
-from pacha.synchronisation.written_types import WRITERS
+from pacha.synchronisation.writers import WRITERS
 from tests.support.bus import History, Waiting, arrival, stamp_at
 from tests.support.desktop_shell import shell_in
 from tests.support.notice_audience import (
