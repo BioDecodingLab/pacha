@@ -3,8 +3,8 @@
  * and checks each state with axe, one path with the keyboard alone, and the visual baselines at
  * 1440, 1024 and 640 px wide (UC-13, D-402, D-403, D-1119).
  *
- * The stories answer through a fake core, so the journey runs the screen's own flow from the list
- * to a saved deployment without a core.
+ * The stories answer through a fake core, so the journey runs the screen's own flows, from the list
+ * to a saved deployment and from its end to its deletion, without a core.
  */
 
 import AxeBuilder from '@axe-core/playwright';
@@ -33,6 +33,30 @@ const STATES = [
   'coordinates-far',
   'outside-surveys',
   'previous',
+  'acts',
+  'end-card',
+  'ended',
+  'correct',
+  'period-warning',
+  'visit',
+  'delete-media',
+  'restore-conflict',
+  'restored',
+  'lost',
+  'end-warning',
+  'refused-media',
+  'edited-meanwhile',
+  'surveys',
+  'period-refused',
+  'card-problem',
+  'reason',
+  'visit-swap',
+  'visit-relocation',
+  'delete-empty',
+  'reopen-offered',
+  'reopen-refused',
+  'undo',
+  'undo-blocked',
 ] as const;
 
 // What shows once a state has read what it needs.
@@ -48,18 +72,59 @@ const READY: Readonly<Record<string, string | RegExp>> = {
   'coordinates-refused': /Estas coordenadas no existen/,
   'coordinates-far': 'Hay una coordenada lejos de las demás.',
   'outside-surveys': 'Hay noches fuera de sus campañas.',
+  ended: /terminado\. Resultado/,
+  // The page of the restored deployment loads after the banner, and its button is the last part.
+  restored: 'Deshacer la restauración',
 };
 
 // The states that open a dialog over the screen, each with a control that shows inside it.
 const DIALOGS: ReadonlyMap<string, string> = new Map([
   ['conflicts', 'Volver al formulario'],
   ['previous', 'Unir al grupo'],
+  ['end-card', 'Terminar'],
+  ['correct', 'Guardar los cambios'],
+  ['period-warning', 'Registrar así'],
+  ['visit', 'Anotar la visita'],
+  ['delete-media', 'Borrar igual'],
+  ['restore-conflict', 'Restaurar y terminarlo'],
+  ['lost', 'Terminar'],
+  ['end-warning', 'Guardar así'],
+  ['refused-media', 'Terminar'],
+  ['edited-meanwhile', 'Guardar los cambios'],
+  ['surveys', 'Guardar los cambios'],
+  ['period-refused', 'Registrar'],
+  ['card-problem', 'Registrar'],
+  ['reason', 'Anotar el motivo'],
+  ['visit-swap', 'Anotar la visita'],
+  ['visit-relocation', 'Anotar la visita'],
+  ['delete-empty', 'Borrar'],
+  ['reopen-offered', 'Borrar'],
+  ['reopen-refused', 'Borrar'],
+  ['undo', 'Deshacer la restauración'],
+  ['undo-blocked', 'Cancelar'],
 ]);
 
 // The states that the Figma draws, which carry a visual baseline at each width: frames 718:100093
-// (list and expert), 718:98682 and 54:3587 (form), 718:99199 (outside the surveys) and 237:34117
-// (dates that clash).
-const BASELINES = ['list', 'expert', 'form', 'outside-surveys', 'conflicts', 'previous'] as const;
+// (list and expert), 718:98682 and 54:3587 (form), 718:99199 (outside the surveys), 237:34117
+// (dates that clash), 867:111323 (previous deployment) and 54:3887 (the acts). The acts' dialogs
+// and results follow 61:6494 (end), 786:105435 (ended), 788:105279 (period), 786:104945 (visit),
+// 61:6466 (delete), 789:105484 (restore) and 789:105916 (restored).
+const BASELINES = [
+  'list',
+  'expert',
+  'form',
+  'outside-surveys',
+  'conflicts',
+  'previous',
+  'acts',
+  'end-card',
+  'ended',
+  'period-warning',
+  'visit',
+  'delete-media',
+  'restore-conflict',
+  'restored',
+] as const;
 
 test.skip(
   process.env['PACHA_STORYBOOK_DIR'] === undefined,
@@ -98,6 +163,10 @@ async function settled(page: Page, state: string): Promise<void> {
   // waits for the dialog alone.
   if (decision !== undefined) {
     await expect(page.getByRole('dialog').getByRole('button', { name: decision })).toBeVisible();
+    // The story of this dialog types the day on which the camera left once the dialog shows.
+    if (state === 'restore-conflict') {
+      await expect(page.getByLabel('Fin de ST03 · RIV 201')).toHaveValue('2026-10-06T15:00');
+    }
   } else if (ready !== undefined) {
     await expect(page.getByText(ready).first()).toBeVisible();
   } else {
@@ -273,4 +342,32 @@ test('the tabs move with the arrow keys (UC-13 Listing, UC-35 Listing)', async (
     'true',
   );
   await expect(page.getByRole('button', { name: 'Nueva campaña' })).toBeVisible();
+});
+
+test('she ends a deployment and deletes another one with the keyboard alone', async ({
+  page,
+  origin,
+  storyIds,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openStory(page, origin, storyIds, `${STORY}acts`);
+  const group = page.getByRole('group', { name: 'Acciones del despliegue' });
+  await expect(group).toBeVisible();
+  await startAtTheTop(page);
+
+  await tabTo(page, group.getByRole('button', { name: 'Terminar' }));
+  await page.keyboard.press('Enter');
+  const end = page.getByRole('dialog');
+  await tabTo(page, end.getByRole('button', { name: 'Terminar' }));
+  await page.keyboard.press('Enter');
+  await expect(page.getByText(/terminado\. Resultado/)).toBeVisible();
+
+  await tabTo(page, group.getByRole('button', { name: 'Borrar' }));
+  await page.keyboard.press('Enter');
+  const remove = page.getByRole('dialog');
+  await expect(remove.getByText(/Sale de las listas/)).toBeVisible();
+  await tabTo(page, remove.getByRole('button', { name: 'Borrar' }));
+  await page.keyboard.press('Enter');
+  // For a moment the toast writes its text twice: on the screen and for the screen reader.
+  await expect(page.getByText(/PACHA borró/).first()).toBeVisible();
 });

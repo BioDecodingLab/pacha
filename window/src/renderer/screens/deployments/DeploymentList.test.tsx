@@ -90,6 +90,8 @@ function propsOf(
     selected: undefined,
     onSelect: () => undefined,
     onNew: () => undefined,
+    showDeleted: false,
+    onToggleDeleted: () => undefined,
   };
 }
 

@@ -60,6 +60,7 @@ export const SURVEY = {
 export const DEPLOYMENT = {
   d0301: '77777777-8888-4999-8aaa-000000000301',
   d0302: '77777777-8888-4999-8aaa-000000000302',
+  d0303: '77777777-8888-4999-8aaa-000000000303',
   d0401: '77777777-8888-4999-8aaa-000000000401',
   d1601: '77777777-8888-4999-8aaa-000000001601',
   d2001: '77777777-8888-4999-8aaa-000000002001',
@@ -188,7 +189,21 @@ interface Stay {
   readonly end: string | null;
   readonly state: Schemas['DeploymentState'];
   readonly nights: number;
+  /** The nights that its survey counts, when some fall outside the survey's period. */
+  readonly surveyNights?: number;
   readonly surveys: readonly string[];
+  /** The photos and videos of the deployment, 664 unless a stay says otherwise. */
+  readonly media?: number;
+  /** Why the deployment has no media, once the fake recorded it. */
+  readonly reason?: string;
+  /** A period without work that was recorded before any end. */
+  readonly stopped?: Schemas['EffortExclusion'];
+  /** What an end that the fake applied changed. */
+  readonly ended?: {
+    readonly cameraState: Schemas['CameraState'];
+    readonly cause: Schemas['EndCause'];
+    readonly exclusions: readonly Schemas['EffortExclusion'][];
+  };
 }
 
 const STAYS: readonly Stay[] = [
@@ -272,7 +287,9 @@ function summaryOf(stay: Stay, reader: boolean): Summary {
 
 function detailOf(stay: Stay, reader: boolean): Detail {
   const cameraState =
-    CAMERAS.find((candidate) => candidate.camera === stay.camera)?.state ?? 'Registered';
+    stay.ended?.cameraState ??
+    CAMERAS.find((candidate) => candidate.camera === stay.camera)?.state ??
+    'Registered';
   const surveys = SURVEYS.filter((survey) => stay.surveys.includes(survey.survey));
   return {
     deployment: stay.id,
@@ -293,17 +310,21 @@ function detailOf(stay: Stay, reader: boolean): Detail {
           }
         : null,
     effort_exclusions:
-      stay.id === DEPLOYMENT.d0302
-        ? [
-            {
-              kind: 'PeriodWithoutWork',
-              period: { start: '2026-06-01', end: '2026-06-14' },
-              reason: 'batería agotada',
-            },
-          ]
-        : [],
+      stay.ended !== undefined
+        ? [...(stay.stopped === undefined ? [] : [stay.stopped]), ...stay.ended.exclusions]
+        : stay.stopped !== undefined
+          ? [stay.stopped]
+          : stay.id === DEPLOYMENT.d0302
+            ? [
+                {
+                  kind: 'PeriodWithoutWork',
+                  period: { start: '2026-06-01', end: '2026-06-14' },
+                  reason: 'batería agotada',
+                },
+              ]
+            : [],
     end: stay.end,
-    end_cause: stay.end === null ? null : 'retrieved and working',
+    end_cause: stay.ended?.cause ?? (stay.end === null ? null : 'retrieved and working'),
     group:
       stay.id === DEPLOYMENT.d0302
         ? {
@@ -314,15 +335,19 @@ function detailOf(stay: Stay, reader: boolean): Detail {
             recording_nights: 244,
           }
         : null,
-    media_count: 664,
-    no_media_reason: null,
+    media_count: stay.media ?? 664,
+    no_media_reason: stay.reason ?? null,
     place: placeOf(stay.station, reader),
     purposes: [],
-    sequence_counts: [
-      { state: 'Complete', count: 61 },
-      { state: 'Open', count: 21 },
-      { state: 'Unannotated', count: 130 },
-    ],
+    // A sequence groups media, so a deployment without media has none.
+    sequence_counts:
+      stay.media === 0
+        ? []
+        : [
+            { state: 'Complete', count: 61 },
+            { state: 'Open', count: 21 },
+            { state: 'Unannotated', count: 130 },
+          ],
     set_up_by: reader ? null : ['Nora Salcedo', 'Mateo Ibarra'],
     start: stay.start,
     state: stay.state,
@@ -330,7 +355,7 @@ function detailOf(stay: Stay, reader: boolean): Detail {
     survey_efforts: surveys.map((survey) => ({
       survey: survey.survey,
       survey_name: survey.name,
-      trap_nights: stay.nights,
+      trap_nights: stay.surveyNights ?? stay.nights,
     })),
     trap_nights: stay.nights,
     utc_offset: '-PT5H',
@@ -438,6 +463,22 @@ const ok = (answer: unknown): { readonly outcome: 'done'; readonly answer: unkno
   answer,
 });
 
+// The deleted deployment of ST03, as it comes back from a restore that ends it on 6 October.
+const RESTORED: Stay = {
+  id: DEPLOYMENT.d0303,
+  code: 'ST03 CAM 201 2026-01-08',
+  camera: CAMERA.r201,
+  station: STATION.st03,
+  start: '2026-01-08T15:30:00Z',
+  end: '2026-10-06T20:00:00Z',
+  state: 'Ended',
+  nights: 271,
+  // The 4 nights before 12 January fall outside the survey of 2026.
+  surveyNights: 267,
+  surveys: [SURVEY.m26],
+  media: 1884,
+};
+
 /**
  * A fake core that answers UC-13's operations from the invented deployments, and records a new
  * one when the screen creates it, so a story moves from the form to the list as the core would.
@@ -462,6 +503,101 @@ export class DeploymentsCore implements LocalApi {
   /** Every call, in order, for the tests to read. */
   get calls(): readonly RecordedCall[] {
     return this.#fixed.calls;
+  }
+
+  /**
+   * Brings the deleted deployment of ST03 back into the lists, as a restore does.
+   *
+   * @returns The core, so a story sets what follows in one expression.
+   */
+  bringBack(): this {
+    this.#stays.push(RESTORED);
+    return this;
+  }
+
+  /**
+   * Takes every photo and video from one deployment, as a card that was never read leaves it.
+   *
+   * @param id - The deployment.
+   * @returns The core, so a story sets what follows in one expression.
+   */
+  withoutMedia(id: string): this {
+    this.#change(id, { media: 0 });
+    return this;
+  }
+
+  /**
+   * Ends one deployment on a day, as a retrieval visit already recorded does.
+   *
+   * @param id - The deployment.
+   * @param end - The end, in UTC.
+   * @returns The core, so a test sets what follows in one expression.
+   */
+  endedOn(id: string, end: string): this {
+    this.#change(id, { end, state: 'Ended' });
+    return this;
+  }
+
+  /**
+   * Puts one open deployment at another station from a day on, as after its camera went out
+   * again.
+   *
+   * @param id - The deployment.
+   * @param place - The station, the readable code and the start, in UTC.
+   * @returns The core, so a story sets what follows in one expression.
+   */
+  wentOutAgain(
+    id: string,
+    place: { readonly station: string; readonly code: string; readonly start: string },
+  ): this {
+    this.#change(id, { ...place, nights: 9 });
+    return this;
+  }
+
+  /**
+   * Gives one deployment a period without work, as one recorded months ago.
+   *
+   * @param id - The deployment.
+   * @param period - The first and last day of the period.
+   * @returns The core, so a test sets what follows in one expression.
+   */
+  stoppedBetween(id: string, period: Schemas['Period']): this {
+    this.#change(id, { stopped: { kind: 'PeriodWithoutWork', period, reason: null } });
+    return this;
+  }
+
+  #change(id: string, changes: Partial<Stay>): void {
+    this.#stays.splice(
+      0,
+      this.#stays.length,
+      ...this.#stays.map((stay) => (stay.id === id ? { ...stay, ...changes } : stay)),
+    );
+  }
+
+  // Ends a stay as `update_deployment` does: a failed retrieval leaves the camera Faulty and the
+  // nights since the last revision out of the effort (D-612, D-666).
+  #end(id: string, change: Schemas['DeploymentChange']): void {
+    const index = this.#stays.findIndex((stay) => stay.id === id);
+    const stay = this.#stays[index];
+    if (stay === undefined || change.end === null) {
+      return;
+    }
+    const end = new Date(change.end).toISOString().replace('.000Z', 'Z');
+    const failed = change.retrieval_result === 'RetrievedFailed';
+    const idle = { start: '2026-10-08', end: dayOf(end) };
+    const nights = (from: string, to: string): number =>
+      Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000);
+    this.#stays[index] = {
+      ...stay,
+      end,
+      state: 'Ended',
+      nights: nights(dayOf(stay.start), dayOf(end)) - (failed ? nights(idle.start, idle.end) : 0),
+      ended: {
+        cameraState: failed ? 'Faulty' : 'Registered',
+        cause: failed ? 'retrieved and failed' : 'retrieved and working',
+        exclusions: failed ? [{ kind: 'PeriodWithoutWork', period: idle, reason: null }] : [],
+      },
+    };
   }
 
   /**
@@ -535,7 +671,10 @@ export class DeploymentsCore implements LocalApi {
       case '/field_register/list_deployments':
         return ok(this.#list(input['filter'] as Schemas['DeploymentFilter']));
       case '/field_register/get_deployment': {
-        const stay = this.#stays.find((candidate) => candidate.id === input['deployment']);
+        // A deleted deployment still has its page, which the restore reads.
+        const stay = [...this.#stays, RESTORED].find(
+          (candidate) => candidate.id === input['deployment'],
+        );
         return stay === undefined
           ? {
               outcome: CallOutcome.Refused,
@@ -545,11 +684,27 @@ export class DeploymentsCore implements LocalApi {
       }
       case '/field_register/get_camera_status': {
         const entry = CAMERAS.find((candidate) => candidate.camera === input['camera']);
+        const stay = this.#stays.findLast((candidate) => candidate.camera === input['camera']);
+        const ended = stay?.ended;
+        const state = ended?.cameraState ?? entry?.state ?? 'Registered';
+        if (ended !== undefined) {
+          return ok({
+            camera: input['camera'],
+            state,
+            station: null,
+            since: dayOf(stay?.end ?? ''),
+          });
+        }
+        // As the core, a camera with an open deployment stands at its station since its start.
+        const open = this.#stays.find(
+          (candidate) => candidate.camera === input['camera'] && candidate.end === null,
+        );
         return ok({
           camera: input['camera'],
-          state: entry?.state ?? 'Registered',
-          station: entry?.station ?? null,
-          since: entry?.state === 'Deployed' ? '2026-05-15' : null,
+          state,
+          station:
+            open === undefined ? (entry?.station ?? null) : (PLACES[open.station]?.code ?? null),
+          since: open === undefined ? null : dayOf(open.start),
         });
       }
       case '/field_register/list_date_conflicts':
@@ -578,6 +733,50 @@ export class DeploymentsCore implements LocalApi {
           nights_between_not_counted: 53,
           recording_nights: 204,
         });
+      // The reads of the acts answer that nothing stands in their way, and every act succeeds,
+      // until a story or a test gives another answer.
+      case '/field_register/get_restore_outcome':
+        return ok({
+          deployment: null,
+          undo_available: false,
+          undo_changes: [],
+          undo_blocked_by: [],
+        });
+      case '/field_register/list_deleted_deployments':
+        return ok([]);
+      case '/field_register/get_deployment_deletion_warning':
+        return ok({ photo_count: 0, video_count: 0, answer_count: 0, open_batch_holds: [] });
+      case '/field_register/get_reopen_offer':
+        return ok({
+          offer_available: false,
+          replaced_deployment: null,
+          replaced_camera_status: null,
+        });
+      case '/field_register/get_period_without_work_check':
+        return ok({
+          outside_deployment: false,
+          overlapping_deployment: null,
+          photo_count: 0,
+          video_count: 0,
+          nights_left_out: 7,
+        });
+      case '/media/get_media_time_bounds':
+        return ok({ first_medium_time: null, last_confirmed_medium_time: null, card: null });
+      case '/field_register/update_deployment':
+        this.#end(input['deployment'] as string, input['change'] as Schemas['DeploymentChange']);
+        return ok(null);
+      case '/field_register/record_deployment_without_media':
+        this.#change(input['deployment'] as string, { reason: input['reason'] as string });
+        return ok(null);
+      case '/field_register/delete_deployment':
+      case '/field_register/restore_deployment':
+      case '/field_register/undo_deployment_restore':
+      case '/field_register/add_visit_by_hand':
+      case '/field_register/record_camera_event':
+      case '/field_register/record_habitat':
+      case '/field_register/record_period_without_work':
+      case '/media/record_card_problem':
+        return ok(null);
       default:
         return { outcome: CallOutcome.CoreUnavailable };
     }

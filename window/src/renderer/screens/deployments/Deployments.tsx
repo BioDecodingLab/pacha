@@ -1,11 +1,12 @@
 /**
  * The «Despliegues» part of the screen «Campañas y despliegues» (UC-13): the list of
- * deployments with its filters and figures, one deployment's page under it, and the form that
- * records a new one.
+ * deployments with its filters and figures, one deployment's page under it, the deleted
+ * deployments, and the form that records a new one.
  *
  * The screen reads the core through the local API and keeps no deployment of its own. A coordinator
- * lists, reads and records deployments; an expert or a specialist reads them at the generalised
- * position, with no act (D-672, QA-0). The core's one enforcement point judges every act (D-190).
+ * lists, records, ends, changes, deletes and restores deployments. An expert or a specialist
+ * reads them at the generalised position, with no act (D-672, QA-0). The core's one enforcement
+ * point judges every act (D-190).
  */
 
 import { type ReactNode, useEffect, useState } from 'react';
@@ -23,6 +24,8 @@ import { screenId } from '../../shell/navigation.ts';
 import { CameraDialogs } from '../cameras/CameraDialogs.tsx';
 import { recordedNames } from '../cameras/camera-view.ts';
 import { isoDay } from '../surveys/survey-view.ts';
+import type { ActDone, ActResult } from './act-dialog.tsx';
+import { DeletedDeployments, ResultBanner } from './DeploymentActs.tsx';
 import { DeploymentCard } from './DeploymentCard.tsx';
 import { DeploymentList } from './DeploymentList.tsx';
 import { NewDeployment } from './NewDeployment.tsx';
@@ -100,6 +103,8 @@ function DeploymentsContent({
       : { ...emptyForm(computerOffset(new Date())), ...firstForm },
   );
   const [cameraDialog, setCameraDialog] = useState(false);
+  const [showDeleted, setShowDeleted] = useState(false);
+  const [result, setResult] = useState<ActResult | undefined>();
   // A save raises the revision, so the lists and the page read the core again.
   const [revision, setRevision] = useState(0);
   const [retries, setRetries] = useState(0);
@@ -149,6 +154,17 @@ function DeploymentsContent({
     `${member ?? ''}/${String(revision)}/${String(retries)}/${JSON.stringify(filters)}/${String(open)}`,
   );
 
+  // Every act changes what the lists and the page read, so both read the core again.
+  const acted = ({ notice, result: changed, select }: ActDone): void => {
+    setRevision((count) => count + 1);
+    setResult(changed);
+    if (select !== undefined) {
+      setSelected(select ?? undefined);
+    }
+    if (notice !== undefined) {
+      notices.show({ text: notice, icon: <Glyph name="check-circle" /> });
+    }
+  };
   const retry = (
     <Button
       variant={ButtonVariant.Secondary}
@@ -253,6 +269,16 @@ function DeploymentsContent({
   const shown = selected ?? rows.value[0]?.deployment;
   return frame(
     <>
+      {result === undefined ? null : (
+        <ResultBanner
+          member={member}
+          result={result}
+          onActed={acted}
+          onDismiss={() => {
+            setResult(undefined);
+          }}
+        />
+      )}
       <DeploymentList
         rows={rows.value}
         cameras={cameras}
@@ -265,7 +291,14 @@ function DeploymentsContent({
         onNew={() => {
           setForm(emptyForm(computerOffset(new Date())));
         }}
+        showDeleted={showDeleted}
+        onToggleDeleted={() => {
+          setShowDeleted((shownNow) => !shownNow);
+        }}
       />
+      {showDeleted && access === Access.Coordinator ? (
+        <DeletedDeployments member={member} cameras={cameras} revision={revision} onActed={acted} />
+      ) : null}
       {shown === undefined ? null : (
         <DeploymentCard
           key={shown}
@@ -274,6 +307,11 @@ function DeploymentsContent({
           deployment={shown}
           cameras={cameras}
           revision={revision}
+          surveys={surveys}
+          onActed={acted}
+          onReload={() => {
+            setRevision((count) => count + 1);
+          }}
         />
       )}
     </>,

@@ -2,8 +2,9 @@
  * The page of one deployment (UC-13 Retrieve, frames 718:99632 and 718:100093): its camera,
  * place, dates, surveys with the nights each one counts, settings, group, media and visits.
  *
- * A coordinator reads the exact position; every other role reads the station's generalised
- * position and the band of its height, and the page offers no act (QA-0, D-672, D-355).
+ * A coordinator reads the exact position and finds the acts under the history. Every other role
+ * reads the station's generalised position and the band of its height, and the page offers no act
+ * (QA-0, D-672, D-355).
  */
 
 import { Fragment, type ReactNode, useId } from 'react';
@@ -29,7 +30,10 @@ import {
   type HistoryRow,
   parseOffsetMinutes,
   offsetLabel,
+  type SurveyListItem,
 } from './deployment-view.ts';
+import type { ActDone } from './act-dialog.tsx';
+import { DeploymentActs } from './DeploymentActs.tsx';
 import { failureText } from './failure.ts';
 import { CAMERA_TEXTS, CARD_TEXTS, VISIT_TEXTS } from './texts.ts';
 import { STATE_TONES } from './tones.ts';
@@ -45,8 +49,14 @@ export interface DeploymentCardProps {
   readonly deployment: string;
   /** The cameras, which name the deployment's camera. */
   readonly cameras: readonly CameraSummary[];
-  /** Raised by a save, so the page reads the core again. */
+  /** Raised by a save or an act, so the page reads the core again. */
   readonly revision: number;
+  /** The surveys that the deployment can join. */
+  readonly surveys: readonly SurveyListItem[];
+  /** Takes what an act changed. */
+  readonly onActed: (done: ActDone) => void;
+  /** Reads the page again, after another person changed the deployment. */
+  readonly onReload: () => void;
 }
 
 /**
@@ -61,6 +71,9 @@ export function DeploymentCard({
   deployment,
   cameras,
   revision,
+  surveys,
+  onActed,
+  onReload,
 }: DeploymentCardProps): ReactNode {
   const api = useLocalApi();
   const headingId = useId();
@@ -123,6 +136,9 @@ export function DeploymentCard({
         <Fact label={CARD_TEXTS.end}>
           {found.end === null ? CARD_TEXTS.open : formatMomentAt(found.end, offset)}
         </Fact>
+        {found.no_media_reason === null ? null : (
+          <Fact label={CARD_TEXTS.noMedia}>{found.no_media_reason}</Fact>
+        )}
         <Fact label={CARD_TEXTS.surveys}>
           {found.survey_efforts.length === 0 ? (
             CARD_TEXTS.noSurvey
@@ -212,7 +228,17 @@ export function DeploymentCard({
           </li>
         )}
       </ol>
-      {coordinator ? null : (
+      {coordinator ? (
+        <DeploymentActs
+          member={member}
+          detail={found}
+          cameras={cameras}
+          surveys={surveys}
+          revision={revision}
+          onActed={onActed}
+          onReload={onReload}
+        />
+      ) : (
         <Banner tone={BannerTone.Info} icon={<Glyph name="info" />}>
           {CARD_TEXTS.readOnly}
         </Banner>

@@ -18,6 +18,7 @@ import { Campaigns, type CampaignsProps, CampaignTab } from './CampaignsScreen.t
 import { DeploymentAccess, type FormValues, NEW_STATION } from './deployment-view.ts';
 import {
   CAMERA,
+  conflict,
   type DeploymentsCore,
   deploymentsApi,
   DEPLOYMENT,
@@ -228,4 +229,493 @@ export const Previous: Story = {
     deployments: { form: { ...LISTED_FORM, station: STATION.st16 } },
   },
   play: saveForm,
+};
+
+// The stories of the acts on a deployment, on the Active deployment of ST04.
+const ACTIVE = { deployments: { selected: DEPLOYMENT.d0401 } };
+
+// Opens one act from the buttons under the page, and returns the dialog, which sits in the body.
+async function openAct(canvasElement: HTMLElement, name: string) {
+  const group = await within(canvasElement).findByRole('group', {
+    name: 'Acciones del despliegue',
+  });
+  // The undo button shows only once the core answered what it would change, so this waits.
+  await userEvent.click(await within(group).findByRole('button', { name }));
+  return within(await within(canvasElement.ownerDocument.body).findByRole('dialog'));
+}
+
+async function type(field: HTMLElement, value: string): Promise<void> {
+  await userEvent.clear(field);
+  await userEvent.type(field, value);
+}
+
+const deletedOffer = {
+  deployment: {
+    deployment: DEPLOYMENT.d0303,
+    camera: CAMERA.r201,
+    code: 'ST03 CAM 201 2026-01-08',
+    end: null,
+    place: {
+      code: 'ST03',
+      exact_coordinates: null,
+      generalised_position: null,
+      habitat: null,
+      height: null,
+      height_band: null,
+      location_name: null,
+    },
+    start: '2026-01-08T15:30:00Z',
+    state: 'Active',
+    station: STATION.st03,
+    trap_nights: 284,
+  },
+  needs_fix: true,
+} as const;
+
+// The core proposes to end a restored deployment when the camera's next one starts (D-674).
+const endAtTheNextStart = {
+  ended_at: '2026-10-10T15:00:00Z',
+  new_readable_code: null,
+  retrieval_result: null,
+} as const;
+
+// The conflicts say that RIV 201 went out again to ST04, so its open deployment is that one.
+function deletedApi(): DeploymentsCore {
+  return deploymentsApi()
+    .wentOutAgain(DEPLOYMENT.d0302, {
+      station: STATION.st04,
+      code: 'ST04 CAM 201 2026-10-10',
+      start: '2026-10-10T15:00:00Z',
+    })
+    .answer(
+      '/field_register/list_deleted_deployments',
+      done<'/field_register/list_deleted_deployments'>([deletedOffer]),
+    )
+    .answer(
+      '/field_register/list_deployment_restore_conflicts',
+      done<'/field_register/list_deployment_restore_conflicts'>([
+        {
+          kind: 'CameraUnavailable',
+          camera_status: {
+            camera: CAMERA.r201,
+            state: 'Deployed',
+            station: 'ST04',
+            since: '2026-10-10',
+          },
+          conflicting_deployment: null,
+          proposed_fix: endAtTheNextStart,
+        },
+        // The camera's later deployment also crosses the deleted one, which has no end.
+        {
+          kind: 'PeriodOverlap',
+          camera_status: null,
+          conflicting_deployment: {
+            ...deletedOffer.deployment,
+            deployment: DEPLOYMENT.d0302,
+            code: 'ST04 CAM 201 2026-10-10',
+            start: '2026-10-10T15:00:00Z',
+            station: STATION.st04,
+          },
+          proposed_fix: endAtTheNextStart,
+        },
+      ]),
+    );
+}
+
+// Opens the restore and types the day on which the camera left, as frame 789:105484 does.
+async function openRestore(canvasElement: HTMLElement) {
+  const page = within(canvasElement);
+  await userEvent.click(await page.findByRole('button', { name: 'Ver borrados' }));
+  await userEvent.click(await page.findByRole('button', { name: 'Restaurar ST03 · RIV 201' }));
+  const dialog = within(await within(canvasElement.ownerDocument.body).findByRole('dialog'));
+  await type(await dialog.findByLabelText('Fin de ST03 · RIV 201'), '2026-10-06T15:00');
+  return dialog;
+}
+
+/** The page of an Active deployment with the buttons of its acts (frame 54:3887). */
+export const Acts: Story = {
+  args: ACTIVE,
+  play: async ({ canvasElement }) => {
+    await expect(
+      await within(canvasElement).findByRole('group', { name: 'Acciones del despliegue' }),
+    ).toBeVisible();
+  },
+};
+
+/** The end of a deployment whose only card cannot be read (frame 61:6494; UC-13 V5). */
+export const EndCard: Story = {
+  args: { ...ACTIVE, api: deploymentsApi().withoutMedia(DEPLOYMENT.d0401) },
+  play: async ({ canvasElement }) => {
+    const dialog = await openAct(canvasElement, 'Terminar');
+    await userEvent.click(dialog.getByRole('radio', { name: 'Tarjeta perdida o ilegible' }));
+    await type(dialog.getByLabelText('Fin'), '2026-10-19T11:20');
+    await type(dialog.getByRole('textbox', { name: /Motivo/ }), 'La tarjeta no se puede leer');
+  },
+};
+
+/** The banner after a retrieval that found the camera off (frame 786:105435; D-666). */
+export const Ended: Story = {
+  // The end changes the fake's deployment, so this story takes a core of its own.
+  args: { ...ACTIVE, api: deploymentsApi() },
+  play: async ({ canvasElement }) => {
+    const dialog = await openAct(canvasElement, 'Terminar');
+    await type(dialog.getByLabelText('Fin'), '2026-10-19T10:00');
+    await userEvent.click(dialog.getByRole('radio', { name: 'Retiro con falla' }));
+    await userEvent.click(dialog.getByRole('button', { name: 'Terminar' }));
+    await expect(await within(canvasElement).findByText(/terminado\. Resultado/)).toBeVisible();
+  },
+};
+
+/** The dialog that corrects a deployment (UC-13 Update). */
+export const Correct: Story = {
+  args: ACTIVE,
+  play: async ({ canvasElement }) => {
+    await openAct(canvasElement, 'Corregir');
+  },
+};
+
+/** A period without work that covers imported media (frame 788:105279; UC-13 E12). */
+export const PeriodWarning: Story = {
+  args: {
+    ...ACTIVE,
+    api: deploymentsApi().answer(
+      '/field_register/get_period_without_work_check',
+      done<'/field_register/get_period_without_work_check'>({
+        outside_deployment: false,
+        overlapping_deployment: null,
+        photo_count: 58,
+        video_count: 1,
+        nights_left_out: 7,
+      }),
+    ),
+  },
+  play: async ({ canvasElement }) => {
+    const dialog = await openAct(canvasElement, 'Periodo sin trabajar');
+    await type(dialog.getByLabelText(/No funcionó desde/), '2026-07-06');
+    await type(dialog.getByLabelText(/Hasta/), '2026-07-13');
+    await type(dialog.getByRole('textbox', { name: /Por qué/ }), 'La cámara se cayó');
+    await userEvent.click(dialog.getByRole('button', { name: 'Registrar' }));
+    await expect(await dialog.findByRole('button', { name: 'Registrar así' })).toBeVisible();
+  },
+};
+
+/** A visit recorded by hand (frame 786:104945; UC-13 V11). */
+export const Visit: Story = {
+  args: ACTIVE,
+  play: async ({ canvasElement }) => {
+    const dialog = await openAct(canvasElement, 'Añadir una visita');
+    await type(dialog.getByLabelText('Fecha y hora'), '2026-06-16T10:00');
+  },
+};
+
+/** The warning before a deployment with media is deleted (frame 61:6466; UC-13 E3). */
+export const DeleteMedia: Story = {
+  args: {
+    ...ACTIVE,
+    api: deploymentsApi().answer(
+      '/field_register/get_deployment_deletion_warning',
+      done<'/field_register/get_deployment_deletion_warning'>({
+        photo_count: 1200,
+        video_count: 30,
+        answer_count: 2460,
+        open_batch_holds: [
+          { batch: 'RIV26-0903-4f2a', sequence_count: 21 },
+          { batch: 'RIV26-0914-b81e', sequence_count: 14 },
+        ],
+      }),
+    ),
+  },
+  play: async ({ canvasElement }) => {
+    const dialog = await openAct(canvasElement, 'Borrar');
+    await expect(await dialog.findByRole('button', { name: 'Borrar igual' })).toBeVisible();
+  },
+};
+
+/** A restore whose camera went elsewhere (frame 789:105484; UC-13 E13). */
+export const RestoreConflict: Story = {
+  args: { api: deletedApi() },
+  play: async ({ canvasElement }) => {
+    const dialog = await openRestore(canvasElement);
+    await expect(
+      await dialog.findByRole('button', { name: 'Restaurar y terminarlo' }),
+    ).toBeVisible();
+  },
+};
+
+/** The restored deployment, with the undo of the restore (frame 789:105916). */
+export const Restored: Story = {
+  args: { api: deletedApi() },
+  play: async ({ args, canvasElement }) => {
+    const dialog = await openRestore(canvasElement);
+    // The restore that the next click runs brings the deployment back into the lists, and only
+    // then has an undo, so the button of the restored page shows once the restore ran.
+    args.api
+      .bringBack()
+      .answer(
+        '/field_register/list_deleted_deployments',
+        done<'/field_register/list_deleted_deployments'>([]),
+      )
+      .answer(
+        '/field_register/get_restore_outcome',
+        done<'/field_register/get_restore_outcome'>({
+          deployment: {
+            deployment: DEPLOYMENT.d0303,
+            camera: CAMERA.r201,
+            end: '2026-10-06T20:00:00Z',
+            media_count: 1884,
+            trap_nights: 271,
+          } as never,
+          undo_available: true,
+          undo_blocked_by: [],
+          undo_changes: ['deleted_again', 'end_returns_open'],
+        }),
+      );
+    await userEvent.click(await dialog.findByRole('button', { name: 'Restaurar y terminarlo' }));
+    await expect(
+      await within(canvasElement).findByRole('button', { name: 'Deshacer' }),
+    ).toBeVisible();
+  },
+};
+
+const replaced = {
+  deployment: DEPLOYMENT.d0302,
+  camera: CAMERA.r201,
+  code: 'ST03 CAM 201',
+  station: STATION.st04,
+  end: '2026-05-15T14:00:00Z',
+} as never;
+
+function reopenApi(offered: boolean): DeploymentsCore {
+  return deploymentsApi().answer(
+    '/field_register/get_reopen_offer',
+    done<'/field_register/get_reopen_offer'>({
+      offer_available: offered,
+      replaced_deployment: replaced,
+      replaced_camera_status: {
+        camera: CAMERA.r201,
+        state: offered ? 'Registered' : 'Deployed',
+        station: offered ? null : 'ST03',
+        since: offered ? null : '2026-05-15',
+      },
+    }),
+  );
+}
+
+function undoApi(blocked: boolean): DeploymentsCore {
+  return deploymentsApi().answer(
+    '/field_register/get_restore_outcome',
+    done<'/field_register/get_restore_outcome'>({
+      deployment: {} as never,
+      undo_available: !blocked,
+      undo_blocked_by: blocked ? ['PeriodWithoutWorkRecorded'] : [],
+      undo_changes: ['deleted_again', 'end_returns:2026-10-06'],
+    }),
+  );
+}
+
+/** A lost or stolen camera (UC-13 V2). */
+export const Lost: Story = {
+  args: ACTIVE,
+  play: async ({ canvasElement }) => {
+    await openAct(canvasElement, 'Se perdió o la robaron');
+  },
+};
+
+/** The end that leaves nights outside the surveys, with its figures (UC-13 E5). */
+export const EndWarning: Story = {
+  args: {
+    ...ACTIVE,
+    api: deploymentsApi()
+      .answer(
+        '/field_register/update_deployment',
+        conflict<'/field_register/update_deployment'>('WarningNotConfirmed'),
+      )
+      .answer(
+        '/field_register/get_survey_period_check',
+        done<'/field_register/get_survey_period_check'>({
+          nights_outside_all_surveys: 3,
+          survey_periods: [
+            {
+              survey: SURVEY.m26,
+              survey_name: 'Monitoreo 2026',
+              period: { start: '2026-02-01', end: '2026-10-01' },
+            },
+          ],
+        }),
+      ),
+  },
+  play: async ({ canvasElement }) => {
+    const dialog = await openAct(canvasElement, 'Terminar');
+    await userEvent.click(dialog.getByRole('button', { name: 'Terminar' }));
+    await expect(await dialog.findByRole('button', { name: 'Guardar así' })).toBeVisible();
+  },
+};
+
+/** An end refused because it leaves out imported photos (UC-13 E6). */
+export const RefusedMedia: Story = {
+  args: {
+    ...ACTIVE,
+    api: deploymentsApi()
+      .answer(
+        '/field_register/update_deployment',
+        conflict<'/field_register/update_deployment'>('DatesExcludeImportedMedia'),
+      )
+      .answer(
+        '/media/get_media_time_bounds',
+        done<'/media/get_media_time_bounds'>({
+          first_medium_time: null,
+          last_confirmed_medium_time: '2026-10-08T04:51:00Z',
+          card: null,
+        }),
+      ),
+  },
+  play: async ({ canvasElement }) => {
+    const dialog = await openAct(canvasElement, 'Terminar');
+    await userEvent.click(dialog.getByRole('button', { name: 'Terminar' }));
+    await expect(await dialog.findByRole('alert')).toBeVisible();
+  },
+};
+
+/** A correction after another person saved the deployment (UC-13 E7). */
+export const EditedMeanwhile: Story = {
+  args: {
+    ...ACTIVE,
+    api: deploymentsApi().answer(
+      '/field_register/update_deployment',
+      conflict<'/field_register/update_deployment'>('DeploymentEditedMeanwhile'),
+    ),
+  },
+  play: async ({ canvasElement }) => {
+    const dialog = await openAct(canvasElement, 'Corregir');
+    await type(dialog.getByLabelText('Retardo en segundos'), '10');
+    await userEvent.click(dialog.getByRole('button', { name: 'Guardar los cambios' }));
+    await expect(
+      await within(canvasElement.ownerDocument.body).findByText(/Otra persona cambió/),
+    ).toBeVisible();
+  },
+};
+
+/** The surveys of a deployment (UC-35 E3). */
+export const Surveys: Story = {
+  args: ACTIVE,
+  play: async ({ canvasElement }) => {
+    await openAct(canvasElement, 'Cambiar sus campañas');
+  },
+};
+
+/** A period without work outside the deployment (UC-13 E12). */
+export const PeriodRefused: Story = {
+  args: {
+    ...ACTIVE,
+    api: deploymentsApi().answer(
+      '/field_register/get_period_without_work_check',
+      done<'/field_register/get_period_without_work_check'>({
+        outside_deployment: true,
+        overlapping_deployment: null,
+        photo_count: 0,
+        video_count: 0,
+        nights_left_out: 2,
+      }),
+    ),
+  },
+  play: async ({ canvasElement }) => {
+    const dialog = await openAct(canvasElement, 'Periodo sin trabajar');
+    await type(dialog.getByLabelText(/No funcionó desde/), '2026-07-06');
+    await type(dialog.getByLabelText(/Hasta/), '2026-07-08');
+    await userEvent.click(dialog.getByRole('button', { name: 'Registrar' }));
+    await expect(await dialog.findByRole('alert')).toBeVisible();
+  },
+};
+
+/** A card among several that was lost or cannot be read (UC-13 V12). */
+export const CardProblem: Story = {
+  args: ACTIVE,
+  play: async ({ canvasElement }) => {
+    await openAct(canvasElement, 'Tarjeta perdida o ilegible');
+  },
+};
+
+/** Why an ended deployment has no media (UC-13 V5.1). */
+export const Reason: Story = {
+  args: {
+    ...ACTIVE,
+    api: deploymentsApi()
+      .endedOn(DEPLOYMENT.d0401, '2026-10-01T15:00:00Z')
+      .withoutMedia(DEPLOYMENT.d0401),
+  },
+  play: async ({ canvasElement }) => {
+    await openAct(canvasElement, 'Anotar por qué no hay medios');
+  },
+};
+
+/** The camera that a swap brings (UC-13 V11). */
+export const VisitSwap: Story = {
+  args: ACTIVE,
+  play: async ({ canvasElement }) => {
+    const dialog = await openAct(canvasElement, 'Añadir una visita');
+    await userEvent.click(dialog.getByRole('combobox', { name: /Acción/ }));
+    await userEvent.click(
+      await within(canvasElement.ownerDocument.body).findByRole('option', {
+        name: 'Cambio de cámara',
+      }),
+    );
+  },
+};
+
+/** A relocation to a station that is not in the list (UC-13 V11). */
+export const VisitRelocation: Story = {
+  args: ACTIVE,
+  play: async ({ canvasElement }) => {
+    const body = within(canvasElement.ownerDocument.body);
+    const dialog = await openAct(canvasElement, 'Añadir una visita');
+    await userEvent.click(dialog.getByRole('combobox', { name: /Acción/ }));
+    await userEvent.click(await body.findByRole('option', { name: 'Reubicación' }));
+    await userEvent.click(dialog.getByRole('combobox', { name: /Estación nueva/ }));
+    await userEvent.click(await body.findByRole('option', { name: 'Una que no está en la lista' }));
+  },
+};
+
+/** The deletion of a deployment without media (UC-13 Delete). */
+export const DeleteEmpty: Story = {
+  args: ACTIVE,
+  play: async ({ canvasElement }) => {
+    const dialog = await openAct(canvasElement, 'Borrar');
+    await expect(await dialog.findByText(/Sale de las listas/)).toBeVisible();
+  },
+};
+
+/** The offer to reopen the deployment that this one replaced (UC-13 V17). */
+export const ReopenOffered: Story = {
+  args: { ...ACTIVE, api: reopenApi(true) },
+  play: async ({ canvasElement }) => {
+    const dialog = await openAct(canvasElement, 'Borrar');
+    await expect(await dialog.findByRole('checkbox')).toBeVisible();
+  },
+};
+
+/** Why the replaced deployment cannot be reopened (UC-13 V17.1). */
+export const ReopenRefused: Story = {
+  args: { ...ACTIVE, api: reopenApi(false) },
+  play: async ({ canvasElement }) => {
+    const dialog = await openAct(canvasElement, 'Borrar');
+    await expect(await dialog.findByText(/no ofrece reabrir/)).toBeVisible();
+  },
+};
+
+/** The changes that undoing a restore makes (UC-13 V10.2). */
+export const Undo: Story = {
+  args: { ...ACTIVE, api: undoApi(false) },
+  play: async ({ canvasElement }) => {
+    const dialog = await openAct(canvasElement, 'Deshacer la restauración');
+    await expect(await dialog.findByText(/Recupera el fin/)).toBeVisible();
+  },
+};
+
+/** An undo that something recorded since blocks (UC-13 V10.2). */
+export const UndoBlocked: Story = {
+  args: { ...ACTIVE, api: undoApi(true) },
+  play: async ({ canvasElement }) => {
+    const dialog = await openAct(canvasElement, 'Deshacer la restauración');
+    await expect(await dialog.findByText(/depende de la restauración/)).toBeVisible();
+  },
 };

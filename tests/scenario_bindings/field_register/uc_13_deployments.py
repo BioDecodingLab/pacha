@@ -1,9 +1,10 @@
 """The steps of the UC-13 flows that read deployments, their checks and their restores.
 
-The flows are main-create, main-delete, main-list, main-update, V2, V10, V17, E1, E2, E3, E4, E5,
-E7, E12 and E13. Each runs against the register's own file and the shared fakes of RegisterWorld,
-through the service layer (D-1047). The scenarios name invented cameras, stations and codes; each
-step builds what it names and keeps it by its label, so a later step finds it again.
+The flows are main-create, main-delete, main-list, main-update, V2, V10, V11, V17, E1, E2, E3, E4,
+E5, E7, E12 and E13. Each runs against the register's own file and the shared fakes of
+RegisterWorld, through the service layer (D-1047). The scenarios name invented cameras, stations
+and codes; each step builds what it names and keeps it by its label, so a later step finds it
+again.
 
 main-update runs to the import of its last card, which waits for the card import of Media and
 for the reaction that moves a period without work (FRQ3-10 of docs/design/field-register.md).
@@ -29,6 +30,7 @@ from pacha.field_register.errors import (
     DatesConflict,
     DeploymentEditedMeanwhile,
     RestoreUndoBlocked,
+    VisitAlreadyRegistered,
 )
 from pacha.field_register.records import RecordWriter, entity_of
 from pacha.field_register.rules import FAR_FROM_OTHER_DEPLOYMENTS_KM
@@ -48,6 +50,7 @@ from pacha.shared_kernel.dtos import (
     Position,
     RestoreFixes,
     SurveyPeriodCheck,
+    VisitView,
 )
 from pacha.shared_kernel.enumerations import (
     CameraEventKind,
@@ -75,6 +78,7 @@ from pacha.shared_kernel.identifiers import (
 from pacha.shared_kernel.values import Interval
 from tests.acceptance.steps.scenario import PENDING, Keyword, Step
 from tests.contract_bindings.field_register.camera_events import event
+from tests.contract_bindings.field_register.epicollect import confirm_all, visit_entry
 from tests.contract_bindings.field_register.scenes import SECOND_COORDINATOR, change
 from tests.support.field_register import (
     COORDINATOR,
@@ -84,12 +88,13 @@ from tests.support.field_register import (
     RegisterWorld,
     new_deployment,
     new_visit,
+    typed_time,
 )
 from tests.support.field_register_reactions import card, failure, hand
 
 FLOWS: Final = frozenset(
-    {"main-create", "main-delete", "main-list", "main-update", "V2", "V10", "V17", "E1", "E2"}
-    | {"E3", "E4", "E5", "E7", "E12", "E13"}
+    {"main-create", "main-delete", "main-list", "main-update", "V2", "V10", "V11", "V17", "E1"}
+    | {"E2", "E3", "E4", "E5", "E7", "E12", "E13"}
 )
 """The flows whose steps this module performs."""
 
@@ -309,6 +314,99 @@ class DeploymentFlows:
     def camera_stays_deployed(self, found: re.Match[str]) -> None:
         """The camera still stands at the station."""
         self.camera_deployed_again(found)
+
+    # V11: a visit typed by hand.
+
+    @_step(
+        Keyword.GIVEN,
+        r'the revision of the camera "(?P<camera>[^"]+)" of 6 May 2026 at the station '
+        r'"(?P<station>[^"]+)" is registered from Epicollect',
+    )
+    def revision_from_epicollect(self, found: re.Match[str]) -> None:
+        """Import from the project a placement of 1 April and the revision of 6 May."""
+        visits = (
+            (VisitAction.PLACEMENT, typed_time(2026, 4, 1, 9, 0)),
+            (VisitAction.REVISION, typed_time(2026, 5, 6, 10, 0)),
+        )
+        self.register.epicollect.add(
+            *(
+                visit_entry(number, action, typed, camera=found["camera"], station=found["station"])
+                for number, (action, typed) in enumerate(visits, start=1)
+            )
+        )
+        self.register.service.confirm_import(COORDINATOR, confirm_all(self.register, frozenset()))
+        self.last = self._deployment_of(found["camera"], found["station"])
+
+    @_step(
+        Keyword.GIVEN,
+        r'on 16 June 2026 the field team revised "[^"]+" and left its card in, but the entry '
+        r"never reached Epicollect",
+    )
+    def entry_never_arrived(self, found: re.Match[str]) -> None:
+        """The project holds no entry of 16 June, so the step arranges nothing."""
+        del found
+
+    @_step(
+        Keyword.WHEN,
+        r'the coordinator adds by hand to the deployment at "[^"]+" a revision on 6 May 2026, '
+        r"with the camera on and no card taken out or put in",
+    )
+    def adds_the_registered_revision(self, found: re.Match[str]) -> None:
+        """Add by hand, at another hour, the revision that the entry already registered."""
+        del found
+        visit = new_visit(VisitAction.REVISION, _local(2026, 5, 6, 15, 0))
+        with pytest.raises(VisitAlreadyRegistered) as raised:
+            self.register.service.add_visit_by_hand(COORDINATOR, self._last(), visit)
+        self.refused = raised.value
+
+    def _visits(self) -> tuple[VisitView, ...]:
+        """Give the visits of the deployment that the scenario placed last, as PACHA shows them."""
+        return self.register.service.get_deployment(COORDINATOR, self._last()).visits
+
+    @_step(Keyword.THEN, r"PACHA says that revision is already registered")
+    def says_already_registered(self, found: re.Match[str]) -> None:
+        """PACHA refused the visit, and the deployment shows the revision of 6 May once."""
+        del found
+        assert isinstance(self.refused, VisitAlreadyRegistered)
+        assert [visit.action for visit in self._visits()] == [
+            VisitAction.PLACEMENT,
+            VisitAction.REVISION,
+        ]
+
+    @_step(Keyword.THEN, r"PACHA saves nothing")
+    def saves_no_visit(self, found: re.Match[str]) -> None:
+        """No visit of the deployment is typed by hand."""
+        del found
+        assert not any(visit.added_by_hand for visit in self._visits())
+
+    @_step(
+        Keyword.WHEN,
+        r"the coordinator adds by hand a revision on 16 June 2026 at 10:00, with the camera on "
+        r"and no card taken out or put in",
+    )
+    def adds_the_missing_revision(self, found: re.Match[str]) -> None:
+        """Add by hand the revision that no entry reported."""
+        del found
+        visit = new_visit(VisitAction.REVISION, _local(2026, 6, 16, 10, 0))
+        self.register.service.add_visit_by_hand(COORDINATOR, self._last(), visit)
+
+    @_step(Keyword.THEN, r"PACHA records the visit, marked as added by hand")
+    def records_by_hand(self, found: re.Match[str]) -> None:
+        """One visit of the three is typed by hand: the revision of 16 June at 10:00."""
+        del found
+        visits = self._visits()
+        (by_hand,) = [visit for visit in visits if visit.added_by_hand]
+        assert (len(visits), by_hand.action) == (3, VisitAction.REVISION)
+        assert by_hand.moment == _local(2026, 6, 16, 10, 0)
+
+    @_step(Keyword.THEN, r'the deployment stays Active, with "(?P<camera>[^"]+)" Deployed')
+    def stays_active(self, found: re.Match[str]) -> None:
+        """The deployment is still Active, and its camera is still out."""
+        del found
+        shown = self.register.service.get_deployment(COORDINATOR, self._last())
+        assert shown.state is DeploymentState.ACTIVE
+        status = self.register.service.get_camera_status(COORDINATOR, shown.camera)
+        assert status.state is CameraState.DEPLOYED
 
     # main-delete
 
