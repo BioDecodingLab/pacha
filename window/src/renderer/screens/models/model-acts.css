@@ -1,0 +1,134 @@
+/*
+ * The two acts on a model's row: the dialog of frame 881:114010, the dialogs of frames
+ * 881:115051 and 881:115398, the line of frame 880:113885 and the buttons in the row (D-1117).
+ * Every colour is a token, so the dark mode follows by itself.
+ */
+
+/* The mapping of a model can be taller than a short window, so the veil scrolls it; `safe` keeps
+   the top edge of a dialog that does not fit. */
+.dialog-veil.model-acts__veil {
+  align-items: safe center;
+}
+
+.model-acts__mapping {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  --dialog-icon-fill: var(--color-estados-exito);
+  --dialog-icon-ink: var(--color-estados-exito-tinta);
+}
+
+/* Frames 881:115051 and 881:115398 put the warning on the amber tile. */
+.model-acts__kept {
+  --dialog-icon-fill: var(--color-estados-aviso-2);
+  --dialog-icon-ink: var(--color-estados-aviso-tinta-2);
+}
+
+.model-acts__note {
+  margin: 0;
+  font: var(--text-cuerpo-14-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+.model-acts__explanation {
+  margin: 0;
+  font: var(--text-cuerpo-15-regular);
+  line-height: 18px;
+  color: var(--color-neutros-tinta-2);
+}
+
+.model-acts__lines-group {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* The header and each line share three columns: the category, an arrow of 16 px and the select.
+   The frame gives the category 200 px, and 170 px leaves the select room for a species, which
+   reads as common name, scientific name and rank (CODING_RULES section 3). */
+.model-acts__header,
+.model-acts__line {
+  display: grid;
+  grid-template-columns: 170px 16px minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+
+.model-acts__header {
+  margin: 0;
+  font: var(--text-etiqueta-13-seminegrita);
+  color: var(--color-neutros-tinta);
+}
+
+.model-acts__header span:last-child {
+  grid-column: 3;
+}
+
+.model-acts__lines {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* The category and the arrow sit at the height of the select's text, as the frame draws them. */
+.model-acts__category {
+  padding-top: 12px;
+  font: var(--text-cuerpo-15-regular);
+  color: var(--color-neutros-tinta);
+  overflow-wrap: anywhere;
+}
+
+.model-acts__arrow {
+  display: inline-flex;
+  width: 16px;
+  height: 16px;
+  margin-top: 14px;
+  color: var(--color-neutros-tinta);
+}
+
+.model-acts__value {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+/* A species' name is long, so the select's value wraps instead of ending in an ellipsis. */
+.model-acts__value .field__value {
+  white-space: normal;
+}
+
+.model-acts__saved {
+  padding-top: 12px;
+  font: var(--text-cuerpo-15-regular);
+  color: var(--color-neutros-tinta);
+}
+
+/* Frame 880:113885 draws the line as wide as its text, so it does not fill the page. */
+.model-acts__removed {
+  width: fit-content;
+  max-width: 100%;
+}
+
+.model-acts__removed:focus-visible {
+  outline: 2px solid var(--color-estados-exito-tinta);
+  outline-offset: 2px;
+}
+
+/* The acts sit side by side and wrap under each other when their column is narrow. */
+.model-acts__row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  align-items: center;
+}
+
+/* Frames 881:115051 and 881:115398 draw «Borrar el modelo» as a text button in red. The red of
+   the frame reaches 3.3:1 on white, under the 4.5:1 of text, so the button takes the dark ink of
+   the error state (D-1106, D-1117). */
+.model-acts__delete .button {
+  --button-ink: var(--color-estados-error-tinta);
+}

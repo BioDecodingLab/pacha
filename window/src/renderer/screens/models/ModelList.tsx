@@ -10,11 +10,14 @@
 import { type ReactNode, useState } from 'react';
 
 import { Badge } from '../../components/Badge.tsx';
+import { Button, ButtonVariant } from '../../components/Button.tsx';
 import { DataTable, Pagination } from '../../components/DataTable.tsx';
 import { EmptyState } from '../../components/EmptyState.tsx';
 import { FilterMenu } from '../../components/FilterMenu.tsx';
 import { Glyph } from '../../components/icons.tsx';
 import { SearchField } from '../../components/TextField.tsx';
+import { DELETION_TEXTS, MAPPING_TEXTS } from './act-texts.ts';
+import { canBeDeleted, fullModelName } from './model-acts.ts';
 import {
   filterModels,
   KIND_ORDER,
@@ -41,15 +44,25 @@ export interface ModelListProps {
   readonly selected: ModelId | undefined;
   /** Called with the identifier of the model that the person chooses. */
   readonly onSelect: (model: ModelId) => void;
+  /** Called with the row whose mapping the person wants to change (UC-28 V4). */
+  readonly onChangeMapping: (model: ModelRow) => void;
+  /** Called with the row whose model the person wants to delete (UC-28 V1). */
+  readonly onDelete: (model: ModelRow) => void;
 }
 
 /**
  * Draws the table of the models with its search and filters.
  *
- * @param props - The models, the chosen one and the handler of a choice.
+ * @param props - The models, the chosen one and the handlers of a choice and of the two acts.
  * @returns The card of the table.
  */
-export function ModelList({ models, selected, onSelect }: ModelListProps): ReactNode {
+export function ModelList({
+  models,
+  selected,
+  onSelect,
+  onChangeMapping,
+  onDelete,
+}: ModelListProps): ReactNode {
   const [text, setText] = useState('');
   const [kinds, setKinds] = useState<readonly ModelKind[]>([]);
   const [states, setStates] = useState<readonly ModelState[]>([]);
@@ -100,7 +113,7 @@ export function ModelList({ models, selected, onSelect }: ModelListProps): React
           {
             key: 'model',
             header: TEXTS.columnModel,
-            width: 280,
+            width: 240,
             render: (row: ModelRow) => (
               // The button's name is its visible text, which holds the model's name, version and
               // kind, so a screen reader and a voice command say what the eye reads (WCAG 2.5.3).
@@ -124,7 +137,7 @@ export function ModelList({ models, selected, onSelect }: ModelListProps): React
           {
             key: 'state',
             header: TEXTS.columnState,
-            width: 170,
+            width: 160,
             render: (row: ModelRow) => (
               <>
                 <Badge tone={STATE_TONES[row.state]} dot>
@@ -137,15 +150,52 @@ export function ModelList({ models, selected, onSelect }: ModelListProps): React
           {
             key: 'origin',
             header: TEXTS.columnOrigin,
-            width: 330,
+            width: 260,
             render: (row: ModelRow) => originText(originOf(row)),
           },
           {
             key: 'weights',
             header: TEXTS.columnWeights,
-            width: 346,
+            width: 150,
             render: (row: ModelRow) =>
               row.weights_retired ? TEXTS.weightsRetired : TEXTS.weightsKept,
+          },
+          {
+            key: 'acts',
+            // Frames 881:115051 and 881:115398 draw the acts in a column of their own after the
+            // weights, without a header.
+            header: TEXTS.columnActs,
+            headerHidden: true,
+            // Wide enough for both acts on one line at 1440 px, so a row keeps its height.
+            width: 318,
+            render: (row: ModelRow) => (
+              <div className="model-acts__row">
+                <Button
+                  variant={ButtonVariant.Text}
+                  icon={<Glyph name="tag" />}
+                  aria-label={MAPPING_TEXTS.rowLabel(fullModelName(row))}
+                  onClick={() => {
+                    onChangeMapping(row);
+                  }}
+                >
+                  {MAPPING_TEXTS.row}
+                </Button>
+                {canBeDeleted(row) ? (
+                  <span className="model-acts__delete">
+                    <Button
+                      variant={ButtonVariant.Text}
+                      icon={<Glyph name="trash" />}
+                      aria-label={DELETION_TEXTS.rowLabel(fullModelName(row))}
+                      onClick={() => {
+                        onDelete(row);
+                      }}
+                    >
+                      {DELETION_TEXTS.row}
+                    </Button>
+                  </span>
+                ) : null}
+              </div>
+            ),
           },
         ]}
         rows={pageRows}
