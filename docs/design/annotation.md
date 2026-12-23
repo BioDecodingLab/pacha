@@ -491,10 +491,10 @@ The values that a Final field took lie in the table `field_of_a_sequence_final_v
 |---|---|
 | `6f1c…a2`, the species field of the deer's track | `b04e…17`, «deer» |
 
-The rows are derived, so a replay of the records in arrival order gives every computer the same rows (C52 of [D-1079](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). No query reads them yet. The following reads will use them, each through its own query, since the rule exists once and no reader may repeat the vote ([D-1046](../decisions.md#technology-of-the-modules)):
+The rows are derived, so a replay of the records in arrival order gives every computer the same rows (C52 of [D-1079](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The following reads take these values, since the rule exists once and no reader may repeat the vote ([D-1046](../decisions.md#technology-of-the-modules)). The code has the second and the third, and the other two wait for their tasks:
 
 - the kind of sequence that a person answers best ([UC-01](../use-cases/UC-01.md) main.2);
-- the species that a survey's Final fields name, which the Field register's `get_survey` and `get_survey_by_name` read through the shared kernel's `AnswerView`;
+- the species that a survey's Final fields name, which the Field register's `get_survey` and `get_survey_by_name` read through `AnswerView.species_at_final` of the shared kernel;
 - the export of the observations ([UC-11](../use-cases/UC-11.md) main.1);
 - the filter that keeps the sequences whose species is Final with a given value.
 
@@ -1837,7 +1837,7 @@ Fourteen queries of UC-05, UC-06, UC-09, UC-20 and UC-42 read Annotation's own f
 
 ## How the export screen reads who shows and which species
 
-Two queries of [UC-11](../use-cases/UC-11.md) belong to Annotation: `count_media_showing_people` (E2.1) and `list_scope_species` (V1.1). `pacha.annotation.scope_reads` holds their two fixed statements over Annotation's own file, and Media's view gives the sequences and the media of the scope through `MediaReads` ([D-1038](../decisions.md#technology-of-the-modules), [D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The enforcement point lets only a coordinator call them, so neither reads a role ([D-190](../decisions.md#phase-2-requirements-september-to-november-2026)). The code decides the following points:
+Two queries of [UC-11](../use-cases/UC-11.md) belong to Annotation: `count_media_showing_people` (E2.1) and `list_scope_species` (V1.1). `pacha.annotation.scope_reads` runs their two fixed statements over Annotation's own file. The second is the kernel's `FINAL_SPECIES`, which `AnswerView.species_at_final` runs too, so a survey and an export name the same species. Media's view gives the sequences and the media of the scope through `MediaReads` ([D-1038](../decisions.md#technology-of-the-modules), [D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The enforcement point lets only a coordinator call them, so neither reads a role ([D-190](../decisions.md#phase-2-requirements-september-to-november-2026)). The code decides the following points:
 
 | Point | What the code does |
 |---|---|

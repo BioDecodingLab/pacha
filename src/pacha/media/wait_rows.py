@@ -1,7 +1,8 @@
 """The reads and the decoding check of the media that the annotation screen shows (UC-02).
 
 The file records.py stands at Pylint's limit of 1,000 lines, so these reads live here.
-``sequence_media`` reads inside ``own.bound()``, and neither function changes anything.
+``sequence_media`` and ``imported_fingerprints`` read inside ``own.bound()``, and no function
+changes anything.
 """
 
 import io
@@ -12,9 +13,11 @@ from uuid import UUID
 from PIL import Image
 
 from pacha.media.readers import iso_media_ends_early
+from pacha.media.restore_rows import find_medium
 from pacha.media.tables import CardMediumRow, MediaRow
 from pacha.shared_kernel.enumerations import MediaKind
 from pacha.shared_kernel.identifiers import MediaId, SequenceId
+from pacha.shared_kernel.values import Fingerprint
 
 STORE_FLOOR_BYTES: Final = 2 * 1024**3
 """The 2 GB that the local store keeps free, which no batch's media may use (CE-3, D-593)."""
@@ -45,6 +48,27 @@ def sequence_media(sequences: Collection[SequenceId]) -> list[tuple[SequenceId, 
         (SequenceId(UUID(str(row[0]))), MediaId(UUID(str(row[1]))), int(str(row[2])))
         for row in found
     ]
+
+
+def imported_fingerprints(medium: MediaId) -> frozenset[Fingerprint]:
+    """Give the SHA-256 of each file that the cloud store may hold for a card's medium.
+
+    A photo with GPS has two such files: a coordinator receives its original, and any other
+    member its copy without GPS (D-354, D-881).
+
+    Args:
+        medium: The medium.
+
+    Returns:
+        The fingerprint that the import recorded for the original and, for a photo with GPS, the
+        one of its members' copy (D-584); none for a medium that no card brought.
+    """
+    found = find_medium(medium)
+    if found is None:
+        return frozenset()
+    card_medium, row = found
+    texts = (row.fingerprint, card_medium.shared_copy_fingerprint)
+    return frozenset(Fingerprint(text) for text in texts if text is not None)
 
 
 def decodes(content: bytes, kind: MediaKind) -> bool:

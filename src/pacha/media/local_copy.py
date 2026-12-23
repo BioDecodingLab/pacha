@@ -27,13 +27,13 @@ from typing import TYPE_CHECKING, Final, cast
 import pi_heif
 from PIL import Image, ImageOps, UnidentifiedImageError
 
-from pacha.media.adapters import MediumPaths
 from pacha.media.assignment_media import access_lost_here, fits_above_floor
 from pacha.media.card_files import MediaDigests
 from pacha.media.domain import BroughtPhoto
 from pacha.media.ports import MediaPorts
 from pacha.media.reactions import BROUGHT_BY, REFERENCE_PHOTO
 from pacha.media.records import RecordWriter
+from pacha.media.store_paths import MediumPaths
 from pacha.media.tables import BroughtPhotoRow, CardMediumRow, MediaRow, RowRecordRow
 from pacha.shared_kernel.enumerations import FileState, FolderKind, MediaKind
 from pacha.shared_kernel.files import OwnRows

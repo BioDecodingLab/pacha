@@ -10,6 +10,7 @@ record files derive on every computer (QA-4).
 
 import csv
 import datetime as dt
+import hashlib
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -18,12 +19,14 @@ from typing import Final
 
 import frictionless
 
+from pacha.media.domain import CardMedium
 from pacha.shared_kernel import dtos, enumerations
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
     BatchId,
     FieldOfASequenceId,
+    MediaId,
     ObservationFieldId,
     PartitionLockId,
     PersonId,
@@ -32,6 +35,7 @@ from pacha.shared_kernel.identifiers import (
     TrackId,
 )
 from pacha.shared_kernel.records import new_record_id
+from pacha.shared_kernel.values import Fingerprint
 from pacha.shared_kernel.views import OwnerFile
 from pacha.synchronisation.domain import folder_name_of
 from tests.support.field_register import camera_details, new_deployment, new_visit
@@ -118,10 +122,11 @@ def test_five_computers_run_the_main_journey_and_derive_the_same_state(
         founder = _found_the_organisation(computers)
         members = _sign_up_the_members(computers, founder, tmp_path)
         survey = _register_a_visit(founder)
-        _import_the_card(founder, tmp_path / "cards" / _CARD)
+        photos = _import_the_card(founder, tmp_path / "cards" / _CARD)
         field = _observation_type(founder)
         _cut_one_batch(founder, survey, field, enumerations.BatchKind.ANNOTATION)
         founder.synchronise()
+        _open_the_uploaded_photos(founder, [members["nadia"], members["olga"]], photos)
         _annotate([members[name] for name in _ANNOTATORS], field)
         founder.synchronise()
         _cut_one_batch(founder, survey, field, enumerations.BatchKind.REVIEW)
@@ -130,6 +135,7 @@ def test_five_computers_run_the_main_journey_and_derive_the_same_state(
         _converge(founder, list(members.values()))
 
         assert _state_of(members["olga"], doubtful) is enumerations.FieldState.FINAL
+        _read_the_survey_to_export(founder, survey)
         package = _export_the_survey(founder, survey, tmp_path / "export")
         _check_package(package)
         _converge(founder, list(members.values()))
@@ -329,17 +335,17 @@ def _register_a_visit(founder: _Member) -> SurveyId:
     return survey
 
 
-def _import_the_card(founder: _Member, card: Path) -> None:
-    """Write an invented card of three bursts and import it into the visit (UC-14)."""
+def _import_the_card(founder: _Member, card: Path) -> dict[MediaId, bytes]:
+    """Write an invented card of three bursts, import it, and give each photo's bytes (UC-14)."""
     (card / "DCIM").mkdir(parents=True)
     first = dt.datetime.now(dt.UTC).replace(hour=10, minute=0, second=0, microsecond=0)
     first -= dt.timedelta(days=10)
-    number = 0
+    photos: dict[MediaId, bytes] = {}
     for minutes in _BURSTS:
         for second in (0, 10):
-            number += 1
-            taken = first + dt.timedelta(minutes=minutes, seconds=second)
-            (card / "DCIM" / f"IMG_{number:04}.JPG").write_bytes(jpeg(taken))
+            photo = jpeg(first + dt.timedelta(minutes=minutes, seconds=second))
+            photos[CardMedium.id_of(Fingerprint(hashlib.sha256(photo).hexdigest()))] = photo
+            (card / "DCIM" / f"IMG_{len(photos):04}.JPG").write_bytes(photo)
     deployments = founder.call(
         "list_deployments",
         member=founder.person,
@@ -379,6 +385,31 @@ def _import_the_card(founder: _Member, card: Path) -> None:
     assert isinstance(imported, dtos.CardImportResult)
     assert (imported.media_recorded, imported.media_copied, imported.sequence_count) == (6, 6, 3)
     assert imported.unverified_files == ()
+    return photos
+
+
+def _open_the_uploaded_photos(
+    founder: _Member, readers: Sequence[_Member], photos: Mapping[MediaId, bytes]
+) -> None:
+    """Open every photo of the card on computers that never held it (UC-02 E1.1, UC-16 E1.1).
+
+    No reader took the batch yet, so no local store holds a copy, and each photo comes from the
+    place in the shared folder where the founder's upload put it (D-227).
+    """
+    tasks = founder.computer.finished_work(founder.person, awaited=enumerations.TaskKind.UPLOAD)
+    uploads = [task.state for task in tasks if task.kind is enumerations.TaskKind.UPLOAD]
+    assert uploads == [enumerations.TaskState.FINISHED]
+    imported = [
+        dtos.MediaFile(
+            medium=medium, kind=enumerations.MediaKind.STILL, content=content, opens=True
+        )
+        for medium, content in photos.items()
+    ]
+    for reader in readers:
+        reader.synchronise()
+        assert [
+            reader.call("get_medium", member=reader.person, medium=medium) for medium in photos
+        ] == imported
 
 
 def _observation_type(founder: _Member) -> _Field:
@@ -568,6 +599,16 @@ def _state_of(member: _Member, field: FieldOfASequenceId) -> enumerations.FieldS
     view = member.call("get_answered_field", member=member.person, field_of_a_sequence=field)
     assert isinstance(view, dtos.AnsweredFieldView)
     return view.outcome.state
+
+
+def _read_the_survey_to_export(founder: _Member, survey: SurveyId) -> None:
+    """Read the contributors and the design that the export form shows (UC-11 main.1)."""
+    detail = founder.call("get_survey", member=founder.person, survey=survey)
+    assert isinstance(detail, dtos.SurveyDetail)
+    assert [contributor.name for contributor in detail.contributors] == [_ORGANISATION]
+    assert detail.design is enumerations.SamplingDesign.SYSTEMATIC_RANDOM
+    # The annotators answered the observation type alone, so no Final field names a species.
+    assert detail.species == ()
 
 
 def _export_the_survey(founder: _Member, survey: SurveyId, destination: Path) -> Path:

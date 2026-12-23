@@ -4,10 +4,13 @@
 keeps the project's client app in the secure store (D-677), and ``FolderClientApp`` keeps it in
 the coordinators' folder (D-354). ``OwnFileReads`` gives the Epicollect adapter what the register's
 own file holds: the connected project, the saved mapping, the stations and the cameras' labels.
+``AnnotationWork`` and ``SurveySpecies`` give the register what Annotation holds of a deployment
+and of a survey, through the owners' views (D-1038).
 Each adapter serves one protocol, and a test plugs a fake in behind the same protocol (C12 of
 D-1066).
 """
 
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Final
@@ -18,22 +21,25 @@ from pacha.field_register.client_apps import (
     FolderFiles,
     KeyringClientApp,
 )
-from pacha.field_register.domain import MappedQuestion, Station
+from pacha.field_register.domain import MappedQuestion, Station, Survey
 from pacha.field_register.epicollect import EPICOLLECT_SERVER, EpicollectProject, EpicollectServer
 from pacha.field_register.epicollect_replies import SavedMapping
 from pacha.field_register.records import entity_of
+from pacha.field_register.rules import shown_period
 from pacha.field_register.tables import (
     CameraRow,
     CameraSpellingRow,
     EpicollectConnectionRow,
     MappedQuestionRow,
     StationRow,
+    SurveyDeploymentsRow,
+    SurveyRow,
 )
-from pacha.shared_kernel.dtos import OpenBatchHold, SequenceStateCount
+from pacha.shared_kernel.dtos import ExportScope, OpenBatchHold, SequenceStateCount
 from pacha.shared_kernel.enumerations import EpicollectConnectionState
 from pacha.shared_kernel.files import OwnRows
-from pacha.shared_kernel.identifiers import CameraId, DeploymentId
-from pacha.shared_kernel.views import AnswerView, BatchView, SequenceView
+from pacha.shared_kernel.identifiers import CameraId, DeploymentId, SurveyId
+from pacha.shared_kernel.views import AnswerView, BatchView, MediaView, SequenceView
 
 
 class OwnFileReads:
@@ -131,6 +137,52 @@ class AnnotationWork:
     def open_batch_holds(self, deployment: DeploymentId) -> list[OpenBatchHold]:
         """Count, for each open batch, the deployment's sequences that it holds."""
         return self._batches.open_batch_holds(deployment)
+
+
+class SurveySpecies:
+    """Gives the species of a survey's fields at Final, which three modules' files tell together.
+
+    The register's own file gives the survey's deployments and period, Media's view the sequences
+    of the media taken there, and Annotation's view the species that their Final fields name. No
+    view can join the three, since each one reads its own module's file (D-1038, D-1057).
+    """
+
+    def __init__(self, own: OwnRows, media: MediaView, answers: AnswerView) -> None:
+        """Keep the register's own file and the two views.
+
+        Args:
+            own: The file, which only the Field register writes (D-1057).
+            media: The view of the media and of their sequences.
+            answers: The view of the answers and of the fields that they made Final.
+        """
+        self._own = own
+        self._media = media
+        self._answers = answers
+
+    def species_at_final(self, survey: SurveyId) -> list[str]:
+        """Give the species that the Final fields of a survey's sequences name, to date (D-607).
+
+        A sequence counts through its media taken inside the survey's own period, both days
+        included, since a deployment may belong to a second survey with other days (D-609).
+
+        Args:
+            survey: The survey, which the register holds.
+
+        Returns:
+            The scientific name of each species, once, in alphabetical order.
+        """
+        with self._own.bound():
+            found = entity_of(Survey, SurveyRow.get_by_id(str(survey)))
+            links = SurveyDeploymentsRow.select().where(SurveyDeploymentsRow.survey == str(survey))
+            # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+            grouped = frozenset(DeploymentId(uuid.UUID(link.deployment)) for link in links)
+        # The scope names the deployments one by one, because a scope that named a deleted survey
+        # would reach none of them. A coordinator still opens that survey, and its species then
+        # agree with the deployments and trap-nights beside them (UC-35 V2, D-390).
+        scope = ExportScope(
+            surveys=frozenset(), deployments=grouped, period=shown_period(found.period)
+        )
+        return self._answers.species_at_final(self._media.sequences_in_scope(scope))
 
 
 @dataclass(frozen=True)

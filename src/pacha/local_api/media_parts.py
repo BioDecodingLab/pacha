@@ -70,8 +70,9 @@ def media_wiring(parts: ComposedModule) -> MediaService:
     """
     organisations = OrganisationView(OwnerFile.of(parts.folder, Module.SYNCHRONISATION))
     register = OwnerFile.of(parts.folder, Module.FIELD_REGISTER)
-    store = MEDIA_ADAPTERS.media_store(parts.folder / MEDIA_STORE_FOLDER, recorded_paths(parts.own))
-    cloud = SignedInMediaCloud(parts.rclone, parts.exchange.folders)
+    paths = recorded_paths(parts.own)
+    store = MEDIA_ADAPTERS.media_store(parts.folder / MEDIA_STORE_FOLDER, paths)
+    cloud = SignedInMediaCloud(parts.rclone, parts.exchange.folders, paths)
     ports = MediaPorts(
         outbox=HandingOutbox(parts.outbox, parts.bus),
         clock=parts.clock,

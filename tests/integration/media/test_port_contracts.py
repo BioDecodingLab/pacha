@@ -14,8 +14,9 @@ from typing import Protocol
 
 import pytest
 
-from pacha.media.adapters import CardFolder, LocalMediaStore, store_path
+from pacha.media.adapters import CardFolder, LocalMediaStore
 from pacha.media.ports import MediaStore, SourceFolder
+from pacha.media.store_paths import store_path
 from pacha.shared_kernel.enumerations import CardProblem, MediaKind
 from pacha.shared_kernel.identifiers import MediaId
 from tests.support.media import FakeMediaStore, FakeSourceFolder

@@ -108,6 +108,22 @@ def _light(scene: _Scene, medium: uuid.UUID) -> None:
     )
 
 
+def test_a_period_cuts_each_deployment_at_the_midnights_of_its_own_clock(scene: _Scene) -> None:
+    # The person's medium keeps the season's offset of -5 hours, where 03:00 UTC on 13 March is
+    # 22:00 of 12 March. The other deployment writes its times 9 hours ahead of UTC, where 16:00
+    # UTC on 11 March is 01:00 of 12 March. No single offset puts both on that day.
+    late = dt.datetime(2025, 3, 13, 3, 0, tzinfo=dt.UTC)
+    early = dt.datetime(2025, 3, 11, 16, 0, tzinfo=dt.UTC)
+    west_medium = SEASON.media[SEASON.silent][0]
+    ahead = dt.timedelta(hours=9)
+    update(scene.files, Module.FIELD_REGISTER, "deployment", WEST, utc_offset=ahead)
+    update(scene.files, Module.MEDIA, "card_medium", PERSON_MEDIUM, timestamp=late)
+    update(scene.files, Module.MEDIA, "card_medium", west_medium, timestamp=early)
+    _light(scene, west_medium)
+
+    assert _count(scene, _on(_PERSON_DAY)) == 2
+
+
 @pytest.mark.parametrize("state", [FileState.IN_THE_RECYCLE_BIN, FileState.ERASED])
 def test_a_medium_without_its_file_is_no_medium_that_shows_a_person(
     scene: _Scene, state: FileState

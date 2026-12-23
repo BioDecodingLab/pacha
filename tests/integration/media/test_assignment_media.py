@@ -23,7 +23,7 @@ import pytest
 
 from pacha.desktop_shell.domain import BackgroundTask
 from pacha.media import records, restore_rows
-from pacha.media.adapters import LocalMediaStore
+from pacha.media.adapters import LocalMediaStore, recorded_paths
 from pacha.media.assignment_media import AssignmentMedia
 from pacha.media.backup_destination import MEDIA_FOLDER
 from pacha.media.cloud_store import RcloneCloudStore
@@ -69,7 +69,7 @@ from pacha.shared_kernel.identifiers import (
 )
 from pacha.shared_kernel.records import Record, Verdict, make_record
 from pacha.synchronisation.adapters.rclone import RcloneControl, RcloneDaemon
-from tests.support.backup_places import silent_rclone_control
+from tests.support.backup_places import no_recorded_path, silent_rclone_control
 from tests.support.bus import History, Waiting
 from tests.support.fake_people import FakePeople
 from tests.support.media import FakeAssignments, FakeComputers
@@ -192,7 +192,13 @@ class Holder:
 
     def shared_file(self, medium: MediaId) -> Path:
         """Give the place of a medium's file in the shared folder."""
-        return self.shared / MEDIA_FOLDER / str(medium)
+        return self.file_under(self.shared, medium)
+
+    def file_under(self, folder: Path, medium: MediaId) -> Path:
+        """Give the place of a medium's file in a folder of the store, as the upload has it."""
+        path = recorded_paths(self.world.own)(medium)
+        assert path is not None, "the card's import recorded a path for each of its media"
+        return folder / MEDIA_FOLDER / path
 
     def _downloads(self) -> list[BackgroundTask]:
         return [task for task in self.world.tasks() if task.kind is TaskKind.DOWNLOAD]
@@ -216,7 +222,8 @@ def holder(tmp_path: Path, control: RcloneControl) -> Iterator[Holder]:
         world.import_card(CARD)
         shared = tmp_path / "cloud" / "shared"
         shared.mkdir(parents=True)
-        cloud = RcloneCloudStore(control, {FolderKind.SHARED_FOLDER: str(shared)})
+        paths = recorded_paths(world.own)
+        cloud = RcloneCloudStore(control, {FolderKind.SHARED_FOLDER: str(shared)}, paths)
         rows = world.card_media()
         # The shared folder holds the members' copy of the photo with GPS (D-354, D-881).
         media = {
@@ -230,7 +237,7 @@ def holder(tmp_path: Path, control: RcloneControl) -> Iterator[Holder]:
         sequences = {SequenceId(uuid.UUID(r.sequence)) for r in rows}
         assignments = FakeAssignments(batches={BATCH: sequences})
         store = tmp_path / "laptop" / "media"
-        laptop = LocalMediaStore(store, lambda medium: _path(world.own, medium))
+        laptop = LocalMediaStore(store, paths)
         world.ports = dataclasses.replace(
             world.ports, key=HIS_COMPUTER, store=laptop, cloud=cloud, assignments=assignments
         )
@@ -242,12 +249,6 @@ def _shared_file(original: bytes, *, gps: bool) -> bytes:
     copy = shared_copy_of(original) if gps else original
     assert copy is not None, "the card's photo with GPS is a JPEG, which has a members' copy"
     return copy
-
-
-def _path(own: OwnRows, medium: MediaId) -> PurePosixPath | None:
-    with own.bound():
-        row = CardMediumRow.get_or_none(CardMediumRow.id == str(medium))
-    return None if row is None else PurePosixPath(row.store_path)
 
 
 def test_his_counted_take_brings_the_media_and_their_end_removes_them(holder: Holder) -> None:
@@ -424,7 +425,7 @@ def test_an_update_that_replaces_media_s_tables_still_removes_the_files_at_the_e
         assert updated.outcome is TablesOutcome.REPLACED
         _replay(updated, [*holder.world.outbox.appended, *holder.takes])
         holder.end_assignment()
-        laptop = LocalMediaStore(holder.store, lambda medium: _path(updated, medium))
+        laptop = LocalMediaStore(holder.store, recorded_paths(updated))
         ports = dataclasses.replace(holder.world.ports, store=laptop)
         AssignmentMedia(updated, ports, holder.in_store).prepare()
 
@@ -544,7 +545,7 @@ class _StoreThatLosesTheRows(RcloneCloudStore):
     def __init__(
         self, control: RcloneControl, folders: dict[FolderKind, str], own: OwnRows
     ) -> None:
-        super().__init__(control, folders)
+        super().__init__(control, folders, recorded_paths(own))
         self._own = own
 
     def fetch(self, medium: MediaId) -> bytes:
@@ -609,6 +610,7 @@ def coordinators(holder: Holder, control: RcloneControl, tmp_path: Path) -> Coor
     store = RcloneCloudStore(
         control,
         {FolderKind.SHARED_FOLDER: str(holder.shared), FolderKind.COORDINATORS_FOLDER: str(folder)},
+        recorded_paths(holder.world.own),
     )
     for row in holder.world.card_media():
         if row.carries_gps:
@@ -666,7 +668,7 @@ def test_a_download_that_fits_leaves_a_mark_that_the_check_took_over_from_a_down
 ) -> None:
     holder = coordinators.holder
     gps = _photo_with_gps(holder)
-    original = coordinators.folder / MEDIA_FOLDER / str(gps)
+    original = holder.file_under(coordinators.folder, gps)
     original.write_bytes(b"an original with GPS from elsewhere")
     holder.shared_file(gps).write_bytes(b"a copy with GPS from elsewhere")
     coordinators.take()
@@ -817,7 +819,8 @@ def test_a_silent_cloud_store_fails_the_download_and_stops_the_run_until_the_nex
 
 def _silent_cloud(shared: Path) -> RcloneCloudStore:
     """Point a cloud store at a remote control that no longer answers, as an outage leaves it."""
-    return RcloneCloudStore(silent_rclone_control(), {FolderKind.SHARED_FOLDER: str(shared)})
+    folders = {FolderKind.SHARED_FOLDER: str(shared)}
+    return RcloneCloudStore(silent_rclone_control(), folders, no_recorded_path)
 
 
 def test_a_cancel_stops_the_download_after_its_file_and_the_next_run_brings_the_rest(
@@ -832,7 +835,7 @@ def test_a_cancel_stops_the_download_after_its_file_and_the_next_run_brings_the_
     assert len(holder.stored()) == 1
     assert holder.downloads() == [TaskState.CANCELLED]
 
-    holder.use(store=LocalMediaStore(holder.store, lambda medium: _path(holder.world.own, medium)))
+    holder.use(store=LocalMediaStore(holder.store, recorded_paths(holder.world.own)))
     holder.prepare()
 
     assert holder.stored() == holder.media
@@ -908,7 +911,7 @@ class _NearlyFull(LocalMediaStore):
     """A local store whose volume reports a fixed free room, as a nearly full disk does."""
 
     def __init__(self, holder: Holder, free: int) -> None:
-        super().__init__(holder.store, lambda medium: _path(holder.world.own, medium))
+        super().__init__(holder.store, recorded_paths(holder.world.own))
         self._free = free
 
     def free_space(self) -> int:
@@ -919,7 +922,7 @@ class _CancelsAtTheFirstFile(LocalMediaStore):
     """A local store whose holder cancels the download once its first file arrives (UC-50 V1)."""
 
     def __init__(self, holder: Holder) -> None:
-        super().__init__(holder.store, lambda medium: _path(holder.world.own, medium))
+        super().__init__(holder.store, recorded_paths(holder.world.own))
         self._holder = holder
         self._cancelled = False
 

@@ -2270,7 +2270,8 @@ class MediaService:
         Effects outside PACHA's files:
             Reads the file of the medium from the local store, and fetches it again from the cloud
             store when this computer holds none (UC-02 E1.1).
-            Fetches the file again from the cloud store (UC-02 E1.1).
+            Fetches the file again from the cloud store when this computer's copy does not open
+            (UC-02 E1.1).
 
         Args:
             member: A person with this identifier exists in the organisation (UC-02 pre).
@@ -2283,7 +2284,9 @@ class MediaService:
             kind: still or clip (C5.kind), absent when the file is not shown.
             content: the file read from this computer, or fetched again from the cloud store; absent
                 for a file in the recycle bin shown to a non-coordinator, and for an erased file
-                (UC-02 E14.1; D-956, D-968, D-1012).
+                (UC-02 E14.1; D-956, D-968, D-1012). Absent too when this computer holds no file
+                and the cloud store lacks it, does not answer or holds another file in its place
+                (UC-02 E1.1, E3; UC-10 E20.1).
             opens: true when a reader decodes the file (UC-02 E1.1).
 
         Raises:
@@ -2304,10 +2307,13 @@ class MediaService:
         ):
             return MediaFile(medium=medium, kind=None, content=None, opens=False)
         kind = MediaKind(found[1].kind)
-        store = self._ports.store
-        # A file that this computer lacks comes again from the cloud store (UC-02 E1.1).
-        content = store.read(medium) if store.holds(medium) else self._ports.cloud.fetch(medium)
-        return MediaFile(medium=medium, kind=kind, content=content, opens=decodes(content, kind))
+        try:
+            return self._file_to_show(medium, kind)
+        except ConnectionError:
+            # The window marks a photo that does not open, so a silent cloud store reaches the
+            # screen as such a photo and never as a failed request (B1; UC-02 E1.1).
+            here = self._local_copy(medium)
+            return MediaFile(medium=medium, kind=kind, content=here, opens=False)
 
     def get_preparation_progress(
         self, annotator: PersonId, sequence: SequenceId
@@ -4509,25 +4515,67 @@ class MediaService:
         self._append_repairs(member, [medium] if fails else [], "send_track_to_repair")
 
     def _opens(self, medium: MediaId, kind: MediaKind) -> bool:
-        """Tell whether a reader decodes a medium's file, fetched again when this copy fails.
+        """Tell whether the file that the screen shows for a medium opens (UC-02 E1.1).
+
+        The repair asks the reader of get_medium, so a photo that the screen marks as one that
+        does not open is never refused for repair as one that opens (P4: «still fails to open
+        even after PACHA fetched it again»).
+
+        Raises:
+            ConnectionError: The cloud store does not answer, so nobody knows whether it opens.
+        """
+        return self._file_to_show(medium, kind).opens
+
+    def _file_to_show(self, medium: MediaId, kind: MediaKind) -> MediaFile:
+        """Read a medium's file from this computer, or fetch it again when that copy fails.
 
         A copy on this computer that decodes ends the read. A copy that is missing or does not
-        decode comes again from the cloud store, so a damaged copy here never marks a photo whose
-        cloud copy is whole (UC-02 E1.1; P4: «still fails to open even after PACHA fetched it
-        again»). A file that the cloud store lacks does not open.
+        decode comes again from the cloud store, so a damaged copy here never hides a photo whose
+        cloud copy is whole (UC-02 E1.1).
+
+        Returns:
+            The file, and whether it opens. When the cloud store gives no file of the medium, the
+            damaged copy of this computer stays the content, and a missing one leaves none.
+
+        Raises:
+            ConnectionError: No copy here decodes, and the cloud store does not answer.
+        """
+        here = self._local_copy(medium)
+        if here is not None and decodes(here, kind):
+            return MediaFile(medium=medium, kind=kind, content=here, opens=True)
+        fetched = self._cloud_copy(medium)
+        if fetched is None:
+            return MediaFile(medium=medium, kind=kind, content=here, opens=False)
+        return MediaFile(medium=medium, kind=kind, content=fetched, opens=decodes(fetched, kind))
+
+    def _local_copy(self, medium: MediaId) -> bytes | None:
+        """Read a medium's file from this computer, or give None when it holds none."""
+        with suppress(FileNotFoundError):
+            return self._ports.store.read(medium)
+        return None
+
+    def _cloud_copy(self, medium: MediaId) -> bytes | None:
+        """Fetch a medium's file from the cloud store, as long as it is the one imported.
+
+        Anyone with edit rights on the shared folder can put another photo in the file's place.
+        The upload of a second file with the same card folder and name replaces the first file
+        too. Neither may show as the medium's, because the annotator would answer from another
+        photo (UC-10 E20.1, D-584).
+
+        Returns:
+            The file's bytes, or None when the cloud store holds no file of the medium or one
+            that fits no fingerprint of its import.
 
         Raises:
             ConnectionError: The cloud store does not answer.
         """
-        store = self._ports.store
-        with suppress(FileNotFoundError):
-            if store.holds(medium) and decodes(store.read(medium), kind):
-                return True
         try:
             content = self._ports.cloud.fetch(medium)
         except FileNotFoundError:
-            return False
-        return decodes(content, kind)
+            return None
+        with self._own.bound():
+            fingerprints = wait_rows.imported_fingerprints(medium)
+        return content if MediaDigests.of(content).fingerprint in fingerprints else None
 
     def _append_repairs(self, member: PersonId, media: list[MediaId], act: str) -> None:
         """Record each medium as unreadable since one instant, which all of them share.
@@ -4793,11 +4841,15 @@ class MediaService:
 
         Returns:
             The file's bytes, or None when neither store holds the file.
+
+        Raises:
+            ConnectionError: This computer holds no file, and the cloud store does not answer.
         """
-        with suppress(FileNotFoundError):
-            return self._ports.store.read(medium)
+        here = self._local_copy(medium)
+        if here is not None:
+            return here
         # A medium that this computer does not hold comes from the cloud store («sin copia
-        # local», D-969); _refuse_without_cloud already found the cloud store answering.
+        # local», D-969).
         with suppress(FileNotFoundError):
             return self._ports.cloud.fetch(medium)
         return None

@@ -13,15 +13,17 @@ from pathlib import Path
 
 import pytest
 
+from pacha.media.adapters import recorded_paths
 from pacha.media.backup_destination import MEDIA_FOLDER
 from pacha.media.cloud_store import RcloneCloudStore
 from pacha.media.store_check import StoreCheck
+from pacha.media.store_paths import MediumPaths
 from pacha.media.store_rules import StoreProblem
 from pacha.shared_kernel.enumerations import FileState, FolderKind
 from pacha.shared_kernel.identifiers import MediaId
 from pacha.synchronisation.adapters.rclone import RcloneControl, RcloneDaemon
 from pacha.synchronisation.ports import CloudStoreUnreachableError
-from tests.support.backup_places import silent_rclone_control
+from tests.support.backup_places import no_recorded_path, silent_rclone_control
 from tests.support.media_samples import photo
 from tests.support.restores import RestoreScene, restore_scene_in
 from tests.support.store_check import StoreScene
@@ -46,11 +48,22 @@ def folders(tmp_path: Path) -> dict[FolderKind, Path]:
     return made
 
 
-def _store(control: RcloneControl, folders: dict[FolderKind, Path]) -> RcloneCloudStore:
-    return RcloneCloudStore(control, {kind: str(root) for kind, root in folders.items()})
+def _store(
+    control: RcloneControl,
+    folders: dict[FolderKind, Path],
+    paths: MediumPaths = no_recorded_path,
+) -> RcloneCloudStore:
+    return RcloneCloudStore(control, {kind: str(root) for kind, root in folders.items()}, paths)
 
 
-def test_a_listing_gives_each_files_sha_256_and_the_medium_its_name_gives(
+def _uploaded(shared: Path, scene: StoreScene, name: str) -> Path:
+    """Give the place of a card file's copy in the shared folder, where the upload puts it."""
+    path = recorded_paths(scene.world.own)(scene.medium(name))
+    assert path is not None, "the scene's import recorded a path for each of its media"
+    return shared / MEDIA_FOLDER / path
+
+
+def test_a_listing_gives_each_files_name_and_sha_256(
     control: RcloneControl, folders: dict[FolderKind, Path]
 ) -> None:
     store = _store(control, folders)
@@ -60,10 +73,10 @@ def test_a_listing_gives_each_files_sha_256_and_the_medium_its_name_gives(
 
     listed = store.listing(SHARED)
 
-    assert [(found.name, found.medium, found.sha256) for found in listed] == sorted(
+    assert [(found.name, found.sha256) for found in listed] == sorted(
         [
-            (str(medium), medium, hashlib.sha256(content).hexdigest()),
-            ("puma.jpg", None, hashlib.sha256(b"a puma").hexdigest()),
+            (str(medium), hashlib.sha256(content).hexdigest()),
+            ("puma.jpg", hashlib.sha256(b"a puma").hexdigest()),
         ]
     )
 
@@ -77,7 +90,7 @@ def test_a_listing_reaches_the_files_of_a_folder_below_the_media_folder(
 
     listed = _store(control, folders).listing(COORDINATORS)
 
-    assert [(found.name, found.medium) for found in listed] == [("CAM03_R1/IMG_0001.JPG", None)]
+    assert [found.name for found in listed] == ["CAM03_R1/IMG_0001.JPG"]
 
 
 def test_a_folder_without_a_media_folder_lists_no_file(
@@ -98,7 +111,7 @@ def test_a_store_that_does_not_answer_lists_nothing_and_says_so(
 def test_a_folder_that_this_computer_does_not_reach_cannot_be_listed(
     control: RcloneControl, folders: dict[FolderKind, Path]
 ) -> None:
-    store = RcloneCloudStore(control, {SHARED: str(folders[SHARED])})
+    store = RcloneCloudStore(control, {SHARED: str(folders[SHARED])}, no_recorded_path)
 
     with pytest.raises(PermissionError):
         store.listing(COORDINATORS)
@@ -135,12 +148,12 @@ def restore(tmp_path: Path) -> Iterator[RestoreScene]:
 def test_the_check_marks_an_altered_file_and_reports_a_planted_one_over_rclone(
     control: RcloneControl, folders: dict[FolderKind, Path], restore: RestoreScene
 ) -> None:
-    store = _store(control, folders)
     scene = StoreScene.over(restore.world)
+    store = _store(control, folders, recorded_paths(scene.world.own))
     scene.upload(store)
     scene.record_whole()
-    altered = scene.medium("IMG_0002.JPG")
-    (folders[SHARED] / MEDIA_FOLDER / str(altered)).write_bytes(b"a puma from elsewhere")
+    altered = _uploaded(folders[SHARED], scene, "IMG_0002.JPG")
+    altered.write_bytes(b"a puma from elsewhere")
     (folders[SHARED] / MEDIA_FOLDER / "puma.jpg").write_bytes(b"a puma")
     ports = dataclasses.replace(scene.world.ports, cloud=store)
     check = StoreCheck(scene.world.own, ports, store, scene.in_store, scene.notices)
@@ -152,19 +165,20 @@ def test_the_check_marks_an_altered_file_and_reports_a_planted_one_over_rclone(
     assert {scene.state(name) for name in scene.files if name != "IMG_0002.JPG"} == {
         FileState.AVAILABLE
     }
-    assert scene.findings() == [("Altered", str(altered)), ("Planted", "puma.jpg")]
+    named = altered.relative_to(folders[SHARED] / MEDIA_FOLDER).as_posix()
+    assert scene.findings() == [("Altered", named), ("Planted", "puma.jpg")]
     assert (folders[SHARED] / MEDIA_FOLDER / "puma.jpg").exists()
 
 
 def test_the_check_deletes_the_file_of_an_erased_medium_that_came_back_over_rclone(
     control: RcloneControl, folders: dict[FolderKind, Path], restore: RestoreScene
 ) -> None:
-    store = _store(control, folders)
     scene = StoreScene.over(restore.world)
+    store = _store(control, folders, recorded_paths(scene.world.own))
     scene.upload(store)
     scene.record_whole()
     restore.set_state("IMG_0002.JPG", FileState.ERASED)
-    returned = folders[SHARED] / MEDIA_FOLDER / str(scene.medium("IMG_0002.JPG"))
+    returned = _uploaded(folders[SHARED], scene, "IMG_0002.JPG")
     assert returned.exists()
     ports = dataclasses.replace(scene.world.ports, cloud=store)
 
@@ -202,11 +216,13 @@ def test_the_check_marks_nothing_when_the_media_listing_fails_while_the_store_an
     control: RcloneControl, folders: dict[FolderKind, Path], restore: RestoreScene
 ) -> None:
     scene = StoreScene.over(restore.world)
-    scene.upload(_store(control, folders))
+    paths = recorded_paths(scene.world.own)
+    scene.upload(_store(control, folders, paths))
     scene.record_whole()
     failing = RcloneCloudStore(
         _ControlThatFailsTheMediaListing(control),
         {kind: str(root) for kind, root in folders.items()},
+        paths,
     )
     ports = dataclasses.replace(scene.world.ports, cloud=failing)
 

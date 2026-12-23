@@ -8,7 +8,7 @@ function over values, so a test checks it without a file or a store. The runner 
 
 from collections.abc import Mapping, Sequence
 from collections.abc import Set as AbstractSet
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from enum import StrEnum
 from typing import Final
 
@@ -80,6 +80,25 @@ class Checked:
     marked: bool
     store_path: str | None = None
 
+    @property
+    def name_in_store(self) -> str:
+        """The one name under which the upload, a restore and a download know the file (D-227)."""
+        return str(self.medium.id) if self.store_path is None else self.store_path
+
+    @property
+    def recognised_names(self) -> frozenset[str]:
+        """Every name under which the check takes a file for this medium's.
+
+        The store should hold no file of an erased medium, whatever its name. A backup place
+        names each file by its medium's identifier and holds an erased one until the next backup
+        there, so a copy that someone brings from it returns under that name (UC-10 E20.1,
+        D-956). The file of any other medium counts only at the one name where every computer
+        looks for it.
+        """
+        if self.medium.file_state is FileState.ERASED:
+            return frozenset({self.name_in_store, str(self.medium.id)})
+        return frozenset({self.name_in_store})
+
 
 @dataclass(frozen=True, slots=True, order=True)
 class Finding:
@@ -131,7 +150,10 @@ def judge(
     The following rules apply, in this order:
 
     1. A medium marked «borrado» whose file lies in a listed folder came back, so the file is a
-       finding of the check, which deletes it (UC-10 E20.1, D-956).
+       finding of the check, which deletes it (UC-10 E20.1, D-956). The file may lie at the
+       path that its import recorded or under the medium's identifier. When a medium that is
+       not erased has the same name, the file counts as that medium's, so the check never
+       deletes it.
     2. A medium that was never in the store, or that left it on purpose, is not missing: only a
        medium in ``held`` is read (UC-10 E20.1). A card's medium enters ``held`` once the
        importing computer recorded it as lying in the store, and a brought photo once its record
@@ -139,13 +161,15 @@ def judge(
     3. A medium whose expected file is absent from a listed folder is missing, and one whose file
        has another SHA-256 than the import recorded is altered (D-584). A folder that this
        computer did not list is not read.
-    4. A file that names no medium of the records, whether a card's medium or a brought photo,
-       is planted, wherever it lies and whatever its name (UC-10 E24).
+    4. A file that lies at no medium's name is planted, wherever it lies (UC-10 E24).
     5. A medium that an earlier run marked and that has no problem now is cleared.
 
-    A file names its medium by its own name, as a restore writes it, or by the path that the
-    upload gave it (SC13 in docs/design/media.md). When both lie in one folder, the file at the
-    medium's own name counts, since a restore writes it after the upload wrote the other.
+    The file of a medium that is not erased counts at one name alone: a card's file at the path
+    that its import recorded, and a brought photo's under its identifier. The upload, a restore
+    and a download use no other name (D-227; SC13 in docs/design/media.md), so a photo that
+    someone moved is missing, as it is for every computer that wants to download it. Two files
+    of one card folder and one name share a path, so each medium is compared with the file that
+    lies there.
 
     Args:
         checked: Every medium that Media holds, a card's or a brought photo, as its records left
@@ -159,39 +183,29 @@ def judge(
     Returns:
         The findings and the media to verify again.
     """
-    paths = {item.store_path: item.medium.id for item in checked if item.store_path is not None}
-    listed = {
-        folder: [replace(found, medium=found.medium or paths.get(found.name)) for found in files]
-        for folder, files in listed.items()
-    }
-    in_folder: dict[tuple[FolderKind, MediaId], StoredFile] = {
-        (folder, found.medium): found
-        for folder, files in listed.items()
-        # The file at the medium's own name comes last, so it replaces the one at its path.
-        for found in sorted(files, key=lambda stored: stored.name == str(stored.medium))
-        if found.medium is not None
+    stored = {(folder, found.name): found for folder, files in listed.items() for found in files}
+    in_use = {
+        item.name_in_store for item in checked if item.medium.file_state is not FileState.ERASED
     }
     findings: list[Finding] = []
     for item in checked:
         medium = item.medium
         if medium.file_state is FileState.ERASED:
             findings.extend(
-                Finding(
-                    StoreProblem.ERASED_AGAIN, folder, in_folder[folder, medium.id].name, medium.id
-                )
+                Finding(StoreProblem.ERASED_AGAIN, folder, name, medium.id)
                 for folder in listed
-                if (folder, medium.id) in in_folder
+                for name in item.recognised_names - in_use
+                if (folder, name) in stored
             )
         elif medium.id in held and medium.file_state in IN_THE_STORE:
-            problem = _problem_of(medium, listed, in_folder)
+            problem = _problem_of(item, listed, stored)
             if problem is not None:
                 findings.append(problem)
-    known = {item.medium.id for item in checked}
+    known = {name for item in checked for name in item.recognised_names}
     findings.extend(
-        Finding(StoreProblem.PLANTED, folder, found.name, None)
-        for folder, files in listed.items()
-        for found in files
-        if found.medium is None or found.medium not in known
+        Finding(StoreProblem.PLANTED, folder, name, None)
+        for folder, name in stored
+        if name not in known
     )
     marked = {finding.medium for finding in findings if finding.problem in MARKING}
     cleared = frozenset(item.medium.id for item in checked if item.marked) - marked
@@ -199,9 +213,9 @@ def judge(
 
 
 def _problem_of(
-    medium: StoreMedium,
+    item: Checked,
     listed: Mapping[FolderKind, Sequence[StoredFile]],
-    in_folder: Mapping[tuple[FolderKind, MediaId], StoredFile],
+    stored: Mapping[tuple[FolderKind, str], StoredFile],
 ) -> Finding | None:
     """Give the first problem of a medium's files in the folders that were listed, if any.
 
@@ -210,19 +224,20 @@ def _problem_of(
     coordinators' folder and its members' copy in the shared folder, and a file marked «retener»
     in the coordinators' folder alone (UC-15 V5.4, D-956).
     """
+    medium, name = item.medium, item.name_in_store
     for part in restore_parts(medium, with_password=True):
         if part.folder not in listed:
             continue
-        found = in_folder.get((part.folder, medium.id))
+        found = stored.get((part.folder, name))
         if found is None:
             if (
                 medium.file_state is FileState.RETAINED
-                and (FolderKind.SHARED_FOLDER, medium.id) in in_folder
+                and (FolderKind.SHARED_FOLDER, name) in stored
             ):
                 # A retained file in the shared folder awaits its move back to the coordinators'
                 # folder, which no code does yet; it is misplaced, not missing (UC-10 E20.1).
                 continue
             return Finding(StoreProblem.MISSING, part.folder, str(medium.id), medium.id)
         if found.sha256.lower() != str(part.fingerprint).lower():
-            return Finding(StoreProblem.ALTERED, part.folder, found.name, medium.id)
+            return Finding(StoreProblem.ALTERED, part.folder, name, medium.id)
     return None

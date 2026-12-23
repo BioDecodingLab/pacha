@@ -18,6 +18,7 @@ from pacha.media.cloud_store import RcloneCloudStore
 from pacha.shared_kernel.enumerations import FolderKind
 from pacha.shared_kernel.identifiers import MediaId
 from pacha.synchronisation.ports import CloudStoreUnreachableError
+from tests.support.backup_places import no_recorded_path
 
 SHARED = FolderKind.SHARED_FOLDER
 ROOT = "drive:shared"
@@ -79,7 +80,7 @@ class ScriptedControl:
 
 
 def _store(control: ScriptedControl) -> RcloneCloudStore:
-    return RcloneCloudStore(control, {SHARED: ROOT})
+    return RcloneCloudStore(control, {SHARED: ROOT}, no_recorded_path)
 
 
 def test_a_file_that_the_provider_gives_no_sha_256_is_read_back_and_hashed() -> None:
@@ -90,10 +91,10 @@ def test_a_file_that_the_provider_gives_no_sha_256_is_read_back_and_hashed() -> 
 
     listed = _store(control).listing(SHARED)
 
-    assert [(found.name, found.medium, found.sha256) for found in listed] == sorted(
+    assert [(found.name, found.sha256) for found in listed] == sorted(
         [
-            (str(medium), medium, hashlib.sha256(b"a photo of a puma").hexdigest()),
-            ("puma.jpg", None, hashlib.sha256(b"another puma").hexdigest()),
+            (str(medium), hashlib.sha256(b"a photo of a puma").hexdigest()),
+            ("puma.jpg", hashlib.sha256(b"another puma").hexdigest()),
         ]
     )
     assert sorted(control.downloaded) == sorted(

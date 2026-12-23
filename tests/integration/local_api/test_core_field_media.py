@@ -15,7 +15,7 @@ from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import keyring
 import pytest
@@ -37,6 +37,8 @@ from pacha.shared_kernel.dtos import (
 )
 from pacha.shared_kernel.enumerations import (
     DeploymentState,
+    FieldKind,
+    FieldState,
     SamplingDesign,
     TaskKind,
     TaskState,
@@ -175,6 +177,32 @@ def _card_of_three_photos(journey: Journey) -> Path:
     return journey.cards / CARD_LABEL
 
 
+def _make_a_species_final(files: ModuleFiles, scientific_name: str) -> None:
+    """Write a Final species field of the imported card's only sequence, as its answers do."""
+    ((sequence,),) = files.owner_file(Module.MEDIA).rows("SELECT id FROM sequence")
+    field, value, of_the_sequence = uuid4(), uuid4(), uuid4()
+    rows: list[tuple[str, dict[str, object]]] = [
+        ("observation_field", {"id": field, "kind": FieldKind.SPECIES}),
+        ("field_value", {"id": value, "field": field}),
+        ("species", {"id": value, "scientific_name": scientific_name}),
+        (
+            "field_of_a_sequence",
+            {
+                "id": of_the_sequence,
+                "sequence": sequence,
+                "field": field,
+                "state": FieldState.FINAL,
+            },
+        ),
+        (
+            "field_of_a_sequence_final_values",
+            {"field_of_a_sequence": of_the_sequence, "field_value": value},
+        ),
+    ]
+    for table, row in rows:
+        files.arrange(Module.ANNOTATION, table, row)
+
+
 def _confirmation(card: Path, visit: VisitId) -> dict[str, object]:
     return plain_confirmation(str(card), visit=visit).model_dump(mode="json")
 
@@ -190,6 +218,27 @@ def test_the_register_records_a_retrieval_typed_by_hand_for_the_data_folder_s_or
     # the retrieval found no medium with a confirmed time, which the view gives as none (D-664).
     assert cameras == [("CAM 207", ORGANISATION)]
     assert ended == [(DeploymentState.ENDED.value,)]
+
+
+def test_a_survey_shows_the_species_that_a_final_field_of_its_card_names(
+    journey: Journey,
+) -> None:
+    _, visit = _register_the_retrieval(journey)
+    card = _card_of_three_photos(journey)
+    imported = journey.act("/media/import_card", confirmation=_confirmation(card, visit))
+    _make_a_species_final(journey.files, "Tapirus pinchaque")
+    ((survey,),) = journey.register("SELECT id FROM survey")
+
+    response = journey.client.post(
+        "/field_register/get_survey",
+        json={"member": str(COORDINATOR), "survey": survey},
+        headers=HEADERS,
+    )
+
+    # The core joins the survey's period from the register's file, the card's sequence from
+    # Media's and the species from Annotation's (UC-35 main-retrieve.2, D-1057).
+    assert (imported, response.status_code) == (204, 200)
+    assert response.json()["species"] == ["Tapirus pinchaque"]
 
 
 def test_the_register_proposes_the_make_and_model_that_the_imported_card_s_photos_name(

@@ -11,7 +11,7 @@ import shutil
 import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Protocol
 
 import pytest
@@ -26,7 +26,11 @@ from pacha.shared_kernel.identifiers import MediaId
 from pacha.synchronisation.adapters.rclone import RcloneControl, RcloneDaemon
 from pacha.synchronisation.adapters.signed_in_store import SignedInStore
 from pacha.synchronisation.exchange_sources import FolderList, folders_in
-from tests.support.backup_places import FakeMediaCloud, silent_rclone_control
+from tests.support.backup_places import (
+    FakeMediaCloud,
+    no_recorded_path,
+    silent_rclone_control,
+)
 from tests.support.media import card_file_of
 from tests.support.media_samples import photo
 from tests.support.network_drive import FakeNetworkDrives
@@ -51,23 +55,23 @@ class CloudWorld(Protocol):
 class _RcloneWorld:
     folder: Path
     control: RcloneControl
+    recorded: dict[MediaId, PurePosixPath] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
-        roots = {SHARED: self.folder / "shared", COORDINATORS: self.folder / "coordinators"}
-        for root in roots.values():
-            root.mkdir(parents=True)
-        self.cloud: CloudStore = RcloneCloudStore(
-            self.control, {kind: str(root) for kind, root in roots.items()}
-        )
+        for name in ("shared", "coordinators"):
+            (self.folder / name).mkdir(parents=True)
+        self.cloud: CloudStore = self._over(self.control)
 
     def card(self, name: str, content: bytes) -> str:
-        return _card_in(self.folder, name, content)
+        return _card_in(self.folder, name, content, self.recorded)
 
     def silence(self) -> None:
+        self.cloud = self._over(silent_rclone_control())
+
+    def _over(self, control: RcloneControl) -> CloudStore:
         roots = {SHARED: self.folder / "shared", COORDINATORS: self.folder / "coordinators"}
-        self.cloud = RcloneCloudStore(
-            silent_rclone_control(), {kind: str(root) for kind, root in roots.items()}
-        )
+        folders = {kind: str(root) for kind, root in roots.items()}
+        return RcloneCloudStore(control, folders, self.recorded.get)
 
 
 @dataclass
@@ -79,6 +83,7 @@ class _SignedInWorld:
 
     folder: Path
     control: RcloneControl
+    recorded: dict[MediaId, PurePosixPath] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         root = self.folder / "PACHA · Invented Group"
@@ -88,18 +93,25 @@ class _SignedInWorld:
         self.cloud: CloudStore = self._signed_in(self.control)
 
     def card(self, name: str, content: bytes) -> str:
-        return _card_in(self.folder, name, content)
+        return _card_in(self.folder, name, content, self.recorded)
 
     def silence(self) -> None:
         self.cloud = self._signed_in(silent_rclone_control())
 
     def _signed_in(self, control: RcloneControl) -> CloudStore:
         store = SignedInStore(control, FakeNetworkDrives([self.folder]))
-        return SignedInMediaCloud(store, self._folders)
+        return SignedInMediaCloud(store, self._folders, self.recorded.get)
 
 
-def _card_in(folder: Path, name: str, content: bytes) -> str:
-    """Arrange a card folder with one photo at DCIM/IMG_0001.JPG, and give its path."""
+def _card_in(
+    folder: Path, name: str, content: bytes, recorded: dict[MediaId, PurePosixPath]
+) -> str:
+    """Arrange a card folder with one photo at DCIM/IMG_0001.JPG, and give its path.
+
+    The import of the card records the photo's path too, which the store's lookup then gives.
+    """
+    medium = CardMedium.id_of(card_file_of(content).fingerprint)
+    recorded[medium] = PurePosixPath(name) / "DCIM" / "IMG_0001.JPG"
     photo_path = folder / "cards" / name / "DCIM" / "IMG_0001.JPG"
     photo_path.parent.mkdir(parents=True)
     photo_path.write_bytes(content)
@@ -188,7 +200,9 @@ def test_a_cloud_store_that_does_not_answer_takes_no_file(world: CloudWorld) -> 
         world.cloud.restore_file(_medium(), photo("JPEG"), SHARED)
 
 
-def test_a_card_file_lands_under_its_medium_in_the_folder_given(world: CloudWorld) -> None:
+def test_a_card_file_lands_in_the_folder_given_where_its_medium_is_read(
+    world: CloudWorld,
+) -> None:
     content = photo("JPEG")
     card_folder = world.card("CAM07_R2", content)
     file = card_file_of(content)
@@ -201,6 +215,22 @@ def test_a_card_file_lands_under_its_medium_in_the_folder_given(world: CloudWorl
         world.cloud.hash_of(medium, SHARED)
 
 
+def test_a_card_file_copied_before_its_import_records_it_lies_at_its_path_in_the_card(
+    tmp_path: Path, control: RcloneControl
+) -> None:
+    content = photo("JPEG")
+    card_folder = _card_in(tmp_path, "CAM07_R2", content, {})
+    roots = {SHARED: tmp_path / "shared", COORDINATORS: tmp_path / "coordinators"}
+    cloud = RcloneCloudStore(
+        control, {kind: str(root) for kind, root in roots.items()}, no_recorded_path
+    )
+
+    assert cloud.copy_file(card_file_of(content), card_folder, COORDINATORS)
+
+    copies = [path for path in tmp_path.glob("*/media/**/*") if path.is_file()]
+    assert copies == [roots[COORDINATORS] / "media" / "CAM07_R2" / "DCIM" / "IMG_0001.JPG"]
+
+
 def test_the_cloud_store_answers_and_counts_its_free_bytes(world: CloudWorld) -> None:
     assert world.cloud.reachable()
     assert world.cloud.free_space() > 0
@@ -210,24 +240,49 @@ def test_a_member_who_reaches_only_the_shared_folder_gets_the_copy(
     tmp_path: Path, control: RcloneControl
 ) -> None:
     shared = tmp_path / "shared"
-    (shared / MEDIA_FOLDER).mkdir(parents=True)
+    (shared / MEDIA_FOLDER / "ST22_R1").mkdir(parents=True)
     medium, members_copy = _medium(), photo("PNG")
-    (shared / MEDIA_FOLDER / str(medium)).write_bytes(members_copy)
-    cloud = RcloneCloudStore(control, {SHARED: str(shared)})
+    (shared / MEDIA_FOLDER / "ST22_R1" / "IMG_0001.JPG").write_bytes(members_copy)
+    recorded = {medium: PurePosixPath("ST22_R1/IMG_0001.JPG")}
+    cloud = RcloneCloudStore(control, {SHARED: str(shared)}, recorded.get)
 
     assert cloud.fetch(medium) == members_copy
     with pytest.raises(PermissionError):
         cloud.hash_of(medium, COORDINATORS)
 
 
+@pytest.mark.parametrize("path", ["../records/2026.jsonl", "/etc/hosts"])
+def test_a_medium_whose_recorded_path_leaves_the_media_folder_has_no_file_and_takes_none(
+    tmp_path: Path, control: RcloneControl, path: str
+) -> None:
+    kept = tmp_path / "shared" / "records" / "2026.jsonl"
+    kept.parent.mkdir(parents=True)
+    kept.write_bytes(b"the organisation's records")
+    medium = _medium()
+    recorded = {medium: PurePosixPath(path)}
+    cloud = RcloneCloudStore(control, {SHARED: str(tmp_path / "shared")}, recorded.get)
+
+    # The path arrives in a record of another computer, so no act may follow it out of the media
+    # folder: a restore would write over the record files (D-227). Each act answers as for a file
+    # that the store lacks, so a restore lists this photo as failed and brings back the others.
+    assert not cloud.restore_file(medium, b"a photo of a puma", SHARED)
+    with pytest.raises(FileNotFoundError, match="leaves the media folder"):
+        cloud.fetch(medium)
+    with pytest.raises(FileNotFoundError, match="leaves the media folder"):
+        cloud.hash_of(medium, SHARED)
+
+    assert kept.read_bytes() == b"the organisation's records"
+
+
 def test_a_store_without_the_shared_folder_is_refused(control: RcloneControl) -> None:
     with pytest.raises(ValueError, match="shared folder"):
-        RcloneCloudStore(control, {COORDINATORS: "/nowhere"})
+        RcloneCloudStore(control, {COORDINATORS: "/nowhere"}, no_recorded_path)
 
 
 def test_a_shared_folder_that_does_not_list_leaves_the_cloud_store_unreachable(
     tmp_path: Path, control: RcloneControl
 ) -> None:
-    cloud = RcloneCloudStore(control, {SHARED: str(tmp_path / "missing" / "shared")})
+    missing = {SHARED: str(tmp_path / "missing" / "shared")}
+    cloud = RcloneCloudStore(control, missing, no_recorded_path)
 
     assert not cloud.reachable()

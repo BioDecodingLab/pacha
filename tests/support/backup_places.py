@@ -13,12 +13,14 @@ fake destination protects a password with PBKDF2, never with a bare SHA-256.
 import dataclasses
 import hashlib
 import socket
-import uuid
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from pathlib import PurePosixPath
+from types import MappingProxyType
 from typing import Final
 
 from pacha.media.card_files import CardFile
 from pacha.media.domain import BackupPlace, CardMedium, ProtectedPassword
+from pacha.media.store_paths import MediumPaths
 from pacha.media.store_ports import StoredFile
 from pacha.shared_kernel.enumerations import BackupPlaceProblemReason, FolderKind
 from pacha.shared_kernel.identifiers import BackupPlaceId, MediaId
@@ -36,6 +38,21 @@ PLENTY: Final = 10**12
 # password to rclone, which obscures it, so no real password takes this form (D-1050).
 _PROTECTION_SALT: Final = b"fake backup places"
 _PROTECTION_ROUNDS: Final = 1_000
+
+_RECORDED_PATHS: Final[Mapping[MediaId, PurePosixPath]] = MappingProxyType({})
+"""The path that an import recorded for each medium of a card: none in these tests."""
+
+
+def no_recorded_path(medium: MediaId) -> PurePosixPath | None:
+    """Give the cloud store no path, as for a photo of no card, whose identifier names its file.
+
+    Args:
+        medium: The medium.
+
+    Returns:
+        None, since no import recorded any medium of the test.
+    """
+    return _RECORDED_PATHS.get(medium)
 
 
 @dataclasses.dataclass
@@ -214,6 +231,8 @@ class FakeMediaCloud:
 
     Attributes:
         files: The file of each medium that the cloud store holds.
+        paths: Gives the path that the import of each card's medium recorded, by which the
+            listing names its file as the adapter's folders do; None for each medium by default.
         answers: Whether the cloud store answers this computer (UC-15 E7).
         fetched: The media that a run downloaded, in order.
         free: The room free in the cloud store.
@@ -228,6 +247,7 @@ class FakeMediaCloud:
     """
 
     files: dict[MediaId, bytes] = dataclasses.field(default_factory=dict)
+    paths: MediumPaths = no_recorded_path
     answers: bool = True
     fetched: list[MediaId] = dataclasses.field(default_factory=list)
     free: int = PLENTY
@@ -259,10 +279,11 @@ class FakeMediaCloud:
         return self.files[medium]
 
     def copy_file(self, file: CardFile, card_folder: str, folder: FolderKind) -> bool:
-        """Keep a card file's bytes in a folder, named by its medium, as the adapter does.
+        """Keep a card file's bytes in a folder, under its medium.
 
-        The fake reads no card folder, so it keeps the bytes whose fingerprint the file carries:
-        those of ``files`` under the file's medium, or nothing when ``files`` lacks them.
+        The adapter reads the card folder and writes the file at its path in the card. The fake
+        reads no card folder, so it keeps the bytes whose fingerprint the file carries: those of
+        ``files`` under the file's medium, or nothing when ``files`` lacks them.
         """
         del card_folder  # The fake keeps no card folders.
         medium = CardMedium.id_of(file.fingerprint)
@@ -309,12 +330,12 @@ class FakeMediaCloud:
             message = "the cloud store does not answer"
             raise ConnectionError(message)
         found = [
-            StoredFile(str(medium), medium, hashlib.sha256(content).hexdigest())
+            StoredFile(self._name_of(medium), hashlib.sha256(content).hexdigest())
             for (medium, where), content in self.restored.items()
             if where is folder
         ]
         found.extend(
-            StoredFile(name, None, hashlib.sha256(content).hexdigest())
+            StoredFile(name, hashlib.sha256(content).hexdigest())
             for (where, name), content in self.planted.items()
             if where is folder
         )
@@ -330,18 +351,15 @@ class FakeMediaCloud:
             message = "the cloud store did not delete the file"
             raise ConnectionError(message)
         self.planted.pop((folder, name), None)
-        if _is_medium(name):
-            self.restored.pop((MediaId(uuid.UUID(name)), folder), None)
+        for medium, where in list(self.restored):
+            if where is folder and self._name_of(medium) == name:
+                del self.restored[medium, where]
         self.deleted.append((folder, name))
 
-
-def _is_medium(name: str) -> bool:
-    """Tell whether a file's name is a medium's identifier."""
-    try:
-        uuid.UUID(name)
-    except ValueError:
-        return False
-    return True
+    def _name_of(self, medium: MediaId) -> str:
+        """Name a medium's file as the adapter does: by its recorded path or its identifier."""
+        recorded = self.paths(medium)
+        return str(medium if recorded is None else recorded)
 
 
 def silent_rclone_control() -> RcloneControl:

@@ -12,13 +12,13 @@ from collections.abc import Mapping
 from pathlib import PurePosixPath
 from typing import Final
 
-from pacha.media.adapters import MediumPaths, store_path
 from pacha.media.archive import first_photo
 from pacha.media.card_files import CardFile, MediaDigests
 from pacha.media.copies import OneAtATime
 from pacha.media.domain import ArchiveFolder, ArchiveTree
 from pacha.media.readers import reader_for
 from pacha.media.shared_copies import shared_copy_fingerprint
+from pacha.media.store_paths import MediumPaths, store_path
 from pacha.shared_kernel.dtos import (
     ArchiveSource,
     IndividualAnswer,

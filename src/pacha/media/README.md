@@ -18,4 +18,5 @@ domain classes, the ports, the exceptions and the tables of the module's own
 SQLite file. Three more files read the cards: `card_files.py` holds the values
 read from a card folder, `readers.py` holds one reader for each family of file
 formats, and `adapters.py` holds the adapters of `SourceFolder` and
-`MediaStore`.
+`MediaStore`. `store_paths.py` gives the one path that a card's file has in the
+local store and in the cloud store.

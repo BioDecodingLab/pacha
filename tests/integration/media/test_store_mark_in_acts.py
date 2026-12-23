@@ -25,7 +25,7 @@ from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.values import Fingerprint
 from tests.contract_bindings.media.correct_clock import CONTROL, retrieval
 from tests.support.media_world import FIRST_PHOTO, RETRIEVAL, MediaWorld, burst
-from tests.support.store_check import SHARED, StoreScene
+from tests.support.store_check import SHARED, StoreScene, name_in_store
 
 CARD = "/cards/CAM03_R4"
 PLAIN = "IMG_0002.JPG"
@@ -139,7 +139,7 @@ def test_the_mark_stays_after_an_act_and_lifts_at_the_next_run_that_finds_the_fi
 
     assert scene.state(PLAIN) is FileState.UNVERIFIED
     assert scene.reason(PLAIN) == "Altered"
-    assert scene.findings() == [("Altered", str(medium))]
+    assert scene.findings() == [("Altered", name_in_store(scene, PLAIN))]
     scene.world.cloud.restored[medium, SHARED] = scene.files[PLAIN]
     scene.run()
     assert scene.state(PLAIN) is FileState.AVAILABLE

@@ -607,6 +607,24 @@ def nights_inside(nights: Collection[dt.date], period: Interval[dt.date]) -> int
     )
 
 
+def shown_period(period: Interval[dt.date]) -> Period:
+    """Give a survey's period as the screens show it, with both of its days.
+
+    Args:
+        period: The survey's period.
+
+    Returns:
+        The first and the last day.
+
+    Raises:
+        ValueError: When the period has no end; create_survey always gives one.
+    """
+    if period.end is None:
+        message = "a survey's period always has an end (UC-35 main-create.1)"
+        raise ValueError(message)
+    return Period(start=period.start, end=period.end)
+
+
 def grouping_digest(deployments: Collection[uuid.UUID]) -> str:
     """Give a digest of the deployments that a survey groups, whatever their order.
 

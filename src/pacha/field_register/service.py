@@ -186,6 +186,7 @@ from pacha.field_register.rules import (
     owner_code,
     proposed_previous,
     restore_conflicts,
+    shown_period,
     stay_in,
     survey_code,
     unique_code,
@@ -2829,7 +2830,7 @@ class FieldRegister:
             outside = self._nights_outside(start, end, surveys)
         return SurveyPeriodCheck(
             survey_periods=tuple(
-                SurveyPeriod(survey=x.id, survey_name=x.name, period=_shown_period(x.period))
+                SurveyPeriod(survey=x.id, survey_name=x.name, period=shown_period(x.period))
                 for x in found
             ),
             nights_outside_all_surveys=outside,
@@ -3777,7 +3778,7 @@ class FieldRegister:
                     survey=a_survey.id,
                     code=a_survey.code,
                     name=a_survey.name,
-                    period=_shown_period(a_survey.period),
+                    period=shown_period(a_survey.period),
                     deployments_count=len(self._live_deployments_of(a_survey.id)),
                 )
                 for a_survey in surveys
@@ -6232,7 +6233,7 @@ class FieldRegister:
             survey=a_survey.id,
             code=a_survey.code,
             name=a_survey.name,
-            period=_shown_period(a_survey.period),
+            period=shown_period(a_survey.period),
             design=_design_of(a_survey),
             state=state,
             area=self._area_of(grouped, sight),
@@ -7678,14 +7679,6 @@ def _area(positions: set[Position], precision: float) -> SurveyArea | None:
 def _by_code(deployment: Deployment) -> str:
     """Order deployments by their readable code, the order in which the screens list them."""
     return deployment.code
-
-
-def _shown_period(period: Interval[dt.date]) -> Period:
-    """Give a survey's period as the screens show it; create_survey always gives its end."""
-    if period.end is None:
-        message = "a survey's period always has an end (UC-35 main-create.1)"
-        raise ValueError(message)
-    return Period(start=period.start, end=period.end)
 
 
 def _design_of(a_survey: Survey) -> SamplingDesign:
