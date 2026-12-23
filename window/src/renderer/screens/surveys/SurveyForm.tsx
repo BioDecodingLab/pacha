@@ -11,6 +11,7 @@ import type { PersonId } from '../../api/current-person.tsx';
 import { useLocalApi } from '../../api/LocalApiContext.tsx';
 import { CallOutcome } from '../../api/local-api.ts';
 import { Button, ButtonVariant } from '../../components/Button.tsx';
+import { FrameDialog } from '../../components/FrameDialog.tsx';
 import { Glyph } from '../../components/icons.tsx';
 import { SegmentedControl, SegmentSize } from '../../components/SegmentedControl.tsx';
 import { SelectField } from '../../components/SelectField.tsx';
@@ -18,7 +19,6 @@ import { type FieldCheck, TextField } from '../../components/TextField.tsx';
 import type { components } from '../../../shared/api/schema.ts';
 import { failureText } from './loading.ts';
 import { MemberNameField } from './MemberNameField.tsx';
-import { SurveyDialog } from './SurveyDialog.tsx';
 import {
   DialogActions,
   type DialogOutcome,
@@ -279,7 +279,7 @@ export function SurveyForm({
     confirmLabel = TEXTS.saveAnyway;
   }
   return (
-    <SurveyDialog
+    <FrameDialog
       onClose={onClose}
       title={title}
       description={shown === undefined ? TEXTS.listDescription : formatPeriod(shown.period)}
@@ -351,7 +351,7 @@ export function SurveyForm({
           disabled={!complete}
         />
       </form>
-    </SurveyDialog>
+    </FrameDialog>
   );
 }
 

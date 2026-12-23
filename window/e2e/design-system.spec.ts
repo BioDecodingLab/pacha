@@ -38,6 +38,7 @@ const GALLERIES = [
 const WINDOW_STORIES = [
   'components-dialogs--merge',
   'components-dialogs--delete-weights',
+  'components-frame-dialog--form',
   'components-brief-notices-and-bands--saved',
 ] as const;
 

@@ -244,6 +244,22 @@ describe('ChoiceChips', () => {
     expect(screen.getByRole('button', { name: 'Camina' })).toHaveAttribute('aria-pressed', 'false');
   });
 
+  it('draws a tick on each chosen chip of a row that asks for one, and on no other', () => {
+    render(
+      <ChoiceChips
+        label="Comportamiento"
+        options={OPTIONS}
+        value={['come']}
+        onValueChange={vi.fn()}
+        tick
+      />,
+    );
+
+    const tick = '.choice-chip__tick';
+    expect(screen.getByRole('button', { name: 'Come' }).querySelector(tick)).not.toBeNull();
+    expect(screen.getByRole('button', { name: 'Camina' }).querySelector(tick)).toBeNull();
+  });
+
   // Each of the 25 runs renders the toolbar and clicks one chip through user-event. The property
   // takes about 1.4 s when its file runs alone, and under the node's parallel checks it has
   // exceeded vitest's default limit of 5 s. A limit of 30 s keeps all 25 runs (D-1119).

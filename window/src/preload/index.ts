@@ -5,7 +5,7 @@
  * functions of `window.pacha` and never Electron's IPC itself.
  */
 
-import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
+import { contextBridge, ipcRenderer, type IpcRendererEvent, webUtils } from 'electron';
 
 import {
   BridgeChannel,
@@ -33,6 +33,8 @@ const bridge: PachaBridge = {
   reportUnsavedWork: (on) => {
     ipcRenderer.send(BridgeChannel.UnsavedWork, on);
   },
+  // Only the preload script may ask Electron for a file's path (context isolation).
+  pathOfFile: (file) => webUtils.getPathForFile(file),
 };
 
 contextBridge.exposeInMainWorld('pacha', bridge);

@@ -169,4 +169,12 @@ export interface PachaBridge {
    * @param on - True while the page holds such work.
    */
   reportUnsavedWork(on: boolean): void;
+  /**
+   * Gives the path on this computer of a file that the person chose in a file field, since the
+   * page cannot read it and the core takes a brought photo by its path (UC-49 main.create.1).
+   *
+   * @param file - The chosen file.
+   * @returns The path, or an empty text for a file made in the page.
+   */
+  pathOfFile(file: File): string;
 }

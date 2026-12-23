@@ -1,0 +1,475 @@
+/* The catalogue of individuals (UC-49), from the frames 53:4013, 959:168063 and 959:171354. */
+
+.individuals {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  align-items: stretch;
+  padding: 30px 32px 40px;
+}
+
+.individuals > .button {
+  align-self: flex-start;
+}
+
+.individuals__title {
+  margin: 0;
+  font: var(--text-titulo-28-extranegrita);
+}
+
+.individuals__message {
+  padding: 20px 32px 0;
+}
+
+.individuals__filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  color: var(--color-neutros-tinta-2);
+  font: var(--text-etiqueta-13-regular);
+}
+
+.individuals__group h2 {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: baseline;
+  margin: 0 0 12px;
+  font: var(--text-subtitulo-16-negrita);
+}
+
+.individuals__group h2 em {
+  color: var(--color-neutros-tinta-2);
+  font: var(--text-etiqueta-13-regular);
+  font-style: italic;
+}
+
+.individuals__cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.individual-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: flex-start;
+  overflow: hidden;
+  padding-bottom: 16px;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: var(--radius-card);
+  background: var(--color-neutros-superficie);
+}
+
+.individual-card > span {
+  padding: 0 16px;
+}
+
+.individual-card .individual-card__picture {
+  display: flex;
+  width: 100%;
+  height: 128px;
+  padding: 0;
+}
+
+.individual-card__picture > * {
+  width: 100%;
+  height: 100%;
+}
+
+.individual-card__open {
+  margin: 8px 16px 0;
+  padding: 2px;
+  border: 0;
+  border-radius: var(--radius-card);
+  background: none;
+  cursor: pointer;
+}
+
+.individual-card__open::after {
+  position: absolute;
+  inset: 0;
+  content: '';
+}
+
+.individual-card:focus-within {
+  outline: 2px solid var(--color-marca-hoja);
+  outline-offset: 2px;
+}
+
+.individual-card__marks {
+  font: var(--text-etiqueta-13-regular);
+}
+
+/* The frames write the notes, the counts, the dates and the file names at 12 px. */
+
+.individual-card__count,
+.individual-note {
+  margin: 0;
+  color: var(--color-neutros-tinta-2);
+  font: var(--text-etiqueta-12-regular);
+}
+
+.individual-photo {
+  display: block;
+  width: 100%;
+  max-height: 220px;
+  border-radius: var(--radius-card);
+  object-fit: cover;
+}
+
+.individual-card__picture .individual-photo {
+  border-radius: 0;
+}
+
+.individual-mark {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  align-items: center;
+  justify-content: center;
+  min-height: 96px;
+  padding: 8px;
+  border-radius: var(--radius-card);
+  color: var(--color-neutros-tinta);
+  background: var(--color-neutros-fondo);
+  font: var(--text-etiqueta-13-regular);
+  text-align: center;
+}
+
+.individual-mark__icon {
+  width: 20px;
+  height: 20px;
+}
+
+/* The box of a file that is not drawn, dashed as in frames 960:178619 and 960:179173. */
+.individual-mark--dashed {
+  border: 1px dashed var(--color-neutros-linea);
+}
+
+.individual-detail {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+  align-items: start;
+}
+
+.individual-detail__column {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  align-items: stretch;
+}
+
+.individual-detail__column > .button {
+  align-self: flex-start;
+}
+
+.individual-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 20px 22px;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: var(--radius-card);
+  background: var(--color-neutros-superficie);
+}
+
+.individual-panel h3,
+.individual-panel p {
+  margin: 0;
+}
+
+.individual-panel h3 {
+  font: var(--text-etiqueta-13-seminegrita);
+}
+
+.individual-detail__flanks {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.individual-detail__flanks figure {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+}
+
+.individual-detail__flanks figcaption {
+  font: var(--text-etiqueta-13-seminegrita);
+}
+
+.individual-best {
+  display: inline-flex;
+  gap: 6px;
+  align-self: flex-start;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  color: var(--color-estados-informacion-tinta);
+  background: var(--color-estados-informacion-suave);
+  font: var(--text-etiqueta-13-regular);
+}
+
+.individual-best > span {
+  width: 14px;
+  height: 14px;
+}
+
+.individual-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.individual-chips li {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  padding: 4px 12px;
+  border: 1px solid var(--color-estados-informacion-tinta);
+  border-radius: 999px;
+  color: var(--color-estados-informacion-tinta);
+  background: var(--color-estados-informacion-suave);
+  font: var(--text-etiqueta-12-media);
+}
+
+.individual-chips li > span {
+  width: 14px;
+  height: 14px;
+}
+
+.individual-sightings {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.individual-sighting {
+  padding: 10px;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: var(--radius-card);
+}
+
+.individual-sighting__row {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+
+.individual-sighting__thumb {
+  display: flex;
+  flex: none;
+  width: 100px;
+}
+
+.individual-sighting__thumb > * {
+  width: 100%;
+  min-height: 64px;
+  max-height: 64px;
+}
+
+/* A mark fits the row's box of 100 by 64 px, with its icon and one or two words. */
+.individual-sighting__thumb > .individual-mark {
+  overflow: hidden;
+  padding: 4px;
+}
+
+.individual-sighting__texts {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font: var(--text-etiqueta-12-regular);
+}
+
+.individual-sighting__texts strong {
+  font: var(--text-etiqueta-13-negrita);
+}
+
+/* Frame 960:179173 writes what is missing inside the row, in semibold amber. */
+.individual-sighting__missing {
+  color: var(--color-estados-aviso-tinta);
+  font: var(--text-etiqueta-12-seminegrita);
+}
+
+.individual-sighting__toggle {
+  width: 32px;
+  height: 32px;
+  padding: 6px;
+  border: 0;
+  border-radius: var(--radius-card);
+  color: var(--color-neutros-tinta);
+  background: none;
+  cursor: pointer;
+}
+
+.individual-sighting__media {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.individual-form__pair,
+.individual-form__photos {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.individual-form__photos,
+.characteristics {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.individual-form__photos legend,
+.characteristics legend {
+  margin-bottom: 8px;
+  padding: 0;
+  font: var(--text-etiqueta-13-seminegrita);
+}
+
+.characteristics {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* Frame 959:171354 draws the chips and the acts of the list on one row. */
+.characteristics__acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.characteristics__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.characteristics__editor {
+  display: flex;
+  gap: 8px;
+  align-items: flex-end;
+}
+
+.characteristics__editor > :first-child {
+  flex: 1;
+}
+
+.individual-form__flank,
+.photo-chooser {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.photo-chooser__flank,
+.photo-chooser__name {
+  color: var(--color-neutros-tinta-2);
+  font: var(--text-etiqueta-12-regular);
+  overflow-wrap: anywhere;
+}
+
+/* The dashed red box of frame 960:182475 for a file that cannot be read. */
+.photo-chooser__refused {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: center;
+  justify-content: center;
+  min-height: 96px;
+  padding: 8px;
+  border: 1px dashed var(--color-estados-error-tinta);
+  border-radius: var(--radius-card);
+}
+
+.photo-chooser__warning {
+  width: 20px;
+  height: 20px;
+  color: var(--color-estados-error-tinta);
+}
+
+.photo-chooser__error {
+  margin: 0;
+  color: var(--color-estados-error-tinta);
+  font: var(--text-etiqueta-13-regular);
+}
+
+.photo-chooser__error--strong {
+  font: var(--text-etiqueta-12-seminegrita);
+}
+
+.individual-form__check {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-height: 24px;
+  font: var(--text-etiqueta-13-regular);
+}
+
+.individual-form__check input {
+  accent-color: var(--color-marca-bosque);
+}
+
+.individual-form__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  justify-content: flex-end;
+}
+
+/* The medium window of D-402 and the narrow one of D-403 keep one column. */
+@media (width < 1240px) {
+  .individual-detail {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (width < 1024px) {
+  .individuals,
+  .individuals__message {
+    padding-inline: 16px;
+  }
+
+  .individual-form__pair,
+  .individual-form__photos,
+  .individual-detail__flanks {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.individual-sighting__away {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-top: 8px;
+}
+
+.individual-form__photo {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}

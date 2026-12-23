@@ -16,13 +16,13 @@ import { CallOutcome, type OperationResult } from '../../api/local-api.ts';
 import { ActionBar, ActionBarPlacement } from '../../components/ActionBar.tsx';
 import { Banner, BannerTone } from '../../components/Banner.tsx';
 import { Button, ButtonVariant } from '../../components/Button.tsx';
+import { FrameDialog } from '../../components/FrameDialog.tsx';
 import { Glyph } from '../../components/icons.tsx';
 import { SegmentedControl, SegmentLayout } from '../../components/SegmentedControl.tsx';
 import { SelectField } from '../../components/SelectField.tsx';
 import { TextField } from '../../components/TextField.tsx';
 import type { components } from '../../../shared/api/schema.ts';
 import { failureText, type Loaded, useLoaded } from './loading.ts';
-import { SurveyDialog } from './SurveyDialog.tsx';
 import { SurveyForm } from './SurveyForm.tsx';
 import { needsTrapNightsWarning, sumNights, type TrapNightsChange } from './survey-view.ts';
 import {
@@ -522,12 +522,12 @@ function AddDeploymentsDialog({
       );
   }
   return (
-    <SurveyDialog
+    <FrameDialog
       onClose={onClose}
       title={TEXTS.addTitle(shown.name)}
       description={TEXTS.addDescription(period)}
       icon={<Glyph name="plus" />}
-      wide
+      width="table"
     >
       <form className="dialog__form" onSubmit={(event) => void handleSubmit(event)}>
         <MeanwhileBanner message={meanwhile} />
@@ -707,7 +707,7 @@ function AddDeploymentsDialog({
           disabled={chosen.length === 0}
         />
       </form>
-    </SurveyDialog>
+    </FrameDialog>
   );
 }
 
@@ -817,7 +817,7 @@ function RemoveDeploymentDialog({
   };
 
   return (
-    <SurveyDialog
+    <FrameDialog
       onClose={onClose}
       title={TEXTS.removeTitle(deployment.code, shown.name)}
       // The subtitle shows the deployment's state alone: frame 704:96643 puts the deployment's
@@ -843,7 +843,7 @@ function RemoveDeploymentDialog({
           disabled={change.kind !== 'ready' || !stillIn}
         />
       </form>
-    </SurveyDialog>
+    </FrameDialog>
   );
 }
 
@@ -937,7 +937,7 @@ function DeleteSurveyDialog({
   };
 
   return (
-    <SurveyDialog
+    <FrameDialog
       onClose={onClose}
       title={TEXTS.deleteTitle(shown.name)}
       description={`${formatPeriod(shown.period)} · ${TEXTS.deploymentsCount(
@@ -973,7 +973,7 @@ function DeleteSurveyDialog({
           disabled={warning.kind !== 'ready'}
         />
       </form>
-    </SurveyDialog>
+    </FrameDialog>
   );
 }
 
@@ -1044,7 +1044,7 @@ function RestoreSurveyDialog({
   };
 
   return (
-    <SurveyDialog
+    <FrameDialog
       onClose={onClose}
       title={TEXTS.restoreTitle(deleted.name, deleted.code)}
       description={TEXTS.deletedOn(deleted.deleted_at)}
@@ -1076,7 +1076,7 @@ function RestoreSurveyDialog({
           disabled={conflicts.kind !== 'ready' || refused || name.trim() === ''}
         />
       </form>
-    </SurveyDialog>
+    </FrameDialog>
   );
 }
 
@@ -1133,7 +1133,7 @@ function UndoRestoreDialog({
   };
 
   return (
-    <SurveyDialog
+    <FrameDialog
       onClose={onClose}
       title={TEXTS.undoNamed(restored.code)}
       description={restored.name}
@@ -1158,6 +1158,6 @@ function UndoRestoreDialog({
           disabled={preview.kind !== 'ready' || blocker !== null}
         />
       </form>
-    </SurveyDialog>
+    </FrameDialog>
   );
 }

@@ -37,3 +37,19 @@
   color: light-dark(var(--color-neutros-tinta-inversa), var(--color-neutros-superficie));
   background: light-dark(var(--color-neutros-superficie-inversa), var(--color-neutros-tinta));
 }
+
+/* The chosen characteristic of the frames 959:168063 and 959:171354: blue, with a line and a tick,
+   so that the state does not rest on colour alone (D-1106). */
+.choice-chips--tick .choice-chip:is([data-state='on']) {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  border-color: var(--color-estados-informacion-tinta);
+  color: var(--color-estados-informacion-tinta);
+  background: var(--color-estados-informacion-suave);
+}
+
+.choice-chip__tick {
+  width: 14px;
+  height: 14px;
+}

@@ -19,6 +19,7 @@ function bridgeOfNoCore(): PachaBridge {
     keepAwake: vi.fn<PachaBridge['keepAwake']>(),
     installUpdate: vi.fn<PachaBridge['installUpdate']>(),
     reportUnsavedWork: vi.fn<PachaBridge['reportUnsavedWork']>(),
+    pathOfFile: vi.fn<PachaBridge['pathOfFile']>(),
   };
 }
 

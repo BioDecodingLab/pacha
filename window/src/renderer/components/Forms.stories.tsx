@@ -187,6 +187,20 @@ export const AllDark: Story = {
   globals: { mode: 'oscuro' },
 };
 
+/** A row of chips whose chosen ones are blue with a tick, as a list of characteristics draws. */
+export const TickedChips: Story = {
+  render: () => (
+    <ChoiceChips label="Roles" options={ROLES} value={['experta']} onValueChange={fn()} tick />
+  ),
+  play: async ({ canvasElement }) => {
+    const pressed = canvasElement.querySelectorAll('[aria-pressed="true"]');
+    const ticked = canvasElement.querySelectorAll('.choice-chip:has(.choice-chip__tick)');
+    // The tick keeps the chosen state from resting on colour alone (D-1106).
+    await expect([...ticked]).toEqual([...pressed]);
+    await expect(pressed).toHaveLength(1);
+  },
+};
+
 /** A field at rest, with its example. */
 export const Normal: Story = {};
 
