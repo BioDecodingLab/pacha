@@ -9,6 +9,10 @@ D-267). A computer whose outbox holds records of another key receives before it 
 those that the store already holds (UC-10 E12.3). The schedule that decides when an exchange runs
 lives apart in ``schedule`` (C15 of D-1066).
 
+Before any step, the exchange asks for the shared folder (``shared_folder_watch``). A storage that
+denies it has withdrawn this person's access, so the exchange logs the refusal and ends there
+(D-769). A shared folder that is missing ends nothing, since the repair uploads its files again.
+
 A failure of the cloud store ends the exchange without an error for the caller, and the log
 keeps its outcome: the records still wait in the outbox, and the next exchange sends them whole
 (D-590, D-591). A store that refuses the computer or is full ends the exchange in the same way.
@@ -88,6 +92,7 @@ from pacha.synchronisation.repairs import StoreRepair
 from pacha.synchronisation.restricted_fields import ThirdFolderMaker
 from pacha.synchronisation.room_watch import RoomWatch
 from pacha.synchronisation.schedule import ExchangePolicy
+from pacha.synchronisation.shared_folder_watch import SharedFolderWatch
 from pacha.synchronisation.witnesses import Witnessing
 
 _KEY_PREFIX = 16
@@ -139,6 +144,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         mover: AnswerMover | None = None,
         blankings: Blankings | None = None,
         reminder: ClockReminder | None = None,
+        shared: SharedFolderWatch | None = None,
     ) -> None:
         """Set the exchange over its two halves and the services it shares with them.
 
@@ -175,6 +181,8 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
                 blanks nothing (UC-10 V7, V8, D-953).
             reminder: The check of the time before the exchange and the reminder of a clock that
                 is off after it (UC-10 E19.2); None checks no time here and reminds nobody.
+            shared: The watch over the storage's refusal of the shared folder; None asks for no
+                refusal (D-769).
         """
         self._computer = computer
         self._store = store
@@ -203,6 +211,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         self._listing = WholeListings(cloud) if listing is None else listing
         self._mover = mover
         self._reminder = reminder
+        self._shared = shared
 
     def run(
         self, member: PersonId, trigger: SynchronisationTrigger, scope: SynchronisationScope
@@ -226,6 +235,20 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
             # The check comes first, so the exchange logs its start by the checked time (D-371).
             self._reminder.check()
         started = self._clock.now()
+        refusal = None if self._shared is None else self._shared.note_refusal()
+        if refusal is None:
+            self._run_steps(member, trigger, scope, started)
+        else:
+            self._end_refused(member, trigger, scope, started, refusal)
+
+    def _run_steps(
+        self,
+        member: PersonId,
+        trigger: SynchronisationTrigger,
+        scope: SynchronisationScope,
+        started: dt.datetime,
+    ) -> None:
+        """Run the steps of an exchange whose shared folder no storage refused."""
         tally = _Tally()
         progress: TaskProgress | None = None
         outcome = ExchangeOutcome.COMPLETED
@@ -372,6 +395,34 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         if last is None:
             return None
         return int((self._clock.now() - last) / dt.timedelta(minutes=1))
+
+    def _end_refused(
+        self,
+        member: PersonId,
+        trigger: SynchronisationTrigger,
+        scope: SynchronisationScope,
+        started: dt.datetime,
+        reason: str,
+    ) -> None:
+        """End an exchange whose shared folder the storage refuses, before it sends or removes.
+
+        rclone lists a denied folder as an empty one, so the repair would name every held record
+        file missing, although the store still holds it (UC-10 E14.1). In a web storage, a send
+        would also make a new folder of the same name in her own storage, because rclone makes the
+        folders above a file that it writes. The outbox would then drop her answers as sent, and
+        the next exchange would take her access as given back (D-769, D-929).
+        """
+        if self._room is not None:
+            self._room.settle(ExchangeOutcome.REFUSED, member)
+        self._tell(
+            member=member,
+            progress=None,
+            started=started,
+            trigger=trigger,
+            scope=scope,
+            tally=_Tally(),
+            ended=(ExchangeOutcome.REFUSED, reason),
+        )
 
     def _send(
         self,

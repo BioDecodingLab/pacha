@@ -378,6 +378,22 @@ class RecordOutbox:
             ).fetchall()
         return [bytes(row[0]) for row in rows]
 
+    def every_line(self) -> list[bytes]:
+        """List the lines of the records that wait for any folder, as stored and in append order.
+
+        Synchronisation and membership reads them once a person lost her access. Her roles no
+        longer name the folders that her answers wait for, so no list of folders would find them
+        all (D-929).
+
+        Returns:
+            Each line without its line end.
+        """
+        with self._transaction() as connection:
+            rows = connection.execute(
+                "SELECT line FROM outbox_records ORDER BY position"
+            ).fetchall()
+        return [bytes(row[0]) for row in rows]
+
     def size(self) -> int:
         """Count the records that wait in the outbox, for every folder.
 

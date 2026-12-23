@@ -7,8 +7,8 @@ as the preparation of an assignment's media does (pacha.media.assignment_media):
   computer keeps the photo without its metadata, its GPS position included, as a brought photo,
   and sends that copy to the shared folder, so every other computer can fetch it.
 - A coordinator deletes a person or sets her inactive (UC-36 main-delete.2, main-update.2).
-  Once that record reaches her computer, it receives no more media, and its next start erases
-  the organisation's media (D-769).
+  Once that record, or the storage's refusal of the shared folder, reaches her computer, it
+  receives no more media, and its next start erases the organisation's media (D-769).
 
 For example, Ivo gives the left flank of a bear as a photo of 3 MB whose EXIF names the camera
 and the GPS position. The next run keeps the photo's pixels under ``brought/<medium>`` with no
@@ -361,12 +361,12 @@ class LocalCopy:
     def erase_if_access_lost(self) -> int:
         """Erase the organisation's media from the local store once this person has lost her access.
 
-        A removal or an inactive status reaches this computer only through an exchange, so its
-        arrival is the connection after which D-769 erases the copy. The erasure therefore asks
-        the cloud store nothing, since both acts withdraw the shared folder. Every held file goes,
-        the cards imported here included: the coordinator saw the media still waiting to go up
-        before the act, and the card keeps their originals (UC-36 main-delete.2, main-update.2,
-        V10).
+        Her removal, her inactive status and the storage's refusal of the shared folder each reach
+        this computer only through an exchange, which is the connection after which D-769 erases
+        the copy. The erasure therefore asks the cloud store nothing, since her account no longer
+        reaches the shared folder. Every held file goes, the cards imported here included: the
+        coordinator saw the media still waiting to go up before the act, and the card keeps their
+        originals (UC-36 main-delete.2, main-update.2, V10).
 
         Returns:
             How many files this run erased.

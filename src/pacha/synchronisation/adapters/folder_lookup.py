@@ -18,6 +18,7 @@ from pacha.synchronisation.file_parts import RECORDS_FOLDER
 from pacha.synchronisation.founding_check import founding_in, founding_record_in
 from pacha.synchronisation.ports import (
     CloudStore,
+    CloudStoreRefusedError,
     FolderFound,
     FoundingRecordReading,
     SharedFolderReading,
@@ -138,7 +139,8 @@ def drive_folder_reading(
         return None
     try:
         inside = store.list_folders(root)
-    except StoredFileMissingError:
+    except (StoredFileMissingError, CloudStoreRefusedError):
+        # A drive that denies her the folder shows her no shared folder inside it either.
         return None
     if SHARED_FOLDER not in inside:
         return None

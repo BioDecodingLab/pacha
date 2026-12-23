@@ -22,7 +22,12 @@ from pacha.shared_kernel.dtos import ConnectionState, StoragePlace
 from pacha.shared_kernel.enumerations import PlaceKind
 from pacha.shared_kernel.identifiers import StoragePlaceId
 from pacha.synchronisation.adapters.disk_lock import CommandRunner, run_command
-from pacha.synchronisation.ports import CloudStore, CloudStoreError, NetworkDrives
+from pacha.synchronisation.ports import (
+    CloudStore,
+    CloudStoreError,
+    CloudStoreRefusedError,
+    NetworkDrives,
+)
 
 NETWORK_DRIVES_VARIABLE: Final = "PACHA_NETWORK_DRIVES"
 """The variable that names the drives' folders, joined by the separator of PATH on this system."""
@@ -157,7 +162,8 @@ class DrivePlaces:
         """List the folders directly inside each drive.
 
         A drive that does not answer gives no place, and the listing fails only when every drive
-        fails, so one drive that is off hides no other.
+        fails, so one drive that is off hides no other. A drive that denies this computer its
+        folder answered, so it gives no place and is no failure.
 
         Returns:
             Each folder inside a drive, drive by drive in the order the system names them.
@@ -171,6 +177,8 @@ class DrivePlaces:
         for drive in self._drives.drives():
             try:
                 names = self._store.list_folders(store_path(drive))
+            except CloudStoreRefusedError:
+                names = []
             except CloudStoreError as error:
                 failure = error
                 continue
@@ -228,6 +236,8 @@ class DrivePlaces:
     def _answers(self, drive: PurePath) -> bool:
         try:
             self._store.list_folders(store_path(drive))
+        except CloudStoreRefusedError:
+            return True
         except CloudStoreError:
             return False
         return True

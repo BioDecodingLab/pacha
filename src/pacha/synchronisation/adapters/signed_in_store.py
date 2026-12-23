@@ -19,6 +19,7 @@ import contextlib
 import dataclasses
 from collections.abc import Iterator, Sequence
 
+from pacha.synchronisation.adapters.folder_access import check_reading
 from pacha.synchronisation.adapters.network_drives import DriveRoot, drive_root_of
 from pacha.synchronisation.adapters.provider_hashes import RcloneHashes
 from pacha.synchronisation.adapters.rclone import RcloneControl, RcloneStore
@@ -35,6 +36,7 @@ from pacha.synchronisation.ports import (
     ProviderHashes,
     StoreChanges,
     StoredFile,
+    StoredFileMissingError,
     StoreItemId,
     WholeList,
 )
@@ -138,10 +140,20 @@ class SignedInStore(CloudStore, ProviderHashes, StoreRoom, StoreChanges):
             The names of the folders.
 
         Raises:
-            CloudStoreError: When no signed-in storage holds the folder, or the store refuses.
+            StoredFileMissingError: When the drive holds no such folder.
+            CloudStoreRefusedError: When the drive denies this computer the folder.
+            CloudStoreError: When no signed-in storage holds the folder, or the store fails.
         """
         store, root = self._store_of(folder)
-        return store.list_folders(root.inside(folder))
+        # rclone comes first, since its call ends after a set time, while the system may wait
+        # without end for a drive that the laptop left at the office.
+        try:
+            names = store.list_folders(root.inside(folder))
+        except StoredFileMissingError:
+            check_reading(folder)
+            raise
+        check_reading(folder)
+        return names
 
     def remove_file(self, path: str) -> None:
         """Remove a file.

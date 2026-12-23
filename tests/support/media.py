@@ -411,23 +411,25 @@ class FakeComputers:
         people: The person of each computer's key whose registration has arrived.
         removed: The people whose removal record has arrived.
         statuses: The status of each person whom the test gave one; the others have no record.
+        folder_refused: Whether the storage refuses this computer the shared folder.
     """
 
     people: dict[ComputerKeyId, PersonId] = dataclasses.field(default_factory=dict)
     removed: set[PersonId] = dataclasses.field(default_factory=set)
     statuses: dict[PersonId, PersonStatus] = dataclasses.field(default_factory=dict)
+    folder_refused: bool = False
 
     def person_of(self, key: ComputerKeyId) -> PersonId | None:
         """Give the person that the test registered with the key."""
         return self.people.get(key)
 
-    def is_removed(self, person: PersonId) -> bool:
-        """Tell whether the test removed the person."""
-        return person in self.removed
-
-    def status_of(self, person: PersonId) -> PersonStatus | None:
-        """Give the status that the test gave the person, as Synchronisation's row holds it."""
-        return self.statuses.get(person)
+    def has_lost_access(self, key: ComputerKeyId) -> bool:
+        """Apply Synchronisation's rule to what the test arranged (D-769)."""
+        person = self.people.get(key)
+        gone = person is not None and (
+            person in self.removed or self.statuses.get(person) is PersonStatus.INACTIVE
+        )
+        return self.folder_refused or gone
 
 
 @dataclasses.dataclass

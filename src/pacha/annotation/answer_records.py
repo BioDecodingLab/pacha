@@ -60,6 +60,13 @@ from pacha.shared_kernel.values import ArrivalKey, Interval
 ANSWER: Final = Answer.record_type
 MESSAGE: Final = Message.record_type
 BEHAVIOUR_SPAN: Final = BehaviourSpan.record_type
+ANSWER_RECORD_TYPES: Final = frozenset({ANSWER, BEHAVIOUR_SPAN})
+"""Annotation's record types that hold a person's answer to a field, whichever use case gave it.
+
+A behaviour span is a part of its answer: the answer says that the animal ate, and the span says
+when (UC-02 V13.1). Synchronisation and membership saves the records of these types, and no other
+waiting record, when their author loses her access (D-929). The composition hands it the list,
+since the two modules never import each other (C13 and C14 of D-1066)."""
 NOT_PUBLIC_MARK: Final = NotPublicMark.record_type
 
 ANSWER_TABLES: Final = (

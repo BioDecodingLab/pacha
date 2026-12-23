@@ -101,6 +101,22 @@ def test_records_wait_in_order_for_the_folder_that_the_rule_names(tmp_path: Path
         assert outbox.records_for(_COORDINATORS) == [restricted]
 
 
+def test_every_waiting_line_reads_as_stored_in_append_order_whatever_its_folder(
+    tmp_path: Path,
+) -> None:
+    waiting = [
+        sample_record(record_type=record_type, number=number)
+        for number, record_type in enumerate(["Restricted", "Answer", "Restricted"])
+    ]
+
+    with RecordOutbox(tmp_path / OUTBOX_FILE, _ByType()) as outbox:
+        for record in waiting:
+            outbox.append(record)
+        lines = outbox.every_line()
+
+    assert lines == [encode_record(record) for record in waiting]
+
+
 def test_appending_the_same_record_again_changes_nothing(tmp_path: Path) -> None:
     record = sample_record()
 

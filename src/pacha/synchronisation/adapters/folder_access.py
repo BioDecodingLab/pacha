@@ -10,8 +10,12 @@ lets this computer change the folder's mode (UC-10 E10, D-877).
 Linux and macOS keep that permission in the folder's mode. Windows keeps an access list instead,
 whose reading waits for a later task, so a Windows drive answers as a storage that does not
 answer, and the check tries again at the next exchange.
+
+``check_reading`` tells the opposite case on all three systems: the drive denies this computer
+the folder (UC-36 main-update.2, V11).
 """
 
+import errno
 import os
 import re
 import stat
@@ -20,6 +24,7 @@ from typing import Final
 
 from pacha.synchronisation.ports import (
     CloudStoreError,
+    CloudStoreRefusedError,
     CloudStoreUnreachableError,
     FolderAccess,
     FolderAccessId,
@@ -32,6 +37,8 @@ EVERYONE_ELSE: Final = FolderAccessId("everyone-else")
 _EVERYONE_ELSE_BITS: Final = stat.S_IROTH | stat.S_IWOTH | stat.S_IXOTH
 _DRIVE_LETTER: Final = re.compile(r"^[A-Za-z]:")
 _WINDOWS: Final = "nt"
+_WINDOWS_ACCESS_DENIED: Final = 5
+"""Windows's code for a denied access, ERROR_ACCESS_DENIED."""
 
 
 def system_path(path: str) -> Path:
@@ -47,6 +54,51 @@ def system_path(path: str) -> Path:
         The folder's path on this computer.
     """
     return Path(path) if _DRIVE_LETTER.match(path) else Path(f"/{path}")
+
+
+def check_reading(path: str) -> None:
+    """Ask the operating system to open a folder of a network drive, and refuse a denied one.
+
+    rclone does not tell a denial: it lists a denied folder as an empty one, and it reports a
+    folder inside a denied one as missing. The system's own error tells both cases apart.
+
+    Args:
+        path: The folder's path in the store.
+
+    Raises:
+        CloudStoreRefusedError: When the drive denies this computer the folder or one above it.
+        CloudStoreUnreachableError: When macOS itself keeps PACHA from the drive, or Windows names
+            another cause than a denied access, such as a drive that is not ready.
+    """
+    try:
+        with os.scandir(system_path(path)):
+            return
+    except PermissionError as error:
+        if _is_denied_by_drive(error):
+            message = f"the network drive denies this computer the folder {path!r}"
+            raise CloudStoreRefusedError(message) from error
+        message = f"this computer's system does not open the folder {path!r}: {error.strerror}"
+        raise CloudStoreUnreachableError(message) from error
+    except OSError:
+        # The folder is missing or the drive went away, which rclone's own answer tells.
+        return
+
+
+def _is_denied_by_drive(error: PermissionError) -> bool:
+    """Tell whether the drive's own permissions deny the folder, so that she lost her access.
+
+    A wrong yes makes PACHA erase her copy of the organisation at its next start (D-769), so only
+    the one error that each system gives for a denied access counts.
+    """
+    # On Windows, Python raises PermissionError with the errno EACCES for many codes of the system,
+    # such as 21 for a drive that is not ready and 32 for a folder that another program holds. The
+    # code itself is in ``winerror``, which Python sets on Windows alone.
+    windows_code: int | None = getattr(error, "winerror", None)
+    if windows_code is not None:
+        return windows_code == _WINDOWS_ACCESS_DENIED
+    # On Linux and macOS a drive's own permissions give EACCES. macOS gives EPERM while its privacy
+    # settings, which the person chooses herself, keep PACHA from the network volumes.
+    return error.errno == errno.EACCES
 
 
 class DrivePermissions:

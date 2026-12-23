@@ -6,7 +6,9 @@ the drive therefore lands in that folder, and a drive that the computer no longe
 unmounted one, takes no write into the empty folder where it was.
 """
 
+import os
 import shutil
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -15,7 +17,13 @@ import pytest
 from pacha.synchronisation.adapters.network_drives import store_path
 from pacha.synchronisation.adapters.rclone import RcloneControl, RcloneDaemon
 from pacha.synchronisation.adapters.signed_in_store import SignedInStore
-from pacha.synchronisation.ports import CloudStoreError
+from pacha.synchronisation.ports import (
+    CloudStoreError,
+    CloudStoreRefusedError,
+    CloudStoreUnreachableError,
+    StoredFileMissingError,
+)
+from tests.support.backup_places import silent_rclone_control
 from tests.support.network_drive import FakeNetworkDrives
 
 
@@ -64,6 +72,48 @@ def test_a_drive_that_the_computer_no_longer_lists_takes_no_write(
         store.write_file(f"{store_path(drive)}/PACHA · Invented Group/x.json", b"{}")
 
     assert not list(drive.iterdir())
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="Windows ignores a folder's mode bits, so chmod(0) leaves the folder readable",
+)
+@pytest.mark.parametrize("denied", ["PACHA · Invented Group/shared", "PACHA · Invented Group"])
+def test_a_folder_that_the_drive_denies_is_refused_and_one_that_is_gone_is_missing(
+    control: RcloneControl, tmp_path: Path, denied: str
+) -> None:
+    # rclone alone lists a denied folder as empty, and reports one inside a denied folder missing.
+    drive = tmp_path / "office drive"
+    shared = drive / "PACHA · Invented Group" / "shared"
+    shared.mkdir(parents=True)
+    store = SignedInStore(control, FakeNetworkDrives([drive]))
+    (drive / denied).chmod(0)
+    try:
+        with pytest.raises(CloudStoreRefusedError, match="denies this computer"):
+            store.list_folders(store_path(shared))
+    finally:
+        (drive / denied).chmod(0o755)
+
+    assert store.list_folders(store_path(shared)) == []
+    shared.rmdir()
+    with pytest.raises(StoredFileMissingError):
+        store.list_folders(store_path(shared))
+
+
+def test_a_drive_that_rclone_cannot_reach_is_not_asked_of_the_system(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # rclone's call ends after a set time, and the system may wait without end for a drive that
+    # the laptop left at the office.
+    store = SignedInStore(silent_rclone_control(), FakeNetworkDrives([tmp_path]))
+
+    def wait_without_end(path: Path) -> None:
+        pytest.fail(f"PACHA asked the system for {path} before rclone answered")
+
+    monkeypatch.setattr(os, "scandir", wait_without_end)
+
+    with pytest.raises(CloudStoreUnreachableError):
+        store.list_folders(store_path(tmp_path))
 
 
 def test_a_folder_on_a_drive_is_listed_alone_with_each_file_by_its_path_inside_it(

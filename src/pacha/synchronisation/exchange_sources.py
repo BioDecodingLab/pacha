@@ -75,6 +75,7 @@ from pacha.synchronisation.restricted_fields import (
 )
 from pacha.synchronisation.room_ports import StoreNotices, StoreRoom
 from pacha.synchronisation.room_watch import RoomWatch
+from pacha.synchronisation.shared_folder_watch import SharedFolderWatch
 from pacha.synchronisation.witnesses import NotaryWatch, RoleRows, Witnessing
 
 
@@ -712,6 +713,9 @@ class FoundedExchange(ExchangeRun):
             mover=self._mover(computer),
             blankings=blankings,
             reminder=reminder,
+            shared=SharedFolderWatch(
+                parts.own, cloud=services.cloud, folders=services.folders, clock=parts.clock
+            ),
         ).run(member, trigger, scope)
         if carries_media(scope, store.last_outcome(computer.key)):
             self._upload_media(member, computer)

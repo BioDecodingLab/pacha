@@ -4,8 +4,9 @@ A brought photo, a phone's HEIC included, keeps its pixels and colours and loses
 GPS, comment and text blocks (UC-49 main-create.2, D-354). Its record carries the SHA-256 and the
 size of the copy that the shared folder holds (D-584). A take serves the computer that signed
 it, and a coordinator's assignment every computer of its holder (UC-01 E5, UC-07 main.4). The
-computer of a person deleted or set inactive serves nothing until a role makes her active again
-(UC-36 main-delete.2, main-update.2, V3). Every person and key is invented.
+computer of a person who lost her access serves nothing, by the rule that ``ComputerView`` holds
+for Media and for Synchronisation and membership (UC-36 main-delete.2, main-update.2, D-769).
+Every person and key is invented.
 """
 
 import datetime as dt
@@ -22,17 +23,18 @@ from PIL import Image, ImageCms, PngImagePlugin
 from pacha.media.assignment_media import Take, access_lost_here, served_here
 from pacha.media.local_copy import brought_medium, without_metadata
 from pacha.media.records import body_of
-from pacha.shared_kernel.enumerations import FileState, MediaKind, PersonStatus
+from pacha.shared_kernel.enumerations import FileState, MediaKind
+from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import BatchId, ComputerKeyId, MediaId, PersonId
-from tests.support.media import FakeComputers
+from pacha.shared_kernel.views import ComputerView
 from tests.support.media_samples import INVENTED_POSITION, heic, heic_with_lost_pixels, photo
+from tests.support.module_files import ModuleFiles
 
 IVO = PersonId(uuid.UUID(int=8101))
 COORDINATOR = PersonId(uuid.UUID(int=8102))
 HERE, ELSEWHERE = ComputerKeyId("a" * 64), ComputerKeyId("b" * 64)
 GPS_IFD = 0x8825
 ORIENTATION = 274
-ACTIVE, INACTIVE = PersonStatus.ACTIVE, PersonStatus.INACTIVE
 
 
 def _jpeg(width: int, height: int, *, gps: bool, turned: bool = False) -> bytes:
@@ -202,67 +204,15 @@ def test_which_computer_prepares_a_take_or_an_assignment(
     assert served_here(_take(signed_by), HERE, person, signer) is served
 
 
-@pytest.mark.parametrize(
-    ("people", "removed", "statuses", "expected"),
-    [
-        # Her removal has arrived, so her computer serves nothing more; the removal drops her row.
-        ({HERE: IVO}, {IVO}, {}, True),
-        # A coordinator set her inactive, which ends her access as a removal does (D-769).
-        ({HERE: IVO}, set(), {IVO: INACTIVE}, True),
-        # An active person keeps her copy.
-        ({HERE: IVO}, set(), {IVO: ACTIVE}, False),
-        # Another person's removal or inactive status leaves this computer as it was.
-        ({HERE: IVO}, {COORDINATOR}, {IVO: ACTIVE, COORDINATOR: INACTIVE}, False),
-        # Until this computer's registration arrives, its key names nobody who lost access.
-        ({ELSEWHERE: IVO}, {IVO}, {IVO: INACTIVE}, False),
-        # Her registration arrived before any record of hers, so no status says she left.
-        ({HERE: IVO}, set(), {}, False),
-    ],
-)
-def test_a_computer_loses_access_once_its_own_person_is_deleted_or_set_inactive(
-    people: dict[ComputerKeyId, PersonId],
-    removed: set[PersonId],
-    statuses: dict[PersonId, PersonStatus],
-    *,
-    expected: bool,
+@pytest.mark.parametrize("refusals", [[], [{"id": 1, "refused_at": "2030-01-07T09:30:00Z"}]])
+def test_a_refusal_of_the_shared_folder_takes_a_computer_s_access(
+    module_files: ModuleFiles, refusals: list[dict[str, object]]
 ) -> None:
-    computers = FakeComputers(people=people, removed=removed, statuses=statuses)
+    # No record says that Ivo left, since the refusal withdrew the folder that would bring it.
+    module_files.arrange(Module.SYNCHRONISATION, "folder_refusal", *refusals)
+    computers = ComputerView(module_files.owner_file(Module.SYNCHRONISATION))
 
-    assert access_lost_here(computers, HERE) is expected
-
-
-def test_a_person_made_active_again_gets_her_access_back() -> None:
-    computers = FakeComputers(people={HERE: IVO}, statuses={IVO: INACTIVE})
-    assert access_lost_here(computers, HERE)
-
-    # A role granted to her again writes her status Active (UC-36 V3, Q10 of update_person).
-    computers.statuses[IVO] = ACTIVE
-
-    assert not access_lost_here(computers, HERE)
-
-
-@given(
-    own=st.sampled_from([None, ACTIVE, INACTIVE]),
-    others=st.dictionaries(
-        st.integers(min_value=1, max_value=50).map(lambda n: PersonId(uuid.UUID(int=n))),
-        st.sampled_from([ACTIVE, INACTIVE]),
-        max_size=6,
-    ),
-    others_removed=st.booleans(),
-)
-def test_only_this_computer_s_own_person_decides_whether_it_loses_access(
-    own: PersonStatus | None, others: dict[PersonId, PersonStatus], *, others_removed: bool
-) -> None:
-    statuses = dict(others)
-    if own is not None:
-        statuses[IVO] = own
-    computers = FakeComputers(
-        people={HERE: IVO, ELSEWHERE: COORDINATOR},
-        removed=set(others) if others_removed else set(),
-        statuses=statuses,
-    )
-
-    assert access_lost_here(computers, HERE) is (own is INACTIVE)
+    assert access_lost_here(computers, HERE) is bool(refusals)
 
 
 @given(content=st.binary(max_size=2048))

@@ -2,8 +2,11 @@
 
 Each test makes a folder of its own as the drive and changes its mode, as an office's server
 would. The abuser test of row RF-4 runs the whole check; these tests hold the adapter's edges.
+A drive that denies the reading is tested over the real rclone, in test_signed_in_store.py.
 """
 
+import errno
+import os
 import stat
 from pathlib import Path, PurePath
 
@@ -12,10 +15,16 @@ import pytest
 from pacha.synchronisation.adapters.folder_access import (
     EVERYONE_ELSE,
     DrivePermissions,
+    check_reading,
     system_path,
 )
 from pacha.synchronisation.adapters.rclone import RcloneStorageProvider
-from pacha.synchronisation.ports import CloudStoreError, FolderAccess
+from pacha.synchronisation.ports import (
+    CloudStoreError,
+    CloudStoreRefusedError,
+    CloudStoreUnreachableError,
+    FolderAccess,
+)
 from pacha.synchronisation.records import Audience
 from tests.support.folder_access import LINK
 from tests.support.network_drive import FakeNetworkDrives
@@ -87,6 +96,50 @@ def test_a_missing_folder_answers_as_a_drive_that_does_not_answer(tmp_path: Path
         _provider(tmp_path).accesses_of(path)
     with pytest.raises(CloudStoreError):
         DrivePermissions().remove(path, _OPEN)
+
+
+def test_a_system_that_keeps_pacha_from_the_drive_is_no_denial_by_the_drive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # macOS answers EPERM until the person lets PACHA read network volumes, and a denial by the
+    # drive erases her copy of the organisation (D-769).
+    def keep_out(path: Path) -> None:
+        raise PermissionError(errno.EPERM, "Operation not permitted", str(path))
+
+    monkeypatch.setattr(os, "scandir", keep_out)
+
+    with pytest.raises(CloudStoreUnreachableError, match="this computer's system"):
+        check_reading(str(tmp_path / "drive").strip("/"))
+
+
+class _WindowsError(PermissionError):
+    """An error as Python raises it on Windows, with the system's own code in ``winerror``."""
+
+    def __init__(self, code: int, path: Path) -> None:
+        super().__init__(errno.EACCES, f"error {code} of Windows", str(path))
+        self.winerror = code
+
+
+@pytest.mark.parametrize(
+    ("code", "expected"),
+    [
+        pytest.param(5, CloudStoreRefusedError, id="access denied"),
+        pytest.param(21, CloudStoreUnreachableError, id="drive not ready"),
+        pytest.param(32, CloudStoreUnreachableError, id="held by another program"),
+    ],
+)
+def test_on_windows_only_a_denied_access_is_a_denial_by_the_drive(
+    monkeypatch: pytest.MonkeyPatch, code: int, expected: type[CloudStoreError]
+) -> None:
+    # Python gives the three codes one errno. A disk that fails must not make every computer erase
+    # the copy that the folder is restored from (UC-15 V5.4, D-769).
+    def fail(path: Path) -> None:
+        raise _WindowsError(code, path)
+
+    monkeypatch.setattr(os, "scandir", fail)
+
+    with pytest.raises(expected):
+        check_reading("Z:/PACHA · Invented Group/shared")
 
 
 def test_a_windows_drive_waits_for_its_access_lists(tmp_path: Path) -> None:
