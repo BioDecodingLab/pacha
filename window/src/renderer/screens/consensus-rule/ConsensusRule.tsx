@@ -19,6 +19,7 @@ import { Banner, BannerTone } from '../../components/Banner.tsx';
 import { Button, ButtonVariant } from '../../components/Button.tsx';
 import { Glyph } from '../../components/icons.tsx';
 import { PageHeader } from '../../components/PageHeader.tsx';
+import { useCalibrationSection } from '../calibration/use-calibration-section.tsx';
 import { failureText, type NameState, readNames, readRule, type RuleData } from './calls.ts';
 import { EffectSection } from './EffectSection.tsx';
 import { fieldName, ParameterCard, parameterLabel, violationText } from './ParameterCard.tsx';
@@ -312,7 +313,8 @@ function RuleEditor({
       setProposals(waiting.answer);
     }
     setBase(next);
-    setDraft(moved);
+    // From her latest draft, so that a value she types while these reads run is not lost.
+    setDraft((latest) => rebase(base.parameters, latest, next.parameters));
     retake();
     return moved;
   };
@@ -417,6 +419,31 @@ function RuleEditor({
   const signed = phase === 'sending' || phase === 'waiting';
   // A superseded change leaves the page on the version she read, while another one rules.
   const inForce = notice?.kind === 'superseded' ? notice.version : base;
+  // The calibration met a later version than the page shows, so the page moves her edits onto
+  // the rule in force, and the card and the dialogs take its parameters (UC-47 E3, E7). A change
+  // that she signed is followed by its own reads, which compare with the version she replaced.
+  const catchUp = async (version: number): Promise<string | undefined> => {
+    if (version <= inForce.version || signed) {
+      return undefined;
+    }
+    const result = await api.call('/annotation/get_consensus_rule', { coordinator });
+    if (result.outcome !== CallOutcome.Done) {
+      return failureText(result);
+    }
+    setShown(undefined);
+    setNotice(undefined);
+    setPhase('editing');
+    await moveOnto(result.answer);
+    return undefined;
+  };
+  const calibration = useCalibrationSection({
+    coordinator,
+    expert: person.roles.some((role) => role === 'expert' || role === 'specialist'),
+    parameters: inForce.parameters,
+    named: names,
+    catchUp,
+    retryMs,
+  });
   // Frame 795:107171 marks every step done while another version rules.
   const step =
     notice?.kind === 'superseded'
@@ -481,10 +508,17 @@ function RuleEditor({
       </div>
     );
 
+  if (calibration.page !== null) {
+    return <div className="rule-page">{calibration.page}</div>;
+  }
   return (
     <div className="rule-page" ref={page}>
       <div className="rule-head">
-        <PageHeader title={TEXTS.title} description={TEXTS.description(person.organisationName)} />
+        <PageHeader
+          title={TEXTS.title}
+          description={TEXTS.description(person.organisationName)}
+          actions={calibration.action}
+        />
         <section className="rule-force" aria-label={TEXTS.inForce}>
           <p className="rule-force__label">{TEXTS.inForce}</p>
           <p className="rule-force__version">{TEXTS.version(inForce.version)}</p>
@@ -543,6 +577,7 @@ function RuleEditor({
           </Button>
         </div>
       ) : null}
+      {calibration.notices}
       <div className="rule-columns">
         <div className="rule-column" inert={signed}>
           <ParameterCard
@@ -585,6 +620,7 @@ function RuleEditor({
           ) : null}
         </div>
         <aside className="rule-column rule-column--aside">
+          {calibration.card}
           <VoteCard version={inForce.version} values={inForce.parameters} />
         </aside>
       </div>
@@ -618,6 +654,7 @@ function RuleEditor({
       {phase === 'confirmed' ? (
         <Confirmed version={base} previous={previous} names={names} />
       ) : null}
+      {calibration.dialogs}
     </div>
   );
 }

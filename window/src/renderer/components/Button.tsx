@@ -7,7 +7,7 @@
  * only for what destroys (D-1117).
  */
 
-import type { ComponentPropsWithoutRef, MouseEvent, ReactNode } from 'react';
+import type { ComponentPropsWithoutRef, MouseEvent, ReactNode, Ref } from 'react';
 
 import './button.css';
 import { Glyph } from './icons.tsx';
@@ -57,6 +57,8 @@ export interface ButtonProps extends Omit<
   readonly type?: 'button' | 'submit' | 'reset' | undefined;
   /** The label: a verb that says what happens, such as «Tomar este lote», never «Aceptar». */
   readonly children: ReactNode;
+  /** The element, for a screen that moves the focus back to the button. */
+  readonly ref?: Ref<HTMLButtonElement> | undefined;
 }
 
 /**

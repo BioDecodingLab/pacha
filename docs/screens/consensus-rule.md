@@ -41,6 +41,8 @@ The screen is `ConsensusRuleScreen` (`window/src/renderer/screens/consensus-rule
 
 «Aceptar» on a proposal calls nothing: it enters the proposal into her values, and `update_consensus_rule` carries it (V2). The core names the signer, the expert who proposes and the person of an assignment by their display names, and a held batch by its code, so the page reads no list of people or batches.
 
+The button «Calibrar con las respuestas de expertos» and the card «Confiabilidad aprendida» belong to the [calibration](calibration.md), which shares this page.
+
 The core does not yet answer `list_observation_fields` and `get_observation_field`, which [task Q-A9](https://github.com/BioDecodingLab/pacha/issues/197) builds. Until then each list that needs a name says «Esta parte de PACHA todavía no está construida.», and the other parameters stay usable. The screen sends back unchanged what she cannot see.
 
 The call that shows the answers depends on her roles. An expert calls `open_field_answers` with every row of the field, which [`FieldView`](../design/annotation.md) names. A coordinator without the expert's role calls `open_sequence_answers`, which closes her own answers ([D-744](../decisions.md#phase-2-requirements-september-to-november-2026), [D-1018](../decisions.md#phase-2-requirements-september-to-november-2026)).
@@ -82,7 +84,7 @@ The screen follows the frames 793:106668, 793:107601, 795:107171, 795:107553, 79
 | «Mostrar las respuestas» calls `open_field_answers` for an expert and `open_sequence_answers` otherwise. A field view now names every row of its field. | An expert opens the answers of a field by those rows (the planner's ruling of 22 December 2026, [D-1114](../decisions.md#how-the-coding-runs)). |
 | «Rango aceptado de cada grupo» says that the organisation has no species groups yet. | No operation creates or names a group (the planner's ruling of 22 December 2026, [D-1114](../decisions.md#how-the-coding-runs)). |
 | The boxes, number fields and stations that the effect would change say «PACHA todavía no calcula esta parte.» | The core never fills those lists, and «Ninguna» would be false (the planner's ruling of 22 December 2026, [D-1114](../decisions.md#how-the-coding-runs)). |
-| The page leaves out «Siguen igual», the signing key, «Cada computadora recalcula», «Historial de la regla», «Confiabilidad aprendida», the model marks and the prototype's marks. | No read gives them, and the learned reliability belongs to [task WS47](https://github.com/BioDecodingLab/pacha/issues/306) (the planner's ruling of 22 December 2026, [D-1114](../decisions.md#how-the-coding-runs)). |
+| The page leaves out «Siguen igual», the signing key, «Cada computadora recalcula», «Historial de la regla», the model marks and the prototype's marks. | No read gives them (the planner's ruling of 22 December 2026, [D-1114](../decisions.md#how-the-coding-runs)). |
 | A category editor adds or changes a species' categories. | The frames lack the control that V2 needs. |
 | The individual field uses a switch, and the tolerance of a count is a percent. | Each control matches the type of its parameter. |
 | The page names «lista nacional», and the organisation's name comes from the sign-in. | The software names no organisation or country ([D-1082](../decisions.md#repository-release-and-documents)). |

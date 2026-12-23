@@ -35,6 +35,8 @@ export interface Names {
   readonly fields: ReadonlyMap<string, string>;
   /** The unit of each number field that has one, such as «m». */
   readonly units: ReadonlyMap<string, string>;
+  /** Every value of every field, which the calibration's audit names (UC-47 main.2). */
+  readonly values: ReadonlyMap<string, string>;
 }
 
 /** The names, or why the page has none. */
@@ -119,6 +121,7 @@ export async function readNames(api: LocalApi, member: PersonId): Promise<NameSt
   const species = new Map<string, SpeciesName>();
   const fields = new Map<string, string>();
   const units = new Map<string, string>();
+  const values = new Map<string, string>();
   for (const view of views) {
     if (view.outcome !== CallOutcome.Done) {
       return notNamed(view);
@@ -126,6 +129,12 @@ export async function readNames(api: LocalApi, member: PersonId): Promise<NameSt
     fields.set(view.answer.field, view.answer.name);
     if (view.answer.unit !== null) {
       units.set(view.answer.field, view.answer.unit);
+    }
+    for (const value of view.answer.values) {
+      // A species is written with its scientific name (CODING_RULES, section 3), and the core
+      // gives that name for no other value.
+      const scientific = value.scientific_name === null ? '' : ` (${value.scientific_name})`;
+      values.set(value.value, value.name + scientific);
     }
     if (view.answer.kind === 'species') {
       for (const value of view.answer.values) {
@@ -137,7 +146,7 @@ export async function readNames(api: LocalApi, member: PersonId): Promise<NameSt
       }
     }
   }
-  return { kind: 'ready', value: { species, fields, units } };
+  return { kind: 'ready', value: { species, fields, units, values } };
 }
 
 function notNamed(result: FailedCall): NameState {
