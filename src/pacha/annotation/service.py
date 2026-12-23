@@ -27,6 +27,7 @@ from pacha.annotation import (
     assignment_reports,
     batch_changes,
     box_agreement,
+    catalogue_rules,
     domain,
     identifying,
     prioritising,
@@ -59,8 +60,10 @@ from pacha.annotation.batch_reads import BatchActReads
 from pacha.annotation.batch_records import EXCLUDE_PERSON_ANSWERS, ROLE_REMOVED_REASON
 from pacha.annotation.calibration_records import CalibrationReads, computed_at
 from pacha.annotation.catalogue import CatalogueRows
+from pacha.annotation.catalogue_reads import CatalogueReads, PhotoRow
 from pacha.annotation.checked_answers import CheckedAnswers, LearnedCalibration
 from pacha.annotation.closing_records import REASSIGNED_KEY, ReassignmentMark
+from pacha.annotation.consensus.experts import ExpertsInForce
 from pacha.annotation.consensus.field_states import FieldStates
 from pacha.annotation.consensus.finality import finality_requirements
 from pacha.annotation.consensus.ranges import describe, dropped_sensitive, range_violations
@@ -244,8 +247,9 @@ from pacha.annotation.field_rules import (
 from pacha.annotation.frames import FrameOrder
 from pacha.annotation.guide import guide_parts
 from pacha.annotation.identifying_reads import IdentifyingReads, IndividualAnswerRow
-from pacha.annotation.individual_reads import IndividualReads, KnownIndividual
+from pacha.annotation.individual_reads import HELD_BY_MERGES, IndividualReads, KnownIndividual
 from pacha.annotation.job_values import job_values
+from pacha.annotation.merges import individual_kept
 from pacha.annotation.offers import (
     Candidate,
     KindScores,
@@ -435,6 +439,7 @@ from pacha.shared_kernel.dtos import (
     PeopleInSequence,
     Period,
     PersonOrVehicleAnswer,
+    PhotoView,
     PlaceSummary,
     PrioritisationScope,
     PrioritisedSetSummary,
@@ -476,6 +481,8 @@ from pacha.shared_kernel.dtos import (
     SequenceUnderReview,
     SequenceView,
     SightingMedia,
+    SightingMedium,
+    SightingView,
     SilentAssignment,
     SpeciesThreat,
     TargetFieldOffer,
@@ -1146,6 +1153,7 @@ class Annotation:
         limits: BatchLimits | None = None,
         time_limits: TimeLimitReads | None = None,
         backups: BackupPort | None = None,
+        experts: ExpertsInForce | None = None,
     ) -> None:
         """Wire the service to the module's file and to the outside services it uses.
 
@@ -1178,6 +1186,8 @@ class Annotation:
             time_limits: The days that a specialist's role grant gives her to answer an
                 escalation.
             backups: The backups, which a coordinator's erasure of a message's text tells.
+            experts: Reads the experts on hand when an answer arrived, with which a read of a
+                waiting undoing waives an absent expert, as the subscriber does (D-273).
         """
         self._own = own
         self._outbox = outbox
@@ -1194,6 +1204,7 @@ class Annotation:
         self._limits = limits
         self._time_limits = time_limits
         self._backups = backups
+        self._experts = experts
         # The record of the field's version that each person read last, so that
         # update_observation_field can tell that someone else saved the field since (UC-43 E4).
         # The contract gives the operation no argument that carries the version, so the service
@@ -4216,7 +4227,16 @@ class Annotation:
             proposed: the next code after the greatest code that any individual of the organisation
                 held, deleted and merged ones included (I-16).
         """
-        raise NotImplementedError
+        del expert  # The local API's enforcement point checks her role (D-190).
+        self._need_listed_species(species)
+        holder = self._find_individual_by_code(species, code)
+        if holder is None:
+            message = f"no individual holds the code {code!r}"
+            raise UnknownIdentifierError(message)
+        held = CatalogueReads(self._own.connection).codes_held()
+        return CodeProposal(
+            taken=code, held_by=holder.state, proposed=catalogue_rules.next_code(code, held)
+        )
 
     def get_comment_preview(
         self, annotator: PersonId, sequence: SequenceId, comment: str
@@ -4839,7 +4859,8 @@ class Annotation:
                 read through the view of Media (D-1038).
             version: the number of the individual's current version in its record history (D-580).
         """
-        raise NotImplementedError
+        del expert  # The local API's enforcement point checks her role (D-190).
+        return self._individual_view(individual)
 
     def get_individual_by_code(
         self, expert: PersonId, species: SpeciesId, code: str
@@ -4870,7 +4891,14 @@ class Annotation:
                 read through the view of Media (D-1038).
             version: the number of the individual's current version in its record history (D-580).
         """
-        raise NotImplementedError
+        del expert  # The local API's enforcement point checks her role (D-190).
+        self._need_listed_species(species)
+        holder = self._find_individual_by_code(species, code)
+        if holder is None or holder.species != species:
+            message = f"no individual of the species {species} holds the code {code!r}"
+            raise UnknownIdentifierError(message)
+        # A search for a code that a standing merge absorbed leads to the code kept (UC-49 V1).
+        return self._individual_view(individual_kept(self._own.connection, holder.id))
 
     def get_individual_detail(self, expert: PersonId, individual: IndividualId) -> IndividualDetail:
         """Returns one individual with its sightings and the answers that wait for it.
@@ -4894,7 +4922,7 @@ class Annotation:
             flanks_without_photo: the flanks (C48.flank) that no reference photo of the individual
                 shows in a file she can open.
         """
-        raise NotImplementedError
+        return self._detail_of(expert, individual, self._individual_reads())
 
     def get_individual_outcome(self, member: PersonId, track: TrackId) -> IndividualOutcome:
         """Returns what the individual answer did: the individual named and the field's state.
@@ -4967,7 +4995,17 @@ class Annotation:
             species_corrected: whether the individual was left with no sighting after someone
                 corrected the species of its sequences (UC-49 main-delete.1).
         """
-        raise NotImplementedError
+        del expert  # The local API's enforcement point checks her role (D-190).
+        reads = CatalogueReads(self._own.connection)
+        row = reads.individual(individual)
+        # The screen asks after a deletion, so an individual that nobody deleted breaks P2. A
+        # deletion is offered only for an individual of the catalogue, which has a code.
+        if row is None or not row.deleted or row.code is None:
+            message = f"the individual {individual} was not deleted from the catalogue"
+            raise UnknownIdentifierError(message)
+        return IndividualRemoval(
+            code=row.code, species_corrected=reads.species_corrected(individual)
+        )
 
     def get_individual_status(self, member: PersonId, individual: IndividualId) -> IndividualStatus:
         """Returns whether the individual is Proposed, Confirmed, Merged or Deleted.
@@ -5015,7 +5053,14 @@ class Annotation:
             sightings: an_individual.sightingCount (C46.sightingCount, derived from A79).
             answers_that_count: the answers (A87) of an_individual that count (C112.counted).
         """
-        raise NotImplementedError
+        del expert  # The local API's enforcement point checks her role (D-190).
+        self._need_individual_row(individual)
+        # The two counts are those that delete_individual refuses on (UC-49 E2), so the screen never
+        # offers a deletion that the command would refuse.
+        return IndividualUse(
+            sightings=len(self._individual_reads().sighting_tracks(individual)),
+            answers_that_count=_count(self._own.connection, _COUNTING_ANSWERS, individual),
+        )
 
     def get_last_answer(self, coordinator: PersonId, assignment: AssignmentId) -> LastAnswer:
         """Returns when the holder of the assignment last answered.
@@ -5191,7 +5236,12 @@ class Annotation:
             sequence: the sequence where the two appear together on two tracks; empty for different
                 species.
         """
-        raise NotImplementedError
+        del expert  # The local API's enforcement point checks her role (D-190).
+        # The merge itself refuses by the same rule, so this query and merge_individuals agree
+        # (D-450).
+        individual_reads = self._individual_reads()
+        kept = self._find_individual(merge.kept, individual_reads)
+        return kept.refusal_with(self._find_individual(merge.absorbed, individual_reads))
 
     def get_message(self, member: PersonId, message: MessageId) -> MessageView:
         """Returns one message with its author, time and text, or the mark that its text was erased.
@@ -7606,7 +7656,14 @@ class Annotation:
             characteristic: c.id.
             wording: c.wording (C47.wording).
         """
-        raise NotImplementedError
+        del expert  # The local API's enforcement point checks her role (D-190).
+        self._need_listed_species(species)
+        return [
+            CharacteristicView(characteristic=characteristic, wording=wording)
+            for characteristic, wording in CatalogueReads(self._own.connection).characteristics_of(
+                species
+            )
+        ]
 
     def list_conversation_messages(
         self, coordinator: PersonId, field_of_a_sequence: FieldOfASequenceId
@@ -8159,7 +8216,7 @@ class Annotation:
         self._need_individual_row(individual)
         media = self._need(self._media, "the media view")
         sightings: list[SightingMedia] = []
-        for sequence in IndividualReads(self._own.connection).sightings_of(individual):
+        for sequence in self._individual_reads().sightings_of(individual):
             sightings.extend(
                 SightingMedia(
                     medium=each.medium,
@@ -8194,7 +8251,30 @@ class Annotation:
                 C48.addedAt).
             sightings: i.sightingCount (C46.sightingCount, derived from A79).
         """
-        raise NotImplementedError
+        del expert  # The local API's enforcement point checks her role (D-190).
+        self._need_listed_species(species)
+        reads = CatalogueReads(self._own.connection)
+        listed_for_species = {found for found, _ in reads.characteristics_of(species)}
+        if not characteristics <= listed_for_species:
+            message = f"a characteristic to narrow by is not on the list of the species {species}"
+            raise UnknownIdentifierError(message)
+        individual_reads = self._individual_reads()
+        summaries: list[IndividualSummary] = []
+        for individual in reads.listed(species):
+            row = reads.individual(individual)
+            if row is None or row.code is None or not characteristics <= row.characteristics:
+                continue
+            photos = reads.photos(individual)
+            summaries.append(
+                IndividualSummary(
+                    individual=individual,
+                    code=row.code,
+                    characteristics=row.characteristics,
+                    best_photo=self._photo_views(photos[:1])[0] if photos else None,
+                    sightings=len(individual_reads.sighting_tracks(individual)),
+                )
+            )
+        return summaries
 
     def list_issued_assignments(
         self, coordinator: PersonId, batches: set[BatchId]
@@ -8298,7 +8378,7 @@ class Annotation:
             seen_at_station: i.seenAt(the_station): a sighting of the individual has the station of
                 her sequence; computed (operations catalog, UC-02 V15.1).
         """
-        reads = IndividualReads(self._own.connection)
+        reads = self._individual_reads()
         species = reads.species_answered(annotator, track)
         # A species that the organisation does not tell apart has no individual to pick (UC-02
         # V15, P4); the screen then offers no pick.
@@ -8373,7 +8453,19 @@ class Annotation:
                 its field is Final.
             flanks_without_photo: the flanks that no reference photo shows before the merge.
         """
-        raise NotImplementedError
+        merged = CatalogueReads(self._own.connection).undone_merge(merge)
+        if merged is None:
+            message = f"the merge {merge} was not undone"
+            raise UnknownIdentifierError(message)
+        # The undoing gives each individual back the photos, characteristics and description that
+        # it had, so each reads now as it stood before the merge. A sighting that became Final on
+        # the code kept since the merge stays with it (D-1015).
+        # One reader serves both details, so the query judges a waiting undoing once (QA-6).
+        individual_reads = self._individual_reads()
+        return [
+            self._detail_of(expert, individual, individual_reads)
+            for individual in (merged.kept, merged.absorbed)
+        ]
 
     def list_merges(self, expert: PersonId, individual: IndividualId) -> list[MergeEntry]:
         """Lists the merges in which the individual took part.
@@ -8392,7 +8484,19 @@ class Annotation:
             made_by: the author in the envelope of the merge record (D-580).
             made_at: m.mergedAt (C49.mergedAt).
         """
-        raise NotImplementedError
+        del expert  # The local API's enforcement point checks her role (D-190).
+        self._need_individual_row(individual)
+        people = self._need(self._people, "the people view")
+        return [
+            MergeEntry(
+                merge=found.merge,
+                kept=found.kept,
+                absorbed=found.absorbed,
+                made_by=people.display_name_of(found.author),
+                made_at=found.merged_at,
+            )
+            for found in CatalogueReads(self._own.connection).merges_in_force(individual)
+        ]
 
     def list_observation_fields(self, member: PersonId) -> list[ObservationFieldListItem]:
         """Lists the organisation's observation fields with their numbers of values.
@@ -14999,13 +15103,107 @@ class Annotation:
             message = f"the individual {individual} is not in the catalogue"
             raise UnknownIdentifierError(message)
 
+    def _need_listed_species(self, species: SpeciesId) -> None:
+        # The catalogue's screens offer only the species that the organisation tells apart
+        # (D-284), so any other species breaks their precondition.
+        if not self._individual_reads().identified_individually(species):
+            message = f"the species {species} is not identified individually"
+            raise UnknownIdentifierError(message)
+
+    def _individual_view(self, individual: IndividualId) -> IndividualView:
+        reads = CatalogueReads(self._own.connection)
+        row = reads.individual(individual)
+        # A proposal with no code is not yet in the catalogue (UC-48 V1).
+        if row is None or row.code is None:
+            message = f"the individual {individual} is not in the catalogue"
+            raise UnknownIdentifierError(message)
+        return IndividualView(
+            individual=individual,
+            species=row.species,
+            code=row.code,
+            characteristics=row.characteristics,
+            description=row.description,
+            photos=self._photo_views(reads.photos(individual)),
+            version=row.version,
+        )
+
+    def _photo_views(self, photos: Sequence[PhotoRow]) -> tuple[PhotoView, ...]:
+        # Media keeps the state of each file, which this module reads through its view (D-1038).
+        # The mark «not public» is Annotation's own (D-352).
+        media = self._need(self._media, "the media view")
+        marked = ReviewReads(self._own.connection).not_public_media(p.medium for p in photos)
+        return tuple(
+            PhotoView(
+                medium=photo.medium,
+                flank=photo.flank,
+                best=photo.best,
+                file_public=photo.medium not in marked,
+                file_state=media.file_state(photo.medium),
+                erase_reason=media.erase_reason(photo.medium),
+            )
+            for photo in photos
+        )
+
+    def _individual_reads(self) -> IndividualReads:
+        # A new reader for each query or act, with the experts that the subscriber reads (D-273).
+        return IndividualReads(self._own.connection, self._experts)
+
+    def _detail_of(
+        self, expert: PersonId, individual: IndividualId, individual_reads: IndividualReads
+    ) -> IndividualDetail:
+        view = self._individual_view(individual)
+        roles = self._need(self._people, "the people view").get_person(expert).roles_in_force
+        return IndividualDetail(
+            view=view,
+            sightings=self._sighting_views(individual_reads.sighting_tracks(individual)),
+            sequences_with_pending_answers=individual_reads.pending_sequences(individual),
+            flanks_without_photo=catalogue_rules.flanks_without_photo(
+                ((photo.flank, photo.file_state) for photo in view.photos),
+                coordinator=Role.COORDINATOR in roles,
+            ),
+        )
+
+    def _sighting_views(
+        self, tracks: Sequence[tuple[TrackId, SequenceId]]
+    ) -> tuple[SightingView, ...]:
+        # A sighting shows its place as the station's code and its height band, never as
+        # coordinates, a locality's name or a habitat (UC-49 main-retrieve.2, D-874).
+        if not tracks:
+            return ()
+        media = self._need(self._media, "the media view")
+        consult = self._need(self._consult, "the reads of Consult sequences")
+        described = consult.describe({sequence for _, sequence in tracks})
+        sightings: list[SightingView] = []
+        for track, sequence in tracks:
+            found = described[sequence]
+            # A medium that shows no status is whole and lies in this computer's store, so the
+            # screen names every other one while the cloud store is out of reach (UC-49 E6).
+            here = {each.medium for each in media.summaries(sequence) if each.status is None}
+            sightings.append(
+                SightingView(
+                    track=track,
+                    station=self._reads.station_code_of(found.deployment),
+                    height_band=self._reads.height_band_of(found.deployment),
+                    seen_at=found.captured_at,
+                    media=tuple(
+                        SightingMedium(
+                            medium=each.medium,
+                            file_state=each.state,
+                            erase_reason=each.erase_reason
+                            if each.state is FileState.ERASED
+                            else None,
+                            on_this_computer=each.medium in here,
+                        )
+                        for each in found.media
+                    ),
+                )
+            )
+        return tuple(sorted(sightings, key=lambda s: (s.seen_at, str(s.track))))
+
     def _file_state_of(self, medium: MediaId) -> FileState:
         # Media keeps the state of each file, which this module reads through its view (D-1038).
-        media = self._need(self._media, "the media view")
-        for each in media.get_media(media.sequence_of(medium)):
-            if each.medium == medium:
-                return _file_state(each.state)
-        return FileState.AVAILABLE
+        # A reference photo brought from outside lies in no sequence (UC-49 main-create.2).
+        return self._need(self._media, "the media view").file_state(medium)
 
     def _lift_record(
         self, lifted: NotPublicMark, coordinator: PersonId, made_at: dt.datetime
@@ -15558,12 +15756,15 @@ class Annotation:
         ).fetchone()
         return None if row is None else self._find_individual(IndividualId(UUID(str(row[0]))))
 
-    def _find_individual(self, individual: IndividualId) -> Individual:
+    def _find_individual(
+        self, individual: IndividualId, individual_reads: IndividualReads | None = None
+    ) -> Individual:
         """Basic query: returns stored data and changes nothing.
 
         Steps that call it: update_individual 2, delete_individual 2, merge_individuals 2,
         merge_individuals 3, record_individual_answer 3, get_individual 2, get_individual_detail 2,
-        get_individual_removal 2 and 5 more.
+        get_individual_removal 2 and 5 more. A query that finds two individuals passes one reader
+        to both calls, so it judges a waiting undoing once (QA-6).
         """
         connection = self._own.connection
         row = connection.execute(
@@ -15577,9 +15778,7 @@ class Annotation:
             message = f"the individual {individual} is not in the catalogue"
             raise UnknownIdentifierError(message)
         species, code, description, deleted_at, state, version, record = row
-        merged = connection.execute(
-            "SELECT 1 FROM merge WHERE absorbed = ? AND undone_at IS NULL", (str(individual),)
-        ).fetchone()
+        sighted = (individual_reads or self._individual_reads()).sighting_tracks(individual)
         an_individual = Individual(
             id=individual,
             species=SpeciesId(UUID(str(species))),
@@ -15593,12 +15792,15 @@ class Annotation:
                 )
             ),
             deleted_at=None if deleted_at is None else dt.datetime.fromisoformat(str(deleted_at)),
-            state=IndividualState.MERGED if merged is not None else IndividualState(str(state)),
-            sighting_count=_count(connection, _SIGHTINGS, individual),
+            state=IndividualState.MERGED
+            if CatalogueRows(connection).is_absorbed(individual)
+            else IndividualState(str(state)),
+            # The tracks that its detail lists, so the count and the list always agree.
+            sighting_count=len(sighted),
             counting_answers=_count(connection, _COUNTING_ANSWERS, individual),
             version=int(version),
             record=RecordId(UUID(str(record))),
-            appearances=_appearances_of(connection, individual),
+            appearances=_appearances_of(connection, individual, sighted),
         )
         return replace(an_individual, photos=_photos_of(connection, an_individual))
 
@@ -15845,7 +16047,7 @@ class Annotation:
         Returns:
             The individuals with their last sighting and whether it lies at that station.
         """
-        known = IndividualReads(self._own.connection).confirmed_of(species)
+        known = self._individual_reads().confirmed_of(species)
         seen = {each for one in known for each in one.sightings} | {sequence}
         facts = self._reads.facts_of(sorted(seen, key=str))
         station = facts[sequence].station
@@ -16990,27 +17192,21 @@ _BOXES_SEEN_BY: Final = (
     "  OR (NOT ?3 AND observation IN (SELECT id FROM proposal)))"
     " AND id NOT IN (SELECT removed FROM removal_record) ORDER BY instant, rowid"
 )
-# An individual holds the sightings and the answers that name it, and those of each individual
-# that a standing merge absorbed into it, however many merges deep (UC-49 V1, D-1015). Each
-# statement spells its own list of held individuals, so that no text is joined at run time.
-_SIGHTINGS: Final = (
-    "WITH RECURSIVE held(id) AS (SELECT ? UNION SELECT m.absorbed FROM merge m"
-    " JOIN held h ON m.kept = h.id WHERE m.undone_at IS NULL)"
-    " SELECT COUNT(*) FROM track WHERE individual IN (SELECT id FROM held)"
-)
+# An individual holds the answers that name it, and those of each individual that a standing
+# merge absorbed into it, however many merges deep (UC-49 V1, D-1015).
 _COUNTING_ANSWERS: Final = (
-    "WITH RECURSIVE held(id) AS (SELECT ? UNION SELECT m.absorbed FROM merge m"
-    " JOIN held h ON m.kept = h.id WHERE m.undone_at IS NULL)"
-    " SELECT COUNT(*) FROM observation o JOIN answer a ON a.id = o.id"
+    HELD_BY_MERGES  # noqa: S608  # nosec B608  # The joined parts are module constants.
+    + " SELECT COUNT(*) FROM observation o JOIN answer a ON a.id = o.id"
     " WHERE o.named_individual IN (SELECT id FROM held) AND a.counted = 1"
 )
-_APPEARANCES: Final = (
-    "WITH RECURSIVE held(id) AS (SELECT ? UNION SELECT m.absorbed FROM merge m"
-    " JOIN held h ON m.kept = h.id WHERE m.undone_at IS NULL)"
-    " SELECT sequence, id FROM track WHERE individual IN (SELECT id FROM held)"
-    " UNION SELECT o.sequence, f.track FROM observation o JOIN answer a ON a.id = o.id"
+# The animals that the counting answers name the individual on. Nobody is asked the fields of a
+# track that a join or a give ended, so its answers make no appearance (UC-02 V7.4).
+_ANSWERED_APPEARANCES: Final = (
+    HELD_BY_MERGES  # noqa: S608  # nosec B608  # The joined parts are module constants.
+    + " SELECT o.sequence, f.track FROM observation o JOIN answer a ON a.id = o.id"
     " JOIN field_of_a_sequence f ON f.id = o.field_of_a_sequence"
     " WHERE o.named_individual IN (SELECT id FROM held) AND a.counted = 1"
+    " AND f.track NOT IN (SELECT removed FROM removal_record)"
 )
 
 
@@ -17020,14 +17216,19 @@ def _count(connection: sqlite3.Connection, statement: str, individual: Individua
 
 
 def _appearances_of(
-    connection: sqlite3.Connection, individual: IndividualId
+    connection: sqlite3.Connection,
+    individual: IndividualId,
+    sighted: Iterable[tuple[TrackId, SequenceId]],
 ) -> frozenset[domain.Appearance]:
+    # An animal is seen with an individual as its sighting or as the subject of a counting answer.
     return frozenset(
+        domain.Appearance(sequence=sequence, track=track) for track, sequence in sighted
+    ) | frozenset(
         domain.Appearance(
             sequence=SequenceId(UUID(str(sequence))),
             track=None if track is None else TrackId(UUID(str(track))),
         )
-        for sequence, track in connection.execute(_APPEARANCES, (str(individual),))
+        for sequence, track in connection.execute(_ANSWERED_APPEARANCES, (str(individual),))
     )
 
 

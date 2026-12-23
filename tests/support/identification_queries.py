@@ -115,6 +115,7 @@ class IdentifyingScene:
         comment: str | None = None,
         views: Iterable[MediaId] = (),
         discarded: bool = False,
+        flagged: bool = False,
         row: FieldOfASequenceId | None = None,
     ) -> ObservationId:
         """Seed an answer on an animal's individual field, which arrives after the last.
@@ -128,6 +129,7 @@ class IdentifyingScene:
             comment: Her comment, or None.
             views: The views that she picked.
             discarded: Whether a coordinator discarded the answer.
+            flagged: Whether she flagged her answer as doubtful.
             row: The field's row; the first animal's when None.
 
         Returns:
@@ -160,11 +162,12 @@ class IdentifyingScene:
                 "INSERT INTO answer (id, answer_kind, flagged, comment, time_taken, time_estimated,"
                 " author_role, not_counted_reason, counted_later_at, counted, accepted_proposal,"
                 " reply_opened_at, locked, not_blind, blanked, state, classified_by, picked_views,"
-                " assignment, accepted_from) VALUES (?, ?, 0, ?, NULL, 0, ?, NULL, NULL, 1, 0,"
+                " assignment, accepted_from) VALUES (?, ?, ?, ?, NULL, 0, ?, NULL, NULL, 1, 0,"
                 " NULL, 0, 0, 0, 'Current', ?, ?, NULL, '[]')",
                 (
                     str(answer),
                     kind.value,
+                    int(flagged),
                     comment,
                     role.value,
                     str(person),
@@ -176,7 +179,7 @@ class IdentifyingScene:
                     "INSERT INTO discard_discarded_answers (discard, answer) VALUES (?, ?)",
                     (str(uuid.uuid4()), str(answer)),
                 )
-            FieldStates(connection).derive(field)
+            FieldStates(connection, world.experts).derive(field)
         return answer
 
     def answer_as_expert(self, individual: IndividualId) -> None:

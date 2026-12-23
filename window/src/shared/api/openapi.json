@@ -46575,7 +46575,14 @@
         "description": "Holds the sighting view, a part of the individual detail.",
         "properties": {
           "height_band": {
-            "$ref": "#/components/schemas/HeightBand"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HeightBand"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "media": {
             "items": {

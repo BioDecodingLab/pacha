@@ -405,6 +405,7 @@ def _keep_medium(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One 
     in_store: bool = True,
     kind: MediaKind = MediaKind.STILL,
     duration: int | None = None,
+    reason: str | None = None,
 ) -> MediaId:
     """Record one medium of a sequence in Media's file and, when asked, its file in the store."""
     # The identifiers fall as media are kept, so the first medium kept has the largest one and an
@@ -412,7 +413,8 @@ def _keep_medium(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One 
     medium = MediaId(uuid.UUID(int=next(_FALLING)))
     # Each medium has its own file, so a file in the store never stands for another medium's.
     store_path = f"ST07_R1/{medium}-{name}"
-    files.arrange(Module.MEDIA, "media", {"id": str(medium), "kind": kind, "file_state": state})
+    row = {"id": str(medium), "kind": kind, "file_state": state, "file_state_reason": reason}
+    files.arrange(Module.MEDIA, "media", row)
     files.arrange(
         Module.MEDIA,
         "card_medium",
@@ -530,6 +532,23 @@ def test_a_sequence_lies_here_only_when_every_file_of_it_lies_in_the_store(
     }
 
     assert here == {"whole": True, "part": False, "none": False}
+
+
+@pytest.mark.parametrize(
+    ("state", "reason"),
+    [(FileState.ERASED, "a ranger asked for it"), (FileState.RETAINED, None)],
+)
+def test_a_medium_gives_its_state_and_an_erasure_reason_only_once_erased(
+    module_files: ModuleFiles, state: FileState, reason: str | None
+) -> None:
+    medium = _keep_medium(module_files, SEQUENCE, "1.JPG", state, reason="a ranger asked for it")
+
+    view = _media_view(module_files)
+
+    assert view.file_state(medium) is state
+    assert view.erase_reason(medium) == reason
+    assert view.file_state(MediaId(uuid.uuid4())) is FileState.AVAILABLE
+    assert view.erase_reason(MediaId(uuid.uuid4())) is None
 
 
 def test_a_sequence_with_no_medium_does_not_lie_here(module_files: ModuleFiles) -> None:

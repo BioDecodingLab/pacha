@@ -34448,7 +34448,7 @@ export interface components {
          * @description Holds the sighting view, a part of the individual detail.
          */
         SightingView: {
-            height_band: components["schemas"]["HeightBand"];
+            height_band: components["schemas"]["HeightBand"] | null;
             /** Media */
             media: components["schemas"]["SightingMedium"][];
             /**

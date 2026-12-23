@@ -212,6 +212,7 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
             required("body", "TEXT", "JSON: the entity as the version gives it"),
             optional("arrived_stamp", "TEXT", "Optional[DateTime] (D-1091): its arrival"),
             required("counts", "INTEGER", "bool: judged once, when the record arrives"),
+            required("author", "TEXT", "PersonId: who wrote the record (D-580)"),
         ),
     ),
     Addition(

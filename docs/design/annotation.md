@@ -825,7 +825,7 @@ The code decides the following points that the design leaves open. The planner m
 | Without the cloud store | With `local_media_only`, a sequence is left only when every medium's file lies in the local store (`MediaReads.holds_here`, E4). |
 | The place of a sequence | The result carries the station, the date, the time and the 500 m band ([D-874](../decisions.md#phase-2-requirements-september-to-november-2026)). A station with no altitude has no band, as in `SequencePlace` and `StationPlace`, so the screen shows no height. |
 | Held back | `DoubtfulField.held_back` stays empty, since the design names no source for it. |
-| Answers still needed | `FieldJudgement.mixes` lists each mix of experts and annotators that makes the field Final, and the service reads them without the waiver of an absent expert, since it holds no reader of the experts in force. A Final field lists none. |
+| Answers still needed | `FieldJudgement.mixes` lists each mix of experts and annotators that makes the field Final, and the service reads them without the waiver of an absent expert, since it does not hand its reader of the experts to that judgement. A Final field lists none. |
 | The vote's standing | `RuleStanding` lists each option of the contest that holds the lead back, with its points in millionths, the leader first. A number field names an option by its count, such as «3», and the counts that agree by the count they agreed on, their weighted median ([D-693](../decisions.md#phase-2-requirements-september-to-november-2026)); the Rust vote adds the points, the people and the detector's vote for a blank, so the screen never sums them again ([D-1046](../decisions.md#technology-of-the-modules)). |
 | Several values | A field that takes several values shows the options «present» and «absent» of the value that leads by least ([D-688](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | The lead asked | `retirement_threshold` is the lead that the version in force now asks, in millionths, and `agreeing_people` counts the people on the leader ([D-691](../decisions.md#phase-2-requirements-september-to-november-2026), [D-1095](../decisions.md#design-points-fixed-before-the-code)). |
@@ -1146,7 +1146,7 @@ The handlers of `pacha.annotation.catalogue` keep each version in `catalogue_ver
 |---|---|
 | First change counts | Of two versions that replace one version, the one that arrived first counts, and a version that still waits in the outbox follows the last arrived version ([UC-49 E3](../use-cases/UC-49.md)). The photos of an act count while the act's version counts. |
 | Code taken first | A creation counts only when no other individual of the organisation, in any species, took its code by an earlier arrival ([UC-49 E1](../use-cases/UC-49.md), [I-16](../domain-model/annotation.md#rules)). The expert's waiting creation hides once such a rival arrives. |
-| Sighting first | A deletion counts only when no sighting and no counting answer that arrived before it named the individual ([UC-49 E2](../use-cases/UC-49.md), [D-286](../decisions.md#phase-2-requirements-september-to-november-2026)). An answer that still waits in one computer's outbox keeps the individual on no computer, so every computer judges the deletion alike ([D-1091](../decisions.md#design-points-fixed-before-the-code)). |
+| Sighting first | A deletion counts only when no sighting and no counting answer that arrived before it named the individual ([UC-49 E2](../use-cases/UC-49.md), [D-286](../decisions.md#phase-2-requirements-september-to-november-2026)). A track is no sighting once the removal of its join or give has arrived, and a waiting answer or removal changes nothing here, so every computer judges alike ([D-1091](../decisions.md#design-points-fixed-before-the-code)). |
 | Judged once | Each arrival is judged once, from the records that arrived before it, so a replay in arrival order rebuilds the same rows (C52 of [D-1079](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026), [D-1091](../decisions.md#design-points-fixed-before-the-code)). |
 
 `create_individual` refuses a code that any individual of the organisation holds, a merged or deleted one included (exception X1 of its contract, [I-16](../domain-model/annotation.md#rules)). The species that the class diagram passes to `find_individual_by_code` does not narrow that search.
@@ -1209,8 +1209,45 @@ The code decides the following points that the design leaves open. The planner m
 | The lock | An answer that she saves through a review or an escalation assignment locks as she saves it, and `get_answer_lock` reads the lock ([UC-48 V6](../use-cases/UC-48.md), [D-737](../decisions.md#phase-2-requirements-september-to-november-2026)). `record_individual_answer` does not check the lock yet, so it accepts her second answer on the field, while UC-48 V6 keeps her first one. |
 | Left to other tasks: judging again | No task yet judges the individual field again when its species field changes state, so an answer that arrived while the species was Open votes once another record touches the field ([UC-48 E9](../use-cases/UC-48.md)). The task that builds the species reaction takes this case. |
 | Left to other tasks: another species | The rule asks only whether the species field is Final, not whether it is Final on the species of the named individual ([UC-48 E2](../use-cases/UC-48.md), [D-286](../decisions.md#phase-2-requirements-september-to-november-2026)). An answer for «Bear 2» that arrived while the species was a bear still votes once the species field becomes Final as a puma. |
-| Left to other tasks: counted answers | The answers that wait out an Open species stay `counted = 1`, so `_COUNTING_ANSWERS` and `_APPEARANCES` of `service.py` still treat them as answers that count for a deletion and a merge. [UC-48 E9](../use-cases/UC-48.md) says they stop counting, and the task that builds the species reaction takes this case too. |
+| Left to other tasks: counted answers | The answers that wait out an Open species stay `counted = 1`, so they still count for a deletion and a merge, although [UC-48 E9](../use-cases/UC-48.md) says they stop. The task that builds the species reaction takes this case. |
+| Left to other tasks: ended tracks | An answer on a track that a join or a give ended still keeps an individual from deletion, although nobody is asked that field ([UC-02 V7.4](../use-cases/UC-02.md)). |
 | Left to other tasks: the individual's expert | The rule does not read `individual_needs_expert` yet, so annotators alone can make an individual Final. By default the individual field needs one expert among those who agree ([D-286](../decisions.md#phase-2-requirements-september-to-november-2026), [UC-48](../use-cases/UC-48.md)). |
+
+## How the catalogue of individuals reads
+
+Eleven queries serve the catalogue screens of [UC-49](../use-cases/UC-49.md). Each reads Annotation's own file and, through their views, Media, the Field register and the people of Synchronisation and membership, and writes nothing ([D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The pure rules live in `annotation/catalogue_rules.py` and the SQL in `annotation/catalogue_reads.py`, except that of sightings and pending sequences, which `annotation/individual_reads.py` holds. The following table gives what each query does:
+
+| Query | What it does |
+|---|---|
+| `list_individuals` | Lists the confirmed individuals of a species that carry every characteristic picked, in the order of their codes. Each comes with its best photo and its count of sightings. |
+| `list_characteristics` | Lists the characteristics kept for a species identified individually ([D-284](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| `get_individual`, `get_individual_by_code` | Give one individual with its photos. A code that a standing merge absorbed leads to the individual that keeps it ([UC-49 V1](../use-cases/UC-49.md)). |
+| `get_individual_detail` | Adds the sightings, the number of sequences whose answers still wait, and the flanks that the reader has no photo to open. A sighting shows the station's code and height band, never coordinates, a locality or a habitat ([D-874](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| `get_individual_use` | Counts the sightings and the counting answers that keep an individual from deletion ([UC-49 E2](../use-cases/UC-49.md)). |
+| `get_individual_removal` | Gives the code of a deleted individual and whether a species correction took its sightings ([UC-49 main-delete](../use-cases/UC-49.md)). |
+| `get_code_proposal` | Says who holds a taken code and proposes the next one ([UC-49 E1](../use-cases/UC-49.md)). |
+| `list_merges`, `list_merged_individuals` | List the merges in force of an individual with who made each, and the two individuals of an undone merge ([UC-49 V5](../use-cases/UC-49.md)). |
+| `get_merge_refusal` | Gives why a merge is refused by the rule that `merge_individuals` applies ([D-450](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+
+The code decides the following points that the design leaves open. The planner may reopen each ([D-1114](../decisions.md#how-the-coding-runs)):
+
+| Point | What the code does |
+|---|---|
+| Sightings | The consensus rule writes the individual of a Final individual field into the animal's track, and clears it once the field leaves Final. A removed track is no sighting and keeps no two individuals from a merge, and a sighting follows a standing merge to the individual kept ([D-1015](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| Pending sequences | A sequence counts once while a counting answer on a track that still exists names the individual and its individual field is not Final ([D-286](../decisions.md#phase-2-requirements-september-to-november-2026)), and the query names neither the sequence, the answer nor its author. An answer that its author replaced still counts here and for a deletion, although it no longer votes ([D-241](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| Species corrected | A deleted individual carries the note when an answer that named it sits on an animal whose species field is now Final on another species. |
+| Next code | Codes with the same text before their last number form one series, and the proposal follows its greatest number with the same padding. A gap is never filled, and a code with no number starts its series at 2. |
+| Photos and files | A flank lacks a photo when no file of it opens for the reader. Everyone opens an available file, and a coordinator also one in «Papelera» or marked «retener» ([D-1012](../decisions.md#phase-2-requirements-september-to-november-2026), [D-968](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| What a screen cannot show | A medium that shows any status is not on this computer, and only an erased file shows its reason ([D-956](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| Public file | A photo is public unless a standing not-public mark names its medium ([D-966](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| Station without altitude | `SightingView.height_band` is empty. The contract's type now allows that. |
+| Who made a merge | `catalogue_version` keeps the author of each version, and `list_merges` shows the display name of the author of the merge ([D-580](../decisions.md#records-and-trust)). |
+| After an undo | While the undoing waits to arrive, the reads of sightings and of pending sequences judge the affected fields again with it, and write nothing (`annotation/undone_merges.py`). Each individual therefore shows its own sightings, and a sighting that became Final on the code kept since the merge stays with it ([D-1015](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| Waiver after an undo | The judgement of a waiting undoing reads the experts on hand as the subscriber does, so a field that is Final because no expert was active stays Final ([D-273](../decisions.md#phase-2-requirements-september-to-november-2026), [D-947](../decisions.md#phase-2-requirements-september-to-november-2026)). Each query judges the affected fields once, however many individuals it reads. |
+
+The undoing of a merge also tells the authors of the answers on each reopened field and every coordinator ([D-943](../decisions.md#phase-2-requirements-september-to-november-2026)). The Desktop shell's reaction `MergeUndoneNotice` sends that notice, and its production audience still names no one.
+
+The scenarios of [UC-49](../use-cases/UC-49.md) main, V1 to V5, E1 to E4 and E6 pass, in `tests/scenario_bindings/annotation/uc_49.py`. E5 and E7 wait for the tier that reads a given photo and refuses an unreadable one, which no task built. A species answer does not yet judge the animal's individual field again, so the second case of the main deletion arranges the corrected species. After a real correction, the track therefore keeps its individual, and PACHA refuses that deletion.
 
 ## How an expert reads the next animal, its candidates and the vote
 
@@ -1241,8 +1278,7 @@ The scenarios of [UC-48](../use-cases/UC-48.md) main, V4, V5, V6, E1, E4, E5 and
 
 | Flows | What they wait for |
 |---|---|
-| V1, E9 | `list_individuals`, `get_individual_by_code` and `get_individual_detail` of [UC-49](../use-cases/UC-49.md), which keep their skeleton bodies. |
-| V2, V3 | Their step definitions, which no task wrote. |
+| V1, V2, V3 | Their step definitions, which no task wrote. |
 | V7 | The view behind the Desktop shell's `get_pending_work`, which shows the coordinators' list. |
 | E3 | A way for an annotator to name an individual in her batch, since `record_sequence_answers` names none. Then a Desktop shell reaction that sends the notice of a reopened field, and the view behind `get_pending_work`, which shows the coordinators' list. |
 | E2, E9, E10 | A reaction of the Desktop shell that sends the notice of an answer that stops counting, or of a time limit that passed. |
@@ -1673,7 +1709,7 @@ The code decides the following points that the design leaves open. The planner m
 | Open load | The load counts the assignments that are Issued or Being worked and count, of any kind. The contract's text rejects only Complete, which would count a Cancelled assignment as open. |
 | People a batch may still take | A field takes the people who answered it plus the further agreeing people that its vote needs, and the batch takes as many as its neediest field. `list_batch_needs` subtracts the people who fill a place, the holders and those whose assignment is Complete, and never goes below 0 ([D-541](../decisions.md#phase-2-requirements-september-to-november-2026), [D-901](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | A field with no row | A field that no answer gave a row counts as an ordinary species, as the first step of the use case says. A field with several rows gives a need for each row that is not Final. |
-| The rule's reading | The judgement waives no absent expert, since the service reads the people through `PeopleReads`, which holds no reading of the experts on hand at an arrival, and the subscriber builds that reader from the whole `PeopleView`. The stored column of a row serves the lists, and only `list_batch_needs` judges the answers again. |
+| The rule's reading | This judgement waives no absent expert, since the service does not hand it the reader of the experts on hand, which it uses for the reading of a waiting undoing alone. The stored column of a row serves the lists, and only `list_batch_needs` judges the answers again. |
 | The refusals | `list_refused_people` runs the checks of `assign_batch` in its order and places each person who passes, so the people named after her meet her place. It gives `AccessEnded` when the batch takes specialists and her specialist grant ended or was removed, which `PeopleReads.has_lost_specialist_access` reads, and `RoleMissing` for a person who never held the role ([UC-07](../use-cases/UC-07.md) E2). |
 | The room | A disk is known only on this computer, so `list_room_warnings` warns of the person whose computer this is and never of another. The `MediaView.free_room_of` method stays a skeleton ([D-593](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | Who changed a batch | The file keeps no author of a deletion or a cancellation, so `list_excluded_batches` gives `changed_by` only for a partition lock. It never gives `BatchChanged`, since no row tells a changed batch from a deleted one. |

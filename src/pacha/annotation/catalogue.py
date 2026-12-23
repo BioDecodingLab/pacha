@@ -48,7 +48,8 @@ MERGE: Final = "Merge"
 
 _KEEP_VERSION: Final = (
     "INSERT OR REPLACE INTO catalogue_version"
-    " (id, entity, number, supersedes, body, arrived_stamp, counts) VALUES (?, ?, ?, ?, ?, ?, ?)"
+    " (id, entity, number, supersedes, body, arrived_stamp, counts, author)"
+    " VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
 )
 # An arrived creation that counts and gives another individual the same code, in any species:
 # two individuals of one organisation never share a code (I-16).
@@ -56,11 +57,13 @@ _CODE_TAKEN: Final = (
     "SELECT 1 FROM catalogue_version WHERE supersedes IS NULL AND counts = 1"
     " AND arrived_stamp IS NOT NULL AND entity != ? AND json_extract(body, '$.code') = ? LIMIT 1"
 )
-# A sighting of the individual, or an arrived answer that names it and still counts. An answer
-# that still waits in one computer's outbox keeps the individual on no computer, so every
+# A sighting of the individual, or an arrived answer that names it and still counts. A track is
+# no sighting once the record of the join or give that ended it has arrived (UC-02 V7.4). An
+# answer or a removal that still waits in one computer's outbox changes nothing here, so every
 # computer judges a deletion alike (UC-49 E2.1, D-1091).
 _NAMED: Final = (
-    "SELECT EXISTS (SELECT 1 FROM track WHERE individual = ?)"
+    "SELECT EXISTS (SELECT 1 FROM track WHERE individual = ?"
+    " AND id NOT IN (SELECT removed FROM removal_record WHERE arrived_at IS NOT NULL))"
     " OR EXISTS (SELECT 1 FROM observation o JOIN answer a ON a.id = o.id"
     " WHERE o.named_individual = ? AND a.counted = 1 AND o.arrived_at IS NOT NULL)"
 )
@@ -142,6 +145,7 @@ class CatalogueRows:
                 _json(record.body),
                 None if arrival is None else to_column(arrival.stamp),
                 int(counts),
+                str(record.author),
             ),
         )
 
@@ -199,6 +203,17 @@ class CatalogueRows:
         """
         found = self._connection.execute(_CODE_TAKEN, (str(individual), code)).fetchone()
         return found is not None
+
+    def is_absorbed(self, individual: IndividualId) -> bool:
+        """Tell whether a standing merge absorbed the individual, which makes it Merged (D-1015).
+
+        Args:
+            individual: The individual.
+
+        Returns:
+            True while such a merge stands.
+        """
+        return self._connection.execute(_MERGED, (str(individual),)).fetchone() is not None
 
     def judge_waiting_creations(self, code: str) -> list[IndividualId]:
         """Hide each waiting creation of a code that another arrived creation took.

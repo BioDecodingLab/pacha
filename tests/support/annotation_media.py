@@ -47,6 +47,7 @@ class FakeMedia:  # pylint: disable=too-many-instance-attributes  # One fake ser
         scope_media: The media that every export scope reaches, whatever its surveys.
         views: The media that show each animal, each with the flank it shows; an animal that the
             test did not give has no view.
+        reasons: The coordinator's reason for each medium that the test erased.
     """
 
     sizes: dict[BatchId, int] = field(default_factory=dict)
@@ -61,6 +62,7 @@ class FakeMedia:  # pylint: disable=too-many-instance-attributes  # One fake ser
     scope_sequences: set[SequenceId] = field(default_factory=set)
     scope_media: set[MediaId] = field(default_factory=set)
     views: dict[TrackId, tuple[tuple[MediaId, Flank], ...]] = field(default_factory=dict)
+    reasons: dict[MediaId, str] = field(default_factory=dict)
 
     def rankable(self, sequences: list[SequenceId]) -> set[SequenceId]:
         """Keep the sequences that the test did not mark as left out of a ranking."""
@@ -72,6 +74,15 @@ class FakeMedia:  # pylint: disable=too-many-instance-attributes  # One fake ser
             ExclusionCount(reason=reason, count=len(held.intersection(sequences)))
             for reason, held in self.left_out.items()
         ]
+
+    def file_state(self, medium: MediaId) -> FileState:
+        """Give the state of the medium's file, available unless the test marked it."""
+        return self.states.get(medium, FileState.AVAILABLE)
+
+    def erase_reason(self, medium: MediaId) -> str | None:
+        """Give the reason for erasing the file, or None for a file the test did not erase."""
+        erased = self.states.get(medium) is FileState.ERASED
+        return self.reasons.get(medium) if erased else None
 
     def media_order(self, sequence: SequenceId) -> tuple[MediaId, ...]:
         """Give the media of a sequence in the camera's order.

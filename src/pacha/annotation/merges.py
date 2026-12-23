@@ -185,6 +185,76 @@ def arrived_moves(connection: sqlite3.Connection) -> list[OptionMove]:
     ]
 
 
+# A waiting undoing has no arrival key yet. It will arrive after every record that has arrived, so
+# a key past every stamp gives it that place.
+_AFTER_EVERY_ARRIVAL: Final = ArrivalKey(
+    dt.datetime.max.replace(tzinfo=dt.UTC), RecordId(uuid.UUID(int=0))
+)
+
+
+def waiting_undoings(connection: sqlite3.Connection) -> tuple[OptionMove, ...]:
+    """Give each merge that the rows show undone while the consensus rule still applies it.
+
+    The undoing shows in the merge's row as soon as its author's computer writes it, and the rule
+    reads a merge only once it arrives (D-370). A read that must show both individuals as they
+    were before the merge takes these moves as if they had arrived, and writes nothing
+    (UC-49 V5.2, D-1015).
+
+    Args:
+        connection: The connection to Annotation's own file.
+
+    Returns:
+        One undoing for each such pair, each placed after every record that arrived.
+    """
+    sent: Sent = ()
+    for move in sorted(arrived_moves(connection), key=lambda each: each.arrival):
+        sent = sent_after(sent, move)
+    standing = {
+        (FieldValueId(uuid.UUID(str(absorbed))), FieldValueId(uuid.UUID(str(kept))))
+        for absorbed, kept in connection.execute(
+            "SELECT absorbed, kept FROM merge WHERE undone_at IS NULL"
+        )
+    }
+    return tuple(
+        OptionMove(_AFTER_EVERY_ARRIVAL, absorbed, kept, standing=False)
+        for absorbed, kept in sent
+        if (absorbed, kept) not in standing
+    )
+
+
+def fields_naming(
+    connection: sqlite3.Connection, individuals: Iterable[str]
+) -> list[FieldOfASequenceId]:
+    """Give the fields with an arrived answer that names one of the individuals.
+
+    Args:
+        connection: The connection to Annotation's own file.
+        individuals: The identifiers of the individuals.
+
+    Returns:
+        The fields of a sequence, in the order of their identifiers.
+    """
+    # An individual that a merge sent to one of them moves with it, so the answers that name it
+    # are judged again too.
+    merges = connection.execute("SELECT kept, absorbed FROM merge").fetchall()
+    named = set(individuals)
+    grown = True
+    while grown:
+        before = len(named)
+        named.update(str(absorbed) for kept, absorbed in merges if str(kept) in named)
+        grown = len(named) > before
+    rows = connection.execute(
+        "SELECT DISTINCT field_of_a_sequence, named_individual FROM observation"
+        " WHERE arrived_at IS NOT NULL AND named_individual IS NOT NULL"
+        " ORDER BY field_of_a_sequence"
+    ).fetchall()
+    return [
+        FieldOfASequenceId(uuid.UUID(str(field)))
+        for field, individual in rows
+        if str(individual) in named
+    ]
+
+
 def merged_fields(
     connection: sqlite3.Connection, record: Record, arrival: ArrivalKey | None
 ) -> list[FieldOfASequenceId]:
@@ -207,22 +277,4 @@ def merged_fields(
         individual, in the order of their identifiers.
     """
     del arrival  # The judge reads only the merges that arrived, as the docstring says.
-    # An individual that an earlier merge sent to the kept one moves with it, so the answers that
-    # name it are judged again too.
-    merges = connection.execute("SELECT kept, absorbed FROM merge").fetchall()
-    named = {str(record.body["kept"]), str(record.body["absorbed"])}
-    grown = True
-    while grown:
-        before = len(named)
-        named.update(str(absorbed) for kept, absorbed in merges if str(kept) in named)
-        grown = len(named) > before
-    rows = connection.execute(
-        "SELECT DISTINCT field_of_a_sequence, named_individual FROM observation"
-        " WHERE arrived_at IS NOT NULL AND named_individual IS NOT NULL"
-        " ORDER BY field_of_a_sequence"
-    ).fetchall()
-    return [
-        FieldOfASequenceId(uuid.UUID(str(field)))
-        for field, individual in rows
-        if str(individual) in named
-    ]
+    return fields_naming(connection, (str(record.body["kept"]), str(record.body["absorbed"])))

@@ -7,6 +7,7 @@ into its own file, through the rows its subscriber derives or through its own co
 """
 
 import datetime as dt
+import sqlite3
 import uuid
 from collections.abc import Collection
 from typing import Final
@@ -207,6 +208,33 @@ def give_state(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # A row 
     return identifier
 
 
+def write_observation(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One row's columns.
+    connection: sqlite3.Connection,
+    answer: str,
+    *,
+    at: dt.datetime,
+    sequence: SequenceId,
+    row: str,
+    named: str | None = None,
+) -> None:
+    """Write the observation row of a person's answer, which its answer row then completes.
+
+    Args:
+        connection: Annotation's file, inside a transaction.
+        answer: The answer's identifier.
+        at: When the person classified.
+        sequence: The sequence of the field.
+        row: The identifier of the field's row.
+        named: The individual that the answer names, or None.
+    """
+    connection.execute(
+        "INSERT INTO observation (id, classification_method, classification_timestamp,"
+        " arrived_at, number_value, sequence, field_of_a_sequence, named_individual)"
+        " VALUES (?, 'human', ?, NULL, NULL, ?, ?, ?)",
+        (answer, at.isoformat(), str(sequence), row, named),
+    )
+
+
 def give_discarded_answer(world: PartitionWorld, sequence: SequenceId, row: str) -> None:
     """Write an answer that a coordinator discarded, on the row of a field of a sequence.
 
@@ -217,12 +245,7 @@ def give_discarded_answer(world: PartitionWorld, sequence: SequenceId, row: str)
     """
     answer = str(uuid.uuid4())
     with world.own.transaction() as connection:
-        connection.execute(
-            "INSERT INTO observation (id, classification_method, classification_timestamp,"
-            " arrived_at, number_value, sequence, field_of_a_sequence, named_individual)"
-            " VALUES (?, 'human', ?, NULL, NULL, ?, ?, NULL)",
-            (answer, FIRST_DAY.isoformat(), str(sequence), row),
-        )
+        write_observation(connection, answer, at=FIRST_DAY, sequence=sequence, row=row)
         connection.execute(
             "INSERT INTO answer (id, answer_kind, flagged, comment, time_taken, time_estimated,"
             " author_role, not_counted_reason, counted_later_at, counted, accepted_proposal,"

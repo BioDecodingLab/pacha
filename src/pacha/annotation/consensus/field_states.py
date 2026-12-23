@@ -29,7 +29,7 @@ import datetime as dt
 import json
 import sqlite3
 import uuid
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import Any, Final
@@ -120,6 +120,13 @@ _NOT_COUNTED_ANSWERS: Final = (
     "SELECT o.id, a.classified_by, o.arrived_at, o.classification_timestamp FROM observation o"
     " JOIN answer a ON a.id = o.id"
     " WHERE o.field_of_a_sequence = ? AND a.counted = 0 AND o.arrived_at IS NOT NULL"
+)
+# The sighting of an individual is its track once the individual field of the track is Final on it
+# (A79), so the track takes that Final value, or none while the field has none.
+_NAME_TRACK: Final = (
+    "UPDATE track SET individual = (SELECT field_value FROM field_of_a_sequence_final_values"
+    " WHERE field_of_a_sequence = ?) WHERE id = (SELECT f.track FROM field_of_a_sequence f"
+    " JOIN observation_field o ON o.id = f.field WHERE f.id = ? AND o.kind = ?)"
 )
 # The species field of the animal that a track shows: the rule acts on the individual only once
 # that field is Final (UC-48 E9, D-286).
@@ -297,6 +304,34 @@ class FieldStates:
         )
         return FieldReading(
             judged, target, answer_points(voting, rule, shape), marked.animal_is_sensitive
+        )
+
+    def judgement_once_arrived(
+        self, field: FieldOfASequenceId, undoings: Sequence[OptionMove]
+    ) -> FieldJudgement | None:
+        """Judge one field as it will stand once the waiting undoings of merges arrive.
+
+        No waiting record changes a field's state (D-370), so the judgement serves only a read
+        that must show what the undoing gives back, and the caller never writes it (UC-49 V5.2).
+
+        Args:
+            field: The identifier of the field of the sequence.
+            undoings: The undoings that wait, each placed after every record that arrived.
+
+        Returns:
+            The judgement, or None when the file holds no such field or its organisation has no
+            rule yet.
+        """
+        setup = self._setup(field)
+        if setup is None:
+            return None
+        return judge(
+            setup.answers,
+            setup.shape,
+            setup.versions,
+            setup.not_counted,
+            setup.detector,
+            moves=(*setup.moves, *undoings),
         )
 
     def final_before(self, field: FieldOfASequenceId, answer: ObservationId) -> bool | None:
@@ -648,6 +683,8 @@ class FieldStates:
             " VALUES (?, ?)",
             [(str(field), str(value)) for value in judgement.final_values],
         )
+        # Every read of sightings reads the track, so the judge keeps it in the same transaction.
+        self._connection.execute(_NAME_TRACK, (str(field), str(field), FieldKind.INDIVIDUAL.value))
         self._connection.execute(
             "DELETE FROM field_of_a_sequence_values_ahead WHERE field_of_a_sequence = ?",
             (str(field),),

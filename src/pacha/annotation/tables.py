@@ -271,7 +271,8 @@ TABLES: Final = Tables(
             '  "supersedes" TEXT, -- Optional[RecordId]: the version replaced\n'
             '  "body" TEXT NOT NULL, -- JSON: the entity as the version gives it\n'
             '  "arrived_stamp" TEXT, -- Optional[DateTime] (D-1091): its arrival\n'
-            '  "counts" INTEGER NOT NULL -- bool: judged once, when the record arrives\n'
+            '  "counts" INTEGER NOT NULL, -- bool: judged once, when the record arrives\n'
+            '  "author" TEXT NOT NULL -- PersonId: who wrote the record (D-580)\n'
             ") STRICT"
         ),
         (
