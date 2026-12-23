@@ -19,6 +19,7 @@ export const TAB_TEXTS = {
 export const LIST_TEXTS = {
   title: 'Despliegues',
   description: 'Elige uno para ver su ficha.',
+  coordinatorDescription: 'Elige uno para ver su ficha, terminarlo, corregirlo o borrarlo.',
   count: (count: number): string =>
     count === 1 ? '1 despliegue' : `${formatCount(count)} despliegues`,
   newDeployment: 'Nuevo despliegue',
@@ -104,6 +105,7 @@ export const CARD_TEXTS = {
       .join(' · '),
   habitat: 'Hábitat',
   time: 'Hora',
+  noMedia: 'Sin fotos ni videos',
   utc: (offset: string): string => `UTC${offset}`,
   group: 'Grupo',
   noGroup: 'Ninguno',

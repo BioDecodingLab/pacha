@@ -49,18 +49,11 @@ export function ConflictDialog({ conflicts, cameraName, onClose }: ConflictDialo
       icon={<Glyph name="warning" />}
     >
       <ul className="deployments__conflicts">
-        {conflicts.map((conflict, index) => {
-          const other = conflict.conflicting_deployment;
-          const where =
-            other === null
-              ? undefined
-              : `${deploymentName(other.code, cameraName(other.camera))} (${periodOf(other)})`;
-          return (
-            <li key={`${conflict.kind}-${String(index)}`}>
-              {dateConflictText(conflict.kind, where)}
-            </li>
-          );
-        })}
+        {conflicts.map((conflict, index) => (
+          <li key={`${conflict.kind}-${String(index)}`}>
+            {conflictSentence(conflict, cameraName)}
+          </li>
+        ))}
       </ul>
       <ActionBar placement={ActionBarPlacement.Dialog}>
         <Button
@@ -73,6 +66,25 @@ export function ConflictDialog({ conflicts, cameraName, onClose }: ConflictDialo
       </ActionBar>
     </DialogFrame>
   );
+}
+
+/**
+ * Words one clash of dates with the other deployment of an overlap (UC-13 E2.1).
+ *
+ * @param conflict - The clash that the core named.
+ * @param cameraName - The names of the cameras by identifier.
+ * @returns The sentence.
+ */
+export function conflictSentence(
+  conflict: DateConflicts[number],
+  cameraName: (camera: string | null) => string | undefined,
+): string {
+  const other = conflict.conflicting_deployment;
+  const where =
+    other === null
+      ? undefined
+      : `${deploymentName(other.code, cameraName(other.camera))} (${periodOf(other)})`;
+  return dateConflictText(conflict.kind, where);
 }
 
 function periodOf(deployment: DeploymentSummary): string {

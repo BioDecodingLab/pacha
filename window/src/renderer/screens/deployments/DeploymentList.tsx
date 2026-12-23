@@ -33,6 +33,7 @@ import {
 } from './deployment-view.ts';
 import { LIST_TEXTS } from './texts.ts';
 import { STATE_TONES } from './tones.ts';
+import { ACT_TEXTS } from './act-texts.ts';
 import './deployments.css';
 
 const PAGE_SIZE = 8;
@@ -59,6 +60,9 @@ export interface DeploymentListProps {
   readonly onSelect: (deployment: string) => void;
   /** Opens the form of a new deployment. */
   readonly onNew: () => void;
+  /** Whether the list of the deleted deployments shows below the table. */
+  readonly showDeleted: boolean;
+  readonly onToggleDeleted: () => void;
 }
 
 /**
@@ -77,6 +81,8 @@ export function DeploymentList({
   selected,
   onSelect,
   onNew,
+  showDeleted,
+  onToggleDeleted,
 }: DeploymentListProps): ReactNode {
   const coordinator = access === Access.Coordinator;
   const [page, setPage] = useState(1);
@@ -121,15 +127,29 @@ export function DeploymentList({
         title={LIST_TEXTS.title}
         eyebrow={LIST_TEXTS.count(rows.length)}
         icon={<Glyph name="map-pin" />}
-        description={LIST_TEXTS.description}
+        description={coordinator ? LIST_TEXTS.coordinatorDescription : LIST_TEXTS.description}
         toolsPlacement={ToolsPlacement.Below}
         tools={
           <div className="deployments__tools">
             <Filters filters={filters} cameras={cameras} surveys={surveys} onChange={change} />
             {coordinator ? (
-              <Button variant={ButtonVariant.Primary} icon={<Glyph name="plus" />} onClick={onNew}>
-                {LIST_TEXTS.newDeployment}
-              </Button>
+              <>
+                <Button
+                  variant={ButtonVariant.Soft}
+                  icon={<Glyph name="eye" />}
+                  aria-expanded={showDeleted}
+                  onClick={onToggleDeleted}
+                >
+                  {showDeleted ? ACT_TEXTS.hideDeleted : ACT_TEXTS.showDeleted}
+                </Button>
+                <Button
+                  variant={ButtonVariant.Primary}
+                  icon={<Glyph name="plus" />}
+                  onClick={onNew}
+                >
+                  {LIST_TEXTS.newDeployment}
+                </Button>
+              </>
             ) : null}
           </div>
         }
