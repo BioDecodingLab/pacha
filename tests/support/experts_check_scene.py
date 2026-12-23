@@ -42,6 +42,7 @@ from pacha.shared_kernel.enumerations import (
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
     BatchId,
+    FieldValueId,
     ObservationFieldId,
     OrganisationId,
     PersonId,
@@ -62,6 +63,9 @@ ANNOTATORS: Final = tuple(PersonId(uuid.UUID(int=number)) for number in (101, 10
 
 SINGLE_ANSWER_FIELDS: Final = ("Sexo", "Etapa de desarrollo", "Tipo de observación")
 """The founding's fields that take one value, which three agreeing answers make Final."""
+
+_AGREED: Final = FieldValueId(uuid.UUID(int=7))
+"""The value on which the annotators agree when a test names none."""
 
 _COVERED: Final = SequenceId(uuid.UUID(int=900))
 """A sequence that every take covers, since an assignment gives work; no test reads it."""
@@ -157,25 +161,33 @@ class CheckRecords:
         }
         return self.make(FIELD_OF_A_SEQUENCE, body, author=ANNOTATORS[0])
 
-    def answers(self, row: Record) -> list[Record]:
+    def answers(self, row: Record, value: FieldValueId = _AGREED) -> list[Record]:
         """Make the three agreeing answers that make a field Final at the last one's arrival."""
         return [
-            self.make(
-                ANSWER,
-                {
-                    "sequence": row.body["sequence"],
-                    "field_of_a_sequence": str(row.identifier),
-                    "assignment": str(take.identifier),
-                    "classified_by": str(person),
-                    "classification_timestamp": self.clock.now().isoformat(),
-                    "answer_kind": "value",
-                    "values": [str(uuid.UUID(int=7))],
-                    "accepted_from": [],
-                },
-                author=person,
-            )
+            self.answer(row, person, take, value)
             for person, take in zip(ANNOTATORS, self.takes, strict=True)
         ]
+
+    def answer(self, row: Record, person: PersonId, take: Record, value: FieldValueId) -> Record:
+        """Make one person's answer on a field.
+
+        Args:
+            row: The record that gave the sequence the field's row.
+            person: Who answers.
+            take: The record of the take through which she answers.
+            value: The value that she gives.
+        """
+        body: dict[str, JsonValue] = {
+            "sequence": row.body["sequence"],
+            "field_of_a_sequence": str(row.identifier),
+            "assignment": str(take.identifier),
+            "classified_by": str(person),
+            "classification_timestamp": self.clock.now().isoformat(),
+            "answer_kind": "value",
+            "values": [str(value)],
+            "accepted_from": [],
+        }
+        return self.make(ANSWER, body, author=person)
 
     def shown(self, row: Record, person: PersonId) -> Record:
         """Make the record of a coordinator who shows the answers of a field on purpose."""
@@ -378,10 +390,15 @@ class CheckComputer:
         return row
 
     def join(
-        self, records: CheckRecords, experts: FakeExperts, role: Role = Role.EXPERT
+        self,
+        records: CheckRecords,
+        experts: FakeExperts,
+        role: Role = Role.EXPERT,
+        *,
+        person: PersonId | None = None,
     ) -> PersonId:
-        """Land the record that grants a new person a role, and give the person."""
-        person, grant = self.grant(records, experts, role)
+        """Land the record that grants a person a role, a new person by default, and give her."""
+        person, grant = self.grant(records, experts, role, person=person)
         self.land(grant)
         return person
 
@@ -392,10 +409,15 @@ class CheckComputer:
         return removal
 
     def grant(
-        self, records: CheckRecords, experts: FakeExperts, role: Role = Role.EXPERT
+        self,
+        records: CheckRecords,
+        experts: FakeExperts,
+        role: Role = Role.EXPERT,
+        *,
+        person: PersonId | None = None,
     ) -> tuple[PersonId, Record]:
-        """Make the record that grants a new person a role, for the next file that lands here."""
-        person = PersonId(uuid.UUID(int=201 + len(experts.grants)))
+        """Make the record that grants a person a role, for the next file that lands here."""
+        person = person or PersonId(uuid.UUID(int=201 + len(experts.grants)))
         grant = records.make(ROLE_GRANT, {"person": str(person), "role": role.value})
         landed = ArrivalKey(stamp_at(self.world.minutes + 1), grant.identifier)
         experts.grants.append((person, role, landed.stamp, landed))

@@ -554,6 +554,21 @@ class RuleReads:
         row = self._connection.execute(_REPLACED, (str(rule.id),)).fetchone()
         return None if row is None else self._version(row, rule.organisation)
 
+    def numbered(self, organisation: OrganisationId, number: int) -> ConsensusRule | None:
+        """Read one version of the organisation's rule by its number.
+
+        Args:
+            organisation: The organisation.
+            number: The version's number, such as 7.
+
+        Returns:
+            The version; None when the file holds no version of that number.
+        """
+        version = self.in_force(organisation)
+        while version is not None and version.number != number:
+            version = self.replaced(version)
+        return version
+
     # A row of the file holds the columns of _RULING, whose types SQLite gives at run time.
     def _version(self, row: tuple[Any, ...], organisation: OrganisationId) -> ConsensusRule:
         rule = str(row[0])

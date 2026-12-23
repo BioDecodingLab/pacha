@@ -73,7 +73,8 @@ class _FakeModel:
     estimates: Mapping[FieldOfASequenceId, Estimate] = dataclasses.field(default_factory=dict)
     read: list[Ballot] = dataclasses.field(default_factory=list)
 
-    def __call__(self, ballots: Sequence[Ballot]) -> ModelFit:
+    def __call__(self, ballots: Sequence[Ballot], deciding: Sequence[Ballot] = ()) -> ModelFit:
+        assert not deciding, "the audit learns from every vote and holds none back"
         self.read.extend(ballots)
         return _Fit(self.estimates)
 

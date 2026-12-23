@@ -42,7 +42,6 @@ and every human answer.
 
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, replace
-from enum import StrEnum
 from typing import Final
 
 from pacha.annotation.consensus.cases import (
@@ -54,6 +53,7 @@ from pacha.annotation.consensus.cases import (
     names_sensitive_species,
 )
 from pacha.annotation.consensus.demand import ExpertsDemand, Mix
+from pacha.annotation.consensus.detector import NOTHING_DETECTED, Detector, DetectorFinding
 from pacha.annotation.consensus.experts import ExpertsOnHand
 from pacha.annotation.consensus.history import (
     NO_HISTORY,
@@ -90,6 +90,7 @@ from pacha.annotation.consensus.rule import (
 )
 from pacha.annotation.consensus.taxa import (
     NO_ACCEPTED_RANKS,
+    RANKS,
     AcceptedRanks,
     SpeciesList,
 )
@@ -98,28 +99,7 @@ from pacha.shared_kernel.enumerations import AnswerKind, FieldState, FinalKind, 
 from pacha.shared_kernel.identifiers import FieldValueId, ObservationId
 from pacha.shared_kernel.values import ArrivalKey
 
-
-class DetectorFinding(StrEnum):
-    """Whether the detector ran on the sequence and found nothing, which a blank reads (D-1008)."""
-
-    NOT_RUN = "not run"
-    """No record says that it ran and found nothing, so it gives no vote."""
-    NOTHING_FOUND = "nothing found"
-    """It ran and found nothing, so its fixed vote goes to a blank."""
-
-
-@dataclass(frozen=True)
-class Detector:
-    """What the detector gave the fields of one sequence (D-277, D-1008).
-
-    Attributes:
-        finding: Whether it ran on the sequence and found nothing.
-        boxes: The arrival of each box it placed on the sequence, which is the arrival of the
-            observation that the box belongs to. A box disputes a blank from that arrival on.
-    """
-
-    finding: DetectorFinding = DetectorFinding.NOT_RUN
-    boxes: frozenset[ArrivalKey] = frozenset()
+_NO_LEAD: Final = Points(0)
 
 
 @dataclass(frozen=True)
@@ -178,6 +158,10 @@ class FieldJudgement:  # pylint: disable=too-many-instance-attributes  # The der
             decides the field adds them, so the screen never sums the points again (D-1046).
         final_ranks: The ranks at which a species field is Final, the settled rank first (D-293,
             D-702). An Open field has them too, once a rank coarser than PACHA asks is Final.
+        decided_lead: The lead of the answer that the rule decides on a field that is not Final.
+            A species field gives the lead at the rank of its value ahead, or at its settled rank
+            when that is finer (UC-47 V2). A species field with neither, and any other field,
+            gives `lead`. A Final field gives 0, since its `lead` is already that of its answer.
     """
 
     state: FieldState
@@ -200,6 +184,7 @@ class FieldJudgement:  # pylint: disable=too-many-instance-attributes  # The der
     mixes: tuple[Mix, ...] = ()
     options: tuple[OptionVote, ...] = ()
     final_ranks: tuple[FinalRank, ...] = ()
+    decided_lead: Points = _NO_LEAD
 
 
 @dataclass(frozen=True)
@@ -283,6 +268,7 @@ class _Weighing:  # pylint: disable=too-many-instance-attributes  # Each part a 
     sent_to_experts: bool = False
     options: tuple[OptionVote, ...] = ()
     final_ranks: tuple[FinalRank, ...] = ()
+    decided_lead: Points = _NO_LEAD
 
     @property
     def settled_rank(self) -> TaxonRank | None:
@@ -380,8 +366,6 @@ class _Box:
 
 
 _BOX: Final = _Box()
-NOTHING_DETECTED: Final = Detector()
-"""No record of the detector on the sequence: no vote for a blank and no box."""
 
 
 @dataclass(frozen=True)
@@ -464,6 +448,7 @@ class _Reading:
             flag_stands=case.flagged and not waiver.flag,
             sent_to_experts=sent,
             options=deciding_options(standings),
+            decided_lead=lead,
         )
 
 
@@ -479,24 +464,28 @@ def _across_ranks(
     at_rank = {vote.rank: reading for vote, reading in readings}
     if final and final[0].suffices:
         return replace(at_rank[final[0].rank], final_ranks=ranks)
-    shown = at_rank[rank_asked([vote for vote, _ in readings], final)]
+    asked = rank_asked([vote for vote, _ in readings], final)
     # An export at the lower evidence levels takes the most precise value that leads, so a field
     # that only holds answers at the genus still gives the genus (D-530). A species of another
     # genus may lead while two species split the votes of the genus that is Final. The export
     # records that genus until its species is Final (D-293), so the species stays out.
-    ahead = (
-        reading.values
-        for _, reading in readings
+    ahead = {
+        vote.rank: reading.values
+        for vote, reading in readings
         if reading.values and (not ranks or agrees_with(species.lineage_of(reading.values), ranks))
-    )
+    }
+    # The rule decides the finer of the value ahead and the taxon that is Final. The rank asked may
+    # lead by more or by less, so the decision keeps the lead of its own rank (UC-47 V2).
+    decided = min((*ahead, *(each.rank for each in ranks)), key=RANKS.index, default=asked)
     # An answer may leave open a rank finer than the one shown. The field waits for the experts
     # all the same while that answer stands (UC-06 V5).
     return replace(
-        shown,
-        values=next(ahead, frozenset()),
+        at_rank[asked],
+        values=next(iter(ahead.values()), frozenset()),
         flagged=any(reading.flagged for _, reading in readings),
         flag_stands=any(reading.flag_stands for _, reading in readings),
         final_ranks=ranks,
+        decided_lead=at_rank[decided].lead,
     )
 
 
@@ -849,6 +838,7 @@ def _judged(
         mixes=now.need.mixes,
         options=now.options,
         final_ranks=now.final_ranks,
+        decided_lead=now.decided_lead,
     )
 
 

@@ -218,8 +218,21 @@ def agrees_with(lineage: Lineage, final: Sequence[FinalRank]) -> bool:
     Returns:
         True when both name one taxon at the coarser rank.
     """
-    met = max(lineage.rank, final[0].rank, key=RANKS.index)
-    return any(each.rank is met and lineage.taxa.get(met) == each.taxon for each in final)
+    return lineage.agrees(settled_lineage(final))
+
+
+def settled_lineage(final: Sequence[FinalRank]) -> Lineage:
+    """Give the lineage of the taxon that a species field is Final at.
+
+    The list may hold no value of that taxon, so the lineage comes from the Final ranks.
+
+    Args:
+        final: The ranks at which the field is Final, the settled rank first; at least one.
+
+    Returns:
+        The taxon of the settled rank, with the Final taxa above it.
+    """
+    return Lineage(final[0].rank, {each.rank: each.taxon for each in final})
 
 
 def speaks_at(given: CountedAnswer, rank: TaxonRank, shape: FieldShape) -> bool:

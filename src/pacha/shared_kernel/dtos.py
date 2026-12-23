@@ -2928,10 +2928,14 @@ class IntervalMeasure(FrozenModel):
 
 
 class ConfirmationByKind(FrozenModel):
-    """Holds the confirmation by kind, a part of the validation report."""
+    """Holds the confirmation by kind, a part of the validation report.
 
-    accepted_proposal: IntervalMeasure
-    chosen_by_people: IntervalMeasure
+    A share stays empty while experts checked no answer of its kind, since a share of no answers
+    has no value (UC-47 V2).
+    """
+
+    accepted_proposal: IntervalMeasure | None
+    chosen_by_people: IntervalMeasure | None
 
 
 class ConflictFix(FrozenModel):
@@ -5743,14 +5747,18 @@ class SpeciesRecall(FrozenModel):
 
 
 class MethodFigures(FrozenModel):
-    """Holds the method figures, a part of the validation report."""
+    """Holds the method figures, a part of the validation report.
+
+    ``confidence_fit`` is the share right among the fields that the method declares at least 95%
+    sure. The figure stays empty when the method declares no field that sure (UC-47 V2).
+    """
 
     method: ValidationMethod
     accuracy: IntervalMeasure
     recall_per_species: tuple[SpeciesRecall, ...]
     missed_animals: int
     answers_per_final_field: int
-    confidence_fit: float
+    confidence_fit: float | None
 
 
 class MetricDeployment(FrozenModel):
@@ -6848,12 +6856,19 @@ class RetrainingRequestSummary(FrozenModel):
 
 
 class ValueChange(FrozenModel):
-    """Holds the value change, a part of the return warning."""
+    """Holds the value change, a part of the return warning.
+
+    The fields ``group`` and ``field`` go beyond the class's design. A person has one reliability
+    for each species group and for each other field, so the warning names which one goes back
+    («Lorena Castillo would go back to 0.80 on birds», UC-47 V5.1). Both are empty for a weight.
+    """
 
     person: PersonId
     value: CalibratedValue
     now: float
     after: float
+    group: SpeciesGroupId | None = None
+    field: ObservationFieldId | None = None
 
 
 class ReturnWarning(FrozenModel):

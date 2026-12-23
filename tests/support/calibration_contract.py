@@ -213,15 +213,7 @@ class CalibrationScene:
             flagged_annotators=frozenset({self.annotator}),
             become_final=(),
             stop_being_final=(),
-            audit=(
-                AuditFinding(
-                    field=self.sex_field,
-                    sentence="disagreement of the audit",
-                    found_by=AuditModel.MACE,
-                    confidence=0.81,
-                    preferred_value=self.other_sex,
-                ),
-            ),
+            audit=(finding_on(self.sex_field, self.other_sex),),
             since_first_computed=None,
         )
 
@@ -397,13 +389,33 @@ def clause_number(clause: Clause) -> str:
     return clause.identifier
 
 
-def calibration_of(
+def finding_on(doubted: FieldOfASequenceId, preferred: FieldValueId) -> AuditFinding:
+    """Give the finding by which MACE, 81% sure, prefers another value on a field.
+
+    Args:
+        doubted: The Final field.
+        preferred: The value that the model prefers.
+
+    Returns:
+        The finding.
+    """
+    return AuditFinding(
+        field=doubted,
+        sentence="disagreement of the audit",
+        found_by=AuditModel.MACE,
+        confidence=0.81,
+        preferred_value=preferred,
+    )
+
+
+def calibration_of(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # A test names each part of the record it lands.
     scene: CalibrationScene,
     people: list[PersonId],
     value: float,
     replaced: CalibrationId | None,
     *,
     field_role: FieldRole = FieldRole.SEX,
+    author: PersonId | None = None,
 ) -> Record:
     """Sign a calibration that sets one figure on one field for each person, outside the service.
 
@@ -413,6 +425,7 @@ def calibration_of(
         value: The figure of each.
         replaced: The calibration it replaces.
         field_role: The default field that the figures weigh; the sex by default.
+        author: The coordinator who signs it; the scene's own by default.
 
     Returns:
         Its record, which waits for its arrival.
@@ -431,33 +444,37 @@ def calibration_of(
             for person in people
         )
     )
-    return signed_calibration(scene.rules, values, replaced)
+    return signed_calibration(scene.rules, values, replaced, author=author)
 
 
 def signed_calibration(
-    rules: RuleScene, values: domain.CalibrationValues, replaced: CalibrationId | None = None
+    rules: RuleScene,
+    values: domain.CalibrationValues,
+    replaced: CalibrationId | None = None,
+    *,
+    author: PersonId | None = None,
 ) -> Record:
     """Sign a calibration with the given values under the version in force, outside the service.
 
     Args:
-        rules: The founded organisation, whose coordinator signs it.
+        rules: The founded organisation.
         values: The figures of the calibration.
         replaced: The calibration it replaces.
+        author: The coordinator who signs it; the organisation's own by default.
 
     Returns:
         Its record, which waits for its arrival.
     """
     world = rules.world
+    signer = author or rules.coordinator
     rule = RuleReads(world.own.connection).in_force(world.people.organisation)
     assert rule is not None
-    calibration = domain.Calibration.create(
-        rule, rules.coordinator, world.clock.now(), replaced, None, values
-    )
+    calibration = domain.Calibration.create(rule, signer, world.clock.now(), replaced, None, values)
     return make_record(
         world.clock,
         record_type="Calibration",
         version=1,
-        author=rules.coordinator,
+        author=signer,
         key=world.key,
         body=calibration.body(),
     )

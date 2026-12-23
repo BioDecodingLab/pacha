@@ -58,16 +58,27 @@ from pacha.annotation.batch_needs import BatchNeeds
 from pacha.annotation.batch_parts import parts_of
 from pacha.annotation.batch_reads import BatchActReads
 from pacha.annotation.batch_records import EXCLUDE_PERSON_ANSWERS, ROLE_REMOVED_REASON
-from pacha.annotation.calibration_records import CalibrationReads, computed_at
+from pacha.annotation.calibration_effect import (
+    ArrivalsSince,
+    CalibrationEffects,
+    StartingValues,
+    proposed_calibration,
+    reliability_rows,
+    saved_findings,
+    value_changes,
+)
+from pacha.annotation.calibration_records import CalibrationReads, CountedCalibration, computed_at
 from pacha.annotation.catalogue import CatalogueRows
 from pacha.annotation.catalogue_reads import CatalogueReads, PhotoRow
 from pacha.annotation.checked_answers import CheckedAnswers, LearnedCalibration
 from pacha.annotation.closing_records import REASSIGNED_KEY, ReassignmentMark
+from pacha.annotation.consensus.audit_models import PeerGroup
 from pacha.annotation.consensus.experts import ExpertsInForce
 from pacha.annotation.consensus.field_states import FieldReading, FieldStates
 from pacha.annotation.consensus.finality import finality_requirements
 from pacha.annotation.consensus.ranges import describe, dropped_sensitive, range_violations
 from pacha.annotation.consensus.taxa import shared_group
+from pacha.annotation.consensus.validation import margin_of_error
 from pacha.annotation.consult_reads import ConsultRows, QueueRow, by_sequence
 from pacha.annotation.consulting import (
     Listed,
@@ -207,6 +218,7 @@ from pacha.annotation.errors import (
     NoRoomForAnswers,
     NoRoomForBatchMedia,
     NothingCanEnterBatch,
+    NothingToLearn,
     NothingToMeasure,
     NothingToPrioritise,
     ParameterOutsideRange,
@@ -290,6 +302,7 @@ from pacha.annotation.rule_effect import RuleEffects
 from pacha.annotation.rule_reading import values_of
 from pacha.annotation.rule_records import RuleReads
 from pacha.annotation.subscriber import find_field_of_a_sequence
+from pacha.annotation.validation_report import ValidationReports
 from pacha.annotation.value_replacements import refuse_replacing
 from pacha.annotation.value_tables import (
     Part,
@@ -661,6 +674,10 @@ _TRACK_INPUT: Final = "track"
 _HOLDER_INPUT: Final = "holder"
 _ASSIGNMENT_INPUT: Final = "assignment"
 _SIZE_INPUT: Final = "size"
+_NOTHING_TO_LEARN: Final = "no expert has confirmed an answer yet, so the values in use stay"
+"""What PACHA says when a coordinator calibrates before any confirmed answer (UC-47 E1)."""
+
+_SEQUENCES_INPUT: Final = "sequences"
 _RANK_INPUT: Final = "taxon_rank"
 _EXPERT_INPUT: Final = "expert"
 _FILTER_INPUT: Final = "filter"
@@ -681,6 +698,14 @@ _DIFFICULTY_OF_CLASS: Final = {
     BatchDifficulty.EASY: 1 / 6,
     BatchDifficulty.MEDIUM: 1 / 2,
     BatchDifficulty.HARD: 5 / 6,
+}
+
+
+# The screen's list of frequencies also names «never», which the stored schedule leaves empty
+# (D-712), so each stored frequency has its own name there.
+_SCHEDULE_FREQUENCIES: Final = {
+    CalibrationFrequency.EVERY_WEEK: ScheduleFrequency.EVERY_WEEK,
+    CalibrationFrequency.EVERY_MONTH: ScheduleFrequency.EVERY_MONTH,
 }
 
 
@@ -4144,7 +4169,45 @@ class Annotation:
         Raises:
             NothingToLearn: No expert has confirmed an answer yet (UC-47 E1).
         """
-        raise NotImplementedError
+        organisation = self._need(self._people, "the people view").organisation_of(coordinator)
+        rule = self._find_rule_in_force(organisation)
+        connection = self._own.connection
+        learned = CheckedAnswers(connection).learn(organisation, rule.values)
+        if learned.nothing_to_learn:
+            raise NothingToLearn(_NOTHING_TO_LEARN)
+        reads = CalibrationReads(connection)
+        counted = reads.counted(organisation)
+        now = self._clock.now()
+        # The identifier holds the instant of the computation, from which accept_calibration
+        # tells whether an answer arrived while she reviewed (UC-47 E5).
+        computed = CalibrationId(new_record_id(now))
+        groups, fields = reliability_rows(
+            learned,
+            self._values_in_use(reads, organisation),
+            self._starting_values(rule, learned),
+        )
+        effects = CalibrationEffects(connection)
+        changes = effects.of_proposed(
+            organisation, proposed_calibration(computed, learned.values(), now), rule.values
+        )
+        return CalibrationPreview(
+            calibration=computed,
+            replaces=None if counted is None else counted[0],
+            rule_version=rule.get_number(),
+            group_reliabilities=groups,
+            field_reliabilities=fields,
+            # No box vote and no stored proposal exists in Annotation's file yet, so nothing
+            # teaches a box weight or a model's precision (docs/design/annotation.md, UC-47).
+            drawing_weights=(),
+            model_precisions=(),
+            flagged_annotators=learned.flagged,
+            become_final=changes.becoming_final,
+            stop_being_final=changes.leaving_final,
+            audit=effects.audited(organisation, rule.values.audit_line),
+            since_first_computed=None
+            if first_computed_at is None
+            else ArrivalsSince(connection).summary(organisation, first_computed_at),
+        )
 
     def get_calibration_result(self, coordinator: PersonId) -> CalibrationResult:
         """Returns the calibration that the coordinator accepted and what it changed.
@@ -4168,8 +4231,27 @@ class Annotation:
             became_final: the fields that became Final when the calibration began to apply.
             stopped_being_final: the fields that stopped being Final when it began to apply.
             disagreements: the disagreements of the audit saved with it (A237, A129, C64).
+
+        Raises:
+            shared_kernel.errors.UnknownIdentifierError: When no calibration counts yet, against
+                P2, so the local API answers 404.
         """
-        raise NotImplementedError
+        people = self._need(self._people, "the people view")
+        organisation = people.organisation_of(coordinator)
+        counted = self._find_counted_calibration(organisation)
+        connection = self._own.connection
+        rule = RuleReads(connection).numbered(organisation, counted.rule_version)
+        assert rule is not None  # noqa: S101  # nosec B101  # Its row names a version kept here.
+        changes = CalibrationEffects(connection).of_saved(organisation, counted, rule.values)
+        return CalibrationResult(
+            calibration=counted.identifier,
+            replaces=counted.replaced,
+            rule_version=counted.rule_version,
+            signed_by=people.display_name_of(counted.accepted_by),
+            became_final=changes.becoming_final,
+            stopped_being_final=changes.leaving_final,
+            disagreements=saved_findings(connection, counted.audit),
+        )
 
     def get_calibration_schedule(self, coordinator: PersonId) -> CalibrationSchedule:
         """Returns how often PACHA computes a new calibration.
@@ -4187,7 +4269,15 @@ class Annotation:
             day: the day of the schedule.
             hour: the hour of the schedule.
         """
-        raise NotImplementedError
+        organisation = self._need(self._people, "the people view").organisation_of(coordinator)
+        schedule = self._find_settings(organisation).calibration_schedule
+        if schedule is None:
+            return CalibrationSchedule(frequency=ScheduleFrequency.NEVER, day=None, hour=None)
+        return CalibrationSchedule(
+            frequency=_SCHEDULE_FREQUENCIES[schedule.frequency],
+            day=schedule.day,
+            hour=dt.time(schedule.hour),
+        )
 
     def get_check_precision(self, coordinator: PersonId, sequences: int) -> CheckPrecision:
         """Returns the precision that an experts' check of the given number of sequences reaches.
@@ -4206,8 +4296,17 @@ class Annotation:
             Each field of the result and the data it comes from:
             sequences: the number she gave.
             margin: the margin of error of a share measured on that many sequences.
+
+        Raises:
+            shared_kernel.errors.InvalidInputError: When the number of sequences is under 1,
+                against P2.
         """
-        raise NotImplementedError
+        # The margin depends on the number alone, and the local API checks her role.
+        del coordinator
+        if sequences < 1:
+            problem = "an experts' check needs at least 1 sequence"
+            raise InvalidInputError(_SEQUENCES_INPUT, problem)
+        return CheckPrecision(sequences=sequences, margin=margin_of_error(sequences))
 
     def get_code_proposal(self, expert: PersonId, species: SpeciesId, code: str) -> CodeProposal:
         """Returns who holds the typed code.
@@ -4354,8 +4453,19 @@ class Annotation:
             saved_by: the display name of counted.acceptedBy (A117).
             saved_at: counted.arrivedAt (C59.arrivedAt).
             counted: true, since it is the one the rule counts.
+
+        Raises:
+            shared_kernel.errors.UnknownIdentifierError: When no calibration counts yet, against
+                P2, so the local API answers 404.
         """
-        raise NotImplementedError
+        people = self._need(self._people, "the people view")
+        counted = self._find_counted_calibration(people.organisation_of(coordinator))
+        return CalibrationEntry(
+            calibration=counted.identifier,
+            saved_by=people.display_name_of(counted.accepted_by),
+            saved_at=counted.arrival.stamp,
+            counted=True,
+        )
 
     def get_current_answer(
         self, annotator: PersonId, sequence: SequenceId
@@ -4506,10 +4616,24 @@ class Annotation:
             triggers: the triggers saved by set_experts_check (no element of the conceptual model).
             final_sequences_needed: the number of Final sequences saved by set_experts_check (no
                 element of the conceptual model).
-            experts: the experts saved by set_experts_check (no element of the conceptual model).
+            experts: the people whom a coordinator chose with set_experts_check; every active
+                expert, and no specialist, until a coordinator chooses (UC-47 V6, D-742).
             sequences: the_organisation.expertsCheckSize (C20.expertsCheckSize).
         """
-        raise NotImplementedError
+        people = self._need(self._people, "the people view")
+        settings = self._find_settings(people.organisation_of(coordinator))
+        check = settings.experts_check
+        experts = (
+            frozenset(each.person for each in people.active_holders(frozenset({Role.EXPERT})))
+            if check.experts is None
+            else check.experts
+        )
+        return ExpertsCheckSetting(
+            triggers=check.when,
+            final_sequences_needed=check.final_needed,
+            experts=experts,
+            sequences=settings.experts_check_size,
+        )
 
     def get_field_as_asked(
         self, member: PersonId, field: ObservationFieldId, changes: ObservationFieldChange
@@ -5191,9 +5315,16 @@ class Annotation:
             Each field of the result and the data it comes from:
             rule_version: rule_in_force.number (C12.number).
             changed_by: the display name of rule_in_force.signedBy (A206).
-            changed_at: rule_in_force.arrivedAt (C12.arrivedAt).
+            changed_at: when that coordinator signed the version. The scenarios of UC-47 E3 and E7
+                name that minute, and the cloud store stamps the version's arrival later.
         """
-        raise NotImplementedError
+        people = self._need(self._people, "the people view")
+        rule = self._find_rule_in_force(people.organisation_of(coordinator))
+        return RuleChange(
+            rule_version=rule.get_number(),
+            changed_by=people.display_name_of(rule.signed_by),
+            changed_at=rule.signed_at,
+        )
 
     def get_lock_conflict(self, coordinator: PersonId, scope: PartitionScope) -> LockConflict:
         """Returns the partition lock that stands in the way of the scope.
@@ -5912,8 +6043,37 @@ class Annotation:
             fields_becoming_final: the number of fields that would become Final under the earlier
                 values.
             fields_stopping_being_final: the number of fields that would stop being Final.
+
+        Raises:
+            shared_kernel.errors.UnknownIdentifierError: When no counted calibration of this
+                computer has the target's identifier, so the local API answers 404.
         """
-        raise NotImplementedError
+        organisation = self._need(self._people, "the people view").organisation_of(coordinator)
+        rule = self._find_rule_in_force(organisation)
+        connection = self._own.connection
+        reads = CalibrationReads(connection)
+        values = CalibrationValues() if target is None else reads.values_of(target)
+        if values is None:
+            message = f"no calibration {target} counted on this computer"
+            raise UnknownIdentifierError(message)
+        learned = CheckedAnswers(connection).learn(organisation, rule.values)
+        now = self._clock.now()
+        changes = CalibrationEffects(connection).of_proposed(
+            organisation,
+            # The return saves a new calibration, so the values arrive under a new identifier.
+            proposed_calibration(CalibrationId(new_record_id(now)), values, now),
+            rule.values,
+        )
+        return ReturnWarning(
+            target=target,
+            changes=value_changes(
+                self._values_in_use(reads, organisation),
+                values,
+                self._starting_values(rule, learned),
+            ),
+            fields_becoming_final=len(changes.becoming_final),
+            fields_stopping_being_final=len(changes.leaving_final),
+        )
 
     def get_review_progress(self, member: PersonId, assignment: AssignmentId) -> ReviewProgress:
         """Returns how many fields of the review assignment are answered and escalated.
@@ -6513,7 +6673,13 @@ class Annotation:
                 and by night.
             strict_rule_fields: the fields that would go to the experts under the strict rule.
         """
-        raise NotImplementedError
+        organisation = self._need(self._people, "the people view").organisation_of(coordinator)
+        threshold = self._need(self._models, "the models view").usual_detection_threshold()
+        return ValidationReports(
+            self._own.connection,
+            self._need(self._reads, "the partition reads").facts_of,
+            prioritising.DEFAULT_DETECTION_THRESHOLD if threshold is None else threshold,
+        ).report(organisation)
 
     def get_value_change_result(
         self, member: PersonId, field: ObservationFieldId
@@ -7631,7 +7797,17 @@ class Annotation:
             saved_at: c.arrivedAt (C59.arrivedAt).
             counted: whether the rule counts it, derived from the arrival order.
         """
-        raise NotImplementedError
+        people = self._need(self._people, "the people view")
+        organisation = people.organisation_of(coordinator)
+        return [
+            CalibrationEntry(
+                calibration=each.identifier,
+                saved_by=people.display_name_of(each.accepted_by),
+                saved_at=each.arrival.stamp,
+                counted=each.counted,
+            )
+            for each in CalibrationReads(self._own.connection).history(organisation)
+        ]
 
     def list_candidate_individuals(
         self, member: PersonId, track: TrackId, characteristics: set[CharacteristicId]
@@ -15961,13 +16137,45 @@ class Annotation:
         """
         raise NotImplementedError
 
-    def _find_counted_calibration(self) -> Calibration | None:
+    def _find_counted_calibration(self, organisation: OrganisationId) -> CountedCalibration:
         """Derived query: computes its answer from stored data and changes nothing.
 
-        Steps that call it: accept_calibration 5, return_to_calibration 3, get_calibration_result 2,
-        get_counted_calibration 2 and get_return_warning 2.
+        Steps that call it: get_calibration_result 2 and get_counted_calibration 2.
+
+        Args:
+            organisation: The organisation whose rule the calibration calibrates.
+
+        Returns:
+            The calibration that no other replaced.
+
+        Raises:
+            UnknownIdentifierError: No calibration counts yet, so the roles' starting values
+                rule, and the screen offers neither query (P2).
         """
-        raise NotImplementedError
+        counted = CalibrationReads(self._own.connection).counted_in_full(organisation)
+        if counted is None:
+            message = "no calibration counts yet, so the starting values of the roles rule"
+            raise UnknownIdentifierError(message)
+        return counted
+
+    @staticmethod
+    def _values_in_use(reads: CalibrationReads, organisation: OrganisationId) -> CalibrationValues:
+        # While no calibration counts, no value is learned, so each role's starting value rules.
+        counted = reads.counted(organisation)
+        values = None if counted is None else reads.values_of(counted[0])
+        return CalibrationValues() if values is None else values
+
+    def _starting_values(self, rule: ConsensusRule, learned: LearnedCalibration) -> StartingValues:
+        # The vote weighs each answer by the role that it kept, so a person's answers tell her
+        # group first (D-914). A calibration may name an expert who has no answer on this computer,
+        # and then the role that she holds tells it.
+        people = self._need(self._people, "the people view")
+        holders = (each.person for each in people.active_holders(EXPERT_ROLES))
+        return StartingValues(
+            annotator=rule.values.annotator_starting_reliability,
+            expert=rule.values.expert_starting_reliability,
+            peers={**dict.fromkeys(holders, PeerGroup.EXPERTS), **learned.peers},
+        )
 
     def _find_settings(self, organisation: OrganisationId) -> OrganisationSettings:
         """Read the settings of an organisation in force, or its starting settings.
@@ -17010,48 +17218,6 @@ class Annotation:
         """Derived query: computes its answer from stored data and changes nothing.
 
         Steps that call it: list_individuals 2 and list_known_individuals 3.
-        """
-        raise NotImplementedError
-
-    def _find_expert_confirmed_fields(self) -> set[FieldOfASequence]:
-        """Derived query: computes its answer from stored data and changes nothing.
-
-        Steps that call it: get_calibration_preview 2.
-        """
-        raise NotImplementedError
-
-    def _learn(self, fields: set[ObservationFieldId], rule_in_force: ConsensusRule) -> Calibration:
-        """Derived query: computes its answer from stored data and changes nothing.
-
-        Steps that call it: get_calibration_preview 4.
-        """
-        raise NotImplementedError
-
-    def _margin_of_error(self, sequences: set[SequenceId]) -> float:
-        """Derived query: computes its answer from stored data and changes nothing.
-
-        Steps that call it: get_check_precision 2.
-        """
-        raise NotImplementedError
-
-    def _find_checked_sequences(self) -> set[FieldOfASequence]:
-        """Derived query: computes its answer from stored data and changes nothing.
-
-        Steps that call it: get_validation_report 2.
-        """
-        raise NotImplementedError
-
-    def _replay(self, sequences: set[SequenceId], rule_in_force: ConsensusRule) -> ValidationReport:
-        """Derived query: computes its answer from stored data and changes nothing.
-
-        Steps that call it: get_validation_report 3.
-        """
-        raise NotImplementedError
-
-    def _find_calibrations(self) -> set[Calibration]:
-        """Basic query: returns stored data and changes nothing.
-
-        Steps that call it: list_calibrations 2.
         """
         raise NotImplementedError
 

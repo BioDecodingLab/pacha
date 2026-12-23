@@ -30,7 +30,7 @@ from pacha.annotation.answering import field_state
 from pacha.annotation.batch_fields import is_complete
 from pacha.annotation.batch_records import ASKED_FIELDS, answered_by
 from pacha.annotation.batch_recount import STATES_OF_SEQUENCE
-from pacha.annotation.consensus.calibrated import Weights
+from pacha.annotation.consensus.calibrated import LAST_RECORD, Weights
 from pacha.annotation.consensus.experts import ExpertsInForce
 from pacha.annotation.consensus.field_states import FieldStates
 from pacha.annotation.consensus.finality import finality_requirements, sureness
@@ -68,14 +68,9 @@ from pacha.shared_kernel.identifiers import (
     ObservationFieldId,
     OrganisationId,
     PersonId,
-    RecordId,
     SequenceId,
 )
 from pacha.shared_kernel.values import ActivePerson, ArrivalKey
-
-_LAST_RECORD: Final = RecordId(uuid.UUID(int=(1 << 128) - 1))
-"""The highest record identifier, which puts the proposed version after every record of its
-instant, so it judges every answer that had arrived (D-1091)."""
 
 _FIELDS: Final = (
     "SELECT f.id, f.sequence, f.field, f.state, o.kind FROM field_of_a_sequence f"
@@ -442,7 +437,7 @@ class RuleEffects:
         )
         placement = {FieldValueId(each): group for each, group in groups.group_of.items()}
         weights = Weights(values.animal_answer_weight, values.blank_answer_weight)
-        proposed = ProposedVersion(version, weights, ArrivalKey(now, _LAST_RECORD), placement)
+        proposed = ProposedVersion(version, weights, ArrivalKey(now, LAST_RECORD), placement)
         return FieldStates(self._connection, self._experts, proposed)
 
     def _judge(self, organisation: OrganisationId, proposed: FieldStates) -> list[_Judged]:

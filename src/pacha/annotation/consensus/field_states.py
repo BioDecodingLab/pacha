@@ -35,10 +35,16 @@ from types import MappingProxyType
 from typing import Any, Final
 
 from pacha.annotation.batch_recount import CompleteSequences
-from pacha.annotation.consensus.calibrated import Calibrations, VersionArrival, Weights
+from pacha.annotation.consensus.calibrated import (
+    Calibrations,
+    ProposedCalibration,
+    VersionArrival,
+    Weights,
+)
+from pacha.annotation.consensus.detector import Detector
+from pacha.annotation.consensus.evidence import FieldEvidence, FieldPlace
 from pacha.annotation.consensus.experts import ExpertsInForce, ExpertsOnHand
 from pacha.annotation.consensus.judgement import (
-    Detector,
     FieldJudgement,
     RuleVersion,
     RuleVersions,
@@ -57,7 +63,6 @@ from pacha.annotation.consensus.rule import (
     answer_points,
     arrival_order,
     casts_vote,
-    current,
 )
 from pacha.annotation.consensus.species_list import (
     read_accepted_ranks,
@@ -88,6 +93,7 @@ from pacha.shared_kernel.identifiers import (
     OrganisationId,
     PersonId,
     RecordId,
+    SequenceId,
 )
 from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.values import ArrivalKey
@@ -193,25 +199,18 @@ class FieldReading:
 
 
 @dataclass(frozen=True)
-class _Setup:
-    """What judging one field reads: the parts that the file holds for it.
+class _Reading:
+    """What every field of one observation field shares: its shape and the line of its rule.
 
     Attributes:
-        shape: The observation field behind the field of the sequence.
-        versions: Every version of the organisation's rule, with its arrival.
-        answers: The counted answers that arrived, in arrival order.
-        not_counted: The answers that arrived and do not count.
-        detector: What the detector gave the field's sequence.
-        moves: The merges of two individuals that arrived and counted, which only an individual
-            field reads.
+        shape: The observation field behind the fields.
+        versions: The versions of the rule in force at each arrival, with the calibrations.
+        signed: The versions that arrived, before any calibration joined them.
     """
 
     shape: FieldShape
     versions: RuleVersions
-    answers: tuple[CountedAnswer, ...]
-    not_counted: tuple[NotCountedAnswer, ...]
-    detector: Detector
-    moves: tuple[OptionMove, ...] = ()
+    signed: tuple[VersionArrival, ...]
 
 
 class FieldStates:
@@ -226,7 +225,7 @@ class FieldStates:
         self,
         connection: sqlite3.Connection,
         experts: ExpertsInForce | None = None,
-        proposed: ProposedVersion | None = None,
+        proposed: ProposedVersion | ProposedCalibration | None = None,
     ) -> None:
         """Keep the connection to the module's own file, inside the subscriber's transaction.
 
@@ -234,15 +233,18 @@ class FieldStates:
             connection: The connection to Annotation's own file.
             experts: Reads the experts on hand at an instant; None where no reader is wired,
                 and then the rule waives no expert and names no field as missing one.
-            proposed: A version that a coordinator is setting, which every judgement then reads
-                after the versions that arrived; only the rule page's preview passes one.
+            proposed: A version that a coordinator is setting, or a calibration that she has not
+                signed, which every judgement then reads after everything that arrived; only the
+                previews of the rule page and of the calibration pass one.
         """
         self._connection = connection
         self._experts = experts
         self._proposed = proposed
-        self._readings: dict[ObservationFieldId, tuple[FieldShape, RuleVersions] | None] = {}
+        self._readings: dict[ObservationFieldId, _Reading | None] = {}
         self._versions: dict[OrganisationId, list[_Version]] = {}
-        self._calibrations = Calibrations(connection)
+        self._calibrations = Calibrations(
+            connection, proposed if isinstance(proposed, ProposedCalibration) else None
+        )
 
     def derive(self, field: FieldOfASequenceId) -> FieldJudgement | None:
         """Judge one field of a sequence again and write its state.
@@ -255,12 +257,12 @@ class FieldStates:
             has no rule yet. The founding's rule judges every field once it arrives (D-1098).
 
         Raises:
-            ValueError: The instance judges under a version being set, which nobody signed.
+            ValueError: The instance judges under a version or a calibration that nobody signed.
         """
-        # A version is valid only once a coordinator signs it, so a state judged under one that
-        # she is still setting is never written (CE-6, UC-37 main.2).
+        # A version or a calibration is valid only once a coordinator signs it, so a state judged
+        # under one that she still reviews is never written (CE-6, UC-37 main.2, UC-47 main.2).
         if self._proposed is not None:
-            message = "a version that no coordinator signed writes no field's state"
+            message = "a version or calibration that no coordinator signed writes no field's state"
             raise ValueError(message)
         judgement = self.judgement(field)
         if judgement is not None:
@@ -297,24 +299,19 @@ class FieldStates:
             asks and the points of each answer, or None when the file holds no such field or its
             organisation has no rule yet.
         """
-        setup = self._setup(field)
-        if setup is None:
+        evidence = self.evidence(field)
+        if evidence is None:
             return None
-        shape, versions = setup.shape, setup.versions
+        shape, newest = evidence.shape, evidence.versions.newest()
         # The points of an answer, the lead asked and the ranks that it leaves open are what the
         # version in force now gives them, with the species that this version marks sensitive
         # (D-696, D-1095).
-        newest = versions.newest()
         rule = newest.rule
         marked = newest.read(shape)
         target = rule.sensitive.target if marked.animal_is_sensitive else rule.target
-        kept, _ = current(setup.answers, setup.not_counted)
-        voting = [given for given in kept if casts_vote(given)]
-        judged = judge(
-            setup.answers, shape, versions, setup.not_counted, setup.detector, moves=setup.moves
-        )
+        voting = [given for given in evidence.current_answers() if casts_vote(given)]
         return FieldReading(
-            judged,
+            evidence.judged(),
             target,
             answer_points(voting, rule, shape),
             marked.animal_is_sensitive,
@@ -337,17 +334,10 @@ class FieldStates:
             The judgement, or None when the file holds no such field or its organisation has no
             rule yet.
         """
-        setup = self._setup(field)
-        if setup is None:
+        evidence = self.evidence(field)
+        if evidence is None:
             return None
-        return judge(
-            setup.answers,
-            setup.shape,
-            setup.versions,
-            setup.not_counted,
-            setup.detector,
-            moves=(*setup.moves, *undoings),
-        )
+        return replace(evidence, moves=(*evidence.moves, *undoings)).judged()
 
     def final_before(self, field: FieldOfASequenceId, answer: ObservationId) -> bool | None:
         """Tell whether a field met the rule with only the answers that arrived before one answer.
@@ -366,34 +356,16 @@ class FieldStates:
             True when the earlier answers made the field Final, False when they did not, and None
             when the file holds no such field or answer, or its organisation has no rule yet.
         """
-        setup = self._setup(field)
-        if setup is None:
+        evidence = self.evidence(field)
+        if evidence is None:
             return None
-        arrivals = {each.answer: each.arrival for each in setup.answers}
-        arrivals.update({each.answer: each.arrival for each in setup.not_counted})
-        instant: tuple[dt.datetime, int] | None = None
+        arrivals = {each.answer: each.arrival for each in evidence.answers}
+        arrivals.update({each.answer: each.arrival for each in evidence.not_counted})
         if answer in arrivals:
-            instant = arrival_order(arrivals[answer])
+            evidence = evidence.before(arrivals[answer])
         elif not self._waits(field, answer):
             return None
-
-        def earlier(key: ArrivalKey) -> bool:
-            return instant is None or arrival_order(key) < instant
-
-        before = [given for given in setup.answers if earlier(given.arrival)]
-        # The replay keeps the versions that had arrived too, since each arrival reads the version
-        # in force at it (D-1095). The detector's boxes stay whole: a box that arrived later only
-        # disputes a blank that was Final before it, and the blank stays Final (D-247).
-        versions = setup.versions
-        in_force = RuleVersions(
-            versions.first,
-            tuple((key, each) for key, each in versions.later if earlier(key)),
-        )
-        # An answer that does not count gives no vote and only marks older answers of its author
-        # as superseded, which the state never reads, so the replay leaves them out.
-        moves = [each for each in setup.moves if earlier(each.arrival)]
-        judged = judge(before, setup.shape, in_force, (), setup.detector, moves=moves)
-        return judged.state is FieldState.FINAL
+        return evidence.judged().state is FieldState.FINAL
 
     def final_without(
         self, field: FieldOfASequenceId, answers: frozenset[ObservationId]
@@ -413,11 +385,11 @@ class FieldStates:
             True when the remaining answers make the field Final, False when they do not, and None
             when the file holds no such field or its organisation has no rule yet.
         """
-        setup = self._setup(field)
-        if setup is None:
+        evidence = self.evidence(field)
+        if evidence is None:
             return None
-        remaining = [given for given in setup.answers if given.answer not in answers]
-        judged = judge(remaining, setup.shape, setup.versions, setup.not_counted, setup.detector)
+        remaining = tuple(given for given in evidence.answers if given.answer not in answers)
+        judged = replace(evidence, answers=remaining, moves=()).judged()
         return judged.state is FieldState.FINAL
 
     def _waits(self, field: FieldOfASequenceId, answer: ObservationId) -> bool:
@@ -430,9 +402,16 @@ class FieldStates:
         ).fetchone()
         return found is not None
 
-    def _setup(self, field: FieldOfASequenceId) -> "_Setup | None":
-        # What judging one field reads: its shape, the versions of the rule, its answers and the
-        # detector's boxes. None when the file holds no such field or no rule yet.
+    def evidence(self, field: FieldOfASequenceId) -> FieldEvidence | None:
+        """Read what judging one field reads, so that a caller may replay it at an instant.
+
+        Args:
+            field: The identifier of the field of the sequence.
+
+        Returns:
+            Its shape, the versions of the rule, its answers and the detector's boxes, or None
+            when the file holds no such field or its organisation has no rule yet.
+        """
         found = self._connection.execute(
             "SELECT o.kind, o.several_values, o.organisation, o.id, f.sequence, f.track"
             " FROM field_of_a_sequence f JOIN observation_field o ON o.id = f.field WHERE f.id = ?",
@@ -441,28 +420,56 @@ class FieldStates:
         if found is None:
             return None
         kind, several, organisation_text, observation_field, sequence, track = found
-        organisation = OrganisationId(uuid.UUID(str(organisation_text)))
-        reading = self._reading(
-            ObservationFieldId(uuid.UUID(str(observation_field))), kind, several, organisation
+        place = FieldPlace(
+            OrganisationId(uuid.UUID(str(organisation_text))),
+            ObservationFieldId(uuid.UUID(str(observation_field))),
+            SequenceId(uuid.UUID(str(sequence))),
         )
+        reading = self._reading(place.observation_field, kind, several, place.organisation)
         if reading is None:
             return None
-        shape, versions = reading
-        individual = shape.kind is FieldKind.INDIVIDUAL
+        individual = reading.shape.kind is FieldKind.INDIVIDUAL
         # The rule acts on the individual only after the animal's species is Final, so until then
         # each individual answer stays in the history and gives no vote (UC-48 E9, D-286).
         silent = individual and not self._species_is_final(track)
         # The individual of an animal of a sensitive species asks the sensitive target (D-727).
+        shape = reading.shape
         if individual:
             shape = replace(shape, animal_species=self._animal_species(track))
-        return _Setup(
+        return FieldEvidence(
+            place,
             shape,
-            versions,
-            () if silent else tuple(self._answers(field, organisation)),
+            reading.versions,
+            () if silent else tuple(self._answers(field, place.organisation)),
             tuple(self._not_counted(field)),
             self._detector(str(sequence)),
             tuple(arrived_moves(self._connection)) if individual else (),
         )
+
+    def as_known(self, evidence: FieldEvidence, instant: ArrivalKey) -> FieldEvidence:
+        """Put a field back to what PACHA knew at an arrival, under the version in force now.
+
+        The validation report decides each field with the answers and the calibration that had
+        arrived when the field became Final, and with the version of the rule that rules now
+        (UC-47 V2, D-740).
+
+        Args:
+            evidence: The field's evidence, which this instance read.
+            instant: The arrival at which the field became Final.
+
+        Returns:
+            The evidence, whose one version rules every arrival.
+        """
+        reading = self._readings[evidence.place.observation_field]
+        assert reading is not None  # noqa: S101  # nosec B101  # evidence() read it first.
+        known = self._calibrations.known_at(
+            evidence.place.organisation,
+            evidence.place.observation_field,
+            reading.shape.kind,
+            reading.signed[-1],
+            instant,
+        )
+        return replace(evidence.until(instant), versions=RuleVersions(known))
 
     def _species_is_final(self, track: object) -> bool:
         # The state of the species field as the last judgement left it, which is the state at
@@ -499,8 +506,7 @@ class FieldStates:
         reading = self._reading(observation_field, kind, several, organisation)
         if reading is None:
             return None
-        shape, versions = reading
-        return judge((), shape, versions)
+        return judge((), reading.shape, reading.versions)
 
     def _reading(
         self,
@@ -508,7 +514,7 @@ class FieldStates:
         kind: object,
         several: object,
         organisation: OrganisationId,
-    ) -> tuple[FieldShape, RuleVersions] | None:
+    ) -> _Reading | None:
         # The handler of the record wrote its rows before the judge runs, and the judge writes
         # no field, value or version, so what this instance read stays true while it lives.
         if observation_field not in self._readings:
@@ -527,7 +533,7 @@ class FieldStates:
         several: object,
         versions: list["_Version"],
         organisation: OrganisationId,
-    ) -> tuple[FieldShape, RuleVersions]:
+    ) -> _Reading:
         text = str(observation_field)
         # A species field of one value for each answer votes at every rank (D-293). A field that
         # takes several species votes on each value alone, present or absent (D-688).
@@ -577,15 +583,14 @@ class FieldStates:
             for version, each, placement in zip(versions, read, placements, strict=True)
         ]
         line = self._calibrations.follow(organisation, observation_field, shape.kind, arrivals)
-        if self._proposed is None:
-            return shape, line
+        if not isinstance(self._proposed, ProposedVersion):
+            return _Reading(shape, line, tuple(arrivals))
         # A signed version reads the calibration in force from its arrival (D-731), so the
         # version being set joins the line last and reads it too. Otherwise a field that a
         # calibration reopened would show as becoming Final under a version that changes nothing.
-        last = self._proposed.arriving_after(line, shape.species)
-        return shape, self._calibrations.follow(
-            organisation, observation_field, shape.kind, [*arrivals, last]
-        )
+        arrivals.append(self._proposed.arriving_after(line, shape.species))
+        line = self._calibrations.follow(organisation, observation_field, shape.kind, arrivals)
+        return _Reading(shape, line, tuple(arrivals))
 
     def _sensitive(self, statement: str, *values: str) -> frozenset[FieldValueId]:
         rows = self._connection.execute(statement, values).fetchall()

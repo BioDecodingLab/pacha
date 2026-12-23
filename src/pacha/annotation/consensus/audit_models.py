@@ -21,13 +21,17 @@ on twelve fields learn a competence of about 0.9, and each field's agreed value 
 Every sum over votes or fields adds whole units of 2^-40 as integers, which are exact in any
 order, as the vote adds whole millionths of a point (D-1044). A model therefore gives the same
 figures whatever the order of the votes and whatever the people's identifiers.
+
+The validation report asks what a model would have decided when a field became Final (D-740). For
+it, each model also takes ``deciding`` votes: it estimates their fields by the figures it learned
+from the other votes, and learns nothing from them.
 """
 
 import math
 import operator
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from typing import Final
 
@@ -154,11 +158,12 @@ class _Votes:
     by_voter: Mapping[Voter, tuple[tuple[FieldOfASequenceId, int], ...]]
 
     @classmethod
-    def of(cls, ballots: Iterable[Ballot]) -> "_Votes":
+    def of(cls, ballots: Iterable[Ballot], more_labels: Iterable[Label] = ()) -> "_Votes":
         """Index the ballots by field and by voter.
 
         Args:
-            ballots: Every vote that the audit counts on one observation field.
+            ballots: The votes to index, all on one observation field.
+            more_labels: Labels that other votes on the observation field name.
 
         Returns:
             The labels in the order of their text, and each field's and each voter's votes.
@@ -166,7 +171,7 @@ class _Votes:
         listed = list(ballots)
         # The labels stand in the order of their text, which neither the order of the ballots
         # nor the people's identifiers change.
-        labels = tuple(sorted({ballot.label for ballot in listed}, key=str))
+        labels = tuple(sorted({*more_labels, *(ballot.label for ballot in listed)}, key=str))
         place = {label: index for index, label in enumerate(labels)}
         by_field: defaultdict[FieldOfASequenceId, list[tuple[Voter, int]]] = defaultdict(list)
         by_voter: defaultdict[Voter, list[tuple[FieldOfASequenceId, int]]] = defaultdict(list)
@@ -179,8 +184,27 @@ class _Votes:
             {voter: tuple(cast) for voter, cast in by_voter.items()},
         )
 
+    def beside(self, others: "_Votes") -> "_Votes":
+        """Join these votes with the votes on other fields, under one list of labels.
 
-def mace(ballots: Iterable[Ballot]) -> MaceFit:
+        Args:
+            others: The votes on other fields, whose labels stand at the same places.
+
+        Returns:
+            The votes of both.
+        """
+        voters = {**self.by_voter, **others.by_voter}
+        return _Votes(
+            self.labels,
+            {**self.by_field, **others.by_field},
+            {
+                voter: (*self.by_voter.get(voter, ()), *others.by_voter.get(voter, ()))
+                for voter in voters
+            },
+        )
+
+
+def mace(ballots: Iterable[Ballot], deciding: Iterable[Ballot] = ()) -> MaceFit:
     """Learn MACE's figures from the votes of one observation field and estimate its fields.
 
     MACE reads each vote as a knowing answer, which names the true label, or as a guess, which
@@ -188,18 +212,20 @@ def mace(ballots: Iterable[Ballot]) -> MaceFit:
     likely among the labels of the observation field.
 
     Args:
-        ballots: Every vote that the audit counts on one observation field.
+        ballots: Every vote that the model learns from on one observation field.
+        deciding: The votes on other fields, which the learned figures decide. A voter who gave
+            no other vote decides with the figures that every voter starts from.
 
     Returns:
-        Each voter's competence and each field's most likely label.
+        Each learned voter's competence and each field's most likely label.
     """
-    votes = _Votes.of(ballots)
+    votes, decided = _learned_and_decided(ballots, deciding)
     label_count = len(votes.labels)
     # Each voter starts as likely to know as to guess, with even guesses among the L labels, so
     # each vote multiplies the first chance of its own label by L + 1.
+    newcomer = _MaceFigures(0.5, {}, 0.0)
     figures = {
-        voter: _MaceFigures(0.5, {label: 1 / label_count for _, label in cast})
-        for voter, cast in votes.by_voter.items()
+        voter: newcomer.covering(cast, label_count) for voter, cast in votes.by_voter.items()
     }
     shares = _mace_shares(votes, figures)
     for _ in range(_MOST_ROUNDS):
@@ -211,35 +237,51 @@ def mace(ballots: Iterable[Ballot]) -> MaceFit:
         shares = _mace_shares(votes, figures)
         if _largest_move(moved, shares) <= _STILL:
             break
+    deciders = {
+        voter: figures.get(voter, newcomer).covering(cast, label_count)
+        for voter, cast in decided.by_voter.items()
+    }
     return MaceFit(
         competence={voter: learned.competence for voter, learned in figures.items()},
-        estimates=_estimates(shares, votes.labels),
+        estimates=_estimates({**shares, **_mace_shares(decided, deciders)}, votes.labels),
     )
 
 
-def hierarchical_dawid_skene(ballots: Iterable[Ballot]) -> DawidSkeneFit:
+def hierarchical_dawid_skene(
+    ballots: Iterable[Ballot], deciding: Iterable[Ballot] = ()
+) -> DawidSkeneFit:
     """Learn each voter's confusions from the votes of one observation field and estimate them.
 
     The model reads each vote as drawn from its voter's row of confusions for the field's true
     label, and each true label as drawn from how often the observation field takes it.
 
     Args:
-        ballots: Every vote that the audit counts on one observation field.
+        ballots: Every vote that the model learns from on one observation field.
+        deciding: The votes on other fields, which the learned figures decide. While the model
+            has learned from no vote, each of them keeps its share of votes for each label.
 
     Returns:
-        Each voter's confusions at the labels she gave, and each field's most likely label.
+        Each learned voter's confusions at the labels she gave, and each field's most likely
+        label.
     """
-    votes = _Votes.of(ballots)
-    shares: dict[FieldOfASequenceId, dict[int, float]] = {}
-    for field, cast in votes.by_field.items():
-        named = [given for _, given in cast]
-        shares[field] = {label: named.count(label) / len(named) for label in set(named)}
+    votes, decided = _learned_and_decided(ballots, deciding)
+    shares = _vote_shares(votes)
     rows, estimated = _dawid_skene_round(votes, shares)
     for _ in range(_MOST_ROUNDS):
         if _largest_move(shares, estimated) <= _STILL:
             break
         shares = estimated
         rows, estimated = _dawid_skene_round(votes, shares)
+    learned = estimated
+    if votes.by_field and decided.by_field:
+        # One more round reads the decided fields beside the learned ones. Their votes add nothing
+        # to any count, since their fields carry no share of any label yet, so what the learned
+        # fields taught decides them alone.
+        nothing: dict[FieldOfASequenceId, dict[int, float]] = {key: {} for key in decided.by_field}
+        _, every = _dawid_skene_round(votes.beside(decided), {**learned, **nothing})
+        estimated = {**learned, **{field: every[field] for field in decided.by_field}}
+    else:
+        estimated = {**learned, **_vote_shares(decided)}
     labels = votes.labels
     return DawidSkeneFit(
         confusions={
@@ -254,12 +296,38 @@ def hierarchical_dawid_skene(ballots: Iterable[Ballot]) -> DawidSkeneFit:
     )
 
 
+def _learned_and_decided(
+    ballots: Iterable[Ballot], deciding: Iterable[Ballot]
+) -> tuple[_Votes, _Votes]:
+    # Both sets share one list of labels, as they share the observation field whose values the
+    # labels are, so a label stands at the same place in each.
+    learned, decided = list(ballots), list(deciding)
+    votes = _Votes.of(learned, (ballot.label for ballot in decided))
+    return votes, _Votes.of(decided, votes.labels)
+
+
+def _vote_shares(votes: _Votes) -> dict[FieldOfASequenceId, dict[int, float]]:
+    # The hierarchical model's start: each field's share of votes for each label.
+    shares: dict[FieldOfASequenceId, dict[int, float]] = {}
+    for field, cast in votes.by_field.items():
+        named = [given for _, given in cast]
+        shares[field] = {label: named.count(label) / len(named) for label in set(named)}
+    return shares
+
+
 @dataclass(frozen=True)
 class _MaceFigures:
-    """MACE's figures of one voter: her competence and her guesses at the labels she gave."""
+    """MACE's figures of one voter: her competence and her guesses at the labels she gave.
+
+    Attributes:
+        competence: How often she answers from knowledge.
+        guesses: How often a guess of hers names each label that she gave.
+        guessed: How many of her answers were guesses, as the learning counted them.
+    """
 
     competence: float
     guesses: Mapping[int, float]
+    guessed: float
 
     @classmethod
     def learn(
@@ -296,7 +364,25 @@ class _MaceFigures:
                 / (guessed_total + label_count * _IMAGINED_ANSWERS)
                 for label, count in guessed.items()
             },
+            guessed_total,
         )
+
+    def covering(
+        self, cast: Iterable[tuple[FieldOfASequenceId, int]], label_count: int
+    ) -> "_MaceFigures":
+        """Add how often she guesses the labels of some votes that she never gave before.
+
+        Args:
+            cast: The votes, each a field and the label she gave.
+            label_count: How many labels the observation field's votes give.
+
+        Returns:
+            Her figures, with one imagined guess for each label that they lacked, as `learn`
+            counts it for the labels that she gave.
+        """
+        unseen = _IMAGINED_ANSWERS / (self.guessed + label_count * _IMAGINED_ANSWERS)
+        guesses = {label: self.guesses.get(label, unseen) for _, label in cast}
+        return replace(self, guesses={**self.guesses, **guesses})
 
     def knowing_share(self, label: int) -> float:
         """Tell how likely a vote of hers for the true label is a knowing one.

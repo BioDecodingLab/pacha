@@ -146,6 +146,21 @@ class Lineage:
         known = (each for each in self.taxa if reaches(each, rank))
         return self.taxa[max(known, key=RANKS.index)]
 
+    def agrees(self, other: "Lineage") -> bool:
+        """Tell whether two values say the same, as far as both go (D-293).
+
+        The two meet at the coarser of their ranks. The genus Leopardus agrees with Leopardus
+        tigrinus and with Leopardus wiedii, and the two species disagree.
+
+        Args:
+            other: The lineage of the other value.
+
+        Returns:
+            True when both name one taxon at the coarser rank.
+        """
+        met = max(self.rank, other.rank, key=RANKS.index)
+        return self.taxa.get(met) == other.taxa.get(met)
+
 
 @dataclass(frozen=True)
 class SpeciesList:

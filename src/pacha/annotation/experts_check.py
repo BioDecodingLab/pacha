@@ -140,6 +140,14 @@ _SHOWN: Final = (
     "SELECT DISTINCT sequence, field_of_a_sequence FROM shown_field"
     " WHERE arrived_at IS NOT NULL AND person IN (SELECT value FROM json_each(?))"
 )
+_CHECKS: Final = (
+    "SELECT id, started_at, started_record, experts FROM experts_check WHERE organisation = ?"
+    " ORDER BY started_at, started_record"
+)
+_DRAWN: Final = (
+    "SELECT DISTINCT field_of_a_sequence FROM held_field"
+    " WHERE review_batch IN (SELECT value FROM json_each(?)) ORDER BY field_of_a_sequence"
+)
 _SETTINGS: Final = (
     "SELECT experts_check_size, experts_check, check_arrived_at, check_arrived_record"
     " FROM organisation_settings WHERE organisation = ?"
@@ -246,6 +254,19 @@ class _StartedCheck:
     campaigns: frozenset[SurveyId]
     experts: frozenset[PersonId]
     last_record: RecordId
+
+
+@dataclasses.dataclass(frozen=True)
+class DrawnFields:
+    """The fields that one experts' check gave to its experts.
+
+    Attributes:
+        start: The arrival that started the check, at which each of the fields was Final.
+        fields: The fields, the same in every expert's batch.
+    """
+
+    start: ArrivalKey
+    fields: tuple[FieldOfASequenceId, ...]
 
 
 @dataclasses.dataclass(frozen=True)
@@ -550,7 +571,7 @@ class ExpertsChecks:
         # The batch goes to one expert, so it is never on offer, and every member may read its
         # fields. They are Final, which makes them the easy fields that the random checks teach
         # the calibration (D-738).
-        batch = _batch_of(check, expert)
+        batch = batch_of(check, expert)
         self._connection.execute(
             "INSERT INTO batch (id, code, cancel_reason, deleted_at, difficulty_override,"
             " computed_difficulty, completed_at, state, on_offer, coordinators_only, survey,"
@@ -623,7 +644,7 @@ class ExpertsChecks:
     def _remove(self, check: _StartedCheck) -> None:
         # Nobody holds a batch of the check yet: a person takes one only once the file arrived,
         # and the record of that take comes in a later file.
-        batches = [(str(_batch_of(check.identifier, expert)),) for expert in check.experts]
+        batches = [(str(batch_of(check.identifier, expert)),) for expert in check.experts]
         for deletion in (
             "DELETE FROM held_field WHERE review_batch = ?",
             "DELETE FROM review_batch WHERE id = ?",
@@ -638,6 +659,33 @@ class ExpertsChecks:
         )
 
 
+def drawn_fields(connection: sqlite3.Connection, organisation: OrganisationId) -> list[DrawnFields]:
+    """Read which fields each experts' check of an organisation drew.
+
+    A checked sequence may gain fields after the draw, such as those of a second animal, and it may
+    hold a restricted one. No check asked for them, so the batches decide what was checked. A
+    coordinator who withdraws a sequence stops the check of its fields, and they stay here, since
+    the draw took them (D-537).
+
+    Args:
+        connection: The connection to Annotation's own file.
+        organisation: The organisation.
+
+    Returns:
+        One entry for each check, in arrival order.
+    """
+    found: list[DrawnFields] = []
+    for check, stamp, record, experts in connection.execute(_CHECKS, (str(organisation),)):
+        identifier = ExpertsCheckId(uuid.UUID(str(check)))
+        batches = _json_list(batch_of(identifier, PersonId(each)) for each in _listed(experts))
+        fields = tuple(
+            FieldOfASequenceId(uuid.UUID(str(field)))
+            for (field,) in connection.execute(_DRAWN, (batches,))
+        )
+        found.append(DrawnFields(_key(stamp, record), fields))
+    return found
+
+
 def _check_of(organisation: OrganisationId, stamp: dt.datetime) -> ExpertsCheckId:
     # An organisation starts one check at most at each arrival stamp, whichever records of the file
     # cause it, so the organisation and the stamp name the check on every computer.
@@ -645,7 +693,16 @@ def _check_of(organisation: OrganisationId, stamp: dt.datetime) -> ExpertsCheckI
     return ExpertsCheckId(uuid.uuid5(organisation, name))
 
 
-def _batch_of(check: ExpertsCheckId, expert: PersonId) -> BatchId:
+def batch_of(check: ExpertsCheckId, expert: PersonId) -> BatchId:
+    """Give the review batch through which a check asks an expert.
+
+    Args:
+        check: The check.
+        expert: One of the people whom it asks.
+
+    Returns:
+        The batch's identifier, the same on every computer.
+    """
     # A check gives each expert one batch at most, so the two name it on every computer.
     return BatchId(uuid.uuid5(check, f"annotation: experts check batch: {expert}"))
 
