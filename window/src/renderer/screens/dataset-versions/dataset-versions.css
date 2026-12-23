@@ -1,0 +1,459 @@
+/*
+ * The screen of dataset versions, Figma frames 58:4244, 58:4518, 58:4906 and 921:128763 (D-1117).
+ * Every colour is a token of the design system, so the dark mode follows by itself.
+ */
+
+.versions {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 28px 32px 40px;
+}
+
+/* The narrow window of D-403 keeps one column with the Figma's 16 px margins. */
+@media (width < 1024px) {
+  .versions {
+    padding: 20px 16px 32px;
+  }
+}
+
+.versions h2,
+.versions h3,
+.versions p {
+  margin: 0;
+}
+
+.versions h2,
+.versions-dialog h3 {
+  font: var(--text-cuerpo-14-negrita);
+  color: var(--color-neutros-tinta);
+}
+
+.versions h3 {
+  font: var(--text-etiqueta-13-seminegrita);
+}
+
+.versions-loading,
+.versions-note {
+  font: var(--text-etiqueta-12-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+.versions-failure {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: flex-start;
+}
+
+.versions-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 18px 20px;
+  border-radius: var(--radius-card);
+  background: var(--color-neutros-superficie);
+  box-shadow: var(--shadow-sombra-tarjeta);
+  font: var(--text-etiqueta-13-regular);
+  color: var(--color-neutros-tinta);
+}
+
+.versions-saved,
+.versions-preview {
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(0, 3fr);
+  gap: 12px;
+  align-items: start;
+}
+
+.versions-saved {
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+}
+
+@media (width < 1440px) {
+  .versions-saved,
+  .versions-preview {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.versions-column {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.versions-sentence {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  align-items: flex-end;
+  font: var(--text-titulo-22-negrita);
+}
+
+/* The sentence reads as one line of text, so each field's label stays for assistive technology
+   only (WCAG 2.2, criterion 1.3.1). */
+.versions-sentence .field__label-row {
+  position: absolute;
+  overflow: hidden;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* The frame draws each choice as a white chip with green 20 px text inside the 22 px sentence. */
+.versions-sentence .filter-button,
+.versions-sentence .field__box,
+.versions-sentence .field__box input,
+.versions-sentence .field__value {
+  font: var(--text-titulo-20-negrita);
+  color: var(--color-estados-exito-tinta);
+}
+
+.versions-sentence .filter-button,
+.versions-sentence .field__box {
+  border: 1.5px solid var(--color-estados-exito-tinta);
+  background: var(--color-neutros-superficie);
+}
+
+.versions-sentence > span,
+.versions-sentence__joined > span {
+  padding-bottom: 12px;
+}
+
+.versions-sentence__joined {
+  display: flex;
+  gap: 2px;
+  align-items: flex-end;
+}
+
+.versions-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: flex-end;
+}
+
+/* The frame fills the row of a category that is short of training crops. */
+.versions .data-table__row:has(.versions-tag--thin) {
+  background: var(--color-estados-aviso);
+}
+
+.versions .data-table__row:has(.versions-tag--thin) .data-cell__sub {
+  color: var(--color-estados-aviso-tinta);
+}
+
+/* Two headers never touch, and a long rank or station list takes a second line. */
+.versions .data-table__header {
+  padding-inline-end: 12px;
+}
+
+.versions .data-cell__sub {
+  overflow: visible;
+  white-space: normal;
+}
+
+.versions-carried {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.versions-species {
+  display: block;
+  font-style: italic;
+}
+
+.versions-tag {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  padding: 2px 8px;
+  /* A warning may take several lines, where a pill's round ends would cut into its words. */
+  border-radius: var(--radius-card);
+  background: var(--color-neutros-superficie-2);
+  font: var(--text-etiqueta-12-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+.versions-tag--fine {
+  background: var(--color-estados-exito);
+  color: var(--color-estados-exito-tinta);
+}
+
+.versions-tag--warn {
+  background: var(--color-estados-aviso);
+  color: var(--color-estados-aviso-tinta);
+}
+
+.versions-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+}
+
+.versions-rows > div {
+  display: grid;
+  grid-template-columns: 9rem minmax(0, 1fr);
+  gap: 12px;
+}
+
+.versions-rows dt {
+  font: var(--text-etiqueta-12-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+.versions-rows dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.versions-changes {
+  align-self: flex-start;
+  border-collapse: collapse;
+  text-align: left;
+}
+
+.versions-counts {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+
+.versions-counts {
+  overflow-wrap: anywhere;
+}
+
+.versions-counts th,
+.versions-counts td,
+.versions-changes th,
+.versions-changes td {
+  padding: 5px 8px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.versions-changes th,
+.versions-changes td {
+  padding-right: 32px;
+}
+
+.versions-counts tbody tr {
+  border-top: 1px solid var(--color-neutros-linea);
+}
+
+.versions-changes th {
+  font: var(--text-etiqueta-13-seminegrita);
+}
+
+/* The parent's figures in grey and the version's in bold, as the frame 58:4244 draws them. */
+.versions-changes td:nth-of-type(1) {
+  color: var(--color-neutros-tinta-2);
+}
+
+.versions-changes td:nth-of-type(2) {
+  font-weight: 700;
+}
+
+.versions-checks {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.versions-checks li {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+}
+
+.versions-check--pass {
+  color: var(--color-estados-exito-tinta);
+}
+
+.versions-check--fail {
+  color: var(--color-estados-aviso-tinta);
+}
+
+/* A locality's name stands 4 px over its stations, as a name over its note in frame 605:93485. */
+.versions-locality {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.versions-stations {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.versions-stations li {
+  display: inline-flex;
+  gap: 6px;
+  padding: 2px 8px;
+  border: 1px solid var(--color-neutros-tinta-2);
+  border-radius: var(--radius-pill);
+}
+
+.versions-station--test {
+  background: var(--color-estados-informacion-suave);
+  color: var(--color-estados-informacion-tinta);
+  font-weight: 700;
+}
+
+.versions-alpha {
+  font: var(--text-cuerpo-14-negrita);
+}
+
+.versions-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: 12px;
+}
+
+.versions-export {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: flex-start;
+}
+
+.versions-dialog {
+  max-height: calc(100vh - 48px);
+  overflow-y: auto;
+}
+
+.versions-dialog__head {
+  --dialog-icon-fill: var(--color-estados-aviso);
+  --dialog-icon-ink: var(--color-estados-aviso-tinta);
+
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+}
+
+.versions-dialog__body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* The gaps of the containers space the blocks, as in frame 605:93485, so no browser margin adds. */
+.versions-dialog__body :is(h3, p) {
+  margin: 0;
+}
+
+.versions-dialog__category {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: center;
+  padding: 12px 14px;
+  border-radius: var(--radius-card);
+  background: var(--color-neutros-superficie-2);
+}
+
+.versions-dialog__category p {
+  flex-basis: 100%;
+  color: var(--color-neutros-tinta-2);
+}
+
+.versions-dialog__actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.versions-options {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 8px 0;
+  padding: 0;
+  border: 0;
+}
+
+/* A legend takes no gap of its fieldset, and frame 605:93485 leaves 12 px under the question. */
+.versions-options legend {
+  padding: 0 0 12px;
+}
+
+.versions-option {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-neutros-tinta-2);
+  border-radius: var(--radius-card);
+}
+
+.versions-option:has(input:checked) {
+  border-color: var(--color-estados-exito-tinta);
+  background: var(--color-estados-exito);
+}
+
+.versions-option label {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  cursor: pointer;
+}
+
+.versions-option input {
+  /* A long text beside it would otherwise shrink the radio under its 24 px. */
+  flex: none;
+  width: 24px;
+  height: 24px;
+  margin: 0;
+  accent-color: var(--color-marca-bosque-claro);
+}
+
+.versions-option__text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  align-items: flex-start;
+}
+
+.versions-hidden {
+  position: absolute;
+  overflow: hidden;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.versions-tag svg,
+.versions-checks svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+.versions-banner {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.versions-counts .versions-species {
+  font: var(--text-etiqueta-12-regular);
+  font-style: italic;
+  color: var(--color-neutros-tinta-2);
+}
