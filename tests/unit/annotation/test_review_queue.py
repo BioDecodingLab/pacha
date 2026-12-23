@@ -19,6 +19,7 @@ from pacha.annotation.consensus.history import FieldHistory, Spell
 from pacha.annotation.consensus.judgement import FieldJudgement, judge
 from pacha.annotation.consensus.review_queue import (
     DrawnField,
+    Draws,
     DrawShares,
     QueueEntry,
     SequenceDraw,
@@ -251,7 +252,7 @@ def _final(
     checked: ArrivalKey | None = None,
     earlier: ArrivalKey | None = None,
 ) -> DrawnField:
-    held = {} if earlier is None else dict.fromkeys(DRAWN, earlier)
+    held = {} if earlier is None else dict.fromkeys(DRAWN, Draws(first=earlier, latest=earlier))
     return DrawnField(field, since, blank=blank, checked=checked, earlier=held)
 
 
@@ -335,6 +336,29 @@ def test_a_later_draw_gives_new_entries_only_to_fields_that_left_final_since_the
     assert drawn == {FIELD: _entry(EARLIER, waiting=True), OTHER_FIELD: _entry(LAST, waiting=True)}
 
 
+def test_a_later_draw_keeps_the_arrival_of_the_first_one_beside_its_own() -> None:
+    # The report judges the rule by what the first draw checked (UC-47 V2, D-740). The expert who
+    # answered between two draws checked an earlier one, so the latest still waits (D-731).
+    twice = {ReviewReason.RANDOM_CHECK: Draws(first=FIRST, latest=EARLIER)}
+    field = DrawnField(FIELD, LAST, checked=EARLIER, earlier=twice)
+
+    (entry,) = drawn_entries(EXAMPLE_SEQUENCE, [field], _now())[FIELD]
+
+    assert (entry.first_drawn, entry.entered_queue_record) == (FIRST, LAST.record)
+    assert entry.waiting
+
+
+def test_a_third_draw_leaves_a_field_that_stayed_final_since_the_second_one() -> None:
+    # The field came back to Final at the second draw and stayed Final, so that draw's entry
+    # still waits for the expert (D-731, D-935).
+    twice = {ReviewReason.RANDOM_CHECK: Draws(first=FIRST, latest=EARLIER)}
+    field = DrawnField(FIELD, EARLIER, earlier=twice)
+
+    (entry,) = drawn_entries(EXAMPLE_SEQUENCE, [field], _now())[FIELD]
+
+    assert (entry.entered_queue_record, entry.waiting) == (EARLIER.record, True)
+
+
 def test_a_later_draw_that_leaves_the_sequence_out_keeps_each_earlier_entry() -> None:
     shares = DrawShares(1, random_check=0.0, blank_audit=0.0)
     fields = (_final(FIELD, FIRST, earlier=EARLIER), _final(OTHER_FIELD, LAST, earlier=EARLIER))
@@ -351,6 +375,28 @@ def test_drawing_again_at_the_same_arrival_decides_its_entries_afresh() -> None:
     shares = DrawShares(1, random_check=0.0, blank_audit=0.0)
 
     assert _drawn(_now(shares), _final(FIELD, earlier=LAST)) == {}
+
+
+@pytest.mark.parametrize(
+    ("since", "share", "waiting"),
+    [(EARLIER, 0.0, False), (FIRST, 1.0, True)],
+    ids=["left-out-after-leaving-final", "taken-again-after-staying-final"],
+)
+def test_drawing_again_at_the_second_arrival_leaves_the_first_draw_in_place(
+    since: ArrivalKey, share: float, *, waiting: bool
+) -> None:
+    # The removal of a track gave the second draw its arrival. A coordinator then discards an
+    # answer, so the last Final arrival moves back, and the draw runs again at the removal with
+    # another stamp to hash (D-1085). The first draw still took the field, so the entry goes back
+    # to it, and waits only if the field has stayed Final since (D-731, D-740).
+    twice = {ReviewReason.RANDOM_CHECK: Draws(first=FIRST, latest=LAST)}
+    field = DrawnField(FIELD, since, earlier=twice)
+    again = SequenceDraw(EARLIER, DrawShares(1, share, blank_audit=0.0), last_ended=LAST)
+
+    (entry,) = drawn_entries(EXAMPLE_SEQUENCE, [field], again)[FIELD]
+
+    assert (entry.first_drawn, entry.entered_queue_record) == (FIRST, FIRST.record)
+    assert entry.waiting is waiting
 
 
 def test_a_field_without_an_entry_and_out_of_a_draw_has_none() -> None:

@@ -12,7 +12,7 @@ reads them again at cal-1's figures under version 2 (UC-47 E7).
 import datetime as dt
 import sqlite3
 import uuid
-from collections.abc import Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Final
 
@@ -35,6 +35,10 @@ from pacha.shared_kernel.identifiers import (
     SpeciesGroupId,
 )
 from pacha.shared_kernel.values import ArrivalKey
+
+LAST_RECORD: Final = RecordId(uuid.UUID(int=(1 << 128) - 1))
+"""The highest record identifier, which puts what a preview proposes after every record of its
+instant, so it judges every answer that had arrived (D-1091)."""
 
 _COUNTED: Final = (
     "SELECT c.id, c.arrived_at, c.arrived_record FROM calibration c"
@@ -83,6 +87,37 @@ class VersionArrival:
     placement: Placement = NO_PLACEMENT
 
 
+@dataclass(frozen=True)
+class ProposedCalibration:
+    """A calibration that a coordinator reviews and has not signed (UC-47 main.2, V5.2).
+
+    Attributes:
+        identifier: The identifier that the preview gives it.
+        groups: Each person's reliability on the species of each group.
+        fields: Each person's reliability on each field other than the species.
+        stamp: The trusted time of the review, at which it would arrive.
+    """
+
+    identifier: CalibrationId
+    groups: Mapping[tuple[PersonId, SpeciesGroupId], float]
+    fields: Mapping[tuple[PersonId, ObservationFieldId], float]
+    stamp: dt.datetime
+
+    def arriving_after(self, arrivals: Iterable[ArrivalKey]) -> ArrivalKey:
+        """Give the arrival that puts it after every version and calibration that arrived.
+
+        A notary may stamp one of them after this computer's clock, and she reviews these values
+        over all of them, so the proposed calibration takes the latest stamp (D-694, D-1091).
+
+        Args:
+            arrivals: The arrivals of the versions and the calibrations.
+
+        Returns:
+            Its arrival key.
+        """
+        return ArrivalKey(max([self.stamp, *(key.stamp for key in arrivals)]), LAST_RECORD)
+
+
 class Calibrations:
     """Reads the calibrations that counted and gives each arrival its calibration's points.
 
@@ -90,13 +125,18 @@ class Calibrations:
     calibration's figures once per observation field and rule version (QA-8).
     """
 
-    def __init__(self, connection: sqlite3.Connection) -> None:
+    def __init__(
+        self, connection: sqlite3.Connection, proposed: ProposedCalibration | None = None
+    ) -> None:
         """Keep the connection to the module's own file, inside the subscriber's transaction.
 
         Args:
             connection: The connection to Annotation's own file.
+            proposed: A calibration that no coordinator signed, which joins every line last; only
+                a preview passes one.
         """
         self._connection = connection
+        self._proposed = proposed
         self._arrivals: dict[OrganisationId, list[tuple[ArrivalKey, CalibrationId]]] = {}
         self._points: dict[tuple[CalibrationId, RecordId, ObservationFieldId], LearnedPoints] = {}
 
@@ -118,7 +158,10 @@ class Calibrations:
         Returns:
             The versions in force at each arrival, each with the calibration in force at it.
         """
-        calibrations = self._arrivals_of(organisation)
+        calibrations = list(self._arrivals_of(organisation))
+        if self._proposed is not None:
+            arrived = [each.arrival for each in versions] + [key for key, _ in calibrations]
+            calibrations.append((self._proposed.arriving_after(arrived), self._proposed.identifier))
         if not calibrations:
             return RuleVersions(
                 versions[0].version, tuple((each.arrival, each.version) for each in versions[1:])
@@ -140,6 +183,33 @@ class Calibrations:
                 (arrival, self._under(versions[version], calibration, observation_field, kind))
             )
         return RuleVersions(line[0][1], tuple(line[1:]))
+
+    def known_at(
+        self,
+        organisation: OrganisationId,
+        observation_field: ObservationFieldId,
+        kind: FieldKind,
+        version: VersionArrival,
+        instant: ArrivalKey,
+    ) -> RuleVersion:
+        """Give one version of the rule with the calibration that was in force at an arrival.
+
+        Args:
+            organisation: The organisation whose rule it is.
+            observation_field: The field whose figures the vote reads.
+            kind: The field's kind.
+            version: The version.
+            instant: The arrival; a calibration that arrived after it stays out (D-740).
+
+        Returns:
+            The version, at the roles' starting values when no calibration had arrived.
+        """
+        known = [
+            calibration
+            for arrival, calibration in self._arrivals_of(organisation)
+            if arrival_order(arrival) <= arrival_order(instant)
+        ]
+        return self._under(version, known[-1] if known else None, observation_field, kind)
 
     def _under(
         self,
@@ -163,21 +233,45 @@ class Calibrations:
         observation_field: ObservationFieldId,
         kind: FieldKind,
     ) -> LearnedPoints:
-        connection, weights = self._connection, version.weights
+        weights = version.weights
         fields = {
-            PersonId(uuid.UUID(str(person))): _figure(float(value), weights)
-            for person, value in connection.execute(
-                _FIELD_FIGURES, (str(calibration), str(observation_field))
-            )
+            person: _figure(value, weights)
+            for person, value in self._field_figures(calibration, observation_field)
         }
         groups: dict[tuple[PersonId, SpeciesGroupId], Points] = {}
         if kind is FieldKind.SPECIES:
-            for person, group, value in connection.execute(_GROUP_FIGURES, (str(calibration),)):
-                named = (PersonId(uuid.UUID(str(person))), SpeciesGroupId(uuid.UUID(str(group))))
-                groups[named] = points_of(float(value), weights.animal)
+            groups = {
+                named: points_of(value, weights.animal)
+                for named, value in self._group_figures(calibration).items()
+            }
         # The role averages stay out of the vote: they are the targets of the pull, and a person
         # without a figure keeps her role's starting value in the version (D-695, D-722).
         return LearnedPoints(fields, groups, version.placement)
+
+    def _field_figures(
+        self, calibration: CalibrationId, observation_field: ObservationFieldId
+    ) -> list[tuple[PersonId, float]]:
+        # A proposed calibration has no row, so its figures come from the review itself.
+        if self._proposed is not None and calibration == self._proposed.identifier:
+            return [
+                (person, value)
+                for (person, asked), value in self._proposed.fields.items()
+                if asked == observation_field
+            ]
+        rows = self._connection.execute(_FIELD_FIGURES, (str(calibration), str(observation_field)))
+        return [(PersonId(uuid.UUID(str(person))), float(value)) for person, value in rows]
+
+    def _group_figures(
+        self, calibration: CalibrationId
+    ) -> Mapping[tuple[PersonId, SpeciesGroupId], float]:
+        if self._proposed is not None and calibration == self._proposed.identifier:
+            return self._proposed.groups
+        return {
+            (PersonId(uuid.UUID(str(person))), SpeciesGroupId(uuid.UUID(str(group)))): float(value)
+            for person, group, value in self._connection.execute(
+                _GROUP_FIGURES, (str(calibration),)
+            )
+        }
 
     def _arrivals_of(self, organisation: OrganisationId) -> list[tuple[ArrivalKey, CalibrationId]]:
         if organisation not in self._arrivals:

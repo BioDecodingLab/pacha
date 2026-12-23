@@ -17,7 +17,7 @@ as a key with its parts: what the rule decided, the value each model finds more 
 which model found it (D-716). The window words the sentence in each person's language (D-775).
 """
 
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from types import MappingProxyType
@@ -62,8 +62,21 @@ class ModelFit(Protocol):
         """Give the most likely label of each field that received a vote."""
 
 
-type AuditMethod = Callable[[Sequence[Ballot]], ModelFit]
-"""A model of the audit: it learns from every vote of one observation field."""
+class AuditMethod(Protocol):
+    """A model of the audit: it learns from the votes of one observation field."""
+
+    def __call__(self, ballots: Sequence[Ballot], deciding: Sequence[Ballot] = ()) -> ModelFit:
+        """Learn from the ballots, then estimate their fields and those of the deciding votes.
+
+        Args:
+            ballots: The votes that the model learns from.
+            deciding: Votes on other fields, which it decides without learning from them; the
+                validation report alone passes them (D-740).
+
+        Returns:
+            The most likely label of every field that received a vote.
+        """
+
 
 AUDIT_MODELS: Final[Mapping[AuditModel, AuditMethod]] = MappingProxyType(
     {
@@ -192,13 +205,17 @@ def audit(
     if shape.kind not in AUDITED_KINDS or shape.several_values:
         return ()
     audited = list(fields)
-    ballots = [ballot for field in audited for ballot in _ballots(field)]
+    ballots = [
+        ballot
+        for field in audited
+        for ballot in ballots_on(field.field_of_a_sequence, field.answers)
+    ]
     fits = {model: method(ballots) for model, method in models.items()}
     disagreements: list[Disagreement] = []
     for field in audited:
         if field.judgement.state is not FieldState.FINAL:
             continue
-        decided = _decided(field.judgement)
+        decided = decided_label(field.judgement)
         if decided is None:
             continue
         findings = tuple(
@@ -206,7 +223,7 @@ def audit(
             for model, fit in fits.items()
             if (estimate := fit.estimates.get(field.field_of_a_sequence)) is not None
             and not isinstance(estimate.label, AnswerKind)
-            and not _says(shape, estimate.label, decided, field.judgement)
+            and not agrees_with_final(shape, estimate.label, field.judgement)
             and estimate.probability > line
         )
         if findings:
@@ -214,15 +231,20 @@ def audit(
     return tuple(sorted(disagreements, key=lambda found: str(found.field_of_a_sequence)))
 
 
-def _ballots(field: AuditedField) -> list[Ballot]:
+def ballots_on(field: FieldOfASequenceId, answers: Iterable[CountedAnswer]) -> list[Ballot]:
+    """Give the votes that the models read on a field: each author's newest counted answer.
+
+    Args:
+        field: The field of the sequence, which takes one value of a list per answer.
+        answers: Its counted answers.
+
+    Returns:
+        One ballot for each author whose answer votes.
+    """
     # The vote's own reading of the answers decides which ones count, so the audit and the rule
     # never read a field differently.
-    kept, _ = current(field.answers)
-    return [
-        Ballot(field.field_of_a_sequence, _voter(given), _label(given))
-        for given in kept
-        if casts_vote(given)
-    ]
+    kept, _ = current(answers)
+    return [Ballot(field, _voter(given), label_of(given)) for given in kept if casts_vote(given)]
 
 
 def _voter(given: CountedAnswer) -> Voter:
@@ -230,7 +252,15 @@ def _voter(given: CountedAnswer) -> Voter:
     return Voter(given.author, peers)
 
 
-def _label(given: CountedAnswer) -> Label:
+def label_of(given: CountedAnswer) -> Label:
+    """Give what an answer names on a field that takes one value per answer.
+
+    Args:
+        given: The answer.
+
+    Returns:
+        Its value, or its kind when it names none.
+    """
     if given.kind is AnswerKind.VALUE:
         # A field of one value per answer gives each answer exactly one value.
         (value,) = given.values
@@ -238,17 +268,35 @@ def _label(given: CountedAnswer) -> Label:
     return given.kind
 
 
-def _decided(judgement: FieldJudgement) -> Label | None:
+def decided_label(judgement: FieldJudgement) -> Label | None:
+    """Give what the rule decided on a Final field that takes one value per answer.
+
+    Args:
+        judgement: The judgement of the Final field.
+
+    Returns:
+        Its Final value, or its Final kind when it holds none. None for a species field that is
+        Final at a genus or a higher taxon of which the list holds no value (D-293).
+    """
     if judgement.final_kind is FinalKind.VALUE:
         return next(iter(judgement.final_values), None)
     return AnswerKind(str(judgement.final_kind))
 
 
-def _says(
-    shape: FieldShape, found: FieldValueId, decided: Label, judgement: FieldJudgement
-) -> bool:
-    # A model that finds Leopardus tigrinus agrees with a field Final at the genus Leopardus, so
-    # two species values are compared at the coarser of their ranks (D-293).
-    if shape.species is None or not judgement.final_ranks:
-        return found == decided
-    return agrees_with(shape.species.lineage_of([found]), judgement.final_ranks)
+def agrees_with_final(shape: FieldShape, label: Label, judgement: FieldJudgement) -> bool:
+    """Tell whether a label says the same as a Final field that takes one value per answer.
+
+    Leopardus tigrinus agrees with a field Final at the genus Leopardus, so two species values are
+    compared at the coarser of their ranks (D-293).
+
+    Args:
+        shape: The observation field behind the field of the sequence.
+        label: What a person answered, or what a method decided.
+        judgement: The judgement of the Final field.
+
+    Returns:
+        True when both say the same, as far as both go.
+    """
+    if shape.species is None or not judgement.final_ranks or isinstance(label, AnswerKind):
+        return label == decided_label(judgement)
+    return agrees_with(shape.species.lineage_of([label]), judgement.final_ranks)

@@ -9327,13 +9327,27 @@
       },
       "ConfirmationByKind": {
         "additionalProperties": false,
-        "description": "Holds the confirmation by kind, a part of the validation report.",
+        "description": "Holds the confirmation by kind, a part of the validation report.\n\nA share stays empty while experts checked no answer of its kind, since a share of no answers\nhas no value (UC-47 V2).",
         "properties": {
           "accepted_proposal": {
-            "$ref": "#/components/schemas/IntervalMeasure"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IntervalMeasure"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "chosen_by_people": {
-            "$ref": "#/components/schemas/IntervalMeasure"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IntervalMeasure"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -34978,7 +34992,7 @@
       },
       "MethodFigures": {
         "additionalProperties": false,
-        "description": "Holds the method figures, a part of the validation report.",
+        "description": "Holds the method figures, a part of the validation report.\n\n``confidence_fit`` is the share right among the fields that the method declares at least 95%\nsure. The figure stays empty when the method declares no field that sure (UC-47 V2).",
         "properties": {
           "accuracy": {
             "$ref": "#/components/schemas/IntervalMeasure"
@@ -34988,8 +35002,15 @@
             "type": "integer"
           },
           "confidence_fit": {
-            "title": "Confidence Fit",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confidence Fit"
           },
           "method": {
             "$ref": "#/components/schemas/ValidationMethod"
@@ -51827,11 +51848,35 @@
       },
       "ValueChange": {
         "additionalProperties": false,
-        "description": "Holds the value change, a part of the return warning.",
+        "description": "Holds the value change, a part of the return warning.\n\nThe fields ``group`` and ``field`` go beyond the class's design. A person has one reliability\nfor each species group and for each other field, so the warning names which one goes back\n(«Lorena Castillo would go back to 0.80 on birds», UC-47 V5.1). Both are empty for a weight.",
         "properties": {
           "after": {
             "title": "After",
             "type": "number"
+          },
+          "field": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Field"
+          },
+          "group": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group"
           },
           "now": {
             "title": "Now",

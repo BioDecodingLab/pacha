@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from pacha.annotation.consensus.calibrated import Weights
+from pacha.annotation.consensus.calibrated import ProposedCalibration, Weights
 from pacha.annotation.consensus.field_states import FieldStates
 from pacha.annotation.consensus.judgement import RuleVersion
 from pacha.annotation.consensus.proposed import ProposedVersion
@@ -38,6 +38,7 @@ from pacha.shared_kernel.files import database_digest, to_column
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
     BatchCode,
+    CalibrationId,
     FieldOfASequenceId,
     FieldValueId,
     ObservationFieldId,
@@ -743,7 +744,7 @@ def test_an_asked_field_with_a_row_takes_its_own_need_only(organisation: Answere
     )
 
 
-def test_a_judge_under_a_version_being_set_refuses_to_write_a_state(
+def test_a_judge_under_values_that_nobody_signed_refuses_to_write_a_state(
     organisation: AnsweredFields,
 ) -> None:
     three = organisation.answered(3)
@@ -751,13 +752,16 @@ def test_a_judge_under_a_version_being_set_refuses_to_write_a_state(
     version = RuleVersion(Rule.of(values), frozenset())
     weights = Weights(values.animal_answer_weight, values.blank_answer_weight)
     now = organisation.world.clock.now()
-    proposed = ProposedVersion(version, weights, ArrivalKey(now, new_record_id(now)), NO_PLACEMENT)
 
-    with (
-        organisation.world.own.transaction() as connection,
-        pytest.raises(ValueError, match="no coordinator signed"),
+    for proposed in (
+        ProposedVersion(version, weights, ArrivalKey(now, new_record_id(now)), NO_PLACEMENT),
+        ProposedCalibration(CalibrationId(uuid.uuid4()), {}, {}, now),
     ):
-        FieldStates(connection, None, proposed).derive(organisation.row(three))
+        with (
+            organisation.world.own.transaction() as connection,
+            pytest.raises(ValueError, match="no coordinator signed"),
+        ):
+            FieldStates(connection, None, proposed).derive(organisation.row(three))
 
 
 def test_the_warning_counts_only_the_fields_that_would_not_be_final(

@@ -41,7 +41,9 @@ sequence leaves Final, since the check asks the expert for each Final field (D-7
 expert's or a specialist's counted answer after the draw ends the wait, and the entry stays, no
 longer waiting, when that answer or any later one takes the field out of Final. A later draw of
 the sequence gives a new entry only to a field that has none or that left Final since its
-earlier draw, so a field that stayed Final keeps its earlier entry.
+earlier draw, so a field that stayed Final keeps its earlier entry. Each new entry carries the
+arrival of the first draw that took the field: the experts' blind answers checked what the rule
+had decided at that draw, and the validation report judges the rule by it (UC-47 V2, D-740).
 """
 
 import datetime as dt
@@ -76,7 +78,21 @@ FIELD_REASONS: Final = (
 DRAWN_REASONS: Final = (ReviewReason.RANDOM_CHECK, ReviewReason.BLANK_DRAWN_FOR_THE_AUDIT)
 """The reasons that the draw of the field's sequence gives."""
 
-_NO_DRAW: Final[Mapping[ReviewReason, ArrivalKey]] = MappingProxyType({})
+
+@dataclass(frozen=True)
+class Draws:
+    """The draws that took one field for one reason.
+
+    Attributes:
+        first: The arrival of the first draw that took it.
+        latest: The arrival of the draw that gave its entry, from which it waits.
+    """
+
+    first: ArrivalKey
+    latest: ArrivalKey
+
+
+_NO_DRAW: Final[Mapping[ReviewReason, Draws]] = MappingProxyType({})
 
 
 @dataclass(frozen=True)
@@ -88,12 +104,15 @@ class QueueEntry:
         entered_queue_at: The arrival stamp of the record that sent it there (D-371).
         entered_queue_record: That record, which orders it among the records of its file (D-1091).
         waiting: Whether it still waits for the expert answers that its reason needs.
+        first_drawn: The arrival of the first draw that took the field for this reason, or None
+            when the field's own answers sent it there.
     """
 
     reason: ReviewReason
     entered_queue_at: dt.datetime
     entered_queue_record: RecordId
     waiting: bool
+    first_drawn: ArrivalKey | None = None
 
 
 @dataclass(frozen=True)
@@ -150,14 +169,14 @@ class DrawnField:
         final_since: The arrival at which it last became Final, or None while it is not Final.
         blank: Whether it is Final as blank.
         checked: The latest arrival of an expert's or a specialist's counted answer on it, or None.
-        earlier: For each drawn reason it holds an entry of, the arrival of the draw that gave it.
+        earlier: For each drawn reason it holds an entry of, the draws that took it.
     """
 
     field: FieldOfASequenceId
     final_since: ArrivalKey | None
     blank: bool = False
     checked: ArrivalKey | None = None
-    earlier: Mapping[ReviewReason, ArrivalKey] = _NO_DRAW
+    earlier: Mapping[ReviewReason, Draws] = _NO_DRAW
 
     def final_through(self, arrival: ArrivalKey) -> bool:
         """Tell whether the field has stayed Final from an arrival until now.
@@ -224,12 +243,13 @@ def drawn_entries(
         entries = tuple(
             QueueEntry(
                 reason,
-                entered.stamp,
-                entered.record,
-                waiting=drawn.final_through(entered) and not drawn.checked_after(entered),
+                draws.latest.stamp,
+                draws.latest.record,
+                waiting=drawn.final_through(draws.latest) and not drawn.checked_after(draws.latest),
+                first_drawn=draws.first,
             )
             for reason in DRAWN_REASONS
-            if (entered := _entered(drawn, reason, now, taken)) is not None
+            if (draws := _draws(drawn, reason, now, taken)) is not None
         )
         if entries:
             found[drawn.field] = entries
@@ -248,25 +268,27 @@ def _taken(
     return frozenset(reason for reason, chosen in reasons if chosen)
 
 
-def _entered(
+def _draws(
     drawn: DrawnField,
     reason: ReviewReason,
     now: SequenceDraw | None,
     taken: frozenset[ReviewReason],
-) -> ArrivalKey | None:
-    earlier = drawn.earlier.get(reason)
-    if now is not None and earlier == now.entered:
+) -> Draws | None:
+    kept = drawn.earlier.get(reason)
+    if now is not None and kept is not None and kept.latest == now.entered:
         # The draw at that arrival decides its own entry afresh, so drawing again changes nothing.
-        earlier = None
-    if earlier is not None and drawn.final_through(earlier):
+        # An earlier draw of the field stands, whatever this one decides.
+        kept = None if kept.first == now.entered else Draws(first=kept.first, latest=kept.first)
+    first = None if kept is None else kept.first
+    if kept is not None and drawn.final_through(kept.latest):
         # The check asks the expert for every field that was Final at the draw, so a field that
         # stayed Final keeps its entry while another field of the sequence leaves Final and a
         # later draw passes (D-731, D-935).
-        return earlier
+        return kept
     if reason in taken and now is not None:
-        return now.entered
+        return Draws(first=now.entered if first is None else first, latest=now.entered)
     # A field that left Final since its draw keeps the entry, which waits no more (D-731).
-    return earlier
+    return kept
 
 
 # The version in force at an arrival is the latest that had arrived by then; a version is in
@@ -300,9 +322,10 @@ _EXPERT_ANSWERS: Final = (
     " AND a.author_role IN (SELECT value FROM json_each(?))"
 )
 _DRAWN_BEFORE: Final = (
-    "SELECT q.field_of_a_sequence, q.reason, q.entered_queue_at, q.entered_queue_record"
+    "SELECT q.field_of_a_sequence, q.reason, q.first_drawn_at, q.first_drawn_record,"
+    " q.entered_queue_at, q.entered_queue_record"
     " FROM review_queue_entry q JOIN field_of_a_sequence f ON f.id = q.field_of_a_sequence"
-    " WHERE f.sequence = ? AND q.entered_queue_record IS NOT NULL"
+    " WHERE f.sequence = ? AND q.first_drawn_record IS NOT NULL"
     " AND q.reason IN (SELECT value FROM json_each(?))"
 )
 
@@ -390,13 +413,15 @@ class ReviewQueue:
 
     def _drawn_before(
         self, sequence: SequenceId
-    ) -> dict[FieldOfASequenceId, dict[ReviewReason, ArrivalKey]]:
+    ) -> dict[FieldOfASequenceId, dict[ReviewReason, Draws]]:
         reasons = json.dumps([reason.value for reason in DRAWN_REASONS])
-        earlier: dict[FieldOfASequenceId, dict[ReviewReason, ArrivalKey]] = {}
-        for field, reason, stamp, record in self._connection.execute(
+        earlier: dict[FieldOfASequenceId, dict[ReviewReason, Draws]] = {}
+        for field, reason, first_stamp, first_record, stamp, record in self._connection.execute(
             _DRAWN_BEFORE, (str(sequence), reasons)
         ):
-            earlier.setdefault(_field_of(field), {})[ReviewReason(reason)] = _key(stamp, record)
+            earlier.setdefault(_field_of(field), {})[ReviewReason(reason)] = Draws(
+                first=_key(first_stamp, first_record), latest=_key(stamp, record)
+            )
         return earlier
 
     def _shares_at(self, organisation: OrganisationId, last: ArrivalKey) -> DrawShares | None:
@@ -426,7 +451,8 @@ class ReviewQueue:
         )
         self._connection.executemany(
             "INSERT INTO review_queue_entry (id, reason, entered_queue_at, waiting, raised_by,"
-            " field_of_a_sequence, entered_queue_record) VALUES (?, ?, ?, ?, NULL, ?, ?)",
+            " field_of_a_sequence, entered_queue_record, first_drawn_at, first_drawn_record)"
+            " VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?)",
             [
                 (
                     str(entry_identifier(field, entry.reason)),
@@ -435,6 +461,8 @@ class ReviewQueue:
                     entry.waiting,
                     str(field),
                     str(entry.entered_queue_record),
+                    None if entry.first_drawn is None else to_column(entry.first_drawn.stamp),
+                    None if entry.first_drawn is None else str(entry.first_drawn.record),
                 )
                 for entry in entries
             ],

@@ -53,6 +53,7 @@ def test_never_turns_the_clock_off_and_keeps_no_schedule(tmp_path: Path) -> None
         _land(world)
         columns = "SELECT calibration_schedule, calibration_clock_on FROM organisation_settings"
         ((schedule, on),) = world.rows(columns)
+        assert world.service.get_calibration_schedule(coordinator) == monthly
 
         never = CalibrationSchedule(frequency=ScheduleFrequency.NEVER, day=None, hour=None)
         world.service.set_calibration_schedule(coordinator, never)
@@ -95,6 +96,23 @@ def test_another_setting_carries_the_check_and_keeps_the_arrival_that_set_it(
         set_at,
         str(check.identifier),
     )
+
+
+def test_the_check_takes_every_expert_and_no_specialist_until_a_coordinator_chooses(
+    tmp_path: Path,
+) -> None:
+    with _founded(tmp_path) as (world, coordinator):
+        scene = Scene(world)
+        irene, beatriz = (scene.person(name, Role.EXPERT) for name in ("irene", "beatriz"))
+        greta = scene.person("greta", Role.SPECIALIST)
+        at_first = world.service.get_experts_check_setting(coordinator)
+
+        chosen = _check_of(frozenset({beatriz, greta}))
+        world.service.set_experts_check(coordinator, chosen)
+        _land(world)
+
+        assert at_first.experts == {irene, beatriz}
+        assert world.service.get_experts_check_setting(coordinator) == chosen
 
 
 def test_another_setting_leaves_the_starting_check_in_force_since_the_founding(

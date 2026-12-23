@@ -2,10 +2,11 @@
 
 A calibration counts from its arrival when it replaces the calibration counted at that arrival
 and was computed under the rule version that rules then. Of two calibrations that replace the
-same one, the first to arrive counts; the other stays in the history of records, not counted,
-and keeps no row here (D-710, UC-47 E2). A calibration computed under a version that a newer one
-replaced before it arrived keeps no row either (UC-47 E7). The bus hands records in arrival
-order on every computer, so every computer keeps the same calibrations (D-694, D-1091).
+same one, the first to arrive counts (D-710, UC-47 E2). The other stays in the history marked not
+counted, and so does a calibration computed under a version that a newer one replaced before it
+arrived (UC-47 E7): its row names its author and its arrival, and its values reach no vote. The
+bus hands records in arrival order on every computer, so every computer keeps the same
+calibrations (D-694, D-1091).
 
 An audit counts once it arrives, and each of its disagreements then waits in the review queue
 with the reason «disagreement of the audit» (UC-47 V3.2, D-739). The flagged annotators reach
@@ -19,11 +20,13 @@ import datetime as dt
 import json
 import sqlite3
 import uuid
+from dataclasses import dataclass
 from typing import Final
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from pacha.annotation.consensus.field_states import ruled_fields
+from pacha.annotation.consensus.rule import arrival_order
 from pacha.annotation.domain import (
     AuditFlags,
     CalibrationValues,
@@ -66,6 +69,7 @@ CALIBRATION_TABLES: Final = (
     "audit",
     "audit_disagreement",
     "calibration_prepared",
+    "uncounted_calibration",
 )
 """The tables that only this module's handlers write, which a replay clears and derives again."""
 
@@ -76,6 +80,18 @@ _COUNTED: Final = (
     "SELECT c.id, c.number FROM calibration c JOIN consensus_rule r ON r.id = c.computed_under"
     " WHERE r.organisation = ?"
     " AND NOT EXISTS (SELECT 1 FROM calibration n WHERE n.replaced = c.id)"
+)
+_COUNTED_IN_FULL: Final = (
+    "SELECT c.id, c.replaced, r.number, c.accepted_by, c.arrived_at, c.arrived_record, c.audit"
+    " FROM calibration c JOIN consensus_rule r ON r.id = c.computed_under"
+    " WHERE r.organisation = ?"
+    " AND NOT EXISTS (SELECT 1 FROM calibration n WHERE n.replaced = c.id)"
+)
+_HISTORY: Final = (
+    "SELECT c.id, c.accepted_by, c.arrived_at, c.arrived_record, 1 FROM calibration c"
+    " JOIN consensus_rule r ON r.id = c.computed_under WHERE r.organisation = ?"
+    " UNION ALL SELECT id, accepted_by, arrived_at, arrived_record, 0"
+    " FROM uncounted_calibration WHERE organisation = ?"
 )
 _RELIABILITIES: Final = (
     "SELECT r.person, r.value, r.easy_score, r.hard_score, r.at_bound, g.species_group, f.field"
@@ -196,6 +212,45 @@ def _counts(record: Record, arrival: ArrivalKey | None) -> bool:
     return arrival is not None and record.verdict is not Verdict.NOT_COUNTED
 
 
+@dataclass(frozen=True)
+class CountedCalibration:
+    """The calibration that the rule counts now, without its values.
+
+    Attributes:
+        identifier: The calibration.
+        replaced: The calibration that it replaced, or None for the first one.
+        rule_version: The number of the rule version under which PACHA computed it.
+        accepted_by: The coordinator who signed it.
+        arrival: Its arrival, from which it counts.
+        audit: The audit that she accepted with it, or None for a return (UC-47 V5.3).
+    """
+
+    identifier: CalibrationId
+    replaced: CalibrationId | None
+    rule_version: int
+    accepted_by: PersonId
+    arrival: ArrivalKey
+    audit: RecordId | None
+
+
+@dataclass(frozen=True)
+class CalibrationInHistory:
+    """One calibration of the history that a coordinator picks from (UC-47 V5.1).
+
+    Attributes:
+        identifier: The calibration.
+        accepted_by: The coordinator who signed it.
+        arrival: Its arrival.
+        counted: Whether it counted from its arrival. A calibration that a later one replaced
+            counted, and one that lost at its arrival never did (UC-47 E2, E7).
+    """
+
+    identifier: CalibrationId
+    accepted_by: PersonId
+    arrival: ArrivalKey
+    counted: bool
+
+
 class CalibrationReads:
     """Reads the calibrations that Annotation's file keeps."""
 
@@ -218,6 +273,49 @@ class CalibrationReads:
         """
         found = self._connection.execute(_COUNTED, (str(organisation),)).fetchone()
         return None if found is None else (CalibrationId(uuid.UUID(str(found[0]))), int(found[1]))
+
+    def counted_in_full(self, organisation: OrganisationId) -> CountedCalibration | None:
+        """Give the calibration that counts now, with who signed it and what it replaced.
+
+        Args:
+            organisation: The organisation whose rule it calibrates.
+
+        Returns:
+            The calibration; None while no calibration counts.
+        """
+        found = self._connection.execute(_COUNTED_IN_FULL, (str(organisation),)).fetchone()
+        if found is None:
+            return None
+        identifier, replaced, rule_version, accepted_by, stamp, record, audit = found
+        return CountedCalibration(
+            CalibrationId(uuid.UUID(str(identifier))),
+            None if replaced is None else CalibrationId(uuid.UUID(str(replaced))),
+            int(rule_version),
+            PersonId(uuid.UUID(str(accepted_by))),
+            _arrival(stamp, record),
+            None if audit is None else RecordId(uuid.UUID(str(audit))),
+        )
+
+    def history(self, organisation: OrganisationId) -> list[CalibrationInHistory]:
+        """List every calibration of the organisation that arrived, the newest first.
+
+        Args:
+            organisation: The organisation.
+
+        Returns:
+            The calibrations, those that never counted among them (UC-47 V5.1, E2).
+        """
+        rows = self._connection.execute(_HISTORY, (str(organisation), str(organisation)))
+        found = [
+            CalibrationInHistory(
+                CalibrationId(uuid.UUID(str(identifier))),
+                PersonId(uuid.UUID(str(accepted_by))),
+                _arrival(stamp, record),
+                bool(counted),
+            )
+            for identifier, accepted_by, stamp, record, counted in rows
+        ]
+        return sorted(found, key=lambda each: arrival_order(each.arrival), reverse=True)
 
     def answers_since(self, organisation: OrganisationId, instant: dt.datetime) -> int:
         """Count the answers of the organisation that arrived after an instant (UC-47 E5).
@@ -326,6 +424,10 @@ class CalibrationReads:
         )
 
 
+def _arrival(stamp: object, record: object) -> ArrivalKey:
+    return ArrivalKey(dt.datetime.fromisoformat(str(stamp)), RecordId(uuid.UUID(str(record))))
+
+
 def computed_at(calibration: CalibrationId) -> dt.datetime:
     """Read when PACHA computed a preview from the identifier it made then.
 
@@ -375,14 +477,25 @@ class CalibrationHandler:
         if connection.execute("SELECT 1 FROM calibration WHERE id = ?", (identifier,)).fetchone():
             return
         counted = CalibrationReads(connection).counted(body.organisation)
-        # The first calibration to replace the counted one wins (D-710); a version that ruled
-        # after the one she computed under arrived first, so hers counts no more (UC-47 E7).
-        if (None if counted is None else counted[0]) != body.replaced:
-            return
         ruling = connection.execute(
             "SELECT id FROM consensus_rule WHERE organisation_ruled = ?", (str(body.organisation),)
         ).fetchone()
-        if ruling is None or str(ruling[0]) != str(body.computed_under):
+        # The first calibration to replace the counted one wins (D-710). When a newer version of
+        # the rule arrived first, the version she computed under rules no more (UC-47 E7).
+        replaces_counted = (None if counted is None else counted[0]) == body.replaced
+        if not replaces_counted or ruling is None or str(ruling[0]) != str(body.computed_under):
+            # A second handing finds the row, so the history names the calibration once.
+            connection.execute(
+                "INSERT OR IGNORE INTO uncounted_calibration (id, organisation, accepted_by,"
+                " arrived_at, arrived_record) VALUES (?, ?, ?, ?, ?)",
+                (
+                    identifier,
+                    str(body.organisation),
+                    str(record.author),
+                    to_column(arrival.stamp),
+                    str(record.identifier),
+                ),
+            )
             return
         connection.execute(
             "INSERT INTO calibration (id, signed_at, arrived_at, number, accepted_by,"

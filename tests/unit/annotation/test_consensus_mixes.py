@@ -13,8 +13,9 @@ from typing import Final
 import pytest
 
 from pacha.annotation.consensus.demand import Mix
+from pacha.annotation.consensus.detector import Detector, DetectorFinding
 from pacha.annotation.consensus.experts import ExpertsOnHand
-from pacha.annotation.consensus.judgement import Detector, DetectorFinding, judge
+from pacha.annotation.consensus.judgement import judge
 from pacha.annotation.consensus.rule import (
     CountedAnswer,
     FieldShape,

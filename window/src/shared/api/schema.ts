@@ -17386,10 +17386,13 @@ export interface components {
         /**
          * ConfirmationByKind
          * @description Holds the confirmation by kind, a part of the validation report.
+         *
+         *     A share stays empty while experts checked no answer of its kind, since a share of no answers
+         *     has no value (UC-47 V2).
          */
         ConfirmationByKind: {
-            accepted_proposal: components["schemas"]["IntervalMeasure"];
-            chosen_by_people: components["schemas"]["IntervalMeasure"];
+            accepted_proposal: components["schemas"]["IntervalMeasure"] | null;
+            chosen_by_people: components["schemas"]["IntervalMeasure"] | null;
         };
         /**
          * ConflictFix
@@ -29420,13 +29423,16 @@ export interface components {
         /**
          * MethodFigures
          * @description Holds the method figures, a part of the validation report.
+         *
+         *     ``confidence_fit`` is the share right among the fields that the method declares at least 95%
+         *     sure. The figure stays empty when the method declares no field that sure (UC-47 V2).
          */
         MethodFigures: {
             accuracy: components["schemas"]["IntervalMeasure"];
             /** Answers Per Final Field */
             answers_per_final_field: number;
             /** Confidence Fit */
-            confidence_fit: number;
+            confidence_fit: number | null;
             method: components["schemas"]["ValidationMethod"];
             /** Missed Animals */
             missed_animals: number;
@@ -36760,10 +36766,18 @@ export interface components {
         /**
          * ValueChange
          * @description Holds the value change, a part of the return warning.
+         *
+         *     The fields ``group`` and ``field`` go beyond the class's design. A person has one reliability
+         *     for each species group and for each other field, so the warning names which one goes back
+         *     («Lorena Castillo would go back to 0.80 on birds», UC-47 V5.1). Both are empty for a weight.
          */
         ValueChange: {
             /** After */
             after: number;
+            /** Field */
+            field?: string | null;
+            /** Group */
+            group?: string | null;
             /** Now */
             now: number;
             /**

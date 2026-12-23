@@ -454,6 +454,34 @@ def test_a_drawn_field_that_stays_final_keeps_waiting_once_another_field_leaves_
     assert _queue(scene) == _entries(scene, drawn_at, listed=0, number=1)
 
 
+def test_a_field_drawn_twice_keeps_its_second_draw_while_another_field_leaves_and_returns(
+    scene: VoteScene,
+) -> None:
+    late = [scene.annotator() for _ in range(6)]
+    _set_shares(scene, random_check=1.0, blank_audit=0.0)
+    _answer(scene, _voters(scene, 3))
+    first = _last_final(scene)
+    # One dissent reopens the list, and one more agreement makes it Final again.
+    _answer(scene, late[:1], value=1)
+    _answer(scene, late[1:2])
+    second = _last_final(scene)
+    # Five people counted 2, so three dissents reopen the count, and one more agreement ends that.
+    for dissenting in late[2:5]:
+        scene.answer(dissenting, count="9")
+    scene.arrive_written()
+    while_open = _queue(scene)
+    _answer(scene, late[5:])
+    third = _last_final(scene)
+
+    # D-731 and D-935: the list stayed Final from the second draw on, so it waits from there while
+    # the count is open, and the third draw gives a new entry to the count alone.
+    reason = ReviewReason.RANDOM_CHECK.value
+    listed, number = str(scene.answers.listed), str(scene.answers.number)
+    assert first < second < third
+    assert while_open == {(listed, reason, second, 1), (number, reason, first, 0)}
+    assert _queue(scene) == {(listed, reason, second, 1), (number, reason, third, 1)}
+
+
 def test_an_expert_s_answer_that_disputes_one_drawn_field_ends_the_wait_of_both(
     scene: VoteScene,
 ) -> None:

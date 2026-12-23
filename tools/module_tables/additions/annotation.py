@@ -480,6 +480,17 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         "D-731 and D-1091: a later draw reads the arrival of an earlier draw's entry",
         (optional("entered_queue_record", "TEXT", "Optional[RecordId]: that arrival's record"),),
     ),
+    # A later draw replaces the entry of a field that left Final since its earlier draw, and the
+    # experts' blind answers checked what the rule had decided at the first one.
+    Addition(
+        "review_queue_entry",
+        "UC-47 V2 and D-740: the validation report decides a drawn field as it stood at the first "
+        "draw that took it",
+        (
+            optional("first_drawn_at", "TEXT", "Optional[DateTime]: when a draw first took it"),
+            optional("first_drawn_record", "TEXT", "Optional[RecordId]: that arrival's record"),
+        ),
+    ),
     Addition(
         "sequence_repair",
         _MEDIA_FACTS,
@@ -540,6 +551,20 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
             required("taxonomic_group", "TEXT", "A196: TaxonomicGroup of that rank"),
         ),
         key=("species", "rank"),
+    ),
+    Addition(
+        "uncounted_calibration",
+        "UC-47 E2, V5.1 and D-710: a calibration that lost at its arrival stays in the history "
+        "marked not counted, so list_calibrations names it, while the vote and the return read "
+        "only the calibrations that counted",
+        (
+            required("id", "TEXT", "CalibrationId: the calibration that does not count"),
+            required("organisation", "TEXT", "OrganisationId: the organisation it calibrates"),
+            required("accepted_by", "TEXT", "PersonId: the coordinator who signed it"),
+            required("arrived_at", "TEXT", "DateTime (D-371): its arrival stamp"),
+            required("arrived_record", "TEXT", "RecordId: the record whose arrival it took"),
+        ),
+        indexes=(("organisation",),),
     ),
     Addition(
         "unsaved_answer",

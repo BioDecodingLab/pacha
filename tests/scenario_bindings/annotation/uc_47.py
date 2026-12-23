@@ -1,18 +1,17 @@
-"""The scenario binding of UC-47, Calibrate the consensus rule, for the flow that keeps the values.
+"""The scenario binding of UC-47, Calibrate the consensus rule.
 
-Flow V3 calls only ``decline_calibration``, which has a body, so the harness runs it. Every other
-flow reads the preview, the result or the report of the calibration, whose queries task Q-A10
-builds, so they report pending until that task adds their steps here. The preview she declines
-is what get_calibration_preview will give: the figures of the scenario, three fields above the
-audit's line and one flagged annotator.
+Each flow has steps of its own: V3 here, V2 in uc_47_report.py, V4 and V5 in uc_47_settings.py,
+V6 in uc_47_experts_check.py, and the flows in which something arrives during the review in
+uc_47_review.py. Every other flow reports pending with the work it waits for, in the table
+_WAITING; the coder of that work replaces its entry with the flow's steps.
 
-The world wires the real service, outbox, bus and subscriber over a file of its own, and plays the
-cloud store, which receives each record that the people sign (tests/acceptance/steps/scenario.py).
+The scene wires the real service, outbox, bus and subscriber over a file of its own, and plays
+the cloud store, which receives each record that the people sign (tests/support/calibration_page).
 """
 
 import re
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -26,12 +25,11 @@ from pacha.annotation.consensus.learning import RANGES, CellRecord, Pull, Tally,
 from pacha.annotation.defaults import FieldRole
 from pacha.local_api.core import folder_rule_of
 from pacha.shared_kernel.dtos import (
-    AuditFinding,
     CalibrationPreview,
     GroupReliability,
     SharedFolder,
 )
-from pacha.shared_kernel.enumerations import AuditModel, FolderKind, ReviewReason, Role
+from pacha.shared_kernel.enumerations import FolderKind, ReviewReason, Role
 from pacha.shared_kernel.identifiers import (
     CalibrationId,
     FieldOfASequenceId,
@@ -40,8 +38,19 @@ from pacha.shared_kernel.identifiers import (
 )
 from pacha.shared_kernel.records import new_record_id
 from tests.acceptance.steps.scenario import PENDING, Step
+from tests.scenario_bindings.annotation.uc_47_experts_check import ExpertsCheckSteps
+from tests.scenario_bindings.annotation.uc_47_report import ReportSteps
+from tests.scenario_bindings.annotation.uc_47_review import (
+    ArrivalSteps,
+    NewVersionSteps,
+    OvertakenSteps,
+    ReplacedSteps,
+    RuleFirstSteps,
+)
+from tests.scenario_bindings.annotation.uc_47_settings import ReturnSteps, ScheduleSteps
 from tests.support.annotation import PartitionWorld
-from tests.support.calibration_contract import CalibrationScene
+from tests.support.calibration_contract import CalibrationScene, finding_on
+from tests.support.calibration_page import CalibrationPage, FlowSteps
 from tests.support.scenario_worlds import digest_of, unknown_step
 
 _COORDINATORS: Final = SharedFolder(folder="coordinators", shared_by="Valle Alto Trust")
@@ -54,10 +63,24 @@ _FOLDERS: Final = {
 _AUDITED: Final = 3
 """The fields above the audit's line in flow V3."""
 
+_WAITING: Final = {
+    "main": (
+        "the weights of the drawn boxes, which no open issue owns yet, and the stored proposals of"
+        " a model, which issue #666 builds and its precision reads"
+    ),
+    "V1": (
+        "the Clock, which runs prepare_calibration at the hour of the schedule and which no open"
+        " issue owns yet"
+    ),
+    "E1": "task #248",
+    "E4": "task #248",
+}
+"""The flows whose steps wait for other work, with that work."""
+
 
 @dataclass
-class KeepingWorld:
-    """A world for flow V3, in which a coordinator keeps the values in use.
+class KeepingSteps:
+    """The steps of flow V3, in which a coordinator keeps the values in use.
 
     Attributes:
         scene: The founded organisation, with an expert and an annotator who agree.
@@ -73,20 +96,6 @@ class KeepingWorld:
     bruno: float | None = None
     audited: list[FieldOfASequenceId] = field(default_factory=list)
 
-    @classmethod
-    @contextmanager
-    def open(cls, folder: Path) -> Iterator[Self]:
-        """Open a world in a folder, and close its files at the end of the with block.
-
-        Args:
-            folder: A folder of the scenario's own.
-
-        Yields:
-            The world.
-        """
-        with PartitionWorld.open(folder) as world:
-            yield cls(CalibrationScene.found(world))
-
     @property
     def world(self) -> PartitionWorld:
         """The wired module."""
@@ -94,14 +103,6 @@ class KeepingWorld:
 
     def _unknown(self, step: Step) -> NoReturn:
         unknown_step("UC-47", step)
-
-    @staticmethod
-    def _only_v3(step: Step) -> None:
-        if step.flow != "V3":
-            pytest.skip(
-                f"{PENDING} UC-47 flow {step.flow} waits for the queries of task Q-A10,"
-                " such as get_calibration_preview"
-            )
 
     def _person(self, name: str, role: Role) -> PersonId:
         if name not in self.people:
@@ -117,7 +118,6 @@ class KeepingWorld:
         Args:
             step: The step to arrange.
         """
-        self._only_v3(step)
         text = step.text
         if re.fullmatch(r"the values in use are calibration cal-3 of .+", text):
             self.scene.counted_calibration()
@@ -155,7 +155,6 @@ class KeepingWorld:
         Args:
             step: The step to perform.
         """
-        self._only_v3(step)
         if not re.fullmatch(r"(.+), a coordinator, declines the new values", step.text):
             self._unknown(step)
         self.world.service.decline_calibration(self.scene.rules.coordinator, self._preview())
@@ -187,16 +186,7 @@ class KeepingWorld:
             flagged_annotators=frozenset({self.people["Felipe Guzmán"]}),
             become_final=(),
             stop_being_final=(),
-            audit=tuple(
-                AuditFinding(
-                    field=each,
-                    sentence="disagreement of the audit",
-                    found_by=AuditModel.MACE,
-                    confidence=0.81,
-                    preferred_value=self.scene.other_sex,
-                )
-                for each in self.audited
-            ),
+            audit=tuple(finding_on(each, self.scene.other_sex) for each in self.audited),
             since_first_computed=None,
         )
 
@@ -211,7 +201,6 @@ class KeepingWorld:
         Returns:
             True when it holds.
         """
-        self._only_v3(step)
         text = step.text
         written = [record for act in self.world.outbox.appended for record in act]
         if text == "no calibration is saved":
@@ -244,10 +233,96 @@ class KeepingWorld:
             )
         return self._unknown(step)
 
+
+_FLOWS: Final[Mapping[str, Callable[[CalibrationPage], FlowSteps]]] = {
+    "V2": ReportSteps,
+    "V4": ScheduleSteps,
+    "V5": ReturnSteps,
+    "V6": ExpertsCheckSteps,
+    "E2": ReplacedSteps,
+    "E3": NewVersionSteps,
+    "E5": ArrivalSteps,
+    "E6": OvertakenSteps,
+    "E7": RuleFirstSteps,
+}
+"""The steps of each flow whose operations are built, besides those of V3."""
+
+
+@dataclass
+class CalibrationWorld:
+    """The world of UC-47, which hands each step to the steps of its flow.
+
+    Attributes:
+        page: The scene that every flow starts from.
+        steps: The steps of the scenario's flow, once its first step chose them.
+    """
+
+    page: CalibrationPage
+    steps: FlowSteps | KeepingSteps | None = None
+
+    @classmethod
+    @contextmanager
+    def open(cls, folder: Path) -> Iterator[Self]:
+        """Open a world in a folder, and close its files at the end of the with block.
+
+        Args:
+            folder: A folder of the scenario's own.
+
+        Yields:
+            The world.
+        """
+        with CalibrationPage.open(folder) as page:
+            yield cls(page)
+
+    def _of(self, step: Step) -> FlowSteps | KeepingSteps:
+        if self.steps is None:
+            if step.flow in _WAITING:
+                pytest.skip(f"{PENDING} UC-47 flow {step.flow} waits for {_WAITING[step.flow]}")
+            self.steps = (
+                KeepingSteps(self.page.scene) if step.flow == "V3" else _FLOWS[step.flow](self.page)
+            )
+        return self.steps
+
+    def given(self, step: Step) -> None:
+        """Build the state that a Given step states.
+
+        Args:
+            step: The step to arrange.
+        """
+        steps = self._of(step)
+        if isinstance(steps, KeepingSteps):
+            steps.given(step)
+        else:
+            assert steps.perform(step), step.text
+
+    def when(self, step: Step) -> None:
+        """Carry out the act that a When step states, through the service layer.
+
+        Args:
+            step: The step to perform.
+        """
+        steps = self._of(step)
+        if isinstance(steps, KeepingSteps):
+            steps.when(step)
+        else:
+            assert steps.perform(step), step.text
+
+    def then(self, step: Step) -> bool:
+        """Tell whether what a Then step states holds, reading the state through queries only.
+
+        Args:
+            step: The step to read.
+
+        Returns:
+            True when it holds.
+        """
+        steps = self._of(step)
+        return steps.then(step) if isinstance(steps, KeepingSteps) else steps.perform(step)
+
     def snapshot(self) -> bytes:
         """Digest the module's file and what the world's fakes kept."""
-        return digest_of(self.world)
+        return digest_of(self.page.world)
 
 
-open_world = KeepingWorld.open
-__all__ = ["KeepingWorld", "open_world"]
+open_world = CalibrationWorld.open
+__all__ = ["CalibrationWorld", "open_world"]

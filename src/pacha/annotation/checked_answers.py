@@ -23,11 +23,13 @@ import datetime as dt
 import sqlite3
 import uuid
 from collections import defaultdict
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from typing import Final
 
 from pacha.annotation.consensus.audit_models import PeerGroup
+from pacha.annotation.consensus.evidence import FieldEvidence
+from pacha.annotation.consensus.judgement import FieldJudgement
 from pacha.annotation.consensus.learning import (
     NO_CHECKS,
     RANGES,
@@ -40,7 +42,12 @@ from pacha.annotation.consensus.learning import (
     role_pull,
 )
 from pacha.annotation.consensus.ranks import FinalRank, agrees_with
-from pacha.annotation.consensus.rule import ListedValue
+from pacha.annotation.consensus.rule import (
+    EXPERT_ROLES,
+    CountedAnswer,
+    FieldShape,
+    ListedValue,
+)
 from pacha.annotation.consensus.species_list import read_species_list
 from pacha.annotation.consensus.taxa import RANKS, SpeciesList, Taxon, reaches
 from pacha.annotation.defaults import RuleValues
@@ -63,6 +70,7 @@ from pacha.shared_kernel.identifiers import (
     FieldOfASequenceId,
     FieldValueId,
     ObservationFieldId,
+    ObservationId,
     OrganisationId,
     PersonId,
     SpeciesGroupId,
@@ -191,6 +199,7 @@ class _Person:
 
     cells: dict[Cell, CellRecord] = field(default_factory=dict)
     roles: list[PeerGroup] = field(default_factory=list)
+    answered: list[PeerGroup] = field(default_factory=list)
 
     def add(self, cell: Cell, worked: CellRecord) -> None:
         """Add her record on one field to her record on its group or field."""
@@ -200,9 +209,11 @@ class _Person:
         """Give the role group among which she is learned."""
         # A person whose checked answers carried both kinds of role is learned among the kind
         # that most of them carried, an expert's on a tie, since the vote weighs each answer by
-        # the role it kept from its arrival (D-914).
-        experts = self.roles.count(PeerGroup.EXPERTS)
-        return PeerGroup.EXPERTS if experts * 2 >= len(self.roles) else PeerGroup.ANNOTATORS
+        # the role it kept from its arrival (D-914). All her answers decide while no expert has
+        # checked one, since her starting value still depends on her role (D-711).
+        roles = self.roles or self.answered
+        experts = roles.count(PeerGroup.EXPERTS)
+        return PeerGroup.EXPERTS if experts * 2 >= len(roles) else PeerGroup.ANNOTATORS
 
     def whole(self) -> CellRecord:
         """Give her record on every group and field together, which the pull and the flag read."""
@@ -219,6 +230,8 @@ class LearnedCalibration:
         pulls: Each role's averages and strength (A123).
         flagged: The annotators who agree with the experts more often than chance explains.
         groups: The species groups, which tell a group's figure from a field's.
+        peers: The role group of each person who answered: the one among which she is learned, or
+            the one of most of her answers while no expert has checked any.
     """
 
     records: Mapping[tuple[PersonId, Cell], CellRecord]
@@ -226,6 +239,7 @@ class LearnedCalibration:
     pulls: Mapping[PeerGroup, Pull]
     flagged: frozenset[PersonId]
     groups: frozenset[SpeciesGroupId]
+    peers: Mapping[PersonId, PeerGroup]
 
     @property
     def nothing_to_learn(self) -> bool:
@@ -266,6 +280,53 @@ class LearnedCalibration:
                 for peers, pull in sorted(self.pulls.items())
             ),
         )
+
+
+def expert_confirms(
+    evidence: FieldEvidence, judgement: FieldJudgement, read_others: Collection[ObservationId]
+) -> bool:
+    """Tell whether a field teaches the calibration, by the rule that ``CheckedAnswers`` learns by.
+
+    Args:
+        evidence: What the file holds for the field, whole or as it stood at an arrival.
+        judgement: The judgement of that evidence.
+        read_others: The answers whose author had seen the others' answers.
+
+    Returns:
+        True when the field is Final with a value, a number or not visible, and an expert who had
+        not seen the others' answers is among those who agree (UC-47 pre, D-744).
+    """
+    if judgement.final_kind in (None, FinalKind.UNKNOWN):
+        return False
+    if evidence.shape.kind is FieldKind.INDIVIDUAL:
+        return False
+    return any(
+        given.role in EXPERT_ROLES
+        and given.answer not in read_others
+        and confirms(given, evidence.shape, judgement)
+        for given in evidence.current_answers()
+    )
+
+
+def confirms(given: CountedAnswer, shape: FieldShape, judgement: FieldJudgement) -> bool:
+    """Tell whether an expert's answer confirms what a Final field holds.
+
+    An expert who named only the genus confirms no species (UC-47 pre, D-293, D-744).
+
+    Args:
+        given: The expert's answer.
+        shape: The observation field behind the field of the sequence.
+        judgement: The judgement of the Final field.
+
+    Returns:
+        True when both say the same and, on a species field, her answer reaches the settled rank.
+    """
+    return _confirms(
+        _Verdict(given.kind, given.values, given.number),
+        _verdict(judgement.final_kind, judgement.final_values, judgement.final_number),
+        shape.species,
+        judgement.final_ranks,
+    )
 
 
 class CheckedAnswers:
@@ -329,7 +390,14 @@ class CheckedAnswers:
             for author, person in checked.items()
             if person.peers() is PeerGroup.ANNOTATORS
         }
-        return LearnedCalibration(records, learned, pulls, flagged_annotators(annotators), groups)
+        return LearnedCalibration(
+            records,
+            learned,
+            pulls,
+            flagged_annotators(annotators),
+            groups,
+            {author: person.peers() for author, person in people.items()},
+        )
 
     def _fields(  # pylint: disable=too-many-locals  # One name for each column that the step reads.
         self, organisation: OrganisationId, group_of: Mapping[FieldValueId, SpeciesGroupId]
@@ -446,12 +514,15 @@ def _check(the_field: _Field, answers: list[_Answer], people: dict[PersonId, _Pe
     confirming = {
         answer.author
         for answer in answers
-        if answer.peers is PeerGroup.EXPERTS and answer.blind and _confirms(answer, the_field)
+        if answer.peers is PeerGroup.EXPERTS
+        and answer.blind
+        and _confirms(answer.verdict, final, the_field.species, the_field.final_ranks)
     }
     # A value takes part once a current answer names it, a not-blind answer's included, since
     # every counted answer votes; an answer names only values that its list already held (D-886).
     taking_part = frozenset(value for answer in answers for value in answer.verdict.values)
     for answer in answers:
+        people[answer.author].answered.append(answer.peers)
         cell = _cell(the_field, answer)
         if cell is None:
             continue
@@ -492,25 +563,33 @@ def _verdict(kind: object, values: frozenset[FieldValueId], number: object) -> _
     return _Verdict(AnswerKind(str(kind)), values, None if number is None else float(str(number)))
 
 
-def _agrees(answer: _Answer, the_field: _Field) -> bool:
+def _agrees(
+    said: _Verdict,
+    final: _Verdict | None,
+    species: SpeciesList | None,
+    final_ranks: tuple[FinalRank, ...],
+) -> bool:
     # A species answer agrees when it names the taxon of the Final field at the coarser of their
     # ranks: she who answered Leopardus was right about a Leopardus tigrinus (D-293). An answer
     # of not visible names no value, so it agrees with no taxon.
-    if the_field.species is None or not the_field.final_ranks:
-        return answer.verdict == the_field.final
-    lineage = the_field.species.lineage_of(answer.verdict.values)
-    return agrees_with(lineage, the_field.final_ranks)
+    if species is None or not final_ranks:
+        return said == final
+    return agrees_with(species.lineage_of(said.values), final_ranks)
 
 
-def _confirms(answer: _Answer, the_field: _Field) -> bool:
+def _confirms(
+    said: _Verdict,
+    final: _Verdict | None,
+    species: SpeciesList | None,
+    final_ranks: tuple[FinalRank, ...],
+) -> bool:
     # An expert who named only the genus confirms no species, so the annotators' species answers
     # stay unchecked until an expert answers at the settled rank or finer (UC-47 pre, D-744).
-    if not _agrees(answer, the_field):
+    if not _agrees(said, final, species, final_ranks):
         return False
-    if the_field.species is None or not the_field.final_ranks:
+    if species is None or not final_ranks:
         return True
-    lineage = the_field.species.lineage_of(answer.verdict.values)
-    return reaches(lineage.rank, the_field.final_ranks[0].rank)
+    return reaches(species.lineage_of(said.values).rank, final_ranks[0].rank)
 
 
 def _judged(
@@ -526,7 +605,8 @@ def _judged(
     given = answer.verdict
     by_value = the_field.several_values and AnswerKind.VALUE == given.kind == final.kind
     if not by_value:
-        return Tally(int(_agrees(answer, the_field)), 1)
+        agrees = _agrees(given, final, the_field.species, the_field.final_ranks)
+        return Tally(int(agrees), 1)
     judged = [
         listed.value
         for listed in the_field.listed

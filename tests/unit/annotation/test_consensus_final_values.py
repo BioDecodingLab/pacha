@@ -13,8 +13,9 @@ from typing import Final
 from hypothesis import given
 from hypothesis import strategies as st
 
+from pacha.annotation.consensus.detector import Detector, DetectorFinding
 from pacha.annotation.consensus.experts import ExpertsOnHand
-from pacha.annotation.consensus.judgement import Detector, DetectorFinding, judge
+from pacha.annotation.consensus.judgement import judge
 from pacha.annotation.consensus.rule import CountedAnswer, FieldShape, ListedValue, Rule
 from pacha.annotation.defaults import DEFAULT_RULE
 from pacha.shared_kernel.enumerations import AnswerKind, FieldKind, FieldState, FinalKind, Role

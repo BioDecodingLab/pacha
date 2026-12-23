@@ -817,7 +817,9 @@ TABLES: Final = Tables(
             '    CHECK ("waiting" IN (0, 1)), -- bool\n'
             '  "raised_by" TEXT, -- Optional[PersonId]\n'
             '  "field_of_a_sequence" TEXT NOT NULL, -- A104: FieldOfASequence\n'
-            '  "entered_queue_record" TEXT -- Optional[RecordId]: that arrival\'s record\n'
+            '  "entered_queue_record" TEXT, -- Optional[RecordId]: that arrival\'s record\n'
+            '  "first_drawn_at" TEXT, -- Optional[DateTime]: when a draw first took it\n'
+            '  "first_drawn_record" TEXT -- Optional[RecordId]: that arrival\'s record\n'
             ") STRICT"
         ),
         (
@@ -941,6 +943,17 @@ TABLES: Final = Tables(
             '  "origin" TEXT NOT NULL, -- TrackOrigin\n'
             '  "sequence" TEXT NOT NULL, -- SequenceId\n'
             '  "individual" TEXT -- A79: Individual\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "uncounted_calibration" (\n'
+            "  -- CalibrationId: the calibration that does not count\n"
+            '  "id" TEXT NOT NULL PRIMARY KEY,\n'
+            "  -- OrganisationId: the organisation it calibrates\n"
+            '  "organisation" TEXT NOT NULL,\n'
+            '  "accepted_by" TEXT NOT NULL, -- PersonId: the coordinator who signed it\n'
+            '  "arrived_at" TEXT NOT NULL, -- DateTime (D-371): its arrival stamp\n'
+            '  "arrived_record" TEXT NOT NULL -- RecordId: the record whose arrival it took\n'
             ") STRICT"
         ),
         (
@@ -1150,6 +1163,10 @@ TABLES: Final = Tables(
             '  ON "threat_category_proposal" ("species")'
         ),
         ('CREATE INDEX "track_by_individual"\n  ON "track" ("individual")'),
+        (
+            'CREATE INDEX "uncounted_calibration_by_organisation"\n'
+            '  ON "uncounted_calibration" ("organisation")'
+        ),
         (
             'CREATE TABLE "subscriber_checkpoint" (\n'
             '  "subscriber" TEXT NOT NULL PRIMARY KEY, -- the module whose subscriber keeps it\n'

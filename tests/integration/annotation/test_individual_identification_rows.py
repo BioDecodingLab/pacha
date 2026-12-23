@@ -17,9 +17,11 @@ from pathlib import Path
 
 import pytest
 
+from pacha.annotation.checked_answers import expert_confirms
 from pacha.annotation.consensus.field_states import FieldStates
+from pacha.annotation.consensus.rule import arrival_order
 from pacha.shared_kernel.dtos import IndividualMerge
-from pacha.shared_kernel.enumerations import IndividualAnswerKind
+from pacha.shared_kernel.enumerations import FieldState, IndividualAnswerKind
 from pacha.shared_kernel.identifiers import (
     FieldOfASequenceId,
     IndividualId,
@@ -250,6 +252,16 @@ def test_the_merge_that_makes_a_field_final_is_the_arrival_that_made_it_final(
     (merging,) = [r for r in scene.world.outbox.appended[acts] if r.type == "Merge"]
     assert before is None
     assert _final_record(scene) == str(merging.identifier)
+    # The field as it stood at an earlier arrival reads no merge that arrived later.
+    evidence = FieldStates(scene.world.own.connection).evidence(
+        FieldOfASequenceId(scene.review.field)
+    )
+    assert evidence is not None
+    latest = max((each.arrival for each in evidence.answers), key=arrival_order)
+    assert evidence.judged().state is FieldState.FINAL
+    # The field is Final by its experts, and an individual's code calibrates nobody (UC-47 pre).
+    assert not expert_confirms(evidence, evidence.judged(), ())
+    assert evidence.until(latest).judged().state is not FieldState.FINAL
 
 
 def test_an_answer_that_arrives_after_the_merge_counts_for_the_code_kept(

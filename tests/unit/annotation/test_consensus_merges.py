@@ -11,9 +11,9 @@ import datetime as dt
 import uuid
 from typing import Final
 
+from pacha.annotation.consensus.detector import Detector
 from pacha.annotation.consensus.experts import ExpertsOnHand
 from pacha.annotation.consensus.judgement import (
-    Detector,
     RuleVersion,
     RuleVersions,
     judge,
