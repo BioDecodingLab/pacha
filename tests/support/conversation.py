@@ -24,9 +24,11 @@ from pacha.shared_kernel.identifiers import (
 )
 from pacha.shared_kernel.records import new_record_id
 from tests.support.annotation import PartitionWorld
+from tests.support.consult_scene import DEPLOYMENT, describe
 from tests.support.take import Scene
 
 _FLAG_TIME = "2030-01-07T09:30:00.000000+00:00"
+STATION_CODE = "INV01"
 
 
 @dataclass
@@ -74,6 +76,8 @@ class ConversationScene:  # pylint: disable=too-many-instance-attributes  # One 
         world.give_field(field, readers)
         world.give_field_of_a_sequence(sequence, field)
         world.media.orders[sequence] = (medium,)
+        world.consult.descriptions[sequence] = describe(sequence, 1)
+        world.reads.stations[DEPLOYMENT] = STATION_CODE
         scene = Scene(world)
         row = world.rows("SELECT id FROM field_of_a_sequence WHERE sequence = ?", str(sequence))[0][
             0
@@ -119,6 +123,35 @@ class ConversationScene:  # pylint: disable=too-many-instance-attributes  # One 
             addressed_to=addressed_to,
             reply_to=reply_to,
             reference=MediaReference(medium=self.medium, instant=moment) if cited else None,
+        )
+
+    def add_field(self, readers: FieldReaders = FieldReaders.EVERY_MEMBER) -> ObservationFieldId:
+        """Give the sequence a second observation field, such as the count beside the species.
+
+        Args:
+            readers: Who may read and answer it.
+
+        Returns:
+            The field.
+        """
+        field = ObservationFieldId(uuid.uuid4())
+        self.world.give_field(field, readers)
+        self.world.give_field_of_a_sequence(self.sequence, field)
+        return field
+
+    def answer(self, person: PersonId, field: ObservationFieldId | None = None) -> None:
+        """Seed a person's answer on a field, as a review batch would save it.
+
+        Args:
+            person: Who answers.
+            field: The observation field; the scene's own by default.
+        """
+        self.scene.seed_answer(
+            person,
+            self.sequence,
+            field or self.field,
+            assignment=AssignmentId(uuid.uuid4()),
+            identifier=new_record_id(self.world.clock.now()),
         )
 
     def write(self, author: PersonId, draft: MessageDraft | None = None) -> MessageId:

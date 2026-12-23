@@ -100,7 +100,6 @@ from pacha.shared_kernel.dtos import (
     FieldValueView,
     FieldView,
     FinalityWarning,
-    FlaggedDoubt,
     FrameRef,
     HandBackEntry,
     HandBackPreview,
@@ -122,7 +121,6 @@ from pacha.shared_kernel.dtos import (
     MergeEntry,
     MergeRefusal,
     MessageDraft,
-    MessageView,
     NameHolder,
     NumberFieldLimits,
     ObservationFieldChange,
@@ -2651,20 +2649,6 @@ class Answer(Observation):
         """
         raise NotImplementedError
 
-    def answered_doubt(self) -> FlaggedDoubt | None:
-        """Delegated query: answers from the data this object holds, changing nothing.
-
-        Steps that call it: list_answered_doubts 3.
-        """
-        raise NotImplementedError
-
-    def unreplied_doubt(self) -> FlaggedDoubt | None:
-        """Delegated query: answers from the data this object holds, changing nothing.
-
-        Steps that call it: list_unreplied_final_doubts 3.
-        """
-        raise NotImplementedError
-
     def person_or_vehicle_view(self) -> PersonOrVehicleAnswer | None:
         """Delegated query: answers from the data this object holds, changing nothing.
 
@@ -4053,13 +4037,6 @@ class ObservationField:
         """
         raise NotImplementedError
 
-    def may_be_read_by(self, person: PersonId) -> bool:
-        """Derived query: computes its answer from stored data and changes nothing.
-
-        Steps that call it: list_people_who_may_read 4.
-        """
-        raise NotImplementedError
-
     def get_readers(self) -> FieldReaders:
         """Basic query: returns stored data and changes nothing.
 
@@ -5080,11 +5057,33 @@ class FieldOfASequence:
         raise NotImplementedError
 
     def answered_by(self, member: PersonId) -> bool:
-        """Derived query: computes its answer from stored data and changes nothing.
+        """Tell whether she answered the field, on any row of it (UC-45 V1.1, D-275).
+
+        An answer that a coordinator discarded counts as none (D-521).
 
         Steps that call it: get_addressee_notice 3.
+
+        Args:
+            member: The person.
+
+        Returns:
+            True when an answer of hers stands on the field.
+
+        Raises:
+            ValueError: When the field was read without its holders.
         """
-        raise NotImplementedError
+        return member in self._read_holders().answerers
+
+    def conversation_holders(self) -> "FieldHolders":
+        """Give who may read the field and who answered or holds it, which a conversation reads.
+
+        Returns:
+            The holders.
+
+        Raises:
+            ValueError: When the field was read without them.
+        """
+        return self._read_holders()
 
     def describe(self, member: PersonId) -> SequenceUnderReview:
         """Delegated query: answers from the data this object holds, changing nothing.
@@ -5146,27 +5145,6 @@ class FieldOfASequence:
         """Delegated query: answers from the data this object holds, changing nothing.
 
         Steps that call it: get_escalation_outcome 3.
-        """
-        raise NotImplementedError
-
-    def readable_messages(self, member: PersonId) -> "list[Message]":
-        """Delegated query: answers from the data this object holds, changing nothing.
-
-        Steps that call it: get_conversation 3.
-        """
-        raise NotImplementedError
-
-    def is_final_with_reply(self, doubt: Doubt) -> bool:
-        """Derived query: computes its answer from stored data and changes nothing.
-
-        Steps that call it: list_answered_doubts 3.1.
-        """
-        raise NotImplementedError
-
-    def is_final_without_reply(self, doubt: Doubt) -> bool:
-        """Derived query: computes its answer from stored data and changes nothing.
-
-        Steps that call it: list_unreplied_final_doubts 3.1.
         """
         raise NotImplementedError
 
@@ -6248,14 +6226,6 @@ class Message:
         # The message's own record leaves the history with its verdict, so the place keeps it.
         place["counted"] = counted
         return MessageErasure.create(self.id, coordinator, erased_at, reason, place)
-
-    def view(self, member: PersonId) -> MessageView:
-        """Basic query: returns stored data and changes nothing.
-
-        Steps that call it: get_answered_field 3.4, get_conversation 3.1, get_message 3 and
-        get_last_message 3.
-        """
-        raise NotImplementedError
 
     def row(self) -> ConversationMessage:
         """Basic query: returns stored data and changes nothing.

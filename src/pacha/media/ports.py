@@ -49,6 +49,7 @@ from pacha.shared_kernel.identifiers import (
     DeploymentId,
     FieldOfASequenceId,
     MediaId,
+    MessageId,
     OrganisationId,
     PersonId,
     SequenceId,
@@ -975,6 +976,21 @@ class QueryViews(Protocol):
         Returns:
             The sequences of the scope; the request's period and filters narrow nothing (QR1 in
             docs/design/media.md).
+        """
+
+    def message_erased_at(self, message: MessageId) -> dt.datetime:
+        """Give the moment a coordinator erased a message's text (MessageView, UC-45 V7.3).
+
+        Steps that call it: list_backups_not_cleaned 2.
+
+        Args:
+            message: The message.
+
+        Returns:
+            The time of the earliest erasure.
+
+        Raises:
+            UnknownIdentifierError: When no coordinator erased its text.
         """
 
     def deployments_of_survey(self, survey: SurveyId) -> set[DeploymentId]:

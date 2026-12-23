@@ -830,7 +830,7 @@ The code decides the following points that the design leaves open. The planner m
 
 ## How a person converses on a sequence
 
-The commands `write_message`, `erase_message_text`, `open_field_messages` and `open_reply` of [UC-45](../use-cases/UC-45.md) are built. Every act is a record ([D-265](../decisions.md#records-and-trust)), and the module's subscriber derives the rows when the bus hands the record over, first on the computer that made it and again at its arrival ([D-1056](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The queries that read a conversation wait for task Q-A11. The following table gives the records of each command:
+The commands `write_message`, `erase_message_text`, `open_field_messages` and `open_reply` of [UC-45](../use-cases/UC-45.md) are built. Every act is a record ([D-265](../decisions.md#records-and-trust)), and the module's subscriber derives the rows when the bus hands the record over, first on the computer that made it and again at its arrival ([D-1056](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). [What a person reads of a conversation](#what-a-person-reads-of-a-conversation) describes the queries. The following table gives the records of each command:
 
 | Command | Records of the act | Rows derived |
 |---|---|---|
@@ -859,14 +859,14 @@ The code decides the following points that the design leaves open. The planner m
 | Who cannot read | The first reason that applies refuses the person: inactive or no role in force; a field kept from her roles ([D-955](../decisions.md#privacy-and-storage)); then her highest role. A specialist needs an escalation or a review batch ([D-270](../decisions.md#phase-2-requirements-september-to-november-2026), [D-504](../decisions.md#phase-2-requirements-september-to-november-2026)), an annotator a field whose flagged rows are all Final, and an ML practitioner never reads ([D-275](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | When an annotator reads a field answered per animal | She reads once every row she flagged is Final, and the row where the messages meet plays no part, since the consensus rule judges each animal's row on its own. `open_reply` opens her answers by the same test, so it never opens a reply that the barrier hides ([D-717](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | A row of an ended track | The conversation reads every row of the field, so a row of a track that a join or a removal ended counts like any other ([UC-02 V7](../use-cases/UC-02.md)). The consensus rule never judges such a row again, so a flagged answer of hers left on it would stay Open and keep her from reading; no act of the design leaves one there. |
-| Which row says that a field is Final | For the choice to read early, the row where the messages meet decides, which is the row that arrived first. `refuse_unless_hidden_from` reads that row, and Q-A11 must hide a field by the same row, so that both tasks apply one rule ([D-744](../decisions.md#phase-2-requirements-september-to-november-2026)). |
-| A flag's doubt that arrives refused | The handler still sets `flagged` on her answer, so she stays among the flaggers who read the field once it is Final, and `open_reply` can still open her answer. UC-45 E2 keeps the message out of the conversation and says nothing about the flag, so the planner and Q-A11 may reopen the choice. |
+| Which row decides for a coordinator | The row where the messages meet, which is the row that arrived first, says for the whole field whether it is Final and whether she showed it. `open_field_messages` acts on that row, so the conversation never counts a message that she cannot show ([D-744](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| A flag's doubt that arrives refused | The handler still sets `flagged` on her answer, so she stays among the flaggers who read the field once it is Final, and `open_reply` can still open her answer. UC-45 E2 keeps the message out of the conversation and says nothing about the flag, so the planner may reopen the choice. |
 | An expert who has not answered | She is no barrier: she reads once she has answered, which the notice of the person named tells. |
 | The role she writes in | A person who answered the field writes as an expert or a specialist, and any other as her highest conversation role, a coordinator first. A person with none of the three is refused. |
 | What a reply to her doubt is | A message about the flagged field, on any row of it, that is no flag's doubt and no escalation's and that counts. A field that became Final without one leaves her answers open, and the call writes nothing ([UC-45 E5](../use-cases/UC-45.md)). |
 | The cited moment | The service checks that the cited medium belongs to the sequence. No view of Media gives a clip's length, so the service cannot check that a moment lies within a clip. |
 | An erasure that arrives refused | The coordinator's computer dropped the text when she erased it, and keeps the erasure's row and the mark until a replay brings the text back, so its file differs from a rebuilt one there. Every other computer keeps the text. |
-| A message that arrives refused | The message's row keeps `counted` at 0, and the first refusal stands when the waiting copy is handed again. Q-A11, which lists the conversation, reads the column, and the act that counts the message later belongs to another task. |
+| A message that arrives refused | The message's row keeps `counted` at 0, and the first refusal stands when the waiting copy is handed again. The conversation leaves such a message out, `get_last_message` still gives it to its author, and another task builds the act that counts it later. |
 | An erasure with no reason | The constructor of `MessageErasure` refuses a reason that holds no word ([C9 of D-1066](../decisions.md#rules-of-the-code)). |
 | The backups | Media reads the erasure's own row through its view of the messages, so `ErasedTextNotes` only checks that the row exists ([D-958](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | A call that breaks the screen's guarantee | `erase_message_text` refuses a text that is already erased, and `open_field_messages` refuses a field that is Final or that she showed before, both with `InvalidInputError`. The contracts leave each to the screen (P4 of each), so the refusal is a guard against a second record for one act. |
@@ -876,6 +876,43 @@ The code decides the following points that the design leaves open. The planner m
 | The lock of her answers | The opening locks every answer of hers on that sequence, at once on her computer and until the arrival check refuses it, as the model derives it ([D-717](../decisions.md#phase-2-requirements-september-to-november-2026)). The lock is a function of rows that every handler of an opening or of a shown field sets again, so a shown sequence of hers that arrives refused leaves the lock that the opening gave. |
 | Private data | Three kinds are refused: an e-mail address, a pair of coordinates and a phone number. A file number, a station code, a time, a date and a measure pass. |
 | Signatures | `write`, `erase` and `open_for` take the trusted time, `reading_barrier_for` takes the person's reading, `ShownField.create` takes the field's row, and `Message.create` takes the answered message by its identifier. |
+
+### What a person reads of a conversation
+
+Nine queries of [UC-45](../use-cases/UC-45.md) read Annotation's own file ([D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)) and change nothing. `conversation_reads.py` holds the statements, and `conversation_access.py` holds the rule of who reads the messages about a field. `get_conversation` and `get_message` ask that rule, while the review screen of [UC-16](../use-cases/UC-16.md) and `list_conversation_messages` read messages by rules of their own. The following table gives the queries:
+
+| Query | What it gives |
+|---|---|
+| `get_conversation` | The counted messages that she may read, oldest first, and how many messages each hidden field holds. Only a coordinator gets the locality's name ([D-874](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| `get_message`, `get_last_message` | One message, and the last message that she wrote on the sequence, counted or not. |
+| `list_answered_doubts`, `list_unreplied_final_doubts` | The flagged fields of an annotator whose flagged rows are all Final, split by whether a reply counts. |
+| `get_reading_barrier`, `list_people_who_may_read`, `get_addressee_notice` | Why a person cannot read, who can, and the notice that a person reads once she has answered. |
+| `list_ready_replies` | Three fixed Spanish replies that the author may edit before sending. |
+
+The code decides the following points that the design leaves open. The planner may reopen each ([D-1114](../decisions.md#how-the-coding-runs)):
+
+| Point | Decision |
+|---|---|
+| A field kept from her | Its messages are neither shown nor counted, and its doubt leaves her lists ([D-955](../decisions.md#privacy-and-storage)). |
+| A coordinator | She reads a field as she reads answers, so a coordinator who is also an expert reads a field that is not Final only after she shows it ([D-744](../decisions.md#phase-2-requirements-september-to-november-2026), [D-1018](../decisions.md#phase-2-requirements-september-to-november-2026)). One who still has to answer the sequence in a batch waits the same way. |
+| An expert or a specialist | Each reads a field after answering it ([D-275](../decisions.md#phase-2-requirements-september-to-november-2026), [D-934](../decisions.md#phase-2-requirements-september-to-november-2026)). A specialist must also be named on the field or have answered it as review work, which locks the answer ([D-270](../decisions.md#phase-2-requirements-september-to-november-2026), [D-504](../decisions.md#phase-2-requirements-september-to-november-2026), [D-737](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| An annotator | She reads the field that she flagged once every row she flagged is Final, and only after a reply counts ([D-717](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| A coordinator who reads no field | `get_conversation` still answers with the counts, since [UC-45 V8.1](../use-cases/UC-45.md) shows them. Any other person who reads no field gets `ConversationNotReadable`. |
+| Who gets the counts | Coordinators, experts and specialists get one count for each field that they may not read yet, 0 included. A person who only annotates learns nothing about other fields ([D-275](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| Her own message | The author reads it even where the field is hidden from her. A person with no role in force reads nothing. |
+| A message that waits | `message.arrived` stays empty until the record arrives, and the screen shows «por enviar» ([D-370](../decisions.md#records-and-trust)). An erased message never waits. |
+| Who may be named | `list_people_who_may_read` names the active people whom `write_message` accepts, a shorter list than the contract's list of field readers. |
+| The ready replies | The first of the three is the Figma's, and no source gives the wording of the other two. |
+| A flag that is gone | A replaced, removed or discarded answer lists no doubt, so neither list of doubts names its field. |
+| The methods of the sequence diagrams | The domain model has no method for these reads. `conversation_reads.py` selects the rows, and `conversation_access.py` says who reads them. |
+
+No task has built the following parts of [UC-45](../use-cases/UC-45.md). The scenarios of V1, V7, V9 and E2 stay pending, while the main flow passes because its binding writes the lock by hand:
+
+- Main flow 2: the lock on the answer of an expert or a specialist who reads a field's messages ([D-737](../decisions.md#phase-2-requirements-september-to-november-2026)). Only review and escalation work locks an answer as it is saved, so an expert who answered in an annotation batch can read the messages and then change the answer.
+- V1: the list of a person's unread messages, and the notice that a message names her.
+- V7: a backup run that copies the record files and drops an erased text from them.
+- V9: the third folder for a message on a restricted field. The outbox files every `Message` in the shared folder today, so the text reaches people whom the field is kept from, which breaks [D-955](../decisions.md#privacy-and-storage).
+- E2: the act that counts a record from the list of records not counted.
 
 ## How a specialist gives a field back and four more acts reach the queue and the packages
 

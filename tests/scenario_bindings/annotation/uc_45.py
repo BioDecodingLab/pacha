@@ -1,17 +1,19 @@
-"""The scenario binding of UC-45, Converse on a sequence: the flows that point to a medium.
+"""The scenario binding of UC-45, Converse on a sequence.
 
-V5 cites a photo in a message, and E4 refuses a moment outside a clip. The world joins two
-modules that never share a file: Media, which holds the sequence's media and builds each
-reference, and Annotation, which keeps the message that carries it (D-1057). The binding reads the
-reference from Media's service and hands it to Annotation's draft, as the window does. The other
-flows of the use case wait for the task that binds them; each reports pending at its first step.
+V5 cites a photo in a message, and E4 refuses a moment outside a clip. For these two flows the
+world joins two modules that never share a file: Media, which holds the sequence's media and builds
+each reference, and Annotation, which keeps the message that carries it (D-1057). The binding reads
+the reference from Media's service and hands it to Annotation's draft, as the window does.
+
+The flows that read a conversation run in uc_45_flows. A flow that needs what no merged task has
+built, and a flow of another task, report pending at their first step.
 """
 
 import datetime as dt
 import hashlib
 import re
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Final
@@ -25,12 +27,21 @@ from pacha.shared_kernel.errors import InvalidInputError
 from pacha.shared_kernel.files import database_digest
 from pacha.shared_kernel.identifiers import MediaId, SequenceId
 from tests.acceptance.steps.scenario import PENDING, Step
+from tests.scenario_bindings.annotation.uc_45_flows import ConversationFlows
 from tests.support.annotation import PartitionWorld
 from tests.support.conversation import ConversationScene
 from tests.support.media_world import MediaWorld, burst, local
 
-_MINE: Final = frozenset({"V5", "E4"})
-"""The flows that this binding runs; the others wait for the task that binds them."""
+_REFERENCE_FLOWS: Final = frozenset({"V5", "E4"})
+_CONVERSATION_FLOWS: Final = frozenset({"main", "V3", "V6", "V8", "E3", "E5"})
+
+_WAITS: Final[Mapping[str, str]] = {
+    "V1": "a task that lists a person's unread messages and tells the person that a message names",
+    "V7": "a task that backs up the record files and drops an erased text from them",
+    "V9": "a task that files a message on a restricted field in the third folder",
+    "E2": "a task that counts a record from the list of records not counted",
+}
+"""What the flows wait for that need an operation or a rule that no merged task has built."""
 
 _CARD: Final = "/cards/RIO03_R1"
 _CLIP_SECONDS: Final = 15
@@ -52,8 +63,6 @@ class ReferenceWorld:
 
     def given(self, step: Step) -> None:
         """Arrange the sequence's media, or accept a Given that the scene already holds."""
-        if step.flow not in _MINE:
-            pytest.skip(f"{PENDING} UC-45 {step.flow} waits for the task that binds it")
         if re.search(r"holds three photos and a clip that lasts 15 seconds$", step.text):
             self._import_sequence(clip=True)
         elif re.search(r"has answered the species of sequence", step.text):
@@ -191,11 +200,44 @@ class ReferenceWorld:
         return digest.digest()
 
 
+class Uc45World:
+    """The world of one scenario, which its first step gives to the binding of its flow."""
+
+    def __init__(self, reference: ReferenceWorld, conversation: ConversationFlows) -> None:
+        """Keep the two bindings, which share one Annotation world."""
+        self._reference = reference
+        self._conversation = conversation
+        self._chosen: ReferenceWorld | ConversationFlows = conversation
+
+    def given(self, step: Step) -> None:
+        """Choose the binding of the step's flow and hand it the step, or report pending."""
+        if step.flow in _WAITS:
+            pytest.skip(f"{PENDING} UC-45 {step.flow} waits for {_WAITS[step.flow]}")
+        if step.flow in _REFERENCE_FLOWS:
+            self._chosen = self._reference
+        elif step.flow not in _CONVERSATION_FLOWS:
+            pytest.skip(f"{PENDING} UC-45 {step.flow} waits for the task that binds it")
+        self._chosen.given(step)
+
+    def when(self, step: Step) -> None:
+        """Hand a When to the flow's binding."""
+        self._chosen.when(step)
+
+    def then(self, step: Step) -> bool:
+        """Hand a Then to the flow's binding."""
+        return self._chosen.then(step)
+
+    def snapshot(self) -> bytes:
+        """Digest both modules, which holds every file that either binding can change."""
+        return self._reference.snapshot()
+
+
 @contextmanager
-def open_world(folder: Path) -> Iterator[ReferenceWorld]:
+def open_world(folder: Path) -> Iterator[Uc45World]:
     """Open both worlds, each in a folder of its own."""
     with (
         MediaWorld.open(folder / "media") as media,
         PartitionWorld.open(folder / "annotation") as world,
     ):
-        yield ReferenceWorld(media, ConversationScene.open(world))
+        scene = ConversationScene.open(world)
+        yield Uc45World(ReferenceWorld(media, scene), ConversationFlows(scene))

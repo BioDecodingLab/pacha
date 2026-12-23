@@ -12,7 +12,7 @@ behind it. A body raises NotImplementedError until the task that builds the oper
 import datetime as dt
 import json
 import sqlite3
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, replace
@@ -99,6 +99,14 @@ from pacha.annotation.consulting import (
 from pacha.annotation.consulting import (
     matches as matches_filters,
 )
+from pacha.annotation.conversation_access import (
+    ConversationAccess,
+    ConversationReader,
+    MeetingRowStanding,
+    Readability,
+    access_to,
+)
+from pacha.annotation.conversation_reads import ConversationRows, MessageEntry
 from pacha.annotation.disagreement_reads import disagreeing_fields, species_taxa
 from pacha.annotation.distribution import (
     AnswerKey,
@@ -414,6 +422,7 @@ from pacha.shared_kernel.dtos import (
     HandBackResult,
     HeldSequence,
     HeldSequences,
+    HiddenMessageCount,
     IndividualAnswer,
     IndividualCandidate,
     IndividualCard,
@@ -490,6 +499,7 @@ from pacha.shared_kernel.dtos import (
     ScopeSpecies,
     SequenceAnswer,
     SequenceFilters,
+    SequenceHeading,
     SequenceLine,
     SequenceList,
     SequencePlace,
@@ -633,6 +643,15 @@ _CLOSED_FOR_REVIEW: Final = frozenset(
 _ANSWER_INPUT: Final = "answer"
 _FIELD_INPUT: Final = "field"
 _DRAFT_INPUT: Final = "draft"
+# The input of get_reading_barrier that names the person who would read.
+_PERSON_INPUT: Final = "person"
+# The short replies that a person may start a message from and edit (UC-45 V6). The sources give
+# no model element that keeps them, so they are a constant; the first is the Figma's.
+_READY_REPLIES: Final = (
+    "Necesito ver el video",
+    "No se distingue en las fotos",
+    "Estoy de acuerdo",
+)
 
 
 def _line_of(listed: Listed) -> SequenceLine:
@@ -749,6 +768,15 @@ class _FieldRow(NamedTuple):
         # A field that is Final, or that waits in the review queue for the experts, needs no more
         # answers from annotators (UC-06 main.2, D-692, D-731).
         return self.state is FieldState.FINAL or self.waiting
+
+
+@dataclass(frozen=True, slots=True)
+class _ConversationRead:
+    """A sequence's messages, the person who reads them and what she reads of each field (UC-45)."""
+
+    reader: ConversationReader
+    readability: Readability
+    messages: list[MessageEntry]
 
 
 @dataclass(frozen=True)
@@ -3420,7 +3448,14 @@ class Annotation:
             reads_after_answering: true while an expert or specialist has not answered the field, so
                 she reads the message once she has (UC-45 V1.1; D-275, D-934).
         """
-        raise NotImplementedError
+        del author  # The local API's enforcement point has identified her (D-190).
+        people = self._need(self._people, "the people view")
+        a_field = self._find_field_of_the_conversation(sequence, field)
+        roles = people.get_person(person).roles_in_force
+        asked = Role.EXPERT in roles or Role.SPECIALIST in roles
+        if not asked or a_field.answered_by(person):
+            return None
+        return AddresseeNotice(person=people.display_name_of(person), reads_after_answering=True)
 
     def get_adjacent_doubtful_field(
         self, member: PersonId, field_of_a_sequence: FieldOfASequenceId, direction: Direction
@@ -4441,9 +4476,32 @@ class Annotation:
                 (UC-45 V8.1).
 
         Raises:
-            ConversationNotReadable: She may not read any message of the sequence (UC-45 E1).
+            ConversationNotReadable: She may read no message of the sequence and is no
+                coordinator (UC-45 E1). A coordinator learns how many each hidden field holds
+                (UC-45 V8.1).
         """
-        raise NotImplementedError
+        read = self._read_conversation(member, sequence)
+        # A coordinator is never refused, since UC-45 V8.1 asks PACHA to say how many messages each
+        # hidden field holds, so that she can choose to show them.
+        if not (read.readability.reads_some_field or read.reader.is_coordinator):
+            message = (
+                f"{member} may not read this conversation: it belongs to experts, specialists and"
+                " coordinators, and an expert or a specialist reads the messages about a field only"
+                " after answering it"
+            )
+            raise ConversationNotReadable(message)
+        counted = [entry for entry in read.messages if entry.counted]
+        shown = [entry for entry in counted if read.readability.shows(entry.field)]
+        held = Counter(entry.field for entry in counted)
+        # An annotator who only annotates never learns what was said about other fields (D-275).
+        hidden = read.readability.hidden_fields if read.reader.is_member_of_the_conversation else []
+        return ConversationView(
+            sequence=self._heading_of(sequence, with_locality=read.reader.is_coordinator),
+            messages=tuple(self._conversation_message(member, entry) for entry in shown),
+            hidden_message_counts=tuple(
+                HiddenMessageCount(field=str(field), messages=held[field]) for field in hidden
+            ),
+        )
 
     def get_counted_calibration(self, coordinator: PersonId) -> CalibrationEntry:
         """Returns the calibration that the consensus rule counts now, with who saved it and when.
@@ -5280,7 +5338,16 @@ class Annotation:
             waiting_to_be_sent: true while the message record has no verdict of arrival yet;
                 communication state outside the conceptual model.
         """
-        raise NotImplementedError
+        # A person who wrote no message here broke P3, which the refusal answers.
+        mine = [
+            entry
+            for entry in ConversationRows(self._own.connection).messages_of(sequence)
+            if entry.author == author
+        ]
+        if not mine:
+            message = f"{author} wrote no message on sequence {sequence}"
+            raise UnknownIdentifierError(message)
+        return self._conversation_message(author, mine[-1])
 
     def get_latest_prioritised_set(self, expert: PersonId) -> PrioritisedSetSummary:
         """Returns the prioritised set that the expert released last.
@@ -5417,7 +5484,19 @@ class Annotation:
             waiting_to_be_sent: true while the message record has no verdict of arrival yet;
                 communication state outside the conceptual model.
         """
-        raise NotImplementedError
+        entry = ConversationRows(self._own.connection).message(message)
+        if entry is None:
+            text = f"no message {message} exists"
+            raise UnknownIdentifierError(text)
+        read = self._read_conversation(member, entry.sequence)
+        # Her own words reveal nothing to her, whatever the field's state.
+        readable_to_her = entry.author == member or (
+            entry.counted and read.readability.shows(entry.field)
+        )
+        if not (read.reader.roles and readable_to_her):
+            text = f"{member} may not read message {message}"
+            raise ConversationNotReadable(text)
+        return self._conversation_message(member, entry)
 
     def get_name_holder(
         self, member: PersonId, name: str, field: ObservationFieldId | None
@@ -5935,7 +6014,14 @@ class Annotation:
                 Final; a specialist not escalated to or named; a restricted field not seen; inactive
                 or access ended (UC-45 E3.1; D-270, D-504, D-955).
         """
-        raise NotImplementedError
+        del author  # The local API's enforcement point has identified her (D-190).
+        people = self._need(self._people, "the people view")
+        a_field = self._find_field_of_the_conversation(sequence, field)
+        barrier = a_field.reading_barrier_for(person, people.get_person(person))
+        if barrier is None:
+            message = f"{person} may read the messages about the field, so nothing stops her"
+            raise InvalidInputError(_PERSON_INPUT, message)
+        return ReadingBarrier(person=people.display_name_of(person), reason=barrier)
 
     def get_removal_summary(
         self, member: PersonId, field: ObservationFieldId, value: FieldValueId | None
@@ -7207,7 +7293,7 @@ class Annotation:
             station_code: the station code of the sequence's deployment, through the Field register
                 view (BC4, D-1038).
         """
-        raise NotImplementedError
+        return self._flagged_doubts(annotator, replied=True)
 
     def list_answered_sequences(
         self, member: PersonId, request: InferenceRequest
@@ -8893,7 +8979,20 @@ class Annotation:
             sequence: A sequence with this identifier exists (UC-45 V9.2).
             field: An observation field with this identifier exists (UC-45 V9.2).
         """
-        raise NotImplementedError
+        del author  # The local API's enforcement point has identified her (D-190).
+        people = self._need(self._people, "the people view")
+        a_field = self._find_field_of_the_conversation(sequence, field)
+        # The barrier is the one that write_message refuses an addressee by, so the list offers
+        # exactly the people whom she can name (UC-45 V9.2, E3).
+        return sorted(
+            people.display_name_of(active.person)
+            for active in people.get_active_people()
+            if a_field.reading_barrier_for(
+                active.person,
+                PersonReading(status=PersonStatus.ACTIVE, roles_in_force=active.roles_in_force),
+            )
+            is None
+        )
 
     def list_person_answers(
         self, coordinator: PersonId, person: PersonId, assignment: AssignmentId | None
@@ -8987,7 +9086,8 @@ class Annotation:
             text: the short reply, such as «I need to see the clip» (UC-45 V6.1); the sources give
                 no model element that keeps the list, so ReadyReplies is a design constant.
         """
-        raise NotImplementedError
+        del author  # The replies are the same for everybody who writes (UC-45 V6).
+        return self._ready_replies()
 
     def list_refused_fields(
         self, member: PersonId, fields_of_a_sequence: set[FieldOfASequenceId], holder: PersonId
@@ -9534,7 +9634,7 @@ class Annotation:
             station_code: the station code of the sequence's deployment, through the Field register
                 view (BC4, D-1038).
         """
-        raise NotImplementedError
+        return self._flagged_doubts(annotator, replied=False)
 
     def list_waiting_sequences(
         self, coordinator: PersonId, batch: BatchId
@@ -14792,6 +14892,88 @@ class Annotation:
             rank=reads.rank_of(row.values),
         )
 
+    def _read_conversation(self, member: PersonId, sequence: SequenceId) -> _ConversationRead:
+        """Read a sequence's messages with what the member reads of each of its fields."""
+        reading = self._need(self._people, "the people view").get_person(member)
+        roles = reading.roles_in_force if reading.status is PersonStatus.ACTIVE else set()
+        reader = ConversationReader(person=member, roles=frozenset(roles))
+        rows = ConversationRows(self._own.connection)
+        messages = rows.messages_of(sequence)
+        still_to_answer = reader.is_coordinator and sequence in self._still_to_answer(
+            member, reader.roles
+        )
+        by_field: dict[ObservationFieldId, ConversationAccess] = {}
+        for field in rows.fields_of(sequence):
+            # The row that open_field_messages acts on, with the holders of every row, since a
+            # message about a field names no animal.
+            meeting_row = self._find_field_of_the_conversation(sequence, field)
+            standing = MeetingRowStanding(
+                final=meeting_row.state is FieldState.FINAL,
+                shown_by_her=meeting_row.was_shown_by(member),
+                still_to_answer=still_to_answer,
+            )
+            by_field[field] = access_to(reader, meeting_row.conversation_holders(), standing)
+        replied = frozenset(entry.field for entry in messages if entry.counted and entry.is_reply)
+        return _ConversationRead(reader, Readability(by_field, replied), messages)
+
+    def _conversation_message(self, member: PersonId, entry: MessageEntry) -> MessageView:
+        """Give one message as the conversation's screen shows it to a member (UC-45)."""
+        people = self._need(self._people, "the people view")
+        return MessageView(
+            message=entry.message,
+            author=people.display_name_of(entry.author),
+            author_role=entry.role,
+            written_at=entry.written_at,
+            field=entry.field_name,
+            text=entry.text,
+            text_erased=entry.erased,
+            reference=entry.reference,
+            addressed_to_me=entry.addressed_to == member,
+            waiting_to_be_sent=entry.waiting,
+        )
+
+    def _heading_of(self, sequence: SequenceId, *, with_locality: bool) -> SequenceHeading:
+        """Give a sequence's station code, date and time, and the locality to a coordinator.
+
+        Only a coordinator reads the locality's name (D-874).
+        """
+        consult = self._need(self._consult, "the reads of Consult sequences")
+        described = consult.describe([sequence])[sequence]
+        locality = consult.place_of(described.deployment).locality_name if with_locality else None
+        return SequenceHeading(
+            station_code=self._reads.station_code_of(described.deployment),
+            date=described.captured_at.date(),
+            time=described.captured_at.time(),
+            locality_name=locality or None,
+        )
+
+    def _flagged_doubts(self, annotator: PersonId, *, replied: bool) -> list[FlaggedDoubt]:
+        """List the Final fields she flagged: those with a reply, or those with none (UC-45 V3, E5).
+
+        A field that she may no longer read is left out, since PACHA would refuse to open it
+        (D-955).
+        """
+        reading = self._need(self._people, "the people view").get_person(annotator)
+        found = [
+            flagged
+            for flagged in ConversationRows(self._own.connection).flagged_final_fields(annotator)
+            if flagged.replied is replied and may_answer(flagged.readers, reading.roles_in_force)
+        ]
+        if not found:
+            return []
+        consult = self._need(self._consult, "the reads of Consult sequences")
+        described = consult.describe({flagged.sequence for flagged in found})
+        doubts = [
+            FlaggedDoubt(
+                sequence=flagged.sequence,
+                # A field whose record has not arrived has no name yet (D-1091).
+                field=flagged.field_name or "",
+                station_code=self._reads.station_code_of(described[flagged.sequence].deployment),
+            )
+            for flagged in found
+        ]
+        return sorted(doubts, key=lambda each: (each.station_code, str(each.sequence), each.field))
+
     @staticmethod
     def _message_view(people: PeopleReads, member: PersonId, row: MessageRow) -> MessageView:
         """Give one message of the conversation as the screen shows it (UC-45, UC-16 main.4)."""
@@ -15131,7 +15313,7 @@ class Annotation:
     def _find_message(self, message: MessageId) -> Message:
         """Read a message as the module's file holds it, an erased one without its text.
 
-        Steps that call it: erase_message_text 2 and get_message 2.
+        Steps that call it: erase_message_text 2.
 
         Args:
             message: The message.
@@ -15183,7 +15365,8 @@ class Annotation:
         field comes with the people who hold or answered it on every row, since the conversation
         is about the observation field and no one animal.
 
-        Steps that call it: write_message 2 and open_field_messages 2.
+        Steps that call it: write_message 2, open_field_messages 2 and the queries that name a
+        field of a conversation, so that get_conversation judges a field by this same row.
 
         Args:
             sequence: The sequence.
@@ -15753,33 +15936,12 @@ class Annotation:
             raise InvalidInputError(_EXPERT_INPUT, message)
         return latest
 
-    def _find_sequence_fields(self, sequence: SequenceId) -> set[FieldOfASequence]:
-        """Basic query: returns stored data and changes nothing.
-
-        Steps that call it: get_conversation 2.
-        """
-        raise NotImplementedError
-
-    def _find_last_message_of(self, author: PersonId, sequence: SequenceId) -> Message:
-        """Basic query: returns stored data and changes nothing.
-
-        Steps that call it: get_last_message 2.
-        """
-        raise NotImplementedError
-
-    def _find_flagged_answers(self, annotator: PersonId) -> set[domain.Answer]:
-        """Basic query: returns stored data and changes nothing.
-
-        Steps that call it: list_answered_doubts 2 and list_unreplied_final_doubts 2.
-        """
-        raise NotImplementedError
-
     def _ready_replies(self) -> list[ReadyReply]:
-        """Basic query: returns stored data and changes nothing.
+        """Give the short replies that a person may start from and edit (UC-45 V6).
 
         Steps that call it: list_ready_replies 2.
         """
-        raise NotImplementedError
+        return [ReadyReply(text=text) for text in _READY_REPLIES]
 
     def _find_answers_of_sequence(self, sequence: SequenceId) -> set[domain.Answer]:
         """Basic query: returns stored data and changes nothing.

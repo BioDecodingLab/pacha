@@ -72,6 +72,12 @@ def test_a_coordinator_erases_a_text_through_the_core_and_its_row_keeps_the_mark
 
     with _local_api(module_files.folder) as api:
         answer = api.post("/annotation/erase_message_text", json=body, headers=AUTHORIZED)
+        # Media reads the moment of the erasure from Annotation's file, through its view.
+        uncleaned = api.post(
+            "/media/list_backups_not_cleaned",
+            json={"coordinator": str(coordinator), "message": message},
+            headers=AUTHORIZED,
+        )
 
     with closing(sqlite3.connect(module_files.path(Module.ANNOTATION))) as annotation:
         row = annotation.execute(
@@ -81,6 +87,7 @@ def test_a_coordinator_erases_a_text_through_the_core_and_its_row_keeps_the_mark
     with RecordOutbox(module_files.folder / OUTBOX_FILE, OneFolder(SHARED_FOLDER)) as outbox:
         waiting = [record.type for record in outbox.records_for(SHARED_FOLDER)]
     assert answer.status_code == 204
+    assert (uncleaned.status_code, uncleaned.json()) == (200, [])
     assert row == (None, 1, "expert")
     assert erasures == [(message, "a phone number")]
     assert waiting == ["MessageErasure"]

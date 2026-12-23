@@ -431,6 +431,14 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         "so the row keeps the verdict that the arrival check gave",
         (flag("counted", "bool: 0 once the arrival check refused it"),),
     ),
+    # A message written without a connection waits in the outbox, and its author's screen says
+    # «por enviar» until it arrives (UC-45 E2).
+    Addition(
+        "message",
+        "D-370 and D-1091: the row of a message keeps whether its record arrived, so the "
+        "conversation says which messages still wait to be sent (UC-45 E2)",
+        (optional("arrived", "INTEGER", "Optional[bool]: 1 once its record arrived"),),
+    ),
     # The draw of the experts' check hashes the arrival stamp of the record that set the check, and
     # each settings record carries the whole check, so the row keeps which record changed it last
     # (UC-47 V6, D-1114).

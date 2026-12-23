@@ -612,7 +612,8 @@ TABLES: Final = Tables(
             '  "escalation" TEXT, -- A103: Escalation\n'
             '  "field_of_a_sequence" TEXT NOT NULL, -- A95: FieldOfASequence\n'
             '  "counted" INTEGER NOT NULL\n'
-            '    CHECK ("counted" IN (0, 1)) -- bool: 0 once the arrival check refused it\n'
+            '    CHECK ("counted" IN (0, 1)), -- bool: 0 once the arrival check refused it\n'
+            '  "arrived" INTEGER -- Optional[bool]: 1 once its record arrived\n'
             ") STRICT"
         ),
         (

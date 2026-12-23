@@ -37,6 +37,7 @@ from pacha.shared_kernel.views import (
     FieldOfASequenceView,
     InferenceRunView,
     MediaView,
+    MessageView,
     OrganisationView,
     OwnerFile,
     SurveyView,
@@ -123,6 +124,7 @@ def media_wiring(parts: ComposedModule) -> MediaService:
             BatchView(OwnerFile.of(parts.folder, Module.ANNOTATION)),
             DatasetVersionView(OwnerFile.of(parts.folder, Module.MODELS)),
             InferenceRunView(OwnerFile.of(parts.folder, Module.MODELS)),
+            MessageView(OwnerFile.of(parts.folder, Module.ANNOTATION)),
         ),
     )
     _add_starts(parts, ports, cloud)
