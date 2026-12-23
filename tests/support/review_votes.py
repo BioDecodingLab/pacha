@@ -11,7 +11,7 @@ import uuid
 from collections.abc import Iterable
 
 from pacha.annotation.consensus.field_states import FieldStates
-from pacha.shared_kernel.enumerations import AnswerKind, FieldKind, FieldReaders, Role
+from pacha.shared_kernel.enumerations import AnswerKind, FieldKind, FieldReaders, Role, TaxonRank
 from pacha.shared_kernel.files import to_column
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
@@ -86,7 +86,7 @@ class ReviewVotes:
         )
 
     def add_genus(self) -> FieldValueId:
-        """Add a value of the species list that names a genus, as a coarser answer takes (D-293).
+        """Add the genus of the batch's species to the list, as a coarser answer names it (D-293).
 
         Returns:
             The value.
@@ -109,6 +109,15 @@ class ReviewVotes:
                 "INSERT INTO species (id, scientific_name, rank, sensitive,"
                 " identified_individually) VALUES (?, 'invented genus', 'genus', 1, 0)",
                 (str(genus),),
+            )
+            # The genus and its species belong to one family, one order and one class.
+            connection.executemany(
+                "INSERT INTO species_taxonomic_group (species, rank, taxonomic_group)"
+                " SELECT id, ?, ? FROM species",
+                [
+                    (rank.value, str(uuid.uuid4()))
+                    for rank in (TaxonRank.FAMILY, TaxonRank.ORDER, TaxonRank.CLASS)
+                ],
             )
         return genus
 

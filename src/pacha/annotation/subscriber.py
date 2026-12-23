@@ -131,6 +131,11 @@ from pacha.annotation.consensus.field_states import (
     ruled_fields,
     versioned_fields,
 )
+from pacha.annotation.consensus.species_list import (
+    fields_answered_in_group,
+    fields_answered_with_taxon,
+    fields_final_at_removed_value,
+)
 from pacha.annotation.conversation_records import (
     CONVERSATION_TABLES,
     MESSAGE_ERASURE,
@@ -1497,6 +1502,12 @@ JUDGED: Final[Mapping[str, tuple[HandlerFactory[OwnFile], TouchedFields]]] = Map
         # A merge, and its undoing, send the answers that name the absorbed code to the code kept
         # and back, so the individual fields they vote on are judged again (UC-49 V1.1, V5.2).
         MERGE: (MergeHandler, merged_fields),
+        # A genus that joins the species list names the fields that are Final at it (D-293).
+        SPECIES: (FieldValueHandler, fields_answered_with_taxon),
+        # A deleted genus names them no more, and a family that arrives after its species gives
+        # the vote its name (UC-43 Delete, D-1091).
+        FIELD_VALUE: (FieldValueHandler, fields_final_at_removed_value),
+        TaxonomicGroup.record_type: (TaxonomicGroupHandler, fields_answered_in_group),
     }
 )
 
@@ -1587,12 +1598,9 @@ HANDLERS: Final[Mapping[str, HandlerFactory[OwnFile]]] = MappingProxyType(
         REFERENCE_PHOTO: ReferencePhotoHandler,
         CHARACTERISTIC: CharacteristicHandler,
         OBSERVATION_FIELD: ObservationFieldHandler,
-        FIELD_VALUE: FieldValueHandler,
-        SPECIES: FieldValueHandler,
         NUMBER_FIELD_SETTING: SettingHandler,
         FIELD_CONSENSUS_SETTING: SettingHandler,
         SPECIES_CONSENSUS_SETTING: SettingHandler,
-        TaxonomicGroup.record_type: TaxonomicGroupHandler,
         ThreatCategoryProposal.record_type: ThreatCategoryProposalHandler,
         TRACK: TrackHandler,
         BOUNDING_BOX: BoundingBoxHandler,
@@ -1642,6 +1650,7 @@ REBUILT: Final[Mapping[str, DerivedRows]] = MappingProxyType(
                 # Only the judge writes these values, and it writes them again as each field's
                 # answers replay, so a replay may clear them (C52 of D-1079).
                 "field_of_a_sequence_final_values",
+                "field_of_a_sequence_final_ranks",
                 "field_of_a_sequence_values_ahead",
                 # The consensus rule derives the review queue with each field's state (D-265).
                 "review_queue_entry",

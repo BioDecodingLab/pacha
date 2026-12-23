@@ -15,12 +15,8 @@ from hypothesis import strategies as st
 
 from pacha.annotation.consensus.draw import DRAW_SCALE, draw, draw_text, notary_form
 from pacha.annotation.consensus.experts import ExpertsOnHand
-from pacha.annotation.consensus.judgement import (
-    FieldHistory,
-    FieldJudgement,
-    Spell,
-    judge,
-)
+from pacha.annotation.consensus.history import FieldHistory, Spell
+from pacha.annotation.consensus.judgement import FieldJudgement, judge
 from pacha.annotation.consensus.review_queue import (
     DrawnField,
     DrawShares,

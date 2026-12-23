@@ -25,6 +25,7 @@ from pydantic import JsonValue
 
 from pacha.annotation.consensus.draw import draw
 from pacha.annotation.consensus.rule import MILLIONTHS, fixed_points
+from pacha.annotation.consensus.taxa import shared_group
 from pacha.annotation.defaults import RULE_PARAMETERS, RuleValues
 from pacha.annotation.errors import FieldNoLongerHeld
 from pacha.annotation.field_rules import (
@@ -33,6 +34,7 @@ from pacha.annotation.field_rules import (
     TextPurpose,
     definition_of,
     finest_group,
+    groups_of,
     is_given,
     most_threatened,
     rank_of,
@@ -1182,20 +1184,6 @@ def _proposed(
         blind=blind,
         priority=_best_rank(chunk),
     )
-
-
-def shared_group[Group](groups: Iterable[Group | None]) -> Group | None:
-    """Give the one species group that holds every species named (UC-06 V5).
-
-    Args:
-        groups: The group of each species named, None for a species that stands in none.
-
-    Returns:
-        The group, or None when nothing is named, a species stands in no group or the species
-        stand in two groups.
-    """
-    found = set(groups)
-    return found.pop() if len(found) == 1 else None
 
 
 _REVIEW_CRITERIA: Final = frozenset(
@@ -3692,8 +3680,9 @@ class ObservationField:
         """Create one value of this field for each row of the draft, in the order of the rows.
 
         The species field takes a Species for each row, with the scientific name that the row
-        gives and the rank that the name shows (UC-43 V2, Q2, Q6, Q7). The species joins the group
-        of its family, else of its order, else of its class, when ``groups`` holds that group. A
+        gives and the rank that the row shows (UC-43 V2, Q2, Q6, Q7). The species joins the groups
+        of its family, its order and its class that ``groups`` holds (A196), and its
+        ``taxonomic_group`` is the finest group that the row names. A
         caller that gives no groups adds species that join none, since the groups enter with a
         table's import (D-768).
 
@@ -3730,6 +3719,7 @@ class ObservationField:
                 self, name, definition, row.camtrap_term, added_at, position=position
             )
         scientific_name = " ".join((row.scientific_name or "").split())
+        named = groups_of(row)
         group = finest_group(row)
         return Species.create(
             self,
@@ -3737,11 +3727,12 @@ class ObservationField:
             definition,
             row.camtrap_term,
             scientific_name,
-            rank_of(scientific_name),
+            rank_of(scientific_name, named),
             row.feeding_guild,
             None if group is None else groups.get(group.key),
             added_at,
             position=position,
+            groups={each.rank: groups[each.key] for each in named if each.key in groups},
         )
 
     def circle_through(self, depends_on: set[ObservationFieldId]) -> "list[ObservationField]":
@@ -9090,10 +9081,13 @@ class Species(FieldValue):
 
     Attributes:
         scientific_name: The taxon's scientific name, which no other species holds (UC-43 E1).
-        rank: The rank that the name shows: species or genus (UC-43 V2).
+        rank: The rank that its row shows: species or genus, or the family, order or class whose
+            name it repeats (UC-43 V2).
         feeding_guild: The species' feeding guild, or None.
-        taxonomic_group: The group of its family, order or class, or None while it joins none
-            (A196).
+        taxonomic_group: The finest group that its row names, of its family, order or class, or
+            None while it joins none (A196).
+        groups: The group of each rank above the genus that the list gives it (A196), by which
+            its answers count at that rank (D-293).
         sensitive: Whether the species is on the organisation's sensitive list; a coordinator
             decides it in UC-37, so a new species is not.
         identified_individually: Whether the organisation tells its animals apart.
@@ -9105,6 +9099,7 @@ class Species(FieldValue):
     rank: TaxonRank
     feeding_guild: str | None = None
     taxonomic_group: TaxonomicGroupId | None = None
+    groups: Mapping[TaxonRank, TaxonomicGroupId] = MappingProxyType({})
     sensitive: bool = False
     identified_individually: bool = False
 
@@ -9122,6 +9117,7 @@ class Species(FieldValue):
         added_at: dt.datetime,
         *,
         position: int,
+        groups: Mapping[TaxonRank, TaxonomicGroupId] = MappingProxyType({}),
     ) -> Self:
         """Create version 1 of a new species of the species field, which the actor added.
 
@@ -9134,11 +9130,12 @@ class Species(FieldValue):
             definition: Its one-line definition, or None.
             camtrap_term: The Camtrap DP term it exports as, or None.
             scientific_name: Its scientific name.
-            rank: The rank that the name shows.
+            rank: The rank that its row shows.
             feeding_guild: Its feeding guild, or None.
-            taxonomic_group: The group of its family, order or class, or None.
+            taxonomic_group: The finest group that its row names, or None.
             added_at: The trusted time of the act, which starts the new identifier (D-580).
             position: Its place in the field's list, from 0.
+            groups: The group of each rank above the genus that its row names.
 
         Returns:
             The species' first version, whose record is the species itself.
@@ -9157,13 +9154,14 @@ class Species(FieldValue):
             rank=rank,
             feeding_guild=feeding_guild or None,
             taxonomic_group=taxonomic_group,
+            groups=groups,
         )
 
     def body(self) -> dict[str, JsonValue]:
         """Write the version as the body of its record: the whole value and its taxon.
 
         Returns:
-            The body of the value, with its scientific name, rank, feeding guild and group.
+            The body of the value, with its scientific name, rank, feeding guild and groups.
         """
         return {
             **super().body(),
@@ -9171,6 +9169,7 @@ class Species(FieldValue):
             "rank": self.rank.value,
             "feeding_guild": self.feeding_guild,
             "taxonomic_group": None if self.taxonomic_group is None else str(self.taxonomic_group),
+            "taxonomic_groups": {rank.value: str(group) for rank, group in self.groups.items()},
         }
 
     def propose(

@@ -15,6 +15,9 @@ expert counting as two. The following cases change what the rule demands:
   disputed, until an expert answers (D-247).
 - An annotator's unknown holds the field as a flag does, and an expert's unknown is a vote, so
   two experts' unknown make the field Final as unknown (D-564, D-748).
+- A species field votes at each rank of the taxonomy and becomes Final at the accepted rank of its
+  species group or finer (D-293, D-294, pacha.annotation.consensus.ranks). An answer coarser than
+  that rank holds the finer ranks for an expert as a flag does (UC-02 V3).
 - While the organisation has no active expert, the expert that a flag or a sensitive species
   needs is waived, and the field needs the sensitive target alone (D-273). The waiver is judged
   with the experts on hand when each answer arrived, and a field made Final under it stays Final
@@ -37,13 +40,39 @@ them at the second and third evidence levels: Final fields with the fields an ex
 and every human answer.
 """
 
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from typing import Final
 
-from pacha.annotation.consensus.demand import Demand, ExpertsDemand, Mix
+from pacha.annotation.consensus.cases import (
+    NO_WAIVER,
+    NOTHING_NEEDED,
+    Case,
+    Need,
+    Waiver,
+    names_sensitive_species,
+)
+from pacha.annotation.consensus.demand import ExpertsDemand, Mix
 from pacha.annotation.consensus.experts import ExpertsOnHand
+from pacha.annotation.consensus.history import (
+    NO_HISTORY,
+    FieldHistory,
+    FinerRankWait,
+    Waits,
+    latest_spell,
+)
+from pacha.annotation.consensus.ranks import (
+    FinalRank,
+    RankVote,
+    agrees_with,
+    annotators_agreeing,
+    answers_disagree,
+    complete_answer_leaves_species_open,
+    final_ranks,
+    rank_asked,
+    rank_votes,
+)
 from pacha.annotation.consensus.rule import (
     EXPERT_ROLES,
     CountedAnswer,
@@ -58,10 +87,14 @@ from pacha.annotation.consensus.rule import (
     contest_of,
     current,
     deciding_options,
-    value_option,
+)
+from pacha.annotation.consensus.taxa import (
+    NO_ACCEPTED_RANKS,
+    AcceptedRanks,
+    SpeciesList,
 )
 from pacha.annotation.merges import OptionMove, Sent, follow_merges, sent_after
-from pacha.shared_kernel.enumerations import AnswerKind, FieldKind, FieldState, FinalKind, Role
+from pacha.shared_kernel.enumerations import AnswerKind, FieldState, FinalKind, TaxonRank
 from pacha.shared_kernel.identifiers import FieldValueId, ObservationId
 from pacha.shared_kernel.values import ArrivalKey
 
@@ -90,45 +123,6 @@ class Detector:
 
 
 @dataclass(frozen=True)
-class Spell:
-    """The latest stretch of a field's arrivals during which it waited for an expert for one reason.
-
-    Attributes:
-        since: The arrival at which the stretch began.
-        holds: Whether the field still waits after the last arrival.
-    """
-
-    since: ArrivalKey
-    holds: bool
-
-
-@dataclass(frozen=True)
-class FieldHistory:
-    """What the review queue reads of a field's arrivals, in the order every computer shares.
-
-    Attributes:
-        final_since: The arrival at which the field last became Final, or None while it is
-            not Final. The draw of the random check reads it (D-1085).
-        flag: The latest spell in which a flag made the field wait for an expert, or None. The
-            field waits while a flag stands and the field is not Final, even after an expert
-            answered it (UC-06 V5), and while it stays Final under the waiver of the flag's
-            expert, until an expert's or a specialist's answer arrives (D-251, D-273).
-        sensitive: The latest spell in which a sensitive species' species made the field wait
-            for the experts, or None. The field waits once the annotators who agree on it sent
-            it to them (D-944), and while it stays Final under the waiver of the experts
-            (D-273, UC-16 pre).
-    """
-
-    final_since: ArrivalKey | None = None
-    flag: Spell | None = None
-    sensitive: Spell | None = None
-
-
-NO_HISTORY: Final = FieldHistory()
-"""The history of a field with no arrival."""
-
-
-@dataclass(frozen=True)
 class FieldJudgement:  # pylint: disable=too-many-instance-attributes  # The derived attributes.
     """The state that the rule derives for one field of a sequence, with its derived attributes.
 
@@ -137,21 +131,26 @@ class FieldJudgement:  # pylint: disable=too-many-instance-attributes  # The der
         final_kind: How the field is Final, or None while it is not.
         final_number: The number that a Final number field reached, or None.
         lead: How far the leading option leads the next one. A field that takes several values
-            gives the smallest lead among its values.
+            gives the smallest lead among its values. A species field that is not Final gives
+            the lead at the coarsest rank that would make it Final, and a Final one the lead at
+            its settled rank.
         answers_still_needed: How many more agreeing answers the rule needs.
         superseded: The answers that their author's own newer answer replaced (D-241).
         needs_another_expert: Whether the field waits for an expert and no expert on hand may
             answer it (D-914, D-941).
-        final_under_waiver: Whether it became Final under the waiver of an absent expert and
-            no expert has answered it since (D-273, D-947).
+        final_under_waiver: Whether it became Final, or Final at its settled rank, under the
+            waiver of an absent expert and no expert has answered it since (D-273, D-947).
         names_sensitive_species: Whether any current answer names a sensitive species (D-948).
         disputed_blank: Whether it is Final as blank and an animal answer or a detector's box
             that arrived later disputes it (D-247, D-277).
         final_values: The values that a Final field reached (A84): its one value, or each value
             that its vote found present in a field that takes several (D-688). A number field
-            keeps its number instead, and a field Final as not visible or unknown has none.
+            keeps its number instead, and a field Final as not visible or unknown has none. A
+            species field gives the value of its settled rank, and none when the list holds only
+            finer values of that taxon; `final_ranks` then names it.
         final_blank: Whether it is Final as blank, which the blank sweep draws from (D-277).
-        history: When it became Final and when a flag or a sensitive species called an expert.
+        history: When it became Final and when a flag, a sensitive species or answers that agree
+            only on a coarser rank called an expert.
         more_annotators: The further agreeing annotators that the field takes before it becomes
             Final or goes to the experts (D-541). A hold by a flag, an annotator's unknown or a
             disputed blank leaves 0, and so do a leading expert's unknown and a sensitive
@@ -164,8 +163,10 @@ class FieldJudgement:  # pylint: disable=too-many-instance-attributes  # The der
         values_ahead: The values that the vote of a field that is not Final puts ahead, which
             an export at the second and third evidence levels takes (D-530). A field of one value
             carries its leader, and a field that takes several carries each value whose present
-            leads its absent (D-688). A tie, a leading not visible or unknown, and a Final field
-            carry none; a Final field keeps its final values instead.
+            leads its absent (D-688). A species field carries the leader of the finest rank whose
+            vote leads with a value of the list. Once a rank is Final, only a leader that agrees
+            with its taxon counts, since the ranks nest (D-293). A tie, a leading not visible or
+            unknown, and a Final field carry none; a Final field keeps its final values instead.
         number_ahead: The number that leads the vote of a number field that is not Final, read
             as `final_number` is read for a Final field (D-530). None means one of five cases: a
             tie among the numbers or between numbers and not visible, a leading not visible or
@@ -175,6 +176,8 @@ class FieldJudgement:  # pylint: disable=too-many-instance-attributes  # The der
         options: What each option of the contest that holds the field's lead back received, the
             leading option first, which UC-16 shows after an answer (main.4). The vote that
             decides the field adds them, so the screen never sums the points again (D-1046).
+        final_ranks: The ranks at which a species field is Final, the settled rank first (D-293,
+            D-702). An Open field has them too, once a rank coarser than PACHA asks is Final.
     """
 
     state: FieldState
@@ -196,6 +199,7 @@ class FieldJudgement:  # pylint: disable=too-many-instance-attributes  # The der
     number_ahead: float | None = None
     mixes: tuple[Mix, ...] = ()
     options: tuple[OptionVote, ...] = ()
+    final_ranks: tuple[FinalRank, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -206,10 +210,13 @@ class RuleVersion:
         rule: Its parameters, in points of the vote.
         sensitive_values: The values of the field that it marks as sensitive species, which
             ask the stricter rule (D-696, D-948).
+        accepted_ranks: The accepted rank that it gives each species group, at which PACHA stops
+            asking (D-294, D-702).
     """
 
     rule: Rule
     sensitive_values: frozenset[FieldValueId] = frozenset()
+    accepted_ranks: AcceptedRanks = NO_ACCEPTED_RANKS
 
 
 @dataclass(frozen=True)
@@ -240,70 +247,35 @@ class RuleVersions:
 
 
 @dataclass(frozen=True)
-class _Waiver:
-    """Which experts the rule waives for one reading, from the experts on hand (D-273)."""
-
-    flag: bool
-    sensitive: bool
-
-    @classmethod
-    def at(cls, on_hand: ExpertsOnHand | None) -> "_Waiver":
-        """Read which experts the people on hand waive.
-
-        Args:
-            on_hand: The experts and specialists on hand, or None when PACHA does not know them.
-
-        Returns:
-            The waiver; PACHA waives nothing where it does not know who was on hand.
-        """
-        if on_hand is None:
-            return _NO_WAIVER
-        return cls(flag=on_hand.waive_flag(), sensitive=on_hand.waive_sensitive())
-
-
-_NO_WAIVER: Final = _Waiver(flag=False, sensitive=False)
-
-
-@dataclass(frozen=True)
-class _Need:
-    """What one reading of a field still needs if every next answer agrees with its leader.
-
-    Attributes:
-        answers: The fewest further agreeing answers, whatever their roles.
-        annotators: The further agreeing annotators that an annotation batch takes.
-        experts: The further agreeing experts or specialists that a review batch takes.
-        mixes: The mixes of experts and annotators that each make the field Final, which the
-            review screen names without naming the value they would agree on (UC-16 main.2).
-    """
-
-    answers: int
-    annotators: int
-    experts: int
-    mixes: tuple[Mix, ...] = ()
-
-
-_NOTHING_NEEDED: Final = _Need(answers=0, annotators=0, experts=0)
-
-
-@dataclass(frozen=True)
 class _Weighing:  # pylint: disable=too-many-instance-attributes  # Each part a reading derives.
     """One reading of a field's current answers under one waiver.
 
     Its number and values are those that the vote puts ahead. A Final reading becomes Final with
-    them, and a reading that is not Final gives those of each leader that is not tied (D-530).
+    them, and a reading that is not Final gives those of each leader that is not tied (D-530). A
+    flag, or an answer coarser than PACHA asks, marks a reading that is not Final as flagged, and
+    the flag stands while the rule does not waive its expert.
     """
 
     final_kind: FinalKind | None
     number: float | None
     lead: Points
-    need: _Need
+    need: Need
     waits_for_expert: bool
     final_blank: bool
     disputed: bool
     values: frozenset[FieldValueId] = frozenset()
+    flagged: bool = False
     flag_stands: bool = False
+    several_taxa: bool = False
+    coarser_answer: bool = False
     sent_to_experts: bool = False
     options: tuple[OptionVote, ...] = ()
+    final_ranks: tuple[FinalRank, ...] = ()
+
+    @property
+    def settled_rank(self) -> TaxonRank | None:
+        """The finest rank that is Final, or None where no rank is (D-293)."""
+        return self.final_ranks[0].rank if self.final_ranks else None
 
 
 @dataclass(frozen=True)
@@ -316,12 +288,12 @@ class _Ground:
     """
 
     weighing: _Weighing
-    waived: _Waiver
+    waived: Waiver
 
     @property
     def under_waiver(self) -> bool:
         """Whether the reading was Final only under the waiver of an absent expert."""
-        return self.waived != _NO_WAIVER
+        return self.waived != NO_WAIVER
 
     def after(self, reading: _Weighing) -> "_Ground | None":
         """Tell whether the ground still stands after a reading that is not Final.
@@ -339,6 +311,26 @@ class _Ground:
         if self.under_waiver or (self.weighing.final_blank and reading.disputed):
             return self
         return None
+
+    def holds_finer_rank_than(self, reading: _Weighing) -> bool:
+        """Tell whether a reading reaches only a coarser rank of what the waiver made Final.
+
+        A species made Final under the waiver stays Final until an expert answers it (D-947). A
+        later reading may find only its genus Final, as when an annotator answers after an expert
+        joined and the hold of a coarser answer returns to the species.
+
+        Args:
+            reading: The reading of the answers that had arrived by a later arrival.
+
+        Returns:
+            True when the ground stands under the waiver, and the finest rank that is Final in
+            the reading is a rank above the settled rank of the ground with the same taxon.
+        """
+        return (
+            self.under_waiver
+            and bool(reading.final_ranks)
+            and reading.final_ranks[0] in self.weighing.final_ranks[1:]
+        )
 
 
 @dataclass(frozen=True)
@@ -358,9 +350,9 @@ class _Arrived:
     sent: Sent = ()
 
     @property
-    def waiver(self) -> _Waiver:
+    def waiver(self) -> Waiver:
         """The waiver of this reading, which the newest answer's experts on hand decide (D-947)."""
-        return _Waiver.at(self.given[-1].on_hand if self.given else None)
+        return Waiver.at(self.given[-1].on_hand if self.given else None)
 
 
 _NOTHING_ARRIVED: Final = _Arrived((), boxed=False, expert_answered=False)
@@ -381,12 +373,128 @@ NOTHING_DETECTED: Final = Detector()
 
 
 @dataclass(frozen=True)
+class _Reading:
+    """What one reading of a field reads beside its vote: the current answers, rule and waiver.
+
+    Attributes:
+        kept: The current answers.
+        shape: The observation field, with the marks of the version in force.
+        rule: The parameters of the version in force.
+        waiver: The experts that the reading waives.
+        boxed: Whether a box of the detector on the field's sequence had arrived.
+        agreed: The most annotators who agree on one taxon where PACHA stops asking about it,
+            whatever leads; 0 on a field without ranks, whose leader alone counts.
+    """
+
+    kept: Sequence[CountedAnswer]
+    shape: FieldShape
+    rule: Rule
+    waiver: Waiver
+    boxed: bool
+    agreed: int = 0
+
+    def of_contests(
+        self, standings: Sequence[Standing], rank: TaxonRank = TaxonRank.SPECIES
+    ) -> _Weighing:
+        """Tell whether the standings of a field, or of one rank of it, meet the rule.
+
+        Args:
+            standings: The standings of the contests, the leading contest first.
+            rank: The rank of a species field that the standing is of; a field without ranks
+                ignores it.
+
+        Returns:
+            The reading.
+        """
+        rule, waiver = self.rule, self.waiver
+        leader = standings[0].option
+        case = Case.of(self.kept, self.shape, leader, waiver, boxed=self.boxed, rank=rank)
+        demand = case.demand(rule, waiver)
+        lead = Points(min(standing.lead for standing in standings))
+        # A field with no vote has no person who agrees, and the rule asks for one at least.
+        if not case.hold and all(demand.met_by(standing) for standing in standings):
+            number = next((s.number for s in standings if s.number is not None), None)
+            return _Weighing(
+                _final_kind(leader),
+                number,
+                lead,
+                need=NOTHING_NEEDED,
+                waits_for_expert=False,
+                final_blank=case.blank_leads,
+                disputed=case.disputed,
+                # Each standing names the values of its leading option, so together they hold
+                # the one value, or each value found present (A84, D-688).
+                values=frozenset(value for standing in standings for value in standing.values),
+                options=deciding_options(standings),
+            )
+        # Only experts' unknown answers vote for unknown, so a leading unknown waits for an
+        # expert (D-914). A sensitive species waits only while no expert agrees on the leader,
+        # since annotators may then finish it beside her (D-741).
+        waits = (
+            case.hold
+            or (demand.experts is not None and demand.experts.waits_for_expert(standings[0]))
+            or leader == AnswerKind.UNKNOWN.value
+        )
+        number, values = _ahead(standings)
+        sent = _sent_to_experts(demand.experts, standings[0], self.agreed)
+        need = case.need(demand, rule, standings)
+        return _Weighing(
+            None,
+            number,
+            lead,
+            # Annotators add nothing to a sensitive species that is with the experts (D-944).
+            replace(need, annotators=0) if sent else need,
+            waits_for_expert=waits,
+            final_blank=False,
+            disputed=case.disputed,
+            values=values,
+            flagged=case.flagged,
+            flag_stands=case.flagged and not waiver.flag,
+            sent_to_experts=sent,
+            options=deciding_options(standings),
+        )
+
+
+def _across_ranks(
+    readings: Sequence[tuple[RankVote, _Weighing]], species: SpeciesList
+) -> _Weighing:
+    # Each rank becomes Final on its own (D-702), and the settled rank is the finest that is
+    # Final (D-293). The field takes the reading of its settled rank once PACHA stops asking
+    # there (D-294). Until then the field stays Open and shows what the rank asked still needs.
+    # No leader whose family the list leaves out makes a family Final (UC-43 V2).
+    final = [vote for vote, reading in readings if reading.final_kind is not None and vote.placed]
+    ranks = final_ranks(final, species)
+    at_rank = {vote.rank: reading for vote, reading in readings}
+    if final and final[0].suffices:
+        return replace(at_rank[final[0].rank], final_ranks=ranks)
+    shown = at_rank[rank_asked([vote for vote, _ in readings], final)]
+    # An export at the lower evidence levels takes the most precise value that leads, so a field
+    # that only holds answers at the genus still gives the genus (D-530). A species of another
+    # genus may lead while two species split the votes of the genus that is Final. The export
+    # records that genus until its species is Final (D-293), so the species stays out.
+    ahead = (
+        reading.values
+        for _, reading in readings
+        if reading.values and (not ranks or agrees_with(species.lineage_of(reading.values), ranks))
+    )
+    # An answer may leave open a rank finer than the one shown. The field waits for the experts
+    # all the same while that answer stands (UC-06 V5).
+    return replace(
+        shown,
+        values=next(ahead, frozenset()),
+        flagged=any(reading.flagged for _, reading in readings),
+        flag_stands=any(reading.flag_stands for _, reading in readings),
+        final_ranks=ranks,
+    )
+
+
+@dataclass(frozen=True)
 class _Scales:
     """What every reading of one field under one version shares.
 
     Attributes:
         shape: The observation field behind the field of the sequence, with the sensitive
-            values of the version.
+            values and the accepted ranks of the version.
         rule: The version's parameters.
         finding: Whether the detector ran on the sequence and found nothing.
     """
@@ -405,12 +513,17 @@ class _Scales:
             finding: Whether the detector ran on the sequence and found nothing.
 
         Returns:
-            The scales, whose shape marks the species that this version marks sensitive.
+            The scales, whose shape marks the species that this version marks sensitive and holds
+            the ranks that it accepts.
         """
-        marked = replace(shape, sensitive_values=version.sensitive_values)
+        marked = replace(
+            shape,
+            sensitive_values=version.sensitive_values,
+            accepted_ranks=version.accepted_ranks,
+        )
         return cls(marked, version.rule, finding)
 
-    def weigh(self, arrived: _Arrived, waiver: _Waiver) -> _Weighing:
+    def weigh(self, arrived: _Arrived, waiver: Waiver) -> _Weighing:
         """Weigh the current answers that had arrived by one arrival under one waiver.
 
         Args:
@@ -420,52 +533,47 @@ class _Scales:
         Returns:
             The reading.
         """
-        kept, _ = current(arrived.given)
-        votes = [_after_merges(given, arrived.sent) for given in kept if casts_vote(given)]
-        rule = self.rule
-        contest = contest_of(self.shape, votes, _detector_vote(rule, self.finding))
-        standings = contest.standings(votes, rule)
-        leader = standings[0].option
-        case = _Case.of(kept, self.shape, leader, waiver, boxed=arrived.boxed)
-        demand = case.demand(rule, waiver)
-        lead = Points(min(standing.lead for standing in standings))
-        if votes and not case.hold and all(demand.met_by(standing) for standing in standings):
-            number = next((s.number for s in standings if s.number is not None), None)
-            return _Weighing(
-                _final_kind(leader),
-                number,
-                lead,
-                need=_NOTHING_NEEDED,
-                waits_for_expert=False,
-                final_blank=case.blank_leads,
-                disputed=case.disputed,
-                # Each standing names the values of its leading option, so together they hold
-                # the one value, or each value found present (A84, D-688).
-                values=frozenset(value for standing in standings for value in standing.values),
-                options=deciding_options(standings),
+        kept, votes = _voting(arrived)
+        species = self.shape.species
+        if species is not None:
+            accepted = self.shape.accepted_ranks
+            return replace(
+                _across_ranks(self._weigh_ranks(arrived, waiver, species), species),
+                several_taxa=answers_disagree(votes, species, accepted),
+                coarser_answer=complete_answer_leaves_species_open(votes, species, accepted),
             )
-        # Only experts' unknown answers vote for unknown, so a leading unknown waits for an
-        # expert (D-914). A sensitive species waits only while no expert agrees on the leader,
-        # since annotators may then finish it beside her (D-741).
-        waits = (
-            case.hold
-            or (demand.experts is not None and demand.experts.waits_for_expert(standings[0]))
-            or leader == AnswerKind.UNKNOWN.value
-        )
-        number, values = _ahead(standings)
-        return _Weighing(
-            None,
-            number,
-            lead,
-            case.need(demand, rule, standings),
-            waits_for_expert=waits,
-            final_blank=False,
-            disputed=case.disputed,
-            values=values,
-            flag_stands=case.flagged and not waiver.flag,
-            sent_to_experts=_sent_to_experts(demand.experts, standings[0]),
-            options=deciding_options(standings),
-        )
+        contest = contest_of(self.shape, votes, _detector_vote(self.rule, self.finding))
+        reading = _Reading(kept, self.shape, self.rule, waiver, boxed=arrived.boxed)
+        return reading.of_contests(contest.standings(votes, self.rule))
+
+    def weigh_again(self, arrived: _Arrived, ground: _Ground) -> _Weighing:
+        """Weigh the current answers again at the rank at which the field became Final.
+
+        Args:
+            arrived: What had arrived.
+            ground: The ground on which the field stands Final.
+
+        Returns:
+            The reading of the ground's settled rank on a species field with ranks, and of the
+            whole field otherwise.
+        """
+        species, rank = self.shape.species, ground.weighing.settled_rank
+        if species is None or rank is None:
+            return self.weigh(arrived, arrived.waiver)
+        readings = self._weigh_ranks(arrived, arrived.waiver, species)
+        return next(reading for vote, reading in readings if vote.rank is rank)
+
+    def _weigh_ranks(
+        self, arrived: _Arrived, waiver: Waiver, species: SpeciesList
+    ) -> list[tuple[RankVote, _Weighing]]:
+        kept, votes = _voting(arrived)
+        accepted = self.shape.accepted_ranks
+        agreed = annotators_agreeing(votes, species, accepted)
+        reading = _Reading(kept, self.shape, self.rule, waiver, arrived.boxed, agreed)
+        return [
+            (vote, reading.of_contests([vote.standing], vote.rank))
+            for vote in rank_votes(votes, species, accepted, self.rule)
+        ]
 
     def only_under_waiver(self, arrived: _Arrived, reading: _Weighing) -> bool:
         """Tell whether a Final reading needed the waiver of its arrival.
@@ -475,11 +583,12 @@ class _Scales:
             reading: The reading of what had arrived under the arrival's waiver.
 
         Returns:
-            True when the reading is Final and the same answers without the waiver are not.
+            True when the reading is Final and the same answers without the waiver are not, or
+            are Final only at a coarser rank.
         """
-        return self.waived_for(arrived, reading) != _NO_WAIVER
+        return self.waived_for(arrived, reading) != NO_WAIVER
 
-    def waived_for(self, arrived: _Arrived, reading: _Weighing) -> _Waiver:
+    def waived_for(self, arrived: _Arrived, reading: _Weighing) -> Waiver:
         """Name the experts whose waiver a Final reading needed (D-273, D-947).
 
         The review queue tells the two apart: a field made Final under the flag's waiver waits
@@ -491,16 +600,23 @@ class _Scales:
             reading: The reading of what had arrived under the arrival's waiver.
 
         Returns:
-            For each expert, whether the same answers without that expert's waiver are not Final;
-            no waiver for a reading that is not Final.
+            For each expert, whether the same answers without that expert's waiver are not Final,
+            or are Final only at a coarser rank; no waiver for a reading that is not Final.
         """
         waiver = arrived.waiver
         # Without a waiver no reading needs one, which spares two readings of most arrivals.
-        if reading.final_kind is None or waiver == _NO_WAIVER:
-            return _NO_WAIVER
-        return _Waiver(
-            flag=self.weigh(arrived, replace(waiver, flag=False)).final_kind is None,
-            sensitive=self.weigh(arrived, replace(waiver, sensitive=False)).final_kind is None,
+        if reading.final_kind is None or waiver == NO_WAIVER:
+            return NO_WAIVER
+
+        def needed(without: Waiver) -> bool:
+            # A coarser answer holds the species and leaves its genus free, so the genus may be
+            # Final where only the waiver makes the species Final (UC-02 V3).
+            other = self.weigh(arrived, without)
+            return other.final_kind is None or other.settled_rank is not reading.settled_rank
+
+        return Waiver(
+            flag=needed(replace(waiver, flag=False)),
+            sensitive=needed(replace(waiver, sensitive=False)),
         )
 
 
@@ -523,12 +639,13 @@ def _walk(course: Sequence[_Moment]) -> tuple["_Step", ...]:
     """Follow the field through its arrivals and give its reading and ground after each.
 
     An expert's or a specialist's answer ends every ground, since her answer decides the field
-    afresh (D-246, D-947). A Final reading under the waiver starts a ground of the waiver. Any
-    other Final reading is the ground of a disputed blank, unless a ground of the waiver already
-    stands (UC-37 post). The field is Final after an arrival exactly when a ground stands after
-    it, since every Final reading starts or keeps one. A version's or a merge's arrival ends no
-    ground, so a field made Final under the waiver stays Final under a stricter version, or after
-    the undoing of a merge, until an expert answers it (D-947).
+    afresh (D-246, D-947). A Final reading under the waiver starts a ground of the waiver, unless
+    an earlier one holds a finer rank of the same species. Any other Final reading is the ground
+    of a disputed blank, unless a ground of the waiver already stands (UC-37 post). The field is
+    Final after an arrival exactly when a ground stands after it, since every Final reading starts
+    or keeps one. A version's or a merge's arrival ends no ground, so a field made Final under the
+    waiver stays Final under a stricter version, or after the undoing of a merge, until an expert
+    answers it (D-947).
 
     Args:
         course: Each arrival, in arrival order.
@@ -543,16 +660,18 @@ def _walk(course: Sequence[_Moment]) -> tuple["_Step", ...]:
         if arrived.expert_answered:
             ground = None
         reading = scales.weigh(arrived, arrived.waiver)
-        waived = scales.waived_for(arrived, reading)
-        if waived != _NO_WAIVER:
-            ground = _Ground(reading, waived)
-        elif reading.final_kind is not None:
-            if ground is None or not ground.under_waiver:
-                ground = _Ground(reading, _NO_WAIVER)
-        elif ground is not None:
-            ground = ground.after(reading)
+        if ground is None or not ground.holds_finer_rank_than(reading):
+            ground = _ground_after(ground, reading, scales.waived_for(arrived, reading))
         steps.append(_Step(moment.key, arrived, reading, ground))
     return tuple(steps)
+
+
+def _ground_after(ground: _Ground | None, reading: _Weighing, waived: Waiver) -> _Ground | None:
+    if waived != NO_WAIVER:
+        return _Ground(reading, waived)
+    if reading.final_kind is None:
+        return None if ground is None else ground.after(reading)
+    return ground if ground is not None and ground.under_waiver else _Ground(reading, NO_WAIVER)
 
 
 @dataclass(frozen=True)
@@ -572,63 +691,65 @@ class _Step:
     ground: _Ground | None
 
     @property
-    def waived(self) -> _Waiver:
+    def waived(self) -> Waiver:
         """The experts whose waiver keeps the field Final after this arrival, if any."""
-        return _NO_WAIVER if self.ground is None else self.ground.waived
+        return NO_WAIVER if self.ground is None else self.ground.waived
 
 
 def _history(steps: Sequence[_Step]) -> FieldHistory:
     # The spells follow the arrival order that every computer shares, so every computer that
     # holds the same records finds the same arrival for each, whatever order it received them in
     # (D-694, D-1091).
-    final = _spell(steps, lambda step: step.ground is not None)
+    keys = [step.key for step in steps]
+    waits = list(_waits(steps))
+    final = latest_spell((step.key, step.ground is not None) for step in steps)
     return FieldHistory(
         final_since=final.since if final is not None and final.holds else None,
-        flag=_spell(steps, _waits_for_flag),
-        sensitive=_spell(steps, _waits_for_sensitive),
+        flag=latest_spell(zip(keys, (each.flag for each in waits), strict=True)),
+        sensitive=latest_spell(zip(keys, (each.sensitive for each in waits), strict=True)),
+        disagreement=latest_spell(zip(keys, (each.disagreement for each in waits), strict=True)),
     )
 
 
-def _waits_for_flag(step: _Step) -> bool:
-    # A field that is not Final stays in the queue while a flag stands, even after an expert
-    # answered it, since it leaves only when it becomes Final or when the answers that made it
-    # doubtful are discarded (UC-06 V5, UC-16 postcondition). A Final field needs no expert any
-    # more, unless it became Final only because the flag's expert was waived: it then waits for
-    # the first expert, still Final (D-731, D-251, D-273).
-    if step.ground is not None:
-        return step.waived.flag
-    return step.reading.flag_stands
-
-
-def _waits_for_sensitive(step: _Step) -> bool:
-    # A sensitive species' species made Final only because its experts were waived waits for
-    # them likewise, still Final, with the reason «Especie sensible» (D-273, UC-16 pre).
-    if step.ground is not None:
-        return step.waived.sensitive
-    return step.reading.sent_to_experts
-
-
-def _spell(steps: Sequence[_Step], held: Callable[[_Step], bool]) -> Spell | None:
-    # The latest spell begins at the first arrival of the last run of steps in which the field
-    # waited; it still holds when that run reaches the last step.
-    since: ArrivalKey | None = None
-    holds = False
+def _waits(steps: Sequence[_Step]) -> Iterator[Waits]:
+    finer_rank = FinerRankWait()
     for step in steps:
-        now = held(step)
-        if now and not holds:
-            since = step.key
-        holds = now
-    return None if since is None else Spell(since, holds=holds)
+        reading = step.reading
+        if step.ground is not None:
+            # A Final field needs no expert any more, unless it became Final only because its
+            # expert was waived: it then waits for the first expert, still Final (D-731, D-251,
+            # D-273, UC-16 pre).
+            finer_rank = FinerRankWait()
+            yield Waits(step.waived.flag, step.waived.sensitive, disagreement=False)
+            continue
+        # The finer rank goes to the experts even where the rule waives them (UC-37 main.1).
+        finer_rank = finer_rank.after(
+            coarser_rank_final=bool(reading.final_ranks),
+            several_taxa=reading.several_taxa,
+            flagged=reading.flagged,
+            coarser_answer=reading.coarser_answer,
+        )
+        # One reason is enough, so the finer rank adds none where a sensitive species gave it. A
+        # flag, or an answer coarser than its group accepts, tells the expert more than the
+        # disagreement beside it. Three people who answer the genus alone disagree on nothing, so
+        # their species goes to the experts as after a flag (UC-02 V3).
+        sent = reading.sent_to_experts
+        for_doubt = finer_rank.flag or (finer_rank.coarser_answer and not finer_rank.disagreement)
+        # A flag stands even after an expert answered (UC-06 V5).
+        flag = reading.flag_stands or (for_doubt and not sent)
+        disagreement = finer_rank.disagreement and not (flag or sent)
+        yield Waits(flag, sensitive=sent, disagreement=disagreement)
 
 
-def _sent_to_experts(experts: ExpertsDemand | None, leader: Standing) -> bool:
+def _sent_to_experts(experts: ExpertsDemand | None, leader: Standing, agreed: int) -> bool:
     # Once as many annotators as the rule asks beside one expert agree on a sensitive species'
     # species, the field goes to the experts with the reason «Especie sensible», and it waits
-    # there until an expert agrees (D-944, D-741). A waived expert leaves no demand of experts,
-    # so such a field waits for the experts only once it becomes Final under the waiver (D-273).
+    # there until an expert agrees (D-944, D-741). Those annotators still agree when later answers
+    # for other species lead the vote. A waived expert leaves no demand of experts, so such a
+    # field waits for the experts only once it becomes Final under the waiver (D-273).
     return (
         experts is not None
-        and leader.annotators >= experts.annotators_beside_one_expert
+        and max(leader.annotators, agreed) >= experts.annotators_beside_one_expert
         and experts.waits_for_expert(leader)
     )
 
@@ -682,7 +803,8 @@ def _judged(
     now = scales.weigh(last, last.waiver)
     sensitive = names_sensitive_species(kept, scales.shape)
     nobody = _nobody_may_answer(last.given[-1].on_hand if last.given else None, last.given)
-    if now.final_kind is not None:
+    stood = steps[-1].ground if steps else None
+    if now.final_kind is not None and not (stood and stood.holds_finer_rank_than(now)):
         return FieldJudgement(
             FieldState.FINAL,
             now.final_kind,
@@ -696,11 +818,12 @@ def _judged(
             final_blank=now.final_blank,
             history=history,
             options=now.options,
+            final_ranks=now.final_ranks,
         )
-    stood = steps[-1].ground if steps else None
     if stood is not None:
+        again = scales.weigh_again(last, stood)
         return replace(
-            _standing_final(stood, now, superseded, sensitive=sensitive, nobody=nobody),
+            _standing_final(stood, again, superseded, sensitive=sensitive, nobody=nobody),
             history=history,
         )
     return FieldJudgement(
@@ -719,150 +842,8 @@ def _judged(
         number_ahead=now.number,
         mixes=now.need.mixes,
         options=now.options,
+        final_ranks=now.final_ranks,
     )
-
-
-def names_sensitive_species(kept: Iterable[CountedAnswer], shape: FieldShape) -> bool:
-    """Tell whether any current answer names a sensitive species (D-948).
-
-    Args:
-        kept: The current answers.
-        shape: The observation field, with the values that the rule in force marks sensitive.
-
-    Returns:
-        True when one current answer names one sensitive value.
-    """
-    return any(not given.values.isdisjoint(shape.sensitive_values) for given in kept)
-
-
-@dataclass(frozen=True)
-class _Case:
-    """Which of the rule's cases one reading of a field's current answers falls under.
-
-    Attributes:
-        blank_leads: The blank leads the vote.
-        disputed: Someone answered blank, and an animal answer or a detection disputes it.
-        flag: A flag or an annotator's unknown waits for an expert's answer.
-        flagged: A flag or an annotator's unknown stands among the current answers, whether or not
-            an expert has answered since. The field's queue entry waits while it stands and the
-            field is not Final (UC-06 V5).
-        hold: The field waits for an expert's answer before it may become Final.
-        strict: A species field where a current answer names a sensitive species (D-948).
-        sensitive_animal: The individual field of an animal whose species is sensitive (D-727).
-    """
-
-    blank_leads: bool
-    disputed: bool
-    flag: bool
-    flagged: bool
-    hold: bool
-    strict: bool
-    sensitive_animal: bool
-
-    @classmethod
-    def of(
-        cls,
-        kept: Sequence[CountedAnswer],
-        shape: FieldShape,
-        leader: str,
-        waiver: _Waiver,
-        *,
-        boxed: bool,
-    ) -> "_Case":
-        """Read the cases of a field's current answers under one waiver.
-
-        Args:
-            kept: The current answers.
-            shape: The observation field behind the field of the sequence.
-            leader: The leading option of the field's vote.
-            waiver: The experts that this reading waives.
-            boxed: Whether a box of the detector on the field's sequence had arrived.
-
-        Returns:
-            The cases.
-        """
-        blank = shape.blank_value
-        blank_leads = blank is not None and leader == value_option(blank)
-        # An answer that reports an animal disputes a blank even when some of its values are
-        # not visible, and so does any box of the detector (D-277, D-978).
-        disputed = any(blank in given.values for given in kept) and (
-            boxed or any(shape.animal_value in given.values for given in kept)
-        )
-        # An expert's or a specialist's own answer, with no doubt on it, ends the hold of a
-        # flag and of a disputed blank; the rule then decides as usual (D-246).
-        answered = any(given.role in EXPERT_ROLES and not given.flagged for given in kept)
-        flagged = any(_flags(given) for given in kept)
-        flag = not answered and flagged
-        return cls(
-            blank_leads=blank_leads,
-            disputed=disputed,
-            flag=flag,
-            flagged=flagged,
-            hold=(flag and not waiver.flag) or (disputed and blank_leads and not answered),
-            strict=shape.kind is FieldKind.SPECIES and names_sensitive_species(kept, shape),
-            sensitive_animal=shape.animal_is_sensitive,
-        )
-
-    def demand(self, rule: Rule, waiver: _Waiver) -> Demand:
-        """Give what the rule demands of the field's standings in these cases.
-
-        Args:
-            rule: The rule in force.
-            waiver: The experts that this reading waives.
-
-        Returns:
-            The target, the people and, for a sensitive species, the experts it demands.
-        """
-        if self.blank_leads:
-            # A blank keeps its own minimum of people and its own weights (D-277, D-692). A
-            # waived flag asks it the stricter lead, as it asks every field (D-273, UC-02 V4).
-            target = rule.sensitive.target if self.flag and waiver.flag else rule.target
-            blank = rule.blank
-            return Demand(target, blank.minimum_people, blank.annotator, blank.expert)
-        ordinary = Demand(rule.target, rule.minimum_people, rule.annotator, rule.expert)
-        if self.strict and not waiver.sensitive:
-            experts = ExpertsDemand(
-                rule.sensitive.experts, rule.sensitive.annotators_beside_one_expert
-            )
-            return replace(ordinary, target=rule.sensitive.target, experts=experts)
-        if self.strict or self.sensitive_animal or (self.flag and waiver.flag):
-            # A waived expert leaves the stricter lead alone to make the field Final (D-273). A
-            # sensitive animal's individual asks it too (D-727), without D-286's expert yet.
-            return replace(ordinary, target=rule.sensitive.target)
-        return ordinary
-
-    def need(self, demand: Demand, rule: Rule, standings: Sequence[Standing]) -> _Need:
-        """Count what a field that is not Final still needs if every next answer agrees.
-
-        Every standing must meet the demand, so the neediest standing decides each count.
-
-        Args:
-            demand: What the rule demands in these cases, under this reading's waiver.
-            rule: The rule in force.
-            standings: The standings of the field's contests, the leading contest first.
-
-        Returns:
-            The fewest further answers, the annotators that an annotation batch takes, and the
-            experts that a review batch takes.
-        """
-        still = max(demand.still_for(standing) for standing in standings)
-        # A held field and a leading unknown wait for an expert's answer, since an annotator's
-        # unknown is a flag and no annotator ends a hold (D-246, D-564, D-914).
-        annotators = 0
-        if not self.hold and standings[0].option != AnswerKind.UNKNOWN.value:
-            annotators = max(demand.annotators_for(standing) for standing in standings)
-        # The first expert or specialist who agrees ends a flag and a hold, and with the flag the
-        # stricter lead of a waived flag. Her answer also carries her grant, which ends the
-        # waiver of a sensitive species' experts. Her count therefore reads the demand without
-        # a waiver, which no flag and no hold change (D-246, D-273, D-947).
-        settled = self.demand(rule, _NO_WAIVER)
-        experts = max(settled.experts_for(standing) for standing in standings)
-        # The field is not Final as it stands, so it needs at least one more answer and at least
-        # one more expert. Three agreeing annotators beside a flag meet the rule, yet the field
-        # waits for the expert who ends the hold (D-246).
-        neediest = max(standings, key=demand.still_for)
-        mixes = demand.mixes_for(neediest, annotators=annotators, experts=max(experts, 1))
-        return _Need(max(still, 1), annotators, max(experts, 1), mixes)
 
 
 def _standing_final(
@@ -873,9 +854,9 @@ def _standing_final(
     sensitive: bool,
     nobody: bool,
 ) -> FieldJudgement:
-    # The field keeps the kind, the number and the values it became Final with, and shows the
-    # lead of its current answers. A disputed blank waits for the blank sweep's expert (D-277,
-    # D-941).
+    # The field keeps the kind, the number, the values and the ranks it became Final with, and
+    # shows the lead of its current answers. A disputed blank waits for the blank sweep's expert
+    # (D-277, D-941).
     weighing = ground.weighing
     disputed = weighing.final_blank and now.disputed
     return FieldJudgement(
@@ -892,6 +873,7 @@ def _standing_final(
         final_values=weighing.values,
         final_blank=weighing.final_blank,
         options=now.options,
+        final_ranks=weighing.final_ranks,
     )
 
 
@@ -903,13 +885,13 @@ def _follow(
     moves: Iterable[OptionMove],
 ) -> tuple[_Scales, tuple[_Step, ...]]:
     # Each version marks its own sensitive species (D-696, D-948), so one version that rules
-    # every arrival marks the shape's own sensitive values. A version rules until the next
-    # version's arrival (D-1095), so the scales that the course ends with read the field as it
-    # stands after its last arrival.
+    # every arrival marks the shape's own sensitive values and accepted ranks. A version rules
+    # until the next version's arrival (D-1095), so the scales that the course ends with read the
+    # field as it stands after its last arrival.
     versions = (
         rule
         if isinstance(rule, RuleVersions)
-        else RuleVersions(RuleVersion(rule, shape.sensitive_values))
+        else RuleVersions(RuleVersion(rule, shape.sensitive_values, shape.accepted_ranks))
     )
     scales, course = _course(answers, detector, shape, versions, moves)
     return scales, _walk(course)
@@ -961,16 +943,17 @@ def _detector_vote(rule: Rule, finding: DetectorFinding) -> Points:
     return rule.blank.detector if finding is DetectorFinding.NOTHING_FOUND else Points(0)
 
 
+def _voting(arrived: _Arrived) -> tuple[Sequence[CountedAnswer], list[CountedAnswer]]:
+    # The current answers of a field, and those among them that vote.
+    kept, _ = current(arrived.given)
+    return kept, [_after_merges(given, arrived.sent) for given in kept if casts_vote(given)]
+
+
 def _after_merges(given: CountedAnswer, sent: Sent) -> CountedAnswer:
     # An answer on the individual field votes for the individual it names, or for the code that
     # the standing merges lead that individual to (UC-49 V1.1).
     table = dict(sent)
     return replace(given, values=frozenset(follow_merges(table, value) for value in given.values))
-
-
-def _flags(given: CountedAnswer) -> bool:
-    # An annotator's unknown is a flag that sends the field to an expert (D-564).
-    return given.flagged or (given.kind is AnswerKind.UNKNOWN and given.role is Role.ANNOTATOR)
 
 
 def _ahead(standings: Sequence[Standing]) -> tuple[float | None, frozenset[FieldValueId]]:

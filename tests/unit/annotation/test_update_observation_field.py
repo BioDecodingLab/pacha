@@ -24,6 +24,7 @@ from pacha.annotation.field_rules import (
     clashing_name,
     clashing_scientific_name,
     dependency_circle,
+    groups_of,
     is_given,
     level_for,
     rank_of,
@@ -225,6 +226,27 @@ def test_a_name_of_two_words_is_a_species_and_a_name_of_one_a_genus(
     name: str, rank: TaxonRank
 ) -> None:
     assert rank_of(name) is rank
+
+
+@pytest.mark.parametrize(
+    ("name", "family", "rank"),
+    [
+        ("Felidae", "Felidae", TaxonRank.FAMILY),
+        (" felidae ", "Felidae", TaxonRank.FAMILY),
+        ("Felis", "Felidae", TaxonRank.GENUS),
+        ("Carnivora", "Felidae", TaxonRank.ORDER),
+        # A row that repeats one name for its order and its family takes the finer rank.
+        ("Carnivora", "Carnivora", TaxonRank.FAMILY),
+    ],
+)
+def test_a_name_that_repeats_a_group_of_its_own_row_takes_that_group_s_rank(
+    name: str, family: str, rank: TaxonRank
+) -> None:
+    row = _row("Felino", scientific=name).model_copy(
+        update={"taxon_order": "Carnivora", "taxon_family": family}
+    )
+
+    assert rank_of(name, groups_of(row)) is rank
 
 
 def test_a_field_that_depends_on_itself_is_a_circle_of_one_step() -> None:

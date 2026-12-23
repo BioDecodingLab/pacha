@@ -471,26 +471,6 @@ def clashing_scientific_name(
     return None
 
 
-def rank_of(scientific_name: str) -> TaxonRank:
-    """Give the rank that a scientific name denotes: a binomial a species, one word a genus.
-
-    The design asks for «the rank of its name» and gives no table of ranks, so the rule reads
-    only what the name itself shows (UC-43 V2, D-293). The classes, orders and families of a table
-    give the groups that sit above it, which add no rank here.
-
-    Args:
-        scientific_name: The name, such as «Tapirus pinchaque» or «Tapirus».
-
-    Returns:
-        The species for a name of two words or more, the genus for a name of one.
-    """
-    return (
-        TaxonRank.SPECIES
-        if len(scientific_name.split()) >= _WORDS_OF_A_BINOMIAL
-        else TaxonRank.GENUS
-    )
-
-
 type GroupKey = tuple[TaxonRank, str]
 """A group's rank and its compared name, which tell two groups apart (D-768)."""
 
@@ -544,6 +524,33 @@ def finest_group(row: ValueDraft) -> GroupName | None:
     """
     named = groups_of(row)
     return named[-1] if named else None
+
+
+def rank_of(scientific_name: str, groups: Sequence[GroupName] = ()) -> TaxonRank:
+    """Give the rank that a scientific name denotes: a binomial a species, one word a genus.
+
+    The design asks for «the rank of its name» and gives no table of ranks, so the rule reads
+    what the name and its row show (UC-43 V2, D-293). A row whose name repeats its own family,
+    order or class is that group: Felidae in a row of the family Felidae is a family. Read as a
+    genus, it would vote against every genus of its own family.
+
+    Args:
+        scientific_name: The name, such as «Tapirus pinchaque» or «Tapirus».
+        groups: The class, order and family that the row writes (``groups_of``).
+
+    Returns:
+        The rank of the row's group that has this name, else the species for a name of two words
+        or more and the genus for a name of one.
+    """
+    repeated = [group.rank for group in groups if group.key[1] == normal_wording(scientific_name)]
+    if repeated:
+        # The groups run from the widest to the finest, and the finest says the most.
+        return repeated[-1]
+    return (
+        TaxonRank.SPECIES
+        if len(scientific_name.split()) >= _WORDS_OF_A_BINOMIAL
+        else TaxonRank.GENUS
+    )
 
 
 class Refusal(enum.StrEnum):

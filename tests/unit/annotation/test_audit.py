@@ -28,6 +28,7 @@ from pacha.annotation.consensus.audit import (
 from pacha.annotation.consensus.audit_models import Ballot, Estimate, Label, PeerGroup, Voter
 from pacha.annotation.consensus.judgement import FieldJudgement, judge
 from pacha.annotation.consensus.rule import CountedAnswer, FieldShape, Points, Rule
+from pacha.annotation.consensus.taxa import Lineage, SpeciesList
 from pacha.annotation.defaults import DEFAULT_RULE
 from pacha.shared_kernel.enumerations import (
     AnswerKind,
@@ -36,8 +37,14 @@ from pacha.shared_kernel.enumerations import (
     FieldState,
     FinalKind,
     Role,
+    TaxonRank,
 )
-from pacha.shared_kernel.identifiers import FieldOfASequenceId, FieldValueId, PersonId
+from pacha.shared_kernel.identifiers import (
+    FieldOfASequenceId,
+    FieldValueId,
+    PersonId,
+    SpeciesGroupId,
+)
 from tests.support.votes import START, vote
 
 RULE: Final = Rule.of(DEFAULT_RULE)
@@ -47,6 +54,7 @@ GOAT: Final = FieldValueId(uuid.UUID(int=12))
 PUMA: Final = FieldValueId(uuid.UUID(int=13))
 TAPIR: Final = FieldValueId(uuid.UUID(int=14))
 BROCKET: Final = FieldValueId(uuid.UUID(int=15))
+_SMALL_CATS: Final = SpeciesGroupId(uuid.UUID(int=21))
 FIELD: Final = FieldOfASequenceId(uuid.UUID(int=901))
 LINE: Final = DEFAULT_RULE.audit_line
 MACE: Final = AuditModel.MACE
@@ -105,6 +113,61 @@ def test_a_model_that_finds_the_rule_s_value_lists_nothing() -> None:
     found = audit(SPECIES, [_final_deer()], LINE, {MACE: _finding(DEER, 0.99)})
 
     assert not found
+
+
+def _cats(*, genus_listed: bool) -> FieldShape:
+    # DEER and GOAT are two species of one genus here, PUMA is of another, and TAPIR is the
+    # genus itself where the list has a value for it.
+    names = {DEER: "Leopardus inventus", GOAT: "Leopardus fictus", PUMA: "Puma inventus"}
+    lineages = {
+        value: Lineage.of(value, name, TaxonRank.SPECIES, groups={}, species_group=_SMALL_CATS)
+        for value, name in names.items()
+    }
+    if genus_listed:
+        lineages[TAPIR] = Lineage.of(
+            TAPIR, "Leopardus", TaxonRank.GENUS, groups={}, species_group=_SMALL_CATS
+        )
+    return dataclasses.replace(
+        SPECIES,
+        species=SpeciesList(lineages),
+        accepted_ranks={_SMALL_CATS: TaxonRank.GENUS},
+    )
+
+
+@pytest.mark.parametrize(
+    ("genus_listed", "found", "listed"),
+    [(True, GOAT, False), (True, PUMA, True), (False, PUMA, False)],
+    ids=["a species of the genus", "a species of another", "the list has no value to name"],
+)
+def test_a_field_final_at_the_genus_is_listed_only_against_another_genus(
+    *, genus_listed: bool, found: FieldValueId, listed: bool
+) -> None:
+    # Two answers name one species and one the other, so only their genus is Final (D-293).
+    shape = _cats(genus_listed=genus_listed)
+    answers = tuple(vote(each, author=person) for person, each in ((1, DEER), (2, DEER), (3, GOAT)))
+    field = AuditedField(FIELD, answers, judge(answers, shape, RULE))
+    assert field.judgement.state is FieldState.FINAL
+
+    disagreements = audit(shape, [field], LINE, {MACE: _finding(found, 0.99)})
+
+    assert [each.decided for each in disagreements] == ([TAPIR] if listed else [])
+
+
+def test_the_audit_goes_on_after_a_field_that_it_cannot_list() -> None:
+    # The first field is open, the second is Final at a genus that the list lacks, and only the
+    # third names a value that a model can dispute.
+    shape = _cats(genus_listed=False)
+    given = ((DEER,), (DEER, DEER, GOAT), (DEER, DEER, DEER))
+    fields = []
+    for number, values in enumerate(given, start=1):
+        answers = tuple(vote(each, author=person) for person, each in enumerate(values, start=1))
+        field = FieldOfASequenceId(uuid.UUID(int=number))
+        fields.append(AuditedField(field, answers, judge(answers, shape, RULE)))
+    found = {field.field_of_a_sequence: Estimate(PUMA, 0.99) for field in fields}
+
+    disagreements = audit(shape, fields, LINE, {MACE: _FakeModel(found)})
+
+    assert [each.field_of_a_sequence for each in disagreements] == [fields[2].field_of_a_sequence]
 
 
 @pytest.mark.parametrize("kind", [AnswerKind.NOT_VISIBLE, AnswerKind.UNKNOWN])
@@ -197,6 +260,9 @@ def test_a_list_field_of_one_value_is_audited() -> None:
 
 
 @pytest.mark.parametrize(
+    "shape", [SPECIES, _cats(genus_listed=True)], ids=["without ranks", "with ranks"]
+)
+@pytest.mark.parametrize(
     ("kind", "role", "decided"),
     [
         (AnswerKind.NOT_VISIBLE, Role.ANNOTATOR, AnswerKind.NOT_VISIBLE),
@@ -204,12 +270,12 @@ def test_a_list_field_of_one_value_is_audited() -> None:
     ],
 )
 def test_a_field_final_without_a_value_names_its_kind_as_the_rule_s_decision(
-    kind: AnswerKind, role: Role, decided: AnswerKind
+    kind: AnswerKind, role: Role, decided: AnswerKind, shape: FieldShape
 ) -> None:
     # Three annotators' not visible, or two experts' unknown, make the field Final (D-748).
     field = _audited(*(vote(author=person, kind=kind, role=role) for person in (1, 2, 3)))
 
-    (found,) = audit(SPECIES, [field], LINE, {MACE: _finding(GOAT, 0.99)})
+    (found,) = audit(shape, [field], LINE, {MACE: _finding(GOAT, 0.99)})
 
     assert found.decided == decided
 

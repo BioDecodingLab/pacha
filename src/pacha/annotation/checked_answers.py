@@ -4,10 +4,12 @@ A field teaches the calibration once it is Final and a blind expert's answer agr
 Final value (UC-47 pre, D-744). Each other current answer on it is a checked answer of its
 author: right when it agrees with the Final value, wrong otherwise. A field that takes several
 values, such as the behaviour, is judged value by value, as the vote counts it, and never on a
-value that joined the field's list after the answer (D-688, D-886). An answer marked not blind
-is never checked (D-744). An expert's own answer is checked only where another expert agrees,
-so no expert checks herself. A field Final as unknown teaches nothing (D-241), and nor does an
-individual field, whose answers name individuals and no value of a list.
+value that joined the field's list after the answer (D-688, D-886). A species answer is compared
+with the Final value at the coarser of their two ranks, since an answer counts at its own rank
+and above (D-293). An answer marked not blind is never checked (D-744). An expert's own answer is
+checked only where another expert agrees, so no expert checks herself. A field Final as unknown
+teaches nothing (D-241), and nor does an individual field, whose answers name individuals and no
+value of a list.
 
 A field that reached the experts by escalation, or because it names a sensitive species, is a
 hard field; every other field is easy, as the random checks draw them among the Final fields
@@ -37,7 +39,10 @@ from pacha.annotation.consensus.learning import (
     learn,
     role_pull,
 )
+from pacha.annotation.consensus.ranks import FinalRank, agrees_with
 from pacha.annotation.consensus.rule import ListedValue
+from pacha.annotation.consensus.species_list import read_species_list
+from pacha.annotation.consensus.taxa import RANKS, SpeciesList, Taxon, reaches
 from pacha.annotation.defaults import RuleValues
 from pacha.annotation.domain import (
     CalibrationValues,
@@ -46,7 +51,14 @@ from pacha.annotation.domain import (
     ReliabilityParts,
     RoleAverage,
 )
-from pacha.shared_kernel.enumerations import AnswerKind, FieldKind, FieldState, FinalKind, Role
+from pacha.shared_kernel.enumerations import (
+    AnswerKind,
+    FieldKind,
+    FieldState,
+    FinalKind,
+    Role,
+    TaxonRank,
+)
 from pacha.shared_kernel.identifiers import (
     FieldOfASequenceId,
     FieldValueId,
@@ -81,6 +93,12 @@ _VALUES: Final = (
 _FINAL_VALUES: Final = (
     "SELECT fv.field_of_a_sequence, fv.field_value FROM field_of_a_sequence_final_values fv"
     " JOIN field_of_a_sequence f ON f.id = fv.field_of_a_sequence"
+    " JOIN observation_field of ON of.id = f.field WHERE of.organisation = ?"
+)
+_FINAL_RANKS: Final = (
+    "SELECT fr.field_of_a_sequence, fr.rank, fr.taxon, fr.field_value"
+    " FROM field_of_a_sequence_final_ranks fr"
+    " JOIN field_of_a_sequence f ON f.id = fr.field_of_a_sequence"
     " JOIN observation_field of ON of.id = f.field WHERE of.organisation = ?"
 )
 # A retired value stays in the list that the check reads, as it stays in the vote's list: the
@@ -140,12 +158,15 @@ class _Answer:
 
 
 @dataclass(frozen=True)
-class _Field:
+class _Field:  # pylint: disable=too-many-instance-attributes  # One per fact of the field.
     """One field of a sequence, with what decides whether and how it teaches.
 
     Attributes:
         observation_field: The observation field that it asks.
-        species: Whether it is the species field, whose answers count in species groups.
+        species: The species list of a species field, whose answers count in species groups;
+            None for any other field.
+        final_ranks: The ranks at which a species field is Final, the settled rank first; none
+            for a field that is not Final as a value of the list.
         several_values: Whether it takes several values, which are judged one by one.
         final: Its Final verdict, or None when it teaches nothing.
         hard: Whether it reached the experts by escalation or names a sensitive species.
@@ -155,7 +176,8 @@ class _Field:
     """
 
     observation_field: ObservationFieldId
-    species: bool
+    species: SpeciesList | None
+    final_ranks: tuple[FinalRank, ...]
     several_values: bool
     final: _Verdict | None
     hard: bool
@@ -315,7 +337,9 @@ class CheckedAnswers:
         finals: dict[FieldOfASequenceId, set[FieldValueId]] = defaultdict(set)
         for field_id, value in self._rows(_FINAL_VALUES, str(organisation)):
             finals[_field_of(field_id)].add(FieldValueId(uuid.UUID(str(value))))
+        ranks = self._final_ranks(organisation)
         listed = self._listed(organisation)
+        lists: dict[ObservationFieldId, SpeciesList] = {}
         found: dict[FieldOfASequenceId, _Field] = {}
         rows = self._rows(_FIELDS, str(organisation), FieldKind.INDIVIDUAL.value)
         for field_id, observation_field, kind, several, state, final_kind, *rest in rows:
@@ -323,11 +347,14 @@ class CheckedAnswers:
             the_field = _field_of(field_id)
             values = frozenset(finals[the_field])
             asked = ObservationFieldId(uuid.UUID(str(observation_field)))
+            if kind == FieldKind.SPECIES.value and asked not in lists:
+                lists[asked] = read_species_list(self._connection, asked)
             # Only a Final field teaches, and a field Final as unknown never does (D-241).
             teaches = state == FieldState.FINAL.value and final_kind != FinalKind.UNKNOWN.value
             found[the_field] = _Field(
                 asked,
-                species=kind == FieldKind.SPECIES.value,
+                species=lists.get(asked),
+                final_ranks=ranks.get(the_field, ()),
                 several_values=bool(several),
                 final=_verdict(final_kind, values, number) if teaches else None,
                 # A field that reached the experts by escalation, or that names a sensitive
@@ -337,6 +364,23 @@ class CheckedAnswers:
                 listed=listed.get(asked, ()),
             )
         return found
+
+    def _final_ranks(
+        self, organisation: OrganisationId
+    ) -> dict[FieldOfASequenceId, tuple[FinalRank, ...]]:
+        found: dict[FieldOfASequenceId, list[FinalRank]] = defaultdict(list)
+        for field_id, rank, taxon, value in self._rows(_FINAL_RANKS, str(organisation)):
+            found[_field_of(field_id)].append(
+                FinalRank(
+                    TaxonRank(str(rank)),
+                    Taxon(str(taxon)),
+                    None if value is None else FieldValueId(uuid.UUID(str(value))),
+                )
+            )
+        return {
+            the_field: tuple(sorted(ranks, key=lambda each: RANKS.index(each.rank)))
+            for the_field, ranks in found.items()
+        }
 
     def _listed(
         self, organisation: OrganisationId
@@ -402,7 +446,7 @@ def _check(the_field: _Field, answers: list[_Answer], people: dict[PersonId, _Pe
     confirming = {
         answer.author
         for answer in answers
-        if answer.peers is PeerGroup.EXPERTS and answer.blind and answer.verdict == final
+        if answer.peers is PeerGroup.EXPERTS and answer.blind and _confirms(answer, the_field)
     }
     # A value takes part once a current answer names it, a not-blind answer's included, since
     # every counted answer votes; an answer names only values that its list already held (D-886).
@@ -423,7 +467,7 @@ def _check(the_field: _Field, answers: list[_Answer], people: dict[PersonId, _Pe
 def _cell(the_field: _Field, answer: _Answer) -> Cell | None:
     # A species answer counts in the group of the species she named, else in the Final value's
     # group; every other answer counts on its field (D-715, D-723).
-    if not the_field.species:
+    if the_field.species is None:
         return the_field.observation_field
     return answer.group or the_field.final_group
 
@@ -448,6 +492,27 @@ def _verdict(kind: object, values: frozenset[FieldValueId], number: object) -> _
     return _Verdict(AnswerKind(str(kind)), values, None if number is None else float(str(number)))
 
 
+def _agrees(answer: _Answer, the_field: _Field) -> bool:
+    # A species answer agrees when it names the taxon of the Final field at the coarser of their
+    # ranks: she who answered Leopardus was right about a Leopardus tigrinus (D-293). An answer
+    # of not visible names no value, so it agrees with no taxon.
+    if the_field.species is None or not the_field.final_ranks:
+        return answer.verdict == the_field.final
+    lineage = the_field.species.lineage_of(answer.verdict.values)
+    return agrees_with(lineage, the_field.final_ranks)
+
+
+def _confirms(answer: _Answer, the_field: _Field) -> bool:
+    # An expert who named only the genus confirms no species, so the annotators' species answers
+    # stay unchecked until an expert answers at the settled rank or finer (UC-47 pre, D-744).
+    if not _agrees(answer, the_field):
+        return False
+    if the_field.species is None or not the_field.final_ranks:
+        return True
+    lineage = the_field.species.lineage_of(answer.verdict.values)
+    return reaches(lineage.rank, the_field.final_ranks[0].rank)
+
+
 def _judged(
     answer: _Answer, final: _Verdict, the_field: _Field, taking_part: frozenset[FieldValueId]
 ) -> Tally:
@@ -461,7 +526,7 @@ def _judged(
     given = answer.verdict
     by_value = the_field.several_values and AnswerKind.VALUE == given.kind == final.kind
     if not by_value:
-        return Tally(int(given == final), 1)
+        return Tally(int(_agrees(answer, the_field)), 1)
     judged = [
         listed.value
         for listed in the_field.listed

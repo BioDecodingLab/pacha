@@ -45,6 +45,7 @@ from pacha.annotation.consensus.judgement import (
     judge,
 )
 from pacha.annotation.consensus.proposed import ProposedVersion
+from pacha.annotation.consensus.ranks import leaves_finer_rank_open
 from pacha.annotation.consensus.review_queue import ReviewQueue, sequences_of
 from pacha.annotation.consensus.rule import (
     CountedAnswer,
@@ -58,6 +59,8 @@ from pacha.annotation.consensus.rule import (
     casts_vote,
     current,
 )
+from pacha.annotation.consensus.species_list import read_accepted_ranks, read_species_list
+from pacha.annotation.consensus.taxa import NO_ACCEPTED_RANKS
 from pacha.annotation.defaults import RULE_PARAMETERS, RuleValues
 from pacha.annotation.experts_check import ExpertsChecks
 from pacha.annotation.merges import OptionMove, arrived_moves
@@ -167,12 +170,15 @@ class FieldReading:
         votes: What each current answer that votes adds to the vote, by the answer.
         sensitive_animal: Whether the field names the individual of an animal whose species
             the newest version marks sensitive (D-727).
+        left_open: The current answers that name a coarser rank than PACHA asks, whose finer
+            ranks it sent to the experts by itself (UC-02 V3).
     """
 
     judgement: FieldJudgement
     target: Points
     votes: Mapping[ObservationId, Points]
     sensitive_animal: bool
+    left_open: frozenset[ObservationId] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -284,11 +290,14 @@ class FieldStates:
         if setup is None:
             return None
         shape, versions = setup.shape, setup.versions
-        # The points of an answer and the lead asked are what the version in force now gives
-        # them, with the species that this version marks sensitive (D-696, D-1095).
+        # The points of an answer, the lead asked and the ranks that it leaves open are what the
+        # version in force now gives them, with the species that this version marks sensitive
+        # (D-696, D-1095).
         newest = versions.newest()
         rule = newest.rule
-        marked = replace(shape, sensitive_values=newest.sensitive_values)
+        marked = replace(
+            shape, sensitive_values=newest.sensitive_values, accepted_ranks=newest.accepted_ranks
+        )
         target = rule.sensitive.target if marked.animal_is_sensitive else rule.target
         kept, _ = current(setup.answers, setup.not_counted)
         voting = [given for given in kept if casts_vote(given)]
@@ -296,7 +305,11 @@ class FieldStates:
             setup.answers, shape, versions, setup.not_counted, setup.detector, moves=setup.moves
         )
         return FieldReading(
-            judged, target, answer_points(voting, rule, shape), marked.animal_is_sensitive
+            judged,
+            target,
+            answer_points(voting, rule, shape),
+            marked.animal_is_sensitive,
+            frozenset(each.answer for each in voting if leaves_finer_rank_open(each, marked)),
         )
 
     def final_before(self, field: FieldOfASequenceId, answer: ObservationId) -> bool | None:
@@ -479,6 +492,9 @@ class FieldStates:
         organisation: OrganisationId,
     ) -> tuple[FieldShape, RuleVersions]:
         text = str(observation_field)
+        # A species field of one value for each answer votes at every rank (D-293). A field that
+        # takes several species votes on each value alone, present or absent (D-688).
+        ranked = FieldKind(str(kind)) is FieldKind.SPECIES and not several
         shape = FieldShape(
             FieldKind(str(kind)),
             bool(several),
@@ -486,6 +502,7 @@ class FieldStates:
             sensitive_values=self._sensitive(_SENSITIVE_SPECIES),
             blank_value=self._value_termed(text, "blank"),
             animal_value=self._value_termed(text, "animal"),
+            species=read_species_list(self._connection, observation_field) if ranked else None,
         )
         # Each version marks its own sensitive species (D-696, D-948) and rules from its arrival
         # until the next version's arrival (D-1095). Species.sensitive holds the marks of the
@@ -496,6 +513,10 @@ class FieldStates:
                 shape.sensitive_values
                 if version.ruling
                 else self._sensitive(_SENSITIVE_IN_VERSION, version.identifier),
+                # Each version sets the accepted rank of each species group too (D-294, A207).
+                read_accepted_ranks(self._connection, version.identifier)
+                if ranked
+                else NO_ACCEPTED_RANKS,
             )
             for version in versions
         ]
@@ -636,7 +657,7 @@ class FieldStates:
         )
         # The values of a Final field, and the values ahead of one that is not, lie beside its
         # state, so a query or another module's view reads them and never repeats the vote
-        # (D-1046, D-530). Each judgement rewrites both lists in the same transaction, so a field
+        # (D-1046, D-530). Each judgement rewrites every list in the same transaction, so a field
         # that leaves Final, as after an expert's answer that disagrees, loses its final values
         # (D-184), and a field that becomes Final or falls into a tie loses its values ahead.
         self._connection.execute(
@@ -656,6 +677,25 @@ class FieldStates:
             "INSERT INTO field_of_a_sequence_values_ahead (field_of_a_sequence, field_value)"
             " VALUES (?, ?)",
             [(str(field), str(value)) for value in judgement.values_ahead],
+        )
+        # Each rank of a species field becomes Final on its own (D-702), so an Open field may keep
+        # the genus that its answers already agree on.
+        self._connection.execute(
+            "DELETE FROM field_of_a_sequence_final_ranks WHERE field_of_a_sequence = ?",
+            (str(field),),
+        )
+        self._connection.executemany(
+            "INSERT INTO field_of_a_sequence_final_ranks"
+            " (field_of_a_sequence, rank, taxon, field_value) VALUES (?, ?, ?, ?)",
+            [
+                (
+                    str(field),
+                    final.rank.value,
+                    final.taxon,
+                    None if final.value is None else str(final.value),
+                )
+                for final in judgement.final_ranks
+            ],
         )
         # Her newest counted answer makes each earlier answer of hers Superseded, counted or not.
         # Every other answer stays Current: a newer answer that does not count replaced nothing,
