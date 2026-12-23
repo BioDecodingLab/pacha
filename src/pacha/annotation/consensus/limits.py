@@ -1,0 +1,360 @@
+"""How many places a batch has, counted from what each of its fields still needs (UC-07 step 2).
+
+PACHA never gives a batch more people than its answers need, since an extra answer changes nothing
+and costs a volunteer her time (D-541, UC-07 E7). The count takes one field at a time:
+
+- the consensus rule says how many more people the field takes if everyone agrees from now on;
+- each person who holds the batch and has not answered that field yet will give one of those
+  answers;
+- the rest are the places that the field leaves free.
+
+The people of the batch fill their own places, and the field that leaves the most places free adds
+its number to them. The batch gains places whenever an answer needs more people than the batch
+has, whether the answers agree or not (D-901, D-905). For example, an ordinary species needs three
+annotators, so a fresh batch has three places. Once the three have answered, and no two of them
+agree on one field, that field needs three more people who do, and the batch has six.
+
+An answer on an individual has no vote until the species of its animal is Final, yet its author is
+not asked again: in an annotation batch, her answer fills a place of the field (UC-48 E9).
+
+An annotation batch counts annotators. A review batch counts experts, and a specialist counts as
+one (D-511, D-545). A field is asked for each animal of a sequence. An annotator answers the whole
+sequence once, so she answers no animal that comes later (UC-02 main.1). An expert receives a
+doubtful field one animal at a time, so she still answers the others (UC-16 V4).
+
+Every computer must keep the same takes, so the count reads only what arrived: an answer, a removal
+or an escalation that still waits on its author's computer changes nothing here (D-370, D-694).
+"""
+
+import uuid
+from collections.abc import Collection, Iterable, Iterator
+from dataclasses import dataclass, replace
+from itertools import groupby
+from operator import itemgetter
+from sqlite3 import Connection
+from typing import Final, Self
+
+from pacha.annotation.consensus.experts import ExpertsInForce
+from pacha.annotation.consensus.field_states import FieldReading, FieldStates
+from pacha.annotation.consensus.judgement import FieldJudgement
+from pacha.annotation.domain import BatchPeople
+from pacha.annotation.doubt_reads import DoubtRows, RowInReview
+from pacha.annotation.ports import BatchLimits
+from pacha.shared_kernel.enumerations import AnswerState, FieldState, MembershipEnd
+from pacha.shared_kernel.files import OwnFile
+from pacha.shared_kernel.identifiers import (
+    BatchId,
+    FieldOfASequenceId,
+    ObservationFieldId,
+    ObservationId,
+    PersonId,
+)
+from pacha.shared_kernel.views import identifier_list
+
+# One expert holds an experts' check batch, which PACHA cuts for her alone (UC-47 V6, D-726).
+_PEOPLE_OF_A_CHECK: Final = 1
+# A Final field that waits in the review queue asks one expert, such as for the blind answer to a
+# field that the draw took (D-721).
+_EXPERTS_OF_A_FINAL_FIELD: Final = 1
+
+ROW_COUNTS: Final = (
+    "f.arrived_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM removal_record r"
+    " WHERE r.removed = f.track AND r.arrived_at IS NOT NULL)"
+)
+"""The condition for a row ``f`` of ``field_of_a_sequence`` to count on every computer.
+
+A row counts once its record arrived, since one that waits is on its author's computer alone
+(D-370), and until a removal that arrived ends its track.
+"""
+
+SEQUENCE_OPENS: Final = (
+    "NOT EXISTS (SELECT 1 FROM sequence_repair p WHERE p.sequence = {sequence} AND p.in_repair = 1)"
+    " AND NOT EXISTS (SELECT 1 FROM sequence_withdrawal w WHERE w.sequence = {sequence})"
+)
+"""The condition for a sequence to leave work, where ``sequence`` is the column that names it.
+
+A sequence in repair has no work left until its media open again (D-301, UC-02 E1.2). One that was
+withdrawn has none at all, although a membership that had ended as complete, or an escalation that
+waits, would still count it (D-537).
+"""
+
+_KIND: Final = "SELECT is_experts_check FROM review_batch WHERE id = ?"
+# Each field that an annotation batch asks of each of its sequences: once for each row that the
+# field has there, or once with no row. A sequence that the batch freed as complete has no open
+# field and adds nobody, until a discard opens one and the batch holds the sequence again (UC-43
+# Update step 4). Its rows are read here, so the count is the same before the discard arrives.
+_ROWS_OF_SEQUENCES: Final = (
+    "SELECT m.sequence, q.observation_field,"  # noqa: S608  # nosec B608  # Joins module constants only.
+    " f.id, f.state"
+    " FROM batch_membership m JOIN annotation_batch_asked_fields q ON q.annotation_batch = m.batch"
+    " LEFT JOIN field_of_a_sequence f"
+    f" ON f.sequence = m.sequence AND f.field = q.observation_field AND {ROW_COUNTS}"
+    f" WHERE m.batch = ? AND (m.held = 1 OR m.freed_because = '{MembershipEnd.COMPLETE.value}')"
+    f" AND {SEQUENCE_OPENS.format(sequence='m.sequence')}"
+    " ORDER BY m.sequence, q.observation_field, f.id"
+)
+# The observation type is the field whose list has a blank. It has a row for each animal of the
+# sequence, whichever batch asked it.
+_TYPES_OF_SEQUENCE: Final = (
+    "SELECT f.id FROM field_of_a_sequence f"  # noqa: S608  # nosec B608  # Joins module constants only.
+    f" WHERE f.sequence = ? AND {ROW_COUNTS}"
+    " AND EXISTS (SELECT 1 FROM field_value v WHERE v.field = f.field AND v.camtrap_term = 'blank')"
+    " ORDER BY f.id"
+)
+_SEQUENCES_THAT_OPEN: Final = (
+    "SELECT given.value FROM json_each(?) given"  # noqa: S608  # nosec B608  # Joins module constants only.
+    f" WHERE {SEQUENCE_OPENS.format(sequence='given.value')}"
+)
+# The answers on every row of a sequence, the rows of a removed animal among them, as PACHA reads
+# them to choose the sequences that a person still answers. An answer that waits is on its author's
+# computer alone, a discarded one counts as no answer, and a newer answer of the same person takes
+# the place of a superseded one (D-370, D-521, D-419).
+_ANSWERS_ON_SEQUENCE: Final = (
+    "SELECT f.field, f.id, a.id, a.classified_by, a.counted FROM field_of_a_sequence f"
+    " JOIN observation o ON o.field_of_a_sequence = f.id JOIN answer a ON a.id = o.id"
+    " WHERE f.sequence = ? AND o.arrived_at IS NOT NULL AND a.state = ?"
+    " AND a.id NOT IN (SELECT answer FROM discard_discarded_answers)"
+)
+
+
+@dataclass(frozen=True)
+class PeopleNeed:
+    """The people that one field of one animal still takes, and those whom PACHA asks no more.
+
+    Attributes:
+        more_people: How many more people the field takes if each of them agrees.
+        answered_by: The people who already answered it and will not answer it again. For an
+            annotator, an answer on any animal of the sequence is enough; for an expert, only an
+            answer on this animal.
+    """
+
+    more_people: int
+    answered_by: frozenset[PersonId] = frozenset()
+
+    def free_places(self, people: BatchPeople) -> int:
+        """Count the answers that nobody of the batch will give.
+
+        Example: a field takes 2 more people. Ana holds the batch and has not answered the field,
+        so 1 place is free. Had she answered it, both would be.
+
+        Args:
+            people: The people of the batch.
+
+        Returns:
+            The places the field leaves free; below 0 when more holders than it needs will answer.
+        """
+        return self.more_people - len(people.holders - self.answered_by)
+
+    def once_answers_count(self, given_by: Collection[PersonId]) -> Self:
+        """Give the need of a field whose answers have no vote yet but will have one.
+
+        Example: a field without any vote takes 3 people. Two have answered it, so it takes 1 more.
+
+        Args:
+            given_by: The people whose answer waits for its vote. They answered the animal whose
+                individual the field names, since an answer on another animal never votes on it.
+
+        Returns:
+            The same need, less the people who gave those answers.
+        """
+        return replace(self, more_people=max(0, self.more_people - len(given_by)))
+
+
+def count_places(people: BatchPeople, needs: Iterable[PeopleNeed]) -> int:
+    """Count the places of a batch: those its people fill and those its neediest field adds.
+
+    Args:
+        people: The people of the batch.
+        needs: What each field of the batch that is still open needs.
+
+    Returns:
+        The places; as many as the people when no field leaves one free.
+    """
+    return len(people) + max([0, *(need.free_places(people) for need in needs)])
+
+
+class ConsensusLimits(BatchLimits):
+    """Counts the places of a batch over Annotation's own file."""
+
+    def __init__(self, own: OwnFile, experts: ExpertsInForce | None = None) -> None:
+        """Keep the module's own file and the reader of the experts.
+
+        Args:
+            own: The module's own file, which the subscriber's transaction may have open.
+            experts: Reads the experts on hand at an answer's arrival, as the consensus rule does
+                when it judges the field; None waives no expert.
+        """
+        self._connection = own.connection
+        self._experts = experts
+
+    def people_allowed(
+        self,
+        batch: BatchId,
+        people: BatchPeople,
+        discarded: frozenset[ObservationId] = frozenset(),
+    ) -> int | None:
+        """Give the number of people that the batch may have, from the records that arrived.
+
+        Args:
+            batch: The batch.
+            people: The people who fill a place of it.
+            discarded: The answers that the same act discards, which count as given by nobody.
+
+        Returns:
+            The number, or None while the batch's organisation has no consensus rule.
+        """
+        kind = self._connection.execute(_KIND, (str(batch),)).fetchone()
+        if kind is not None and kind[0]:
+            return _PEOPLE_OF_A_CHECK
+        # One reader of the rule serves one count, since its caches hold until a record arrives.
+        states = FieldStates(self._connection, self._experts)
+        fields = _FieldNeeds(self._connection, states, discarded)
+        needs = list(fields.of_annotators(batch) if kind is None else fields.of_experts(batch))
+        # A field whose creation has not arrived, or whose deletion has, takes nobody (D-904). When
+        # no field has a judgement, the founding's rule has not arrived (D-1098).
+        judged = [need for need in needs if need is not None]
+        return count_places(people, judged) if judged or not needs else None
+
+
+@dataclass(frozen=True)
+class _Given:
+    """One answer of a sequence, as the count reads it.
+
+    Attributes:
+        field: The observation field answered.
+        row: The field of the sequence answered, which belongs to one animal.
+        author: Who answered.
+        counts: Whether the consensus rule counts the answer. The rule leaves out an answer that
+            arrived after its assignment closed, for example, yet its author is not asked again.
+    """
+
+    field: str
+    row: str
+    author: PersonId
+    counts: bool
+
+
+class _FieldNeeds:
+    """Reads, for one count, what each field of a batch still needs.
+
+    A field that the rule cannot judge gives None in place of its need.
+    """
+
+    def __init__(
+        self, connection: Connection, states: FieldStates, discarded: frozenset[ObservationId]
+    ) -> None:
+        self._connection = connection
+        self._states = states
+        self._discarded = discarded
+        # A field with no row takes the same people on every sequence, so the rule judges it once.
+        self._without_row: dict[str, FieldJudgement | None] = {}
+
+    def of_annotators(self, batch: BatchId) -> Iterator[PeopleNeed | None]:
+        """Read the fields that an annotation batch asks of its sequences.
+
+        A sequence is answered once, so everyone who answered the field on any animal of it is out
+        of the need.
+
+        Args:
+            batch: An annotation batch.
+
+        Yields:
+            The need of each open field on each sequence whose media open.
+        """
+        rows = self._connection.execute(_ROWS_OF_SEQUENCES, (str(batch),))
+        for sequence, asked in groupby(rows, key=itemgetter(0)):
+            yield from self._of_sequence(str(sequence), [each[1:] for each in asked])
+
+    def _of_sequence(
+        self, sequence: str, asked: list[tuple[object, ...]]
+    ) -> Iterator[PeopleNeed | None]:
+        answers = self._answers_on(sequence)
+        # People who all call a sequence blank give its other fields no row, since a blank has no
+        # animal to describe. On any other sequence, a field with no row is one that nobody
+        # answered yet, and it takes as many people as the rule asks of such a field (D-269).
+        spared = any(row is None for _, row, _ in asked) and self._shows_no_animal(sequence)
+        for field, row, state in asked:
+            takes_people = not spared if row is None else self._may_be_open(state)
+            if takes_people:
+                yield self._annotators_on(str(field), None if row is None else str(row), answers)
+
+    def _annotators_on(
+        self, field: str, row: str | None, answers: list[_Given]
+    ) -> PeopleNeed | None:
+        answered_by = frozenset(given.author for given in answers if given.field == field)
+        if row is None:
+            judged = self._judge_without_row(field)
+            return None if judged is None else PeopleNeed(judged.more_annotators, answered_by)
+        reading = self._read(row)
+        if reading is None:
+            return None
+        need = PeopleNeed(reading.judgement.more_annotators, answered_by)
+        if not reading.waits_for_species:
+            return need
+        # The answers on an individual count together once the species is Final, so nobody has to
+        # give again an answer that has no vote yet (UC-48 E9).
+        return need.once_answers_count({g.author for g in answers if g.row == row and g.counts})
+
+    def of_experts(self, batch: BatchId) -> Iterator[PeopleNeed | None]:
+        """Read the doubtful fields that a review batch holds.
+
+        An expert receives a doubtful field one animal at a time, so only an answer on that animal
+        takes its author out of the need (UC-16 V4). An animal that nobody doubted is not asked.
+
+        Args:
+            batch: A review batch.
+
+        Yields:
+            The need of each doubtful field on each animal that waits for an expert.
+        """
+        held = DoubtRows(self._connection).held_by(
+            batch, self._states.without(self._discarded), until_arrival=True
+        )
+        sequences = identifier_list({each.doubt.sequence for each in held})
+        opening = {
+            str(value) for (value,) in self._connection.execute(_SEQUENCES_THAT_OPEN, (sequences,))
+        }
+        for each in held:
+            asks = each.waits_in_queue or not each.is_final
+            if asks and str(each.doubt.sequence) in opening:
+                yield self._experts_on(each)
+
+    def _experts_on(self, doubted: RowInReview) -> PeopleNeed | None:
+        more = _EXPERTS_OF_A_FINAL_FIELD
+        if not doubted.is_final:
+            reading = self._read(str(doubted.identifier))
+            if reading is None:
+                return None
+            more = reading.judgement.more_experts
+        given = self._answers_on(str(doubted.doubt.sequence))
+        row = str(doubted.identifier)
+        return PeopleNeed(more, frozenset(each.author for each in given if each.row == row))
+
+    def _may_be_open(self, state: object) -> bool:
+        # The state is the one that the last judgement left, with the discarded answers in it.
+        return state != FieldState.FINAL.value or bool(self._discarded)
+
+    def _read(self, row: str) -> FieldReading | None:
+        return self._states.reading(FieldOfASequenceId(uuid.UUID(row)), self._discarded)
+
+    def _judge_without_row(self, field: str) -> FieldJudgement | None:
+        if field not in self._without_row:
+            identifier = ObservationFieldId(uuid.UUID(field))
+            self._without_row[field] = self._states.unanswered(identifier)
+        return self._without_row[field]
+
+    def _shows_no_animal(self, sequence: str) -> bool:
+        # One animal is enough to leave something to describe, and so is a type without a vote.
+        types = self._connection.execute(_TYPES_OF_SEQUENCE, (sequence,)).fetchall()
+        readings = [self._read(str(row)) for (row,) in types]
+        return bool(readings) and all(
+            reading is not None and reading.blank_ahead for reading in readings
+        )
+
+    def _answers_on(self, sequence: str) -> list[_Given]:
+        rows = self._connection.execute(_ANSWERS_ON_SEQUENCE, (sequence, AnswerState.CURRENT.value))
+        return [
+            _Given(str(field), str(row), PersonId(uuid.UUID(str(author))), bool(counts))
+            for field, row, answer, author, counts in rows
+            if ObservationId(uuid.UUID(str(answer))) not in self._discarded
+        ]

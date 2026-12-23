@@ -11,6 +11,10 @@ animal that nobody doubted or whose doubt was withdrawn, because no expert has t
 V4, UC-06 V5). The reads of what a review batch still needs start from those rows.
 ``DoubtRows.work_on`` tells who has finished a field, since an expert may have answered one animal
 while another one still needs her.
+
+A coordinator who replaces an expert may discard that expert's answers in the same act, and the
+expert named answers the batch that the discard leaves (UC-07 V1.2). ``DoubtRows.held_by``
+therefore also reads the rows as a discard will leave them, before its record is written.
 """
 
 import json
@@ -21,7 +25,8 @@ from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from typing import Final
 
-from pacha.annotation.consensus.review_queue import DRAWN_REASONS
+from pacha.annotation.consensus.judgement import DiscardedAnswers
+from pacha.annotation.consensus.review_queue import DRAWN_REASONS, FIELD_REASONS, field_entries
 from pacha.annotation.consensus.rule import EXPERT_ROLES
 from pacha.shared_kernel.enumerations import (
     AnswerState,
@@ -40,6 +45,7 @@ from pacha.shared_kernel.identifiers import (
     SpeciesGroupId,
     TrackId,
 )
+from pacha.shared_kernel.views import identifier_list
 
 # An experts' check asks the experts to repeat fields that review batches also hold, so it keeps no
 # doubtful field out (I-29). Annotation batches hold memberships, so they keep none out (D-516).
@@ -63,33 +69,74 @@ _HELD: Final = (
 #   keeps (UC-47 V6), or no row of the field ever entered the queue.
 # A review batch keeps the row that arrived first, which tells nothing about the doubt, so the order
 # of two answers never decides whether an animal stays.
+#
+# The first three parts read the rows and the entries of the queue as a discard will leave them. A
+# row that the discard judges again takes its state from that judgement, and with it the entries
+# that the answers of the field give. It keeps its other entries, which no judgement of one field
+# holds, and the wait of each ends by a rule of its own:
+# - An expert's doubt from an analysis waits until the field is Final, whoever made it Final, since
+#   a field that becomes Final leaves the queue (UC-21 V16, D-731).
+# - A disagreement of the audit waits on a Final field too, until an answer of an expert or a
+#   specialist that stands arrived after the audit, in the order that every computer shares
+#   (UC-47 V3.2, D-731, D-1091).
+# - The draw gives its entry to the whole sequence, and that entry waits only while the field stays
+#   Final and no such answer has checked it (D-731).
+# No task writes the end of the first two waits into their entries yet, so this reading ends them on
+# a Final row. On any other row the field is still under review, and both wait as their entries say.
+# A discard may also start the draw of the sequence anew, or take away the blind answer that ended
+# the wait of a drawn field. This reading leaves both waits out, since neither opens a field: each
+# only asks one expert to check a Final one.
 _ROWS_HELD_BY: Final = (
-    "SELECT DISTINCT f.id, f.sequence, f.field, f.state, f.answers_still_needed,"
-    " f.needs_another_expert FROM held_field h"
-    " JOIN review_batch b ON b.id = h.review_batch"
-    " JOIN field_of_a_sequence kept ON kept.id = h.field_of_a_sequence"
-    " JOIN field_of_a_sequence f ON f.sequence = kept.sequence AND f.field = kept.field"
-    " WHERE h.review_batch = :batch AND h.held = 1 AND f.arrived_at IS NOT NULL"
-    " AND NOT EXISTS (SELECT 1 FROM removal_record r"
+    "WITH held AS (SELECT kept.id, kept.sequence, kept.field FROM held_field h"
+    "  JOIN field_of_a_sequence kept ON kept.id = h.field_of_a_sequence"
+    "  WHERE h.review_batch = :batch AND (h.held = 1"
+    "   OR (:until_arrival = 1 AND json_extract(h.period, '$.waiting') = 1))),"
+    " animal AS (SELECT DISTINCT f.id, f.sequence, f.field, f.track, f.arrived_at,"
+    "  f.needs_another_expert,"
+    "  again.key IS NOT NULL AS judged_again,"
+    "  COALESCE(json_extract(again.value, '$.state'), f.state) AS state,"
+    "  COALESCE(json_extract(again.value, '$.still_needed'), f.answers_still_needed)"
+    "   AS still_needed"
+    "  FROM held JOIN field_of_a_sequence f ON f.sequence = held.sequence AND f.field = held.field"
+    "  LEFT JOIN json_each(:judged_again) again ON again.key = f.id),"
+    " expert_answer AS (SELECT f.id AS animal, o.arrived_at, o.id"
+    "  FROM animal f JOIN observation o ON o.field_of_a_sequence = f.id"
+    "  JOIN answer a ON a.id = o.id"
+    "  WHERE o.arrived_at IS NOT NULL AND a.counted = 1 AND a.state = :current"
+    "   AND a.author_role IN (SELECT value FROM json_each(:expert_roles))"
+    "   AND a.id NOT IN (SELECT answer FROM discard_discarded_answers)"
+    "   AND a.id NOT IN (SELECT value FROM json_each(:discarded))),"
+    " entry AS (SELECT f.id AS animal, q.reason, q.waiting = 1 AND CASE"
+    "   WHEN f.state <> :final THEN q.reason NOT IN (SELECT value FROM json_each(:drawn))"
+    "   WHEN q.reason = :from_an_analysis THEN 0"
+    "   WHEN q.reason = :from_the_audit THEN NOT EXISTS (SELECT 1 FROM expert_answer e"
+    "    WHERE e.animal = f.id"
+    "    AND (e.arrived_at, e.id) > (q.entered_queue_at, q.entered_queue_record))"
+    "   ELSE 1 END AS waits"
+    "  FROM animal f JOIN review_queue_entry q ON q.field_of_a_sequence = f.id"
+    "  WHERE NOT f.judged_again"
+    "   OR q.reason NOT IN (SELECT value FROM json_each(:from_the_answers))"
+    "  UNION ALL SELECT json_extract(value, '$.animal'), json_extract(value, '$.reason'),"
+    "   json_extract(value, '$.waits') FROM json_each(:entries_again))"
+    " SELECT f.id, f.sequence, f.field, f.state, f.still_needed, f.needs_another_expert,"
+    " EXISTS (SELECT 1 FROM entry q WHERE q.animal = f.id AND q.waits)"
+    " FROM animal f JOIN review_batch b ON b.id = :batch"
+    " WHERE f.arrived_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM removal_record r"
     "  WHERE r.removed = f.track AND r.arrived_at IS NOT NULL)"
     " AND (f.state = :final"
-    "  OR EXISTS (SELECT 1 FROM review_queue_entry q"
-    "   WHERE q.field_of_a_sequence = f.id AND q.waiting = 1)"
-    "  OR (EXISTS (SELECT 1 FROM review_queue_entry q WHERE q.field_of_a_sequence = f.id"
+    "  OR EXISTS (SELECT 1 FROM entry q WHERE q.animal = f.id AND q.waits)"
+    "  OR (EXISTS (SELECT 1 FROM entry q WHERE q.animal = f.id"
     "    AND q.reason IN (SELECT value FROM json_each(:ended_by_an_expert)))"
-    "   AND EXISTS (SELECT 1 FROM observation o JOIN answer a ON a.id = o.id"
-    "    WHERE o.field_of_a_sequence = f.id AND o.arrived_at IS NOT NULL"
-    "    AND a.counted = 1 AND a.state = :current"
-    "    AND a.author_role IN (SELECT value FROM json_each(:expert_roles))"
-    "    AND a.id NOT IN (SELECT answer FROM discard_discarded_answers)))"
-    "  OR (f.id = kept.id AND (b.is_experts_check = 1"
-    "   OR NOT EXISTS (SELECT 1 FROM field_of_a_sequence animal"
-    "    JOIN review_queue_entry q ON q.field_of_a_sequence = animal.id"
-    "    WHERE animal.sequence = f.sequence AND animal.field = f.field))))"
+    "   AND EXISTS (SELECT 1 FROM expert_answer e WHERE e.animal = f.id))"
+    "  OR (f.id IN (SELECT id FROM held) AND (b.is_experts_check = 1"
+    "   OR NOT EXISTS (SELECT 1 FROM animal other JOIN entry q ON q.animal = other.id"
+    "    WHERE other.sequence = f.sequence AND other.field = f.field))))"
     " ORDER BY f.sequence, f.field, f.id"
 )
 _ENDED_BY_AN_EXPERT: Final = (ReviewReason.SENSITIVE_SPECIES, *DRAWN_REASONS)
 """The reasons whose entry an expert's answer ends while the field may stay Open (D-741, D-731)."""
+
+_NOTHING_DISCARDED: Final = DiscardedAnswers()
 
 # A discarded answer counts as no answer, and a superseded one is replaced by a newer answer of the
 # same person (D-521, D-419).
@@ -173,6 +220,11 @@ class RowInReview:
         still_needed: The agreeing answers that the row still needs.
         needs_another_expert: Whether the row waits on the coordinators' list «necesita otro
             experto o un especialista» (D-941).
+        waits_in_queue: Whether an entry of the review queue waits on the row. A Final row waits
+            for the blind answer to a field that the draw took (D-721), for the expert that was
+            waived when it became Final (D-273), or for the expert whom a disagreement of the
+            audit asks (D-731). Each wait ends once an answer of an expert or a specialist arrives
+            after it began. A doubt from an analysis ends once the row is Final (D-731).
     """
 
     identifier: FieldOfASequenceId
@@ -180,6 +232,7 @@ class RowInReview:
     state: FieldState
     still_needed: int
     needs_another_expert: bool
+    waits_in_queue: bool
 
     @property
     def is_final(self) -> bool:
@@ -321,7 +374,13 @@ class DoubtRows:
             for sequence, field, batch in rows
         ]
 
-    def held_by(self, batch: BatchId) -> tuple[RowInReview, ...]:
+    def held_by(
+        self,
+        batch: BatchId,
+        discarded: DiscardedAnswers = _NOTHING_DISCARDED,
+        *,
+        until_arrival: bool = False,
+    ) -> tuple[RowInReview, ...]:
         """Read the arrived rows that count in the doubtful fields a review batch holds now.
 
         A row counts when it is Final or when it waits in the review queue. A row whose wait an
@@ -331,11 +390,48 @@ class DoubtRows:
 
         Args:
             batch: The review batch.
+            discarded: The answers that an act discards, whose record the file does not hold yet.
+                The rows then count as that act leaves them.
+            until_arrival: Whether a doubt that an expert handed on still counts until the record
+                of her act arrives. The other computers hold it until then, so a count that every
+                computer makes alike asks for it (D-370).
 
         Returns:
             The rows by sequence, field and identifier, without those of an ended track. A batch
             that holds no doubtful field has none.
         """
+        found = self._connection.execute(
+            _ROWS_HELD_BY,
+            {
+                "batch": str(batch),
+                "until_arrival": int(until_arrival),
+                "final": FieldState.FINAL.value,
+                "current": AnswerState.CURRENT.value,
+                "drawn": json.dumps([reason.value for reason in DRAWN_REASONS]),
+                "from_an_analysis": ReviewReason.DOUBTED_IN_AN_ANALYSIS.value,
+                "from_the_audit": ReviewReason.DISAGREEMENT_OF_THE_AUDIT.value,
+                "from_the_answers": json.dumps([reason.value for reason in FIELD_REASONS]),
+                "ended_by_an_expert": json.dumps([reason.value for reason in _ENDED_BY_AN_EXPERT]),
+                "expert_roles": json.dumps(sorted(role.value for role in EXPERT_ROLES)),
+                "discarded": identifier_list(discarded.answers),
+                "judged_again": json.dumps(
+                    {
+                        str(row): {
+                            "state": judged.state.value,
+                            "still_needed": judged.answers_still_needed,
+                        }
+                        for row, judged in discarded.judged.items()
+                    }
+                ),
+                "entries_again": json.dumps(
+                    [
+                        {"animal": str(row), "reason": entry.reason.value, "waits": entry.waiting}
+                        for row, judged in discarded.judged.items()
+                        for entry in field_entries(judged)
+                    ]
+                ),
+            },
+        )
         return tuple(
             RowInReview(
                 FieldOfASequenceId(uuid.UUID(str(row))),
@@ -345,19 +441,9 @@ class DoubtRows:
                 FieldState(str(state)),
                 int(still),
                 bool(needs),
+                bool(waits),
             )
-            for row, sequence, field, state, still, needs in self._connection.execute(
-                _ROWS_HELD_BY,
-                {
-                    "batch": str(batch),
-                    "final": FieldState.FINAL.value,
-                    "current": AnswerState.CURRENT.value,
-                    "ended_by_an_expert": json.dumps(
-                        [reason.value for reason in _ENDED_BY_AN_EXPERT]
-                    ),
-                    "expert_roles": json.dumps(sorted(role.value for role in EXPERT_ROLES)),
-                },
-            )
+            for row, sequence, field, state, still, needs, waits in found
         )
 
     def work_on(self, rows: Collection[RowInReview]) -> dict[DoubtKey, WorkOnDoubt]:

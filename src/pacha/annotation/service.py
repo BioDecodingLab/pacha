@@ -76,6 +76,7 @@ from pacha.annotation.consensus.audit_models import PeerGroup
 from pacha.annotation.consensus.experts import ExpertsInForce
 from pacha.annotation.consensus.field_states import FieldReading, FieldStates
 from pacha.annotation.consensus.finality import finality_requirements
+from pacha.annotation.consensus.limits import ConsensusLimits
 from pacha.annotation.consensus.ranges import describe, dropped_sensitive, range_violations
 from pacha.annotation.consensus.taxa import shared_group
 from pacha.annotation.consensus.validation import margin_of_error
@@ -108,13 +109,13 @@ from pacha.annotation.conversation_access import (
 )
 from pacha.annotation.conversation_reads import ConversationRows, MessageEntry
 from pacha.annotation.disagreement_reads import disagreeing_fields, species_taxa
+from pacha.annotation.discard_effect import fields_after_discard
 from pacha.annotation.distribution import (
     AnswerKey,
     Tally,
     answered_within,
     leading_answer,
     match_tallies,
-    people_allowed,
     readable,
     silent_since,
     suggestion_for,
@@ -136,6 +137,7 @@ from pacha.annotation.domain import (
     Batch,
     BatchAssignment,
     BatchMembership,
+    BatchPeople,
     BehaviourSpan,
     BoundingBox,
     Calibration,
@@ -1966,14 +1968,18 @@ class Annotation:
     def _batch_to_assign(self, batch: BatchId, *, apart_from: AssignmentId | None = None) -> Batch:
         # An unknown batch breaks P2, and the local API answers it as an unknown identifier.
         try:
-            a_batch = self._find_batch(batch, apart_from=apart_from)
+            return self._find_batch(batch, apart_from=apart_from)
         except LookupError as unknown:
             raise UnknownIdentifierError(str(unknown)) from unknown
-        a_batch.people_allowed = self._people_allowed(a_batch)
-        return a_batch
 
     def _refuse_assignment(
-        self, a_batch: Batch, person: PersonId, reading: PersonReading, *, replacing: bool = False
+        self,
+        a_batch: Batch,
+        person: PersonId,
+        reading: PersonReading,
+        *,
+        replacing: bool = False,
+        discarded: frozenset[ObservationId] = frozenset(),
     ) -> None:
         # The checks follow the lanes of fragment F2 of the sequence diagram, X1 to X5, and the
         # contract's preconditions stay with the lists that offer the batches and the people
@@ -2002,6 +2008,7 @@ class Annotation:
                 f"{person} has a counted answer on every field still open in batch {a_batch.code}"
             )
             raise PersonHasNothingLeftInBatch(message)
+        self._count_places(a_batch, discarded)
         if a_batch.would_exceed_people(person):
             message = (
                 f"{person} would be one person too many: batch {a_batch.code} already has the "
@@ -7658,16 +7665,18 @@ class Annotation:
         del coordinator  # The enforcement point checks who acts (D-190).
         found = []
         needs = BatchNeeds(self._own.connection)
+        places = ConsensusLimits(self._own, self._experts)
         for identifier in sorted(batches, key=str):
             a_batch = self._find_batch(identifier)
             if a_batch.state is not BatchState.OPEN:
                 continue
-            each = needs.of(a_batch, exact=True)
-            allowed = people_allowed([n.answered for n in each], [n.more_people for n in each])
+            # The offer and the arrival of a take count with the same limit (UC-01 E2, D-370). An
+            # organisation with no rule yet judges nothing, so its batches need nobody.
+            allowed = places.people_allowed(identifier, a_batch.people) or 0
             found.append(
                 BatchNeed(
                     batch=identifier,
-                    answers_needed=sum(n.still_needed for n in each),
+                    answers_needed=sum(need.still_needed for need in needs.of(a_batch, exact=True)),
                     more_people_allowed=max(0, allowed - len(a_batch.people)),
                 )
             )
@@ -9157,6 +9166,7 @@ class Annotation:
             )
             found[naming.batch] = a_batch
             for named in sorted(naming.people, key=lambda each: str(each.person)):
+                self._count_places(a_batch)
                 refusal = _refusal_of(
                     a_batch,
                     named.person,
@@ -10340,18 +10350,21 @@ class Annotation:
             ValueError: The assignment is not Issued or Being worked, or its batch is cancelled,
                 which breaks P5. Nothing is written.
         """
-        people = self._need(self._people, "the people view")
         a_assignment = self._find_assignment(assignment)
         # A closed assignment breaks P5 and is refused before any other check, and a field that
         # the batch does not ask breaks P4. She names the fields whose answers she discards, and
         # every other answer of the replaced person keeps counting (UC-07 V1.1).
         a_assignment.refuse_unless_open()
         answers = self._answers_on(a_assignment, discarded_fields) if discarded_fields else None
-        reading = people.get_person(new_holder)
+        reading = self._need(self._people, "the people view").get_person(new_holder)
         # The replaced person gives her place in the batch's limit to the person named, unless
         # another assignment of hers still fills one (UC-07 E7, D-545).
         a_batch = self._batch_to_assign(a_assignment.batch, apart_from=a_assignment.id)
-        self._refuse_assignment(a_batch, new_holder, reading, replacing=True)
+        # The same act discards those answers, so the person named and her place are judged on the
+        # batch as the act leaves it (UC-07 V1.1, V1.2).
+        discarded = frozenset(answers or ())
+        self._leave_out(a_batch, discarded)
+        self._refuse_assignment(a_batch, new_holder, reading, replacing=True, discarded=discarded)
         now = self._clock.now()
         reassigned = a_assignment.reassign(
             a_batch,
@@ -10364,11 +10377,14 @@ class Annotation:
         )
         # The new assignment and the discard carry the mark of the reassignment. The new
         # assignment counts only with the act's closing, and the discard stops when another
-        # closing arrived first (D-370).
+        # closing arrived first (D-370). The new assignment's mark names the discarded answers too,
+        # so every computer counts her place without them, as this command did (D-1091).
         mark = ReassignmentMark(reassigned.closing.id, a_assignment.id)
         records = [
             self._own_record(reassigned.closing, coordinator, now),
-            self._marked_record(reassigned.assignment, coordinator, now, mark),
+            self._marked_record(
+                reassigned.assignment, coordinator, now, replace(mark, discarded=discarded)
+            ),
         ]
         if reassigned.discard is not None:
             records.append(self._marked_record(reassigned.discard, coordinator, now, mark))
@@ -11365,7 +11381,7 @@ class Annotation:
         if not a_batch.can_be_taken_by(holder, set(reading.roles_in_force)):
             message = f"batch {a_batch.code} has no field left that {holder} may answer"
             raise BatchNothingLeftForHolder(message)
-        self._refuse_full_batch(a_batch)
+        self._refuse_full_batch(holder, a_batch)
         room = self._check_room(holder, batch)
         if room.media_size > room.free_above_floor:
             message = (
@@ -11863,10 +11879,17 @@ class Annotation:
         found.completed_at = None if row[9] is None else dt.datetime.fromisoformat(str(row[9]))
         found.held_sequences = self._held_sequences(batch)
         found.open_fields = self._open_doubts(batch) if is_review else self._open_fields(batch)
-        for identifier, holder, state in connection.execute(
-            "SELECT a.id, a.holder, a.state FROM assignment a"
+        self._place_people(found, apart_from)
+        return found
+
+    def _place_people(self, found: Batch, apart_from: AssignmentId | None) -> None:
+        # The batch gets its assignments, those who hold it and those who fill a place of its
+        # limit, the person whose place a reassignment frees left out.
+        placed: list[tuple[PersonId, bool]] = []
+        for identifier, holder, state, column in self._own.connection.execute(
+            "SELECT a.id, a.holder, a.state, b.covered_sequences FROM assignment a"
             " JOIN batch_assignment b ON b.id = a.id WHERE b.batch = ?",
-            (str(batch),),
+            (str(found.id),),
         ):
             held = AssignmentId(UUID(str(identifier)))
             found.assignments.add(held)
@@ -11874,8 +11897,10 @@ class Annotation:
             if state in _HOLDS:
                 found.holders.add(person)
             if state in _FILLS_A_PLACE and held != apart_from:
-                found.people.add(person)
-        return found
+                # The limit counts the answers that arrived, so she counts as a holder until her
+                # completion arrives too, as when the arrival of a take counts her (D-370).
+                placed.append((person, BatchAssignment.completion_arrived(str(column))))
+        found.people = BatchPeople.of(placed)
 
     def _find_annotation_batch(self, batch: BatchId) -> tuple[AnnotationBatch, RecordId]:
         # The batch comes back with what its next version's record carries, and with the
@@ -11919,14 +11944,18 @@ class Annotation:
         rows = self._own.connection.execute(HELD_SEQUENCES, (str(batch), str(batch))).fetchall()
         return frozenset(SequenceId(UUID(str(held[0]))) for held in rows)
 
-    def _open_doubts(self, batch: BatchId) -> tuple[OpenField, ...]:
+    def _open_doubts(
+        self, batch: BatchId, discarded: frozenset[ObservationId] = frozenset()
+    ) -> tuple[OpenField, ...]:
         # A doubtful field of a review batch has work left while a row that held_by gives is not
         # Final. An animal that nobody doubted therefore leaves no work, and the batch leaves the
         # experts' offer once every doubted animal is Final (UC-16 V4, UC-01 E2). A sequence in
         # repair has no work left until its media open again, because nobody answers from damaged
-        # media (D-301, UC-02 E1.2).
+        # media (D-301, UC-02 E1.2). The answers that an act discards count as given by nobody, and
+        # the rule judges their rows with the experts on hand (UC-07 V1.2, D-273).
         reads = DoubtRows(self._own.connection)
-        left = [row for row in reads.held_by(batch) if not row.is_final]
+        without = FieldStates(self._own.connection, self._experts).without(discarded)
+        left = [row for row in reads.held_by(batch, without) if not row.is_final]
         work = reads.work_on(left)
         pairs = self._own.connection.execute(
             "SELECT DISTINCT s.sequence, s.field, COALESCE(o.readers, ?)"
@@ -11953,6 +11982,40 @@ class Annotation:
             )
             for doubt, readers in doubts
         )
+
+    def _leave_out(self, a_batch: Batch, discarded: frozenset[ObservationId]) -> None:
+        """Show a batch as the discard of some of its answers leaves it.
+
+        The person named finds open each field that only those answers made Final, and Final each
+        field that only they kept open, such as by a flag. A sequence that the batch freed as
+        complete comes back with an open field, so the new assignment covers it too (UC-07 V1.1,
+        UC-43 Update step 4).
+
+        Called by reassign_assignment, before the checks of steps 4 to 7.
+
+        Args:
+            a_batch: The batch, whose open fields and held sequences change in memory only.
+            discarded: The answers that the act discards.
+        """
+        if a_batch.kind is BatchKind.REVIEW:
+            a_batch.open_fields = self._open_doubts(a_batch.id, discarded)
+            return
+        judged = fields_after_discard(self._own.connection, self._experts, a_batch.id, discarded)
+        touched = {(each.sequence, each.field) for each in judged}
+        opened = tuple(
+            OpenField(
+                each.sequence,
+                each.field,
+                each.readers,
+                self._answered_by(str(each.sequence), str(each.field)),
+            )
+            for each in judged
+            if each.is_open
+        )
+        a_batch.open_fields = opened + tuple(
+            each for each in a_batch.open_fields if (each.sequence, each.field) not in touched
+        )
+        a_batch.held_sequences |= {each.sequence for each in opened}
 
     def _open_fields(self, batch: BatchId) -> tuple[OpenField, ...]:
         # A field has work left when no row of it exists yet, or when a row of it, one per animal
@@ -12085,18 +12148,28 @@ class Annotation:
         store = self._need(self._store, "the local store")
         return room_check(media.total_size(batch), store.free_bytes())
 
-    def _refuse_full_batch(self, a_batch: Batch) -> None:
+    def _refuse_full_batch(self, holder: PersonId, a_batch: Batch) -> None:
         # The batch may have as many people as its consensus rule needs; a take that would add
         # another is refused here, and the arrival of another computer's take is judged when its
         # record arrives (UC-01 E2, E8; D-901).
-        allowed = self._people_allowed(a_batch)
-        if allowed is not None and len(a_batch.people) >= allowed:
-            message = f"batch {a_batch.code} has the {allowed} people its consensus rule needs"
+        self._count_places(a_batch)
+        if a_batch.would_exceed_people(holder):
+            message = (
+                f"batch {a_batch.code} has the {a_batch.people_allowed} people its consensus rule"
+                " needs"
+            )
             raise BatchNothingLeftForHolder(message)
 
-    def _people_allowed(self, a_batch: Batch) -> int | None:
-        # A batch with no known limit has room for anyone, so no take or offer leaves it out.
-        return None if self._limits is None else self._limits.people_allowed(a_batch.id)
+    def _count_places(
+        self, a_batch: Batch, discarded: frozenset[ObservationId] = frozenset()
+    ) -> None:
+        # Each person named earlier in the act will answer what she has not answered, so the
+        # places are counted again for the person after her (UC-07 E7, D-545). A batch with no
+        # known limit has room for anyone, so no take or offer leaves it out.
+        if self._limits is not None:
+            a_batch.people_allowed = self._limits.people_allowed(
+                a_batch.id, a_batch.people, discarded
+            )
 
     def _find_offered_batches(self, person: PersonId, kind: BatchKind) -> list[Batch]:
         """Find the batches of one kind that the offer shows the person, in the order of codes.
@@ -12133,8 +12206,8 @@ class Annotation:
             a_batch = self._find_batch(BatchId(UUID(str(identifier))))
             if not a_batch.is_offered_to(person, roles) or self._is_locked(a_batch.id):
                 continue
-            allowed = self._people_allowed(a_batch)
-            if allowed is None or len(a_batch.people) < allowed:
+            self._count_places(a_batch)
+            if not a_batch.would_exceed_people(person):
                 found.append(a_batch)
         return found
 
@@ -12345,7 +12418,6 @@ class Annotation:
         """
         summary = self._summarise_batch(a_batch.id)
         reads = DistributionReads(self._own.connection)
-        review = a_batch.kind is BatchKind.REVIEW
         needs = BatchNeeds(self._own.connection).of(a_batch)
         answers_needed = sum(each.still_needed for each in needs)
         facts = self._reads.facts_of(a_batch.held_sequences)
@@ -12376,7 +12448,7 @@ class Annotation:
             was_handed_back=reads.was_handed_back(a_batch.id),
             silent_assignments=tuple(silent),
             open_fields=frozenset() if notice is None else notice.open_fields,
-            held_off=None if review else reads.held_off(a_batch.id),
+            held_off=None if a_batch.kind is BatchKind.REVIEW else reads.held_off(a_batch.id),
         )
 
     def _list_sequences(self, sequences: frozenset[SequenceId]) -> list[Listed]:

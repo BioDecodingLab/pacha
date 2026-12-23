@@ -15,7 +15,7 @@ import pytest
 from pacha.annotation.domain import BatchAssignment
 from pacha.shared_kernel.enumerations import NotCountedReason, Role
 from pacha.shared_kernel.files import to_column
-from pacha.shared_kernel.identifiers import SequenceId
+from pacha.shared_kernel.identifiers import PersonId, SequenceId
 from tests.support.annotation import PartitionWorld
 from tests.support.batch_acts import ActScene
 from tests.support.bus import stamp_at
@@ -137,6 +137,38 @@ def test_an_assignment_that_has_nothing_left_after_a_freeing_becomes_complete(
         (assignment,) = world.rows("SELECT id FROM assignment")
         assert _covered(world, str(assignment[0])) == {first}
         assert act.state()[0] == "Open"
+
+
+def test_a_freeing_completes_an_assignment_whose_own_completion_still_waits(
+    tmp_path: Path,
+) -> None:
+    """Her computer shows it Complete already, and every other computer completes it now."""
+    with PartitionWorld.open(tmp_path) as world:
+        act = ActScene.taken(world)
+        act.answer()
+        assert act.answers is not None
+        holder = act.answers.holder
+        world.service.end_batch(holder, act.answers.assignment)
+        before = _state_of(world, holder)
+        written = len(world.outbox.appended)
+
+        _free(act)
+        act.land(written)
+
+        assert (before, _state_of(world, holder)) == (
+            ("Complete", False),
+            ("Complete", True),
+        )
+
+
+def _state_of(world: PartitionWorld, holder: PersonId) -> tuple[object, bool]:
+    """Read the state of a person's assignment, and whether its completion counts everywhere."""
+    ((state, column),) = world.rows(
+        "SELECT a.state, b.covered_sequences FROM assignment a"
+        " JOIN batch_assignment b ON b.id = a.id WHERE a.holder = ?",
+        str(holder),
+    )
+    return state, BatchAssignment.completion_arrived(str(column))
 
 
 def test_a_sequence_that_media_withdrew_never_keeps_an_assignment_open_after_a_freeing(

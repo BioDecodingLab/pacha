@@ -264,6 +264,21 @@ def test_the_merge_that_makes_a_field_final_is_the_arrival_that_made_it_final(
     assert evidence.until(latest).judged().state is not FieldState.FINAL
 
 
+def test_a_field_that_a_merge_made_final_stays_final_when_no_answer_is_left_out(
+    scene: IdentificationScene,
+) -> None:
+    kept, absorbed = scene.individual("Bear 1"), scene.individual("Bear 2")
+    _answer_and_land(scene, scene.expert, absorbed)
+    _answer_and_land(scene, _second_expert(scene), kept)
+    acts = len(scene.world.outbox.appended)
+    scene.merge(kept, absorbed)
+    _land_since(scene, acts)
+
+    # A discard that takes no answer of this field reads the merge as the judge did (UC-36 V12.1).
+    states = FieldStates(scene.world.own.connection)
+    assert states.final_without(scene.review.field, frozenset()) is True
+
+
 def test_an_answer_that_arrives_after_the_merge_counts_for_the_code_kept(
     scene: IdentificationScene,
 ) -> None:

@@ -152,6 +152,7 @@ from pacha.annotation.defaults import (
 )
 from pacha.annotation.domain import (
     BatchAssignment,
+    BatchPeople,
     ConsensusRule,
     OrganisationSettings,
     PartitionLock,
@@ -223,6 +224,7 @@ from pacha.shared_kernel.identifiers import (
     BatchId,
     FieldOfASequenceId,
     ObservationFieldId,
+    ObservationId,
     OrganisationId,
     PartitionLockId,
     PersonId,
@@ -739,7 +741,7 @@ class HeldFieldHandler:
         body = record.body
         batch = RecordId(_uuid(body, "review_batch"))
         if record.superseded_record is not None:
-            self._end(record, batch)
+            self._end(record, arrival, batch)
             return
         if record.verdict is Verdict.NOT_COUNTED or withheld_by_act(
             self._connection, record, arrival
@@ -766,7 +768,7 @@ class HeldFieldHandler:
         withdraw_from_batches(self._connection, SequenceId(_uuid(body, "sequence")))
         refresh_coordinators_only(self._connection, batch)
 
-    def _end(self, record: Record, batch: RecordId) -> None:
+    def _end(self, record: Record, arrival: ArrivalKey | None, batch: RecordId) -> None:
         # The version holds the whole holding with its period ended, so it writes the row itself
         # when it arrives before the first record. The first record's insert then picks the
         # field's row again and leaves the period and the end as the version wrote them, in any
@@ -780,7 +782,8 @@ class HeldFieldHandler:
             period = body["period"]
             if isinstance(period, dict):
                 self._connection.execute(
-                    "UPDATE held_field SET period = ?, held = 1 WHERE id = ? AND period = ?",
+                    "UPDATE held_field SET period = ?, held = 1"
+                    " WHERE id = ? AND json_remove(period, '$.waiting') = ?",
                     (
                         _json({**period, "end": None}),
                         str(record.superseded_record),
@@ -796,11 +799,17 @@ class HeldFieldHandler:
         )
         if held is None:
             return
+        # The batch loses the doubt at once on the author's computer, and on every other computer
+        # only when the version arrives. The period says so until then, because the places of the
+        # batch count what every computer holds (D-370, pacha.annotation.consensus.limits).
+        period = body["period"]
+        if arrival is None and isinstance(period, dict):
+            period = {**period, "waiting": True}
         self._connection.execute(
             "INSERT INTO held_field (id, period, held, review_batch, field_of_a_sequence)"
             " VALUES (?, ?, 0, ?, ?)"
             " ON CONFLICT (id) DO UPDATE SET period = excluded.period, held = 0",
-            (str(record.superseded_record), _json(body["period"]), str(batch), str(held)),
+            (str(record.superseded_record), _json(period), str(batch), str(held)),
         )
         refresh_coordinators_only(self._connection, batch)
 
@@ -1048,6 +1057,12 @@ class FoundingRecordHandler:
 # waits for the reassignment that issues it (UC-07 V1.2).
 _WAITING_KEY: Final = "waiting"
 
+# The name under which the module's file declares the handler of the takes (C52 of D-1079). A
+# version that judges takes in another way changes this text, and every file then replays once.
+_TAKES_BY_PLACES: Final = (
+    "pacha.annotation.subscriber.BatchAssignmentHandler by the places of the batch"
+)
+
 # The states in which an assignment holds its place in the batch's limit: its holder works the
 # batch or finished it. An assignment that ended otherwise gives its place back (UC-05).
 _HOLDING: Final = (
@@ -1074,8 +1089,8 @@ class BatchAssignmentHandler:
     Only takes that arrived earlier fill the places of the batch's limit (D-901, UC-01 main.4),
     and a take that still waits fills none, because every act is judged when its record arrives
     (D-370). The handler reads the other takes' arrival from their rows and compares it with this
-    one's, so a second handing of a record gives the same verdict whatever arrived after it (C52
-    of D-1079).
+    one's, and a take that counted keeps the verdict of its arrival, so a record handed twice
+    leaves the same rows (C52 of D-1079).
 
     The handler does not judge the holder's standing at arrival, because the people view reads the
     present, and a replay would then drop a take that was right when it arrived. A take that the
@@ -1117,6 +1132,16 @@ class BatchAssignmentHandler:
         self._connection = own.connection
         self._limits = limits
         self._reassignments = ReassignmentJudge(own.connection)
+
+    @property
+    def reaction(self) -> str:
+        """The name of the reaction, which stays the same whichever limit judges the takes.
+
+        The class judged takes before the places were counted, so its own name would let a file of
+        that time keep takes beyond them. The limit stays out of the name, so that one record
+        store gives one file whatever limit reads it (C52 of D-1079).
+        """
+        return _TAKES_BY_PLACES
 
     def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
         """Keep, move forward or forget the rows of one take.
@@ -1241,7 +1266,11 @@ class BatchAssignmentHandler:
             # arrived after it: a later cancellation or freeing changed its rows itself, and
             # judging the take again would undo them (C52 of D-1079).
             return
-        if arrival is not None and not self._counts(batch, identifier, arrival):
+        # The answers that a reassignment discards count as given by nobody for the place of its new
+        # assignment, as they did when the coordinator named the person (UC-07 V1.1, V1.2).
+        mark = ReassignmentJudge.mark_in(body)
+        discarded = frozenset() if mark is None else mark.discarded
+        if arrival is not None and not self._counts(batch, identifier, arrival, discarded):
             self._forget(identifier)
             return
         kind = self._kind_of(batch)
@@ -1277,31 +1306,41 @@ class BatchAssignmentHandler:
         ).fetchone()
         return row is not None and BatchAssignment.read_column(str(row[0]))[1] == arrival
 
-    def _counts(self, batch: BatchId, take: AssignmentId, arrival: ArrivalKey) -> bool:
+    def _counts(
+        self,
+        batch: BatchId,
+        take: AssignmentId,
+        arrival: ArrivalKey,
+        discarded: frozenset[ObservationId],
+    ) -> bool:
         row = self._connection.execute(
             "SELECT state FROM batch WHERE id = ?", (str(batch),)
         ).fetchone()
         if row is None or row[0] in {BatchState.CANCELLED.value, BatchState.DELETED.value}:
             return False
-        allowed = None if self._limits is None else self._limits.people_allowed(batch)
-        if allowed is None:
+        if self._limits is None:
             return True
-        return len(self._holders_before(batch, take, arrival)) < allowed
+        people = self._people_before(batch, take, arrival)
+        allowed = self._limits.people_allowed(batch, people, discarded)
+        return allowed is None or len(people) < allowed
 
-    def _holders_before(
+    def _people_before(
         self, batch: BatchId, take: AssignmentId, arrival: ArrivalKey
-    ) -> set[PersonId]:
+    ) -> BatchPeople:
         rows = self._connection.execute(
             "SELECT a.holder, a.state, b.covered_sequences FROM assignment a"
             " JOIN batch_assignment b ON b.id = a.id WHERE b.batch = ? AND a.id != ?",
             (str(batch), str(take)),
         ).fetchall()
-        holders: set[PersonId] = set()
+        placed: list[tuple[PersonId, bool]] = []
         for holder, state, column in rows:
             _, earlier = BatchAssignment.read_column(str(column))
             if state in _HOLDING and earlier is not None and earlier < arrival:
-                holders.add(PersonId(uuid.UUID(str(holder))))
-        return holders
+                # A person's own computer shows her assignment Complete before that record
+                # arrives, and she counts as a holder until then, as elsewhere (D-370).
+                finished = BatchAssignment.completion_arrived(str(column))
+                placed.append((PersonId(uuid.UUID(str(holder))), finished))
+        return BatchPeople.of(placed)
 
     def _kind_of(self, batch: BatchId) -> AssignmentKind | None:
         if (

@@ -84,7 +84,7 @@ def test_the_batch_holds_the_new_assignment_and_its_person() -> None:
 
     assert made.assignment.id in batch.assignments
     assert new_holder in batch.holders
-    assert new_holder in batch.people
+    assert new_holder in batch.people.holders
 
 
 @pytest.mark.parametrize("answers", [[], [ObservationId(uuid.uuid4())]])

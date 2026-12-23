@@ -27,11 +27,12 @@ from typing import Final, Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, ValidationError
 
+from pacha.annotation.batch_records import mark_completed
 from pacha.annotation.domain import Answer, BehaviourSpan, Message, NotPublicMark
 from pacha.annotation.escalation_records import settle_escalation_of_answer
 from pacha.annotation.sequence_fields import let_answer_bring_refused_field
 from pacha.annotation.shown_records import answer_is_not_blind, answers_are_closed, set_locks
-from pacha.shared_kernel.bus import RecordHandler
+from pacha.shared_kernel.bus import RecordHandler, reaction_name
 from pacha.shared_kernel.coordinators import CoordinatorsInForce, blanking_counts
 from pacha.shared_kernel.enumerations import (
     AnswerKind,
@@ -686,7 +687,8 @@ class AssignmentRecordHandler:
     A take issues the assignment, and the handler of the takes derives its rows. A change
     supersedes the take and records when the holder first worked the assignment or ended it,
     which moves its derived state to Being worked or Complete (D-235). A change that the arrival
-    check refuses takes back the moment it set.
+    check refuses takes back the moment it set. A completion that arrived is marked beside the
+    assignment, since the places of a batch count only what arrived (D-370).
     """
 
     def __init__(self, own: OwnFile, takes: RecordHandler) -> None:
@@ -698,6 +700,15 @@ class AssignmentRecordHandler:
         """
         self._connection = own.connection
         self._takes = takes
+
+    @property
+    def reaction(self) -> str:
+        """The name of the reaction, which names the handler of the takes beside this one.
+
+        A version that changes how a take is judged then replays the file (C52 of D-1079).
+        """
+        kind = type(self)
+        return f"{kind.__module__}.{kind.__qualname__} with {reaction_name(self._takes)}"
 
     def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
         """React to a take or to a change of an assignment.
@@ -731,6 +742,8 @@ class AssignmentRecordHandler:
                 " completed_at = COALESCE(completed_at, ?) WHERE id = ?",
                 (to_column(body.opened_at), to_column(body.completed_at), assignment),
             )
+            if arrival is not None and body.completed_at is not None:
+                mark_completed(self._connection, str(body.assignment))
         self._derive_state(assignment)
 
     def _derive_state(self, assignment: ColumnValue) -> None:

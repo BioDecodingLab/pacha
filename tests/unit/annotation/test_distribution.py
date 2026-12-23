@@ -13,7 +13,6 @@ from pacha.annotation.distribution import (
     answered_within,
     leading_answer,
     match_tallies,
-    people_allowed,
     readable,
     silent_since,
     suggestion_for,
@@ -244,17 +243,3 @@ def test_a_coordinator_reads_an_answer_unless_a_decision_hides_it(
     }
 
     assert readable(**{**flags, **kept}) is reads
-
-
-# --- The people that a batch takes (UC-07 step 2, D-541, D-901)
-
-
-def test_a_batch_takes_the_people_of_its_neediest_field() -> None:
-    first, second, third = _person(1), _person(2), _person(3)
-
-    # One field takes 2 who answered and 1 more; the other takes 1 who answered and 3 more.
-    assert people_allowed([{first, second}, {third}], [1, 3]) == 4
-
-
-def test_a_batch_with_no_open_field_takes_nobody() -> None:
-    assert people_allowed([], []) == 0

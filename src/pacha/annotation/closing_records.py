@@ -42,7 +42,13 @@ from pacha.annotation.batch_records import CancellationHandler, DiscardHandler
 from pacha.annotation.domain import WORKING_STATES, HandBack, Reassignment
 from pacha.shared_kernel.enumerations import AssignmentState, BatchState, HandBackReason
 from pacha.shared_kernel.files import OwnFile, to_column
-from pacha.shared_kernel.identifiers import AssignmentId, BatchId, PersonId, RecordId
+from pacha.shared_kernel.identifiers import (
+    AssignmentId,
+    BatchId,
+    ObservationId,
+    PersonId,
+    RecordId,
+)
 from pacha.shared_kernel.records import Record, Verdict
 from pacha.shared_kernel.values import ArrivalKey
 
@@ -414,18 +420,30 @@ class ReassignmentMark:
     Attributes:
         reassignment: The identifier of the reassignment's record, the act's closing.
         assignment: The assignment that the reassignment replaces.
+        discarded: The answers that the act discards, on the mark of the new assignment alone. The
+            records of one act arrive in a random order, so the place of the new assignment is
+            counted without these answers whether their discard arrived already or not (UC-07
+            V1.2, D-1091).
     """
 
     reassignment: RecordId
     assignment: AssignmentId
+    discarded: frozenset[ObservationId] = frozenset()
 
     def body(self) -> dict[str, JsonValue]:
         """Write the mark as the key ``reassigned`` of a record's body.
 
         Returns:
-            The mark as JSON values.
+            The mark as JSON values; the key ``discarded`` is there only when the mark names an
+            answer.
         """
-        return {"reassignment": str(self.reassignment), "assignment": str(self.assignment)}
+        mark: dict[str, JsonValue] = {
+            "reassignment": str(self.reassignment),
+            "assignment": str(self.assignment),
+        }
+        if self.discarded:
+            mark["discarded"] = [*sorted(str(answer) for answer in self.discarded)]
+        return mark
 
 
 class _MarkBody(BaseModel):
@@ -435,6 +453,7 @@ class _MarkBody(BaseModel):
 
     reassignment: RecordId
     assignment: AssignmentId
+    discarded: frozenset[ObservationId] = frozenset()
 
 
 class ReplacementTie(StrEnum):
@@ -556,7 +575,7 @@ class ReassignmentJudge:
             read = _MarkBody.model_validate_json(json.dumps(kept))
         except ValidationError:
             return None
-        return ReassignmentMark(read.reassignment, read.assignment)
+        return ReassignmentMark(read.reassignment, read.assignment, read.discarded)
 
 
 class DiscardRecordHandler:

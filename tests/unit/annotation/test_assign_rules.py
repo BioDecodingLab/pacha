@@ -130,23 +130,24 @@ def test_annotators_who_answered_a_doubtful_field_fill_no_place_on_its_review_ba
     assert need.more_people_allowed == 2
 
 
-def test_an_expert_who_answered_a_doubtful_field_fills_a_place_on_its_review_batch(
+def test_an_expert_who_answered_a_doubtful_field_leaves_free_the_places_it_still_needs(
     scene: AssignScene,
 ) -> None:
     scene.expert_answers_the_review(scene.petra)
 
     (need,) = scene.world.service.list_batch_needs(scene.coordinator, {scene.review.batch})
 
-    # Her answer stands, so she counts among the people of the fields, and the batch still takes
-    # two more beside her. Left uncounted, her place would shrink the answer to one.
+    # Petra names no value, so each field still needs two experts. She holds the batch and will
+    # answer no field again, so both places are free. Counted as one who will answer, she would
+    # leave one.
     assert need.more_people_allowed == 2
 
 
-def test_a_specialist_who_answered_a_doubtful_field_fills_a_place_on_its_review_batch(
+def test_a_specialist_who_answered_without_holding_the_batch_adds_no_place_to_it(
     scene: AssignScene,
 ) -> None:
     # A specialist answers a doubtful field as an expert does (D-545). Her answers stand on both
-    # sequences of the batch, and she holds no assignment of it, so no holder's place is taken.
+    # sequences of the batch, and she holds no assignment of it, so she fills none of its places.
     specialist = scene.scene.person("sara", Role.SPECIALIST)
     for sequence in scene.review.sequences:
         seed_vote(
@@ -161,9 +162,8 @@ def test_a_specialist_who_answered_a_doubtful_field_fills_a_place_on_its_review_
 
     (need,) = scene.world.service.list_batch_needs(scene.coordinator, {scene.review.batch})
 
-    # Her answer stands, so she counts among the people of each field, and the two more that the
-    # rule asks make three. Left uncounted, the batch would take two.
-    assert need.more_people_allowed == 3
+    # Each field still needs two experts beside her, so the batch takes two.
+    assert need.more_people_allowed == 2
 
 
 def test_an_annotators_answer_fills_no_place_for_the_expert_answers_she_gave_elsewhere(

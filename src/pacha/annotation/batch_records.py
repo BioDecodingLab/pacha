@@ -70,7 +70,7 @@ _OPEN: Final = (AssignmentState.ISSUED.value, AssignmentState.BEING_WORKED.value
 
 # The assignments of one batch that hold it, with what each covers.
 _ASSIGNMENTS: Final = (
-    "SELECT a.id, a.holder, a.state, b.covered_sequences FROM assignment a"
+    "SELECT a.id, a.holder, b.covered_sequences FROM assignment a"
     " JOIN batch_assignment b ON b.id = a.id WHERE b.batch = ? AND a.state IN (?, ?, ?)"
 )
 
@@ -536,6 +536,25 @@ class FreeingHandler(_ActHandler):
         )
 
 
+def mark_completed(connection: sqlite3.Connection, assignment: str) -> None:
+    """Keep that the completion of an assignment arrived, beside the sequences it covers.
+
+    The places of a batch count its holder as finished from then on (UC-07 V8, D-901).
+
+    Args:
+        connection: The connection to Annotation's own file.
+        assignment: The assignment's identifier.
+    """
+    row = connection.execute(
+        "SELECT covered_sequences FROM batch_assignment WHERE id = ?", (assignment,)
+    ).fetchone()
+    if row is not None:
+        connection.execute(
+            "UPDATE batch_assignment SET covered_sequences = ? WHERE id = ?",
+            (BatchAssignment.completed_column(str(row[0])), assignment),
+        )
+
+
 class Coverage:
     """Narrows what the assignments of a batch cover once a freeing took sequences from it.
 
@@ -607,7 +626,7 @@ class Coverage:
     ) -> None:
         held = self._still_held(batch)
         complete: dict[SequenceId, bool] = {}
-        for identifier, holder, state, column in rows:
+        for identifier, holder, column in rows:
             covered, arrived = BatchAssignment.read_column(str(column))
             # A take that still waits for its arrival is no assignment of the batch yet, and one
             # that arrives later narrows itself when it arrives (UC-06 V8.2, D-370).
@@ -618,7 +637,9 @@ class Coverage:
             # sequence was freed keeps its coverage and still completes below.
             if rest:
                 self._cover(str(identifier), str(column), rest)
-            if state in _OPEN and not self._left(batch, str(holder), rest & held, complete):
+            # Her own computer shows an assignment Complete while its completion waits, and the
+            # state is not read here, so it completes as on every other computer (D-370).
+            if not self._left(batch, str(holder), rest & held, complete):
                 self._complete(str(identifier), arrival)
 
     def _still_held(self, batch: BatchId) -> frozenset[SequenceId]:
@@ -670,6 +691,7 @@ class Coverage:
             "UPDATE assignment SET state = ?, completed_at = ? WHERE id = ? AND state IN (?, ?)",
             (AssignmentState.COMPLETE.value, to_column(arrival.stamp), assignment, *_OPEN),
         )
+        mark_completed(self._connection, assignment)
 
 
 class DiscardHandler(_ActHandler):

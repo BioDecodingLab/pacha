@@ -31,6 +31,7 @@ from pacha.shared_kernel.records import Record, new_record_id
 from tests.support.annotation import (
     KEY,
     REQUEST_SIZE,
+    SEEDED_ARRIVAL,
     PartitionWorld,
     proposed_annotation,
     proposed_review,
@@ -251,6 +252,7 @@ class Scene:
         state: str = "Current",
         assignment: AssignmentId | None = None,
         identifier: uuid.UUID | None = None,
+        waits: bool = False,
     ) -> str:
         """Seed an answer that a person gave on a field, as another task will write it.
 
@@ -263,6 +265,7 @@ class Scene:
                 belongs to none.
             identifier: The answer's identifier, which a version of the answer must name as the
                 record that it supersedes; a new one by default.
+            waits: Whether the answer still waits in the outbox, so no other computer has it.
 
         Returns:
             The answer's identifier.
@@ -273,8 +276,8 @@ class Scene:
             connection.execute(
                 "INSERT INTO observation (id, classification_method, classification_timestamp,"
                 " arrived_at, number_value, sequence, field_of_a_sequence, named_individual)"
-                " VALUES (?, 'human', '2030-01-07T09:30:00.000000+00:00', NULL, NULL, ?, ?, NULL)",
-                (answer, str(sequence), row),
+                " VALUES (?, 'human', '2030-01-07T09:30:00.000000+00:00', ?, NULL, ?, ?, NULL)",
+                (answer, None if waits else SEEDED_ARRIVAL, str(sequence), row),
             )
             connection.execute(
                 "INSERT INTO answer (id, answer_kind, flagged, comment, time_taken, time_estimated,"

@@ -45,6 +45,7 @@ from pacha.annotation.consensus.detector import Detector
 from pacha.annotation.consensus.evidence import FieldEvidence, FieldPlace
 from pacha.annotation.consensus.experts import ExpertsInForce, ExpertsOnHand
 from pacha.annotation.consensus.judgement import (
+    DiscardedAnswers,
     FieldJudgement,
     RuleVersion,
     RuleVersions,
@@ -145,7 +146,7 @@ _NAME_TRACK: Final = (
 # The species field of the animal that a track shows: the rule acts on the individual only once
 # that field is Final (UC-48 E9, D-286).
 _SPECIES_STATE: Final = (
-    "SELECT f.state FROM field_of_a_sequence f JOIN observation_field o ON o.id = f.field"
+    "SELECT f.id, f.state FROM field_of_a_sequence f JOIN observation_field o ON o.id = f.field"
     " WHERE f.track = ? AND o.kind = ?"
 )
 # The species that the version in force marks sensitive, as Species.sensitive derives it for that
@@ -190,6 +191,10 @@ class FieldReading:
             the newest version marks sensitive (D-727).
         left_open: The current answers that name a coarser rank than PACHA asks, whose finer
             ranks it sent to the experts by itself (UC-02 V3).
+        blank_ahead: Whether the field is Final as blank, or the vote puts the blank ahead while it
+            is not, so its sequence shows no animal to describe (D-277).
+        waits_for_species: Whether the field names the individual of an animal whose species is
+            not Final yet, which leaves every answer on it without a vote (UC-48 E9, D-286).
     """
 
     judgement: FieldJudgement
@@ -197,6 +202,8 @@ class FieldReading:
     votes: Mapping[ObservationId, Points]
     sensitive_animal: bool
     left_open: frozenset[ObservationId] = frozenset()
+    blank_ahead: bool = False
+    waits_for_species: bool = False
 
 
 @dataclass(frozen=True)
@@ -286,21 +293,27 @@ class FieldStates:
         reading = self.reading(field)
         return None if reading is None else reading.judgement
 
-    def reading(self, field: FieldOfASequenceId) -> "FieldReading | None":
+    def reading(
+        self, field: FieldOfASequenceId, without: frozenset[ObservationId] = frozenset()
+    ) -> "FieldReading | None":
         """Judge one field of a sequence and add the lead asked and each answer's points.
 
         The review screen reads it after an answer, to show how the vote stands (UC-16 main.4). The
         rule preview reads whether the animal of an individual field is sensitive (UC-37 main.2).
+        The places of a batch read a field as an act will leave it, without the answers that the
+        same act discards (UC-07 V1.2).
 
         Args:
             field: The identifier of the field of the sequence.
+            without: The answers to judge as if they did not count; one that this field lacks
+                changes nothing.
 
         Returns:
             The judgement, whose options hold what each option received, the lead that the rule
             asks and the points of each answer, or None when the file holds no such field or its
             organisation has no rule yet.
         """
-        evidence = self.evidence(field)
+        evidence = self.evidence(field, without)
         if evidence is None:
             return None
         shape, newest = evidence.shape, evidence.versions.newest()
@@ -311,12 +324,15 @@ class FieldStates:
         marked = newest.read(shape)
         target = rule.sensitive.target if marked.animal_is_sensitive else rule.target
         voting = [given for given in evidence.current_answers() if casts_vote(given)]
+        judged = evidence.judged()
         return FieldReading(
-            evidence.judged(),
+            judged,
             target,
             answer_points(voting, rule, shape),
             marked.animal_is_sensitive,
             frozenset(each.answer for each in voting if leaves_finer_rank_open(each, marked)),
+            judged.final_blank or shape.blank_value in judged.values_ahead,
+            evidence.waits_for_species,
         )
 
     def judgement_once_arrived(
@@ -386,12 +402,29 @@ class FieldStates:
             True when the remaining answers make the field Final, False when they do not, and None
             when the file holds no such field or its organisation has no rule yet.
         """
-        evidence = self.evidence(field)
-        if evidence is None:
-            return None
-        remaining = tuple(given for given in evidence.answers if given.answer not in answers)
-        judged = replace(evidence, answers=remaining, moves=()).judged()
-        return judged.state is FieldState.FINAL
+        evidence = self.evidence(field, answers)
+        return None if evidence is None else evidence.judged().state is FieldState.FINAL
+
+    def without(self, answers: frozenset[ObservationId]) -> DiscardedAnswers:
+        """Judge again each field of a sequence that loses one of some answers.
+
+        Args:
+            answers: The answers that an act discards.
+
+        Returns:
+            The answers with the judgements. A field that the rule cannot judge yet has none.
+        """
+        rows = self._connection.execute(
+            "SELECT DISTINCT field_of_a_sequence FROM observation"
+            " WHERE id IN (SELECT value FROM json_each(?))",
+            (_json_list(answers),),
+        )
+        fields = [_field_of(row) for (row,) in rows]
+        readings = {field: self.reading(field, answers) for field in fields}
+        return DiscardedAnswers(
+            answers,
+            {field: each.judgement for field, each in readings.items() if each is not None},
+        )
 
     def _waits(self, field: FieldOfASequenceId, answer: ObservationId) -> bool:
         # An answer's row exists from its first handing, with no arrival until its record's file
@@ -403,11 +436,14 @@ class FieldStates:
         ).fetchone()
         return found is not None
 
-    def evidence(self, field: FieldOfASequenceId) -> FieldEvidence | None:
+    def evidence(
+        self, field: FieldOfASequenceId, without: frozenset[ObservationId] = frozenset()
+    ) -> FieldEvidence | None:
         """Read what judging one field reads, so that a caller may replay it at an instant.
 
         Args:
             field: The identifier of the field of the sequence.
+            without: The answers to leave out, as if they did not count.
 
         Returns:
             Its shape, the versions of the rule, its answers and the detector's boxes, or None
@@ -432,7 +468,7 @@ class FieldStates:
         individual = reading.shape.kind is FieldKind.INDIVIDUAL
         # The rule acts on the individual only after the animal's species is Final, so until then
         # each individual answer stays in the history and gives no vote (UC-48 E9, D-286).
-        silent = individual and not self._species_is_final(track)
+        silent = individual and not self._species_is_final(track, without)
         # The individual of an animal of a sensitive species asks the sensitive target (D-727).
         shape = reading.shape
         if individual:
@@ -441,10 +477,17 @@ class FieldStates:
             place,
             shape,
             reading.versions,
-            () if silent else tuple(self._answers(field, place.organisation)),
+            ()
+            if silent
+            else tuple(
+                each
+                for each in self._answers(field, place.organisation)
+                if each.answer not in without
+            ),
             tuple(self._not_counted(field)),
             self._detector(str(sequence)),
             tuple(arrived_moves(self._connection)) if individual else (),
+            silent,
         )
 
     def as_known(self, evidence: FieldEvidence, instant: ArrivalKey) -> FieldEvidence:
@@ -472,11 +515,17 @@ class FieldStates:
         )
         return replace(evidence.until(instant), versions=RuleVersions(known))
 
-    def _species_is_final(self, track: object) -> bool:
+    def _species_is_final(self, track: object, without: frozenset[ObservationId]) -> bool:
         # The state of the species field as the last judgement left it, which is the state at
-        # the arrival being handled, since the subscriber handles records in arrival order.
-        row = self._connection.execute(_SPECIES_STATE, (str(track), FieldKind.SPECIES.value))
-        return any(state == FieldState.FINAL.value for (state,) in row)
+        # the arrival being handled, since the subscriber handles records in arrival order. A
+        # reading without some answers judges the species without them too.
+        rows = self._connection.execute(_SPECIES_STATE, (str(track), FieldKind.SPECIES.value))
+        return any(
+            self.final_without(_field_of(species), without)
+            if without
+            else state == FieldState.FINAL.value
+            for species, state in rows.fetchall()
+        )
 
     def _animal_species(self, track: object) -> frozenset[FieldValueId]:
         rows = self._connection.execute(_ANIMAL_SPECIES, (str(track), FieldKind.SPECIES.value))

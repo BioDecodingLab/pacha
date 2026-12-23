@@ -8,7 +8,7 @@ from collections.abc import Collection, Mapping
 from typing import Protocol
 
 from pacha.annotation.consulting import SequenceDescription
-from pacha.annotation.domain import LocalWork, SequenceFacts
+from pacha.annotation.domain import BatchPeople, LocalWork, SequenceFacts
 from pacha.shared_kernel import dtos
 from pacha.shared_kernel.dtos import (
     AgreementScope,
@@ -36,6 +36,7 @@ from pacha.shared_kernel.identifiers import (
     MediaId,
     MessageId,
     ModelId,
+    ObservationId,
     OrganisationId,
     PartitionLockId,
     PersonId,
@@ -844,17 +845,30 @@ class BatchLimits(Protocol):
 
     A batch may have as many people as its neediest answer needs when everyone agrees; the
     answers given count at their authors' weights and each person still to answer at the rule's
-    default weight (UC-01 main.2, D-901, D-905). The consensus rule gives that number, so the
-    tasks that derive the state of a field serve this port. Until one does, no adapter exists,
-    and the module treats the limit as unknown, so no take is refused for it.
+    default weight (UC-01 main.2, D-901, D-905). The consensus rule gives that number through
+    ``ConsensusLimits`` (pacha.annotation.consensus.limits). A module with no adapter treats the
+    limit as unknown, so it refuses no take for it.
     """
 
-    def people_allowed(self, batch: BatchId) -> int | None:
+    def people_allowed(
+        self,
+        batch: BatchId,
+        people: BatchPeople,
+        discarded: frozenset[ObservationId] = frozenset(),
+    ) -> int | None:
         """Give the number of people that the batch may have.
+
+        The number depends on the people the batch has already: a holder will still answer the
+        fields she has not answered, and a person who finished will not. The caller names them,
+        because the arrival of a take counts only the people who came before it (D-370, D-694).
+        A reassignment may discard the answers of the person it replaces, and her successor's
+        place then rests on the fields without them (UC-07 V1.1, V1.2).
 
         Args:
             batch: The batch.
+            people: The people who fill a place of the batch.
+            discarded: The answers that the same act discards, which count as given by nobody.
 
         Returns:
-            The number, or None when no limit is known for the batch.
+            The number, those people included, or None when no limit is known for the batch.
         """

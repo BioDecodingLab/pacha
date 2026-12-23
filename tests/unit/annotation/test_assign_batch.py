@@ -15,7 +15,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from pacha.annotation import errors
-from pacha.annotation.domain import Batch, OpenField, OrganisationSettings
+from pacha.annotation.domain import Batch, BatchPeople, OpenField, OrganisationSettings
 from pacha.shared_kernel.dtos import BatchNaming, NamedPerson
 from pacha.shared_kernel.enumerations import (
     BatchDifficulty,
@@ -65,18 +65,18 @@ def test_a_person_is_one_too_many_exactly_when_she_would_pass_the_limit(
     named: list[PersonId], allowed: int
 ) -> None:
     a_batch = _batch()
-    a_batch.people = set(named)
+    a_batch.people = BatchPeople(frozenset(named))
     a_batch.people_allowed = allowed
-    newcomer = PersonId(uuid.uuid4())
 
-    assert a_batch.would_exceed_people(newcomer) is (len(named) + 1 > allowed)
-    # A person already on the batch adds nobody, so she never passes a limit she already met.
-    assert all(not a_batch.would_exceed_people(p) for p in named if len(named) <= allowed)
+    # A person who finished the batch needs a free place to come back, as a newcomer does. The
+    # arrival of her assignment asks for one too (UC-07 V5.2, D-370).
+    for person in (PersonId(uuid.uuid4()), *named):
+        assert a_batch.would_exceed_people(person) is (len(named) + 1 > allowed)
 
 
 def test_no_known_limit_refuses_nobody() -> None:
     a_batch = _batch()
-    a_batch.people = {PersonId(uuid.uuid4()) for _ in range(9)}
+    a_batch.people = BatchPeople(frozenset(PersonId(uuid.uuid4()) for _ in range(9)))
 
     assert a_batch.would_exceed_people(PersonId(uuid.uuid4())) is False
 
@@ -228,6 +228,8 @@ def test_a_person_whose_assignment_is_complete_still_fills_a_place_of_the_limit(
         with pytest.raises(errors.TooManyPeopleForBatch, match="1 people"):
             world.service.assign_batch(alma, _naming(offer, olga))
 
+        # He comes back once an answer needs him again, which gives the batch one more place.
+        world.limits.allowed[offer.batch] = 2
         world.service.assign_batch(alma, _naming(offer, iker))
         assert len(world.rows("SELECT id FROM assignment")) == 2
 

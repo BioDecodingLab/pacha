@@ -98,7 +98,10 @@ def _keep(review: ReviewQueue, *rows: FieldOfASequenceId) -> None:
 
 
 def _rows_elsewhere(review: ReviewQueue) -> tuple[FieldOfASequenceId, FieldOfASequenceId]:
-    """Add rows that the batch does not hold: another field there, and its field elsewhere."""
+    """Add two other doubts.
+
+    One is another field of the scene's sequence, the other the scene's field in another sequence.
+    """
     scene = review.scene
     return (
         scene.add_row(ObservationFieldId(uuid.uuid4()), scene.track),
@@ -332,6 +335,27 @@ def test_an_animal_leaves_the_batch_when_no_expert_s_answer_on_it_stands(
     assert _held_rows(review) == [review.scene.field]
 
 
+@pytest.mark.parametrize("answered_later", [True, False], ids=["answer later", "audit later"])
+def test_an_answer_in_the_file_of_the_audit_ends_its_wait_when_it_sorts_after_the_audit(
+    review: ReviewQueue,
+    answered_later: bool,  # noqa: FBT001  # pytest passes each parametrized value by keyword.
+) -> None:
+    """The records of one file share a stamp, so their identifiers order them (D-1091)."""
+    answer = uuid.UUID(_answer(review, review.scene.field, review.scene.another_expert()))
+    audit = uuid.UUID(int=answer.int + (-1 if answered_later else 1))
+    _change(
+        review,
+        "UPDATE review_queue_entry SET reason = ?, entered_queue_at = ?, entered_queue_record = ?",
+        ReviewReason.DISAGREEMENT_OF_THE_AUDIT.value,
+        SEEDED_ARRIVAL,
+        str(audit),
+    )
+
+    (row,) = DoubtRows(review.world.own.connection).held_by(review.scene.offer.batch)
+
+    assert row.waits_in_queue is not answered_later
+
+
 def test_the_kept_row_leaves_the_batch_once_its_flag_was_withdrawn(review: ReviewQueue) -> None:
     _change(review, "UPDATE field_of_a_sequence SET state = 'Open'")
 
@@ -365,14 +389,20 @@ def test_the_kept_row_of_an_animal_that_nobody_doubted_counts_in_an_experts_chec
     assert _held_rows(review) == ([review.scene.field] if experts_check else [])
 
 
+@pytest.mark.parametrize("holds_them", [True, False], ids=["held too", "not held"])
 def test_a_doubt_of_another_field_or_sequence_leaves_the_kept_row_in_the_batch(
     review: ReviewQueue,
+    holds_them: bool,  # noqa: FBT001  # pytest passes each parametrized value by keyword.
 ) -> None:
     _keep_an_animal_that_nobody_doubted(review)
-    for row in _rows_elsewhere(review):
+    elsewhere = _rows_elsewhere(review)
+    if holds_them:
+        _keep(review, *elsewhere)
+    for row in elsewhere:
         review.queue(row, ReviewReason.FLAG)
 
-    assert _held_rows(review) == [review.scene.field]
+    # The batch reads the entries of every doubt that it holds, and of no other one.
+    assert set(_held_rows(review)) == {review.scene.field, *(elsewhere if holds_them else ())}
 
 
 def test_the_figures_of_a_review_batch_count_a_field_as_final_once_every_animal_is(
