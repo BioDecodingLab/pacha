@@ -1,0 +1,137 @@
+/* The guide of a first sequence (Figma frames 142:14182 to 520:92511). */
+
+/* The banner lies over the top of the window, so a part that scrolls to the top stops below it. */
+[data-guide] {
+  scroll-margin-top: 48px;
+}
+
+.guide {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+}
+
+.guide__veil {
+  position: fixed;
+  inset: 0;
+  background: var(--color-neutros-velo-2);
+}
+
+.guide__spot {
+  position: fixed;
+  border: 3px solid var(--color-marca-ambar);
+  border-radius: 14px;
+  box-shadow: 0 0 0 200vmax var(--color-neutros-velo-2);
+  pointer-events: none;
+}
+
+.guide__banner {
+  position: fixed;
+  top: 0;
+  right: 0;
+  left: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 36px;
+  padding: 4px 46px;
+  color: var(--color-marca-tinta-sobre-ambar);
+  background: var(--color-marca-ambar);
+  font: var(--text-etiqueta-13-seminegrita);
+}
+
+.guide__banner-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.guide__banner-text svg {
+  width: 18px;
+  height: 18px;
+}
+
+.guide__end,
+.guide__skip {
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: var(--text-etiqueta-13-seminegrita);
+  cursor: pointer;
+}
+
+.guide__end {
+  color: var(--color-marca-tinta-sobre-ambar);
+  text-decoration: underline;
+}
+
+.guide__skip {
+  margin-inline-end: auto;
+  color: var(--color-neutros-tinta-2);
+}
+
+.guide__card {
+  position: fixed;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 400px;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 16px);
+  overflow: auto;
+  padding: 20px;
+  border-radius: 18px;
+  color: var(--color-neutros-tinta);
+  background: var(--color-neutros-superficie);
+  box-shadow: var(--shadow-sombra-emergente);
+}
+
+.guide__badge {
+  align-self: flex-start;
+  margin: 0;
+  padding: 4px 10px;
+  border-radius: 999px;
+  color: var(--color-estados-aviso-tinta);
+  background: var(--color-estados-aviso);
+  font: var(--text-etiqueta-12-seminegrita);
+}
+
+.guide__title {
+  margin: 0;
+  font: var(--text-titulo-20-extranegrita);
+  font-size: 18px;
+}
+
+.guide__line {
+  margin: 0;
+  color: var(--color-neutros-tinta-2);
+  font: var(--text-cuerpo-14-regular);
+}
+
+.guide__dots {
+  display: flex;
+  gap: 6px;
+}
+
+.guide__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--color-neutros-tinta-2);
+}
+
+.guide__dot--on {
+  width: 16px;
+  background: var(--color-neutros-tinta);
+}
+
+.guide__actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}

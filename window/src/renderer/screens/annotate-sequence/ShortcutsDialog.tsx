@@ -14,6 +14,7 @@ import { ActionBar, ActionBarPlacement } from '../../components/ActionBar.tsx';
 import { Button, ButtonVariant } from '../../components/Button.tsx';
 import { Glyph } from '../../components/icons.tsx';
 import { SHORTCUT_ROWS, type ShortcutRow } from './shortcuts.ts';
+import { GUIDE_TEXTS } from './proposal-texts.ts';
 import { SHORTCUT_TEXTS } from './texts.ts';
 
 import '../../components/dialog.css';
@@ -27,6 +28,8 @@ export interface ShortcutsDialogProps {
   readonly onOpenChange: (open: boolean) => void;
   /** The keys to list; the annotation screen's own keys unless a screen gives its own. */
   readonly rows?: readonly ShortcutRow[] | undefined;
+  /** Opens the guide of a first sequence again, where the screen has one (UC-02 V18). */
+  readonly onReplayGuide?: (() => void) | undefined;
 }
 
 /**
@@ -40,6 +43,7 @@ export function ShortcutsDialog({
   open,
   onOpenChange,
   rows = SHORTCUT_ROWS,
+  onReplayGuide,
 }: ShortcutsDialogProps): ReactNode {
   const opener = useRef<HTMLElement | null>(null);
   return (
@@ -78,7 +82,25 @@ export function ShortcutsDialog({
                 </div>
               ))}
             </dl>
-            <ActionBar placement={ActionBarPlacement.Screen}>
+            <ActionBar
+              placement={ActionBarPlacement.Screen}
+              leading={
+                onReplayGuide === undefined ? undefined : (
+                  <Button
+                    variant={ButtonVariant.Text}
+                    icon={<Glyph name="info" />}
+                    onClick={() => {
+                      // The guide takes the focus, so the dialog must not give it back.
+                      opener.current = null;
+                      onOpenChange(false);
+                      onReplayGuide();
+                    }}
+                  >
+                    {GUIDE_TEXTS.replay}
+                  </Button>
+                )
+              }
+            >
               <Dialog.Close asChild>
                 <Button variant={ButtonVariant.Primary} icon={<Glyph name="check" />}>
                   {SHORTCUT_TEXTS.understood}

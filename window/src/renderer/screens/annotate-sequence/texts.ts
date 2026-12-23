@@ -160,7 +160,11 @@ export const SHORTCUT_TEXTS = {
   subtitle: 'Edita las pistas sin soltar el teclado.',
   understood: 'Entendido',
   close: 'Cerrar el diálogo',
+  space: 'Espacio',
   keys: {
+    zoom: 'Acercar o alejar la vista',
+    play: 'Reproducir o detener el video',
+    accept: 'Aceptar las propuestas de los animales resaltados',
     done: 'Listo, siguiente; cuando todas tienen respuesta, PACHA pregunta si terminas el lote',
     blank: 'No hay animal: la secuencia queda vacía',
     doubt: 'Duda: marca con tu duda los campos que aún no tienen respuesta',

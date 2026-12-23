@@ -29,6 +29,8 @@ export interface ShortcutRow {
  * only where the batch asks for them.
  */
 export const SHORTCUT_ROWS: readonly ShortcutRow[] = [
+  { keys: '+ y −', text: SHORTCUT_TEXTS.keys.zoom, controls: ['+', '-'] },
+  { keys: SHORTCUT_TEXTS.space, text: SHORTCUT_TEXTS.keys.play, controls: ['Space'] },
   {
     keys: MAGNIFIER_KEY.toUpperCase(),
     text: SHORTCUT_TEXTS.keys.magnifier,
@@ -45,3 +47,10 @@ export const SHORTCUT_ROWS: readonly ShortcutRow[] = [
   { keys: FOOTER_KEYS.blank, text: SHORTCUT_TEXTS.keys.blank, controls: [FOOTER_KEYS.blank] },
   { keys: FOOTER_KEYS.done, text: SHORTCUT_TEXTS.keys.done, controls: [FOOTER_KEYS.done] },
 ];
+
+/** The row of Enter, which the dialog lists while the sequence holds proposals (UC-02 V5). */
+export const ACCEPT_ROW: ShortcutRow = {
+  keys: 'Enter',
+  text: SHORTCUT_TEXTS.keys.accept,
+  controls: ['Enter'],
+};

@@ -13,6 +13,7 @@
 
 import { Tooltip } from 'radix-ui';
 import { type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 
 import { CallOutcome } from '../../api/local-api.ts';
 import { useLocalApi } from '../../api/LocalApiContext.tsx';
@@ -22,16 +23,23 @@ import { Glyph } from '../../components/icons.tsx';
 import { type ScreenBar, useScreenBar } from '../../shell/screen-bar.tsx';
 import { countLabel } from '../import-card/format.ts';
 import { type Loaded, useLoaded } from '../surveys/loading.ts';
+import { EMPTY_DRAFT } from './answer-draft.ts';
 import { BatchPaws } from './BatchPaws.tsx';
 import { SequenceCanvas } from './Canvas.tsx';
-import { AnswerArea } from './AnswerArea.tsx';
+import { AnswerArea, type MarkedSequence } from './AnswerArea.tsx';
 import { failure } from './failure.ts';
+import { Guide } from './Guide.tsx';
 import { NothingLeft } from './NothingLeft.tsx';
+import { PreparingBand, PreparingRing } from './Preparing.tsx';
+import { type LabelledBox, labelledBoxes } from './proposals.ts';
 import type { SequenceActions } from './SequenceFooter.tsx';
+import { ACCEPT_ROW, SHORTCUT_ROWS } from './shortcuts.ts';
 import { ShortcutsDialog } from './ShortcutsDialog.tsx';
 import { leftLabel, type SequenceToAnswer, sequencePosition } from './sequence-view.ts';
 import { SHORTCUT_TEXTS, TEXTS } from './texts.ts';
+import { useGuide } from './use-guide.ts';
 import { useNextSequence } from './use-next-sequence.ts';
+import { useShownSequence } from './use-shown-sequence.ts';
 
 import './annotate-sequence.css';
 
@@ -89,6 +97,28 @@ export function AnnotateSequence(props: AnnotateSequenceProps): ReactNode {
       : { kind: 'failed', message: failure(result) };
   }, `${annotator}/${assignment}/${sequenceKey}`);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const { shown, progress, preparing, unread, behind, removeAnimal } = useShownSequence(
+    annotator,
+    assignment,
+    sequence.kind === 'ready' ? sequence.value : null,
+  );
+  // The answer area reads her fields and holds what she marks, and hands both up, so the stage
+  // names each box as she answers it.
+  const [marked, setMarked] = useState<MarkedSequence>();
+  const boxes = useMemo((): readonly LabelledBox[] => {
+    if (shown === null) {
+      return [];
+    }
+    const mine = marked?.sequence === shown.sequence ? marked : undefined;
+    return labelledBoxes(
+      shown.tracks,
+      mine?.fields ?? [],
+      mine?.draft ?? EMPTY_DRAFT,
+      shown.proposals,
+      shown.fields,
+    );
+  }, [shown, marked]);
+  const guide = useGuide(annotator, assignment, shown);
   // The button «Atajos» stands in the top bar, so the screen hands it up with the batch's levels.
   // Below 1440 px its word leaves the page and the icon stays, so the crumbs keep their room
   // (annotate-sequence.css). Its name «Atajos de teclado» then shows in a Radix Primitives
@@ -142,7 +172,11 @@ export function AnnotateSequence(props: AnnotateSequenceProps): ReactNode {
     <section ref={scope} className="annotate" aria-label={TEXTS.screenLabel} tabIndex={-1}>
       <div className="annotate__main">
         <SequenceArea
-          sequence={sequence}
+          sequence={sequence.kind === 'ready' ? { kind: 'ready', value: shown } : sequence}
+          boxes={boxes}
+          beforeZoom={
+            preparing && progress !== undefined ? <PreparingRing progress={progress} /> : undefined
+          }
           annotator={annotator}
           assignment={assignment}
           scope={scope}
@@ -156,7 +190,12 @@ export function AnnotateSequence(props: AnnotateSequenceProps): ReactNode {
         <AnswerArea
           annotator={annotator}
           assignment={assignment}
-          sequence={sequence.kind === 'ready' ? sequence.value : null}
+          sequence={shown}
+          preparation={preparing ? progress : undefined}
+          unread={unread}
+          behind={behind}
+          onRemoveAnimal={removeAnimal}
+          onMarked={setMarked}
           scope={scope}
           noticeSlot={noticeSlot}
           onNext={() => {
@@ -167,7 +206,20 @@ export function AnnotateSequence(props: AnnotateSequenceProps): ReactNode {
           onHandBack={props.onHandBack}
         />
       </aside>
-      <ShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
+      {preparing && noticeSlot !== null ? createPortal(<PreparingBand />, noticeSlot) : null}
+      <ShortcutsDialog
+        open={shortcutsOpen}
+        onOpenChange={setShortcutsOpen}
+        rows={
+          shown === null || shown.proposals.length === 0
+            ? SHORTCUT_ROWS
+            : [...SHORTCUT_ROWS, ACCEPT_ROW]
+        }
+        onReplayGuide={shown === null ? undefined : guide.replay}
+      />
+      {guide.parts === undefined ? null : (
+        <Guide parts={guide.parts} onClose={guide.close} returnTo={() => scope.current} />
+      )}
     </section>
   );
 }
@@ -229,7 +281,11 @@ function SequenceArea({
   onTakeAnother,
   onHome,
   noticeRef,
+  boxes,
+  beforeZoom,
 }: {
+  readonly boxes: readonly LabelledBox[];
+  readonly beforeZoom: ReactNode;
   readonly sequence: Loaded<SequenceToAnswer | null>;
   readonly annotator: string;
   readonly assignment: string;
@@ -281,6 +337,8 @@ function SequenceArea({
       annotator={annotator}
       scope={scope}
       noticeRef={noticeRef}
+      boxes={boxes}
+      beforeZoom={beforeZoom}
     />
   );
 }

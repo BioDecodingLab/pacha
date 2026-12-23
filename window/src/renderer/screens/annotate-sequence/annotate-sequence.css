@@ -198,6 +198,7 @@
   position: relative;
   min-width: 100%;
   min-height: 100%;
+  container-type: size;
 }
 
 .annotate-stage__medium {
@@ -206,6 +207,35 @@
   height: 100%;
   border-radius: 14px;
   object-fit: contain;
+}
+
+/* The layer of the boxes (frame 182:16785) sits where the photo shows inside its box. */
+.annotate-stage__boxes {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: min(100cqw, 100cqh * var(--photo-ratio, 1.5));
+  height: min(100cqh, 100cqw / var(--photo-ratio, 1.5));
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+.annotate-stage__track {
+  position: absolute;
+  border: 2px solid var(--color-marca-ambar);
+  border-radius: 8px;
+}
+
+.annotate-stage__track-label {
+  position: absolute;
+  bottom: calc(100% + 4px);
+  left: 0;
+  padding: 2px 8px;
+  border-radius: 6px;
+  color: var(--color-marca-tinta-sobre-ambar);
+  background: var(--color-marca-ambar);
+  font: var(--text-etiqueta-12-seminegrita);
+  white-space: nowrap;
 }
 
 /* The magnifier of frame 47:2461: a circle of 188 px with a white ring of 3 px. */

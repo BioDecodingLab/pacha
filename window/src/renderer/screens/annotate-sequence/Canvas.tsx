@@ -12,7 +12,7 @@ import { Select } from 'radix-ui';
 import { type ReactNode, type RefObject, useId, useRef, useState } from 'react';
 
 import { Glyph } from '../../components/icons.tsx';
-import { MediaStage } from './MediaStage.tsx';
+import { MediaStage, type StageBox } from './MediaStage.tsx';
 import {
   type CanvasSequence,
   headerLine,
@@ -47,6 +47,13 @@ export interface SequenceCanvasProps {
    * position among the doubtful fields there (frame 50:1784).
    */
   readonly headerEnd?: ReactNode;
+  /**
+   * What stands before the zoom: the annotation screen puts the ring of a sequence still in
+   * preparation there (frame 143:14526).
+   */
+  readonly beforeZoom?: ReactNode;
+  /** The animals whose boxes the stage draws on each photo, with their labels. */
+  readonly boxes?: readonly StageBox[];
 }
 
 /**
@@ -61,6 +68,8 @@ export function SequenceCanvas({
   scope,
   noticeRef,
   headerEnd,
+  beforeZoom,
+  boxes = [],
 }: SequenceCanvasProps): ReactNode {
   const [index, setIndex] = useState(0);
   const [zoom, setZoom] = useState<Zoom>(100);
@@ -76,6 +85,17 @@ export function SequenceCanvas({
   const position = positionOfKind(sequence.media, index);
   const mediumName = TEXTS.mediumOf(medium?.kind ?? 'still', position.number, position.count);
   useKeys(scope, {
+    '+': () => {
+      setZoom(nextZoom(zoom, 1));
+    },
+    '-': () => {
+      setZoom(nextZoom(zoom, -1));
+    },
+    ' ': isClip
+      ? () => {
+          playOrPause(videoRef.current);
+        }
+      : undefined,
     [MAGNIFIER_KEY]: isClip
       ? undefined
       : () => {
@@ -93,11 +113,13 @@ export function SequenceCanvas({
     <div className="annotate-canvas">
       <div className="annotate-canvas__header">
         <p className="annotate-canvas__line">{line}</p>
+        {beforeZoom}
         <div className="annotate-canvas__zoom" role="group" aria-label={TEXTS.zoomLabel(zoom)}>
           <button
             type="button"
             className="annotate-chip"
             aria-label={TEXTS.zoomOut}
+            aria-keyshortcuts="-"
             disabled={zoom === 100}
             onClick={() => {
               setZoom(nextZoom(zoom, -1));
@@ -112,6 +134,7 @@ export function SequenceCanvas({
             type="button"
             className="annotate-chip"
             aria-label={TEXTS.zoomIn}
+            aria-keyshortcuts="+"
             disabled={zoom === 400}
             onClick={() => {
               setZoom(nextZoom(zoom, 1));
@@ -147,6 +170,7 @@ export function SequenceCanvas({
         />
         <div
           className="annotate-stage"
+          data-guide="media"
           // eslint-disable-next-line jsx-a11y-x/no-noninteractive-tabindex -- the stage scrolls when she zooms in, and WCAG 2.1.1 asks that the keyboard reach a region that scrolls.
           tabIndex={0}
           role="region"
@@ -163,6 +187,7 @@ export function SequenceCanvas({
               speed={speed}
               videoRef={videoRef}
               onPlayingChange={setPlaying}
+              boxes={boxes.filter((box) => box.medium === medium.medium)}
             />
           )}
         </div>
@@ -170,7 +195,12 @@ export function SequenceCanvas({
       {/* The band of a missing field stands at the foot of the stage, above the controls, in a
           place of its own. The place is empty, and so takes no height, until the band comes. */}
       <div ref={noticeRef} className="annotate-canvas__notice" />
-      <div className="annotate-controls" role="toolbar" aria-label={TEXTS.controlsLabel}>
+      <div
+        className="annotate-controls"
+        role="toolbar"
+        aria-label={TEXTS.controlsLabel}
+        data-guide="timeline"
+      >
         <button
           type="button"
           className="annotate-controls__button"
@@ -186,17 +216,10 @@ export function SequenceCanvas({
           type="button"
           className="annotate-controls__button annotate-controls__button--play"
           aria-label={playing ? TEXTS.pause : TEXTS.play}
+          aria-keyshortcuts="Space"
           disabled={!isClip}
           onClick={() => {
-            const video = videoRef.current;
-            if (video === null) {
-              return;
-            }
-            if (video.paused) {
-              void video.play();
-            } else {
-              video.pause();
-            }
+            playOrPause(videoRef.current);
           }}
         >
           <Glyph name={playing ? 'player-pause' : 'player-play'} />
@@ -219,6 +242,17 @@ export function SequenceCanvas({
       </div>
     </div>
   );
+}
+
+function playOrPause(video: HTMLVideoElement | null): void {
+  if (video === null) {
+    return;
+  }
+  if (video.paused) {
+    void video.play();
+  } else {
+    video.pause();
+  }
 }
 
 /**

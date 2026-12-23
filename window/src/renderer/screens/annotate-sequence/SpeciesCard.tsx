@@ -98,7 +98,11 @@ export function SpeciesCard({
   );
   if (isDone(statuses, field)) {
     return (
-      <section className="answer-card answer-card--field" aria-label={name}>
+      <section
+        className="answer-card answer-card--field"
+        data-field={field.field}
+        aria-label={name}
+      >
         {header}
         <DoneNote />
       </section>
@@ -137,7 +141,12 @@ export function SpeciesCard({
   };
   return (
     // eslint-disable-next-line jsx-a11y-x/no-noninteractive-element-interactions -- the card only catches the digits that bubble from the controls inside it, so a digit pressed elsewhere on the screen does nothing (WCAG 2.2 criterion 2.1.4).
-    <section className="answer-card answer-card--field" aria-label={name} onKeyDown={onKeyDown}>
+    <section
+      className="answer-card answer-card--field"
+      data-field={field.field}
+      aria-label={name}
+      onKeyDown={onKeyDown}
+    >
       {header}
       <FlagRow
         mark={flag}

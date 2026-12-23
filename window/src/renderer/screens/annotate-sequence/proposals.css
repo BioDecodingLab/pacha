@@ -1,0 +1,307 @@
+/* The card of the models' proposals, the preparation card and the preview dialog
+   (Figma frames 182:16785, 47:3005 and 143:14526). */
+
+.proposals__in-all {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+/* The card's buttons are the small pills of frame 182:16785, smaller than the 40 px of the
+   button component and above the 24 px target of WCAG 2.2 (D-1106). */
+.proposals .button {
+  --button-icon-size: 14px;
+  --button-relief: 0px;
+
+  gap: 6px;
+  min-height: 28px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  box-shadow: none;
+  font: var(--text-etiqueta-12-seminegrita);
+}
+
+.proposals .button.button--text {
+  padding-inline: 2px;
+}
+
+.proposals__in-all-label {
+  color: var(--color-neutros-tinta);
+  font: var(--text-etiqueta-12-seminegrita);
+}
+
+.proposals__problem {
+  margin: 0;
+  color: var(--color-estados-error-tinta);
+  font: var(--text-etiqueta-13-regular);
+}
+
+.proposals__animal {
+  display: grid;
+  gap: 8px;
+  padding: 12px 10px;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: var(--radius-field);
+}
+
+.proposals__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.proposals__name {
+  flex: 1 1 auto;
+  margin: 0;
+  white-space: nowrap;
+  color: var(--color-neutros-tinta);
+  font: var(--text-etiqueta-13-seminegrita);
+}
+
+.proposals__remove {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: var(--radius-field);
+  color: var(--color-neutros-tinta);
+  background: transparent;
+  cursor: pointer;
+}
+
+.proposals__remove svg {
+  width: 16px;
+  height: 16px;
+}
+
+.proposals__rows {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+
+.proposals__row {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+}
+
+.proposals__row dt {
+  color: var(--color-neutros-tinta-2);
+  font: var(--text-etiqueta-12-regular);
+}
+
+.proposals__row dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+}
+
+.proposals__value,
+.proposals__offer {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  min-height: 26px;
+  padding: 3px 8px;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: var(--radius-field);
+  color: var(--color-neutros-tinta);
+  background: var(--color-neutros-superficie);
+  font: var(--text-etiqueta-13-seminegrita);
+  text-align: start;
+}
+
+.proposals__offer {
+  border-color: var(--color-neutros-tinta-2);
+  cursor: pointer;
+}
+
+.proposals__offer:disabled {
+  cursor: default;
+  color: var(--color-neutros-tinta-2);
+}
+
+/* Frame 47:3005: each of two opinions is a card, with its probability in a coloured badge and
+   the model under the value. */
+.proposals__offer--opinion {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: 12px;
+  width: 100%;
+  padding: 8px 12px;
+  border-color: var(--color-neutros-linea);
+}
+
+.proposals__offer--opinion .proposals__offer-value,
+.proposals__offer--opinion .proposals__offer-detail {
+  grid-column: 2;
+}
+
+.proposals__badge {
+  grid-area: 1 / 1 / span 2;
+  padding: 4px 10px;
+  border-radius: 999px;
+  color: var(--color-estados-violeta-tinta);
+  background: var(--color-estados-violeta-suave);
+  font: var(--text-etiqueta-12-seminegrita);
+}
+
+.proposals__offer--opinion:nth-of-type(2) .proposals__badge {
+  color: var(--color-estados-informacion-tinta);
+  background: var(--color-estados-informacion-suave);
+}
+
+.proposals__offer-detail,
+.proposals__tag,
+.proposals__none {
+  color: var(--color-neutros-tinta-2);
+  font: var(--text-etiqueta-12-regular);
+}
+
+.proposals__link {
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  color: var(--color-neutros-tinta);
+  background: transparent;
+  font: var(--text-etiqueta-13-seminegrita);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.preparing__stages {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.preparing__stage {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  color: var(--color-neutros-tinta-2);
+  font: var(--text-etiqueta-12-regular);
+}
+
+.preparing__stage strong {
+  color: var(--color-neutros-tinta);
+}
+
+.preparing__stage svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--color-estados-aviso-tinta);
+}
+
+.preparing__stage--reached svg {
+  color: var(--color-estados-exito-tinta);
+}
+
+/* The note of frame 143:14526: the frame's fill #E8EEE7 with the icon before the text. */
+.preparing__note {
+  display: flex;
+  gap: 8px;
+  margin: 0;
+  padding: 10px 14px;
+  border-radius: var(--radius-field);
+  color: var(--color-neutros-tinta-2);
+  background: var(--color-neutros-boton-secundario);
+  font: var(--text-etiqueta-12-regular);
+}
+
+.preparing__note svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--color-estados-exito-tinta);
+}
+
+.preparing-ring {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 6px 14px;
+  border-radius: 999px;
+  color: var(--color-neutros-tinta);
+  background: var(--color-neutros-superficie);
+  font: var(--text-etiqueta-13-seminegrita);
+}
+
+.preparing-ring svg {
+  width: 16px;
+  height: 16px;
+  color: var(--color-estados-exito-tinta);
+}
+
+.preparing-band {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 8px;
+  padding: 12px 16px;
+  border-radius: var(--radius-field);
+  color: var(--color-neutros-tinta);
+  background: var(--color-neutros-superficie);
+  font: var(--text-etiqueta-13-regular);
+}
+
+.preparing-band svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  color: var(--color-estados-exito-tinta);
+}
+
+.preview__frame {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: 240px;
+  background: var(--color-neutros-superficie-2);
+}
+
+.preview__picture {
+  position: relative;
+  max-width: 100%;
+}
+
+.preview__picture img,
+.preview__picture video {
+  display: block;
+  max-width: 100%;
+  max-height: 50vh;
+}
+
+.preview__box {
+  position: absolute;
+  border: 2px solid var(--color-marca-ambar);
+  border-radius: 4px;
+}
+
+.preview__controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.preview__count {
+  margin: 0;
+  color: var(--color-neutros-tinta-2);
+  font: var(--text-etiqueta-13-regular);
+}

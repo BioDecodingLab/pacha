@@ -2,7 +2,8 @@
  * The annotation screen's journeys: Playwright opens the screen's stories in the built
  * Storybook and checks each state with axe, two paths with the keyboard alone, one through the
  * canvas and one through the answer panel, and the visual baselines at 1440, 1024 and 640 px wide
- * (UC-02 steps 2 and 3, D-402, D-403, D-1119).
+ * (UC-02 steps 2 and 3, D-402, D-403, D-1119). A third path goes through the guide of a first
+ * sequence and accepts the models' proposals (UC-02 V5 and V18).
  *
  * The stories answer through a fake core with drawn photos and a drawn clip, so the journey runs
  * the canvas without a core.
@@ -46,6 +47,17 @@ const STATES = [
   'raised-count',
   'second-look',
   'shortcuts',
+  'proposals',
+  'agreed-proposals',
+  'animal-frames',
+  'preparing',
+  'preparation-unreadable',
+  'blind',
+  'guide-photos',
+  'guide-tracks',
+  'guide-proposals',
+  'guide-timeline',
+  'guide-answer',
 ] as const;
 
 // The states that the Figma draws, with a baseline at each width: frame 46:841 (sequence and
@@ -54,7 +66,11 @@ const STATES = [
 // (second-look) and frame 51:2644 (shortcuts). The failed save and the raised count have no frame
 // of their own, so their baselines record the refinements that the docs page names. The end of the
 // batch adds frame 183:17881 (end-question) and frame 512:91681 (batch-ended); the refused end has
-// no frame, so its baseline records the refinement that the docs page names.
+// no frame, so its baseline records the refinement that the docs page names. The proposals add
+// frames 47:3005 (proposals), 182:16785 (agreed-proposals), 143:14526 (preparing), component
+// 492:961 (blind) and the guide's frames 142:14182, 142:14587, 142:14999, 142:15411 and 520:92511
+// (guide-photos to guide-answer). The frames of an animal and a preparation that cannot be read
+// have no frame of their own, so the baseline of the second records the refinement.
 const BASELINES = [
   'sequence',
   'brightness',
@@ -70,6 +86,17 @@ const BASELINES = [
   'raised-count',
   'second-look',
   'shortcuts',
+  'proposals',
+  'agreed-proposals',
+  'animal-frames',
+  'preparing',
+  'preparation-unreadable',
+  'blind',
+  'guide-photos',
+  'guide-tracks',
+  'guide-proposals',
+  'guide-timeline',
+  'guide-answer',
 ] as const;
 
 // The states whose dialog hides the screen from the accessibility tree and covers it with a veil.
@@ -78,6 +105,12 @@ const DIALOG_STATES: Readonly<Record<string, string>> = {
   'blank-saved': 'Guardada',
   'second-look': 'Mira otra vez la cuenta',
   shortcuts: 'Atajos de teclado',
+  'animal-frames': 'Cuadros de Animal 2',
+  'guide-photos': 'Las fotos y el video',
+  'guide-tracks': 'Las pistas',
+  'guide-proposals': 'Las propuestas del modelo',
+  'guide-timeline': 'La línea de tiempo',
+  'guide-answer': 'Tu respuesta',
 };
 
 // The states of the end of the batch, which a dialog covers: Radix hides the screen behind the
@@ -143,6 +176,7 @@ async function settled(page: Page, state: string): Promise<void> {
     saved: 'Esto respondiste en esta secuencia. Te faltan 105.',
     'blank-saved': 'Respondiste que no hay animal en esta secuencia. Te faltan 105.',
     'moving-on': 'Buscando la próxima secuencia…',
+    'animal-frames': 'Cuadro 1 de 2',
   };
   // The answer panel reads its fields after the first paint, so each state of the panel waits
   // for the text that only that state shows. A story whose play function makes several clicks
@@ -161,6 +195,11 @@ async function settled(page: Page, state: string): Promise<void> {
     'flagged-species': 'Tu duda dice «No lo sé»',
     'coarser-rank': 'Mustelidae · familia · tu respuesta',
     'raised-count': 'Cuántos 7, más que las pistas',
+    proposals: 'Dos modelos, dos opiniones',
+    'agreed-proposals': 'Tu respuesta, campo por campo',
+    preparing: 'Preparando las propuestas de esta secuencia… 2 de 6: pistas',
+    'preparation-unreadable': 'Sin pistas todavía: PACHA aún no sabe',
+    blind: 'Lote a ciegas',
   };
   const text = ready[state];
   const dialog = DIALOG_STATES[state];
@@ -267,6 +306,9 @@ for (const state of [
   'missing-answer',
   'second-look',
   'shortcuts',
+  'proposals',
+  'preparing',
+  'guide-proposals',
 ] as const) {
   test(`the state «${state}» has no violation in the dark mode`, async ({
     page,
@@ -327,6 +369,11 @@ for (const state of BASELINES) {
               .map((crumb) => crumb.textContent),
           );
         expect(cut, 'the crumbs that end in an ellipsis').toEqual([]);
+      }
+
+      // UC-02 V18.1: each part of the guide points at its place, at every width.
+      if (state.startsWith('guide-')) {
+        await expect(page.locator('.guide__spot')).toBeVisible();
       }
 
       await expect(page).toHaveScreenshot(`${STORY}${state}-${String(width)}.png`, {
@@ -627,6 +674,34 @@ test('an annotator opens the keys of the screen and leaves them with the keyboar
   await expect(dialog).toHaveCount(0);
   // The focus returns to the control that opened the dialog (WCAG 2.2, criterion 2.4.3).
   await expect(button).toBeFocused();
+});
+
+test('an annotator passes the guide and accepts what agrees with the keyboard alone (UC-02 V5 and V18)', async ({
+  page,
+  origin,
+  storyIds,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await openStory(page, origin, storyIds, `${STORY}guide-photos`);
+  await settled(page, 'guide-photos');
+
+  // The amber button holds the focus at each step, so Enter walks the five parts.
+  for (let step = 1; step <= 5; step += 1) {
+    await expect(page.getByRole('dialog')).toContainText(`Paso ${String(step)} de 5`);
+    await page.keyboard.press('Enter');
+  }
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+
+  const accept = page.getByRole('button', { name: 'Aceptar lo que coincide (2)' });
+  await tabTo(page, accept);
+  await page.keyboard.press('Enter');
+
+  const proposals = page.getByRole('region', { name: 'Propuestas de los modelos' });
+  await expect(proposals.getByText('aceptada', { exact: true })).toHaveCount(2);
+  expect(await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze()).toHaveProperty(
+    'violations',
+    [],
+  );
 });
 
 test('an annotator ends her batch with the keyboard alone (UC-02 V12)', async ({

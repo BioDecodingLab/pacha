@@ -9,11 +9,8 @@
 
 import { type CSSProperties, type ReactNode, type RefObject, useEffect, useState } from 'react';
 
-import { CallOutcome } from '../../api/local-api.ts';
-import { useLocalApi } from '../../api/LocalApiContext.tsx';
 import {
   asksForFile,
-  bytesOfBase64,
   type CanvasMedium,
   type Levels,
   levelsOfLuminance,
@@ -21,18 +18,13 @@ import {
   viewFilter,
 } from './sequence-view.ts';
 import { TEXTS } from './texts.ts';
+import { useMediumFile } from './use-medium-file.ts';
 
 /** How far the magnifier enlarges what lies under the pointer. */
 export const MAGNIFICATION = 2.5;
 
 /** The radius of the magnifier's circle, in CSS pixels, as frame 47:2461 draws it. */
 export const LENS_RADIUS = 94;
-
-/** What the stage shows of its medium. */
-type Shown =
-  | { readonly kind: 'opening' }
-  | { readonly kind: 'failed' }
-  | { readonly kind: 'ready'; readonly url: string };
 
 /** What the stage needs. */
 export interface MediaStageProps {
@@ -54,6 +46,23 @@ export interface MediaStageProps {
   readonly videoRef: RefObject<HTMLVideoElement | null>;
   /** Called when the clip starts or stops playing. */
   readonly onPlayingChange: (playing: boolean) => void;
+  /** The boxes of the animals on this medium, which a photo draws over itself. */
+  readonly boxes?: readonly StageBox[];
+}
+
+/** One animal's box on one medium, with the label that the stage writes over it. */
+export interface StageBox {
+  /** The medium that the box is on. */
+  readonly medium: string;
+  /** The animal's name, and its species once one stands out, such as «Animal 1 · tapir 92 %». */
+  readonly label: string;
+  /** The box, as fractions of the photo's width and height. */
+  readonly box: {
+    readonly bbox_x: number;
+    readonly bbox_y: number;
+    readonly bbox_width: number;
+    readonly bbox_height: number;
+  };
 }
 
 /** The rectangle where a photo shows inside its box, with `object-fit: contain`. */
@@ -128,41 +137,6 @@ function sampleLevels(element: HTMLImageElement | HTMLVideoElement): Levels | un
   return levelsOfLuminance(luminances);
 }
 
-// Asks get_medium for the file and keeps its blob: address while the medium shows.
-function useMediumFile(annotator: string, medium: CanvasMedium): Shown {
-  const api = useLocalApi();
-  const [shown, setShown] = useState<{ readonly id: string; readonly value: Shown }>({
-    id: medium.medium,
-    value: { kind: 'opening' },
-  });
-  useEffect(() => {
-    let current = true;
-    let url: string | undefined;
-    void api
-      .call('/media/get_medium', { member: annotator, medium: medium.medium })
-      .then((result) => {
-        if (!current) {
-          return;
-        }
-        const file = result.outcome === CallOutcome.Done ? result.answer : undefined;
-        if (file?.content === null || file?.content === undefined || !file.opens) {
-          setShown({ id: medium.medium, value: { kind: 'failed' } });
-          return;
-        }
-        url = URL.createObjectURL(new Blob([bytesOfBase64(file.content)]));
-        setShown({ id: medium.medium, value: { kind: 'ready', url } });
-      });
-    return () => {
-      current = false;
-      // The address holds the file's bytes in memory until the page lets it go.
-      if (url !== undefined) {
-        URL.revokeObjectURL(url);
-      }
-    };
-  }, [api, annotator, medium.medium]);
-  return shown.id === medium.medium ? shown.value : { kind: 'opening' };
-}
-
 /**
  * Draws the stage with the medium, or the mark that stands in its place.
  *
@@ -201,7 +175,10 @@ function ShownMedium({
   speed,
   videoRef,
   onPlayingChange,
+  boxes = [],
 }: MediaStageProps): ReactNode {
+  // The photo's width over its height, by which the layer of the boxes matches the fitted photo.
+  const [ratio, setRatio] = useState<number>();
   const shown = useMediumFile(annotator, medium);
   // Each clip gets a new element, which starts at its default speed, so the stage sets her speed
   // on every clip it shows. The default speed holds her speed if the element loads again.
@@ -295,12 +272,17 @@ function ShownMedium({
         src={shown.url}
         alt={line}
         onLoad={(event) => {
-          setLevels(sampleLevels(event.currentTarget));
+          const image = event.currentTarget;
+          setLevels(sampleLevels(image));
+          if (image.naturalHeight > 0) {
+            setRatio(image.naturalWidth / image.naturalHeight);
+          }
         }}
         onError={() => {
           setBroken(true);
         }}
       />
+      {boxes.length === 0 ? null : <Boxes boxes={boxes} ratio={ratio} />}
       {magnifier && lens !== undefined && lensAt !== undefined ? (
         <div
           className="annotate-stage__lens"
@@ -318,6 +300,37 @@ function ShownMedium({
           />
         </div>
       ) : null}
+    </div>
+  );
+}
+
+// The layer covers the photo as object-fit: contain draws it, so the fractions of each box are
+// fractions of the photo at any zoom and window size.
+function Boxes({
+  boxes,
+  ratio,
+}: {
+  readonly boxes: readonly StageBox[];
+  readonly ratio: number | undefined;
+}): ReactNode {
+  const percent = (part: number): string => `${String(part * 100)}%`;
+  const size = ratio === undefined ? {} : ({ '--photo-ratio': String(ratio) } as CSSProperties);
+  return (
+    <div className="annotate-stage__boxes" style={size}>
+      {boxes.map(({ label, box }) => (
+        <div
+          key={label}
+          className="annotate-stage__track"
+          style={{
+            left: percent(box.bbox_x),
+            top: percent(box.bbox_y),
+            width: percent(box.bbox_width),
+            height: percent(box.bbox_height),
+          }}
+        >
+          <span className="annotate-stage__track-label">{label}</span>
+        </div>
+      ))}
     </div>
   );
 }
