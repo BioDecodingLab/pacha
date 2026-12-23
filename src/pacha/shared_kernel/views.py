@@ -154,12 +154,14 @@ from pacha.shared_kernel.identifiers import (
     TrainingRunId,
     VisitId,
 )
+from pacha.shared_kernel.model_results import RunSettings
 from pacha.shared_kernel.package_lines import FIRST_VERSION, PublishedFacts, next_number
 from pacha.shared_kernel.paths import inside
 from pacha.shared_kernel.periods import period_window
 from pacha.shared_kernel.records import ArchiveId, Verdict, archive_named, card_named
 from pacha.shared_kernel.role_grants import role_grant_at
 from pacha.shared_kernel.services import TrustedClock
+from pacha.shared_kernel.setting_chains import Change, SettingKind, standing_changes
 from pacha.shared_kernel.values import (
     ActivePerson,
     ArrivalKey,
@@ -3398,6 +3400,144 @@ class ModelsView(ReadOnlyView):
             (identifier_list(request.fields),),
         )
         return bool(rows)
+
+    def is_untested(self, model: ModelId) -> bool:
+        """Tell whether a model is marked untested, so that the screens say «sin probar».
+
+        The answered field names each proposal's model, which may no longer be current, so the
+        mark is read per model (D-851).
+
+        Steps that call it: the result of get_answered_field, for each proposal.
+
+        Args:
+            model: The model that made a proposal.
+
+        Returns:
+            True when the file holds the model with the mark.
+        """
+        rows = self._owner_file.rows(
+            'SELECT 1 FROM "model" WHERE "id" = ? AND "untested" = 1', (str(model),)
+        )
+        return bool(rows)
+
+    def automated_categories(self) -> dict[ModelId, dict[FieldValueId, float]]:
+        """Give the categories that each current model labels by itself, with their thresholds.
+
+        A category counts while the model's acceptance marks it automated and no expert withdrew
+        it, since a withdrawal changes no column (UC-25 V7, D-839). A model that was never
+        accepted has none, such as an imported model marked untested (D-851).
+
+        Steps that call it: list_sequence_counts_by_level, for the level of models alone.
+
+        Returns:
+            The threshold of each automated category, by current model; a model with no
+            automated category is left out.
+        """
+        return self._automated_of(compared=False)
+
+    def comparison_automated_categories(self) -> dict[ModelId, dict[FieldValueId, float]]:
+        """Give the categories that each comparison model automated, with their thresholds.
+
+        A comparison model covers a category that it automated, so its disagreement leaves a
+        field to a person (UC-21 V12.1).
+
+        Steps that call it: list_sequence_counts_by_level, for the level of models alone.
+
+        Returns:
+            The threshold of each automated category, by comparison model.
+        """
+        return self._automated_of(compared=True)
+
+    def _automated_of(self, *, compared: bool) -> dict[ModelId, dict[FieldValueId, float]]:
+        """Read the automated categories of the current or of the comparison models."""
+        rows = self._owner_file.rows(
+            'SELECT d."model", c."category", c."threshold" FROM'
+            ' (SELECT CASE WHEN ? THEN "comparison_model" ELSE "current_model" END AS "model"'
+            '  FROM "job_setting") j'
+            ' JOIN "model_decision" d ON d."model" = j."model"'
+            ' JOIN "accepted_category" c ON c."acceptance" = d."id"'
+            ' WHERE c."automated" = 1 AND c."threshold" IS NOT NULL'
+            ' AND j."model" NOT IN (SELECT "model" FROM "model_removal" WHERE "counted")'
+            ' AND c."id" NOT IN (SELECT "accepted_category" FROM "automation_withdrawal")',
+            (compared,),
+        )
+        found: dict[ModelId, dict[FieldValueId, float]] = {}
+        for model, category, threshold in rows:
+            thresholds = found.setdefault(ModelId(UUID(str(model))), {})
+            thresholds[FieldValueId(UUID(str(category)))] = float(str(threshold))
+        return found
+
+    def run_settings(
+        self, runs: collections.abc.Iterable[InferenceRunId]
+    ) -> dict[InferenceRunId, RunSettings]:
+        """Give how each inference run was made, for the proposals and boxes that name it.
+
+        Steps that call it: get_answered_field, list_sequence_counts_by_level, accept_proposals,
+        get_sequence_listing, and every read that shows the detector's boxes.
+
+        Args:
+            runs: The runs.
+
+        Returns:
+            The settings of each run that the file holds; an unknown run is left out.
+        """
+        rows = self._owner_file.rows(
+            'SELECT r."id", r."state", r."uses_usual_settings", r."started_by",'
+            ' (SELECT u."detection_threshold" FROM "model_use" u'
+            '  JOIN "detector" d ON d."id" = u."model" WHERE u."inference_run" = r."id")'
+            ' FROM "inference_run" r WHERE r."id" IN (SELECT "value" FROM json_each(?))',
+            (identifier_list(runs),),
+        )
+        return {
+            InferenceRunId(UUID(str(run))): RunSettings(
+                finished=InferenceRunState(str(state)) is InferenceRunState.FINISHED,
+                usual_settings=bool(usual),
+                started_by=None if asker is None else PersonId(UUID(str(asker))),
+                detection_threshold=None if threshold is None else float(str(threshold)),
+            )
+            for run, state, usual, asker, threshold in rows
+        }
+
+    def detection_threshold_at(self, detector: ModelId, at: dt.datetime | None) -> float | None:
+        """Give the detection threshold that was in force for a detector at a moment.
+
+        An answered sequence keeps the boxes of its first answer, so it reads the threshold in
+        force then (UC-26 V3.4). A change counts from its arrival, and while it waits, from the
+        moment it was made (D-1091).
+
+        Steps that call it: every read that shows the detector's boxes.
+
+        Args:
+            detector: The detector.
+            at: The moment, or None for the threshold in force now.
+
+        Returns:
+            The threshold, or None while no expert had set one.
+        """
+        rows = self._owner_file.rows(
+            'SELECT "record", "superseded", "made_at", "arrived_at", "refused", "threshold"'
+            ' FROM "setting_record" WHERE "setting" = ? AND "subject" = ?',
+            (SettingKind.DETECTION_THRESHOLD.value, str(detector)),
+        )
+        changes: list[Change[float]] = []
+        for record, superseded, made_at, arrived_at, refused, threshold in rows:
+            identifier = RecordId(UUID(str(record)))
+            made = dt.datetime.fromisoformat(str(made_at))
+            arrived = None if arrived_at is None else dt.datetime.fromisoformat(str(arrived_at))
+            if at is not None and (arrived or made) > at:
+                continue
+            changes.append(
+                Change(
+                    identifier,
+                    None if superseded is None else RecordId(UUID(str(superseded))),
+                    made,
+                    None if arrived is None else ArrivalKey(arrived, identifier),
+                    bool(refused),
+                    float(str(threshold)),
+                )
+            )
+        standing = standing_changes(changes)
+        return standing[-1].value if standing else None
 
     def current_is_untested(self) -> bool:
         """Tell whether a current model that proposes answers is marked untested.

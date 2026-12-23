@@ -11,8 +11,9 @@ import sqlite3
 import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass
+from typing import Final
 
-from pacha.annotation.escalating import HoldingEnd, SequenceEvidence
+from pacha.annotation.escalating import ArrivedProposal, HoldingEnd, SequenceEvidence
 from pacha.shared_kernel.enumerations import (
     AnswerState,
     AssignmentState,
@@ -20,7 +21,30 @@ from pacha.shared_kernel.enumerations import (
     FieldState,
     Role,
 )
-from pacha.shared_kernel.identifiers import FieldOfASequenceId, PersonId, SequenceId
+from pacha.shared_kernel.identifiers import (
+    FieldOfASequenceId,
+    FieldValueId,
+    InferenceRunId,
+    ModelId,
+    ObservationId,
+    PersonId,
+    SequenceId,
+)
+
+# The proposals that arrived, one row for each value and one for a proposal without a value, since
+# a model's latest proposal replaces its earlier one even when it names nothing. A proposal counts
+# from its arrival, as an answer does (D-370).
+_ARRIVED_PROPOSALS: Final = (
+    "SELECT o.sequence, o.field_of_a_sequence, p.id, p.proposed_by, p.inference_run,"
+    " o.classification_timestamp, p.classification_probability, v.field_value, f.camtrap_term"
+    " FROM proposal p JOIN observation o ON o.id = p.id"
+    " LEFT JOIN observation_values v ON v.observation = p.id"
+    " LEFT JOIN field_value f ON f.id = v.field_value"
+    " WHERE o.arrived_at IS NOT NULL AND o.sequence IN (SELECT value FROM json_each(?))"
+    " ORDER BY p.id"
+)
+# Camtrap DP's observation type of a blank, which a value of the organisation may carry (D-083).
+_BLANK_TERM: Final = "blank"
 
 # Each statement names the rows of the field's observation field in its sequence, one for each
 # animal, since a doubt names a sequence and a field, and the holdings and the escalations cover
@@ -160,6 +184,37 @@ class EscalationReads:
             escalated_by_her=self._connection.execute(_ESCALATED_BY_HER, arguments).fetchone()
             is not None,
         )
+
+    def arrived_proposals(self, sequences: Iterable[SequenceId]) -> list[ArrivedProposal]:
+        """Read the proposals that arrived on the sequences of a scope.
+
+        Args:
+            sequences: The sequences.
+
+        Returns:
+            One proposal each, with the values it names that are no blank.
+        """
+        listed = json.dumps(sorted({str(sequence) for sequence in sequences}))
+        named: dict[tuple[object, ...], set[FieldValueId]] = {}
+        for *proposal, value, term in self._connection.execute(_ARRIVED_PROPOSALS, (listed,)):
+            values = named.setdefault(tuple(proposal), set())
+            if value is not None and term != _BLANK_TERM:
+                values.add(FieldValueId(uuid.UUID(str(value))))
+        return [
+            ArrivedProposal(
+                sequence=SequenceId(uuid.UUID(str(sequence))),
+                field_of_a_sequence=FieldOfASequenceId(uuid.UUID(str(row))),
+                proposal=ObservationId(uuid.UUID(str(identifier))),
+                model=ModelId(uuid.UUID(str(model))),
+                run=InferenceRunId(uuid.UUID(str(run))),
+                made_at=dt.datetime.fromisoformat(str(made_at)),
+                probability=None if probability is None else float(str(probability)),
+                named_values=frozenset(values),
+            )
+            for (sequence, row, identifier, model, run, made_at, probability), values in (
+                named.items()
+            )
+        ]
 
     def evidence_of(self, sequences: Iterable[SequenceId]) -> dict[SequenceId, SequenceEvidence]:
         """Read what each sequence holds that an evidence level reads.

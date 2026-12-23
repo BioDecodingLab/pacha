@@ -112,7 +112,6 @@ from pacha.models.runs import (
     sequences_to_classify,
 )
 from pacha.models.setting_rows import SettingReads
-from pacha.models.setting_rules import SettingKind
 from pacha.models.store import ModelFacts, ModelStore, StoredSummary
 from pacha.models.version_reads import VersionReads
 from pacha.models.version_records import (
@@ -269,6 +268,7 @@ from pacha.shared_kernel.identifiers import (
     TrainingRunId,
 )
 from pacha.shared_kernel.records import Record, make_record
+from pacha.shared_kernel.setting_chains import SettingKind
 from pacha.shared_kernel.values import CorrectionRow, Interval, QueuedTask
 from pacha.shared_kernel.views import RemovalRecord
 

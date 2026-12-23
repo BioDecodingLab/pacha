@@ -19,11 +19,11 @@ from pydantic import Field
 
 from pacha.models.records import read_body
 from pacha.models.setting_rows import refresh_job, refresh_threshold
-from pacha.models.setting_rules import SettingKind
 from pacha.shared_kernel.files import OwnFile, to_column
 from pacha.shared_kernel.frozen import FrozenModel
 from pacha.shared_kernel.identifiers import DetectorId, ModelId, ObservationFieldId, PersonId
 from pacha.shared_kernel.records import Record, Verdict
+from pacha.shared_kernel.setting_chains import SettingKind
 from pacha.shared_kernel.values import ArrivalKey
 
 

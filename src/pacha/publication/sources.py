@@ -27,7 +27,6 @@ from typing import Final, cast
 import duckdb
 
 from pacha.publication.levels import (
-    AutomatedCategories,
     FieldReading,
     Outcome,
     ProposedLabel,
@@ -83,6 +82,7 @@ from pacha.shared_kernel.identifiers import (
     SurveyId,
     TrackId,
 )
+from pacha.shared_kernel.model_results import AutomatedCategories
 from pacha.shared_kernel.periods import period_window
 from pacha.shared_kernel.values import Interval
 from pacha.shared_kernel.views import AnalysisFiles
@@ -278,8 +278,8 @@ def read_packages(
             names it, so that no export reads a level that nobody chose.
         automated: The categories that each accepted model labels by itself, each with its
             threshold, which the level «models only» reads and the other levels leave unread; pass
-            ``NO_AUTOMATION`` at those. Models and datasets keeps no link from an accepted
-            category to its model and value yet, so the caller hands the mapping in.
+            ``NO_AUTOMATION`` at those. The export does not yet read them from Models and
+            datasets, so the caller hands the mapping in.
 
     Returns:
         The sources of the package of each design that the scope reaches. A package that no

@@ -14,16 +14,11 @@ from collections.abc import Callable
 from typing import Final
 
 from pacha.models.runs import JobChoice
-from pacha.models.setting_rules import (
-    Change,
-    SettingKind,
-    comparison_in_force,
-    standing_changes,
-    was_current,
-)
+from pacha.models.setting_rules import comparison_in_force, was_current
 from pacha.shared_kernel.enumerations import EvaluationState, ModelState
 from pacha.shared_kernel.files import OwnFile, to_column
 from pacha.shared_kernel.identifiers import DetectorId, ModelId, ObservationFieldId, RecordId
+from pacha.shared_kernel.setting_chains import Change, SettingKind, standing_changes
 from pacha.shared_kernel.values import ArrivalKey
 
 _CHANGES: Final = (

@@ -12,12 +12,9 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from pacha.models.setting_rules import (
-    Change,
-    comparison_in_force,
-    standing_changes,
-)
+from pacha.models.setting_rules import comparison_in_force
 from pacha.shared_kernel.identifiers import ModelId, RecordId
+from pacha.shared_kernel.setting_chains import Change, standing_changes
 from pacha.shared_kernel.values import ArrivalKey
 
 _START = dt.datetime(2026, 3, 2, 8, 0, tzinfo=dt.UTC)

@@ -130,7 +130,7 @@ def test_after_she_answers_the_earlier_answers_the_proposals_and_the_conversatio
     assert [
         (each.model, each.probability, each.detection_threshold, each.untested)
         for each in shown.proposals
-    ] == [(model, 0.54, None, False)]
+    ] == [(model, 0.54, 0.2, False)]
     assert [
         (each.text, each.text_erased, each.waiting_to_be_sent) for each in shown.conversation
     ] == [("the tail looks long", False, False)]

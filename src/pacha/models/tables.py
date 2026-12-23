@@ -56,7 +56,9 @@ TABLES: Final = Tables(
             '  "test_tracks" INTEGER NOT NULL, -- int\n'
             '  "automated" INTEGER NOT NULL\n'
             '    CHECK ("automated" IN (0, 1)), -- bool\n'
-            '  "expected_rate" REAL -- Optional[float]\n'
+            '  "expected_rate" REAL, -- Optional[float]\n'
+            '  "acceptance" TEXT NOT NULL, -- A135: Acceptance\n'
+            '  "category" TEXT NOT NULL -- FieldValueId\n'
             ") STRICT"
         ),
         (
@@ -685,6 +687,7 @@ TABLES: Final = Tables(
             'CREATE INDEX "acceptance_targets_in_force_by_acceptance_target"\n'
             '  ON "acceptance_targets_in_force" ("acceptance_target")'
         ),
+        ('CREATE INDEX "accepted_category_by_acceptance"\n  ON "accepted_category" ("acceptance")'),
         ('CREATE INDEX "accepted_proposal_by_model"\n  ON "accepted_proposal" ("model")'),
         (
             'CREATE INDEX "automation_withdrawal_by_accepted_category"\n'

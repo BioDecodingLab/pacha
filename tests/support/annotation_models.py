@@ -5,6 +5,7 @@ model stored for each sequence; the fake ranks them as the Models module does (D
 """
 
 import datetime as dt
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 from pacha.shared_kernel.dtos import (
@@ -15,7 +16,13 @@ from pacha.shared_kernel.dtos import (
     RankingModelSummary,
 )
 from pacha.shared_kernel.enumerations import ModelState, TrainingAnswer
-from pacha.shared_kernel.identifiers import ModelId, SequenceId
+from pacha.shared_kernel.identifiers import FieldValueId, InferenceRunId, ModelId, SequenceId
+from pacha.shared_kernel.model_results import RunSettings
+
+USUAL_RUN = RunSettings(
+    finished=True, usual_settings=True, started_by=None, detection_threshold=None
+)
+"""A finished run with the usual settings, made while no expert had set a threshold."""
 
 
 def a_model(
@@ -53,7 +60,7 @@ def a_model(
 
 
 @dataclass
-class FakeModels:
+class FakeModels:  # pylint: disable=too-many-instance-attributes  # One fake serves every read.
     """Fakes the models view for the ranking.
 
     Attributes:
@@ -62,6 +69,14 @@ class FakeModels:
         summaries: What the ranking shows of each model.
         results: The stored result of the current model for each sequence it scored.
         detector_threshold: The threshold that the expert set for the current detector, or None.
+        untested: The models marked «sin probar».
+        automated: The threshold of each category that each current model automated.
+        compared: The same for each comparison model.
+        runs: The runs that differ from ``USUAL_RUN``; None for one that Models does not hold.
+        threshold_changes: The earlier thresholds of the detector, each from its moment; with
+            none, ``detector_threshold`` rules at every moment.
+        detector_thresholds: The thresholds of the detectors that a test sets one by one; every
+            other detector follows ``detector_threshold`` and ``threshold_changes``.
     """
 
     current: ModelSummary | None = None
@@ -69,6 +84,38 @@ class FakeModels:
     summaries: dict[ModelId, RankingModelSummary] = field(default_factory=dict)
     results: dict[SequenceId, RankedSequence] = field(default_factory=dict)
     detector_threshold: float | None = None
+    untested: set[ModelId] = field(default_factory=set)
+    automated: dict[ModelId, dict[FieldValueId, float]] = field(default_factory=dict)
+    compared: dict[ModelId, dict[FieldValueId, float]] = field(default_factory=dict)
+    runs: dict[InferenceRunId, RunSettings | None] = field(default_factory=dict)
+    threshold_changes: list[tuple[dt.datetime, float]] = field(default_factory=list)
+    detector_thresholds: dict[ModelId, float] = field(default_factory=dict)
+
+    def is_untested(self, model: ModelId) -> bool:
+        """Tell whether the test marked the model «sin probar»."""
+        return model in self.untested
+
+    def automated_categories(self) -> dict[ModelId, dict[FieldValueId, float]]:
+        """Give the automated categories that the test set."""
+        return self.automated
+
+    def comparison_automated_categories(self) -> dict[ModelId, dict[FieldValueId, float]]:
+        """Give the automated categories of the comparison models that the test set."""
+        return self.compared
+
+    def run_settings(self, runs: Iterable[InferenceRunId]) -> dict[InferenceRunId, RunSettings]:
+        """Give the settings of each run, a usual run unless the test set another."""
+        found = ((run, self.runs.get(run, USUAL_RUN)) for run in runs)
+        return {run: settings for run, settings in found if settings is not None}
+
+    def detection_threshold_at(self, detector: ModelId, at: dt.datetime | None) -> float | None:
+        """Give the threshold of the detector in force at a moment."""
+        if detector in self.detector_thresholds:
+            return self.detector_thresholds[detector]
+        if not self.threshold_changes:
+            return self.detector_threshold
+        ruling = [value for since, value in self.threshold_changes if at is None or since <= at]
+        return ruling[-1] if ruling else None
 
     def usual_detection_threshold(self) -> float | None:
         """Give the threshold that the test set for the current detector."""

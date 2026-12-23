@@ -20,7 +20,7 @@ from typing import NamedTuple
 
 import pytest
 
-from pacha.publication.levels import NO_AUTOMATION, AutomatedCategories
+from pacha.publication.levels import NO_AUTOMATION
 from pacha.publication.rows import PackageSources
 from pacha.publication.sources import read_packages
 from pacha.shared_kernel.dtos import ExportScope
@@ -40,6 +40,7 @@ from pacha.shared_kernel.enumerations import (
 )
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import FieldValueId, ModelId, SurveyId
+from pacha.shared_kernel.model_results import AutomatedCategories
 from pacha.shared_kernel.views import AnalysisFiles
 from tests.support.module_files import ModuleFiles
 from tests.support.publication import PublicationWorld

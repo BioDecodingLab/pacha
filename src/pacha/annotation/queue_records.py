@@ -1,7 +1,9 @@
 """The handlers of the records that put work in front of the experts (UC-21 V16, UC-20 main.3).
 
 Two records come here. An expert's doubt from an analysis writes a ``ReviewQueueEntry`` that sends
-a field to the other experts (D-1014). A released prioritised set keeps the sequences that an
+a field to the other experts (D-1014). An expert's doubt of a label that only a model gave writes
+the same record, and its entry waits for no review batch, so the field stays with the annotators
+(UC-21 V16.2, D-943). A released prioritised set keeps the sequences that an
 expert chose, in the order released (D-868). The arrival check judges the author's right to
 write each record (D-190), and each handler writes with ``INSERT OR IGNORE`` on the record's
 identifier, so a second handing leaves the same rows (C52 of D-1079). A record that the arrival
@@ -17,7 +19,13 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, ValidationError
 from pacha.annotation.domain import PrioritisedSet, ReviewQueueEntry
 from pacha.shared_kernel.enumerations import ReviewReason
 from pacha.shared_kernel.files import OwnFile, to_column
-from pacha.shared_kernel.identifiers import FieldOfASequenceId, ModelId, PersonId, SequenceId
+from pacha.shared_kernel.identifiers import (
+    FieldOfASequenceId,
+    ModelId,
+    PersonId,
+    PredictionId,
+    SequenceId,
+)
 from pacha.shared_kernel.records import Record, Verdict
 from pacha.shared_kernel.values import ArrivalKey
 
@@ -26,11 +34,18 @@ PRIORITISED_SET: Final = PrioritisedSet.record_type
 
 
 class _EntryBody(BaseModel):
-    """The key of an entry's body that the handler reads, as ``ReviewQueueEntry.body`` writes it."""
+    """The keys of an entry's body that the handler reads.
+
+    ``ReviewQueueEntry.body`` writes the field. Models and datasets writes the field and
+    ``model_label``, the prediction that the expert doubted, when the label came from a model
+    alone. The key tells the handler which of the two doubts it reads, since both records have one
+    type (UC-21 V16).
+    """
 
     model_config = ConfigDict(strict=True, frozen=True, extra="ignore")
 
     field_of_a_sequence: FieldOfASequenceId
+    model_label: PredictionId | None = None
 
 
 class _SetBody(BaseModel):
@@ -56,8 +71,11 @@ class ReviewQueueEntryHandler:
 
     The entry takes its time from the arrival of the record, and the expert who raised it is the
     record's author, so another computer cannot name someone else in a body (C56 of the
-    conceptual model, D-371). It waits from then on: no task yet reads the answers that end the
-    wait, so the row keeps ``waiting`` at 1.
+    conceptual model, D-371). A doubt of a field sends it to the other experts, so its entry waits
+    from then on: no task yet reads the answers that end the wait, so the row keeps ``waiting`` at
+    1. A doubt of a model's label goes to the annotators, so no review batch is owed and the row
+    keeps ``waiting`` at 0 (D-943). A waiting entry would also take the field from the
+    annotators (D-692).
     """
 
     def __init__(self, own: OwnFile) -> None:
@@ -84,11 +102,12 @@ class ReviewQueueEntryHandler:
             return
         self._connection.execute(
             "INSERT OR IGNORE INTO review_queue_entry (id, reason, entered_queue_at, waiting,"
-            " raised_by, field_of_a_sequence, entered_queue_record) VALUES (?, ?, ?, 1, ?, ?, ?)",
+            " raised_by, field_of_a_sequence, entered_queue_record) VALUES (?, ?, ?, ?, ?, ?, ?)",
             (
                 identifier,
                 ReviewReason.DOUBTED_IN_AN_ANALYSIS.value,
                 to_column(arrival.stamp),
+                body.model_label is None,
                 to_column(record.author),
                 to_column(body.field_of_a_sequence),
                 identifier,

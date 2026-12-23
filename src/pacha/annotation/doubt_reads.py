@@ -68,7 +68,8 @@ _HELD: Final = (
 # - The batch keeps it, and either the batch is an experts' check, which asks for each row that it
 #   keeps (UC-47 V6), or no row of the field ever entered the queue.
 # A review batch keeps the row that arrived first, which tells nothing about the doubt, so the order
-# of two answers never decides whether an animal stays.
+# of two answers never decides whether an animal stays. The doubt of a model's label is the only
+# entry of an analysis that waits for nothing, and it sends nothing to the experts (UC-21 V16.2).
 #
 # The first three parts read the rows and the entries of the queue as a discard will leave them. A
 # row that the discard judges again takes its state from that judgement, and with it the entries
@@ -114,8 +115,9 @@ _ROWS_HELD_BY: Final = (
     "    AND (e.arrived_at, e.id) > (q.entered_queue_at, q.entered_queue_record))"
     "   ELSE 1 END AS waits"
     "  FROM animal f JOIN review_queue_entry q ON q.field_of_a_sequence = f.id"
-    "  WHERE NOT f.judged_again"
-    "   OR q.reason NOT IN (SELECT value FROM json_each(:from_the_answers))"
+    "  WHERE (NOT f.judged_again"
+    "   OR q.reason NOT IN (SELECT value FROM json_each(:from_the_answers)))"
+    "   AND (q.waiting = 1 OR q.reason <> :from_an_analysis)"
     "  UNION ALL SELECT json_extract(value, '$.animal'), json_extract(value, '$.reason'),"
     "   json_extract(value, '$.waits') FROM json_each(:entries_again))"
     " SELECT f.id, f.sequence, f.field, f.state, f.still_needed, f.needs_another_expert,"

@@ -198,17 +198,18 @@ class ReviewQueue:  # pylint: disable=too-many-instance-attributes  # One scene 
         self.scene.scene.seed_answer(annotator, self.scene.sequence, self.scene.observation_field)
         return annotator
 
-    def propose(
-        self, model: ModelId, probability: float, value: FieldValueId | None = None
-    ) -> None:
+    def propose(self, model: ModelId, probability: float, value: FieldValueId | None = None) -> str:
         """Seed a model's proposal of a value on the first doubtful field.
 
         Args:
             model: The model that proposed.
             probability: How sure the model was.
             value: The value it proposed; the first plain value when None.
+
+        Returns:
+            The proposal's identifier.
         """
-        insert_proposal(
+        return insert_proposal(
             self.world,
             self.scene.sequence,
             str(self.scene.field),

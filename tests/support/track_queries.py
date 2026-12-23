@@ -39,6 +39,7 @@ def seed_box(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # A box ha
     track: TrackId | None = None,
     medium: MediaId | None = None,
     instant: int | None = None,
+    score: float = 0.9,
 ) -> str:
     """Seed one box on a track of the scene, as a detector or a person places it.
 
@@ -49,6 +50,7 @@ def seed_box(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # A box ha
         track: The track that the box labels; the scene's own when None.
         medium: The medium that holds the box; the scene's first when None.
         instant: Where the box lies in a clip, in microseconds; None for a photo's box.
+        score: How sure the detector was.
 
     Returns:
         The box's identifier.
@@ -57,10 +59,11 @@ def seed_box(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # A box ha
     with scene.world.own.transaction() as connection:
         connection.execute(
             "INSERT INTO bounding_box (id, box, kind, score, instant, medium, observation, track)"
-            " VALUES (?, '[0.1,0.2,0.3,0.4]', ?, 0.9, ?, ?, ?, ?)",
+            " VALUES (?, '[0.1,0.2,0.3,0.4]', ?, ?, ?, ?, ?, ?)",
             (
                 box,
                 kind.value,
+                score,
                 instant,
                 str(medium or scene.media[0]),
                 observation or str(uuid.uuid4()),

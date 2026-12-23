@@ -35,10 +35,12 @@ the facts that only the other modules' views count.
 Four more files answer the queries of the screens of inference runs:
 `run_reads.py` reads the runs, `report_rules.py` holds the pure rules,
 `run_reports.py` builds the lists and `run_plans.py` plans a run.
-Another four files serve the choices of UC-26: `setting_rules.py` decides which
-change of a setting stands, `setting_rows.py` derives the rows from those
-changes, `job_settings.py` holds their records and what each expert was last
-shown, and `timings.py` times the models as background work.
+Another four files serve the choices of UC-26: `setting_rules.py` gives the
+comparison model in force and whether a model was ever current,
+`setting_rows.py` derives the rows from the standing changes, `job_settings.py`
+holds their records and what each expert was last shown, and `timings.py` times
+the models as background work. `setting_chains.py` in the shared kernel decides
+which change of a setting stands.
 The worker itself lives in the package
 [`pacha_worker`](../../pacha_worker/README.md).
 

@@ -7,6 +7,9 @@ service reads the rows and passes them in, so each rule is a plain function that
 with plain values (C9 of D-1066).
 """
 
+import datetime as dt
+from collections import defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 from pacha.shared_kernel.enumerations import (
@@ -16,6 +19,15 @@ from pacha.shared_kernel.enumerations import (
     HoldingLostReason,
     Role,
 )
+from pacha.shared_kernel.identifiers import (
+    FieldOfASequenceId,
+    FieldValueId,
+    InferenceRunId,
+    ModelId,
+    ObservationId,
+    SequenceId,
+)
+from pacha.shared_kernel.model_results import AutomatedCategories, agreed_labels
 
 EXPERT_ROLES: frozenset[Role] = frozenset({Role.EXPERT, Role.SPECIALIST})
 """The roles that may take an escalated field (UC-19 E1)."""
@@ -106,13 +118,69 @@ class SequenceEvidence:
     has_human_answer: bool
 
 
+@dataclass(frozen=True, slots=True)
+class ArrivedProposal:  # pylint: disable=too-many-instance-attributes  # One proposal's facts, which the rule reads whole.
+    """A proposal that arrived, as the level of models alone reads it (UC-21 V12).
+
+    Attributes:
+        sequence: The sequence that it is about.
+        field_of_a_sequence: The row of the field, which keeps each animal's proposals apart.
+        proposal: The proposal.
+        model: The model that made it.
+        run: The inference run that made it.
+        made_at: When the model made it.
+        probability: How sure the model was, or None when the proposal records nothing.
+        named_values: The proposed values without a blank, which never labels (D-939).
+    """
+
+    sequence: SequenceId
+    field_of_a_sequence: FieldOfASequenceId
+    proposal: ObservationId
+    model: ModelId
+    run: InferenceRunId
+    made_at: dt.datetime
+    probability: float | None
+    named_values: frozenset[FieldValueId]
+
+
+def automatically_labelled(
+    proposals: Iterable[ArrivedProposal],
+    current: AutomatedCategories,
+    comparison: AutomatedCategories,
+) -> frozenset[SequenceId]:
+    """Pick the sequences that a current model labelled with no person checking (D-839).
+
+    A comparison model covers the categories that it automated, so it can leave a field to a
+    person, but its label alone counts for nothing (UC-21 E1.1, V12.1).
+
+    Args:
+        proposals: The proposals of the runs that count for everyone.
+        current: The categories that each current model automated, each with its threshold.
+        comparison: The categories that each comparison model automated.
+
+    Returns:
+        The sequences with a field where the models that cover its value agree, and a current
+        model is among them.
+    """
+    on_field: dict[FieldOfASequenceId, list[ArrivedProposal]] = defaultdict(list)
+    for proposal in proposals:
+        on_field[proposal.field_of_a_sequence].append(proposal)
+    covering = {**comparison, **current}
+    return frozenset(
+        label.sequence
+        for on_one_field in on_field.values()
+        for label, _ in agreed_labels(on_one_field, covering)
+        if label.model in current
+    )
+
+
 def reaches(level: EvidenceLevel, evidence: SequenceEvidence) -> bool:
     """Tell whether an analysis at the level would take the sequence (UC-21 E1.1).
 
     Each level takes every sequence of the level above it and more: the first takes the Final
     fields, the second adds what an expert reviewed, the third every human answer. The level of
-    models alone reads the models' labels, which no part of Annotation holds, so no sequence
-    reaches it here (D-917).
+    models alone reads no human work: ``automatically_labelled`` decides which models' labels
+    count at it, so no sequence reaches it here (D-917).
 
     Args:
         level: The evidence level.

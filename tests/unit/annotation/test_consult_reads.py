@@ -472,7 +472,7 @@ def test_the_boxes_of_a_medium_come_in_the_order_of_their_instants(scene: Consul
             str(track),
         )
 
-    found = _reads(scene).boxes_of(sequence)
+    found = _reads(scene).boxes_of(sequence, ())
 
     assert [(str(box), found_track) for box, found_track in found[medium]] == [
         (str(uuid.UUID(int=number)), track) for number in (2, 3, 1)

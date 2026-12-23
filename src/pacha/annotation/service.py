@@ -248,7 +248,14 @@ from pacha.annotation.errors import (
     TooManyPeopleForBatch,
     ValueTableLacksColumn,
 )
-from pacha.annotation.escalating import EXPERT_ROLES, answer_place, holding_lost_reason, reaches
+from pacha.annotation.escalating import (
+    EXPERT_ROLES,
+    ArrivedProposal,
+    answer_place,
+    automatically_labelled,
+    holding_lost_reason,
+    reaches,
+)
 from pacha.annotation.escalation_reads import EscalationReads
 from pacha.annotation.escalation_records import fields_handed_on, held_fields
 from pacha.annotation.field_changes import FieldChange
@@ -308,10 +315,11 @@ from pacha.annotation.ports import (
 )
 from pacha.annotation.private_data import holds_private_data
 from pacha.annotation.review_reads import ReviewReads
-from pacha.annotation.reviewing import AnswerRow, HeldRow, MessageRow
+from pacha.annotation.reviewing import AnswerRow, HeldRow, MessageRow, ProposalRow
 from pacha.annotation.rule_effect import RuleEffects
 from pacha.annotation.rule_reading import values_of
 from pacha.annotation.rule_records import RuleReads
+from pacha.annotation.shown_boxes import HiddenBoxes, hidden_boxes
 from pacha.annotation.subscriber import find_field_of_a_sequence
 from pacha.annotation.validation_report import ValidationReports
 from pacha.annotation.value_replacements import refuse_replacing
@@ -1769,6 +1777,7 @@ class Annotation:
             raise AssignmentNoLongerOpen(message)
         fields = self._find_fields(sequence)
         self._refuse_acceptance_naming_nothing(acceptance, fields)
+        fields = self._on_her_screen(a_assignment, annotator, sequence, fields)
         made_at = self._clock.now()
         taken = False
         records: list[Record] = []
@@ -3663,15 +3672,19 @@ class Annotation:
             frames: the detected boxes of the track (A59, C11.kind = detected); the preview plays
                 only those frames (UC-02 V5.2).
         """
-        del annotator  # The local API's enforcement point checks that she is an annotator (D-190).
         self._need_track_row(sequence, track)
         # The preview plays the frames where the detector found the animal and no box that a person
-        # placed or a model filled, and a box that a removal ended stays out (UC-02 V5.2).
+        # placed or a model filled, and a box that a removal ended stays out (UC-02 V5.2). A box
+        # under the detector's threshold stays out too (UC-26 V3).
         rows = self._own.connection.execute(
             "SELECT medium, instant, box, kind, score FROM bounding_box"
             " WHERE track = ? AND kind = ? AND id NOT IN (SELECT removed FROM removal_record)"
-            " ORDER BY instant, rowid",
-            (str(track), BoxKind.DETECTED.value),
+            " AND id NOT IN (SELECT value FROM json_each(?)) ORDER BY instant, rowid",
+            (
+                str(track),
+                BoxKind.DETECTED.value,
+                identifier_list(self._hidden_boxes(sequence, annotator).boxes),
+            ),
         ).fetchall()
         return AnimalPreview(track=track, frames=tuple(_box_view(row) for row in rows))
 
@@ -3844,16 +3857,7 @@ class Annotation:
             for row in reads.answers_on(field_of_a_sequence)
             if row.author != member
         )
-        proposals = tuple(
-            ProposalView(
-                model=row.model,
-                value=row.value,
-                probability=row.probability,
-                detection_threshold=None,
-                untested=False,
-            )
-            for row in reads.proposals_on(field_of_a_sequence)
-        )
+        proposals = self._proposal_views(reads.proposals_on(field_of_a_sequence), member)
         conversation = tuple(
             self._message_view(people, member, message)
             for message in reads.messages_on(field_of_a_sequence, member)
@@ -5596,7 +5600,9 @@ class Annotation:
         if not blanks:
             return None
         first = min(blanks, key=lambda row: (row.lead, str(row.sequence), str(row.field)))
-        boxes = reads.detected_boxes(first.sequence)
+        boxes = reads.detected_boxes(
+            first.sequence, self._hidden_boxes(first.sequence, member).boxes
+        )
         return BlankUnderSweep(
             field=first.field,
             sequence=first.sequence,
@@ -6437,14 +6443,13 @@ class Annotation:
             nothing_matches: when nothing matches: the filter that leaves out the most sequences and
                 the count without it; computed (operations catalog, UC-52 main.1).
         """
-        del coordinator  # The enforcement point checks who acts (D-190).
         consult = self._need(self._consult, "the consult reads")
         refuse_unbuilt_filters(filters.partition_filters)
         if filters.batch is not None:
             self._refuse_unknown_batch(filters.batch)
         if filters.answered_by is not None:
             self._need(self._people, "the people view").get_person(filters.answered_by)
-        everything = self._list_sequences(consult.sequences_in_scope(scope))
+        everything = self._list_sequences(consult.sequences_in_scope(scope), coordinator)
         matching = [listed for listed in everything if matches_filters(filters, listed)]
         return SequenceList(
             match_count=len(matching),
@@ -6587,6 +6592,7 @@ class Annotation:
         fields = reads.fields_of({sequence})
         answers = reads.answers_of({sequence})
         proposals = reads.proposals_of({sequence})
+        withheld = self._runs_withheld_from(coordinator, {each.run for each in proposals})
         queue = reads.waiting_queue({sequence})
         memberships = reads.memberships_of({sequence})
         names = reads.value_names(
@@ -6606,9 +6612,14 @@ class Annotation:
         return SequenceView(
             sequence=sequence,
             code=description.code,
-            media=_media_records(description, reads.boxes_of(sequence)),
+            media=_media_records(
+                description,
+                reads.boxes_of(sequence, self._hidden_boxes(sequence, coordinator).boxes),
+            ),
             deployment=consult.place_of(description.deployment),
-            proposals=tuple(proposal_summaries(proposals, names)),
+            proposals=tuple(
+                proposal_summaries([p for p in proposals if p.run not in withheld], names)
+            ),
             fields=views,
             batches=holdings_of(memberships),
             doubtful_fields=doubts_of(queue),
@@ -9449,13 +9460,31 @@ class Annotation:
                 period_end=None if period is None else period.end,
             )
         )
-        evidence = EscalationReads(self._own.connection).evidence_of(sequences).values()
-        return {
+        reading = EscalationReads(self._own.connection)
+        evidence = reading.evidence_of(sequences).values()
+        counts = {
             EvidenceLevelCount(
                 level=level, sequences=sum(1 for each in evidence if reaches(level, each))
             )
             for level in EvidenceLevel
+            if level is not EvidenceLevel.MODELS_ONLY
         }
+        labelled = self._labelled_by_models(reading.arrived_proposals(sequences))
+        return counts | {
+            EvidenceLevelCount(level=EvidenceLevel.MODELS_ONLY, sequences=len(labelled))
+        }
+
+    def _labelled_by_models(self, proposals: list[ArrivedProposal]) -> frozenset[SequenceId]:
+        """Pick the sequences that the level of models alone would analyse (UC-21 E1.1)."""
+        models = self._need(self._models, "the models view")
+        runs = models.run_settings({each.run for each in proposals})
+        # A recompute shows to its annotator alone, and a run that did not finish covers nothing,
+        # so neither gives a label (D-835, D-570).
+        return automatically_labelled(
+            (each for each in proposals if each.run in runs and runs[each.run].counts_for_everyone),
+            models.automated_categories(),
+            models.comparison_automated_categories(),
+        )
 
     def list_sequences_answered_in_assignment(
         self, annotator: PersonId, assignment: AssignmentId
@@ -9597,7 +9626,11 @@ class Annotation:
         media = tuple(self._need(self._media, "the media view").get_media(sequence))
         return list(
             self._track_views(
-                sequence, given, media, viewer=annotator, blind=self._blind_for(annotator, sequence)
+                sequence,
+                given,
+                media,
+                hidden=self._hidden_boxes(sequence, annotator),
+                viewer=annotator,
             )
         )
 
@@ -12451,13 +12484,16 @@ class Annotation:
             held_off=None if a_batch.kind is BatchKind.REVIEW else reads.held_off(a_batch.id),
         )
 
-    def _list_sequences(self, sequences: frozenset[SequenceId]) -> list[Listed]:
+    def _list_sequences(
+        self, sequences: frozenset[SequenceId], coordinator: PersonId
+    ) -> list[Listed]:
         """Gather, for each sequence of a scope, what the filters and the order of a listing read.
 
         Steps that call it: get_sequence_listing 2 to 8.
 
         Args:
             sequences: The sequences of the scope.
+            coordinator: Who reads the listing.
 
         Returns:
             The sequences in no fixed order, each with its facts; the listing orders them.
@@ -12471,7 +12507,8 @@ class Annotation:
         answers = by_sequence(reads.answers_of(sequences))
         memberships = by_sequence(reads.memberships_of(sequences))
         queue = by_sequence(reads.waiting_queue(sequences))
-        proposed = by_sequence(proposals)
+        withheld = self._runs_withheld_from(coordinator, {each.run for each in proposals})
+        proposed = by_sequence([each for each in proposals if each.run not in withheld])
         identified = reads.identified(sequences)
         return [
             listed_from(
@@ -12862,30 +12899,46 @@ class Annotation:
         Her tracks carry the work she set aside on the sequence, as she left it, or else her
         Current answers (UC-02 V11.2, V10.2).
         """
-        kept = self._need(self._work, "the unsaved work").open_work(a_assignment.id).answers
-        answer = kept.get(sequence) or self.get_current_answer(annotator, sequence)
-        given = {} if answer is None else {t.track: t for t in answer.track_answers}
+        given = self._her_track_answers(a_assignment, annotator, sequence)
         media = tuple(self._need(self._media, "the media view").get_media(sequence))
         fact = self._reads.facts_of([sequence])[sequence]
         roles = self._need(self._people, "the people view").get_person(annotator).roles_in_force
         (blind,) = self._own.connection.execute(
             "SELECT blind FROM annotation_batch WHERE id = ?", (str(a_assignment.batch),)
         ).fetchone()
+        tracks = self._track_views(
+            sequence, given, media, hidden=self._hidden_boxes(sequence, annotator)
+        )
+        shown = {each.track for each in tracks}
         return SequenceToAnswer(
             sequence=sequence,
             media=media,
-            tracks=self._track_views(sequence, given, media),
+            tracks=tracks,
             deployment=SequencePlace(
                 station_code=fact.station_code,
                 date=fact.captured_at.date(),
                 time=fact.captured_at.time(),
                 height_band=self._reads.height_band_of(fact.deployment),
             ),
-            proposals=self._proposals_of(sequence),
+            proposals=tuple(
+                each for each in self._proposals_of(sequence, annotator) if each.track in shown
+            ),
             fields=self._field_statuses(a_assignment, annotator, sequence, frozenset(roles), given),
             sequences_left=left,
             blind=bool(blind),
         )
+
+    def _her_track_answers(
+        self, a_assignment: BatchAssignment, annotator: PersonId, sequence: SequenceId
+    ) -> dict[TrackId, TrackAnswer]:
+        """Give the answers that her screen shows on each animal (UC-02 V11.2, V10.2).
+
+        The work she set aside on the sequence comes first, as she left it, and her Current
+        answers otherwise.
+        """
+        kept = self._need(self._work, "the unsaved work").open_work(a_assignment.id).answers
+        answer = kept.get(sequence) or self.get_current_answer(annotator, sequence)
+        return {} if answer is None else {t.track: t for t in answer.track_answers}
 
     def _track_views(
         self,
@@ -12893,8 +12946,8 @@ class Annotation:
         given: Mapping[TrackId, TrackAnswer],
         media: tuple[MediaView, ...],
         *,
+        hidden: HiddenBoxes,
         viewer: PersonId | None = None,
-        blind: bool = False,
     ) -> tuple[TrackView, ...]:
         """Give each track of the sequence with its boxes and her answers on it (A58, A59, A88).
 
@@ -12902,27 +12955,34 @@ class Annotation:
         leaves it out, since PACHA removes an animal left without boxes (UC-02 V7.4). Without a
         viewer, a track shows every box it holds. With one, it shows the boxes of her answers and
         the models' proposals, which a blind batch hides, and the code of the individual that her
-        answer names (UC-02 V17.1, V15.3).
+        answer names (UC-02 V17.1, V15.3). ``hidden`` names the boxes that stay out and the
+        animals that lose every box that way, which show only with an answer of hers (UC-26 V3).
+        A blind batch plays no part in which animals lose every box.
         """
-        connection = self._own.connection
+        blind = viewer is not None and self._blind_for(viewer, sequence)
+        listed = identifier_list(hidden.boxes)
         views: list[TrackView] = []
-        for track_id, kind in connection.execute(
+        for track_id, kind in self._own.connection.execute(
             "SELECT id, kind FROM track WHERE sequence = ?"
             " AND id NOT IN (SELECT removed FROM removal_record) ORDER BY number, id",
             (str(sequence),),
         ).fetchall():
             track = TrackId(UUID(str(track_id)))
             boxes = (
-                connection.execute(_BOXES_OF_A_TRACK, (str(track_id),))
+                self._own.connection.execute(_BOXES_OF_A_TRACK, (str(track_id), listed))
                 if viewer is None
-                else connection.execute(_BOXES_SEEN_BY, (str(track_id), str(viewer), int(blind)))
+                else self._own.connection.execute(
+                    _BOXES_SEEN_BY, (str(track_id), str(viewer), int(blind), listed)
+                )
             ).fetchall()
+            mine = given.get(track)
+            if mine is None and track in hidden.emptied:
+                continue
             # The best view is the medium of the box the detector was surest of; a track whose
             # boxes carry no score shows its first box, as the person placed it (UC-02 main.2).
             best = max(
                 boxes, key=lambda row: -1.0 if row[4] is None else float(row[4]), default=None
             )
-            mine = given.get(track)
             views.append(
                 TrackView(
                     track=track,
@@ -12938,6 +12998,53 @@ class Annotation:
                 )
             )
         return tuple(views)
+
+    def _proposal_views(
+        self, rows: list[ProposalRow], member: PersonId
+    ) -> tuple[ProposalView, ...]:
+        """Show the models' proposals on a row to one person.
+
+        Each proposal carries its model's «sin probar» mark and the detector's threshold at the
+        start of the run that made it, 0.2 when no expert had set one (D-851, D-965). Another
+        person's recompute stays out (UC-16 main.4, D-835).
+        """
+        models = self._need(self._models, "the models view")
+        runs = models.run_settings({row.run for row in rows})
+        views: list[ProposalView] = []
+        for row in rows:
+            run = runs.get(row.run)
+            if run is not None and not run.shows_to(member):
+                continue
+            threshold = None if run is None else run.detection_threshold
+            views.append(
+                ProposalView(
+                    model=row.model,
+                    value=row.value,
+                    probability=row.probability,
+                    detection_threshold=(
+                        prioritising.DEFAULT_DETECTION_THRESHOLD if threshold is None else threshold
+                    ),
+                    untested=models.is_untested(row.model),
+                )
+            )
+        return tuple(views)
+
+    def _hidden_boxes(self, sequence: SequenceId, viewer: PersonId) -> HiddenBoxes:
+        """Pick the models' boxes that a person's screen leaves out (UC-26 V3, D-835)."""
+        return hidden_boxes(self._own.connection, self._models, sequence, viewer)
+
+    def _runs_withheld_from(
+        self, person: PersonId, runs: Iterable[InferenceRunId]
+    ) -> frozenset[InferenceRunId]:
+        """Pick the runs that are another person's recompute (UC-02 V16.2, D-835).
+
+        Their proposals reach neither this person's screens nor this person's acceptance.
+        """
+        asked = set(runs)
+        if not asked:
+            return frozenset()
+        found = self._need(self._models, "the models view").run_settings(asked)
+        return frozenset(run for run, settings in found.items() if not settings.shows_to(person))
 
     def _spans_of_hers(
         self, annotator: PersonId, sequence: SequenceId, track: TrackId
@@ -12995,16 +13102,24 @@ class Annotation:
         ).fetchone()
         return row is not None and bool(row[0])
 
-    def _proposals_of(self, sequence: SequenceId) -> tuple[TrackProposalView, ...]:
-        """Give the models' proposals of the sequence by track and field, the surest first (A80)."""
+    def _proposals_of(
+        self, sequence: SequenceId, viewer: PersonId
+    ) -> tuple[TrackProposalView, ...]:
+        """Give the models' proposals of the sequence by track and field, the surest first (A80).
+
+        Another person's recompute stays out (UC-02 V16.2, D-835).
+        """
         rows = self._own.connection.execute(
-            "SELECT s.track, s.field, v.field_value, p.classification_probability, p.proposed_by"
-            " FROM proposal p JOIN observation o ON o.id = p.id"
+            "SELECT s.track, s.field, v.field_value, p.classification_probability, p.proposed_by,"
+            " p.inference_run FROM proposal p JOIN observation o ON o.id = p.id"
             " JOIN field_of_a_sequence s ON s.id = o.field_of_a_sequence"
             " JOIN observation_values v ON v.observation = o.id"
             " WHERE s.sequence = ? AND s.track IS NOT NULL"
             " ORDER BY p.classification_probability DESC, v.field_value",
             (str(sequence),),
+        ).fetchall()
+        withheld = self._runs_withheld_from(
+            viewer, {InferenceRunId(UUID(str(row[5]))) for row in rows}
         )
         return tuple(
             TrackProposalView(
@@ -13015,6 +13130,7 @@ class Annotation:
                 models=frozenset({ModelId(UUID(str(row[4])))}),
             )
             for row in rows
+            if InferenceRunId(UUID(str(row[5]))) not in withheld
         )
 
     def _answerable_fields(
@@ -13724,6 +13840,32 @@ class Annotation:
         """
         found = self._find_assignment_in(annotator, sequence)
         return found if found.is_open() else None
+
+    def _on_her_screen(
+        self,
+        a_assignment: BatchAssignment,
+        annotator: PersonId,
+        sequence: SequenceId,
+        fields: set[FieldOfASequence],
+    ) -> set[FieldOfASequence]:
+        """Give the fields with the proposals that her screen shows (UC-02 V5.3).
+
+        She accepts only what she sees. An animal that the detector's threshold takes off her
+        screen and another person's recompute stay without her answer (UC-26 V3, D-835).
+        """
+        emptied = self._hidden_boxes(sequence, annotator).emptied
+        left_out = emptied - self._her_track_answers(a_assignment, annotator, sequence).keys()
+        withheld = self._runs_withheld_from(
+            annotator, (p.inference_run for each in fields for p in each.proposals)
+        )
+        return {
+            replace(
+                each,
+                proposals=tuple(p for p in each.proposals if p.inference_run not in withheld),
+            )
+            for each in fields
+            if each.track not in left_out
+        }
 
     def _find_fields(self, sequence: SequenceId) -> set[FieldOfASequence]:
         """Read every field of the sequence, each with the proposals that models made on it.
@@ -14480,7 +14622,10 @@ class Annotation:
             " CASE WHEN r.is_experts_check = 1 THEN ? ELSE COALESCE(("
             " SELECT q.reason FROM field_of_a_sequence o"
             " JOIN review_queue_entry q ON q.field_of_a_sequence = o.id"
+            # Only the doubt of a model's label keeps an entry of an analysis that waits for no
+            # review batch, and it gives the batch no reason (UC-21 V16.2).
             " WHERE o.sequence = f.sequence AND o.field = f.field"
+            " AND (q.waiting = 1 OR q.reason <> ?)"
             " ORDER BY q.entered_queue_at DESC, q.id DESC LIMIT 1), ?) END FROM held_field h"
             " JOIN review_batch r ON r.id = h.review_batch"
             " JOIN field_of_a_sequence f ON f.id = h.field_of_a_sequence"
@@ -14488,6 +14633,7 @@ class Annotation:
             " ORDER BY f.sequence, f.field",
             (
                 ReviewReason.RANDOM_CHECK.value,
+                ReviewReason.DOUBTED_IN_AN_ANALYSIS.value,
                 ReviewReason.FLAG.value,
                 json.dumps([str(batch) for batch in batches]),
             ),
@@ -14907,7 +15053,11 @@ class Annotation:
             media=tuple(self._need(self._media, "the media view").summaries(first.sequence)),
             place=self._place_of(first.sequence),
             fields=tuple(shown),
-            tracks=reads.tracks_of(first.sequence),
+            tracks=reads.tracks_of(
+                first.sequence,
+                self._hidden_boxes(first.sequence, member),
+                {field.animal for field in shown if field.animal is not None},
+            ),
             position=reviewing.position_of(of_assignment, first.field, self._taken(of_assignment)),
             sequences_left=tuple(
                 dict.fromkeys(row.sequence for row in pool if row.sequence != first.sequence)
@@ -17773,8 +17923,8 @@ class Annotation:
 
 
 _BOXES_OF_A_TRACK: Final = (
-    "SELECT medium, instant, box, kind, score FROM bounding_box WHERE track = ?"
-    " ORDER BY instant, rowid"
+    "SELECT medium, instant, box, kind, score FROM bounding_box WHERE track = ?1"
+    " AND id NOT IN (SELECT value FROM json_each(?2)) ORDER BY instant, rowid"
 )
 # A box that a removal ended stays out, and a blind batch hides the proposals' boxes, which belong
 # to no answer (UC-02 V17.1, V7.4).
@@ -17782,7 +17932,8 @@ _BOXES_SEEN_BY: Final = (
     "SELECT medium, instant, box, kind, score FROM bounding_box WHERE track = ?1"
     " AND (observation IN (SELECT id FROM answer WHERE classified_by = ?2)"
     "  OR (NOT ?3 AND observation IN (SELECT id FROM proposal)))"
-    " AND id NOT IN (SELECT removed FROM removal_record) ORDER BY instant, rowid"
+    " AND id NOT IN (SELECT removed FROM removal_record)"
+    " AND id NOT IN (SELECT value FROM json_each(?4)) ORDER BY instant, rowid"
 )
 # An individual holds the answers that name it, and those of each individual that a standing
 # merge absorbed into it, however many merges deep (UC-49 V1, D-1015).
