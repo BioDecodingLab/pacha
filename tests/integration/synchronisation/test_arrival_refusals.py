@@ -27,10 +27,11 @@ from pacha.shared_kernel.enumerations import (
     SynchronisationScope,
     SynchronisationTrigger,
 )
-from pacha.shared_kernel.files import OwnFile
+from pacha.shared_kernel.files import Module, OwnFile
 from pacha.shared_kernel.identifiers import OrganisationId, PersonId, RecordId
 from pacha.shared_kernel.records import Verdict, encode_record, fingerprint_of
 from pacha.shared_kernel.values import Fingerprint
+from pacha.shared_kernel.views import OwnerFile, RefusedActView
 from pacha.synchronisation import records
 from pacha.synchronisation.act_check import MembershipCheck
 from pacha.synchronisation.answer_copies import ANSWER_COPY, AnswerCopyBody
@@ -132,7 +133,8 @@ def _shell_on(world: World, computer: Computer, coordinators: set[PersonId]) -> 
     folder.mkdir()
     own = world.stack.enter_context(open_shell_file(folder))
     audience = FakeAudience(coordinator_set=frozenset(coordinators))
-    computer.bus.subscribe(DesktopShellSubscriber(own, audience).subscriber)
+    kept = RefusedActView(OwnerFile.of(computer.folder, Module.SYNCHRONISATION))
+    computer.bus.subscribe(DesktopShellSubscriber(own, audience, kept=kept).subscriber)
     return own
 
 
@@ -165,6 +167,95 @@ def test_an_annotators_grant_of_a_role_to_herself_reaches_her_notices_as_not_cou
             str(own_grant.identifier),
         )
     ]
+
+
+def _join_with_role(org: _Organisation, name: str, role: Role) -> tuple[Computer, RecordId]:
+    """Add a member of one role to the organisation, and give her computer and her grant."""
+    computer = org.world.computer(name, author=person_of(name))
+    sign_up(computer)
+    given = grant(org.olga, computer.author, role, org.world.clock.now())
+    _exchange_all(org, computer, org.olga, computer)
+    return computer, given.identifier
+
+
+def _exchange_all(org: _Organisation, *computers: Computer) -> None:
+    for computer in computers:
+        org.world.advance()
+        computer.synchronise(REQUEST)
+
+
+def _kept_groups(
+    notices: list[tuple[str, str, str | None, str]],
+) -> list[tuple[str, dict[str, object]]]:
+    return [
+        (person, json.loads(text or "{}"))
+        for person, kind, text, _ in notices
+        if kind == NoticeKind.RECORDS_KEPT_NOT_COUNTED
+    ]
+
+
+def test_reviews_that_arrive_after_an_experts_role_was_removed_wait_for_a_coordinator_to_count(
+    tmp_path: Path,
+) -> None:
+    with _organisation(tmp_path) as org:
+        shell = _shell_on(org.world, org.olga, {org.olga.author})
+        lena, given = _join_with_role(org, "lena", Role.EXPERT)
+        grant(org.olga, lena.author, Role.EXPERT, org.world.clock.now(), removing=given)
+        _exchange_all(org, org.olga)
+        own_grant = grant(lena, lena.author, Role.COORDINATOR, org.world.clock.now()).identifier
+        # An identifier starts with its record's time, so the grant is handled before the reviews.
+        org.world.advance(1)
+        reviews = [put(lena, "Answer", {"n": n}).identifier for n in range(3)]
+
+        _exchange_all(org, lena, org.olga)
+        notices = _notices(shell)
+        listed = org.olga.service.list_refused_acts(org.olga.author)
+        report = org.olga.service.get_exchange_report(org.olga.author)
+        # The last exchange receives nothing new, so no notice may join the ones above.
+        _exchange_all(org, org.olga)
+        again = _notices(shell)
+
+    # UC-10 E9: the author hears of each act, and the coordinators of the three reviews at once.
+    # The grant to herself came in the same file, and no coordinator may ever count it (E23.1).
+    told = {record for person, kind, _, record in notices if kind == NoticeKind.RECORD_NOT_COUNTED}
+    assert told == {str(act) for act in [*reviews, own_grant]}
+    cause = "its author's role that allows it had ended when it arrived"
+    group = {"author": str(lena.author), "acts": 3, "cause": cause}
+    assert _kept_groups(notices) == [(str(org.olga.author), group)]
+    # The grant came first in the file, and the notice still names a review.
+    named = {
+        record for _, kind, _, record in notices if kind == NoticeKind.RECORDS_KEPT_NOT_COUNTED
+    }
+    assert named <= {str(review) for review in reviews}
+    assert [act.record for act in listed] == [own_grant]
+    assert report.records_not_counted == 4
+    assert again == notices
+
+
+def test_the_acts_of_each_author_and_each_stamp_give_a_notice_of_their_own(tmp_path: Path) -> None:
+    with _organisation(tmp_path) as org:
+        shell = _shell_on(org.world, org.olga, {org.olga.author})
+        lena, given = _join_with_role(org, "lena", Role.EXPERT)
+        now = org.world.clock.now()
+        grant(org.olga, lena.author, Role.EXPERT, now, removing=given)
+        grant(org.olga, org.iker.author, Role.ANNOTATOR, now, removing=RecordId(org.iker_grant))
+        _exchange_all(org, org.olga)
+        late = [put(computer, "Answer", {"n": 1}) for computer in (lena, org.iker, org.iker)]
+        org.world.advance()
+        for computer in (lena, org.iker):
+            computer.synchronise(REQUEST)
+        _exchange_all(org, org.olga)
+
+        stamps = {_arrived_at(org.olga, answer.identifier) for answer in late}
+        put(lena, "Answer", {"n": 2})
+        _exchange_all(org, lena, org.olga)
+        groups = _kept_groups(_notices(shell))
+
+    # Lena's first answer and Iker's two share a stamp, and her second answer came later.
+    assert len(stamps) == 1
+    assert sorted((str(group["author"]), group["acts"]) for _, group in groups) == sorted(
+        [(str(lena.author), 1), (str(lena.author), 1), (str(org.iker.author), 2)]
+    )
 
 
 def test_a_reused_identifier_reaches_the_coordinators_notices_and_the_first_copy_counts(
@@ -260,11 +351,14 @@ def test_a_record_in_another_persons_name_signed_with_ones_own_key_counts_for_no
         org.reader.synchronise(REQUEST)
 
         # The key that signed the file is Iker's, so a record that names Olga as its author is
-        # no act of hers, even when its envelope names her key too (UC-10 E15).
+        # no act of hers, even when its envelope names her key too (UC-10 E15). The coordinators
+        # find it among the acts that nobody can count (CE-7).
         assert _verdicts(org.reader)[str(forged.identifier)] == (
             Verdict.NOT_COUNTED,
             "the key that signed it is registered to another person",
         )
+        listed = org.reader.service.list_refused_acts(org.olga.author)
+        assert [act.record for act in listed] == [forged.identifier]
 
 
 def test_a_file_of_a_revoked_key_that_arrives_after_the_revocation_counts_for_nothing(
@@ -415,7 +509,7 @@ def test_an_act_dated_before_a_role_removal_by_a_clock_set_back_is_judged_by_its
         # the stamps decide (UC-10 E19, IFR-7).
         assert _verdicts(org.reader)[str(answer.identifier)] == (
             Verdict.NOT_COUNTED,
-            "its author held no role that allows it when it arrived",
+            "its author's role that allows it had ended when it arrived",
         )
 
 
@@ -831,6 +925,9 @@ def test_an_answer_copy_counts_only_while_its_line_matches_its_fingerprint(tmp_p
         assert verdicts[str(true.identifier)] == (Verdict.COUNTS, None)
         assert verdicts[str(false.identifier)] == (Verdict.NOT_COUNTED, _FALSE_LINE)
         assert _refused_acts(org.olga) == {str(false.identifier): RefusedActReason.UNREADABLE.value}
+        # Nothing proves the answer of the false copy, so no coordinator may count it (CE-7).
+        listed = org.olga.service.list_refused_acts(org.olga.author)
+        assert [act.reason for act in listed] == [RefusedActReason.UNREADABLE]
 
 
 @pytest.mark.parametrize("role", [Role.ANNOTATOR, Role.EXPERT, Role.SPECIALIST])

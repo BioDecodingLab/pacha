@@ -14,7 +14,9 @@ from pacha.desktop_shell.subscriber import DesktopShellSubscriber
 from pacha.shared_kernel.bus import Arrival, ReusedCopy, Subscriber
 from pacha.shared_kernel.enumerations import NoticeKind
 from pacha.shared_kernel.files import OwnFile
+from pacha.shared_kernel.identifiers import PersonId
 from pacha.shared_kernel.records import Record, Verdict
+from pacha.shared_kernel.values import KeptActs
 from pacha.synchronisation.written_types import WRITERS
 from tests.support.bus import History, Waiting, arrival, stamp_at
 from tests.support.desktop_shell import shell_in
@@ -25,17 +27,22 @@ from tests.support.notice_audience import (
     COORDINATOR_THREE,
     COORDINATOR_TWO,
     FakeAudience,
+    FakeKeptActs,
     act,
 )
 
 _FILES = ReusedCopy(counted_in="shared/records/a.jsonl", kept_in="shared/records/b.jsonl")
 _RECORD_NOT_COUNTED = NoticeKind.RECORD_NOT_COUNTED.value
 _REUSED_IDENTIFIER = NoticeKind.REUSED_IDENTIFIER.value
+_KEPT_NOT_COUNTED = NoticeKind.RECORDS_KEPT_NOT_COUNTED.value
+_LATE = "its author's role that allows it had ended when it arrived"
 
 
-def _shell(own: OwnFile, audience: FakeAudience | None = None) -> Subscriber:
+def _shell(
+    own: OwnFile, audience: FakeAudience | None = None, kept: FakeKeptActs | None = None
+) -> Subscriber:
     heard = FakeAudience() if audience is None else audience
-    return DesktopShellSubscriber(own, heard).subscriber
+    return DesktopShellSubscriber(own, heard, kept=kept).subscriber
 
 
 def _hand(subscriber: Subscriber, history: History, *arrivals: Arrival) -> None:
@@ -94,6 +101,128 @@ def test_every_type_that_a_module_writes_tells_its_author_when_refused(tmp_path:
 
     missing = {item.record.type for item in refused if str(item.record.identifier) not in told}
     assert missing == set()
+
+
+def _late(kind: str, minute: int, number: int = 0, author: PersonId = ANNOTATOR) -> Arrival:
+    return arrival(act(kind, author, number), minute, Verdict.NOT_COUNTED)
+
+
+def _kept(*groups: list[Arrival]) -> FakeKeptActs:
+    # The arrival check keeps one group for each author and stamp.
+    return FakeKeptActs(
+        {
+            item.record.identifier: KeptActs(acts=len(group), cause=_LATE)
+            for group in groups
+            for item in group
+        }
+    )
+
+
+def _kept_notices(own: OwnFile) -> list[tuple[str, dict[str, object]]]:
+    rows = sorted(
+        (person, text or "") for person, kind, text, _ in _notices(own) if kind == _KEPT_NOT_COUNTED
+    )
+    return [(person, json.loads(text)) for person, text in rows]
+
+
+def _group_of(author: PersonId, acts: int) -> dict[str, object]:
+    return {"author": str(author), "acts": acts, "cause": _LATE}
+
+
+# The shell reacts to a give-back and to no answer, so each kind takes its own path to the notice.
+@pytest.mark.parametrize("kind", ["Answer", "GiveBack"])
+def test_acts_that_a_coordinator_may_count_tell_each_coordinator_once_and_their_author(
+    tmp_path: Path, kind: str
+) -> None:
+    file = [_late(kind, 4, number) for number in range(3)]
+    with shell_in(tmp_path) as setup:
+        _hand(_shell(setup.own, kept=_kept(file)), History(), *file)
+
+        kept = _kept_notices(setup.own)
+        told = {record for _, name, _, record in _notices(setup.own) if name == _RECORD_NOT_COUNTED}
+
+    assert kept == [
+        (str(COORDINATOR_ONE), _group_of(ANNOTATOR, 3)),
+        (str(COORDINATOR_TWO), _group_of(ANNOTATOR, 3)),
+    ]
+    assert told == {str(item.record.identifier) for item in file}
+
+
+def test_each_author_and_each_arrival_stamp_gets_a_notice_of_its_own(tmp_path: Path) -> None:
+    first, later = [_late("Answer", 4, 0)], [_late("Answer", 5, 1), _late("Answer", 5, 2)]
+    other = [_late("Answer", 4, 3, ANNOTATOR_TWO)]
+    audience = FakeAudience(coordinator_set=frozenset({COORDINATOR_ONE}))
+    with shell_in(tmp_path) as setup:
+        shell = _shell(setup.own, audience, _kept(first, later, other))
+        _hand(shell, History(), *first, *later, *other)
+
+        acts = [(group["author"], group["acts"]) for _, group in _kept_notices(setup.own)]
+
+    assert sorted(acts, key=str) == [
+        (str(ANNOTATOR), 1),
+        (str(ANNOTATOR), 2),
+        (str(ANNOTATOR_TWO), 1),
+    ]
+
+
+def test_an_act_that_no_coordinator_may_count_tells_only_its_author(tmp_path: Path) -> None:
+    late, apart = _late("Answer", 4, 0), _late("RoleGrant", 4, 1)
+    with shell_in(tmp_path) as setup:
+        _hand(_shell(setup.own, kept=_kept([late])), History(), late, apart)
+
+        about_it = {
+            (person, kind)
+            for person, kind, _, record in _notices(setup.own)
+            if record == str(apart.record.identifier)
+        }
+        acts = [group["acts"] for _, group in _kept_notices(setup.own)]
+
+    # The self-grant shares the author and the stamp with the late answer, and stays out of it.
+    assert about_it == {(str(ANNOTATOR), _RECORD_NOT_COUNTED)}
+    assert acts == [1, 1]
+
+
+def test_the_kept_acts_tell_the_coordinators_in_force_when_they_arrived(tmp_path: Path) -> None:
+    audience = FakeAudience(
+        coordinator_set=frozenset(),
+        joined={COORDINATOR_ONE: stamp_at(1), COORDINATOR_THREE: stamp_at(5)},
+    )
+    late = _late("Answer", 4)
+    with shell_in(tmp_path) as setup:
+        _hand(_shell(setup.own, audience, _kept([late])), History(), late)
+
+        told = [person for person, _ in _kept_notices(setup.own)]
+
+    assert told == [str(COORDINATOR_ONE)]
+    assert audience.asked["coordinators"] == [late.key]
+
+
+def test_a_second_file_with_the_same_stamp_renews_the_number_of_acts(tmp_path: Path) -> None:
+    # The second act must arrive after the checkpoint. An act before it would make the shell
+    # clear its notices and list them again, which gives the new number without a renewal.
+    file = [_late("Answer", 4, number) for number in range(2)]
+    first, second = sorted(file, key=lambda item: item.key)
+    kept, history = _kept([first]), History()
+    with shell_in(tmp_path) as setup:
+        shell = _shell(setup.own, kept=kept)
+        _hand(shell, history, first)
+        kept.kept = _kept([first, second]).kept
+        _hand(shell, history, second)
+
+        acts = [group["acts"] for _, group in _kept_notices(setup.own)]
+
+    # A notary gives the files of one minute the same stamp, and they may come in two exchanges.
+    assert acts == [2, 2]
+
+
+def test_an_act_that_counts_asks_for_no_kept_acts(tmp_path: Path) -> None:
+    kept = FakeKeptActs()
+    counted = arrival(act("GiveBack", ANNOTATOR), 1)
+    with shell_in(tmp_path) as setup:
+        _hand(_shell(setup.own, kept=kept), History(), counted)
+
+    # Each question opens the file of another module, and nearly every act counts (QA-4).
+    assert not kept.asked
 
 
 def test_a_counted_record_of_a_type_without_a_reaction_lists_nothing(tmp_path: Path) -> None:
@@ -157,9 +286,11 @@ def test_two_reused_copies_of_one_identifier_each_list_their_notice(tmp_path: Pa
 
 def test_a_second_handing_and_a_replay_list_the_same_notices(tmp_path: Path) -> None:
     history = History()
+    late = [_late("Answer", 6, 7), _late("GiveBack", 6, 8)]
     with shell_in(tmp_path) as setup:
-        subscriber = _shell(setup.own)
-        _hand(subscriber, history, _refused("RoleGrant", 3), _reused(act("Answer", ANNOTATOR), 5))
+        subscriber = _shell(setup.own, kept=_kept(late))
+        reused = _reused(act("Answer", ANNOTATOR), 5)
+        _hand(subscriber, history, _refused("RoleGrant", 3), reused, *late)
         first = setup.own.connection.execute("SELECT * FROM notice ORDER BY id").fetchall()
 
         _hand(subscriber, history)
@@ -169,6 +300,8 @@ def test_a_second_handing_and_a_replay_list_the_same_notices(tmp_path: Path) -> 
         _hand(subscriber, history, arrival(act("Deployment", ANNOTATOR, 9), 0))
         replayed = setup.own.connection.execute("SELECT * FROM notice ORDER BY id").fetchall()
 
-    assert len(first) == 3
+    # The refused grant tells its author, the reused copy both coordinators, and the two late acts
+    # their author twice and each coordinator once.
+    assert len(first) == 7
     assert again == first
     assert replayed == first

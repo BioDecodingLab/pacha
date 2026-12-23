@@ -19,7 +19,8 @@ from pacha.synchronisation.records import FILE_STAMPS, WITNESS_RECORD
 from pacha.synchronisation.stamps import decode_stamp
 from tests.acceptance.steps.scenario import Step
 from tests.support.clock import START
-from tests.support.exchange_world import Computer, FixedCoordinators, SetClockError, World
+from tests.support.clock_episodes import SetClockError
+from tests.support.exchange_world import Computer, FixedCoordinators, World
 from tests.support.membership import found, person_of, sign_up
 
 if TYPE_CHECKING:

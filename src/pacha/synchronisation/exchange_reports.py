@@ -77,7 +77,7 @@ _REFUSED_ACTS: Final = (
     " received_file.folder, received_file.number, refused_act.reason FROM refused_act"
     " JOIN record ON record.id = refused_act.id"
     " JOIN received_file ON received_file.fingerprint = record.file AND received_file.state = ?"
-    " ORDER BY record.arrived_at, record.id"
+    " WHERE refused_act.coordinator_may_count = 0 ORDER BY record.arrived_at, record.id"
 )
 
 
@@ -215,10 +215,13 @@ class ExchangeReads:
         return int(self._connection.execute(_MEDIA_CHECKED_BETWEEN, bounds).fetchone()[0])
 
     def refused_acts(self) -> list[RefusedAct]:
-        """List every act that the arrival check refused, in arrival order.
+        """List the refused acts that no coordinator can count, in arrival order.
+
+        An act that arrived after its author's access or role ended stays out, since the
+        coordinators hear of it in a notice and may count it (UC-10 E9.1, CE-7).
 
         Returns:
-            One item for each refused act, with the file that carried it and the key that signed
+            One item for each such act, with the file that carried it and the key that signed
             that file (UC-10 E18.1, E23.1).
         """
         rows = self._connection.execute(_REFUSED_ACTS, (to_column(FileState.ACCEPTED),))

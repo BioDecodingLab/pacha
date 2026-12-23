@@ -86,18 +86,20 @@ from pacha.shared_kernel.services import (
     TrustedClock,
     TypeFolderRule,
 )
-from pacha.shared_kernel.views import OwnerFile, PeopleView, StoreRoomView
+from pacha.shared_kernel.views import OwnerFile, PeopleView, RefusedActView, StoreRoomView
 from pacha.shared_kernel.work import BackgroundWork
 from pacha.synchronisation.adapters import ADAPTERS as SYNCHRONISATION_ADAPTERS
 from pacha.synchronisation.adapters.clock import MonotonicStopwatch
 from pacha.synchronisation.adapters.notaries import PACHA_NOTARIES, NotaryList, Rfc3161StampChecker
 from pacha.synchronisation.adapters.rclone import RcloneStorageProvider
 from pacha.synchronisation.automatic import AutomaticExchanges, FoundedMember, Synchronises
+from pacha.synchronisation.clock_rule import ClockReminder
 from pacha.synchronisation.exchange_sources import (
     ExchangeServices,
     FolderList,
     NoExtraKeys,
     ThisComputersWaiting,
+    clock_reminder,
 )
 from pacha.synchronisation.exchange_store import ArrivalHistory
 from pacha.synchronisation.ports import (
@@ -181,16 +183,21 @@ subscriber writes the grants that Annotation's consensus rule reads (D-947).
 """
 
 
-def _subscribers(people: PeopleView) -> dict[Module, Callable[[Any], HoldsSubscriber]]:
+def _subscribers(
+    people: PeopleView, refused: RefusedActView
+) -> dict[Module, Callable[[Any], HoldsSubscriber]]:
     """Give the maker of each module's subscriber over its own file, in the order of ``WIRING``.
 
     Annotation's consensus rule reads the experts on hand when each answer arrived. Annotation's
     handlers of threat category proposals and of the not-public mark read the coordinators when a
     rejection or a lift arrived. Only the start holds the people view that they read, so
-    Annotation's maker takes it (D-273, D-947, UC-37 P1, UC-11 V5).
+    Annotation's maker takes it (D-273, D-947, UC-37 P1, UC-11 V5). The shell's maker takes the
+    view of the refused acts in the same way, to tell the coordinators of those that they may
+    count (UC-10 E9.1).
 
     Args:
         people: The read-only view of Synchronisation and membership's people.
+        refused: The read-only view of the refused acts in the same file.
 
     Returns:
         One maker per module of ``WIRING``.
@@ -198,6 +205,7 @@ def _subscribers(people: PeopleView) -> dict[Module, Callable[[Any], HoldsSubscr
     return {
         **{module: wiring.subscriber for module, wiring in WIRING.items()},
         Module.ANNOTATION: AnnotationSubscriber.reading_people(people),
+        Module.DESKTOP_SHELL: DesktopShellSubscriber.reading_kept_acts(refused),
     }
 
 
@@ -419,6 +427,38 @@ class Composed:
     after_exchange: tuple[Callable[[], object], ...] = ()
 
 
+def _subscribe(
+    bus: RecordBus, files: Mapping[Module, OwnFile], people: PeopleView, membership: OwnerFile
+) -> None:
+    """Subscribe every module to the records, each over its own file (D-1056, D-1057)."""
+    for module, subscriber in _subscribers(people, RefusedActView(membership)).items():
+        bus.subscribe(subscriber(files[module]).subscriber)
+
+
+def _check_of_the_start(signed: SignedInParts, shell: OwnFile) -> ClockReminder | None:
+    """Check the time when PACHA opens, and give what reminds its person of a clock that is off.
+
+    An offline start goes on without a checked time (D-371).
+    """
+    reminder = clock_reminder(signed.exchange, ShellStoreNotices(shell, signed.ports.clock))
+    if reminder is not None:
+        reminder.check()
+        return reminder
+    with suppress(TimeSourceError):
+        signed.exchange.time.check()
+    return None
+
+
+def _remind(reminder: ClockReminder, computer: FoundedMember) -> None:
+    """Remind this computer's person of a clock that the start found off (UC-10 E19.2).
+
+    A computer of no organisation has no person to remind.
+    """
+    person = computer.member()
+    if person is not None:
+        reminder.tell(person)
+
+
 def _fixed_parts(ports: KernelPorts, exchange: ExchangeServices) -> PartsOf:
     def parts_of(own: OwnFile) -> SignedInParts:
         del own  # The fixed parts read no file.
@@ -544,13 +584,10 @@ class Core:  # pylint: disable=too-many-instance-attributes  # One per part that
             # The view dates a reading of a dated grant by the trusted clock of Synchronisation
             # and membership, so a specialist's role ends at its end date (D-278, D-371).
             people = PeopleView(OwnerFile.of(folder, Module.SYNCHRONISATION), signed.ports.clock)
-            # PACHA checks the time when it opens (D-371). An offline start goes on.
-            with suppress(TimeSourceError):
-                signed.exchange.time.check()
+            reminder = _check_of_the_start(signed, files[Module.DESKTOP_SHELL])
             # The bus reads the history from Synchronisation's own file (D-1057, D-1091).
             bus = _bus_of(signed.ports, signed.exchange, files[Module.SYNCHRONISATION], outbox)
-            for module, subscriber in _subscribers(people).items():
-                bus.subscribe(subscriber(files[module]).subscriber)
+            _subscribe(bus, files, people, OwnerFile.of(folder, Module.SYNCHRONISATION))
             # Every module lists its long work through the shell's file, which only the shell's
             # code writes, so every file opens before the first service is made (D-1057, D-1059).
             work = ShellWork(files[Module.DESKTOP_SHELL], signed.ports.clock)
@@ -570,6 +607,10 @@ class Core:  # pylint: disable=too-many-instance-attributes  # One per part that
             # here, while the files are open (D-1059).
             closing.callback(shared.apart.close)
             bus.catch_up()
+            # The reminder follows the catch-up, whose replay would clear it, since no record
+            # carries it (C52 of D-1079).
+            if reminder is not None:
+                _remind(reminder, FoundedMember(files[Module.SYNCHRONISATION], signed.secrets))
             return cls(
                 shared,
                 # The key comes after the catch-up, which may replay the founding records it reads.

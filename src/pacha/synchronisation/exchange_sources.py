@@ -36,6 +36,7 @@ from pacha.synchronisation.bundles import (
     BundleServices,
     Bundling,
 )
+from pacha.synchronisation.clock_rule import ClockErrorCheck, ClockReminder
 from pacha.synchronisation.domain import COORDINATORS_FOLDER, SHARED_FOLDER, THIRD_FOLDER
 from pacha.synchronisation.exchange import Exchange
 from pacha.synchronisation.exchange_parts import FolderPlan, SigningKeys, ThisComputer
@@ -73,7 +74,7 @@ from pacha.synchronisation.restricted_fields import (
 )
 from pacha.synchronisation.room_ports import StoreNotices, StoreRoom
 from pacha.synchronisation.room_watch import RoomWatch
-from pacha.synchronisation.witnesses import ClockErrorCheck, NotaryWatch, RoleRows, Witnessing
+from pacha.synchronisation.witnesses import NotaryWatch, RoleRows, Witnessing
 
 
 class FolderList(FolderPlan):
@@ -508,9 +509,9 @@ class ExchangeServices:  # pylint: disable=too-many-instance-attributes  # One f
             that uploads no media.
         room: The reading of the store's room and items (D-890, D-891); None for a store that
             gives none, whose writes alone tell that it is full.
-        clock_error: The check of this computer's clock against the cloud's, which a
-            coordinator's computer passes before it witnesses a file (D-602); None witnesses
-            no file.
+        clock_error: The check of this computer's clock against the cloud's, which reminds its
+            person of a clock that is off and which a coordinator's computer passes before it
+            witnesses a file (D-371, D-602); None reminds nobody and witnesses no file.
         sharing: The storage that reports and removes the accesses of each folder (D-595);
             None for a core that runs no access check.
         changes: The storage's whole listings and lists of changes, so each exchange asks only
@@ -568,6 +569,23 @@ class ExchangeParts:  # pylint: disable=too-many-instance-attributes  # One fiel
     notices: StoreNotices | None = None
 
 
+def clock_reminder(
+    services: ExchangeServices, notices: StoreNotices | None
+) -> ClockReminder | None:
+    """Give the check of the time that reminds this computer's person of a clock that is off.
+
+    Args:
+        services: The services outside PACHA, which measure the computer's clock.
+        notices: The Desktop shell's notices to this computer's person.
+
+    Returns:
+        The reminder, or None for a core that measures no clock or lists no notice.
+    """
+    if services.clock_error is None or notices is None:
+        return None
+    return ClockReminder(services.clock_error, notices)
+
+
 class FoundedExchange(ExchangeRun):
     """Runs the exchange of the organisation that this computer founded or joined."""
 
@@ -596,11 +614,13 @@ class FoundedExchange(ExchangeRun):
         parts = self._parts
         computer = self._this_computer()
         services = parts.services
-        # PACHA checks the time at every synchronisation (D-371). An exchange without a fresh
-        # time still runs: the stopwatch carries the last check, and the notaries' stamps fix
-        # when each file arrives.
-        with contextlib.suppress(TimeSourceError):
-            services.time.check()
+        reminder = clock_reminder(services, parts.notices)
+        if reminder is None:
+            # PACHA checks the time at every synchronisation (D-371). An exchange without a fresh
+            # time still runs: the stopwatch carries the last check, and the notaries' stamps fix
+            # when each file arrives. With a reminder, the exchange itself checks the time.
+            with contextlib.suppress(TimeSourceError):
+                services.time.check()
         store = ExchangeStore(parts.own)
         keys = signing_keys(
             parts.own,
@@ -684,6 +704,7 @@ class FoundedExchange(ExchangeRun):
             third=self._third_folder(),
             listing=listing,
             mover=self._mover(computer),
+            reminder=reminder,
         ).run(member, trigger, scope)
         if carries_media(scope, store.last_outcome(computer.key)):
             self._upload_media(member, computer)

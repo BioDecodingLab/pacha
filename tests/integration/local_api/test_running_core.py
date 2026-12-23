@@ -10,7 +10,8 @@ a new sign-in (D-361). A core whose rclone does not start still answers, and its
 backs up an imported card to a folder of the test through the same rclone, and a backup while no
 drive holds the organisation's folder answers 503 (UC-15 main.4, D-591). A second core, with a data
 folder and a secure store of its own, joins the organisation that the first one founded and keeps
-its folder after a restart (UC-44 main.2 to main.4, D-361).
+its folder after a restart (UC-44 main.2 to main.4, D-361). The core reminds its person of a clock
+that is off when it opens and at each exchange (UC-10 E19.2).
 """
 
 import datetime as dt
@@ -301,6 +302,86 @@ def test_before_a_founding_a_founding_outside_every_drive_answers_503_and_record
     assert not list(elsewhere.iterdir())
     assert _rows(world.data, Module.SYNCHRONISATION, "SELECT id FROM organisation") == []
     assert _outbox(world.data) == []
+
+
+# The time source states a time this far ahead of the computer's own clock.
+_AHEAD: Final = dt.timedelta(minutes=10)
+
+
+def _clock_reminders(data: Path) -> list[tuple[object, ...]]:
+    return _rows(
+        data, Module.DESKTOP_SHELL, "SELECT person, text FROM notice WHERE kind = 'ClockOff'"
+    )
+
+
+@pytest.mark.usefixtures("closed_folders")
+def test_the_core_reminds_its_person_once_in_each_episode_of_a_clock_that_is_off(
+    world: _World,
+) -> None:
+    source = FakeServerTime(dt.datetime.now(dt.UTC))
+    outside = replace(world.outside, time=TimeSources((source,)))
+    with served_core(_LAUNCH, world.data, outside) as core:
+        _found(_Calls(core, []), world.place)
+    founder = _founder(world.data)
+    while_right = _clock_reminders(world.data)
+
+    source.stated = dt.datetime.now(dt.UTC) + _AHEAD
+    with served_core(_LAUNCH, world.data, outside) as core:
+        when_opened = _clock_reminders(world.data)
+        source.stated = dt.datetime.now(dt.UTC)
+        _synchronise(_Calls(core, []), founder)
+        source.stated = dt.datetime.now(dt.UTC) + _AHEAD
+        _synchronise(_Calls(core, []), founder)
+        after_an_exchange = _clock_reminders(world.data)
+    with served_core(_LAUNCH, world.data, outside) as core:
+        _synchronise(_Calls(core, []), founder)
+    after_a_restart = _clock_reminders(world.data)
+
+    # The reminder needs no exchange when PACHA opens on a clock that is off. A check that finds
+    # the clock right ends the episode, and a restart does not (UC-10 E19.2, D-371).
+    assert while_right == []
+    ((person, seconds),) = when_opened
+    assert person == founder
+    # The computer's clock runs on while the source states one time, so the error may shrink.
+    assert _AHEAD.total_seconds() - 60 <= int(str(seconds)) <= _AHEAD.total_seconds()
+    assert len(after_an_exchange) == 2
+    assert after_a_restart == after_an_exchange
+
+
+@pytest.mark.usefixtures("closed_folders")
+def test_the_reminder_of_the_start_stays_when_the_start_replays_the_records(world: _World) -> None:
+    source = FakeServerTime(dt.datetime.now(dt.UTC))
+    outside = replace(world.outside, time=TimeSources((source,)))
+    with served_core(_LAUNCH, world.data, outside) as core:
+        calls = _Calls(core, [])
+        _found(calls, world.place)
+        _synchronise(calls, _founder(world.data))
+    # The last session stopped after it received a late record and before its shell handled it,
+    # so the records up to the shell's checkpoint are one more than the shell handled.
+    shell = own_file_path(world.data, Module.DESKTOP_SHELL)
+    with closing(sqlite3.connect(shell)) as connection:
+        connection.execute("UPDATE subscriber_checkpoint SET arrived = arrived - 1")
+        connection.commit()
+
+    source.stated = dt.datetime.now(dt.UTC) + _AHEAD
+    with served_core(_LAUNCH, world.data, outside):
+        reminders = _clock_reminders(world.data)
+
+    # The replay clears every notice, and no record carries the reminder (C52 of D-1079).
+    assert len(reminders) == 1
+
+
+def test_a_clock_that_is_off_reminds_nobody_on_a_computer_of_no_organisation(
+    world: _World,
+) -> None:
+    source = FakeServerTime(dt.datetime.now(dt.UTC) + _AHEAD)
+
+    with served_core(_LAUNCH, world.data, replace(world.outside, time=TimeSources((source,)))):
+        off_since = _rows(world.data, Module.SYNCHRONISATION, "SELECT off_since FROM clock_error")
+        notices = _rows(world.data, Module.DESKTOP_SHELL, "SELECT person, kind FROM notice")
+
+    assert off_since != [(None,)]
+    assert notices == []
 
 
 @pytest.mark.parametrize("failure", ["removed", "blocked", "ends"])

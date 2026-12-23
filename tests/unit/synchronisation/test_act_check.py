@@ -36,6 +36,8 @@ _NADIA: Final = PersonId(uuid.UUID("9c3d4e5f-6a7b-4c8d-8e9f-1a2b3c4d5e6f"))
 _NADIA_KEY: Final = signer_for_test()
 _LINE: Final = Fingerprint("0" * 64)
 _NO_ROLE: Final = "its author held no role that allows it when it arrived"
+_ROLE_ENDED: Final = "its author's role that allows it had ended when it arrived"
+_MEMBERSHIP_ENDED: Final = "its author's access had ended when it arrived"
 
 
 def _record(kind: str, author: PersonId, key: ComputerKeyId, body: dict[str, JsonValue]) -> Record:
@@ -79,6 +81,20 @@ def _grant(
     return _record(records.ROLE_GRANT, author, key, body)
 
 
+def _grant_to_iker(role: Role, *, starts: int = 0, ends: int | None = None) -> Record:
+    # The instants count in minutes from the founding; a grant without an end stays open.
+    made = _grant(_OLGA, _OLGA_KEY.key, _IKER, role, START + dt.timedelta(minutes=starts))
+    last = None if ends is None else (START + dt.timedelta(minutes=ends)).isoformat()
+    return made.model_copy(update={"body": made.body | {"valid_to": last}})
+
+
+def _removal(grant: Record) -> Record:
+    # The record that ends a grant carries the grant's fields and names its record (D-265).
+    body = grant.body | {"removed_at": START.isoformat()}
+    made = _record(records.ROLE_GRANT, _OLGA, _OLGA_KEY.key, body)
+    return made.model_copy(update={"superseded_record": grant.identifier})
+
+
 def _iker_person(status: PersonStatus | None) -> Record:
     body: dict[str, JsonValue] = {"person": str(_IKER), "organisation": str(uuid.UUID(int=1))}
     if status is not None:
@@ -98,7 +114,12 @@ _STEPS: Final = {
     "iker makes himself a coordinator": lambda: _grant(
         _IKER, _IKER_KEY.key, _IKER, Role.COORDINATOR
     ),
+    "olga makes iker an expert for two minutes": lambda: _grant_to_iker(Role.EXPERT, ends=2),
     "iker answers": lambda: _record("Answer", _IKER, _IKER_KEY.key, {"n": 1}),
+    "iker writes an unknown type": lambda: _record("Invented", _IKER, _IKER_KEY.key, {}),
+    "iker writes an unreadable person": lambda: _record(
+        records.PERSON, _IKER, _IKER_KEY.key, {"person": "no identifier"}
+    ),
     "olga sets iker inactive": lambda: _iker_person(PersonStatus.INACTIVE),
     "olga sets iker active": lambda: _iker_person(PersonStatus.ACTIVE),
     "olga revokes iker's key": lambda: _record(
@@ -133,6 +154,30 @@ _STEPS: Final = {
         _founding().body | {"coordinator": str(_IKER)},
     ),
 }
+
+
+# The step that ends the last role that Olga gave Iker, so it names no record of its own.
+_ROLE_REMOVAL: Final = "olga removes iker's last role"
+
+
+def _made(history: list[tuple[str, int]]) -> list[tuple[Record, int]]:
+    made: list[tuple[Record, int]] = []
+    given_by_olga: list[Record] = []
+    for step, minute in history:
+        if step != _ROLE_REMOVAL:
+            record = _STEPS[step]()
+            made.append((record, minute))
+            if record.type == records.ROLE_GRANT and record.author == _OLGA:
+                given_by_olga.append(record)
+        elif given_by_olga:
+            made.append((_removal(given_by_olga.pop()), minute))
+    return made
+
+
+# Steps with the minute at which each one's file arrives, in any order of arrival.
+_HISTORIES: Final = st.lists(
+    st.tuples(st.sampled_from([*sorted(_STEPS), _ROLE_REMOVAL]), st.integers(1, 6)), max_size=12
+)
 
 
 def _arrivals(made: list[tuple[Record, int]]) -> list[ArrivedAct]:
@@ -278,8 +323,145 @@ def test_a_grant_holds_through_its_last_instant_and_not_after() -> None:
 
     assert _reasons(arrivals)[-2:] == [
         None,
-        "its author held no role that allows it when it arrived",
+        _ROLE_ENDED,
     ]
+
+
+def _refusal_after(act: str, *before: Record, signed_up: bool = True) -> ActRefusal | None:
+    # One record arrives each minute from minute 1: Iker's sign-up, what Olga recorded, his act.
+    signing_up = (_STEPS["iker signs up"](),) if signed_up else ()
+    made = [*signing_up, *before, _STEPS[act]()]
+    arrivals = _arrivals([*_founded(), *((record, 1 + n) for n, record in enumerate(made))])
+    return _judged([], arrivals)[-1]
+
+
+def test_a_coordinator_may_count_an_experts_review_that_arrived_after_her_role_was_removed() -> (
+    None
+):
+    expert = _grant_to_iker(Role.EXPERT)
+
+    refusal = _refusal_after("iker answers", expert, _removal(expert))
+
+    # UC-10 E9.1: the review reached the store after the removal, and only its arrival was late.
+    assert refusal == ActRefusal(
+        RefusedActReason.ACT_NOT_ALLOWED, _ROLE_ENDED, coordinator_may_count=True
+    )
+
+
+def test_a_coordinator_may_count_an_answer_that_arrived_after_a_specialists_end_date() -> None:
+    specialist = _grant_to_iker(Role.SPECIALIST, ends=2)
+
+    refusal = _refusal_after("iker answers", specialist)
+
+    # The grant arrives at minute 2, its last instant, and the answer at minute 3 (D-278).
+    assert refusal == ActRefusal(
+        RefusedActReason.ACT_NOT_ALLOWED, _ROLE_ENDED, coordinator_may_count=True
+    )
+
+
+@pytest.mark.parametrize("ending", ["olga sets iker inactive", "olga deletes iker"])
+def test_a_coordinator_may_count_an_act_that_arrived_after_its_authors_access_ended(
+    ending: str,
+) -> None:
+    refusal = _refusal_after("iker answers", _grant_to_iker(Role.ANNOTATOR), _STEPS[ending]())
+
+    # CE-7: the person was inactive, or deleted, before the act arrived.
+    assert refusal == ActRefusal(
+        RefusedActReason.ACT_NOT_ALLOWED, _MEMBERSHIP_ENDED, coordinator_may_count=True
+    )
+
+
+def test_no_coordinator_may_count_an_act_that_no_role_of_its_author_ever_allowed() -> None:
+    annotator = _grant_to_iker(Role.ANNOTATOR)
+
+    refusal = _refusal_after("iker makes himself a coordinator", annotator)
+
+    assert refusal == ActRefusal(RefusedActReason.ACT_NOT_ALLOWED, _NO_ROLE)
+
+
+def test_no_coordinator_may_count_an_act_that_an_ended_role_did_not_allow_either() -> None:
+    annotator = _grant_to_iker(Role.ANNOTATOR)
+
+    refusal = _refusal_after("iker makes himself a coordinator", annotator, _removal(annotator))
+
+    # Iker lost a role, but the annotator role never allowed him to grant one (UC-10 E23.1).
+    assert refusal == ActRefusal(RefusedActReason.ACT_NOT_ALLOWED, _NO_ROLE)
+
+
+def test_the_ended_role_of_another_member_lets_no_coordinator_count_an_act() -> None:
+    ends = START + dt.timedelta(minutes=1)
+    expired = _grant(_OLGA, _OLGA_KEY.key, _NADIA, Role.COORDINATOR)
+    expired = expired.model_copy(update={"body": expired.body | {"valid_to": ends.isoformat()}})
+    removed = _grant(_OLGA, _OLGA_KEY.key, _NADIA, Role.COORDINATOR)
+
+    refusal = _refusal_after(
+        "iker makes himself a coordinator", expired, removed, _removal(removed)
+    )
+
+    # Nadia held a role that allows the grant, and Iker never did.
+    assert refusal == ActRefusal(RefusedActReason.ACT_NOT_ALLOWED, _NO_ROLE)
+
+
+def test_no_coordinator_may_count_a_grant_to_oneself_that_arrives_after_ones_access_ended() -> None:
+    refusal = _refusal_after(
+        "iker makes himself a coordinator",
+        _grant_to_iker(Role.ANNOTATOR),
+        _STEPS["olga sets iker inactive"](),
+    )
+
+    # Two causes hold, and the one that no coordinator can lift decides the mark (UC-10 E23.1).
+    assert refusal == ActRefusal(RefusedActReason.ACT_NOT_ALLOWED, _NO_ROLE)
+
+
+@pytest.mark.parametrize(("starts", "held"), [(3, True), (4, False)])
+def test_a_coordinator_may_count_an_act_under_a_removed_role_only_when_the_role_had_begun(
+    starts: int, *, held: bool
+) -> None:
+    expert = _grant_to_iker(Role.EXPERT, starts=starts)
+
+    refusal = _refusal_after("iker answers", expert, _removal(expert))
+
+    # The removal arrives at minute 3. A role that begins then lasted that one instant, and Iker
+    # never held a role that begins at minute 4 (D-265).
+    assert refusal == ActRefusal(
+        RefusedActReason.ACT_NOT_ALLOWED,
+        _ROLE_ENDED if held else _NO_ROLE,
+        coordinator_may_count=held,
+    )
+
+
+def test_no_coordinator_may_count_an_act_of_a_person_who_was_never_a_member() -> None:
+    refusal = _refusal_after("iker answers", signed_up=False)
+
+    assert refusal == ActRefusal(
+        RefusedActReason.ACT_NOT_ALLOWED,
+        "its author was no member of the organisation when it arrived",
+    )
+
+
+@pytest.mark.parametrize(
+    ("act", "reason"),
+    [
+        ("iker answers", RefusedActReason.KEY_REVOKED),
+        ("iker writes an unknown type", RefusedActReason.UNREADABLE),
+        ("iker writes an unreadable person", RefusedActReason.UNREADABLE),
+        ("iker founds again", RefusedActReason.ACT_NOT_ALLOWED),
+    ],
+)
+def test_a_cause_of_its_own_keeps_an_act_apart_after_its_authors_access_ended(
+    act: str, reason: RefusedActReason
+) -> None:
+    revoked = (
+        [_STEPS["olga revokes iker's key"]()] if reason is RefusedActReason.KEY_REVOKED else []
+    )
+    ended = _STEPS["olga sets iker inactive"]()
+
+    refusal = _refusal_after(act, _grant_to_iker(Role.EXPERT), *revoked, ended)
+
+    # UC-10 E18, E23: a revoked key, a record that PACHA cannot read and a second founding are
+    # no late arrival, so the end of the author's access lifts none of them.
+    assert refusal is not None
+    assert (refusal.reason, refusal.coordinator_may_count) == (reason, False)
 
 
 def _removal_by_iker(role: Role) -> list[ArrivedAct]:
@@ -384,17 +566,11 @@ def test_a_commitment_counts_only_when_a_coordinator_wrote_it(role: Role) -> Non
     assert reasons[-1] == (None if role is Role.COORDINATOR else _NO_ROLE)
 
 
-@given(
-    history=st.lists(
-        st.tuples(st.sampled_from(sorted(_STEPS)), st.integers(min_value=1, max_value=6)),
-        max_size=12,
-    ),
-    split=st.integers(min_value=1, max_value=7),
-)
+@given(history=_HISTORIES, split=st.integers(min_value=1, max_value=7))
 def test_judging_from_a_later_arrival_gives_the_verdicts_of_one_pass_over_the_whole_history(
     history: list[tuple[str, int]], split: int
 ) -> None:
-    arrivals = _arrivals([*_founded(), *((_STEPS[step](), minute) for step, minute in history)])
+    arrivals = _arrivals([*_founded(), *_made(history)])
     whole = _judged([], arrivals)
     cut = next(
         (
@@ -414,6 +590,19 @@ def test_judging_from_a_later_arrival_gives_the_verdicts_of_one_pass_over_the_wh
 
     assert later == whole[cut:]
     assert all(refusal is None or isinstance(refusal, ActRefusal) for refusal in whole)
+
+
+@given(history=_HISTORIES, last=st.integers(min_value=0, max_value=6))
+def test_records_that_arrive_later_change_no_refusal_and_no_mark(
+    history: list[tuple[str, int]], last: int
+) -> None:
+    arrivals = _arrivals([*_founded(), *_made(history)])
+    before = [
+        act for act in arrivals if act.arrival.key.stamp <= START + dt.timedelta(minutes=last)
+    ]
+
+    # A removal of a role that arrives after an act leaves the act's verdict and its mark alone.
+    assert _judged([], before) == _judged([], arrivals)[: len(before)]
 
 
 def test_a_record_that_names_a_coordinators_key_counts_by_the_key_that_signed_its_file() -> None:
@@ -440,7 +629,9 @@ def test_a_record_signed_by_its_authors_key_that_names_another_persons_key_count
     arrivals = _arrivals([*made, (answer, 2)])
     signed = [*arrivals[:-1], ArrivedAct(arrivals[-1].arrival, _IKER_KEY.key)]
 
-    assert _reasons(signed)[-1] == "the key that it names is registered to another person"
+    assert _judged([], signed)[-1] == ActRefusal(
+        RefusedActReason.ACT_NOT_ALLOWED, "the key that it names is registered to another person"
+    )
 
 
 def test_a_record_sent_again_under_its_authors_new_key_counts_though_its_old_key_was_revoked() -> (
@@ -505,14 +696,13 @@ def test_the_holder_that_the_chain_of_trust_names_wins_over_the_keys_own_registr
     sign_up = _nadia_signs_up()
     arrivals = _arrivals([*_founded(), (claim, 1), (sign_up, 2)])
 
-    reasons = [
-        None if refusal is None else refusal.words
-        for refusal in _judged([], arrivals, {_NADIA_KEY.key: _NADIA})
-    ]
+    refusals = _judged([], arrivals, {_NADIA_KEY.key: _NADIA})
 
     # The countersignature that made her key trusted names her, so a registration of the key
-    # under Iker, even before her own records, is no act of his (D-954).
-    assert reasons[-2:] == ["the key that signed it is registered to another person", None]
+    # under Iker, even before her own records, is no act of his (D-954). No coordinator may count
+    # an act that another person's key signed (UC-10 E15, CE-7).
+    other_key = "the key that signed it is registered to another person"
+    assert refusals[-2:] == [ActRefusal(RefusedActReason.ACT_NOT_ALLOWED, other_key), None]
 
 
 @pytest.mark.parametrize(

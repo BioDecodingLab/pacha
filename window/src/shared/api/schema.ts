@@ -13174,7 +13174,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Lists the acts of other members that this computer refused, each with its cause.
+         * Lists the refused acts of other members that no coordinator can count, with their cause.
          * @description Describe the input for the OpenAPI document; the route's own handler answers.
          */
         post: operations["list_refused_acts"];

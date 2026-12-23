@@ -63,21 +63,24 @@ class StoreRoom(Protocol):
 
 
 class StoreNotices(Protocol):
-    """Lists a notice about the cloud store for this computer's person in the Desktop shell.
+    """Lists a notice for this computer's person in the Desktop shell, for what no record carries.
 
-    The notices concern the store's room and the record files that fail the arrival check. The
-    shell keeps them in its own file (D-1059), so Synchronisation and membership hands each
-    notice over and never writes that file.
+    The notices concern the store's room, the record files that fail the arrival check and the
+    computer's clock when it is off (UC-10 E19.2). The shell keeps them in its own file (D-1059),
+    so Synchronisation and membership hands each notice over and never writes that file.
     """
 
     def tell(self, person: PersonId, kind: NoticeKind, text: str | None, occasion: str) -> None:
         """List a notice once for each occasion of its kind.
 
         Args:
-            person: The coordinator whose computer found the state or the file.
+            person: The coordinator whose computer found the state or the file, or the person
+                whose computer's clock is off, whatever her role.
             kind: StoreFull, RoomRunningOut or ItemsRemaining for the room; RecordFileRejected,
-                RecordFileMissing, FileNameMismatch or MisplacedFile for a file.
-            text: What the notice names, such as the items that remain; None for nothing.
+                RecordFileMissing, FileNameMismatch or MisplacedFile for a file; ClockOff for
+                the clock.
+            text: What the notice names, such as the items that remain or the clock's error in
+                whole seconds; None for nothing.
             occasion: Names what the notice is about, such as the episode of the store's state
-                or the file, so a second exchange lists nothing new.
+                or of the clock, or the file, so a second exchange lists nothing new.
         """

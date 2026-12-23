@@ -14,10 +14,17 @@ import pytest
 
 from pacha.shared_kernel.files import OwnFile
 from pacha.shared_kernel.services import MarkedTime, TimeMark
-from pacha.synchronisation.adapters.clock import KeptClockError, StoreClock, TimeSources
+from pacha.synchronisation.adapters.clock import (
+    KeptClockError,
+    KeptEpisodeStart,
+    StoreClock,
+    TimeSources,
+)
+from pacha.synchronisation.clock_rule import ClockEpisodes, EpisodeStart
 from pacha.synchronisation.ports import ClockErrorStore
 from pacha.synchronisation.tables import open_own_file
 from tests.support.clock import START
+from tests.support.clock_episodes import FakeEpisodeStart
 from tests.support.synchronisation import (
     FakeClockErrors,
     FakeComputerClock,
@@ -35,7 +42,9 @@ class _CommandError(Exception):
 
 
 def _store_clock(source: FakeServerTime, computer: FakeComputerClock, own: OwnFile) -> StoreClock:
-    return StoreClock(TimeSources((source,)), FakeStopwatch(), computer, KeptClockError(own))
+    # The running core keeps each error through the episodes, and both stores share one row.
+    errors = ClockEpisodes(KeptClockError(own), KeptEpisodeStart(own))
+    return StoreClock(TimeSources((source,)), FakeStopwatch(), computer, errors)
 
 
 def _read_then_fail(clock: StoreClock, own: OwnFile) -> None:
@@ -71,6 +80,45 @@ def test_the_next_check_replaces_the_kept_error(clock_errors: ClockErrorStore) -
     clock_errors.keep(_ERROR, START + dt.timedelta(minutes=5))
 
     assert clock_errors.last() == _ERROR
+
+
+@pytest.fixture(params=["fake", "file"])
+def episode_start(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[EpisodeStart]:
+    if request.param == "fake":
+        yield FakeEpisodeStart()
+        return
+    with open_own_file(tmp_path) as own:
+        # A check keeps its error before the start of an episode, and both share one row.
+        KeptClockError(own).keep(_ERROR, START)
+        yield KeptEpisodeStart(own)
+
+
+def test_no_episode_is_open_before_a_check_opens_one(episode_start: EpisodeStart) -> None:
+    assert episode_start.last() is None
+
+
+def test_the_store_gives_the_start_until_a_check_ends_the_episode(
+    episode_start: EpisodeStart,
+) -> None:
+    episode_start.keep(START)
+    opened = episode_start.last()
+
+    episode_start.keep(None)
+
+    assert (opened, episode_start.last()) == (START, None)
+
+
+def test_the_start_of_an_episode_outlives_a_restart_and_the_next_check(tmp_path: Path) -> None:
+    with open_own_file(tmp_path) as own:
+        KeptClockError(own).keep(_ERROR, START)
+        KeptEpisodeStart(own).keep(START)
+
+    with open_own_file(tmp_path) as own:
+        KeptClockError(own).keep(_ERROR, START + dt.timedelta(minutes=5))
+        kept = KeptEpisodeStart(own).last()
+
+    # The clock is still off at the next check, so the episode keeps its first check (E19.2).
+    assert kept == START
 
 
 def test_the_file_keeps_one_row_for_the_error(tmp_path: Path) -> None:
@@ -123,10 +171,11 @@ def test_the_first_reading_inside_a_transaction_of_the_file_keeps_the_error(
         with own.transaction():
             first = clock.now()
     with open_own_file(tmp_path) as own:
-        kept = KeptClockError(own).last()
+        kept, off_since = KeptClockError(own).last(), KeptEpisodeStart(own).last()
 
     assert first == START
-    assert kept == _ERROR
+    # The clock is more than two minutes off, so the check also opens an episode (D-602).
+    assert (kept, off_since) == (_ERROR, START)
 
 
 def test_a_transaction_that_rolls_back_drops_the_error_but_keeps_the_checked_time(

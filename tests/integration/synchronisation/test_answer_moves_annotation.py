@@ -51,12 +51,12 @@ from pacha.synchronisation.restricted_fields import ANSWER
 from tests.support.annotation import wording_of
 from tests.support.annotation_founding import founding_record
 from tests.support.clock import START, FakeClock
+from tests.support.clock_episodes import SetClockError
 from tests.support.coordinators import FakeCoordinators
 from tests.support.exchange_world import (
     PERSON,
     Computer,
     FixedCoordinators,
-    SetClockError,
     World,
     world_in,
 )

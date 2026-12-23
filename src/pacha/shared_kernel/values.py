@@ -545,6 +545,21 @@ class QueuedTask(FrozenModel):
     """
 
 
+class KeptActs(FrozenModel):
+    """The acts of one author and one arrival stamp that do not count, but that may count later.
+
+    They arrived after their author's access or role ended, so a coordinator may count them
+    (UC-10 E9.1, CE-7). The Desktop shell tells the coordinators of each group in one notice.
+
+    Attributes:
+        acts: How many acts the group holds.
+        cause: Why the first of them does not count, in the words that its record keeps (D-370).
+    """
+
+    acts: int
+    cause: str
+
+
 class SentFile(FrozenModel):
     """A record file that a computer wrote, by its place in the series and its fingerprint.
 

@@ -263,7 +263,10 @@ class NoticeBoard:
         assignment: AssignmentId | None = None,
         subject: str | None = None,
     ) -> None:
-        """List a notice for a person, unless the record already listed it.
+        """List a notice for a person, once for each record or for each subject.
+
+        A later record of the same subject only gives the listed notice its text, so a count
+        that grows with each record stays true.
 
         Args:
             record: The record that causes the notice.
@@ -279,9 +282,10 @@ class NoticeBoard:
         """
         notice = notice_for(record, person, kind, field, subject=subject)
         self._own.connection.execute(
-            "INSERT OR IGNORE INTO notice"
+            "INSERT INTO notice"
             " (id, notice, person, read, kind, text, raised_at, record, field, assignment)"
-            " VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?)",
+            " VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?)"
+            " ON CONFLICT (id) DO UPDATE SET text = excluded.text",
             (
                 str(notice),
                 str(notice),

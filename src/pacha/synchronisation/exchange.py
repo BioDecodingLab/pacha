@@ -61,6 +61,7 @@ from pacha.synchronisation.access_check import AccessCheck
 from pacha.synchronisation.answer_moves import AnswerMover
 from pacha.synchronisation.arrival_check import FormatReaders
 from pacha.synchronisation.bundles import Bundling
+from pacha.synchronisation.clock_rule import ClockReminder
 from pacha.synchronisation.errors import KeyFilesNotRemembered
 from pacha.synchronisation.exchange_parts import FolderPlan, SignerSource, ThisComputer
 from pacha.synchronisation.exchange_store import (
@@ -133,6 +134,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         third: ThirdFolderMaker | None = None,
         listing: RecordListing | None = None,
         mover: AnswerMover | None = None,
+        reminder: ClockReminder | None = None,
     ) -> None:
         """Set the exchange over its two halves and the services it shares with them.
 
@@ -165,6 +167,8 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
                 folder whole.
             mover: The copies of a field's earlier answers, which follow a change of its
                 readers; None copies none (UC-43 V7.4).
+            reminder: The check of the time before the exchange and the reminder of a clock that
+                is off after it (UC-10 E19.2); None checks no time here and reminds nobody.
         """
         self._computer = computer
         self._store = store
@@ -189,6 +193,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         self._third = third
         self._listing = WholeListings(cloud) if listing is None else listing
         self._mover = mover
+        self._reminder = reminder
 
     def run(
         self, member: PersonId, trigger: SynchronisationTrigger, scope: SynchronisationScope
@@ -208,6 +213,9 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
                 that this computer does not remember sending. Nothing is sent, received or
                 logged (UC-10 E12).
         """
+        if self._reminder is not None:
+            # The check comes first, so the exchange logs its start by the checked time (D-371).
+            self._reminder.check()
         started = self._clock.now()
         tally = _Tally()
         progress: TaskProgress | None = None
@@ -278,12 +286,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         if self._room is not None:
             self._room.settle(outcome, member)
             outcome, reason = self._room.ended(outcome, reason)
-        # The findings follow the records of this exchange, since a role granted or removed in
-        # them decides who is a coordinator in force and hears of the files (D-591).
-        if self._findings is not None:
-            self._findings.tell(member)
-        if self._witnessing is not None:
-            self._witnessing.tell(member)
+        self._tell_what_it_found(member)
         # The check follows the records too, for the same reason, and it runs after a failed
         # exchange as well, since an extra access must leave at once (D-877).
         if self._access is not None:
@@ -298,6 +301,18 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
             tally=tally,
             ended=(outcome, reason),
         )
+
+    def _tell_what_it_found(self, member: PersonId) -> None:
+        # The findings follow the records of this exchange, since a role granted or removed in
+        # them decides who is a coordinator in force and hears of the files (D-591). The reminder
+        # of the clock goes to every person, whatever her role (UC-10 E19.2). It follows the
+        # records too, since a late one makes the shell clear its notices (C52 of D-1079).
+        if self._findings is not None:
+            self._findings.tell(member)
+        if self._witnessing is not None:
+            self._witnessing.tell(member)
+        if self._reminder is not None:
+            self._reminder.tell(member)
 
     def remove_misplaced_copy(
         self, coordinator: PersonId, misplaced_copy: RecordFileRef, found_in: FolderKind
