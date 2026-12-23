@@ -47,11 +47,10 @@ def inside[Folder: PurePath](folder: Folder, path: PurePosixPath | str) -> Folde
     """
     posix = PurePosixPath(path)
     place = joined(folder, posix)
-    if (
-        posix.is_absolute()
-        or not place.is_relative_to(folder)
-        or ".." in place.relative_to(folder).parts
-    ):
+    depth = len(folder.parts)
+    # The parts compare at once, while is_relative_to builds every parent of the place, and Media
+    # checks each photo of a person's takes after every exchange, on the core's thread (QA-6).
+    if posix.is_absolute() or place.parts[:depth] != folder.parts or ".." in place.parts[depth:]:
         message = f"{path} leaves the folder {folder}"
         raise ValueError(message)
     return place

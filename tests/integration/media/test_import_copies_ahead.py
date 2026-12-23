@@ -20,11 +20,11 @@ import pytest
 
 from pacha.media.adapters import CardFolder, LocalMediaStore
 from pacha.media.card_files import CardFile
+from pacha.media.local_copy import stored_paths
 from pacha.media.ports import CardCopier
 from pacha.media.service import MediaService
 from pacha.media.tables import CardMediumRow, MediaRow
 from pacha.shared_kernel.enumerations import FileState, TaskKind, TaskState
-from pacha.shared_kernel.identifiers import MediaId
 from tests.support.media_world import FIRST_PHOTO, MediaWorld, jpeg
 
 FILES = 8
@@ -69,7 +69,7 @@ class _CancelledAfter(LocalMediaStore):
     """A local store whose import is cancelled once the import received a number of copies."""
 
     def __init__(self, world: MediaWorld, root: Path, copies: int) -> None:
-        super().__init__(root, lambda medium: _path(world, medium))
+        super().__init__(root, stored_paths(world.own))
         self._world, self._copies = world, copies
 
     def copier(self, card_folder: str) -> AbstractContextManager[CardCopier]:
@@ -105,12 +105,6 @@ class _Cancelling:
             [running] = [t for t in self._world.tasks() if t.state is TaskState.RUNNING]
             self._world.shell.service.cancel_task(self._world.coordinator, running.task)
         return copied
-
-
-def _path(world: MediaWorld, medium: MediaId) -> PurePosixPath | None:
-    with world.own.bound():
-        row = CardMediumRow.get_or_none(CardMediumRow.id == str(medium))
-    return None if row is None else PurePosixPath(str(row.store_path))
 
 
 @pytest.fixture
@@ -151,7 +145,7 @@ def test_a_copy_whose_bytes_differ_never_takes_its_name_and_its_medium_stays_unv
         world,
         card,
         _ChangedAfterReading(card, changed=CHANGED),
-        LocalMediaStore(root, lambda m: _path(world, m)),
+        LocalMediaStore(root, stored_paths(world.own)),
     )
 
     states = _states(world)
@@ -171,7 +165,7 @@ def test_a_card_pulled_out_leaves_a_copy_on_disk_for_each_file_recorded_availabl
 
     # Act
     with pytest.raises(FileNotFoundError):
-        _import(world, card, pulled, LocalMediaStore(root, lambda m: _path(world, m)))
+        _import(world, card, pulled, LocalMediaStore(root, stored_paths(world.own)))
 
     # Assert: the first three files are available with their copies, the fourth is recorded
     # unverified, and the copies made ahead of the fourth left the store with no medium.
@@ -187,7 +181,7 @@ def test_an_import_resumed_after_a_card_pulled_out_copies_every_file_once(
 ) -> None:
     card, root = _card(tmp_path / "cards"), tmp_path / "store"
     kept = card.joinpath(PULLED).read_bytes()
-    store = LocalMediaStore(root, lambda m: _path(world, m))
+    store = LocalMediaStore(root, stored_paths(world.own))
     with pytest.raises(FileNotFoundError):
         _import(world, card, _ChangedAfterReading(card, pulled=PULLED), store)
     card.joinpath(PULLED).write_bytes(kept)
@@ -216,7 +210,7 @@ def test_a_cancelled_import_leaves_no_copy_in_the_store_not_even_those_made_ahea
 def test_a_copy_made_ahead_stays_hidden_until_the_import_keeps_it(tmp_path: Path) -> None:
     # Arrange: two files staged, as CopyAhead stages the next files of a card.
     card, root = _card(tmp_path / "cards"), tmp_path / "store"
-    store = LocalMediaStore(root, lambda _medium: None)
+    store = LocalMediaStore(root, lambda _media: {})
     first, second = sorted(CardFolder().files(str(card)), key=lambda file: file.file)[:2]
     kept, dropped = store.stage_file(first, str(card)), store.stage_file(second, str(card))
     assert kept is not None
@@ -235,7 +229,7 @@ def test_a_copy_made_ahead_stays_hidden_until_the_import_keeps_it(tmp_path: Path
 
 def test_a_copy_that_cannot_take_its_name_leaves_the_store(tmp_path: Path) -> None:
     card, root = _card(tmp_path / "cards"), tmp_path / "store"
-    store = LocalMediaStore(root, lambda _medium: None)
+    store = LocalMediaStore(root, lambda _media: {})
     first = min(CardFolder().files(str(card)), key=lambda file: file.file)
     staged = store.stage_file(first, str(card))
     assert staged is not None

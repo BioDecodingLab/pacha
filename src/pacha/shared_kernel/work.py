@@ -16,12 +16,18 @@ module that hears «stop» stops at that safe point and calls ``stopped``.
 import datetime as dt
 import uuid
 from collections.abc import Callable
+from concurrent import futures
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Protocol
+from typing import Final, Protocol
 
 from pacha.shared_kernel.enumerations import TaskKind
 from pacha.shared_kernel.identifiers import PersonId, TaskId
+
+_LOOK_FOR_CLOSING: Final = 0.05
+"""The seconds between two looks of waiting work at whether the core closes.
+
+A closing core waits for each thread of long work, so this is the most that a wait adds to it."""
 
 
 class HardwareUse(StrEnum):
@@ -288,3 +294,73 @@ class WorkApart(Protocol):
         Returns:
             True when the work started; False when work of that name still runs.
         """
+
+
+class CoreClosingError(Exception):
+    """The core closes, so work apart stops here and its next run goes on (QA-9)."""
+
+
+class SameThread(ThreadApart):
+    """Runs each step at once, for long work that a caller runs on the core's thread itself.
+
+    The same code then serves both ways to run the work: apart, as the running core starts it,
+    and on the caller's thread, where no other thread waits for an answer.
+    """
+
+    def hand_back(self, step: Callable[[], None]) -> None:
+        """Run the step.
+
+        Args:
+            step: The write.
+        """
+        step()
+
+    def hand_back_conclusion(self, step: Callable[[], None]) -> None:
+        """Run the step.
+
+        Args:
+            step: The write that the finished effect owes.
+        """
+        step()
+
+    @property
+    def stopping(self) -> bool:
+        """Whether the core is closing, which it cannot do while this work holds its thread."""
+        return False
+
+
+def answer_of[T](apart: ThreadApart, step: Callable[[], T]) -> T:
+    """Let the core's thread run a step of work apart, and wait for what the step gives.
+
+    Work that brings files into memory waits for each step, so no second file arrives while the
+    first still waits to be written. For example, a download of 120 photos holds one photo in
+    memory while the core's thread runs a long exchange (D-1059).
+
+    Args:
+        apart: The work's way back to the core's thread.
+        step: What only the core's thread may do, such as a read or a write of a module's file.
+
+    Returns:
+        What the step gave.
+
+    Raises:
+        CoreClosingError: When the core closes before the step ran. The step then never runs.
+        Exception: The step's own error, which ends the work unless the work handles it.
+    """
+    answer: futures.Future[T] = futures.Future()
+
+    def run() -> None:
+        try:
+            answer.set_result(step())
+        # pylint: disable-next=broad-exception-caught  # The waiting work receives every failure.
+        except Exception as failure:  # noqa: BLE001  # The waiting work receives every failure.
+            answer.set_exception(failure)
+
+    apart.hand_back(run)
+    while not answer.done():
+        # A closing core has run its last step, so an answer that is missing now never comes.
+        if apart.stopping and not answer.done():
+            message = "the core closes, so the step waits for the work's next run"
+            raise CoreClosingError(message)
+        futures.wait([answer], timeout=_LOOK_FOR_CLOSING)
+    return answer.result()

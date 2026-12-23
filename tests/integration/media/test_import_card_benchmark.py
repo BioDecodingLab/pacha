@@ -15,15 +15,14 @@ files a second on four pinned cores, so the timing measured the other work and n
 
 import dataclasses
 import random
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
 import pytest
 from pytest_benchmark.fixture import BenchmarkFixture
 
 from pacha.media.adapters import CardFolder, LocalMediaStore
+from pacha.media.local_copy import stored_paths
 from pacha.media.service import MediaService
-from pacha.media.tables import CardMediumRow
-from pacha.shared_kernel.identifiers import MediaId
 from tests.support.media_world import FIRST_PHOTO, MediaWorld, jpeg
 
 pytestmark = pytest.mark.nightly
@@ -57,16 +56,8 @@ def test_the_import_holds_the_rate_of_a_season(benchmark: BenchmarkFixture, tmp_
 
     def import_once() -> None:
         with MediaWorld.open(tmp_path / f"round-{next(rounds)}", real_outbox=True) as world:
-            store_root = world.folder / "store"
-
-            def path_of(medium: MediaId) -> PurePosixPath | None:
-                with world.own.bound():
-                    row = CardMediumRow.get_or_none(CardMediumRow.id == str(medium))
-                return None if row is None else PurePosixPath(str(row.store_path))
-
-            ports = dataclasses.replace(
-                world.ports, source=CardFolder(), store=LocalMediaStore(store_root, path_of)
-            )
+            store = LocalMediaStore(world.folder / "store", stored_paths(world.own))
+            ports = dataclasses.replace(world.ports, source=CardFolder(), store=store)
             MediaService(world.own, ports).import_card(
                 world.coordinator, world.confirmation(str(card))
             )

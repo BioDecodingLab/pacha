@@ -13,6 +13,7 @@ from typing import Final
 import peewee
 
 from pacha.media.covered_media import CARD_UPLOAD, CardUploadHandler
+from pacha.media.download_tasks import PHOTO_TRANSFER, PhotoTransferHandler
 from pacha.media.reactions import (
     HOLDS,
     REFERENCE_DISTANCE,
@@ -55,10 +56,13 @@ from pacha.shared_kernel.values import ArrivalKey
 # may split, and their takes name the computer that prepares an assignment's media. The Field
 # register's reference distance sets a medium's distance, and Annotation's reference photo names
 # a brought photo (pacha.media.reactions). Synchronisation's CardUpload covers the media that its
-# computer imported of a card, so the check of the cloud store looks for them (SC14).
+# computer imported of a card, so the check of the cloud store looks for them (SC14). Media's own
+# record of a restarted transfer also lets the next run go on with a cancelled download (MA17),
+# so its handler stands after the general one of the module's own types.
 HANDLERS: Final[Mapping[str, HandlerFactory[OwnRows]]] = MappingProxyType(
     {
         **dict.fromkeys(TABLES_OF, RowHandler),
+        PHOTO_TRANSFER: PhotoTransferHandler,
         **dict.fromkeys(REMOVED_FROM, RemovalHandler),
         **dict.fromkeys(HOLDS, SequenceHoldHandler),
         DISCARDED_CARD: CardDiscarded,

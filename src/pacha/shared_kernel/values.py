@@ -14,6 +14,7 @@ from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Final, NewType
+from uuid import UUID
 
 from pacha.shared_kernel.dtos import HeightBand
 from pacha.shared_kernel.enumerations import (
@@ -22,6 +23,7 @@ from pacha.shared_kernel.enumerations import (
     InterfaceLanguage,
     PersonStatus,
     Role,
+    TaskState,
 )
 from pacha.shared_kernel.frozen import FrozenModel
 from pacha.shared_kernel.identifiers import (
@@ -35,6 +37,7 @@ from pacha.shared_kernel.identifiers import (
     SequenceId,
     StationId,
     SurveyId,
+    TaskId,
     TaxonomicGroupId,
 )
 
@@ -543,6 +546,24 @@ class QueuedTask(FrozenModel):
     The kernel holds it because a view or two modules use it. The task that first needs its fields
     gives them.
     """
+
+
+class ListedDownload(FrozenModel):
+    """A download of the list of background work that has not finished, with what it works on.
+
+    The Desktop shell's file keeps the state that the task's module reported last, so the state
+    leaves out a cancel or a dismissal that the module has not taken up yet; the module learns of
+    it through ``BackgroundWork.is_cancelled``.
+
+    Attributes:
+        task: The task in the list.
+        works_on: What its module named when it started the task, such as the record of a take.
+        state: Where the module left the task: Running, Failed, Interrupted or Cancelled.
+    """
+
+    task: TaskId
+    works_on: UUID
+    state: TaskState
 
 
 class KeptActs(FrozenModel):

@@ -18,12 +18,12 @@ import pytest
 from pacha.desktop_shell.domain import BackgroundTask
 from pacha.media.adapters import CardFolder, LocalMediaStore
 from pacha.media.card_files import CameraTags
+from pacha.media.local_copy import stored_paths
 from pacha.media.rules import MINIMUM_FREE_BYTES
 from pacha.media.service import MediaService
-from pacha.media.tables import CardMediumRow
 from pacha.shared_kernel.dtos import ArchiveSource, CardVisit
 from pacha.shared_kernel.enumerations import DeploymentState, TaskKind, TaskState, VisitAction
-from pacha.shared_kernel.identifiers import DeploymentId, MediaId, VisitId
+from pacha.shared_kernel.identifiers import DeploymentId, VisitId
 from pacha.shared_kernel.views import Visit
 from tests.support.media_archive import (
     FOLDERS,
@@ -100,12 +100,7 @@ def test_an_archive_on_the_disk_imports_into_the_store_and_the_outbox(tmp_path: 
         cards = arrange_archive(world, add_cards=False)
         _write_tree(top, cards)
 
-        def stored(medium: MediaId) -> PurePosixPath | None:
-            with world.own.bound():
-                row = CardMediumRow.get_or_none(CardMediumRow.id == str(medium))
-            return None if row is None else PurePosixPath(str(row.store_path))
-
-        store = LocalMediaStore(tmp_path / "store", stored)
+        store = LocalMediaStore(tmp_path / "store", stored_paths(world.own))
         ports = dataclasses.replace(world.ports, source=CardFolder(workers=2), store=store)
         service = MediaService(world.own, ports)
         source = ArchiveSource(location="this computer", top_folder=str(top))

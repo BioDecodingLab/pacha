@@ -8,7 +8,7 @@ the contract tests in tests/integration/media/ run the same checks on each fake 
 
 import dataclasses
 import datetime as dt
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from pathlib import PurePosixPath
 from typing import Final
 
@@ -290,8 +290,18 @@ class FakeMediaStore:
         Returns:
             True when the medium has a path and a copy lies there.
         """
-        path = self._paths(medium)
-        return path is not None and path in self.copies
+        return medium in self.held_among([medium])
+
+    def held_among(self, media: Collection[MediaId]) -> frozenset[MediaId]:
+        """Names which of some media the store holds a copy of.
+
+        Args:
+            media: The media.
+
+        Returns:
+            The media that have a path where a copy lies.
+        """
+        return frozenset(medium for medium in media if self._paths(medium) in self.copies)
 
     def remove_file(self, medium: MediaId) -> None:
         """Removes the medium's copy; a medium without a copy changes nothing.

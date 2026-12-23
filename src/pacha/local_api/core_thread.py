@@ -28,6 +28,9 @@ from pacha.shared_kernel.work import ThreadApart, WorkApart
 if TYPE_CHECKING:
     from pacha.local_api.core import Core
 
+_SYNCHRONISE: Final = "synchronise"
+"""The catalog's name of the exchange that a person asks for (S1 of D-1061)."""
+
 EXCHANGE_TICK: Final = dt.timedelta(minutes=1)
 """How often the clock asks the core whether five minutes have passed since its last exchange.
 
@@ -36,6 +39,20 @@ most a minute late (D-583). The same tick asks whether a day has passed since th
 new version (D-592)."""
 
 _LOG: Final = logging.getLogger(__name__)
+
+
+def log_failure(what: str, step: Callable[[], object]) -> None:
+    """Run a step that nobody waits for, so its failure becomes one log line (C15 of D-1066).
+
+    Args:
+        what: What the step does, as the log names it.
+        step: The step.
+    """
+    try:
+        step()
+    # pylint: disable-next=broad-exception-caught  # The log names every failure.
+    except Exception as failure:  # noqa: BLE001  # The log names every failure.
+        _LOG.warning("%s stopped: %s", what, type(failure).__name__)
 
 
 class Metronome:
@@ -246,6 +263,10 @@ class CoreThread:
         # Work apart, such as the upload of a card's files, hands its writes back to this thread
         # (D-1059).
         self._core.apart.wake_with(self._run_apart_steps)
+        # The starts come before the first call, which waits its turn on the same thread.
+        self._thread.submit(
+            log_failure, "the starts at PACHA's opening", self._core.start_at_opening
+        )
         self._clock = None if ticks is None else Metronome(self.tick, ticks)
 
     async def run(self, operation: Operation, checked: OperationInput) -> object:
@@ -263,9 +284,11 @@ class CoreThread:
     def tick(self) -> bool:
         """Let the timers start on the core's thread what is due: an exchange and a look.
 
-        After an exchange that completed, the core hands back the assignments whose time limit
-        has passed (UC-05 V4.1) and starts the check of the cloud store (UC-10 E20.1). Each tick
-        also lets the core look for a new version of PACHA once a day (UC-10 V5.1).
+        After each exchange, the core starts what the arrived records ask for, such as the
+        download of a take's media (UC-01 main.4). After one that completed, the core also hands
+        back the assignments whose time limit has passed (UC-05 V4.1) and starts the check of the
+        cloud store (UC-10 E20.1). Each tick also lets the core look for a new version of PACHA
+        once a day (UC-10 V5.1).
 
         Returns:
             True when an exchange ran.
@@ -285,10 +308,20 @@ class CoreThread:
     def _tick(self) -> bool:
         exchanged = self._automatic(self._core.exchanges.tick)
         if exchanged:
+            self._start_after_arrival()
             self._after_exchange()
         # The look follows its own day, whether or not an exchange ran (D-592).
-        self._log_failure("the look for a new version", self._core.look_for_new_version)
+        log_failure("the look for a new version", self._core.look_for_new_version)
         return exchanged
+
+    def _after_act(self) -> None:
+        # A take's record is an urgent act, so its own exchange is the first after which the take
+        # may count, and its media start to arrive right behind it (UC-01 main.4, D-565).
+        if self._automatic(self._core.exchanges.after_act):
+            self._start_after_arrival()
+
+    def _start_after_arrival(self) -> None:
+        log_failure("the starts after records arrived", self._core.start_after_arrival)
 
     def _after_exchange(self) -> None:
         # A hand-back needs the cloud store (UC-05 V1, CE-4), and so does the check of the media
@@ -306,18 +339,10 @@ class CoreThread:
             _LOG.warning("the hand-back of overdue assignments stopped: %s", type(failure).__name__)
             return
         if completed:
-            self._log_failure(
+            log_failure(
                 "the hand-back of overdue assignments", self._core.hand_back_overdue_assignments
             )
-            self._log_failure("the start after an exchange", self._core.start_after_exchange)
-
-    @staticmethod
-    def _log_failure(what: str, step: Callable[[], object]) -> None:
-        try:
-            step()
-        # pylint: disable-next=broad-exception-caught  # The log names every failure.
-        except Exception as failure:  # noqa: BLE001  # The log names every failure.
-            _LOG.warning("%s stopped: %s", what, type(failure).__name__)
+            log_failure("the start after an exchange", self._core.start_after_exchange)
 
     def _run_apart_steps(self) -> None:
         # A step handed back after the thread stopped has no core left to write to; the work's
@@ -327,15 +352,18 @@ class CoreThread:
 
     def _call(self, operation: Operation, checked: OperationInput) -> object:
         try:
-            return self._core.call(operation, checked)
+            answer = self._core.call(operation, checked)
         finally:
             # The act's records are already in the outbox, so its exchange may follow the reply;
             # the person sees the act at once (D-577) and the next call waits behind the exchange.
             # A call that fails in a subscriber still saved its records, so it owes the exchange
             # too.
-            exchanges = self._core.exchanges
-            if exchanges.urgent_owed:
-                self._thread.submit(self._automatic, exchanges.after_act)
+            if self._core.exchanges.urgent_owed:
+                self._thread.submit(self._after_act)
+        if operation.name == _SYNCHRONISE:
+            # The person sees the exchange's result first, then the arrived records' work starts.
+            self._thread.submit(self._start_after_arrival)
+        return answer
 
     @staticmethod
     def _automatic(start: Callable[[], bool]) -> bool:

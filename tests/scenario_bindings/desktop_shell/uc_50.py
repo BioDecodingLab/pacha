@@ -103,10 +103,9 @@ class _Task:
 
 _WAITING: Final = {
     "V5": (
-        "restart_photo_transfer has its body, but this world holds the shell alone, so no upload"
-        " skips its complete photos; the reaction of Synchronisation that continues a cancelled"
-        " download from the record PhotoTransfer is a gap of task S14, which builds the"
-        " continuation of an upload only, and the second half of the scenario needs it"
+        "restart_photo_transfer has its body, but this world holds the shell alone, so no transfer"
+        " skips its complete photos: Synchronisation goes on with a restarted upload, and Media's"
+        " AssignmentMedia starts the download of a restarted one (MA17 in docs/design/media.md)"
     )
 }
 """The flows whose steps this binding does not perform yet, and what each one waits for."""

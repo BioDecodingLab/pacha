@@ -1,19 +1,46 @@
-"""The ports of the check of the cloud store: its files, its media and the notices it gives.
+"""The ports of the work that reaches the cloud store: its check, the downloads and the uploads.
 
 The check compares the files that lie in the cloud store's media folders with the fingerprints
 that each import recorded (UC-10 E20, E24; D-584). It reads the store through ``StoreListing``
 and asks ``MediaInStore`` which media the importing computer recorded as lying there, because a
 computer looks for a missing or altered file only once that record exists (UC-10 E20.1). It tells
-the coordinator of its computer through ``FindingNotices``, which the Desktop shell serves. All
-three are protocols, so a test plugs in a fake (C12 of D-1066).
+the coordinator of its computer through ``FindingNotices``, which the Desktop shell serves. A
+download or an upload that runs apart asks ``CloudReach`` for the store that its thread may use.
+All four are protocols, so a test plugs in a fake (C12 of D-1066).
 """
 
 from collections.abc import Collection
 from dataclasses import dataclass
 from typing import Protocol
 
+from pacha.media.ports import CloudStore
 from pacha.shared_kernel.enumerations import FolderKind, NoticeKind
 from pacha.shared_kernel.identifiers import MediaId, PersonId
+
+
+class CloudReach(Protocol):
+    """Fixes what a thread apart needs to reach the cloud store, which only the core's thread reads.
+
+    The folders that this computer reaches lie in Synchronisation's file and the paths of a
+    card's files in Media's, and only the core's thread may use either (D-1057). A download or an
+    upload that runs apart therefore asks for its store first, on that thread (D-1059).
+    """
+
+    def cloud_for(self, media: Collection[MediaId]) -> CloudStore:
+        """Fix the folders that this computer reaches now, and give the store over them.
+
+        Steps that call it: AssignmentMedia.start and LocalCopy.start.
+
+        Args:
+            media: The media that the caller fetches or sends; the store knows the path of no
+                other.
+
+        Returns:
+            The cloud store, which reads no module's file and so serves any thread.
+
+        Raises:
+            ConnectionError: Before a sign-in, when no store answers.
+        """
 
 
 @dataclass(frozen=True, slots=True)

@@ -72,8 +72,8 @@ from pacha.shared_kernel.records import (
     make_record,
 )
 from pacha.shared_kernel.services import OUTBOX_FILE, OneFolder, RecordOutbox, Withdrawal
-from pacha.shared_kernel.values import Interval
-from pacha.shared_kernel.views import Deployment, Visit
+from pacha.shared_kernel.values import Interval, ListedDownload
+from pacha.shared_kernel.views import Deployment, OwnerFile, TaskView, Visit
 from tests.support.backup_places import FakeBackupDestination, FakeMediaCloud
 from tests.support.bus import History, Waiting
 from tests.support.desktop_shell import ShellSetup, shell_in
@@ -482,9 +482,20 @@ class FakeCardWork:
         return _latest_import(self.shell, card_named(card_label)).task
 
     def standing_of(self, task: TaskId) -> tuple[TaskKind, TaskState] | None:
-        """Give the kind and the state of a task in the shell's list, or None when it holds none."""
-        found = [t for t in all_tasks(self.shell.own.connection) if t.task == task]
-        return (found[0].kind, found[0].state) if found else None
+        """Give the kind and the state of a task in the shell's list, or None when it holds none.
+
+        The shell's view gives the state that the task's module reported last. A cancel or a
+        dismissal that the module has not taken yet shows in the list alone.
+        """
+        return self._list().standing_of(task)
+
+    def unfinished_downloads(self) -> list[ListedDownload]:
+        """Give the downloads of the shell's list that have not finished, as its view gives them."""
+        return self._list().unfinished_downloads()
+
+    def _list(self) -> TaskView:
+        ((_, _, path),) = self.shell.own.connection.execute("PRAGMA database_list")
+        return TaskView(OwnerFile(Path(path)))
 
 
 @dataclasses.dataclass

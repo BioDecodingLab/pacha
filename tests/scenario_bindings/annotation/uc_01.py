@@ -6,11 +6,12 @@ the limit of people for a batch and the arrival check of Synchronisation and mem
 (tests/acceptance/steps/scenario.py). The steps of the offer, the take's result and the open
 assignments live in tests/scenario_bindings/annotation/offer_steps.py.
 
-The following steps report pending, each at the step that names work no merged task does yet:
+The following steps report pending, each at the step that names work this world lacks:
 
-- The arrival of a batch's media on her computer (UC-01 main.4, E9). Media's TakeHandler notes
-  the take, and Annotation's view tells AssignmentMedia.prepare that it counted, yet no merged
-  task makes the core run that preparation after records arrive.
+- The arrival of a batch's media on her computer (UC-01 main.4, E9). Annotation's view tells
+  Media's AssignmentMedia that the take counted, and the core runs AssignmentMedia after each
+  exchange, which tests/integration/local_api/test_core_assignment_media.py checks. This world
+  holds Annotation alone, so it has no local store for the media to reach.
 - E9's case of a take that never reached the cloud store, which needs the second read of the
   store (VerdictView.get_verdict, still a skeleton) and a reaction that drops the take's rows.
 - The refusal while the cloud store does not answer, which the boundary of the local API and the

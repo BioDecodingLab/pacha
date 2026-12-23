@@ -10,7 +10,6 @@ E20.2, E24.1; QA-9). A tick of the core's thread after a completed exchange runs
 and the first start after a founding reads the key that the founding made.
 """
 
-import dataclasses
 import hashlib
 import shutil
 import sqlite3
@@ -27,38 +26,21 @@ import keyring
 import pytest
 
 from pacha.local_api.changes import ChangeFeed
-from pacha.local_api.core import (
-    NO_STORE_SIGNED_IN,
-    Core,
-    KernelPorts,
-    PartsOf,
-    SignedInParts,
-)
+from pacha.local_api.core import Core
 from pacha.local_api.core_thread import CoreThread
-from pacha.local_api.key_in_force import FixedKey, KeyInForce
-from pacha.local_api.no_record_file_read import NoRecordFileRead
 from pacha.media.store_check import STORE_CHECK_WORK
 from pacha.media.tables import MediaRow, StoreFindingRow, open_own_file
 from pacha.shared_kernel.dtos import SharedFolder
 from pacha.shared_kernel.enumerations import FileState, PersonStatus, Role
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import ComputerKeyId, PersonId
-from pacha.shared_kernel.services import OneFolder
-from pacha.synchronisation.adapters import ADAPTERS as SYNCHRONISATION_ADAPTERS
-from pacha.synchronisation.adapters.network_drives import (
-    NETWORK_DRIVES_VARIABLE,
-    SystemNetworkDrives,
-    store_path,
-)
-from pacha.synchronisation.adapters.rclone import RcloneControl, RcloneDaemon, RcloneStorageProvider
-from pacha.synchronisation.adapters.signed_in_store import SignedInStore
+from pacha.synchronisation.adapters.network_drives import NETWORK_DRIVES_VARIABLE, store_path
+from pacha.synchronisation.adapters.rclone import RcloneControl, RcloneDaemon
 from pacha.synchronisation.domain import SHARED_FOLDER, folder_name_of
-from pacha.synchronisation.exchange_sources import FolderList
 from tests.support.annotation import KEY
-from tests.support.annotation import SHARED_FOLDER as FILED_IN
-from tests.support.clock import START, FakeClock
 from tests.support.module_files import ModuleFiles
 from tests.support.role_grants import grant_row
+from tests.support.signed_in_core import parts_over_a_drive
 from tests.support.synchronisation import InMemoryKeyring
 
 _NAME: Final = "Invented Ridge Group"
@@ -150,28 +132,6 @@ class _KeyAfterFounding:
         return KEY if self.founded else None
 
 
-def _parts_of(
-    control: RcloneControl | None, shared: SharedFolder, keys: KeyInForce | None = None
-) -> PartsOf:
-    """Give a core's parts over the drive, as ``running_parts`` does, with a fixed key."""
-
-    def parts_of(_own: object) -> SignedInParts:
-        history = NoRecordFileRead()
-        ports = KernelPorts(history, history, OneFolder(FILED_IN), FakeClock(START), KEY)
-        drives = SystemNetworkDrives()
-        cloud = SignedInStore(control, drives)
-        exchange = dataclasses.replace(
-            NO_STORE_SIGNED_IN, cloud=cloud, folders=FolderList((shared,))
-        )
-        storage = RcloneStorageProvider(cloud, (), drives=SYNCHRONISATION_ADAPTERS.network_drives())
-        secrets = SYNCHRONISATION_ADAPTERS.secret_store()
-        names = None if control is None else cloud
-        key = FixedKey(KEY) if keys is None else keys
-        return SignedInParts(ports, exchange, key, storage, secrets, rclone=names)
-
-    return parts_of
-
-
 def _person(files: ModuleFiles, role: Role) -> PersonId:
     """Give this computer's key a person who holds one role, and name her."""
     person = PersonId(uuid.uuid4())
@@ -226,7 +186,7 @@ def _after_an_exchange(
         control: The control of rclone, or None for a computer that reaches no store.
         meanwhile: What happens after the start and before the core's thread takes the listing.
     """
-    parts = _parts_of(control, store.shared)
+    parts = parts_over_a_drive(control, store.shared)
     with closing(Core.compose(store.files.folder, ChangeFeed(), parts)) as core:
         core.start_after_exchange()
         started = core.apart.runs(STORE_CHECK_WORK)
@@ -332,7 +292,7 @@ def test_a_tick_after_a_completed_exchange_starts_the_check_of_the_composed_core
 ) -> None:
     _person(store.files, Role.COORDINATOR)
     store.altered().write_bytes(b"a photo of a puma from elsewhere")
-    parts = _parts_of(rclone, store.shared)
+    parts = parts_over_a_drive(rclone, store.shared)
     second = str(_PHOTOS[1][0])
     expected = [
         *[(str(medium), _state(str(medium), second)) for medium, _, _ in _PHOTOS],
@@ -360,7 +320,7 @@ def test_the_first_start_after_a_founding_runs_with_the_key_that_the_founding_ma
 ) -> None:
     _person(store.files, Role.COORDINATOR)
     keys = _KeyAfterFounding()
-    parts = _parts_of(rclone, store.shared, keys)
+    parts = parts_over_a_drive(rclone, store.shared, keys)
     with closing(Core.compose(store.files.folder, ChangeFeed(), parts)) as core:
         core.start_after_exchange()
         before = core.apart.runs(STORE_CHECK_WORK)

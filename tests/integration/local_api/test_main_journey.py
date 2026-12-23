@@ -11,6 +11,7 @@ record files derive on every computer (QA-4).
 import csv
 import datetime as dt
 import hashlib
+import time
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -19,6 +20,7 @@ from typing import Final
 
 import frictionless
 
+from pacha.media.adapters import MEDIA_STORE_FOLDER
 from pacha.media.domain import CardMedium
 from pacha.shared_kernel import dtos, enumerations
 from pacha.shared_kernel.files import Module
@@ -54,6 +56,12 @@ _NOTARY_LISTINGS: Final = 20
 _CARD: Final = "ST22_R1"
 _BURSTS: Final = (0, 10, 30)
 """The minutes of the card's three bursts, far enough apart to give three sequences."""
+
+_PHOTOS: Final = 6
+"""The photos of the card, two in each burst."""
+
+_PATIENCE: Final = 60.0
+"""The seconds that the test waits at most for the photos of a batch (D-1119)."""
 
 _ANIMAL: Final = "animal"
 _HUMAN: Final = "human"
@@ -484,6 +492,9 @@ def _answer_the_batch(annotator: _Member, answers: Sequence[dtos.FieldAnswer]) -
     assert isinstance(offers, list)
     batch: BatchId = offers[0].batch
     annotator.call("take_batch", holder=annotator.person, batch=batch)
+    # She synchronises nothing here: the exchange that PACHA runs right after the take is the
+    # first after which it counts, and the photos follow it (UC-01 main.4, D-565).
+    _wait_for_the_photos(annotator)
     assignment = _assignment_of(annotator, enumerations.AssignmentKind.ANNOTATION)
     for place, answer in enumerate(answers):
         shown = annotator.call(
@@ -516,6 +527,15 @@ def _answer_the_batch(annotator: _Member, answers: Sequence[dtos.FieldAnswer]) -
         )
         assert left == len(answers) - place - 1
     annotator.synchronise()
+
+
+def _wait_for_the_photos(annotator: _Member) -> None:
+    """Wait until the annotator's local store holds every photo of the card."""
+    store = annotator.computer.folder / MEDIA_STORE_FOLDER
+    deadline = time.monotonic() + _PATIENCE
+    while sum(1 for path in store.rglob("*") if path.is_file()) < _PHOTOS:
+        assert time.monotonic() < deadline, "the photos of the batch did not arrive"
+        time.sleep(0.05)
 
 
 def _track_of(annotator: _Member, sequence: SequenceId, shown: dtos.SequenceToAnswer) -> TrackId:

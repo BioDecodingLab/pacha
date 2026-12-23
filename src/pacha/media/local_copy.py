@@ -20,30 +20,52 @@ import dataclasses
 import datetime as dt
 import io
 import json
+import logging
 import uuid
+from collections.abc import Callable, Collection, Mapping
+from contextlib import suppress
+from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Final, cast
 
 import pi_heif
 from PIL import Image, ImageOps, UnidentifiedImageError
 
-from pacha.media.assignment_media import access_lost_here, fits_above_floor
+from pacha.media.assignment_media import (
+    access_lost_here,
+    fits_above_floor,
+    in_chunks,
+    remove_files,
+)
 from pacha.media.card_files import MediaDigests
 from pacha.media.domain import BroughtPhoto
 from pacha.media.ports import MediaPorts
 from pacha.media.reactions import BROUGHT_BY, REFERENCE_PHOTO
 from pacha.media.records import RecordWriter
-from pacha.media.store_paths import MediumPaths
+from pacha.media.store_paths import PathsAmong
+from pacha.media.store_ports import CloudReach
 from pacha.media.tables import BroughtPhotoRow, CardMediumRow, MediaRow, RowRecordRow
 from pacha.shared_kernel.enumerations import FileState, FolderKind, MediaKind
 from pacha.shared_kernel.files import OwnRows
 from pacha.shared_kernel.identifiers import MediaId, PersonId
+from pacha.shared_kernel.work import (
+    CoreClosingError,
+    SameThread,
+    ThreadApart,
+    WorkApart,
+    answer_of,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
+_LOG: Final = logging.getLogger(__name__)
+
 BROUGHT_FOLDER: Final = PurePosixPath("brought")
 """The local store's folder of brought photos, beside the one folder per card (TC-11)."""
+
+PHOTO_WORK: Final = "brought photos' upload"
+"""The name of the photos' work apart; one such run goes on at a time on each computer."""
 
 # EXIF's tag 274 says how to turn the pixels upright; the copy drops EXIF, so it turns them first.
 _ORIENTATION: Final = 274
@@ -162,25 +184,34 @@ def brought_medium(
     )
 
 
-def stored_paths(own: OwnRows) -> MediumPaths:
-    """Give the local store the path of each medium: a card's file, or a brought photo.
+def stored_paths(own: OwnRows) -> PathsAmong:
+    """Give the local store the paths of some media: a card's file, or a brought photo.
 
     Args:
         own: Media's own file.
 
     Returns:
-        The function that LocalMediaStore asks for each medium's path.
+        The function that LocalMediaStore asks for the paths, with two statements for each 500
+        media.
     """
 
-    def path_of(medium: MediaId) -> PurePosixPath | None:
+    def paths_among(media: Collection[MediaId]) -> Mapping[MediaId, PurePosixPath]:
+        found: dict[MediaId, PurePosixPath] = {}
         with own.bound():
-            card_medium = CardMediumRow.get_or_none(CardMediumRow.id == str(medium))
-            brought = BroughtPhotoRow.get_or_none(BroughtPhotoRow.id == str(medium))
-        if card_medium is not None:
-            return PurePosixPath(card_medium.store_path)
-        return None if brought is None else brought_photo_path(medium)
+            for chunk in in_chunks(media):
+                # pylint: disable-next=not-an-iterable  # Pylint does not see that a Peewee query iterates.
+                for photo in BroughtPhotoRow.select().where(BroughtPhotoRow.id.in_(chunk)):
+                    medium = MediaId(uuid.UUID(photo.id))
+                    found[medium] = brought_photo_path(medium)
+                files = CardMediumRow.select(CardMediumRow.id, CardMediumRow.store_path)
+                rows = files.where(CardMediumRow.id.in_(chunk)).tuples()
+                # Peewee's stubs type a query of tuples as no iterable, so the cast states the
+                # columns.
+                for card_medium, path in cast("Iterable[tuple[str, str]]", rows):
+                    found[MediaId(uuid.UUID(card_medium))] = PurePosixPath(path)
+        return found
 
-    return path_of
+    return paths_among
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -204,9 +235,10 @@ class LocalCopy:
     """Keeps and sends the photos brought here, and erases the copy once its person loses access.
 
     No operation of the catalog runs it, so it stays off MediaService, whose public methods are
-    the local API's addresses (S1 of D-1061). The core runs ``keep_brought_photos`` after records
-    arrive and ``erase_if_access_lost`` at each start. Each run reads what the records say now, so a
-    run that a full disk or a missing file stopped continues at the next one.
+    the local API's addresses (S1 of D-1061). The core runs ``start`` after each exchange, once
+    the arrived records reached the subscribers, and ``erase_if_access_lost`` at each start of
+    PACHA. Each run reads what the records say now, so a run that a full disk, a missing file or
+    a silent store stopped continues at the next one.
     """
 
     def __init__(self, own: OwnRows, ports: MediaPorts) -> None:
@@ -229,21 +261,48 @@ class LocalCopy:
         lost her access keeps and sends no photo, so her own files never refill the copy that
         the erasure takes (UC-36 main-delete.2, main-update.2).
 
+        The run sends on the caller's thread, so the core uses ``start`` instead.
+
         Returns:
             How many photos this run kept.
         """
-        if access_lost_here(self._ports.computers, self._ports.key):
-            return 0
-        store = self._ports.store
-        kept = 0
-        for photo in self._brought_here():
-            held = store.holds(photo.medium)
-            if not held and self._keep(photo):
-                held = True
-                kept += 1
-            if held and not photo.recorded:
-                self._send(photo, store.read(photo.medium))
+        kept, unsent = self._keep_photos()
+        self._send(unsent, self._ports.cloud.restore_file, SameThread())
         return kept
+
+    def start(self, apart: WorkApart, reach: CloudReach) -> bool:
+        """Keep the brought photos, then start the upload of those that the shared folder lacks.
+
+        The caller's thread is the core's, which keeps the photos and writes their records; a
+        thread apart sends them, so the core goes on answering the window (D-1059). While an
+        upload runs, a later start only keeps photos, since one such run goes on at a time.
+        Before a sign-in no store answers, so the kept photos wait for the next exchange.
+
+        Args:
+            apart: Runs work on a thread of its own.
+            reach: Fixes the cloud store that the thread apart may use.
+
+        Returns:
+            True when an upload started.
+        """
+        _, unsent = self._keep_photos()
+        if not unsent:
+            return False
+        try:
+            cloud = reach.cloud_for([photo.medium for photo in unsent])
+        except ConnectionError:
+            return False
+        return apart.run_apart(PHOTO_WORK, partial(self._send, unsent, cloud.restore_file))
+
+    def _keep_photos(self) -> tuple[int, list[_Brought]]:
+        """Keep the photos brought here, and give how many arrived and which still go up."""
+        if access_lost_here(self._ports.computers, self._ports.key):
+            return 0, []
+        photos = self._brought_here()
+        held = self._ports.store.held_among([photo.medium for photo in photos])
+        kept = {p.medium for p in photos if p.medium not in held and self._keep(p)}
+        here = held | kept
+        return len(kept), [p for p in photos if p.medium in here and not p.recorded]
 
     def _keep(self, photo: _Brought) -> bool:
         """Keep one photo without its metadata, and tell whether the local store took it."""
@@ -255,24 +314,45 @@ class LocalCopy:
         kept = without_metadata(content)
         if kept is None or not fits_above_floor(store.free_space(), len(kept)):
             return False
-        store.receive_file(photo.medium, kept)
+        try:
+            store.receive_file(photo.medium, kept)
+        except OSError as refusal:
+            # A photo that this computer cannot write waits, and the photos after it still arrive.
+            _LOG.warning("the local store kept no brought photo: %s", type(refusal).__name__)
+            return False
         return True
 
-    def _send(self, photo: _Brought, content: bytes) -> None:
-        """Send one kept photo to the shared folder, and record it once the store holds it intact.
+    def _send(
+        self,
+        unsent: list[_Brought],
+        send: Callable[[MediaId, bytes, FolderKind], bool],
+        apart: ThreadApart,
+    ) -> None:
+        """Send kept photos to the shared folder, and record each once the store holds it intact.
 
-        The shared folder takes the photo because it carries no GPS position, and every member
+        The shared folder takes the photos because they carry no GPS position, and every member
         reaches that folder (D-354, QA-0). The provider's hash must equal the copy's SHA-256
-        before the record goes out (D-584). A full store, a refusal or a lost connection leaves
-        no record, so the next run sends the photo again (QA-9).
+        before the record goes out (D-584). A full store, a refusal, a lost connection or the
+        core's closing leaves no record, so the next run sends the rest again (QA-9).
+
+        The upload alone runs on the calling thread; the core's thread reads each photo and
+        writes its record.
         """
-        try:
-            checked = self._ports.cloud.restore_file(
-                photo.medium, content, FolderKind.SHARED_FOLDER
-            )
-        except ConnectionError:
-            return  # No record names a file that the store lacks; the next run sends it again.
-        if not checked:
+        # No record names a file that the store lacks, so the next run sends it again.
+        with suppress(ConnectionError, CoreClosingError):
+            for photo in unsent:
+                try:
+                    content = answer_of(apart, partial(self._ports.store.read, photo.medium))
+                except OSError as refusal:
+                    # A photo that this computer cannot read waits, and the ones after it go up.
+                    _LOG.warning("a brought photo stays unsent: %s", type(refusal).__name__)
+                    continue
+                if send(photo.medium, content, FolderKind.SHARED_FOLDER):
+                    answer_of(apart, partial(self._record, photo, content))
+
+    def _record(self, photo: _Brought, content: bytes) -> None:
+        """Record a photo that the shared folder holds, unless its expert lost her access since."""
+        if access_lost_here(self._ports.computers, self._ports.key):
             return
         clock = self._ports.clock
         medium = brought_medium(photo.medium, content, photo.brought_by, clock.now())
@@ -296,12 +376,7 @@ class LocalCopy:
         with self._own.bound():
             media = _every_medium()
         store = self._ports.store
-        erased = 0
-        for medium in sorted(media, key=str):
-            if store.holds(medium):
-                store.remove_file(medium)
-                erased += 1
-        return erased
+        return remove_files(store, store.held_among(media))
 
     def _brought_here(self) -> list[_Brought]:
         """Read the brought photos that this computer's key signed, in the order of their media."""

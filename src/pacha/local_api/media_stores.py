@@ -16,7 +16,7 @@ error (D-354). Each computer keeps the locations of the backup places that it re
 its own in the data folder (UC-15 V2.1).
 """
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
@@ -236,6 +236,27 @@ class SignedInMediaCloud:
         """
         reached = _reached(self._names, self._folders)
         return MEDIA_ADAPTERS.store_listing(reached.control, reached.folders, self._paths)
+
+    def cloud_for(self, media: Collection[MediaId]) -> CloudStore:
+        """Fix the folders that this computer reaches now, and give the store over them.
+
+        The folders lie in Synchronisation's file and the paths of a card's files in Media's,
+        which only the core's thread may use, so call this on that thread. The store it gives
+        calls rclone alone and may run on a thread apart, where a batch's photos download (MS4
+        in docs/design/media.md).
+
+        Args:
+            media: The media that the caller fetches or sends.
+
+        Returns:
+            The cloud store over the folders of this call, with the path of each of the media.
+
+        Raises:
+            StoreOutOfReachError: Before a sign-in.
+        """
+        reached = _reached(self._names, self._folders)
+        paths = {medium: self._paths(medium) for medium in media}
+        return MEDIA_ADAPTERS.cloud_store(reached.control, reached.folders, paths.get)
 
     def _store(self, folder: FolderKind = FolderKind.SHARED_FOLDER) -> CloudStore:
         """Make the adapter over the folders of this call, once it reaches the folder named.
