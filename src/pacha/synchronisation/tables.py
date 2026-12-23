@@ -19,6 +19,20 @@ TABLES: Final = Tables(
     module=Module.SYNCHRONISATION,
     statements=(
         (
+            'CREATE TABLE "blanked_record" (\n'
+            '  "line" TEXT NOT NULL, -- Fingerprint: the line as its author signed it\n'
+            '  "file" TEXT NOT NULL, -- Fingerprint: the file that holds the record blanked\n'
+            '  PRIMARY KEY ("line", "file")\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "blanking" (\n'
+            '  "act" TEXT NOT NULL, -- RecordId: the act that takes the body\n'
+            '  "target" TEXT NOT NULL, -- RecordId: the record that the act names\n'
+            '  PRIMARY KEY ("act", "target")\n'
+            ") STRICT"
+        ),
+        (
             'CREATE TABLE "blanking_act" (\n'
             '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the BlankingAct\n'
             '  "person" TEXT NOT NULL -- PersonId\n'
@@ -443,6 +457,13 @@ TABLES: Final = Tables(
             "  -- bool: this computer made the folder while this act named its maker\n"
             '  "made" INTEGER NOT NULL\n'
             '    CHECK ("made" IN (0, 1))\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "unvouched_copy" (\n'
+            '  "path" TEXT NOT NULL PRIMARY KEY, -- the copy\'s path in the cloud store\n'
+            "  -- DateTime (D-371): when this computer first saw it so\n"
+            '  "seen_at" TEXT NOT NULL\n'
             ") STRICT"
         ),
         (

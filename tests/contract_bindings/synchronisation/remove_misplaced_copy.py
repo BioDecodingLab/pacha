@@ -10,8 +10,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from pacha.shared_kernel.enumerations import FolderKind, Role
-from pacha.synchronisation.exchange_store import ExchangeStore
-from pacha.synchronisation.incoming import OTHER_FOLDER
+from pacha.synchronisation.exchange_store import OTHER_FOLDER, ExchangeStore
 from pacha.synchronisation.misplaced_copies import has_wider_readers
 from pacha.synchronisation.records import MISPLACED_COPY_REMOVAL
 from pacha.synchronisation.store import MembershipRows

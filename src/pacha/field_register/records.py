@@ -63,6 +63,7 @@ from pacha.field_register.tables import (
     SurveyRow,
     VisitRow,
 )
+from pacha.shared_kernel.dtos import Position
 from pacha.shared_kernel.enumerations import (
     CameraEventKind,
     CameraState,
@@ -77,7 +78,7 @@ from pacha.shared_kernel.identifiers import (
     PersonId,
     RecordId,
 )
-from pacha.shared_kernel.records import Record, Verdict, make_record
+from pacha.shared_kernel.records import RANDOM_VALUE, Record, Verdict, make_record
 from pacha.shared_kernel.services import TrustedClock
 from pacha.shared_kernel.values import ArrivalKey
 
@@ -476,6 +477,37 @@ class RecordWriter:
         return records
 
 
+_GENERALISED: Final = "generalised_position"
+
+
+def at_protected_position(body: Mapping[str, JsonValue]) -> dict[str, JsonValue] | None:
+    """Give a Station record's body with its position at about 11 km (D-949, D-998).
+
+    A record made before its station became protected holds the position at about 1 km. The
+    exchange of a coordinator's computer writes this body in a new record and blanks the old one.
+
+    Args:
+        body: The body of a Station record.
+
+    Returns:
+        The body with the coarser position and without its random value. None when the record
+        holds no position that reads as one, or a position that is as coarse already.
+    """
+    try:
+        held = from_column(Position | None, typing.cast("str | None", body.get(_GENERALISED)))
+    except ValueError:
+        # Any member can sign a Station record that counts for nothing, so its position may be
+        # any text, and an unreadable one gives no place away (D-190).
+        return None
+    if not isinstance(held, Position):
+        return None
+    coarser = rules.generalise_protected(held)
+    if coarser == held:
+        return None
+    kept = {key: value for key, value in body.items() if key != RANDOM_VALUE}
+    return {**kept, _GENERALISED: typing.cast("str", to_column(coarser))}
+
+
 def superseded_by(entity: Entity) -> RecordId | None:
     """Name the record that a new shared record of an object supersedes.
 
@@ -535,6 +567,8 @@ class RowHandler:
         whole = kind != record.type
         model = ROW_OF[kind]
         body = dict(record.body)
+        # The random value only keeps anyone from guessing the body, so no column keeps it.
+        body.pop(RANDOM_VALUE, None)
         hidden = hidden_columns(kind, body)
         # RecordWriter writes a record for coordinators only for a row with hidden columns, such
         # as a typed person's, so one for an institution does not fit its type.

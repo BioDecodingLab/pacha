@@ -26,6 +26,7 @@ import hashlib
 import io
 import json
 import logging
+import uuid
 import zipfile
 import zlib
 from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
@@ -36,7 +37,7 @@ from pacha.shared_kernel.bus import RecordBus
 from pacha.shared_kernel.dtos import SharedFolder
 from pacha.shared_kernel.enumerations import NoticeKind, RefusedActReason, Role
 from pacha.shared_kernel.files import OwnFile, to_column
-from pacha.shared_kernel.identifiers import ComputerKeyId, PersonId
+from pacha.shared_kernel.identifiers import ComputerKeyId, PersonId, RecordId
 from pacha.shared_kernel.records import Record, Verdict
 from pacha.shared_kernel.services import RecordOutbox, TrustedClock
 from pacha.synchronisation.act_check import ActCheck, ActRefusal, ArrivedAct
@@ -131,11 +132,13 @@ type FolderWeek = tuple[str, Week]
 """A folder, by the text that the storage gives it, and one week of its uploads."""
 
 _BUNDLE_RECORDS: Final = (
-    "SELECT record.identifier, record.body FROM record JOIN received_file"
+    "SELECT record.identifier, record.body, record.superseded_record FROM record"
+    " JOIN received_file"
     " ON received_file.fingerprint = record.file AND received_file.state = ? WHERE record.type = ?"
     " AND (record.verdict = ? OR (record.verdict = ? AND record.reason = ?))"
     " ORDER BY record.arrived_at, record.identifier"
 )
+_EVERY_BUNDLE: Final = "SELECT body FROM record WHERE type = ?"
 _NOTE_DELIVERY: Final = "INSERT OR REPLACE INTO bundled_file (path, record) VALUES (?, ?)"
 _FORGET_DELIVERY: Final = "DELETE FROM bundled_file WHERE path = ?"
 # The few records that delivered files are looked up by their key, so the query never reads the
@@ -173,7 +176,7 @@ def week_of_path(path: str) -> FolderWeek | None:
     return "/".join(parts[:-3]), Week.of(day)
 
 
-def bundle_path(folder: str, week: Week, key: ComputerKeyId) -> str:
+def bundle_path(folder: str, week: Week, key: ComputerKeyId, blanked: int = 0) -> str:
     """Name the place of a bundle in the cloud store.
 
     The name carries the packing key's prefix, as a record file's name does (D-582). Two
@@ -184,11 +187,14 @@ def bundle_path(folder: str, week: Week, key: ComputerKeyId) -> str:
         folder: The folder whose files the bundle packs.
         week: The week whose files the bundle packs.
         key: The key of the computer that packs it.
+        blanked: The number of blanked records in the bundle. A week packed again after a
+            blanking takes another name, so the earlier bundle stays until its successor counts.
 
     Returns:
         A path such as ``shared/bundles/2030-01-07-3f2a9c1d0b7e4c55.zip``.
     """
-    return f"{folder}/{BUNDLES_FOLDER}/{week.monday.isoformat()}-{key[:_KEY_PREFIX]}.zip"
+    again = f"-{blanked}" if blanked else ""
+    return f"{folder}/{BUNDLES_FOLDER}/{week.monday.isoformat()}-{key[:_KEY_PREFIX]}{again}.zip"
 
 
 def pack(files: Mapping[str, bytes]) -> bytes:
@@ -344,10 +350,13 @@ def _first_records(own: OwnFile, *, unjudged: bool) -> dict[FolderWeek, tuple[st
         ),
     ).fetchall()
     first: dict[FolderWeek, tuple[str, BundleBody]] = {}
-    for identifier, text in rows:
+    for identifier, text, superseded in rows:
         read = _bundle_of(str(text))
-        if read is not None:
-            first.setdefault(read[0], (str(identifier), read[1]))
+        if read is None:
+            continue
+        taken = first.get(read[0])
+        if taken is None or taken[0] == str(superseded):
+            first[read[0]] = (str(identifier), read[1])
     return first
 
 
@@ -358,6 +367,16 @@ def _bundle_of(text: str) -> tuple[FolderWeek, BundleBody] | None:
         return _week_of(body), body
     except ValueError:  # Pydantic's ValidationError is a ValueError, as is a week of no Monday.
         return None
+
+
+def _lost_bodies_since(body: BundleBody, counts: Mapping[str, int]) -> bool:
+    """Tell whether a file of a bundle lost a record's body since the bundle was packed."""
+    return any(counts.get(file.fingerprint, 0) > file.blanked for file in body.files)
+
+
+def _holds_more_text(body: BundleBody, counting: BundleBody) -> bool:
+    """Tell whether a bundle holds a text that the counting bundle of its week lost."""
+    return _lost_bodies_since(body, {file.fingerprint: file.blanked for file in counting.files})
 
 
 class RepeatedBundleCheck(ActCheck):
@@ -422,6 +441,11 @@ def _repeat_of(record: Record, first: dict[FolderWeek, str]) -> ActRefusal | Non
         return ActRefusal(RefusedActReason.UNREADABLE, _UNREADABLE_BUNDLE)
     identifier = str(record.identifier)
     taken = first.setdefault(where, identifier)
+    # A week packed again after a blanking supersedes the record that counted, so the later record
+    # takes the week. Of two that supersede one record, the earlier takes it (D-601, D-987).
+    if str(record.superseded_record) == taken:
+        first[where] = identifier
+        return None
     if taken == identifier:
         return None
     words = f"repeated: the Bundle record {taken} of the same folder and week arrived first"
@@ -517,35 +541,62 @@ class Bundling:
         """
         services = self._services
         packed = 0
+        self._remove_outdated()
+        earlier = _first_records(services.own, unjudged=True)
         for (folder, week), files in self._unbundled_weeks().items():
-            content = pack({name: data for name, (_, data) in files.items()})
-            bundle = Bundle.create(week, folder, BundleHash.of(content))
-            path = bundle_path(folder.folder, week, services.maker.key)
-            if not self._upload(path, content):
-                _LOG.warning("the bundle %s failed its check %d times", path, UPLOAD_TRIES)
+            body = self._store_bundle(folder, week, files)
+            if body is None:
                 continue
-            digests = FileDigests.of(content)
-            body = BundleBody(
-                week=week.monday,
-                folder=folder.folder,
-                path=path,
-                hash=bundle.hash.digest,
-                quick_xor=digests.hex_of(HashKind.QUICK_XOR),
-                sha1=digests.hex_of(HashKind.SHA1),
-                md5=digests.hex_of(HashKind.MD5),
-                size=len(content),
-                files=tuple(
-                    BundledFile(path=name, fingerprint=fingerprint)
-                    for name, (fingerprint, _) in sorted(files.items())
-                ),
+            replaced = earlier.get((folder.folder, week))
+            record = services.maker.make(
+                BUNDLE,
+                body,
+                author=coordinator,
+                superseded_record=None if replaced is None else RecordId(uuid.UUID(replaced[0])),
             )
-            record = services.maker.make(BUNDLE, body, author=coordinator)
             services.outbox.append(record)
             # The record reaches the bus only once the outbox holds it, as every act's does
             # (D-577).
             services.bus.hand_on_waiting([record])
             packed += 1
         return packed
+
+    def _store_bundle(
+        self, folder: SharedFolder, week: Week, files: Mapping[str, tuple[str, bytes]]
+    ) -> BundleBody | None:
+        """Pack one week's files, upload the bundle and give its record's body.
+
+        Args:
+            folder: The folder whose files the bundle packs.
+            week: The week whose files the bundle packs.
+            files: Each file's fingerprint and bytes, by its path inside the folder.
+
+        Returns:
+            The body, or None when the bundle failed its check after every upload.
+        """
+        counts = ExchangeStore(self._services.own).blanked_counts()
+        content = pack({name: data for name, (_, data) in files.items()})
+        bundle = Bundle.create(week, folder, BundleHash.of(content))
+        blanked = sum(counts.get(fingerprint, 0) for fingerprint, _ in files.values())
+        path = bundle_path(folder.folder, week, self._services.maker.key, blanked)
+        if not self._upload(path, content):
+            _LOG.warning("the bundle %s failed its check %d times", path, UPLOAD_TRIES)
+            return None
+        digests = FileDigests.of(content)
+        return BundleBody(
+            week=week.monday,
+            folder=folder.folder,
+            path=path,
+            hash=bundle.hash.digest,
+            quick_xor=digests.hex_of(HashKind.QUICK_XOR),
+            sha1=digests.hex_of(HashKind.SHA1),
+            md5=digests.hex_of(HashKind.MD5),
+            size=len(content),
+            files=tuple(
+                BundledFile(path=name, fingerprint=fingerprint, blanked=counts.get(fingerprint, 0))
+                for name, (fingerprint, _) in sorted(files.items())
+            ),
+        )
 
     def watch(self, member: PersonId) -> list[str]:
         """Tell a coordinator of each bundle in the store that no longer matches its record.
@@ -569,7 +620,14 @@ class Bundling:
         services = self._services
         if not self.is_coordinator(member):
             return []
-        records = first_bundle_records(services.own, unjudged=False)
+        counts = ExchangeStore(services.own).blanked_counts()
+        # A week that waits to be packed again keeps its old bundle only until the new one counts,
+        # so a bundle that left is no alarm there (D-987).
+        records = {
+            week: body
+            for week, body in first_bundle_records(services.own, unjudged=False).items()
+            if not _lost_bodies_since(body, counts)
+        }
         altered: list[str] = []
         for folder in services.folders.readable():
             mine = [body for (name, _), body in records.items() if name == folder.folder]
@@ -593,9 +651,16 @@ class Bundling:
         """
         services = self._services
         this_week = Week.of(services.clock.now().astimezone(dt.UTC).date())
-        bundled = set(first_bundle_records(services.own, unjudged=True)) | self._waiting()
-        folders = {folder.folder: folder for folder in services.folders.readable()}
         store = ExchangeStore(services.own)
+        counts = store.blanked_counts()
+        # A bundle whose files lost a body since still holds the text, so its week is packed again
+        # with the blanked copies (UC-10 V7.6, D-596, D-987).
+        bundled = {
+            week
+            for week, body in first_bundle_records(services.own, unjudged=True).items()
+            if not _lost_bodies_since(body, counts)
+        } | self._waiting()
+        folders = {folder.folder: folder for folder in services.folders.readable()}
         weeks: dict[tuple[SharedFolder, Week], dict[str, tuple[str, bytes]]] = {}
         for held in store.held_files():
             for path in held.accepted:
@@ -609,6 +674,34 @@ class Bundling:
                 name = path.removeprefix(f"{folder.folder}/")
                 weeks.setdefault((folder, placed[1]), {})[name] = (held.fingerprint, content)
         return dict(sorted(weeks.items(), key=lambda item: (item[0][1], item[0][0].folder)))
+
+    def _remove_outdated(self) -> None:
+        """Delete each bundle that holds a text which the bundle of its week no longer holds.
+
+        The bundle that a week packed again supersedes is one, and so is the unused bundle of a
+        coordinator who packed the week at the same moment (BU5, D-601). The later record counts
+        before any bundle leaves, so a new computer always finds a bundle that its record names,
+        or takes the week's files one by one (UC-10 V7.6, V2.3, D-987).
+        """
+        services = self._services
+        counting = first_bundle_records(services.own, unjudged=False)
+        rows = services.own.connection.execute(_EVERY_BUNDLE, (BUNDLE,)).fetchall()
+        packed = [read for (text,) in rows if (read := _bundle_of(str(text))) is not None]
+        outdated = {
+            body.path
+            for week, body in packed
+            if week in counting and _holds_more_text(body, counting[week])
+        }
+        # Anyone's record may name any path, so no bundle that counts ever leaves here.
+        outdated -= {body.path for body in counting.values()}
+        if not outdated:
+            return
+        # Every exchange lists the bundles again, because someone may put a bundle back that holds
+        # a text which an act took, and it must leave again (UC-10 E17.3, D-987).
+        for folder in services.folders.written():
+            for stored in services.cloud.list_files(f"{folder.folder}/{BUNDLES_FOLDER}"):
+                if stored.path in outdated:
+                    services.cloud.remove_file(stored.path)
 
     def _waiting(self) -> set[FolderWeek]:
         """Name the folder and week of each Bundle record that waits in the outbox."""

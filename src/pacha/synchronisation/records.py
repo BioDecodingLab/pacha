@@ -57,6 +57,11 @@ REGISTRATION_REJECTION: Final = "RegistrationRejection"
 # The types that delete_person and anonymise_person write, as their contracts list them.
 PERSON_REMOVAL: Final = "PersonRemoval"
 BLANKING_ACT: Final = "BlankingAct"
+MESSAGE: Final = "Message"
+MESSAGE_ERASURE: Final = "MessageErasure"
+STATION: Final = "Station"
+RECORD_BLANKING: Final = "RecordBlanking"
+"""The act that takes the body of the records it names, on every computer (D-953, D-998)."""
 PERSON_FILE_ERASURE: Final = "PersonFileErasure"
 # The type of the record that carries the stamps of a file that went up stamp pending. Its body
 # names the file by its fingerprint and lists the stamps as the last line writes them (D-597).
@@ -321,10 +326,13 @@ class BundledFile(FrozenModel):
             joined to this one.
         fingerprint: The file's own fingerprint: the SHA-256 of its signed first line and list,
             which every computer that accepted the file keeps (D-953, D-581).
+        blanked: The number of the file's records that the bundle holds without their body. A
+            week whose files lost more bodies since is packed again (D-987).
     """
 
     path: Annotated[str, Field(min_length=1)]
     fingerprint: Annotated[str, Field(pattern=SHA256_HEX)]
+    blanked: Annotated[int, Field(ge=0)] = 0
 
 
 class BundleBody(FrozenModel):
@@ -462,6 +470,19 @@ class PersonRemovalBody(FrozenModel):
 
     person: PersonId
     organisation: OrganisationId
+
+
+class RecordBlankingBody(FrozenModel):
+    """The body of a RecordBlanking record: the records that lose their body on every computer.
+
+    The records are the Station records that hold a protected station's position at about 1 km
+    (UC-10 V8), and the answer copies that a restricted field left in a wider folder (UC-10 V7).
+
+    Attributes:
+        records: The identifiers of the records, at least one.
+    """
+
+    records: Annotated[tuple[RecordId, ...], Field(min_length=1)]
 
 
 class BlankingActBody(FrozenModel):

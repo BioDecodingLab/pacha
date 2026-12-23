@@ -4,9 +4,10 @@ Before it sends, the exchange reads the store's room, and the items of a store w
 limit, and keeps whether only the reserve is left (D-890, D-891). While the store counts as full,
 or the reading shows only the reserve left, the exchange packs only the records of the reserve, so
 answers wait in the outbox (D-594). While only the reserve is left, a file that an earlier
-exchange packed goes up only when it holds an act of the reserve. After the exchange, a write that
-the store refused for lack of room or for want of rights sets the state that the enforcement point
-reads (D-591). That state lasts until an exchange completes, so one episode covers every
+exchange packed goes up only when it holds an act of the reserve. The stamps of a file with such an
+act use the reserve too, since the act counts for nobody without them. After the exchange, a write
+that the store refused for lack of room or for want of rights sets the state that the enforcement
+point reads (D-591). That state lasts until an exchange completes, so one episode covers every
 exchange in between. When this computer's person is a coordinator, the Desktop shell lists her the
 notices of UC-10 E3.2 and E27.1, once for each episode of the state.
 """
@@ -21,9 +22,11 @@ from pacha.shared_kernel.files import OwnFile, to_column
 from pacha.shared_kernel.identifiers import PersonId
 from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.services import TrustedClock
+from pacha.shared_kernel.values import Fingerprint
 from pacha.synchronisation.exchange_parts import FolderPlan
-from pacha.synchronisation.exchange_store import ExchangeOutcome
+from pacha.synchronisation.exchange_store import ExchangeOutcome, ExchangeStore
 from pacha.synchronisation.ports import CloudStoreError
+from pacha.synchronisation.records import FILE_STAMPS
 from pacha.synchronisation.room_ports import StoreNotices, StoreRoom
 from pacha.synchronisation.store import MembershipRows
 from pacha.synchronisation.store_room import RoomPolicy, goes_into_reserve
@@ -239,7 +242,7 @@ class RoomWatch:  # pylint: disable=too-many-instance-attributes  # One field pe
             D-891). A store that refuses the writes with room left still gets every record, since
             only a write tells when it takes them again.
         """
-        if goes_into_reserve(record):
+        if self._uses_reserve(record):
             return True
         # A refusal that a write found keeps its state whatever the room, so the reading of this
         # exchange holds the answers back too once the store fills meanwhile (D-891).
@@ -260,7 +263,21 @@ class RoomWatch:  # pylint: disable=too-many-instance-attributes  # One field pe
             outbox (UC-10 E3.1). Every file goes up otherwise, also while a refusal that a write
             found lasts, so a write tells when the refusal ends.
         """
-        return not self._only_reserve_left() or any(goes_into_reserve(each) for each in records)
+        return not self._only_reserve_left() or any(self._uses_reserve(each) for each in records)
+
+    def _uses_reserve(self, record: Record) -> bool:
+        """Tell whether a record is an act of the reserve, or the stamps that such an act needs.
+
+        A file may go up before two notaries answer, and it counts for nobody until this
+        computer's next file carries its stamps (D-597, UC-10 E11.1). The stamps of an act's file
+        therefore use the reserve as the act does (UC-10 E3.1). The file that carries them may lack
+        its own stamps, so the search follows the files from one to the next. The stamps of any
+        other file wait for room, as that file's records would (D-891).
+        """
+        if record.type != FILE_STAMPS:
+            return goes_into_reserve(record)
+        stamped = Fingerprint(str(record.body.get("file")))
+        return any(map(self._uses_reserve, ExchangeStore(self._own).records_of_file(stamped)))
 
     def _only_reserve_left(self) -> bool:
         if self._by_room is not None:

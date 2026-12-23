@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
+from pydantic import JsonValue
 
 from pacha.annotation.answer_records import AnswerHandler
 from pacha.annotation.domain import Answer
@@ -22,7 +23,7 @@ from pacha.shared_kernel.dtos import ProposalAcceptance
 from pacha.shared_kernel.enumerations import AcceptanceScope
 from pacha.shared_kernel.errors import InvalidInputError
 from pacha.shared_kernel.identifiers import ModelId, ObservationFieldId, PersonId, TrackId
-from pacha.shared_kernel.records import Record, Verdict, new_record_id
+from pacha.shared_kernel.records import RANDOM_VALUE, Record, Verdict, new_record_id
 from tests.support.annotation import PartitionWorld
 from tests.support.annotation_founding import founding_record
 from tests.support.answers import AnswerScene, accepted_value, given_value, written_at
@@ -40,6 +41,11 @@ def scene(tmp_path: Path) -> Iterator[AnswerScene]:
         # The founding record gives the organisation its rule, which derives each state.
         world.arrive(founding_record(world.clock))
         yield taken
+
+
+def _without_random_value(record: Record) -> dict[str, JsonValue]:
+    """Give a record's body without its random value, which no two records share (D-987)."""
+    return {key: value for key, value in record.body.items() if key != RANDOM_VALUE}
 
 
 def _answer_twice(scene: AnswerScene) -> tuple[str, str]:
@@ -78,6 +84,20 @@ def _versions(record_list: list[tuple[Record, ...]]) -> list[Record]:
         for r in act
         if r.type == Answer.record_type and r.superseded_record is not None
     ]
+
+
+def test_each_version_of_an_answer_carries_a_random_value_of_its_own(scene: AnswerScene) -> None:
+    _answer_twice(scene)
+
+    seals = [
+        str(record.body[RANDOM_VALUE])
+        for act in scene.world.outbox.appended
+        for record in act
+        if record.type == Answer.record_type
+    ]
+
+    assert len(seals) > 1
+    assert len(set(seals)) == len(seals)
 
 
 def test_the_later_answer_stays_current_when_the_older_one_arrives_last(scene: AnswerScene) -> None:
@@ -281,7 +301,11 @@ def test_the_version_that_marks_the_time_changes_nothing_else_of_the_answer(
 
     (version,) = _versions(scene.world.outbox.appended)
     assert first.body["accepted_from"] == [str(_MODEL)]
-    assert version.body == {**first.body, "time_estimated": True, "superseded_by": None}
+    assert _without_random_value(version) == {
+        **_without_random_value(first),
+        "time_estimated": True,
+        "superseded_by": None,
+    }
 
 
 @_ANSWERED_WITH_A_MODEL
@@ -299,7 +323,10 @@ def test_the_version_that_names_the_later_answer_changes_nothing_else_of_the_ear
 
     (version,) = _versions(scene.world.outbox.appended)
     assert first.body["accepted_from"] == [str(_MODEL)]
-    assert version.body == {**first.body, "superseded_by": str(later.identifier)}
+    assert _without_random_value(version) == {
+        **_without_random_value(first),
+        "superseded_by": str(later.identifier),
+    }
 
 
 def test_a_version_that_copies_a_mark_and_names_the_later_answer_changes_nothing_else(
@@ -316,8 +343,8 @@ def test_a_version_that_copies_a_mark_and_names_the_later_answer_changes_nothing
     scene.world.service.supersede_earlier_answer(scene.holder, scene.sequence, scene.listed)
 
     *_, supersession = _versions(scene.world.outbox.appended)
-    assert supersession.body == {
-        **first.body,
+    assert _without_random_value(supersession) == {
+        **_without_random_value(first),
         "time_estimated": True,
         "superseded_by": str(later.identifier),
     }

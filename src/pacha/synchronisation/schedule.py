@@ -228,7 +228,10 @@ URGENT_ACTS: Final[Mapping[str, UrgentAct]] = MappingProxyType(
             "UC-10 V1, UC-37 main.4, update_consensus_rule B1",
         ),
         "ComputerKeyRevocation": UrgentAct("revoking a computer's key", "UC-10 E3, D-891"),
-        "BlankingAct": UrgentAct("blanking an answer", "UC-10 E3, D-891"),
+        "BlankingAct": UrgentAct("blanking a removed person's display name", "UC-10 E3, D-891"),
+        "RecordBlanking": UrgentAct(
+            "blanking a protected position or a restricted answer's copy", "UC-10 V8.1, D-998"
+        ),
         "MessageErasure": UrgentAct("erasing a message's text", "UC-10 E3, D-957"),
         "MisplacedCopyRemoval": UrgentAct(
             "removing a misplaced copy of a record file", "UC-10 E22.1, D-970"

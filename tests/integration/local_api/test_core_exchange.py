@@ -15,6 +15,7 @@ import shutil
 import sqlite3
 import threading
 import time
+import uuid
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import closing, contextmanager
 from dataclasses import dataclass, field
@@ -34,13 +35,16 @@ from pacha.local_api.launch_key import LaunchKey
 from pacha.local_api.running import KeptFolderRule
 from pacha.media.adapters import MEDIA_STORE_FOLDER
 from pacha.shared_kernel.dtos import SharedFolder
-from pacha.shared_kernel.enumerations import FileState, FolderKind
+from pacha.shared_kernel.enumerations import FieldReaders, FileState, FolderKind
 from pacha.shared_kernel.files import Module, own_file_path
-from pacha.shared_kernel.identifiers import ComputerKeyId, OrganisationId, PersonId
+from pacha.shared_kernel.identifiers import ComputerKeyId, OrganisationId, PersonId, RecordId
 from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.services import OUTBOX_FILE, FolderRule, MarkedTime, OneFolder
+from pacha.shared_kernel.views import FieldView, StationView
+from pacha.synchronisation.act_check import MembershipCheck
 from pacha.synchronisation.adapters.provider_hashes import RcloneHashes
 from pacha.synchronisation.adapters.rclone import RcloneControl, RcloneDaemon, RcloneStore
+from pacha.synchronisation.blanked_lines import blank_records
 from pacha.synchronisation.domain import COORDINATORS_FOLDER, SHARED_FOLDER, folder_name_of
 from pacha.synchronisation.exchange_sources import (
     ExchangeServices,
@@ -48,13 +52,13 @@ from pacha.synchronisation.exchange_sources import (
     KeptFolders,
     folders_in,
 )
-from pacha.synchronisation.exchange_store import ExchangeStore, ReceivedFile
+from pacha.synchronisation.exchange_store import OTHER_FOLDER, ExchangeStore, ReceivedFile
 from pacha.synchronisation.exchange_store import FileState as ReceivedState
-from pacha.synchronisation.incoming import OTHER_FOLDER
 from pacha.synchronisation.ports import TimeSourceError
-from pacha.synchronisation.records import MISPLACED_COPY_REMOVAL, PERSON
+from pacha.synchronisation.records import MISPLACED_COPY_REMOVAL, PERSON, STATION
 from pacha.synchronisation.tables import open_own_file
 from tests.support.annotation import KEY
+from tests.support.blanked_records import FIELD, RefusesSome, StationWorld, quoted
 from tests.support.core_founding import found_on_network_drive, world_services
 from tests.support.exchange_world import Computer, World, world_in
 from tests.support.membership import person_of, put
@@ -539,3 +543,122 @@ def test_the_command_of_the_core_removes_a_copy_that_an_exchange_could_not_remov
         waiting = _waiting_removals(founded)
     assert not copy.exists()
     assert waiting == [str(misplaced["folder"])]
+
+
+# The records whose text an act takes ----------------------------------------------------------
+
+_TEXT: Final = "the owner's phone is 555 0101"
+
+
+def _in_store(founded: _Founded, text: str) -> int:
+    """Count the record files of the store that hold a text."""
+    return sum(quoted(text) in path.read_bytes() for path in founded.remote.rglob("*.jsonl"))
+
+
+def _in_core(data: Path, text: str) -> int:
+    """Count the arrived records that hold a text in the file of the core's exchange."""
+    return sum(
+        text in body for (body,) in _rows("synchronisation", data, "SELECT body FROM record")
+    )
+
+
+def _send(founded: _Founded, *computers: Computer) -> None:
+    """Run one exchange of each computer, and then one of the core."""
+    for computer in computers:
+        founded.world.advance()
+        computer.synchronise()
+    founded.world.advance()
+    founded.synchronise()
+
+
+def _every_act_counts(monkeypatch: pytest.MonkeyPatch) -> set[RecordId]:
+    """Let every act count but those that the test adds to the set given back."""
+    # The roles have tests of their own; these tests ask what the core does with acts that count.
+    check = RefusesSome()
+    monkeypatch.setattr(MembershipCheck, "judge", lambda _, *acts: check.judge(*acts))
+    return check.refused
+
+
+def test_the_core_takes_the_text_of_an_erased_message_out_of_its_rows_and_the_store(
+    control: RcloneControl, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _every_act_counts(monkeypatch)
+    with _founded(control, tmp_path, monkeypatch) as founded:
+        founded.synchronise()
+        other = founded.other("other")
+        message = put(other, "Message", {"text": _TEXT})
+        _send(founded, other)
+        before = (_in_store(founded, _TEXT), _in_core(founded.data, _TEXT))
+        put(other, "MessageErasure", {"message": str(message.identifier)})
+        _send(founded, other)
+
+        assert before == (1, 1)
+        assert (_in_store(founded, _TEXT), _in_core(founded.data, _TEXT)) == (0, 0)
+
+
+def test_the_core_holds_a_file_that_was_blanked_before_it_arrived_until_the_act_arrives(
+    control: RcloneControl, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _every_act_counts(monkeypatch)
+    with _founded(control, tmp_path, monkeypatch) as founded:
+        founded.synchronise()
+        other = founded.other("other")
+        message = put(other, "Message", {"text": _TEXT})
+        founded.world.advance()
+        other.synchronise()
+        (path,) = [each for each in founded.remote.rglob("*.jsonl") if _TEXT in each.read_text()]
+        path.write_bytes(blank_records(path.read_bytes(), lambda record: record.type == "Message"))
+        states = "SELECT state FROM received_file ORDER BY state"
+        _send(founded)
+        before = _rows("synchronisation", founded.data, states)
+        put(other, "MessageErasure", {"message": str(message.identifier)})
+        _send(founded, other)
+
+        assert before == [("accepted",), ("waiting for act",)]
+        assert ("waiting for act",) not in _rows("synchronisation", founded.data, states)
+        assert _verdicts(founded.data)[str(message.identifier)] == "counts"
+
+
+def test_the_core_takes_the_fine_position_of_a_station_that_became_protected_out_of_the_store(
+    control: RcloneControl, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _every_act_counts(monkeypatch)
+    with _founded(control, tmp_path, monkeypatch) as founded:
+        founded.synchronise()
+        other = founded.other("other")
+        with StationWorld.open(founded.world) as stations:
+            fine, station = stations.fine_position(), stations.station
+            other.outbox.append(*(each for each in stations.placed() if each.type == STATION))
+        _send(founded, other)
+        before = _in_store(founded, fine)
+        monkeypatch.setattr(StationView, "protected", lambda _: frozenset({station}))
+        _send(founded)
+        _send(founded)
+
+        assert (before, _in_store(founded, fine)) == (1, 0)
+
+
+def test_the_core_takes_the_answer_of_a_restricted_field_out_of_the_shared_folder(
+    control: RcloneControl, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    refused = _every_act_counts(monkeypatch)
+    with _founded(control, tmp_path, monkeypatch, kept_folder=True) as founded:
+        founded.synchronise()
+        other = founded.other("other")
+        answer = put(other, "Answer", {"field": str(FIELD), "value": _TEXT})
+        # An answer that counts would first wait for its copy in the coordinators' folder.
+        refused.add(answer.identifier)
+        _send(founded, other)
+        before = _in_store(founded, _TEXT)
+        monkeypatch.setattr(FieldView, "readers_of", lambda *_: FieldReaders.COORDINATORS_ONLY)
+        put(
+            other,
+            "Answer",
+            {"field": str(FIELD), "answer": str(answer.identifier), "blanked": True},
+            author=PersonId(uuid.UUID(founded.founder)),
+            superseded_record=answer.identifier,
+        )
+        _send(founded, other)
+        _send(founded)
+
+        assert (before, _in_store(founded, _TEXT)) == (1, 0)

@@ -60,6 +60,7 @@ from pacha.shared_kernel.work import BackgroundWork, TaskProgress
 from pacha.synchronisation.access_check import AccessCheck
 from pacha.synchronisation.answer_moves import AnswerMover
 from pacha.synchronisation.arrival_check import FormatReaders
+from pacha.synchronisation.blankings import Blankings
 from pacha.synchronisation.bundles import Bundling
 from pacha.synchronisation.clock_rule import ClockReminder
 from pacha.synchronisation.errors import KeyFilesNotRemembered
@@ -97,13 +98,15 @@ _LOG: Final = logging.getLogger(__name__)
 class _Tally:
     """What an exchange did so far, which a failure halfway leaves as it stood.
 
-    ``held_back`` names the records that the last send left in the outbox (``AnswerMover``).
+    ``held_back`` names the records that the last send left in the outbox (``AnswerMover``), and
+    ``blanked`` counts the records that lost their body before the modules ran (``Blankings``).
     """
 
     sent_files: int = 0
     sent_records: int = 0
     received: Received = field(default_factory=Received)
     held_back: frozenset[RecordId] = frozenset()
+    blanked: int = 0
 
 
 class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange shares each service with its two halves.
@@ -134,6 +137,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         third: ThirdFolderMaker | None = None,
         listing: RecordListing | None = None,
         mover: AnswerMover | None = None,
+        blankings: Blankings | None = None,
         reminder: ClockReminder | None = None,
     ) -> None:
         """Set the exchange over its two halves and the services it shares with them.
@@ -167,6 +171,8 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
                 folder whole.
             mover: The copies of a field's earlier answers, which follow a change of its
                 readers; None copies none (UC-43 V7.4).
+            blankings: The acts that take a record's body, which the receiving half shares; None
+                blanks nothing (UC-10 V7, V8, D-953).
             reminder: The check of the time before the exchange and the reminder of a clock that
                 is off after it (UC-10 E19.2); None checks no time here and reminds nobody.
         """
@@ -185,7 +191,10 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         self._policy = ExchangePolicy() if policy is None else policy
         self._room = room
         self._findings = findings
-        self._repair = StoreRepair(store=store, cloud=cloud, folders=folders, clock=clock)
+        self._blankings = blankings
+        self._repair = StoreRepair(
+            store=store, cloud=cloud, folders=folders, clock=clock, blankings=blankings
+        )
         self._copies = copies
         self._bundles = bundles
         self._access = access
@@ -248,27 +257,18 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
             # requests tell whether a notary answers (D-908, D-371).
             if self._witnessing is not None:
                 self._witnessing.witness(member)
-            # The repair comes last, so a store that fails it still lets the exchange apply what
-            # arrived and queue the stamps; the file stays named missing for the next exchange,
-            # as a file left half sent goes up at the next one (D-590). The room's test holds a
-            # held file back as it holds a waiting file, so a repair never spends the reserve
-            # that D-891 keeps for the security and privacy acts.
-            repaired = self._repair.repair(
-                received.listed,
-                _every_file if self._room is None else self._room.sends,
-                received.changed,
-            )
-            tally.received = _sum(tally.received, self._incoming.judge_again(repaired.altered))
+            still_altered = self._mend(member, received, tally)
             # A changed path stays marked until the repair finds its copy whole or a judgement
             # takes it. A repair that the store cut short, or an upload that waits for room,
             # leaves it marked for the next exchange (D-590, D-891, UC-10 E13).
-            self._listing.settle(received.changed - repaired.still_altered)
+            self._listing.settle(received.changed - still_altered)
         except CloudStoreError as error:
             outcome, reason = _outcome_of(error, reached=reached), str(error)
         # A file judged here may change the arrival order without a new record: a copy that
         # reuses an identifier joins it, and an earlier copy vacates the place of a later one.
         # Every subscriber must hear of both (UC-10 E17.2, C52 of D-1079).
-        arrived = tally.received.files or tally.received.records
+        # A blanked record leaves the history, so the modules replay without it too.
+        arrived = tally.received.files or tally.received.records or tally.blanked
         # An exchange that did not complete may have left records that no module applied. The next
         # one that completes hands them on even when it receives nothing, since a completed
         # exchange has applied all that arrived. One that fails leaves them to the exchange after
@@ -279,6 +279,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         ):
             outcome, reason = self._apply(outcome, reason)
         outcome, reason = self._send_freed(started, tally, (outcome, reason))
+        outcome, reason = self._blank(member, started, tally, (outcome, reason))
         # The removal follows the records of this exchange, since a role granted or removed in
         # them decides whether this computer's person may remove a copy (D-190). It runs even
         # after the store refused a write, because the copy must leave at once (D-970).
@@ -415,10 +416,12 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
 
         Only a completed exchange is sure to have received them all. It still leaves unread a file
         of a newer format, which may hold another coordinator's restriction of a field, so such a
-        file counts as missing until the update reads it (UC-10 E6, QA-0).
+        file counts as missing until the update reads it (UC-10 E6, QA-0). A file that waits for
+        the act that took a record's body may hold such a restriction too.
         """
-        return last_ended is ExchangeOutcome.COMPLETED and not self._store.files_in(
-            FileState.LEFT_UNREAD
+        unapplied = (FileState.LEFT_UNREAD, FileState.WAITING_FOR_ACT)
+        return last_ended is ExchangeOutcome.COMPLETED and not any(
+            self._store.files_in(state) for state in unapplied
         )
 
     def _send_freed(
@@ -448,6 +451,52 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
             # halfway.
             return _outcome_of(error, reached=True), str(error)
         return ended
+
+    def _mend(self, member: PersonId, received: Received, tally: _Tally) -> frozenset[str]:
+        """Blank what the counted acts name, then repair the store's record files.
+
+        Returns:
+            The changed paths that the next repair reads again.
+        """
+        # This computer blanks its own copies before the repair compares them with the store's,
+        # so a coordinator's computer writes the blanked copies in the exchange that received
+        # its act back, and never before the act (UC-10 V8.1, D-987).
+        if self._blankings is not None:
+            tally.blanked = self._blankings.apply(member)
+        # The repair comes last, so a store that fails it still lets the exchange apply what
+        # arrived and queue the stamps; the file stays named missing for the next exchange,
+        # as a file left half sent goes up at the next one (D-590). The room's test holds a
+        # held file back as it holds a waiting file, so a repair never spends the reserve
+        # that D-891 keeps for the security and privacy acts.
+        repaired = self._repair.repair(
+            received.listed,
+            _every_file if self._room is None else self._room.sends,
+            received.changed,
+            rewrites=self._blankings is not None and self._blankings.is_coordinator(member),
+        )
+        tally.received = _sum(tally.received, self._incoming.judge_again(repaired.altered))
+        return repaired.still_altered
+
+    def _blank(
+        self,
+        member: PersonId,
+        started: dt.datetime,
+        tally: _Tally,
+        ended: tuple[ExchangeOutcome, str | None],
+    ) -> tuple[ExchangeOutcome, str | None]:
+        """Blank what the acts of this exchange name, then sign and send this computer's own act.
+
+        The step follows the modules, because Annotation says who reads a field now and the Field
+        register says which stations are protected. The act is urgent, so it leaves in the
+        exchange that finds the protected station (UC-10 V8.1, D-891).
+        """
+        if self._blankings is None or ended[0] is not ExchangeOutcome.COMPLETED:
+            return ended
+        if self._blankings.apply(member):
+            ended = self._apply(*ended)
+        if not self._blankings.write_act(member):
+            return ended
+        return self._send_again(started, tally, ended)
 
     def _remove_copies(
         self,

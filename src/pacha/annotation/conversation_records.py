@@ -19,11 +19,12 @@ shown_records.py derives for this act and for the acts that show answers (D-744)
 import json
 from typing import Final
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, ValidationError
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, JsonValue, ValidationError
 
+from pacha.annotation.answer_records import MessageHandler
 from pacha.annotation.domain import MessageErasure
 from pacha.shared_kernel.files import OwnFile, to_column
-from pacha.shared_kernel.identifiers import MessageId, PersonId
+from pacha.shared_kernel.identifiers import MessageId, PersonId, RecordId
 from pacha.shared_kernel.records import Record, Verdict
 from pacha.shared_kernel.values import ArrivalKey
 
@@ -42,6 +43,7 @@ class _ErasureBody(BaseModel):
     erased_by: PersonId
     erased_at: AwareDatetime
     reason: str
+    place: dict[str, JsonValue] = Field(default_factory=dict)
 
 
 def _read[B: BaseModel](reading: type[B], record: Record) -> B | None:
@@ -69,6 +71,7 @@ class MessageErasureHandler:
             own: The module's own file.
         """
         self._connection = own.connection
+        self._messages = MessageHandler(own)
 
     def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
         """Keep the erasure's row and drop the text of its message.
@@ -99,3 +102,17 @@ class MessageErasureHandler:
         self._connection.execute(
             "UPDATE message SET text = NULL, erased = 1 WHERE id = ?", (to_column(body.message),)
         )
+        if body.place:
+            # Synchronisation and membership blanks the message's record on every computer and
+            # takes it out of the history (D-953). The erasure then gives the message's row, so the
+            # conversation still shows «mensaje eliminado» in its place after a replay (D-957). A
+            # message that the arrival check refused stays out of the conversation (UC-45 E2.1).
+            counts = body.place.get("counted") is not False
+            message = record.model_copy(
+                update={
+                    "identifier": RecordId(body.message),
+                    "body": body.place,
+                    "verdict": Verdict.COUNTS if counts else Verdict.NOT_COUNTED,
+                }
+            )
+            self._messages.handle(message, None)

@@ -7,6 +7,10 @@ see it (D-354, D-955). The first coordinator's computer that finds such a copy t
 it from the cloud store at once, as an urgent act, and writes a record that tells every
 coordinator what it removed and from where (D-970). A copy in a folder with narrower readers
 shows nothing new to anyone, so it stays, and its notice tells the coordinators where it belongs.
+
+A further copy of a file that still holds a text which a coordinator's act took away leaves in the
+same way from any folder, its own included, and the blanked copy counts (UC-10 E17.3, D-987).
+``StoreRepair`` finds such a copy, since only it reads the copies of the files that count.
 """
 
 from collections.abc import Mapping, Sequence
@@ -21,9 +25,13 @@ from pacha.shared_kernel.files import OwnFile
 from pacha.shared_kernel.identifiers import PersonId
 from pacha.shared_kernel.services import RecordOutbox, TrustedClock
 from pacha.synchronisation.domain import ROLE_FOLDERS
-from pacha.synchronisation.exchange_store import ExchangeStore, FileState
+from pacha.synchronisation.exchange_store import (
+    COPY_LEAVES,
+    HOLDS_TAKEN_TEXT,
+    ExchangeStore,
+    FileState,
+)
 from pacha.synchronisation.file_parts import folder_of_path
-from pacha.synchronisation.incoming import OTHER_FOLDER
 from pacha.synchronisation.ports import CloudStore, CloudStoreError, StoredFileMissingError
 from pacha.synchronisation.records import (
     MISPLACED_COPY_REMOVAL,
@@ -62,7 +70,7 @@ def has_wider_readers(found_in: FolderKind, named: FolderKind) -> bool:
 
 @dataclass(frozen=True, slots=True)
 class MisplacedCopy:
-    """A copy that the arrival check rejected in a folder with wider readers than its own.
+    """A rejected copy that must leave the folder where it lies.
 
     Attributes:
         path: Where the copy lies in the cloud store.
@@ -79,24 +87,28 @@ def misplaced_copies(store: ExchangeStore, kinds: Mapping[str, FolderKind]) -> l
     """List the copies that a coordinator's computer must remove, from the arrival check's rows.
 
     A file of another organisation is no misplaced copy: it stays where it lies (UC-10 E22.1).
-    A folder that ``kinds`` does not name belongs to no known kind, so no copy in it, and no copy
-    that names it, is listed.
+    A folder that ``kinds`` does not name belongs to no known kind, so no copy in it is listed. A
+    copy that names such a folder leaves only when it holds a text that an act took away, since
+    that text must go whatever folder an edit wrote into the first line (E17.3).
 
     Args:
         store: The exchange's rows, where the arrival check noted each rejected file.
         kinds: The kind of each folder of the organisation, by the text that the storage gives it.
 
     Returns:
-        Each copy in a folder with wider readers than the folder that its first line names,
-        ordered by path.
+        Each copy in a folder with wider readers than the folder that its first line names, and
+        each copy that holds a text which an act took away, ordered by path.
     """
     found: list[MisplacedCopy] = []
     for file in store.files_in(FileState.REJECTED):
-        if file.reason != OTHER_FOLDER or file.key is None or file.number is None:
+        if file.reason not in COPY_LEAVES or file.key is None or file.number is None:
             continue
         found_in = kinds.get(folder_of_path(file.path))
+        if found_in is None:
+            continue
         named = None if file.folder is None else kinds.get(file.folder)
-        if found_in is None or named is None or not has_wider_readers(found_in, named):
+        misplaced = named is not None and has_wider_readers(found_in, named)
+        if file.reason != HOLDS_TAKEN_TEXT and not misplaced:
             continue
         copy = RecordFileRef(computer_key=file.key, folder=str(file.folder), number=file.number)
         found.append(MisplacedCopy(path=file.path, copy=copy, found_in=found_in))
@@ -146,7 +158,7 @@ class CopyRemoval:  # pylint: disable=too-many-instance-attributes  # One field 
 
         A deletion that the store refuses, or that finds the store silent, leaves that copy and
         its row, and the removal goes on with the other copies. The next exchange tries again,
-        and until then the coordinators' notice of a misplaced file names the copy (UC-10 E22).
+        and until then the coordinators' notice names the copy with its reason (UC-10 E17, E22).
         The store's state of writes stays as this computer's writes left it, since only a refused
         write sets it (UC-10 E3.1).
 
@@ -174,7 +186,7 @@ class CopyRemoval:  # pylint: disable=too-many-instance-attributes  # One field 
 
         Two coordinators' computers may find one copy at once. The second finds the file gone,
         writes no record and forgets its row, so the coordinators hear of the removal once
-        (UC-10 E22.1). A forgotten row also keeps the copy from a notice of a misplaced file.
+        (UC-10 E22.1). A forgotten row also keeps the copy from a notice of a rejected file.
 
         Args:
             coordinator: The coordinator whose computer removes the copy.
@@ -216,7 +228,7 @@ class CopyRemoval:  # pylint: disable=too-many-instance-attributes  # One field 
                 failure = failure or error
                 continue
             left.append(path)
-        ExchangeStore(self._own).forget_rejected(left, OTHER_FOLDER)
+        ExchangeStore(self._own).forget_removable(left)
         return removed, failure
 
     def _record(self, coordinator: PersonId, copy: RecordFileRef, found_in: FolderKind) -> None:

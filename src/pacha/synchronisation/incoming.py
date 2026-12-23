@@ -19,6 +19,11 @@ A file counts only after the following, in this order (D-370, D-581, D-590):
    kept, marked repeated or rejected, and adds nothing, unless its stamps give the earlier
    arrival: then it takes that file's place (UC-10 E16, E17, D-601).
 
+A file that passes these steps may hold a record without its body, which a coordinator's act took
+away (D-953). The file waits, unapplied, until the act arrives and counts, because the turn judges
+the acts only at its end. After a day without the act, the file is an edited one, and an act that
+arrives later still brings it back (UC-10 V7.5, D-987, ``blankings``).
+
 Before these steps, the turn reads the format number of the file's first line. A number above every
 format of ``FormatReaders`` marks a file that a newer version of PACHA wrote. The file gets no
 verdict: the turn leaves it unread, keeps its path and its format, and applies nothing from it. The
@@ -48,28 +53,34 @@ a held file that the repair finds altered is judged again, as a computer that la
 judges it (UC-10 E13.1, E16.1).
 """
 
+# pylint: disable=too-many-lines  # Each judgement of a file ends in the same placing and moving of it.
+
 import datetime as dt
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Final
 
 from pacha.shared_kernel.dtos import SharedFolder
 from pacha.shared_kernel.identifiers import ComputerKeyId, OrganisationId
 from pacha.shared_kernel.record_files import FirstLine, LastLine
-from pacha.shared_kernel.records import Record
+from pacha.shared_kernel.records import Record, decode_record
 from pacha.shared_kernel.services import TrustedClock
 from pacha.shared_kernel.values import Fingerprint
 from pacha.synchronisation.act_check import ActCheck, KeyHolders
 from pacha.synchronisation.arrival_check import Checked, FormatReaders
+from pacha.synchronisation.blanked_lines import blanked_beyond, listed_lines_of, with_records_of
+from pacha.synchronisation.blankings import WAITS_FOR_ACT, Blankings
 from pacha.synchronisation.bundles import BundledArrivals, RepeatedBundleCheck
 from pacha.synchronisation.domain import SHARED_FOLDER
 from pacha.synchronisation.exchange_parts import FolderPlan, SigningKeys
 from pacha.synchronisation.exchange_store import (
+    OTHER_FOLDER,
     Dating,
     ExchangeStore,
     FileState,
     ReadRecord,
     ReceivedFile,
+    blanked_records_of,
 )
 from pacha.synchronisation.file_parts import (
     HalfSentFileError,
@@ -78,7 +89,7 @@ from pacha.synchronisation.file_parts import (
     last_line_of,
     record_lines_of,
 )
-from pacha.synchronisation.listings import RecordListing, WholeListings
+from pacha.synchronisation.listings import Looked, RecordListing, WholeListings
 from pacha.synchronisation.ports import (
     CloudStore,
     StampChecker,
@@ -95,11 +106,12 @@ from pacha.synchronisation.witnesses import (
 )
 
 _EDITED: Final = "a record of the file no longer matches the fingerprint that its author signed"
+_BLANKED_WITHOUT_ACT: Final = (
+    "a record of the file lost its text, and no act of a coordinator that counts names the record"
+)
+_NO_ACT: Final = "a record of the file lost its text, and the file waits for the act that took it"
 _FORGED_STAMP: Final = "a stamp of the file does not verify against its notary's certificate"
 _OTHER_ORGANISATION: Final = "the file's first line names another organisation"
-# The reason of a misplaced copy, which a coordinator's computer removes when the copy lies in a
-# folder with wider readers than its own (UC-10 E22.1, D-970).
-OTHER_FOLDER: Final = "the file's first line names another folder than the one that holds it"
 _REPEATED: Final = "the file is a copy of a file that this computer applied already"
 _STAMPS_CHANGED: Final = (
     "the file is a copy of an applied file whose stamps were removed or changed"
@@ -155,6 +167,7 @@ class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per
         coordinators: CoordinatorRoles | None = None,
         bundles: BundledArrivals | None = None,
         listing: RecordListing | None = None,
+        blankings: Blankings | None = None,
     ) -> None:
         """Set the receiving half over its services.
 
@@ -178,8 +191,11 @@ class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per
                 every file one by one.
             listing: The listing of the record files, which asks the store only for the changes
                 since this computer's last listing (UC-10 main.2); None lists each folder whole.
+            blankings: The acts that take a record's body (D-953); None takes every changed line
+                for an edited one.
         """
         self._store = store
+        self._blankings = blankings
         self._cloud = cloud
         self._folders = folders
         self._keys = keys
@@ -213,19 +229,19 @@ class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per
             # (UC-10 E22.1, D-970). The arrival check kept none of its lines.
             seen = self._store.known_paths()
             gone = sorted(seen - listed.keys())
-            self._store.forget_rejected(gone, OTHER_FOLDER)
+            self._store.forget_removable(gone)
             # The listing shows a file that comes back as added and never as changed, so the row
             # of a file left unread would keep an original from being read when someone puts it
             # back after its edited copy left (UC-10 E6, E13).
             self._store.forget_unread(gone)
-            new = sorted(listed.keys() - (seen - self._unread_to_try(looked.changed)))
+            self._store.forget_first_sight(self._store.copies_seen_blanked() & set(gone))
+            new = sorted(listed.keys() - (seen - self._to_read_again(looked)))
             for path, content in self._new_files(new, listed):
                 if self._leave_if_newer(path, content):
                     continue
-                # A file that an earlier exchange left unread is judged as a new one, so its
-                # first sight dates from this reading. The earlier exchange read the format
-                # number alone, and a coordinator's witness vouches for the whole file from its
-                # first sight (D-908).
+                # A file read again is judged as a new one, so its first sight dates from this
+                # reading. An earlier exchange read other bytes or the format number alone, and a
+                # coordinator's witness vouches for the whole file from its first sight (D-908).
                 records += self._admit(path, content, None)
                 files += 1
             records += self._retry_waiting()
@@ -238,6 +254,7 @@ class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per
             # power cut left waiting (D-577).
             self._judge_acts()
         records += self._take_unvouched()
+        records += self._judge_blanked(brought=files > 0)
         return Received(files=files, records=records, listed=listed, changed=looked.changed)
 
     def judge_again(self, paths: Sequence[str]) -> Received:
@@ -277,22 +294,44 @@ class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per
         finally:
             if files:
                 self._judge_acts()
+        # The repair names a blanked copy altered only after its day, so it is an edited one now.
+        self._reject_overdue()
         return Received(files=files, records=records)
 
-    def _unread_to_try(self, changed: frozenset[str]) -> set[str]:
-        """Name the files left unread that this turn reads again, from the store (UC-10 E6.2).
+    def _to_read_again(self, looked: Looked) -> set[str]:
+        """Name the files without a place in the history that this turn reads again.
 
-        A file whose format this version now reads is one, since the update brought its reader.
-        The row kept no bytes, so a file that was half sent when the older version saw it is read
-        whole (D-590). A file whose content changed is one too: someone may have raised the number
-        of a file and put the original back, whose records would otherwise stay missing here.
+        A file left unread whose format this version now reads is one, since the update brought
+        its reader (UC-10 E6.2). The row kept no bytes, so a file that was half sent when the older
+        version saw it is read whole (D-590).
+
+        A file whose content changed is one too, when it was left unread, waits for an act or was
+        rejected for want of one. Someone may have put the original back at its path, and the other
+        computers find that copy whole and upload none (E13.2). The list of changes names the
+        path; where the storage gives no such list, the size shows the change, since a line
+        without its body is shorter than the original.
 
         Args:
-            changed: The listed paths whose content changed, as the store's list of changes
-                names them.
+            looked: The turn's listing of the readable folders.
         """
         unread = {file.path for file in self._store.files_in(FileState.LEFT_UNREAD)}
-        return self._store.left_unread_in(self._readers.by_format) | (unread & changed)
+        without_act = {file.path: file.content for file in self._files_without_act()}
+        resized = {
+            path
+            for path, content in without_act.items()
+            if content is not None and path in looked.files
+            if looked.files[path].size != len(content)
+        }
+        changed = (unread | without_act.keys()) & looked.changed
+        return self._store.left_unread_in(self._readers.by_format) | changed | resized
+
+    def _files_without_act(self) -> list[ReceivedFile]:
+        """List the files that wait for the act on a blanked record or were rejected without it."""
+        rejected = self._store.files_in(FileState.REJECTED)
+        return [
+            *self._store.files_in(FileState.WAITING_FOR_ACT),
+            *(file for file in rejected if file.reason == _BLANKED_WITHOUT_ACT),
+        ]
 
     def _leave_if_newer(self, path: str, content: bytes) -> bool:
         """Leave a file unread when its format is a newer one, and tell whether it was (UC-10 E6).
@@ -352,6 +391,132 @@ class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per
             fresh += self._prove_by_witnesses()
             self._judge_acts()
         return fresh
+
+    def _judge_blanked(self, *, brought: bool) -> int:
+        """Apply or hold each file that holds a record without its body (UC-10 V7.5).
+
+        The step follows the judgement of the turn's acts, so an act and the copy that it blanked
+        may arrive in one turn, in either order.
+
+        Args:
+            brought: Whether the turn judged a new file, without which no new act can count.
+
+        Returns:
+            The records that arrived for the first time.
+        """
+        if self._blankings is None:
+            return 0
+        fresh = self._apply_named()
+        if brought:
+            fresh += self._try_claimed()
+        self._hold_unnamed()
+        return fresh
+
+    def _apply_named(self) -> int:
+        """Apply each file whose blanked records an act that counts names; return its records.
+
+        An act may arrive more than a day after the copy that it blanked, because its own file
+        waited for a key, so the files rejected for want of an act are tried too (D-987). A file
+        that applies may bring the next act, so the search goes on while it finds a new file.
+        """
+        fresh = 0
+        tried: set[str] = set()
+        while files := self._named_files(tried):
+            tried.update(file.path for file in files)
+            fresh += self._apply_all(files)
+        return fresh
+
+    def _named_files(self, tried: Collection[str]) -> list[ReceivedFile]:
+        """List the files, but those tried, that an act which counts lets apply."""
+        files = [file for file in self._files_without_act() if file.path not in tried]
+        if self._blankings is None or not files:
+            return []
+        named = self._blankings.named()
+        return [
+            file
+            for file in files
+            if file.content and named.account_for(blanked_records_of(file.content))
+        ]
+
+    def _apply_all(self, files: Sequence[ReceivedFile]) -> int:
+        """Apply files with blanked records, then what waited for a record of theirs."""
+        fresh = 0
+        for file in files:
+            if file.content is not None:
+                fresh += self._admit(file.path, file.content, file, blanked=True)
+        fresh += self._retry_waiting()
+        fresh += self._prove_by_witnesses()
+        self._judge_acts()
+        return fresh
+
+    def _try_claimed(self) -> int:
+        """Apply the files whose act may count only once they apply; return their records.
+
+        One file may hold a station's record that Greta blanked and the grant that made Greta a
+        coordinator. A new computer would keep the file waiting for her act and refuse her act for
+        want of the grant. It therefore applies each file whose blanked records some act names,
+        judges the acts, and lets ``_hold_unnamed`` take out each file whose act does not count.
+        """
+        if self._blankings is None:
+            return 0
+        waiting = self._store.files_in(FileState.WAITING_FOR_ACT)
+        if not waiting:
+            return 0
+        others = [
+            *self._store.files_in(FileState.WAITING_FOR_KEY),
+            *self._store.files_in(FileState.WAITING_FOR_STAMPS),
+        ]
+        unapplied = [
+            record for file in [*waiting, *others] for record in _records_in(file.content or b"")
+        ]
+        claimed = self._blankings.claimed(unapplied)
+        files = [
+            file for file in waiting if claimed.account_for(blanked_records_of(file.content or b""))
+        ]
+        return self._apply_all(files) if files else 0
+
+    def _hold_unnamed(self) -> None:
+        """Let each applied file with a blanked record that no act took wait again.
+
+        The act of one file may lie in another, or count only by a role that another file grants,
+        so the search goes on until every applied file has its acts. The lines count as taken only
+        then, since an act that leaves with its own file never took one (UC-10 V7.5). A turn that
+        a power cut stopped leaves its files to this step too (D-577).
+        """
+        if self._blankings is None:
+            return
+        while files := self._blankings.files_without_act():
+            for file in files:
+                row = replace(
+                    file,
+                    state=FileState.WAITING_FOR_ACT,
+                    reason=_NO_ACT,
+                    arrived_at=None,
+                    content=self._held_copy(file),
+                )
+                self._store.move(file, row, ())
+            self._judge_acts()
+        self._blankings.remember_taken()
+
+    def _reject_overdue(self) -> None:
+        """Reject each file whose act did not arrive within a day (UC-10 V7.5, E13.1, D-987).
+
+        The row loses the file's fingerprint, as the row of any edited file has none. A computer
+        that holds the original would otherwise take the file for one withdrawn from its series
+        (``ExchangeStore.held_files``), and would neither count the original nor upload it (E13.2).
+        """
+        now = self._clock.now()
+        for file in self._store.files_in(FileState.WAITING_FOR_ACT):
+            if now - self._store.first_seen_blanked(file.path, now) >= WAITS_FOR_ACT:
+                self._store.note_file(
+                    replace(
+                        file,
+                        state=FileState.REJECTED,
+                        reason=_BLANKED_WITHOUT_ACT,
+                        fingerprint=None,
+                    )
+                )
+                self._store.forget_first_sight([file.path])
 
     def _take_from_store(self, path: str) -> int:
         """Judge the store's copy of a file in place of the one that a bundle delivered.
@@ -520,12 +685,18 @@ class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per
             )
             self._store.move(accepted, row, ())
             return 0
-        records = [ReadRecord.read(line) for line in record_lines_of(held)]
+        records = _listed_records_of(held)
         self._store.move(accepted, replace(accepted, reason=mark, arrived_at=arrival), records)
         return 0
 
-    def _admit(self, path: str, content: bytes, earlier: ReceivedFile | None) -> int:
-        """Judge one file and apply it when it counts; return the records that arrived."""
+    def _admit(
+        self, path: str, content: bytes, earlier: ReceivedFile | None, *, blanked: bool = False
+    ) -> int:
+        """Judge one file and apply it when it counts; return the records that arrived.
+
+        ``blanked`` lets a file count although a record of it lost its body, once an act accounts
+        for each such record (``_judge_blanked``).
+        """
         base = ReceivedFile(
             path=path,
             key=None,
@@ -565,23 +736,63 @@ class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per
                 replace(base, state=FileState.WAITING_FOR_KEY, reason=_NO_KEY, content=content)
             )
             return 0
-        return self._judge(base, content, parts, public_key)
+        return self._judge(base, content, parts, public_key, blanked=blanked)
 
-    def _judge(self, base: ReceivedFile, content: bytes, parts: "_Parts", public_key: bytes) -> int:
+    def _judge(
+        self,
+        base: ReceivedFile,
+        content: bytes,
+        parts: "_Parts",
+        public_key: bytes,
+        *,
+        blanked: bool,
+    ) -> int:
         checked = self._readers.check(content, public_key, self._previous(base))
         fingerprint = checked.fingerprint
-        reason = self._refusal_of(checked, parts.last.stamps)
+        reason = self._refusal_of(checked, parts.last.stamps, content)
         if reason is not None or fingerprint is None:
             self._store.note_file(replace(base, reason=reason))
             return 0
         base = replace(base, fingerprint=fingerprint)
         try:
-            records = [ReadRecord.read(line) for line in parts.lines]
+            records = _listed_records_of(content)
         except ValueError:
             self._store.note_file(replace(base, reason=_UNREADABLE_RECORD))
             return 0
         arrival = arrival_of(self._stamps, fingerprint, parts.last.stamps)
         applied = self._store.accepted_with(fingerprint)
+        held = self._held_copy(applied)
+        if not blanked and _lost_texts(content, held):
+            # The file holds its place in its series while it waits, as a file without stamps does
+            # (UC-10 E11.1, E14.2), and none of its records counts (E5, D-987).
+            self._check_successor(base)
+            self._store.note_file(
+                replace(base, state=FileState.WAITING_FOR_ACT, reason=_NO_ACT, content=content)
+            )
+            return 0
+        if held is not None:
+            # The held lines decide, so no copy with an earlier stamp brings back a text that an
+            # act took, and none takes away a text that this computer still keeps (D-953).
+            content = with_records_of(content, held)
+            records = _listed_records_of(content)
+        return self._place(base, content, records, arrival, applied)
+
+    def _held_copy(self, applied: ReceivedFile | None) -> bytes | None:
+        """Give the bytes that this computer keeps of an applied file, or None without one."""
+        fingerprint = None if applied is None else applied.fingerprint
+        return None if fingerprint is None else self._store.held.content_of(fingerprint)
+
+    def _place(
+        self,
+        base: ReceivedFile,
+        content: bytes,
+        records: Sequence[ReadRecord],
+        arrival: dt.datetime | None,
+        applied: ReceivedFile | None,
+    ) -> int:
+        """Give a file that passed its check its place in the history; return its new records."""
+        fingerprint = base.fingerprint or Fingerprint("")
+        carrier, stamps = first_line_of(content).key, last_line_of(content).stamps
         if applied is not None and not _earlier(arrival, applied):
             self._keep_copy(base, content, arrival, applied)
             return 0
@@ -591,18 +802,14 @@ class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per
             # arrived, so the file counts from those stamps, as on a computer that read the two
             # files in order.
             arrival = self._carried_arrival(fingerprint, base.key)
-        alone = (
-            None
-            if arrival is not None
-            else lone_stamp(self._stamps, fingerprint, parts.last.stamps)
-        )
+        alone = None if arrival is not None else lone_stamp(self._stamps, fingerprint, stamps)
         if alone is not None:
             # A file with one valid stamp counts provisionally from it, marked stamp pending,
             # until the second stamp moves it to the later of the two (UC-10 E11.2, D-694).
             fresh = self._settle(
                 replace(base, content=content), records, alone, mark=Dating.ONE_STAMP
             )
-            return fresh + self._release_stamped([read.record for read in records], parts.first.key)
+            return fresh + self._release_stamped([read.record for read in records], carrier)
         if arrival is None:
             # A file without stamps counts provisionally from its time in the store (UC-10
             # E11.1), so it holds its place in its series, and the next file is checked against it
@@ -624,17 +831,19 @@ class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per
                 applied, state=FileState.REJECTED, reason=_STAMPS_CHANGED, arrived_at=arrival
             )
         fresh = self._settle(replace(base, content=content), records, arrival, replaced)
-        return fresh + self._release_stamped([read.record for read in records], parts.first.key)
+        return fresh + self._release_stamped([read.record for read in records], carrier)
 
-    def _refusal_of(self, checked: Checked, stamps: Sequence[str]) -> str | None:
+    def _refusal_of(self, checked: Checked, stamps: Sequence[str], content: bytes) -> str | None:
         """Give why a file that the Rust check read fails, or None when it passes."""
         if not checked.accepted or checked.fingerprint is None:
             return checked.reason
         # A record whose line no longer matches its signed fingerprint makes the whole file an
-        # edited one: no record of it applies (UC-10 E13, D-267). A coordinator's signed
-        # blanking, which the task of blanking builds, is the one change of a line that may
-        # count (D-953).
-        if not all(checked.records_match):
+        # edited one: no record of it applies (UC-10 E13, D-267). A line without its body is the
+        # one change that may count, because a coordinator's act may have taken the body (D-953).
+        # The act may arrive after the copy, so the file then waits for it (``_judge_blanked``).
+        if not all(checked.records_match) and not (
+            self._blankings is not None and _only_blanked(checked, content)
+        ):
             return _EDITED
         if forged_stamps(self._stamps, checked.fingerprint, stamps):
             return _FORGED_STAMP
@@ -723,17 +932,20 @@ class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per
         """Check the next file of the series against this one, when it passed without it.
 
         The next file names the fingerprint of this one in its signed first line, and the check
-        skipped that rule while this file was missing (UC-10 E14.2, D-581). Two events start the
-        check: this file is accepted, or it arrives waiting for its stamps, since such a file
-        already holds its place in the series (UC-10 E11.1). The Rust check runs again with this
-        file's fingerprint, so the rule exists once (D-1046). A next file that fails it is
-        rejected, as on a computer that read the two files in order: an accepted one with its
-        records withdrawn, and a waiting one with the witnesses that it carries (D-908).
+        skipped that rule while this file was missing (UC-10 E14.2, D-581). Three events start the
+        check: this file is accepted, it arrives waiting for its stamps, or it arrives waiting for
+        the act on a blanked record. A file that waits already holds its place in the series
+        (UC-10 E11.1, V7.5). The Rust check runs again with this file's fingerprint, so the rule
+        exists once (D-1046). A next file that fails it is rejected, as on a computer that read the
+        two files in order: an accepted one with its records withdrawn, one that waits for its
+        stamps with the witnesses that it carries (D-908), and one that waits for an act before
+        any record of it counted.
         """
         for successor in self._store.successors_of(file):
             if successor.fingerprint is None or successor.key is None:
                 continue
-            waiting = successor.state is FileState.WAITING_FOR_STAMPS
+            # The row of a file that waits keeps its bytes, and the held files keep the others'.
+            waiting = successor.state is not FileState.ACCEPTED
             content = (
                 successor.content if waiting else self._store.held.content_of(successor.fingerprint)
             )
@@ -819,7 +1031,7 @@ class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per
                 replace(waiting, state=FileState.REJECTED, reason=checked.reason, content=None)
             )
             return 0
-        records = [ReadRecord.read(line) for line in record_lines_of(content)]
+        records = _listed_records_of(content)
         return self._settle(replace(waiting, content=content), records, arrival, mark=mark)
 
 
@@ -827,22 +1039,49 @@ class Incoming:  # pylint: disable=too-many-instance-attributes  # One field per
 class _Parts:
     first: FirstLine
     last: LastLine
-    lines: list[bytes]
 
     @classmethod
     def read(cls, content: bytes) -> "_Parts":
-        """Read the parts of a file that the check and the records need.
+        """Read the signed first line and the last line, which place the file and date it.
 
         Args:
             content: The whole file.
 
         Returns:
-            The first line, the last line and the records' lines.
+            The first line and the last line.
 
         Raises:
             ValueError: When the file is no record file.
         """
-        return cls(first_line_of(content), last_line_of(content), record_lines_of(content))
+        return cls(first_line_of(content), last_line_of(content))
+
+
+def _only_blanked(checked: Checked, content: bytes) -> bool:
+    """Tell whether each line that fails its fingerprint is a record without its body."""
+    pairs = zip(checked.records_match, listed_lines_of(content), strict=True)
+    return all(matches or line.is_blanked for matches, line in pairs)
+
+
+def _lost_texts(content: bytes, held: bytes | None) -> bool:
+    """Tell whether a copy lacks the body of a record that the held copy, if any, still has."""
+    lost = blanked_records_of(content) if held is None else blanked_beyond(content, held)
+    return bool(lost)
+
+
+def _listed_records_of(content: bytes) -> list[ReadRecord]:
+    """Read a file's records, each with the fingerprint that its author signed for it.
+
+    A blanked line no longer gives that fingerprint, so the file's signed list does (D-953).
+    """
+    return [ReadRecord.of(line) for line in listed_lines_of(content)]
+
+
+def _records_in(content: bytes) -> list[Record]:
+    """Read the records of a file that no check passed yet, none from a file that does not read."""
+    try:
+        return [decode_record(line) for line in record_lines_of(content)]
+    except ValueError:
+        return []
 
 
 def _witness_mark(proven: dt.datetime, stamped: dt.datetime) -> Dating | None:

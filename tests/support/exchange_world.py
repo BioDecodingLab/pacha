@@ -51,6 +51,7 @@ from pacha.synchronisation.act_check import ActCheck, ActRefusal, ArrivedAct, Ke
 from pacha.synchronisation.adapters.notaries import NotaryList
 from pacha.synchronisation.adapters.rclone import RcloneStorageProvider
 from pacha.synchronisation.arrival_check import FORMAT_READERS, FormatReaders
+from pacha.synchronisation.blankings import Blankings, StationTexts
 from pacha.synchronisation.bundles import (
     BundledArrivals,
     BundleServices,
@@ -610,6 +611,8 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
         changes: StoreChanges | None = None,
         moves: FieldMoves | None = None,
         readers: FormatReaders = FORMAT_READERS,
+        blanks: bool = False,
+        stations: StationTexts | None = None,
     ) -> Computer:
         """Add a computer with its own folder, key, files and exchange.
 
@@ -654,6 +657,10 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
                 plan's first folder (UC-43 V7.4).
             readers: The formats of the record file that the computer's version of PACHA reads
                 (D-1093); by default those of the version under test.
+            blanks: Whether the computer blanks what the acts of a coordinator name, as the
+                running core does (D-953); ``coordinators`` then says who is one.
+            stations: The protected stations whose fine position a coordinator's computer blanks;
+                None blanks no position (UC-10 V8).
 
         Returns:
             The computer.
@@ -713,6 +720,20 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
             outgoing=folder / "outgoing",
         )
         listing = None if changes is None else KeptListings(own, changes)
+        blankings = None
+        if blanks:
+            assert coordinators is not None  # nosec B101 # Only a coordinator's act blanks.
+            blankings = Blankings(
+                own=own,
+                roles=coordinators,
+                clock=clock,
+                maker=RecordMaker(clock, key),
+                outbox=outbox,
+                bus=bus,
+                kinds={} if kinds is None else kinds,
+                fields=None if moves is None else moves.fields,
+                stations=stations,
+            )
         incoming = Incoming(
             store=store,
             cloud=self.cloud,
@@ -731,6 +752,7 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
             holders=chain,
             coordinators=coordinators,
             bundles=BundledArrivals(own, self.cloud, clock) if bundles else None,
+            blankings=blankings,
         )
         exchange = Exchange(
             computer=this,
@@ -802,6 +824,7 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
             listing=listing,
             third=None if moves is None else moves.third(own, self.cloud, outbox),
             mover=None if moves is None else moves.mover(own, outbox, RecordMaker(clock, key)),
+            blankings=blankings,
             reminder=None
             if clock_error is None or notices is None
             else ClockReminder(clock_error, notices),

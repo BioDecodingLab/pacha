@@ -17,6 +17,7 @@ The steps of E20 and E24 that tell the coordinators about what the check of the 
 uc_10_store, and the steps of E10, the access check, run in uc_10_access; both read the alerts
 through the shell's ``list_notices``. The steps of V4 and E25, which pack and receive the weekly
 bundles, run in uc_10_bundles. The steps of E19, a laptop's clock set back, run in uc_10_clock.
+The steps of V8 and the last ones of E17 run in uc_10_blanking.
 """
 
 import datetime as dt
@@ -36,6 +37,7 @@ from pacha.synchronisation.schedule import ExchangeTimer
 from tests.acceptance.steps.scenario import Step
 from tests.scenario_bindings.synchronisation import (
     uc_10_access,
+    uc_10_blanking,
     uc_10_bundles,
     uc_10_clock,
     uc_10_refusals,
@@ -46,6 +48,10 @@ from tests.scenario_bindings.synchronisation import (
     uc_10_witness,
 )
 from tests.scenario_bindings.synchronisation.uc_10_access import ACCESS_FLOWS, AccessEpisode
+from tests.scenario_bindings.synchronisation.uc_10_blanking import (
+    BLANKING_FLOWS,
+    BlankingEpisode,
+)
 from tests.scenario_bindings.synchronisation.uc_10_bundles import BUNDLE_FLOWS, BundleEpisode
 from tests.scenario_bindings.synchronisation.uc_10_clock import CLOCK_FLOWS, ClockEpisode
 from tests.scenario_bindings.synchronisation.uc_10_refusals import REFUSAL_FLOWS
@@ -81,6 +87,7 @@ _FLOWS: Final = (
     | ACCESS_FLOWS
     | WITNESS_FLOWS
     | BUNDLE_FLOWS
+    | BLANKING_FLOWS
     | CLOCK_FLOWS
 )
 _DAY: Final = START.replace(hour=0, minute=0)
@@ -114,6 +121,10 @@ _FLOWS_WAITING: Final = {
     "main": (
         "Annotation's FieldView.changed_by, still a skeleton, which step 25 reads for the species "
         "that became Final"
+    ),
+    "V7": (
+        "the bin of PACHA and its act that deletes a file, for which the catalog holds no "
+        "operation (D-956)"
     ),
     "V2": (
         "Annotation's FieldView.changed_by, still a skeleton, which get_exchange_report reads "
@@ -164,6 +175,7 @@ class Uc10World:  # pylint: disable=too-many-instance-attributes  # One scenario
         self.update: UpdateEpisode | None = None
         self.store: StoreEpisode | None = None
         self.bundles: BundleEpisode | None = None
+        self.blanking: BlankingEpisode | None = None
         self.access: AccessEpisode | None = None
         self.sent: dict[str, list[Record]] = {}
         self.sent_paths: tuple[str, ...] = ()
@@ -448,7 +460,10 @@ class Uc10World:  # pylint: disable=too-many-instance-attributes  # One scenario
 
     def _the_coordinators_are_told(self, step: Step) -> bool:
         # Flows of two bindings share the step's text, so the flow names the binding.
-        shared = uc_10_refusals.SHARED_THEN if step.flow in REFUSAL_FLOWS else uc_10_store.THEN
+        if step.flow == "E17":
+            shared = uc_10_blanking.E17_THEN
+        else:
+            shared = uc_10_refusals.SHARED_THEN if step.flow in REFUSAL_FLOWS else uc_10_store.THEN
         return shared[step.text](self, step)
 
     def _greta_removes_olgas_expert_role(self, step: Step) -> bool:
@@ -494,6 +509,7 @@ class Uc10World:  # pylint: disable=too-many-instance-attributes  # One scenario
         **uc_10_update.GIVEN,
         **uc_10_store.GIVEN,
         **uc_10_bundles.GIVEN,
+        **uc_10_blanking.GIVEN,
         **uc_10_access.GIVEN,
         **uc_10_status.GIVEN,
         **uc_10_refusals.GIVEN,
@@ -517,6 +533,7 @@ class Uc10World:  # pylint: disable=too-many-instance-attributes  # One scenario
         **uc_10_update.WHEN,
         **uc_10_store.WHEN,
         **uc_10_bundles.WHEN,
+        **uc_10_blanking.WHEN,
         **uc_10_access.WHEN,
         **uc_10_status.WHEN,
         **uc_10_refusals.WHEN,
@@ -551,6 +568,8 @@ class Uc10World:  # pylint: disable=too-many-instance-attributes  # One scenario
         **uc_10_update.THEN,
         **uc_10_store.THEN,
         **uc_10_bundles.THEN,
+        **uc_10_blanking.THEN,
+        **uc_10_blanking.E17_THEN,
         **uc_10_access.THEN,
         **uc_10_status.THEN,
         **uc_10_refusals.THEN,

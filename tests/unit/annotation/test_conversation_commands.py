@@ -506,6 +506,24 @@ def test_an_erasure_drops_the_text_from_the_store_and_tells_the_backups_once(
         assert world.backups.noted == [message]
 
 
+@pytest.mark.parametrize("counted", [True, False], ids=["counted", "refused"])
+def test_an_erasure_says_whether_the_arrival_check_let_its_message_count(
+    tmp_path: Path, *, counted: bool
+) -> None:
+    with PartitionWorld.open(tmp_path / "world") as world:
+        scene = ConversationScene.open(world)
+        message = scene.write(scene.expert)
+        with world.own.transaction() as connection:
+            connection.execute("UPDATE message SET counted = ?", (int(counted),))
+
+        world.service.erase_message_text(scene.coordinator, message, "a phone number")
+
+        ((erasure,),) = [act for act in world.outbox.appended if act[0].type == "MessageErasure"]
+        place = erasure.body["place"]
+        assert isinstance(place, dict)
+        assert place["counted"] is counted
+
+
 def test_a_text_erased_twice_is_refused_and_the_second_call_writes_and_tells_nothing(
     tmp_path: Path,
 ) -> None:

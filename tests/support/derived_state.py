@@ -56,6 +56,7 @@ OWN_PARTS: Final = (
         rows="folder LIKE '%/coordinators/records'",
     ),
     OwnPart(Module.SYNCHRONISATION, "listing_mark", (), "where this computer's listing starts"),
+    OwnPart(Module.SYNCHRONISATION, "unvouched_copy", (), "when this computer first saw the copy"),
     OwnPart(
         Module.SYNCHRONISATION,
         "organisation_folder",

@@ -172,6 +172,32 @@ def _finite(value: JsonValue) -> bool:
     return True
 
 
+RANDOM_VALUE: Final = "random_value"
+"""The key of the random value in the body of a record that a coordinator may blank."""
+_TYPES_WITH_RANDOM_VALUE: Final = frozenset({"Answer", "Message", "Station"})
+_RANDOM_BYTES: Final = 16
+
+
+def with_random_value(record_type: str, body: dict[str, JsonValue]) -> dict[str, JsonValue]:
+    """Give the body of a record that a coordinator may blank a random value of its own.
+
+    A blanked record keeps the fingerprint of its line (D-953). An answer has few possible
+    values, so without the random value anyone could try each one against the fingerprint and
+    learn the text that the act took away (D-987).
+
+    Args:
+        record_type: The record's type.
+        body: The record's content.
+
+    Returns:
+        The body with 128 random bits under ``RANDOM_VALUE``, or the body itself for any other
+        type.
+    """
+    if record_type not in _TYPES_WITH_RANDOM_VALUE:
+        return body
+    return {**body, RANDOM_VALUE: secrets.token_hex(_RANDOM_BYTES)}
+
+
 def encode_record(record: Record) -> bytes:
     """Write a record's envelope as its line of a record file, without the line end.
 
@@ -378,5 +404,5 @@ def make_record(  # noqa: PLR0913  # The same reason: the envelope has eight fie
         key=key,
         time=time,
         superseded_record=superseded_record,
-        body=body,
+        body=with_random_value(record_type, body),
     )

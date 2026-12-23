@@ -540,7 +540,9 @@ def _about_herself(record: Record, holder_of: Callable[[ComputerKeyId], PersonId
 
 def _readable(record: Record) -> bool:
     model = _CHECKED_BODIES.get(record.type)
-    if model is None:
+    # A blanked answer copy holds no line to check and gives no answer, so it is no false copy
+    # (D-953). A copy that its author wrote without a body gives no answer either.
+    if model is None or (record.type == ANSWER_COPY and not record.body):
         return True
     try:
         records.read_body(model, record)

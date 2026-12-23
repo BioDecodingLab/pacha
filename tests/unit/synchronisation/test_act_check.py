@@ -510,19 +510,16 @@ def _access_removal_by_iker(role: Role) -> list[ArrivedAct]:
         accesses=(removed_link(FolderKind.SHARED_FOLDER),),
         sharing_turned_off=(),
     )
+    return _act_by_iker(role, records.FOLDER_ACCESS_REMOVAL, removal.model_dump(mode="json"))
+
+
+def _act_by_iker(role: Role, kind: str, body: dict[str, JsonValue]) -> list[ArrivedAct]:
+    """Arrange a founding, Iker's one role and then a record of his."""
     made = [
         *_founded(),
         (_STEPS["iker signs up"](), 1),
         (_grant(_OLGA, _OLGA_KEY.key, _IKER, role), 2),
-        (
-            _record(
-                records.FOLDER_ACCESS_REMOVAL,
-                _IKER,
-                _IKER_KEY.key,
-                removal.model_dump(mode="json"),
-            ),
-            3,
-        ),
+        (_record(kind, _IKER, _IKER_KEY.key, body), 3),
     ]
     return _arrivals(made)
 
@@ -533,6 +530,19 @@ def test_a_record_of_removed_accesses_counts_only_from_a_coordinator(role: Role)
 
     refused = "its author held no role that allows it when it arrived"
     assert reasons[-1] == (None if role is Role.COORDINATOR else refused)
+
+
+@pytest.mark.parametrize("role", sorted(Role))
+def test_a_blanking_of_records_counts_only_from_a_coordinator(role: Role) -> None:
+    reasons = _reasons(_act_by_iker(role, "RecordBlanking", {"records": [str(uuid.uuid4())]}))
+
+    refused = "its author held no role that allows it when it arrived"
+    assert reasons[-1] == (None if role is Role.COORDINATOR else refused)
+
+
+def test_an_answer_copy_without_its_body_is_no_false_copy() -> None:
+    # A blanking takes the body, and the record keeps its place in the history (D-953).
+    assert _reasons(_act_by_iker(Role.COORDINATOR, "AnswerCopy", {}))[-1] is None
 
 
 def _commitment_by_iker(role: Role) -> list[ArrivedAct]:

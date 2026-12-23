@@ -8,6 +8,7 @@ rule in every state of the store.
 import datetime as dt
 import importlib
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 from hypothesis import given
@@ -16,8 +17,8 @@ from pydantic import JsonValue
 
 from pacha.local_api.operations import catalog_operations
 from pacha.shared_kernel.dtos import PersonChanges
-from pacha.shared_kernel.enumerations import PersonStatus, Role, StoreWrites
-from pacha.shared_kernel.identifiers import ComputerKeyId
+from pacha.shared_kernel.enumerations import FieldReaders, PersonStatus, Role, StoreWrites
+from pacha.shared_kernel.identifiers import ComputerKeyId, RecordId
 from pacha.shared_kernel.records import Record, make_record
 from pacha.synchronisation.adapters.store_replies import STORE_REPLIES, StoreReply, error_of
 from pacha.synchronisation.ports import (
@@ -97,13 +98,27 @@ def test_a_change_of_a_person_goes_into_the_reserve_only_when_it_removes_roles_o
     )
 
 
+@pytest.mark.parametrize("writes", NOT_ACCEPTED)
+def test_a_restriction_goes_into_the_reserve_only_when_it_blanks_the_earlier_answers(
+    writes: StoreWrites,
+) -> None:
+    refused = [
+        refuses_while(writes, "restrict_observation_field", {"blank_answers": blanks})
+        for blanks in (True, False)
+    ]
+
+    assert refused == [False, True]
+
+
 @given(operation=st.sampled_from(OPERATIONS), writes=st.sampled_from(StoreWrites))
 def test_a_store_that_takes_no_write_refuses_exactly_the_commands_outside_the_table(
     operation: str, writes: StoreWrites
 ) -> None:
     refused = refuses_while(writes, operation, {})
 
-    outside = operation not in STORE_ACTS or operation == "update_person"
+    # These two commands go into the reserve only for some values of their parameters.
+    conditional = {"update_person", "restrict_observation_field"}
+    outside = operation not in STORE_ACTS or operation in conditional
     assert refused == (writes is not StoreWrites.ACCEPTED and not is_query(operation) and outside)
 
 
@@ -133,7 +148,22 @@ def test_only_the_records_of_security_and_privacy_acts_go_into_the_reserve() -> 
     assert goes_into_reserve(_record("RoleGrant", removed_at=NOW.isoformat()))
     assert not goes_into_reserve(_record("RoleGrant", removed_at=None))
     assert not goes_into_reserve(_record("Person", status=PersonStatus.ACTIVE.value))
+    assert goes_into_reserve(_record("RecordBlanking"))
+    assert goes_into_reserve(_record("Answer", blanked=True))
+    assert goes_into_reserve(_record("AnswerCopy"))
     assert not goes_into_reserve(_record("Answer"))
+
+
+def test_the_records_that_a_blanking_needs_go_into_the_reserve_with_it() -> None:
+    coordinators, everyone = FieldReaders.COORDINATORS_ONLY, FieldReaders.EVERY_MEMBER
+    replacement = _record("Station").model_copy(update={"superseded_record": RecordId(uuid4())})
+
+    assert goes_into_reserve(_record("ObservationField", readers=coordinators.value))
+    assert goes_into_reserve(_record("FieldConsensusSetting"))
+    assert goes_into_reserve(replacement)
+    assert not goes_into_reserve(_record("ObservationField", readers=everyone.value))
+    assert not goes_into_reserve(_record("ObservationField", deleted=True))
+    assert not goes_into_reserve(_record("Station"))
 
 
 @pytest.mark.parametrize(

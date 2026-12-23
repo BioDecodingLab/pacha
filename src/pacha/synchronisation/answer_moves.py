@@ -339,6 +339,7 @@ _CARRIED_LACKING: Final = (
     " JOIN record AS copy ON copy.id = carried.copy AND copy.verdict = ?1"
     " WHERE json_extract(carried.body, '$.field') = ?2"
     " AND NOT EXISTS (SELECT 1 FROM record AS original WHERE original.id = carried.identifier"
+    " AND original.line NOT IN (SELECT line FROM blanked_record)"
     " AND original.id NOT IN (SELECT value FROM json_each(?4)))"
     " AND NOT EXISTS (SELECT 1 FROM carried_answer AS other"
     " JOIN record AS twin ON twin.id = other.copy AND twin.verdict = ?1"
@@ -354,6 +355,9 @@ _NOTE_COPIED: Final = "INSERT INTO copied_answer (line, folder) VALUES (?, ?)"
 
 class MovedFields(FieldVersionsSource, Protocol):
     """What the move reads of Annotation's fields, as its ``FieldView`` gives it (C12 of D-1066)."""
+
+    def readers_of(self, field: ObservationFieldId) -> FieldReaders | None:
+        """Name who may read a field's answers now, or None for a field not held here."""
 
     def has_reached(self, arrival: ArrivalKey, history: ArrivedRecords) -> bool:
         """Tell whether Annotation handled every record that arrived up to a place in the history.
