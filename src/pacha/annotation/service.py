@@ -249,14 +249,17 @@ from pacha.annotation.guide import guide_parts
 from pacha.annotation.identifying_reads import IdentifyingReads, IndividualAnswerRow
 from pacha.annotation.individual_reads import HELD_BY_MERGES, IndividualReads, KnownIndividual
 from pacha.annotation.job_values import job_values
+from pacha.annotation.kind_reads import read_answers_on_final_fields
 from pacha.annotation.merges import individual_kept
 from pacha.annotation.offers import (
     Candidate,
+    JudgedAnswer,
     KindScores,
     OfferedBatch,
     OfferTimes,
     TimedSequence,
     UnfinishedAssignment,
+    answer_matches,
     expected_duration,
     held_here,
     is_batch_with_proposals,
@@ -6559,7 +6562,8 @@ class Annotation:
         # recommends; the recommendation follows UC-01 for the annotation batches (D-414).
         times = self._sequence_times(member)
         picked = recommend(
-            [self._summarise_offer(b, member, times).candidate for b in annotation], KindScores()
+            [self._summarise_offer(b, member, times).candidate for b in annotation],
+            self._kind_scores(member),
         )
         return WhatToStart(
             batches_on_offer=len(annotation) + len(review),
@@ -8580,9 +8584,7 @@ class Annotation:
                 with_proposals=offered.offer.carries_proposals,
             )
         ]
-        # No stored value tells which value each field took when it became Final, so the kind she
-        # answers best stays unknown and the second criterion never decides (UC-01 main.2).
-        picked = recommend([offered.candidate for offered in shown], KindScores())
+        picked = recommend([offered.candidate for offered in shown], self._kind_scores(annotator))
         return [
             offered.offer.model_copy(update={"recommended_by": picked.criterion})
             if picked is not None and offered.offer.batch == picked.batch
@@ -12302,6 +12304,30 @@ class Annotation:
             for author, sequence, taken in rows
         ]
         return offer_times(timed, person)
+
+    def _kind_scores(self, person: PersonId) -> KindScores:
+        """Score how well the person answers day and night sequences (UC-01 main.2, D-414).
+
+        A sequence counts as a night sequence by the rule of a night batch over its own media:
+        more than half of the media with a known time were taken at night (UC-01 V3.1).
+
+        Steps that call it: list_offered_batches 3 and get_what_to_start 3.
+
+        Args:
+            person: The person who asks.
+
+        Returns:
+            Her share of matching answers on Final fields of each kind, with the counts.
+        """
+        answers = read_answers_on_final_fields(self._own.connection, person)
+        facts = self._reads.facts_of({a.sequence for a in answers})
+        return KindScores.of(
+            JudgedAnswer(
+                night=is_night_batch(night_share([facts[a.sequence]])),
+                matched=answer_matches(a.given, a.outcome),
+            )
+            for a in answers
+        )
 
     def _review_offer(self, a_batch: Batch, expert: PersonId, roles: set[Role]) -> ReviewBatchOffer:
         """Describe an offered review batch for the expert (UC-01 V1.2).

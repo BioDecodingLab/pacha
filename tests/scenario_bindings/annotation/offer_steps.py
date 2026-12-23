@@ -131,7 +131,7 @@ class OfferSteps:  # pylint: disable=too-many-instance-attributes  # One scenari
                 ),
                 self._timed,
             ),
-            (r"too few of Nadia's answers lie on Final fields .*", _nothing),
+            (r"too few of Nadia's answers lie on Final fields .*", self._few_on_final_fields),
             (
                 (
                     rf"batch {_CODE} has (?P<count>\d+) sequences left for Nadia,"
@@ -194,6 +194,13 @@ class OfferSteps:  # pylint: disable=too-many-instance-attributes  # One scenari
             seconds=int(found["seconds"]),
             proposals=found["kind"] == "with",
         )
+
+    def _few_on_final_fields(self, _: re.Match[str]) -> None:
+        # 29 answers of each kind stay one short of the 30 that PACHA needs to compare her day
+        # results with her night results (UC-01 main.2).
+        nadia = self.person("Nadia")
+        self.offers.judged(nadia, count=29, night=False, matched=29)
+        self.offers.judged(nadia, count=29, night=True, matched=0)
 
     def _sized_batch(self, found: re.Match[str]) -> None:
         self.batches[found["code"]] = self.offers.batch(

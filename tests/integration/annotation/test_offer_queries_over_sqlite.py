@@ -7,20 +7,25 @@ batches whose media lie here in full (UC-01 V1.1, D-1120).
 """
 
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Final
 
 from pacha.media.adapters import MEDIA_STORE_FOLDER
 from pacha.shared_kernel.enumerations import (
     AssignmentKind,
     AssignmentState,
     BatchFilter,
+    RecommendationCriterion,
     Role,
     TakeResult,
 )
 from pacha.shared_kernel.files import Module
-from pacha.shared_kernel.identifiers import SequenceId
+from pacha.shared_kernel.identifiers import PersonId, SequenceId
 from pacha.shared_kernel.views import BatchView, DeploymentView, MediaView, OwnerFile
 from tests.support.annotation import PartitionWorld
+from tests.support.answers import given_value
+from tests.support.consensus import FoundedBatch, land_waiting, open_track, record_track, take_batch
 from tests.support.module_files import ModuleFiles
 from tests.support.offer_scene import OfferScene
 from tests.support.take import Scene
@@ -105,3 +110,77 @@ def test_the_review_list_reads_which_batches_lie_here_from_media_s_file_and_stor
     assert [o.batch for o in here] == [whole.batch]
     assert {o.batch for o in everywhere} == {whole.batch, part.batch, absent.batch}
     assert view.local_size(part.batch) == 900_000_000
+
+
+_PER_KIND: Final = 30
+"""Her answers of each kind that the second criterion needs (UC-01 main.2)."""
+
+
+@dataclass(frozen=True)
+class _Round:
+    """Thirty sequences of one kind, with what she and the others answer on each.
+
+    Attributes:
+        night: Whether the sequences were taken at night.
+        hers: The observation type that she names, in Spanish.
+        theirs: The observation type that each other annotator names.
+        others: How many other annotators take the batch.
+    """
+
+    night: bool
+    hers: str
+    theirs: str
+    others: int
+
+
+def _answer_thirty(
+    world: PartitionWorld, batch: FoundedBatch, person: PersonId, turn: _Round
+) -> None:
+    """Let her and the others answer the sequences of a round, land them and end her batch."""
+    scene = OfferScene(Scene(world))
+    observation_field, values = batch.kinds
+    offer = scene.scene.annotation_batch(sequences=_PER_KIND, founded=(observation_field,))
+    scene.describe(offer.sequences, night=turn.night)
+    world.media.sizes[offer.batch] = 1_000
+    tracks = [open_track(world, s, (observation_field,)) for s in offer.sequences]
+    others = [take_batch(world, offer) for _ in range(turn.others)]
+    voters = [take_batch(world, offer, person), *others]
+    land_waiting(world)
+    for sequence, track in zip(offer.sequences, tracks, strict=True):
+        for voter in voters:
+            name = turn.hers if voter.person == person else turn.theirs
+            record_track(
+                world, voter, sequence, track, given_value(observation_field, str(values[name]))
+            )
+    world.service.end_batch(person, voters[0].assignment)
+    land_waiting(world)
+
+
+def test_the_answers_that_arrive_give_her_the_scores_that_pick_the_day_batch(
+    tmp_path: Path,
+) -> None:
+    # Arrange: two other annotators agree with her on 30 day sequences, so each field becomes
+    # Final as she answered. Four others outvote her on 30 night sequences.
+    with PartitionWorld.open(tmp_path) as world:
+        batch = FoundedBatch.found(world)
+        ada = world.people.give(PersonId(uuid.uuid4()), Role.ANNOTATOR)
+        _answer_thirty(
+            world, batch, ada, _Round(night=False, hers="Animal", theirs="Animal", others=2)
+        )
+        _answer_thirty(
+            world, batch, ada, _Round(night=True, hers="Persona", theirs="Animal", others=4)
+        )
+        scene = OfferScene(Scene(world))
+        # The founding's batch of one sequence is the night batch on offer, so it takes her less
+        # time than the day batch of five.
+        scene.describe(batch.offer.sequences, night=True)
+        day = scene.batch(sequences=5)
+        # Act.
+        shown = world.service.list_offered_batches(ada, BatchFilter.ALL)
+        final = world.rows("SELECT count(*) FROM field_of_a_sequence WHERE state = 'Final'")
+    # Assert: the day batch wins by the kind she answers best, against the shorter night batch.
+    assert final == [(2 * _PER_KIND,)]
+    assert {o.batch: o.recommended_by for o in shown} == {
+        day.batch: RecommendationCriterion.BEST_KIND,
+        batch.offer.batch: None,
+    }

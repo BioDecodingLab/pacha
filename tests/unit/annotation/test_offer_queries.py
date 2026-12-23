@@ -4,33 +4,45 @@ Each test cuts its batches through the coordinator's commands in a module of its
 later tasks write, calls one query and reads its result (UC-01).
 """
 
+import dataclasses
 import datetime as dt
 import json
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Final
 
 import pytest
 
-from pacha.annotation.domain import ROOM_FLOOR_BYTES
+from pacha.annotation.consensus.ranks import FinalRank
+from pacha.annotation.consensus.taxa import SpeciesList, Taxon, taxon_named
+from pacha.annotation.domain import ROOM_FLOOR_BYTES, MediumFacts
 from pacha.annotation.errors import AssignmentStillOpen
+from pacha.annotation.kind_reads import read_answers_on_final_fields
+from pacha.annotation.offers import FinalOutcome, FinalTaxa, GivenAnswer, answer_matches
 from pacha.shared_kernel.enumerations import (
+    AnswerKind,
     AssignmentKind,
     AssignmentState,
     BatchFilter,
     BatchKind,
+    FieldKind,
     FieldReaders,
+    FileState,
+    FinalKind,
     PersonStatus,
     RecommendationCriterion,
     ReviewReason,
     Role,
     TakeResult,
+    TaxonRank,
 )
 from pacha.shared_kernel.errors import UnknownIdentifierError
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
     BatchId,
     DeploymentId,
+    FieldValueId,
     ObservationFieldId,
     PartitionLockId,
     PersonId,
@@ -39,8 +51,8 @@ from pacha.shared_kernel.identifiers import (
 from pacha.shared_kernel.records import Verdict, new_record_id
 from pacha.shared_kernel.values import PersonReading
 from tests.support.annotation import PartitionWorld, station_scope
-from tests.support.offer_scene import MEDIA_BYTES, OfferScene
-from tests.support.take import Scene
+from tests.support.offer_scene import ANOTHER, MEDIA_BYTES, NAMED, FinalSeed, OfferScene
+from tests.support.take import Offer, Scene
 
 _ELEVEN_MINUTES = dt.timedelta(minutes=11)
 """Longer than a partition lock holds without its holder's mark (D-904)."""
@@ -649,3 +661,287 @@ def test_the_room_check_of_an_unknown_batch_is_a_broken_precondition(scene: Offe
     scene.batch()
     with pytest.raises(UnknownIdentifierError):
         scene.scene.world.service.get_room_check(ada, BatchId(uuid.uuid4()))
+
+
+_TIGRINUS: Final = FieldValueId(uuid.UUID(int=81))
+_CONCOLOR: Final = FieldValueId(uuid.UUID(int=82))
+_LEOPARDUS: Final = FieldValueId(uuid.UUID(int=83))
+_CATS: Final = {
+    _TIGRINUS: ("Leopardus tigrinus", TaxonRank.SPECIES),
+    _CONCOLOR: ("Puma concolor", TaxonRank.SPECIES),
+    _LEOPARDUS: ("Leopardus", TaxonRank.GENUS),
+}
+
+
+def _matched(scene: OfferScene, person: PersonId) -> list[bool]:
+    """Judge her answers on the Final fields as the offer does."""
+    connection = scene.scene.world.own.connection
+    return [
+        answer_matches(each.given, each.outcome)
+        for each in read_answers_on_final_fields(connection, person)
+    ]
+
+
+def _value(*values: FieldValueId) -> GivenAnswer:
+    return GivenAnswer(AnswerKind.VALUE, frozenset(values))
+
+
+def _final(*values: FieldValueId) -> FinalOutcome:
+    return FinalOutcome(FinalKind.VALUE, frozenset(values))
+
+
+@pytest.mark.parametrize(
+    ("given", "outcome", "expected"),
+    [
+        (_value(NAMED), _final(NAMED), True),
+        (_value(NAMED), _final(ANOTHER), False),
+        (_value(NAMED, ANOTHER), _final(NAMED, ANOTHER), True),
+        (_value(NAMED), _final(NAMED, ANOTHER), False),
+        (_value(NAMED, ANOTHER), _final(NAMED), False),
+        (
+            GivenAnswer(AnswerKind.VALUE, number=3.0),
+            FinalOutcome(FinalKind.VALUE, number=3.0),
+            True,
+        ),
+        (
+            GivenAnswer(AnswerKind.VALUE, number=4.0),
+            FinalOutcome(FinalKind.VALUE, number=3.0),
+            False,
+        ),
+        (
+            GivenAnswer(AnswerKind.NOT_VISIBLE),
+            FinalOutcome(FinalKind.NOT_VISIBLE),
+            True,
+        ),
+        (_value(NAMED), FinalOutcome(FinalKind.NOT_VISIBLE), False),
+        (GivenAnswer(AnswerKind.NOT_VISIBLE), _final(NAMED), False),
+        (GivenAnswer(AnswerKind.UNKNOWN), FinalOutcome(FinalKind.UNKNOWN), True),
+        (GivenAnswer(AnswerKind.UNKNOWN), FinalOutcome(FinalKind.NOT_VISIBLE), False),
+    ],
+)
+def test_an_answer_matches_when_it_names_what_the_final_field_took(
+    scene: OfferScene, given: GivenAnswer, outcome: FinalOutcome, *, expected: bool
+) -> None:
+    ada = _annotator(scene)
+    scene.final_answer(ada, given, outcome)
+    assert _matched(scene, ada) == [expected]
+
+
+@pytest.mark.parametrize(
+    ("named", "settled", "expected"),
+    [
+        (_TIGRINUS, TaxonRank.GENUS, True),
+        (_CONCOLOR, TaxonRank.GENUS, False),
+        (_LEOPARDUS, TaxonRank.SPECIES, True),
+        (_CONCOLOR, TaxonRank.SPECIES, False),
+    ],
+)
+def test_a_species_answer_matches_at_the_coarser_of_its_rank_and_the_final_rank(
+    scene: OfferScene, named: FieldValueId, settled: TaxonRank, *, expected: bool
+) -> None:
+    # The field is Final at the genus Leopardus or at Leopardus tigrinus, with every rank above
+    # it, so a Puma agrees with neither, although all three share the family Felidae (D-293).
+    ada = _annotator(scene)
+    genus = (
+        FinalRank(TaxonRank.GENUS, taxon_named(TaxonRank.GENUS, "Leopardus"), _LEOPARDUS),
+        FinalRank(TaxonRank.FAMILY, taxon_named(TaxonRank.FAMILY, "Felidae"), None),
+    )
+    species = (FinalRank(TaxonRank.SPECIES, Taxon(str(_TIGRINUS)), _TIGRINUS), *genus)
+    ranks = genus if settled is TaxonRank.GENUS else species
+    seeded = scene.final_answer(
+        ada,
+        _value(named),
+        FinalOutcome(FinalKind.VALUE, taxa=FinalTaxa(SpeciesList(), ranks)),
+    )
+    scene.give_species(seeded.field, _CATS, family="Felidae")
+    assert _matched(scene, ada) == [expected]
+
+
+@pytest.mark.parametrize(
+    ("added_at", "expected"),
+    [("2030-01-01T09:00:00.000000+00:00", False), ("2030-01-08T09:00:00.000000+00:00", True)],
+)
+def test_a_value_that_joined_the_list_after_she_answered_stays_out_of_her_match(
+    scene: OfferScene, added_at: str, *, expected: bool
+) -> None:
+    # She answered on 7 January and named one of the two values that the field took. She misses
+    # the other only when it was in the list by then (D-886).
+    ada = _annotator(scene)
+    seeded = scene.final_answer(ada, _value(NAMED), _final(NAMED, ANOTHER))
+    scene.give_values(seeded.field, {NAMED: "Camina"})
+    scene.give_values(seeded.field, {ANOTHER: "Olfatea"}, added_at=added_at)
+    assert _matched(scene, ada) == [expected]
+
+
+def test_each_final_field_of_a_sequence_counts_on_its_own(scene: OfferScene) -> None:
+    ada = _annotator(scene)
+    first = scene.final_answer(ada, _value(NAMED), _final(NAMED))
+    scene.final_answer(ada, _value(NAMED), _final(ANOTHER), sequence=first.sequence)
+    assert sorted(_matched(scene, ada)) == [False, True]
+
+
+def _update(scene: OfferScene, statement: str, *parameters: object) -> None:
+    with scene.scene.world.own.transaction() as connection:
+        connection.execute(statement, parameters)
+
+
+def test_only_her_standing_answers_on_final_fields_count(scene: OfferScene) -> None:
+    ada, bea = _annotator(scene), _annotator(scene, "Bea")
+
+    def seeded(person: PersonId) -> FinalSeed:
+        return scene.final_answer(person, _value(NAMED), _final(NAMED))
+
+    kept, reopened, superseded, discarded, individual, _ = (
+        seeded(ada),
+        seeded(ada),
+        seeded(ada),
+        seeded(ada),
+        seeded(ada),
+        seeded(bea),
+    )
+    _update(
+        scene,
+        "UPDATE field_of_a_sequence SET state = 'Open' WHERE sequence = ?",
+        str(reopened.sequence),
+    )
+    _update(scene, "UPDATE answer SET state = 'Superseded' WHERE id = ?", superseded.answer)
+    scene.scene.seed_discard(discarded.answer)
+    _update(
+        scene,
+        "UPDATE observation_field SET kind = ? WHERE id = ?",
+        FieldKind.INDIVIDUAL.value,
+        str(individual.field),
+    )
+    read = read_answers_on_final_fields(scene.scene.world.own.connection, ada)
+    assert [each.sequence for each in read] == [kept.sequence]
+
+
+@pytest.mark.parametrize(
+    ("first_counts", "expected"),
+    [
+        # Her newer answer that does not count replaces nothing, so the counted one stands.
+        (True, True),
+        # While neither counts, her newer answer is the one.
+        (False, False),
+    ],
+)
+def test_one_answer_counts_for_each_field(
+    scene: OfferScene, *, first_counts: bool, expected: bool
+) -> None:
+    ada = _annotator(scene)
+    first = scene.final_answer(ada, _value(NAMED), _final(NAMED))
+    # The newer answer takes the smallest identifier, so that only its time places it last.
+    newer = scene.scene.seed_answer(ada, first.sequence, first.field, identifier=uuid.UUID(int=1))
+    _update(scene, "UPDATE answer SET counted = 0 WHERE id = ?", newer)
+    _update(scene, "UPDATE answer SET counted = ? WHERE id = ?", int(first_counts), first.answer)
+    _update(
+        scene,
+        "UPDATE observation SET classification_timestamp = ? WHERE id = ?",
+        "2030-01-08T09:30:00.000000+00:00",
+        newer,
+    )
+    _update(
+        scene,
+        "INSERT INTO observation_values (observation, field_value) VALUES (?, ?)",
+        newer,
+        str(ANOTHER),
+    )
+    assert _matched(scene, ada) == [expected]
+
+
+def _day_and_night_batches(scene: OfferScene, person: PersonId) -> tuple[Offer, Offer]:
+    """Cut two batches that the shortest time alone would order: the day batch, then the night.
+
+    She takes 10 seconds on a sequence, so the day batch of 2 sequences takes her less time than
+    the night batch of 5.
+    """
+    scene.timed(person, count=30, seconds=10, proposals=False)
+    return scene.batch(sequences=2), scene.batch(sequences=5, night=True)
+
+
+def _recommended(
+    scene: OfferScene, person: PersonId
+) -> dict[BatchId, RecommendationCriterion | None]:
+    shown = scene.scene.world.service.list_offered_batches(person, BatchFilter.ALL)
+    return {offer.batch: offer.recommended_by for offer in shown}
+
+
+@pytest.mark.parametrize(
+    ("day_answers", "night_answers", "counts"),
+    [(30, 29, False), (29, 30, False), (30, 30, True)],
+)
+def test_the_kind_she_answers_best_counts_from_her_thirtieth_answer_of_each_kind(
+    scene: OfferScene, day_answers: int, night_answers: int, *, counts: bool
+) -> None:
+    ada = _annotator(scene)
+    day, night = _day_and_night_batches(scene, ada)
+    scene.judged(ada, count=day_answers, night=False, matched=0)
+    scene.judged(ada, count=night_answers, night=True, matched=night_answers)
+    assert _recommended(scene, ada) == (
+        {day.batch: None, night.batch: RecommendationCriterion.BEST_KIND}
+        if counts
+        else {day.batch: RecommendationCriterion.SHORTEST_TIME, night.batch: None}
+    )
+
+
+def test_equal_shares_leave_the_recommendation_to_the_shortest_time(scene: OfferScene) -> None:
+    ada = _annotator(scene)
+    day, night = _day_and_night_batches(scene, ada)
+    scene.judged(ada, count=30, night=False, matched=15)
+    scene.judged(ada, count=40, night=True, matched=20)
+    assert _recommended(scene, ada) == {
+        day.batch: RecommendationCriterion.SHORTEST_TIME,
+        night.batch: None,
+    }
+
+
+def test_a_higher_priority_wins_over_the_kind_she_answers_best(scene: OfferScene) -> None:
+    ada = _annotator(scene)
+    day, night = _day_and_night_batches(scene, ada)
+    scene.judged(ada, count=30, night=False, matched=0)
+    scene.judged(ada, count=30, night=True, matched=30)
+    for priority, offer in enumerate((day, night), start=1):
+        _update(
+            scene,
+            "UPDATE annotation_batch SET priority = ? WHERE id = ?",
+            priority,
+            str(offer.batch),
+        )
+    assert _recommended(scene, ada) == {
+        day.batch: RecommendationCriterion.HIGHEST_PRIORITY,
+        night.batch: None,
+    }
+
+
+def test_what_to_start_recommends_the_batch_of_the_kind_she_answers_best(
+    scene: OfferScene,
+) -> None:
+    ada = _annotator(scene)
+    _, night = _day_and_night_batches(scene, ada)
+    scene.judged(ada, count=30, night=False, matched=0)
+    scene.judged(ada, count=30, night=True, matched=30)
+    assert scene.scene.world.service.get_what_to_start(ada).recommended == night.batch
+
+
+@pytest.mark.parametrize(
+    ("night_media", "night_sequence"),
+    [((False, True), False), ((False, True, True), True), ((None, None), False)],
+)
+def test_a_sequence_is_a_night_sequence_when_more_than_half_of_its_media_are_night(
+    scene: OfferScene, night_media: tuple[bool | None, ...], *, night_sequence: bool
+) -> None:
+    # Her 30 answers on sequences with these media match, and her 30 on sequences of the other
+    # kind miss, so PACHA recommends the batch of the kind that the first sequences count as. A
+    # medium without a known time counts for neither kind, so such a sequence is a day one.
+    ada = _annotator(scene)
+    day, night = _day_and_night_batches(scene, ada)
+    for _ in range(30):
+        seeded = scene.final_answer(ada, _value(NAMED), _final(NAMED))
+        facts = scene.scene.world.reads.facts
+        facts[seeded.sequence] = dataclasses.replace(
+            facts[seeded.sequence],
+            media=tuple(MediumFacts(FileState.AVAILABLE, is_night) for is_night in night_media),
+        )
+    scene.judged(ada, count=30, night=not night_sequence, matched=0)
+    best = night if night_sequence else day
+    assert _recommended(scene, ada)[best.batch] is RecommendationCriterion.BEST_KIND
