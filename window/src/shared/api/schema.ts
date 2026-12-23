@@ -13004,6 +13004,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/synchronisation/get_storage_client": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Returns the organisation's client in force, with its storage and its secret's expiry day.
+         * @description Describe the input for the OpenAPI document; the route's own handler answers.
+         */
+        post: operations["get_storage_client"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/synchronisation/get_storage_facts": {
         parameters: {
             query?: never;
@@ -17133,8 +17153,8 @@ export interface components {
          * ClientAudience
          * @description The values that AudienceOption.audience takes.
          *
-         *     The same values serve StorageClient.audience and the argument audience of
-         *     list_client_guide_steps.
+         *     The same values serve ClientInForce.audience, StorageClient.audience and the argument audience
+         *     of list_client_guide_steps.
          * @enum {string}
          */
         ClientAudience: "Internal" | "External";
@@ -17159,6 +17179,18 @@ export interface components {
             instruction: string;
             /** Page */
             page: string;
+        };
+        /**
+         * ClientInForce
+         * @description Holds the organisation's client in force, which get_storage_client returns.
+         */
+        ClientInForce: {
+            audience: components["schemas"]["ClientAudience"] | null;
+            /** Client Id */
+            client_id: string;
+            /** Secret Expiry */
+            secret_expiry: string | null;
+            storage: components["schemas"]["StorageKind"];
         };
         /**
          * ClientProblem
@@ -25020,6 +25052,14 @@ export interface components {
              * @constant
              */
             exception: "ComputerLoginInUse";
+        };
+        /** GetStorageClientInput */
+        GetStorageClientInput: {
+            /**
+             * Coordinator
+             * Format: uuid
+             */
+            coordinator: string;
         };
         /** GetStorageFactsInput */
         GetStorageFactsInput: {
@@ -35172,10 +35212,10 @@ export interface components {
         };
         /**
          * StorageKind
-         * @description The values that StorageAccess.storage takes.
+         * @description The values that ClientInForce.storage takes.
          *
-         *     The same values serve StorageFacts.storage, the argument storage of get_access_reach, the
-         *     argument storage of get_client_check, the argument storage of get_connection_state and 4 more.
+         *     The same values serve StorageAccess.storage, StorageFacts.storage, the argument storage of
+         *     get_access_reach, the argument storage of get_client_check and 5 more.
          * @enum {string}
          */
         StorageKind: "GoogleDrive" | "OneDrive" | "NetworkDrive";
@@ -90591,6 +90631,84 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["GetStorageAccountRefusal"];
+                };
+            };
+            /** @description The input is not valid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InputRefusal"];
+                };
+            };
+            /** @description The result broke its type. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoreFault"];
+                };
+            };
+            /** @description No task built it yet. */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotBuiltRefusal"];
+                };
+            };
+            /** @description The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+        };
+    };
+    get_storage_client: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GetStorageClientInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClientInForce"] | null;
+                };
+            };
+            /** @description The act is outside a role. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoleRefusal"];
+                };
+            };
+            /** @description The input names nothing. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnknownIdentifierRefusal"];
                 };
             };
             /** @description The input is not valid. */

@@ -14,6 +14,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from pacha.shared_kernel.dtos import SharedFolder
+from pacha.shared_kernel.enumerations import StorageKind
 from pacha.shared_kernel.identifiers import PersonId, StoragePlaceId
 from pacha.synchronisation.adapters.organisation_folder import KeptOrganisationFolder
 from pacha.synchronisation.adapters.rclone import RcloneStorageProvider
@@ -26,6 +27,7 @@ from tests.support.records import signer_for_test
 from tests.support.synchronisation import FakeCloudStore, FakeOrganisationFolders
 
 _PLACE: Final = StoragePlaceId("mnt/office/Proyectos")
+_STORAGE: Final = StorageKind.NETWORK_DRIVE
 _NAME: Final = "Invented Cloud Forest Group"
 _ROOT: Final = "mnt/office/Proyectos/PACHA · Invented Cloud Forest Group"
 _SHARED: Final = SharedFolder(folder=f"{_ROOT}/shared", shared_by="Marta Q.")
@@ -47,14 +49,14 @@ def test_nothing_is_kept_before_a_founding_or_a_sign_up(kept: OrganisationFolder
 
 
 def test_a_kept_path_replaces_the_one_before(kept: OrganisationFolderStore) -> None:
-    kept.keep("a/PACHA · First")
-    kept.keep(_ROOT)
+    kept.keep("a/PACHA · First", StorageKind.GOOGLE_DRIVE)
+    kept.keep(_ROOT, _STORAGE)
 
     assert kept.last() == _ROOT
 
 
 def test_a_forgotten_path_leaves_nothing_kept(kept: OrganisationFolderStore) -> None:
-    kept.keep(_ROOT)
+    kept.keep(_ROOT, _STORAGE)
     kept.forget()
 
     assert kept.last() is None
@@ -62,7 +64,7 @@ def test_a_forgotten_path_leaves_nothing_kept(kept: OrganisationFolderStore) -> 
 
 def test_the_file_keeps_the_path_across_a_restart(tmp_path: Path) -> None:
     with open_own_file(tmp_path) as own:
-        KeptOrganisationFolder(own).keep(_ROOT)
+        KeptOrganisationFolder(own).keep(_ROOT, _STORAGE)
 
     with open_own_file(tmp_path) as own:
         assert KeptOrganisationFolder(own).last() == _ROOT
@@ -74,7 +76,7 @@ def test_any_path_comes_back_as_it_was_kept(
 ) -> None:
     with open_own_file(tmp_path_factory.mktemp("kept")) as own:
         kept = KeptOrganisationFolder(own)
-        kept.keep(root)
+        kept.keep(root, _STORAGE)
 
         assert kept.last() == root
 
@@ -99,33 +101,90 @@ def test_a_founding_keeps_its_folder_once_the_person_files_reach_it() -> None:
 
     provider.create_folders(_PLACE, _NAME)
     made_only = kept.last()
-    provider.write_person_files(_PLACE, _NAME, _files(PersonId(fresh_id())))
+    provider.write_person_files(_PLACE, _NAME, _files(PersonId(fresh_id())), _STORAGE)
 
     assert made_only is None
     assert kept.last() == _ROOT
+    assert kept.storage is _STORAGE
 
 
-def test_a_sign_up_keeps_its_folder_and_the_founder_s_key_once_its_person_file_is_there() -> None:
+def test_a_founding_that_the_store_cuts_between_its_person_files_keeps_no_folder() -> None:
+    kept = FakeOrganisationFolders()
+    store = FakeCloudStore()
+    provider = _provider(store, kept)
+    provider.create_folders(_PLACE, _NAME)
+    store.writes_allowed = 1
+
+    with pytest.raises(CloudStoreError):
+        provider.write_person_files(_PLACE, _NAME, _files(PersonId(fresh_id())), _STORAGE)
+
+    assert kept.last() is None
+
+
+def test_a_founding_over_the_kept_path_keeps_its_own_storage() -> None:
+    # A founding that a crash cut short leaves its row, and the next one at the same path may lie
+    # on another storage.
+    kept = FakeOrganisationFolders(root=_ROOT, storage=StorageKind.ONE_DRIVE)
+    provider = _provider(FakeCloudStore(), kept, root=kept.last())
+
+    provider.create_folders(_PLACE, _NAME)
+    provider.write_person_files(_PLACE, _NAME, _files(PersonId(fresh_id())), _STORAGE)
+
+    assert kept.last() == _ROOT
+    assert kept.storage is _STORAGE
+
+
+def test_a_founding_after_a_refused_sign_up_keeps_its_own_folder_and_storage() -> None:
+    kept = FakeOrganisationFolders()
+    provider = _provider(FakeCloudStore(), kept)
+    provider.enter_shared_folder(_SHARED, StorageKind.ONE_DRIVE, _OTHER.public_key())
+
+    provider.create_folders(_PLACE, "Another Invented Group")
+    provider.write_person_files(
+        _PLACE, "Another Invented Group", _files(PersonId(fresh_id())), _STORAGE
+    )
+    provider.write_person_file(_files(PersonId(fresh_id())))
+
+    assert kept.last() == "mnt/office/Proyectos/PACHA · Another Invented Group"
+    assert kept.storage is _STORAGE
+    assert kept.founder_key is None
+
+
+def test_a_sign_up_keeps_what_it_read_of_its_folder_once_its_person_file_is_there() -> None:
     kept = FakeOrganisationFolders()
     store = FakeCloudStore()
     provider = _provider(store, kept)
     person = PersonId(fresh_id())
 
-    provider.enter_shared_folder(_SHARED, _FOUNDER.public_key())
+    provider.enter_shared_folder(_SHARED, _STORAGE, _FOUNDER.public_key())
     entered_only = kept.last()
     provider.write_person_file(_files(person))
 
     assert entered_only is None
     assert kept.last() == _ROOT
+    assert kept.storage is _STORAGE
     assert kept.founder_key == _FOUNDER.public_key()
     assert f"{_ROOT}/shared/people/{person}.json" in store.files
+
+
+def test_a_sign_up_whose_person_file_the_store_refuses_keeps_no_folder() -> None:
+    kept = FakeOrganisationFolders()
+    store = FakeCloudStore()
+    provider = _provider(store, kept)
+    provider.enter_shared_folder(_SHARED, _STORAGE, _FOUNDER.public_key())
+    store.unreachable = True
+
+    with pytest.raises(CloudStoreError):
+        provider.write_person_file(_files(PersonId(fresh_id())))
+
+    assert kept.last() is None
 
 
 def test_a_second_sign_up_through_the_same_folder_keeps_the_key_that_it_read() -> None:
     kept = FakeOrganisationFolders(root=_ROOT, founder_key=_OTHER.public_key())
     provider = _provider(FakeCloudStore(), kept, root=kept.last())
 
-    provider.enter_shared_folder(_SHARED, _FOUNDER.public_key())
+    provider.enter_shared_folder(_SHARED, _STORAGE, _FOUNDER.public_key())
     provider.write_person_file(_files(PersonId(fresh_id())))
 
     assert kept.founder_key == _FOUNDER.public_key()
@@ -133,7 +192,7 @@ def test_a_second_sign_up_through_the_same_folder_keeps_the_key_that_it_read() -
 
 def test_a_computer_that_joined_trusts_the_founder_s_key_and_no_other(tmp_path: Path) -> None:
     with open_own_file(tmp_path) as own:
-        KeptOrganisationFolder(own).keep(_ROOT, _FOUNDER.public_key())
+        KeptOrganisationFolder(own).keep(_ROOT, _STORAGE, _FOUNDER.public_key())
         keys = JoinedFounderKey(own, NoExtraKeys())
 
         assert keys.public_key_of(_FOUNDER.key) == _FOUNDER.public_key()
@@ -165,7 +224,7 @@ def test_a_failed_founding_forgets_its_folder_even_when_the_store_cannot_remove_
     store = FakeCloudStore()
     provider = _provider(store, kept)
     provider.create_folders(_PLACE, _NAME)
-    provider.write_person_files(_PLACE, _NAME, _files(PersonId(fresh_id())))
+    provider.write_person_files(_PLACE, _NAME, _files(PersonId(fresh_id())), _STORAGE)
     store.unreachable = True
 
     with pytest.raises(CloudStoreError):

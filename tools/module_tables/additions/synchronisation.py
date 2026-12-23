@@ -269,17 +269,19 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         ),
         key=("model",),
     ),
-    # Each computer reaches the organisation's folder by a path of its own, so no record
-    # carries the path, and no replay clears the row.
+    # Each computer reaches the organisation's folder by a path of its own, and no record says
+    # which storage holds the folder, so no record gives the row and no replay clears it.
     Addition(
         "organisation_folder",
         "the planner's ruling of 20 November 2026 under D-1114: the module's file keeps "
         "the place of the organisation's folder, which the storage adapter reads at every "
         "start (D-361, D-1057); D-954: a computer that joins checks the founding file with the "
-        "founder's first key, before the founding record arrives",
+        "founder's first key, before the founding record arrives; the arbiter's decision of 15 "
+        "December 2026 under D-1114: get_storage_client gives the storage beside the client",
         (
             required("id", "INTEGER", "int: always 1, since a computer has one folder"),
             required("root", "TEXT", "str: the path of «PACHA · name» in the store"),
+            required("storage", "TEXT", "StorageKind: the storage that holds the folder"),
             optional(
                 "founder_key", "TEXT", "Optional[str]: the founder's public key, if she joined"
             ),
@@ -355,6 +357,17 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         ),
         key=("line",),
         indexes=(("identifier",),),
+    ),
+    # The founding record and each client record carry the two facts, and the class of the
+    # diagram keeps the client's identifier alone.
+    Addition(
+        "storage_client",
+        "the arbiter's decision of 15 December 2026 under D-1114: get_storage_client gives a "
+        "coordinator the audience and the secret's expiry of the client in force (UC-46 V3.1)",
+        (
+            optional("secret_expiry", "TEXT", "Optional[Date]: the day the secret expires"),
+            optional("audience", "TEXT", "Optional[ClientAudience]: whom the client admits"),
+        ),
     ),
     # Each computer finds the store's state at its own exchanges, so no record gives the
     # row, and no replay clears it.

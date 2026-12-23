@@ -14,8 +14,8 @@ from pacha.shared_kernel.dtos import StorageClient
 from pacha.shared_kernel.errors import UnknownIdentifierError
 from pacha.shared_kernel.identifiers import ClientId, PersonId
 from pacha.synchronisation import records
+from pacha.synchronisation.client_rows import ClientRows
 from pacha.synchronisation.ports import SigningKeyMissingError
-from pacha.synchronisation.store import MembershipRows
 from tests.support.founding import (
     DETAILS,
     NEW_CLIENT,
@@ -39,7 +39,8 @@ def _founded(world: FoundingWorld) -> PersonId:
 
 def _current(world: FoundingWorld) -> ClientId | None:
     with world.own.transaction() as connection:
-        return MembershipRows(connection).current_client()
+        client = ClientRows(connection).in_force()
+    return None if client is None else client.client_id
 
 
 def test_the_new_client_becomes_the_current_one(tmp_path: Path) -> None:

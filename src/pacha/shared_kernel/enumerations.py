@@ -458,8 +458,8 @@ class CheckpointRefusalReason(StrEnum):
 class ClientAudience(StrEnum):
     """The values that AudienceOption.audience takes.
 
-    The same values serve StorageClient.audience and the argument audience of
-    list_client_guide_steps.
+    The same values serve ClientInForce.audience, StorageClient.audience and the argument audience
+    of list_client_guide_steps.
     """
 
     INTERNAL = "Internal"
@@ -2263,10 +2263,10 @@ class StopReason(StrEnum):
 
 
 class StorageKind(StrEnum):
-    """The values that StorageAccess.storage takes.
+    """The values that ClientInForce.storage takes.
 
-    The same values serve StorageFacts.storage, the argument storage of get_access_reach, the
-    argument storage of get_client_check, the argument storage of get_connection_state and 4 more.
+    The same values serve StorageAccess.storage, StorageFacts.storage, the argument storage of
+    get_access_reach, the argument storage of get_client_check and 5 more.
     """
 
     GOOGLE_DRIVE = "GoogleDrive"

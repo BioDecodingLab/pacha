@@ -12,7 +12,7 @@ folder. Every person and folder is invented (D-1082).
 import re
 from typing import Final
 
-from pacha.shared_kernel.enumerations import Role
+from pacha.shared_kernel.enumerations import Role, StorageKind
 from pacha.synchronisation.adapters.folder_lookup import shared_folder_reading
 from pacha.synchronisation.domain import SHARED_FOLDER, JoinCode, JoinCodeContent, folder_name_of
 from tests.acceptance.steps.scenario import Keyword
@@ -51,7 +51,10 @@ def _darios_code(world: SignUpWorld) -> str:
     that needs it builds it again.
     """
     folder = shared_folder_reading(
-        world.office.cloud, FORGED_FOLDER.folder, FORGED_FOLDER.shared_by
+        world.office.cloud,
+        FORGED_FOLDER.folder,
+        StorageKind.GOOGLE_DRIVE,
+        FORGED_FOLDER.shared_by,
     )
     assert folder.founding_record is not None, "Darío's folder holds his founding record"
     content = JoinCodeContent(

@@ -20,7 +20,7 @@ import pytest
 
 from pacha.annotation.tables import open_own_file as open_annotation_file
 from pacha.local_api.running import running_parts
-from pacha.shared_kernel.enumerations import FieldReaders, FolderKind
+from pacha.shared_kernel.enumerations import FieldReaders, FolderKind, StorageKind
 from pacha.shared_kernel.files import Module, OwnFile
 from pacha.shared_kernel.identifiers import ComputerKeyId, ObservationFieldId, PersonId
 from pacha.shared_kernel.records import (
@@ -110,7 +110,7 @@ def _computer(folder: Path) -> Iterator[_Computer]:
         scene.world.bus.subscribe(SynchronisationSubscriber(own).subscriber)
         # The running core's own parts give the rule, so this test checks the files they read.
         # The parts open the secure store, which an in-memory keyring replaces.
-        KeptOrganisationFolder(own).keep(_ROOT)
+        KeptOrganisationFolder(own).keep(_ROOT, StorageKind.NETWORK_DRIVE)
         with pytest.MonkeyPatch.context() as patch:
             patch.setattr("keyring.get_keyring", InMemoryKeyring)
             rule = running_parts(NO_OUTSIDE, None, folder)(own).ports.folders

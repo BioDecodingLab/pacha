@@ -11,6 +11,7 @@ behind it. A body raises NotImplementedError until the task that builds the oper
 
 import contextlib
 import datetime as dt
+import sqlite3
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -25,6 +26,7 @@ from pacha.shared_kernel.dtos import (
     AudienceOption,
     ClientCheck,
     ClientGuideStep,
+    ClientInForce,
     ConnectedDevice,
     ConnectionState,
     DriveCredentials,
@@ -94,6 +96,7 @@ from pacha.shared_kernel.services import RecordOutbox, TrustedClock
 from pacha.synchronisation import domain, errors, guide
 from pacha.synchronisation.activity import PersonActivity
 from pacha.synchronisation.assignments import OpenAssignments
+from pacha.synchronisation.client_rows import ClientRows
 from pacha.synchronisation.commitments import CommitmentRows, ConfidentialityCommitment
 from pacha.synchronisation.domain import (
     BundleHash,
@@ -315,7 +318,7 @@ class _ContactMatch:
 
 # pylint: disable-next=too-many-public-methods  # The design gives each method.
 class Synchronisation:
-    """Runs the 63 operations of the catalog that Synchronisation and membership owns.
+    """Runs the 64 operations of the catalog that Synchronisation and membership owns.
 
     Each public method is one operation of the operations catalog, with the catalog's signature and
     the design contract in its docstring; the local API gives each operation an address of its own
@@ -805,7 +808,7 @@ class Synchronisation:
         # The outside effects come before the records, so a refusal leaves PACHA with no record
         # of an organisation whose folders do not exist (UC-46 E4, D-370).
         kept = _Kept(key, spare, founder.account)
-        self._found_outside(place, details, admission.founder, kept)
+        self._found_outside(place, details, admission.founder, founder.storage, kept)
         collaborators.outbox.append(*made)
         collaborators.bus.hand_on_waiting(made)
         # No record carries her full name or her contact (D-770), so the handlers cannot write
@@ -1247,7 +1250,7 @@ class Synchronisation:
                 committed=CommitmentRows(connection).any_written(organisation.id),
                 invited=rows.person_count() > 1,
             )
-            join_code = self._join_code_or_none(rows, founding)
+            join_code = self._join_code_or_none(connection, founding)
         # The storage and the disk come first, because the recovery code leaves memory once it is
         # taken: a failure after it would burn the only chance to read it (UC-10 E30, D-1004).
         sharing_lock = collaborators.storage.sharing_lock_of(organisation.id)
@@ -1820,6 +1823,32 @@ class Synchronisation:
             message = f"this computer login already uses another storage account than {account}"
             raise ComputerLoginInUse(message)
         return account
+
+    def get_storage_client(self, coordinator: PersonId) -> ClientInForce | None:
+        """Returns the organisation's client in force, with its storage and its secret's expiry day.
+
+        Use-case steps: UC-46 V3.1.
+
+        Preconditions:
+            P2: The actor holds the coordinator role in force (UC-46 V3.1).
+
+        Args:
+            coordinator: A person with this identifier exists in the organisation (UC-46 pre).
+
+        Returns:
+            None while the founding record carries no client, as on a network drive (D-812).
+            Otherwise, each field of the result and the data it comes from:
+            storage: the storage that holds the organisation's folder, which this computer kept at
+                its founding or sign-up, since no record carries it (D-1057).
+            client_id: the client's identifier, from the newest client record, or from the founding
+                record while no client record exists (UC-46 V3.2, TC-15).
+            audience: who may sign in through the client; None where the record names no audience
+                (UC-46 V4).
+            secret_expiry: the day the client's secret expires; None where the record names no day.
+                The secret itself stays out, since no record holds it (D-772).
+        """
+        del coordinator  # The role matrix judged her (D-190).
+        return self._client_in_force()
 
     def get_storage_facts(
         self, storage: StorageKind, account_kind: AccountKind | None
@@ -3352,7 +3381,7 @@ class Synchronisation:
         with self._own.transaction() as connection:
             rows = MembershipRows(connection)
             founding = rows.founding_record()
-            return None if founding is None else self._join_code_or_none(rows, founding)
+            return None if founding is None else self._join_code_or_none(connection, founding)
 
     def _find_removal(self, person: PersonId) -> domain.PersonRemoval:
         """Basic query: returns stored data and changes nothing.
@@ -3532,7 +3561,9 @@ class Synchronisation:
         if held is not None:
             return self._find_joined_organisation(organisation)
         joining = self._folders_to_join.folder_of(storage_account, organisation)
-        self._collaborators.storage.enter_shared_folder(joining.folder, joining.founder_key)
+        self._collaborators.storage.enter_shared_folder(
+            joining.folder, joining.storage, joining.founder_key
+        )
         return Organisation(joining.shown.organisation, joining.shown.name)
 
     def _run_first_exchange(self, member: PersonId) -> None:
@@ -3687,9 +3718,11 @@ class Synchronisation:
             if founding is None:
                 message = "no organisation is founded in this store, so it has no join code"
                 raise UnknownIdentifierError(message)
-            return self._join_code_or_none(rows, founding) or ""
+            return self._join_code_or_none(connection, founding) or ""
 
-    def _join_code_or_none(self, rows: MembershipRows, founding: FoundingRecord) -> str | None:
+    def _join_code_or_none(
+        self, connection: sqlite3.Connection, founding: FoundingRecord
+    ) -> str | None:
         """Write the join code of the organisation, or None where its founding record has none.
 
         The code carries the client that the organisation uses now, which the newest client
@@ -3697,7 +3730,7 @@ class Synchronisation:
         founding record (UC-46 main.4, V3.2; D-772).
 
         Args:
-            rows: The module's rows, inside a transaction.
+            connection: The connection of the module's file, inside a transaction.
             founding: The founding record read from the module's file.
 
         Returns:
@@ -3709,16 +3742,50 @@ class Synchronisation:
         """
         if not founding.has_join_code:
             return None
-        client = rows.current_client()
-        fingerprint = rows.founding_fingerprint()
+        client = ClientRows(connection).in_force()
+        fingerprint = MembershipRows(connection).founding_fingerprint()
         if client is None or fingerprint is None:
             message = (
                 "the founding record has a join code, but the store lacks its client or fingerprint"
             )
             raise LookupError(message)
-        secret = self._collaborators.secrets.client_secret_of(client)
-        content = JoinCodeContent(client_id=client, secret=secret, founding_fingerprint=fingerprint)
+        secret = self._collaborators.secrets.client_secret_of(client.client_id)
+        content = JoinCodeContent(
+            client_id=client.client_id, secret=secret, founding_fingerprint=fingerprint
+        )
         return JoinCode(founding.organisation).text(content)
+
+    def _client_in_force(self) -> ClientInForce | None:
+        """Give the organisation's client in force with the storage that holds its folder.
+
+        Steps that call it: get_storage_client 2.
+
+        Returns:
+            The client, or None while the founding record carries none (D-812).
+
+        Raises:
+            CloudStoreError: When the organisation has a client and this computer keeps no folder
+                of the organisation.
+        """
+        with self._own.transaction() as connection:
+            rows = ClientRows(connection)
+            client = rows.in_force()
+            storage = rows.folder_storage()
+        if client is None:
+            return None
+        if storage is None:
+            # An update that rebuilds the module's file clears the folder's row and keeps the
+            # records (S2 of D-1061). None would tell the coordinator that the organisation has no
+            # client, so the query fails with the error that the storage adapter raises without a
+            # folder.
+            message = "this computer keeps no folder of the organisation, so it knows no storage"
+            raise CloudStoreError(message)
+        return ClientInForce(
+            storage=storage,
+            client_id=client.client_id,
+            audience=client.audience,
+            secret_expiry=client.secret_expiry,
+        )
 
     def _last_exchange(self) -> ExchangeLog:
         """Basic query: returns stored data and changes nothing.
@@ -3794,6 +3861,7 @@ class Synchronisation:
         place: StoragePlaceId,
         details: FoundingDetails,
         founder: Person,
+        storage_kind: StorageKind,
         kept: _Kept,
     ) -> None:
         """Make the folders and person files, and keep the keys; undo them if one step fails.
@@ -3802,6 +3870,7 @@ class Synchronisation:
             place: The place the founder picked.
             details: What she wrote.
             founder: Her person record.
+            storage_kind: The storage that she chose, which this computer keeps with the folder.
             kept: What the secure store keeps for the founding.
 
         Raises:
@@ -3823,7 +3892,7 @@ class Synchronisation:
         try:
             storage.create_folders(place, name)
             folders_made = True
-            storage.write_person_files(place, name, files)
+            storage.write_person_files(place, name, files, storage_kind)
             secrets.store_key(kept.key)
             secrets.show_recovery_code(kept.spare)
             # The account comes last, so a login holds the account of a founding that finished.

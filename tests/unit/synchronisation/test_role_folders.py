@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from pacha.shared_kernel.dtos import SharedFolder
-from pacha.shared_kernel.enumerations import FolderKind, Role
+from pacha.shared_kernel.enumerations import FolderKind, Role, StorageKind
 from pacha.shared_kernel.files import OwnFile
 from pacha.shared_kernel.identifiers import ComputerKeyId, PersonId
 from pacha.synchronisation import role_folders
@@ -30,8 +30,8 @@ class _Kept:
     def last(self) -> str | None:
         return self.root
 
-    def keep(self, root: str, founder_key: bytes | None = None) -> None:
-        del founder_key  # The plan reads the path alone.
+    def keep(self, root: str, storage: StorageKind, founder_key: bytes | None = None) -> None:
+        del storage, founder_key  # The plan reads the path alone.
         self.root = root
 
     def forget(self) -> None:

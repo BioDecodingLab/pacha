@@ -680,6 +680,21 @@ class RcloneStore(CloudStore):
         )
 
 
+@dataclass(frozen=True, slots=True)
+class _EnteredFolder:
+    """The organisation's folder that a sign-up entered, which ``write_person_file`` keeps.
+
+    Attributes:
+        root: The path of «PACHA · name» from the store's root.
+        storage: The storage that holds the folder.
+        founder_key: The public part of the first trusted key of the folder's founding record.
+    """
+
+    root: str
+    storage: StorageKind
+    founder_key: bytes
+
+
 # pylint: disable-next=too-many-public-methods  # The adapter serves each method of its port.
 class RcloneStorageProvider(StorageProviderPort):
     """Serves StorageProviderPort over the cloud store's files, as its anticorruption layer.
@@ -709,13 +724,14 @@ class RcloneStorageProvider(StorageProviderPort):
                 sign-up sets it through ``enter_shared_folder``. A person file without it has no
                 place to go.
             drives: The network drives of this computer; the operating system's by default.
-            kept: Where the folder's path outlives a restart; None keeps it in memory only.
+            kept: Where the folder's path and storage outlive a restart; None keeps the path in
+                memory only.
         """
         self._store = store
         self._folders = tuple(folders)
         self._organisation_root = organisation_root
         self._kept = kept
-        self._founder_keys: dict[str, bytes] = {}
+        self._entered: _EnteredFolder | None = None
         self._network = DrivePlaces(store, SystemNetworkDrives() if drives is None else drives)
         self._permissions = DrivePermissions()
 
@@ -727,21 +743,24 @@ class RcloneStorageProvider(StorageProviderPort):
         """
         raise NotImplementedError
 
-    def enter_shared_folder(self, shared: SharedFolder, founder_key: bytes) -> None:
+    def enter_shared_folder(
+        self, shared: SharedFolder, storage: StorageKind, founder_key: bytes
+    ) -> None:
         """Take the organisation's folder from its shared folder, for a computer that joins.
 
-        The folder and the key stay in memory until ``write_person_file`` keeps them, so a
-        sign-up that PACHA refuses, such as one with a display name in use, leaves no folder for
-        a later start (UC-44 E6, D-361).
+        The folder, its storage and the key stay in memory until ``write_person_file`` keeps them,
+        so a sign-up that PACHA refuses, such as one with a display name in use, leaves no folder
+        for a later start (UC-44 E6, D-361).
 
         Args:
             shared: The organisation's shared folder, whose path from the store's root ends in
                 the folder's own name, as in «mnt/office/Proyectos/PACHA · X/shared».
+            storage: The storage that holds the folder.
             founder_key: The public part of the first trusted key of the folder's founding record.
         """
         root = shared.folder.removesuffix(f"/{SHARED_FOLDER}")
         self._organisation_root = root
-        self._founder_keys[root] = founder_key
+        self._entered = _EnteredFolder(root, storage, founder_key)
 
     def write_person_file(self, files: PersonFiles) -> None:
         """Write the person's file in the shared folder of the organisation's folder.
@@ -762,8 +781,13 @@ class RcloneStorageProvider(StorageProviderPort):
             _person_file_path(root, SHARED_FOLDER, files.person), _json_bytes(_shared_file(files))
         )
         # A sign-up writes the person file before its records, so a computer that joins keeps its
-        # folder here before any record waits for it, and a restart finds it (D-361).
-        self._keep(root)
+        # folder here before any record waits for it, and a restart finds it (D-361). The row is
+        # written even over the same path, since an earlier attempt may have read another founding
+        # record there. A computer that founded, or that restarted since its sign-up, entered no
+        # folder, and its row stands already.
+        if self._kept is not None and self._entered is not None:
+            entered = self._entered
+            self._kept.keep(entered.root, entered.storage, entered.founder_key)
 
     def write_contact_file(self, person: PersonId, contact: str) -> None:
         """Write the person's contact into her file in the coordinators' folder.
@@ -855,10 +879,14 @@ class RcloneStorageProvider(StorageProviderPort):
         """
         root = _folder_path(place, name)
         self._store.make_folders(root, (SHARED_FOLDER, COORDINATORS_FOLDER))
-        self._organisation_root = root
+        self._found_in(root)
 
     def write_person_files(
-        self, place: StoragePlaceId, organisation_name: str, files: PersonFiles
+        self,
+        place: StoragePlaceId,
+        organisation_name: str,
+        files: PersonFiles,
+        storage: StorageKind,
     ) -> None:
         """Write the person's file in the shared folder and her contact in the coordinators' folder.
 
@@ -873,6 +901,8 @@ class RcloneStorageProvider(StorageProviderPort):
             place: The place of the organisation's folder.
             organisation_name: The organisation's name, which names the folder.
             files: What the two files hold.
+            storage: The storage that the founder chose, which a later start finds beside the
+                folder's path.
 
         Raises:
             CloudStoreError: When the store refuses or does not answer.
@@ -885,18 +915,15 @@ class RcloneStorageProvider(StorageProviderPort):
         self._store.write_file(
             _person_file_path(root, COORDINATORS_FOLDER, files.person), _json_bytes(coordinators)
         )
+        self._found_in(root)
+        # The files reached the folder, so a later start finds it (D-361).
+        if self._kept is not None:
+            self._kept.keep(root, storage)
+
+    def _found_in(self, root: str) -> None:
+        """Take the folder of a founding, in place of one that a refused sign-up had entered."""
         self._organisation_root = root
-        self._keep(root)
-
-    def _keep(self, root: str) -> None:
-        """Keep the folder that a person file reached, so a later start finds it (D-361).
-
-        A sign-up keeps the founder's key beside it, even over the same path, since an earlier
-        attempt may have read another founding record there.
-        """
-        founder_key = self._founder_keys.get(root)
-        if self._kept is not None and (founder_key is not None or self._kept.last() != root):
-            self._kept.keep(root, founder_key)
+        self._entered = None
 
     def holds_only_files_of(
         self, place: StoragePlaceId, organisation_name: str, person: PersonId

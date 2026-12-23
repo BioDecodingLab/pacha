@@ -27,7 +27,8 @@ from pacha.shared_kernel.enumerations import (
     StorageKind,
 )
 from pacha.shared_kernel.errors import UnknownIdentifierError
-from pacha.shared_kernel.identifiers import ClientId, OrganisationId, PersonId, StorageAccountId
+from pacha.shared_kernel.identifiers import OrganisationId, PersonId, StorageAccountId
+from pacha.synchronisation.client_rows import ClientRows
 from pacha.synchronisation.domain import LocalLogin, read_join_code
 from pacha.synchronisation.errors import ComputerLoginInUse
 from pacha.synchronisation.ports import (
@@ -514,13 +515,14 @@ def test_the_founding_records_fingerprint_is_the_outboxs_own(tmp_path: Path) -> 
         assert kept == waiting_fingerprint_of_founding(world)
 
 
-def test_the_client_the_join_code_names_is_the_current_one(tmp_path: Path) -> None:
+def test_the_client_the_join_code_names_is_the_one_in_force(tmp_path: Path) -> None:
     with founding_world(tmp_path) as world:
         _found(world)
         world.clock.advance(ONE_MONTH)
         world.service.replace_storage_client(founder_id(world), NEW_CLIENT)
 
         with world.own.transaction() as connection:
-            current: ClientId | None = MembershipRows(connection).current_client()
+            in_force = ClientRows(connection).in_force()
 
-        assert current == NEW_CLIENT.client_id
+        assert in_force is not None
+        assert in_force.client_id == NEW_CLIENT.client_id

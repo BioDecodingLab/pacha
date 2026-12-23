@@ -32,7 +32,12 @@ from keyring.errors import PasswordDeleteError
 
 from pacha.local_api.loopback import bind_loopback_socket
 from pacha.shared_kernel.dtos import SharedFolder
-from pacha.shared_kernel.enumerations import DiskLockAdvice, DiskLockState, FieldReaders
+from pacha.shared_kernel.enumerations import (
+    DiskLockAdvice,
+    DiskLockState,
+    FieldReaders,
+    StorageKind,
+)
 from pacha.shared_kernel.identifiers import ComputerKeyId, ObservationFieldId
 from pacha.shared_kernel.services import TrustedClock
 from pacha.shared_kernel.values import Fingerprint
@@ -382,28 +387,32 @@ class FakeOrganisationFolders(OrganisationFolderStore):
 
     Attributes:
         root: The kept path, or None.
+        storage: The storage kept with the path, or None.
         founder_key: The founder's public key that a sign-up kept with the path, or None.
         writes: How many times a caller kept or forgot a path.
     """
 
     root: str | None = None
+    storage: StorageKind | None = None
     founder_key: bytes | None = None
     writes: int = 0
 
-    def keep(self, root: str, founder_key: bytes | None = None) -> None:
-        """Keep a path in place of the one kept before.
+    def keep(self, root: str, storage: StorageKind, founder_key: bytes | None = None) -> None:
+        """Keep a path and its storage in place of the ones kept before.
 
         Args:
             root: The path of «PACHA · name» from the store's root.
+            storage: The storage that holds the folder.
             founder_key: The public part of the founder's first key, or None.
         """
         self.founder_key = founder_key
         self.root = root
+        self.storage = storage
         self.writes += 1
 
     def forget(self) -> None:
-        """Forget the kept path."""
-        self.root = None
+        """Forget the kept path with its storage and key, as the file removes the whole row."""
+        self.root = self.storage = self.founder_key = None
         self.writes += 1
 
     def last(self) -> str | None:

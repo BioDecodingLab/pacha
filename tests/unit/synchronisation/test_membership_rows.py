@@ -26,6 +26,7 @@ from pacha.shared_kernel.records import (
 )
 from pacha.shared_kernel.values import ArrivalKey
 from pacha.synchronisation import records
+from pacha.synchronisation.client_rows import ClientRows
 from pacha.synchronisation.records import RecordMaker
 from pacha.synchronisation.store import MembershipRows
 from pacha.synchronisation.subscriber import HANDLERS, REBUILT, SynchronisationSubscriber
@@ -322,10 +323,10 @@ def test_before_founding_the_store_has_no_organisation_no_founding_record_and_no
         assert rows.organisation_id() is None
         assert rows.founding_record() is None
         assert rows.latest_client_record() is None
-        assert rows.current_client() is None
+        assert ClientRows(connection).in_force() is None
 
 
-def test_the_current_client_is_the_one_of_the_newest_record(tmp_path: Path) -> None:
+def test_the_client_in_force_is_the_one_of_the_newest_record(tmp_path: Path) -> None:
     with _founded_records(tmp_path) as (first, made), _another_computer(tmp_path) as own:
         for kind in ORDER:
             _handle(own, made[kind])
@@ -354,5 +355,7 @@ def test_the_current_client_is_the_one_of_the_newest_record(tmp_path: Path) -> N
 
         with own.transaction() as connection:
             rows = MembershipRows(connection)
-            assert rows.current_client() == "client-2"
+            in_force = ClientRows(connection).in_force()
+            assert in_force is not None
+            assert in_force.client_id == "client-2"
             assert rows.latest_client_record() == replaced[1].identifier

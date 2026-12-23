@@ -195,6 +195,7 @@ def test_a_drive_folder_gives_its_founding_record_with_no_sharer(
     assert reading is not None
     shared = f"{folder.as_posix().strip('/')}/{SHARED_FOLDER}"
     assert reading.folder == SharedFolder(folder=shared, shared_by="")
+    assert reading.storage is StorageKind.NETWORK_DRIVE
     assert reading.founding_record == FoundingRecordReading(
         fingerprint=fingerprint_of(encode_record(written.records[0])),
         organisation=read_body(FoundingBody, written.records[0]).organisation,

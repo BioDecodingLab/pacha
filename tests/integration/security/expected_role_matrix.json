@@ -340,6 +340,7 @@
   "get_species_inventory": {"roles": ["expert"], "any_person": false, "source": "contract"},
   "get_species_threat": {"roles": ["coordinator"], "any_person": false, "source": "contract"},
   "get_storage_account": {"roles": ["annotator", "expert", "specialist", "coordinator", "ML practitioner"], "any_person": true, "source": "no person"},
+  "get_storage_client": {"roles": ["coordinator"], "any_person": false, "source": "contract"},
   "get_storage_facts": {"roles": ["annotator", "expert", "specialist", "coordinator", "ML practitioner"], "any_person": true, "source": "no person"},
   "get_storage_problem": {"roles": ["coordinator"], "any_person": false, "source": "contract"},
   "get_survey": {"roles": ["annotator", "expert", "specialist", "coordinator", "ML practitioner"], "any_person": false, "source": "use cases"},

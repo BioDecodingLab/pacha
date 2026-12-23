@@ -2828,6 +2828,15 @@ class ClientGuideStep(FrozenModel):
     confirmed_by_founder: bool
 
 
+class ClientInForce(FrozenModel):
+    """Holds the organisation's client in force, which get_storage_client returns."""
+
+    storage: StorageKind
+    client_id: ClientId
+    audience: ClientAudience | None
+    secret_expiry: dt.date | None
+
+
 class ClockJump(FrozenModel):
     """Holds the clock jump, a part of the clock check."""
 
