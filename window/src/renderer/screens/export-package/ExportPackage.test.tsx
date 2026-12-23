@@ -177,7 +177,14 @@ function problem(
   return { kind, file, field, message };
 }
 
-describe('the screen of the route table', () => {
+// Most tests of this file walk the export: they fill its form and open its dialog. The longest
+// walk takes about 1 s alone. Rule 10 of docs/testing.md gives a longer limit to a walk of 0.8 s
+// or more alone, because the node's parallel checks can slow it past vitest's default of 5 s. Each
+// test of this file may therefore run for up to 20 s, so the file's next walk has the limit too.
+// The waits keep testing-library's 1 s, and a walk that hangs still fails (D-1119).
+const WALK = { timeout: 20_000 };
+
+describe('the screen of the route table', WALK, () => {
   it('reads the person from the provider and asks for the surveys and the licences', async () => {
     const api = exportApi();
     render(
@@ -232,7 +239,7 @@ describe('the screen of the route table', () => {
   });
 });
 
-describe('UC-11 main step 1: the coordinator gives the scope and the metadata', () => {
+describe('UC-11 main step 1: the coordinator gives the scope and the metadata', WALK, () => {
   it('draws the form of frame 58:5368 with the organisation’s default data licence', async () => {
     arrange();
 
@@ -338,7 +345,7 @@ describe('UC-11 main step 1: the coordinator gives the scope and the metadata', 
   });
 });
 
-describe('UC-11 main step 2: the screen shows what will go in and what will stay out', () => {
+describe('UC-11 main step 2: the screen shows what will go in and what will stay out', WALK, () => {
   it('asks the core about the problems and then about the preview, for one request', async () => {
     const { api, user } = arrange();
     await fillTheForm(user);
@@ -560,7 +567,7 @@ describe('UC-11 main step 2: the screen shows what will go in and what will stay
   });
 });
 
-describe('UC-11 E4: the metadata are incomplete', () => {
+describe('UC-11 E4: the metadata are incomplete', WALK, () => {
   it('names the licence of the photos under its field and asks for no preview, as frame 58:5368 draws', async () => {
     const api = exportApi().answer(
       '/publication/list_export_problems',
@@ -715,7 +722,7 @@ describe('UC-11 E4: the metadata are incomplete', () => {
   });
 });
 
-describe('UC-11 main steps 3 and 4: she confirms and PACHA writes the package', () => {
+describe('UC-11 main steps 3 and 4: she confirms and PACHA writes the package', WALK, () => {
   it('notes the tasks and the packages before it writes, then calls export_package with the request', async () => {
     const api = exportApi().answer('/publication/list_exported_packages', done([EARLIER]));
     const { user } = arrange(api);
@@ -1116,7 +1123,7 @@ describe('UC-11 main steps 3 and 4: she confirms and PACHA writes the package', 
   });
 });
 
-describe('UC-11 E3: the package fails the validation of Camtrap DP', () => {
+describe('UC-11 E3: the package fails the validation of Camtrap DP', WALK, () => {
   const LISTED = [
     problem(
       'ValidationError',
@@ -1236,7 +1243,7 @@ describe('UC-11 E3: the package fails the validation of Camtrap DP', () => {
   );
 });
 
-describe('UC-11 V4: she sets the organisation’s default licences', () => {
+describe('UC-11 V4: she sets the organisation’s default licences', WALK, () => {
   it('keeps «Usar estas licencias por defecto» off until both licences are chosen and one changed', async () => {
     const { user } = arrange();
     const save = await screen.findByRole('button', { name: TEXTS.saveDefaults });
@@ -1386,7 +1393,7 @@ async function finish(api: FakeLocalApi, packages: ExportedPackage[]): Promise<v
   await screen.findByRole('button', { name: READY_TEXTS.another });
 }
 
-describe('the page that waits follows the newest word of the core', () => {
+describe('the page that waits follows the newest word of the core', WALK, () => {
   it('drops an older read that answers after a newer one', async () => {
     const api = exportApi(new LateAnswer());
     await waitForTheTask(api);
@@ -1474,7 +1481,7 @@ describe('the page that waits follows the newest word of the core', () => {
   });
 });
 
-describe('the page «Paquete listo» says what this export wrote', () => {
+describe('the page «Paquete listo» says what this export wrote', WALK, () => {
   it('names every package that is new, in the plural, and the lock of any of them', async () => {
     const api = exportApi();
     await waitForTheTask(api);
@@ -1565,7 +1572,7 @@ describe('the page «Paquete listo» says what this export wrote', () => {
   });
 });
 
-describe('the form and the dialog keep the keyboard and the single ask', () => {
+describe('the form and the dialog keep the keyboard and the single ask', WALK, () => {
   it('says that the core does not answer when the check of the metadata cannot reach it', async () => {
     const api = exportApi().answer('/publication/list_export_problems', {
       outcome: CallOutcome.CoreUnavailable,

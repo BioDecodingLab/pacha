@@ -87,7 +87,14 @@ function sent(api: FakeLocalApi): { warning_confirmed: boolean; accepted: string
   });
 }
 
-describe('a restrictive or unknown licence (UC-28 E3)', () => {
+// Most tests of this file walk the import: they fill its dialog and send it. The longest walk
+// takes about 0.9 s alone. Rule 10 of docs/testing.md gives a longer limit to a walk of 0.8 s or
+// more alone, because the node's parallel checks can slow it past vitest's default of 5 s. Each
+// test of this file may therefore run for up to 20 s, so the file's next walk has the limit too.
+// The waits keep testing-library's 1 s, and a walk that hangs still fails (D-1119).
+const WALK = { timeout: 20_000 };
+
+describe('a restrictive or unknown licence (UC-28 E3)', WALK, () => {
   it('warns, shows the licence and sends nothing until she confirms', async () => {
     const { api, dialog } = await sendFilled(restricted(), NC);
 
@@ -211,7 +218,7 @@ describe('a restrictive or unknown licence (UC-28 E3)', () => {
   });
 });
 
-describe('hardware that this computer lacks (UC-28 E4)', () => {
+describe('hardware that this computer lacks (UC-28 E4)', WALK, () => {
   it('says what the model needs and how slowly it would run, then waits', async () => {
     const { api, dialog } = await sendFilled(lackingGpu());
 
@@ -259,7 +266,7 @@ describe('hardware that this computer lacks (UC-28 E4)', () => {
   });
 });
 
-describe('a warning that PACHA cannot read (UC-28 E3 and E4)', () => {
+describe('a warning that PACHA cannot read (UC-28 E3 and E4)', WALK, () => {
   it.each([
     ['/models/get_licence_restriction', 503, WARNING_FAILURES.unavailable],
     ['/models/get_hardware_need', 501, WARNING_FAILURES.notBuilt],
@@ -271,7 +278,7 @@ describe('a warning that PACHA cannot read (UC-28 E3 and E4)', () => {
   });
 });
 
-describe('declining a warning (UC-28 E11)', () => {
+describe('declining a warning (UC-28 E11)', WALK, () => {
   it('registers nothing and sends nothing that would keep weights', async () => {
     const { api, user, dialog } = await sendFilled(lackingGpu(restricted()), NC);
     await within(dialog).findByText(HARDWARE_SENTENCE);
@@ -283,7 +290,7 @@ describe('declining a warning (UC-28 E11)', () => {
   });
 });
 
-describe('a model that PACHA cannot run or a category unmapped (UC-28 E1)', () => {
+describe('a model that PACHA cannot run or a category unmapped (UC-28 E1)', WALK, () => {
   const refusedAs = (
     exception: string,
     failures: { reason: string; model_category: string | null }[],
@@ -454,7 +461,7 @@ describe('a model that PACHA cannot run or a category unmapped (UC-28 E1)', () =
   });
 });
 
-describe('a category that names a value the organisation lacks (UC-28 E5)', () => {
+describe('a category that names a value the organisation lacks (UC-28 E5)', WALK, () => {
   const withUnmatched = (): FakeLocalApi =>
     importApi().answer('/models/list_unmatched_categories', done(['Pudu mephistophiles']));
   const PUDU = IMPORT_TEXTS.mappingLabel('Pudu mephistophiles');
@@ -556,7 +563,7 @@ describe('a category that names a value the organisation lacks (UC-28 E5)', () =
   });
 });
 
-describe('a store without room for the weights (UC-28 E6)', () => {
+describe('a store without room for the weights (UC-28 E6)', WALK, () => {
   const full = (): FakeLocalApi =>
     importApi().answer(IMPORT, refusal(409, 'NoRoomForModelWeights'));
 
@@ -589,7 +596,7 @@ describe('a store without room for the weights (UC-28 E6)', () => {
   });
 });
 
-describe('a download that fails or arrives damaged (UC-28 E7)', () => {
+describe('a download that fails or arrives damaged (UC-28 E7)', WALK, () => {
   const TITLE = REFUSAL_TEXTS.downloadTitle('MegaDetector v6');
   const stopped = (
     fault: 'DownloadFailed' | 'FileDamaged' = 'DownloadFailed',

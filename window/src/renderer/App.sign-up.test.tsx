@@ -70,7 +70,14 @@ async function comeBack(api: FakeLocalApi): Promise<void> {
   await settle();
 }
 
-describe('the sign-up in the window', () => {
+// The first test walks the whole sign-up inside the window, about 1 s alone. Rule 10 of
+// docs/testing.md gives a longer limit to a walk of 0.8 s or more alone, because the node's
+// parallel checks can slow it past vitest's default of 5 s. Each test of this file may therefore
+// run for up to 20 s, so the file's next walk has the limit too. The waits keep testing-library's
+// 1 s, and a walk that hangs still fails (D-1119).
+const WALK = { timeout: 20_000 };
+
+describe('the sign-up in the window', WALK, () => {
   it('opens at its address, asks the core again once she signed up and offers to found', async () => {
     window.location.hash = '#/registrarse';
     const api = invitedApi().answer(SIGNED_IN, done(null));

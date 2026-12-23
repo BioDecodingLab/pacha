@@ -147,7 +147,15 @@ const LOGIN = { user_name: 'jparedes', password: 'clave-inventada' };
 
 const folder = { folder: 'PACHA · Fundación Páramo Vivo', shared_by: 'Mateo Lara' };
 
-describe('the sign-up of an invited person', () => {
+// Most tests of this file walk the sign-up: they type a code and names and press through its
+// cards. The node's parallel checks cut the longest walk, which takes about 1.5 s alone. Rule 10
+// of docs/testing.md gives a longer limit to a walk of 0.8 s or more alone, because the checks can
+// slow it past vitest's default of 5 s. Each test of this file may therefore run for up to 20 s,
+// so the file's next walk has the limit too. The waits keep testing-library's 1 s, and a walk that
+// hangs still fails (D-1119).
+const WALK = { timeout: 20_000 };
+
+describe('the sign-up of an invited person', WALK, () => {
   it('signs in with her code, confirms, writes her names and reads what PACHA did (main)', async () => {
     const api = invitedApi();
     const { user, onDone } = draw(api);
@@ -864,7 +872,7 @@ describe('the sign-up of an invited person', () => {
   });
 });
 
-describe('what the flow keeps, forgets and sends once', () => {
+describe('what the flow keeps, forgets and sends once', WALK, () => {
   it('moves the focus to each new card and sends her names without spaces around them', async () => {
     const api = invitedApi();
     const { user, onRegistered } = draw(api);
@@ -1032,7 +1040,7 @@ describe('what the flow keeps, forgets and sends once', () => {
 });
 
 // Each row walks to the card that makes the call, refuses it and reads what the card says.
-describe('a refused call says why on the card that made it', () => {
+describe('a refused call says why on the card that made it', WALK, () => {
   const nothingOpens = (api: FakeLocalApi): FakeLocalApi =>
     api
       .answer(`${P}list_organisations_found`, done([]))
@@ -1144,7 +1152,7 @@ describe('a refused call says why on the card that made it', () => {
   });
 });
 
-describe('what PACHA asks a member at its start', () => {
+describe('what PACHA asks a member at its start', WALK, () => {
   const person = 'b7d2b1c4-0000-4000-8000-000000000009' as PersonId;
   const member = {
     person,
