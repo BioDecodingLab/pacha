@@ -136,7 +136,15 @@ const currentStep = (): string =>
   screen.getByRole('list', { name: TEXTS.stepsLabel }).querySelector('[aria-current]')
     ?.textContent ?? '';
 
-describe('the rule in force and its parameters (UC-37 main.1)', () => {
+// Most tests of this file walk the page: they type values, open the effect or sign. Each key
+// renders the whole page again, about 50 ms alone, and the node's parallel checks cut a walk that
+// takes 1.0 s alone. Rule 10 of docs/testing.md gives a longer limit to a walk of 0.8 s or more
+// alone, because the checks can slow it past vitest's default of 5 s. Each test of this file may
+// therefore run for up to 20 s, so the file's next walk has the limit too. The waits keep
+// testing-library's 1 s, and a walk that hangs still fails (D-1119).
+const WALK = { timeout: 20_000 };
+
+describe('the rule in force and its parameters (UC-37 main.1)', WALK, () => {
   it('shows the version, its signer and every value as recommended', async () => {
     await open();
 
@@ -242,7 +250,7 @@ describe('the rule in force and its parameters (UC-37 main.1)', () => {
   });
 });
 
-describe('the effect before she signs (UC-37 main.2)', () => {
+describe('the effect before she signs (UC-37 main.2)', WALK, () => {
   it('shows what each case asks and the fields, batches and assignments that change', async () => {
     const { user } = await open();
     await changeTwo(user);
@@ -546,7 +554,7 @@ describe('the effect before she signs (UC-37 main.2)', () => {
   });
 });
 
-describe('a value outside its range (E1)', () => {
+describe('a value outside its range (E1)', WALK, () => {
   it('names each parameter and its range, keeps the other values and shows no effect', async () => {
     const core = new RuleCore().answer('/annotation/list_range_violations', {
       outcome: CallOutcome.Done,
@@ -641,7 +649,7 @@ describe('a value outside its range (E1)', () => {
   });
 });
 
-describe('the sensitive species and their categories (E5, V2, V3)', () => {
+describe('the sensitive species and their categories (E5, V2, V3)', WALK, () => {
   it('keeps a species that a list gives as Vulnerable or worse, and says why', async () => {
     const { user } = await open();
     const bear = 'Oso andino (Tremarctos ornatus)';
@@ -913,7 +921,7 @@ describe('the sensitive species and their categories (E5, V2, V3)', () => {
   });
 });
 
-describe('the guards of the page', () => {
+describe('the guards of the page', WALK, () => {
   it('returns one value, and the switch, to the recommended', async () => {
     const { user } = await open();
     await type(user, 'Personas de acuerdo, como mínimo', '2');
@@ -1092,7 +1100,7 @@ describe('the guards of the page', () => {
   });
 });
 
-describe('categories and warnings in words', () => {
+describe('categories and warnings in words', WALK, () => {
   it('shows today’s categories beside a proposal (V2)', async () => {
     const { core } = await open();
 
@@ -1122,7 +1130,7 @@ describe('categories and warnings in words', () => {
   });
 });
 
-describe('confirming the new version (UC-37 main.3 and main.4, V1, E2, E3)', () => {
+describe('confirming the new version (UC-37 main.3 and main.4, V1, E2, E3)', WALK, () => {
   it('signs over the version she read and shows the rule in force', async () => {
     const { core, user } = await open();
     await changeTwo(user);
@@ -1698,7 +1706,7 @@ describe('confirming the new version (UC-37 main.3 and main.4, V1, E2, E3)', () 
   });
 });
 
-describe('the parameters in words (UC-37 main.1, D-692)', () => {
+describe('the parameters in words (UC-37 main.1, D-692)', WALK, () => {
   it('marks the switch that she changes and restores it', async () => {
     const { user } = await open();
     const individual = screen.getByRole('switch', { name: PARAMETERS_LABEL });
@@ -1892,7 +1900,7 @@ describe('the parameters in words (UC-37 main.1, D-692)', () => {
   });
 });
 
-describe('the species in her hands (UC-37 main.1, V2, E5)', () => {
+describe('the species in her hands (UC-37 main.1, V2, E5)', WALK, () => {
   it('says that no species is sensitive', async () => {
     await open(holding({ sensitive_species: [], threat_categories: [] }));
 
@@ -2001,7 +2009,7 @@ describe('the species in her hands (UC-37 main.1, V2, E5)', () => {
   });
 });
 
-describe('the words of the effect (UC-37 main.2)', () => {
+describe('the words of the effect (UC-37 main.2)', WALK, () => {
   const names = {
     kind: 'ready' as const,
     value: {
