@@ -2,8 +2,9 @@
 
 Two annotators answer Leopardus tigrinus and a third answers Leopardus wiedii. The three agree
 on the genus with 4.16 points, and the species that leads is 1.39 points ahead, so the genus is
-Final and the species is not (D-293, D-702). No act fills the species groups yet, so each test
-puts its species in a group by hand.
+Final and the species is not (D-293, D-702). Each test puts its species in a group by hand, so that
+version 1 stays in force until the test signs a version of its own. The act that forms a group has
+its tests in test_species_group_records.py.
 """
 
 import uuid
@@ -14,7 +15,6 @@ import pytest
 
 from pacha.annotation.consensus.field_states import FieldStates
 from pacha.annotation.defaults import FieldRole
-from pacha.shared_kernel.dtos import AcceptedRank
 from pacha.shared_kernel.enumerations import FieldState, ReviewReason, TaxonRank
 from pacha.shared_kernel.identifiers import (
     FieldValueId,
@@ -43,11 +43,9 @@ def _small_cat(
     # A value of the species list in the scene's species group.
     species = SpeciesId(uuid.uuid4())
     organisation.rule.add_species(species, name)
+    organisation.rule.place(species)
     with organisation.world.own.transaction() as connection:
-        connection.execute(
-            'UPDATE species SET rank = ?, "group" = ? WHERE id = ?',
-            (rank.value, str(organisation.rule.group), str(species)),
-        )
+        connection.execute("UPDATE species SET rank = ? WHERE id = ?", (rank.value, str(species)))
     return FieldValueId(species)
 
 
@@ -137,7 +135,7 @@ def test_a_species_open_under_a_final_genus_waits_in_the_review_queue(
 ) -> None:
     sequence = _two_cats(organisation)
     rule = organisation.rule
-    accepted = (AcceptedRank(species_group=rule.group, rank=TaxonRank.GENUS),)
+    accepted = (rule.accepted(TaxonRank.GENUS),)
 
     rule.change(1, accepted_ranks=())
     waiting = _disagreements(organisation, sequence)
@@ -174,7 +172,7 @@ def test_a_version_that_accepts_the_genus_makes_the_field_final_from_its_arrival
     genus = _small_cat(organisation, "Leopardus", TaxonRank.GENUS)
     sequence = _two_cats(organisation)
     rule = organisation.rule
-    accepted = (AcceptedRank(species_group=rule.group, rank=TaxonRank.GENUS),)
+    accepted = (rule.accepted(TaxonRank.GENUS),)
 
     preview = organisation.world.service.get_rule_preview(
         rule.coordinator, bare_parameters(accepted_ranks=accepted)
@@ -196,9 +194,9 @@ def test_the_preview_lists_the_fields_that_the_signed_version_takes_out_of_final
     organisation: AnsweredFields, given: TaxonRank | None, *, leaves: bool, after: FieldState
 ) -> None:
     rule = organisation.rule
-    rule.change(1, accepted_ranks=(AcceptedRank(species_group=rule.group, rank=TaxonRank.GENUS),))
+    rule.change(1, accepted_ranks=(rule.accepted(TaxonRank.GENUS),))
     sequence = _two_cats(organisation)
-    ranks = () if given is None else (AcceptedRank(species_group=rule.group, rank=given),)
+    ranks = () if given is None else (rule.accepted(given),)
 
     preview = organisation.world.service.get_rule_preview(
         rule.coordinator, rule.parameters(accepted_ranks=ranks)
@@ -392,9 +390,7 @@ def test_a_genus_opens_the_finer_rank_until_a_version_accepts_the_genus(
     row = organisation.row(organisation.answered(1, value=genus))
     waiting = FieldStates(organisation.world.own.connection).reading(row)
     flags = organisation.world.rows("SELECT flagged FROM answer")
-    organisation.world.arrive(
-        rule.sign(accepted_ranks=(AcceptedRank(species_group=rule.group, rank=TaxonRank.GENUS),))
-    )
+    organisation.world.arrive(rule.sign(accepted_ranks=(rule.accepted(TaxonRank.GENUS),)))
     accepted = FieldStates(organisation.world.own.connection).reading(row)
 
     assert waiting is not None

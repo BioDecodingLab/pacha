@@ -25,7 +25,7 @@ from pacha.annotation.defaults import DEFAULT_RULE, FieldRole
 from pacha.annotation.errors import AnswersChangedSincePreview
 from pacha.annotation.rule_records import RuleReads
 from pacha.local_api.core import folder_rule_of
-from pacha.shared_kernel.dtos import AcceptedRank, SharedFolder
+from pacha.shared_kernel.dtos import SharedFolder
 from pacha.shared_kernel.enumerations import FieldKind, FolderKind, Role, TaxonRank
 from pacha.shared_kernel.files import to_column
 from pacha.shared_kernel.identifiers import (
@@ -333,11 +333,9 @@ def test_a_calibration_keeps_the_genus_that_the_version_accepts(tmp_path: Path) 
         rules = scene.rules
         genus = SpeciesId(uuid.uuid4())
         rules.add_species(genus, "Leopardus")
+        rules.place(genus)
         with world.own.transaction() as connection:
-            connection.execute(
-                "UPDATE species SET rank = 'genus', \"group\" = ? WHERE id = ?",
-                (str(rules.group), str(genus)),
-            )
+            connection.execute("UPDATE species SET rank = 'genus' WHERE id = ?", (str(genus),))
         people = [PersonId(uuid.uuid4()) for _ in range(3)]
         field = scene.confirm(
             SequenceId(uuid.uuid4()),
@@ -348,9 +346,7 @@ def test_a_calibration_keeps_the_genus_that_the_version_accepts(tmp_path: Path) 
         states = []
         rules.change(1, accepted_ranks=())
         states.append(_state(scene, str(field)))
-        rules.change(
-            2, accepted_ranks=(AcceptedRank(species_group=rules.group, rank=TaxonRank.GENUS),)
-        )
+        rules.change(2, accepted_ranks=(rules.accepted(TaxonRank.GENUS),))
         states.append(_state(scene, str(field)))
         world.arrive(calibration_of(scene, people, 0.8, None))
         states.append(_state(scene, str(field)))

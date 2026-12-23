@@ -9,10 +9,11 @@ Example: version 7 arrived with a notary stamp two seconds after this computer's
 version being set still comes after version 7, because the coordinator sets its values over it.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from pacha.annotation.consensus.calibrated import VersionArrival, Weights
 from pacha.annotation.consensus.judgement import RuleVersion, RuleVersions
+from pacha.annotation.consensus.taxa import Placement, SpeciesList
 from pacha.shared_kernel.values import ArrivalKey
 
 
@@ -21,22 +22,25 @@ class ProposedVersion:
     """A version being set, with the arrival that the preview gives it.
 
     Attributes:
-        version: The values being set and the species they mark sensitive.
+        version: The values being set, the species they mark sensitive and the accepted ranks.
         weights: The weights of an animal and a blank answer being set, which turn the
             calibration in force into points (D-731).
         arrival: The trusted time, with the highest record identifier, so the version follows
             every record that arrived at that instant (D-1091).
+        placement: The species group in which the version being set places each species (A67).
     """
 
     version: RuleVersion
     weights: Weights
     arrival: ArrivalKey
+    placement: Placement
 
-    def arriving_after(self, line: RuleVersions) -> VersionArrival:
+    def arriving_after(self, line: RuleVersions, species: SpeciesList | None) -> VersionArrival:
         """Place the version after every version and calibration that arrived.
 
         Args:
             line: The versions in force at each arrival, the calibrations' arrivals included.
+            species: The species list of a field that votes at every rank, or None.
 
         Returns:
             The version with an arrival that the order of every computer puts last.
@@ -46,4 +50,7 @@ class ProposedVersion:
         # the latest of the stamps and still comes last in the shared order (D-694, D-1091).
         stamp = max([self.arrival.stamp, *(key.stamp for key, _ in line.later)])
         last = ArrivalKey(stamp, self.arrival.record)
-        return VersionArrival(last, self.version, self.weights, self.arrival.record)
+        version = replace(
+            self.version, species=None if species is None else species.placed_in(self.placement)
+        )
+        return VersionArrival(last, version, self.weights, self.arrival.record, self.placement)

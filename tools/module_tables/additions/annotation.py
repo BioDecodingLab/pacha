@@ -519,6 +519,18 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         indexes=(("field_of_a_sequence",), ("sequence", "person")),
     ),
     Addition(
+        "species_in_group",
+        "the arbiter's ruling of 22 December 2026 under D-1114: a version of the rule places the "
+        "species in its groups, and the vote reads the groups of each version, so a later version "
+        "moves no field's Final arrival (D-1095). species.group follows the version in force",
+        (
+            required("consensus_rule", "TEXT", "A207: ConsensusRule, the version"),
+            required("species", "TEXT", "A67: Species, in one group of the version at most"),
+            required("species_group", "TEXT", "A67: SpeciesGroup"),
+        ),
+        key=("consensus_rule", "species"),
+    ),
+    Addition(
         "species_taxonomic_group",
         "A196 gives a species one taxonomic group for each rank, and an answer counts at every "
         "rank above its own (D-293). species.taxonomic_group keeps only the finest of them",

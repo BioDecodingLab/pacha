@@ -103,6 +103,29 @@ describe('moving her changes onto the version now in force (UC-37 E2 and E3)', (
   });
 });
 
+describe('the species groups in her hands (UC-37 main.1)', () => {
+  const deer = { species_group: 'g1', name: 'Deer', rank: 'species', species: ['s1', 's2'] };
+  const cats = { species_group: null, name: 'Cats', rank: 'genus', species: ['s3'] };
+  const bats = { species_group: null, name: 'Bats', rank: 'genus', species: [] };
+  const holding = (...groups: object[]): RuleParameters => ({
+    ...PARAMETERS,
+    accepted_ranks: groups as RuleParameters['accepted_ranks'],
+  });
+
+  it('carries each group that she forms, which has no identifier yet, onto the next version', () => {
+    const moved = rebase(holding(deer), holding(deer, cats, bats), holding(deer));
+
+    expect(moved.accepted_ranks).toEqual([deer, cats, bats]);
+  });
+
+  it('reads the species of a group in any order as the same', () => {
+    const turned = { ...deer, species: ['s2', 's1'] };
+
+    expect(sameParameters(holding(deer), holding(turned))).toBe(true);
+    expect(sameParameters(holding(deer), holding({ ...deer, species: ['s1'] }))).toBe(false);
+  });
+});
+
 describe('a percent (UC-37, rules)', () => {
   it('never shows more than the probability it stands for', () => {
     fc.assert(

@@ -45,9 +45,9 @@ from pacha.annotation.field_rules import (
 from pacha.annotation.frames import FrameOrder
 from pacha.annotation.rule_reading import changes as changed_values
 from pacha.annotation.rule_reading import describe_parameters, parameters_of, setting_changes
+from pacha.annotation.species_groups import NO_GROUPS, SpeciesGroup, SpeciesGroups
 from pacha.shared_kernel import dtos
 from pacha.shared_kernel.dtos import (
-    AcceptedRank,
     AnimalToIdentify,
     AnswerComparison,
     AnswerCounts,
@@ -8468,16 +8468,6 @@ class Reliability:
     at_bound: bool
 
 
-class SpeciesGroup:
-    """A group of the organisation's species that the consensus rule treats together.
-
-    Example: small rodents. The group has an accepted rank in each rule version.
-    """
-
-    name: str
-    organisation: OrganisationId
-
-
 @dataclass(frozen=True, slots=True)
 class FieldConsensusSetting:
     """The agreeing answers one rule version asks of one restricted field.
@@ -10553,19 +10543,19 @@ class RuleSettings:
     Attributes:
         number_fields: The range and the tolerance of each number field (A238, D-803).
         restricted_fields: The agreeing answers of each restricted field (A114, D-955).
-        accepted_ranks: The accepted rank of each species group (A207, D-294).
+        groups: The species groups, each with its species and its accepted rank (A67, A207, D-294).
         species: The threat categories and the sensitive mark of each species (A208, D-696).
         accepted_proposals: The threat category proposals that the version takes in (A209).
     """
 
     number_fields: tuple[NumberFieldLimits, ...] = ()
     restricted_fields: tuple[RestrictedFieldAgreement, ...] = ()
-    accepted_ranks: tuple[AcceptedRank, ...] = ()
+    groups: SpeciesGroups = NO_GROUPS
     species: tuple[SpeciesThreat, ...] = ()
     accepted_proposals: frozenset[ThreatCategoryProposalId] = frozenset()
 
     @classmethod
-    def of(cls, parameters: RuleParameters) -> Self:
+    def of(cls, parameters: RuleParameters, groups: SpeciesGroups) -> Self:
         """Take the settings that a coordinator gives with the values of a new version.
 
         A species she marks sensitive keeps a setting even when she gives it no threat category,
@@ -10574,6 +10564,7 @@ class RuleSettings:
 
         Args:
             parameters: The parameters she confirmed.
+            groups: The species groups of the version, those she forms with their identifiers.
 
         Returns:
             The settings, in the order she gave them; the species marked sensitive by hand alone
@@ -10596,7 +10587,7 @@ class RuleSettings:
         return cls(
             number_fields=parameters.number_field_limits,
             restricted_fields=parameters.restricted_field_agreements,
-            accepted_ranks=parameters.accepted_ranks,
+            groups=groups,
             species=species,
             accepted_proposals=parameters.accepted_proposals,
         )
@@ -10620,7 +10611,16 @@ class RuleSettings:
                 for each in self.number_fields
             ],
             "restricted_fields": [each.model_dump(mode="json") for each in self.restricted_fields],
-            "accepted_ranks": [each.model_dump(mode="json") for each in self.accepted_ranks],
+            "accepted_ranks": [
+                {
+                    "species_group": str(each.group.id),
+                    "name": each.group.name,
+                    "rank": each.accepted_rank.value,
+                    # A set has no order, so the identifiers' order gives equal groups one body.
+                    "species": _texts(each.species),
+                }
+                for each in self.groups.given
+            ],
             "species": [each.model_dump(mode="json") for each in self.species],
             "accepted_proposals": proposals,
         }
@@ -10796,8 +10796,15 @@ class ConsensusRule:
             parameters: The values and settings she confirmed, each inside its range.
 
         Returns:
-            The new version, numbered one above the version it replaces.
+            The new version, numbered one above the version it replaces. Each species group that
+            she forms takes an identifier that starts with the time of the signature.
+
+        Raises:
+            InvalidInputError: The species groups break a rule of SpeciesGroups.
         """
+        groups = SpeciesGroups.of(
+            parameters.accepted_ranks, organisation, replaces.settings.groups, made_at=signed_at
+        )
         entered = {name: getattr(parameters, name) for name in RULE_PARAMETERS}
         entered["detector_blank_weight"] = (
             fixed_points(parameters.detector_blank_weight) / MILLIONTHS
@@ -10809,7 +10816,7 @@ class ConsensusRule:
             signed_by=signed_by,
             signed_at=signed_at,
             values=RuleValues(**entered),
-            settings=RuleSettings.of(parameters),
+            settings=RuleSettings.of(parameters, groups),
         )
 
     def body(self) -> dict[str, JsonValue]:
@@ -11182,9 +11189,9 @@ class Calibration:  # pylint: disable=too-many-instance-attributes  # The links 
         raise NotImplementedError
 
 
-def _texts(people: Iterable[PersonId]) -> list[JsonValue]:
-    # A body lists people in the order of their identifiers, the same on every computer.
-    return [str(person) for person in sorted(people, key=str)]
+def _texts(named: Iterable[uuid.UUID]) -> list[JsonValue]:
+    # A body lists people or species in the order of their identifiers, the same on every computer.
+    return [str(each) for each in sorted(named, key=str)]
 
 
 def _reliability_body(each: Reliability) -> dict[str, JsonValue]:

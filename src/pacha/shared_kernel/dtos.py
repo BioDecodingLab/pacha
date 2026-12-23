@@ -444,10 +444,17 @@ class AcceptedProposals(FrozenModel):
 
 
 class AcceptedRank(FrozenModel):
-    """Holds the accepted rank, a part of the rule parameters."""
+    """Holds the accepted rank of a species group with the group itself, a part of the parameters.
 
-    species_group: SpeciesGroupId
+    An item without an identifier forms a group, as a CharacteristicEdit without one adds a
+    characteristic. An item gives its group whole, so a species that it leaves out leaves the
+    group (UC-37 main.1, D-294).
+    """
+
+    species_group: SpeciesGroupId | None
+    name: str
     rank: TaxonRank
+    species: frozenset[SpeciesId]
 
 
 class AccessReach(FrozenModel):

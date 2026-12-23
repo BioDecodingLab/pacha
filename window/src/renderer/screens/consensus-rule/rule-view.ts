@@ -241,7 +241,9 @@ export function threatOf(parameters: RuleParameters, species: string): SpeciesTh
 const KEYED = {
   number_field_limits: (entry: NumberLimits) => entry.field,
   restricted_field_agreements: (entry: Schemas['RestrictedFieldAgreement']) => entry.field,
-  accepted_ranks: (entry: Schemas['AcceptedRank']) => entry.species_group,
+  // A group that she forms has no identifier until the version is signed, so its name is its key:
+  // no two groups share a name (C44).
+  accepted_ranks: (entry: Schemas['AcceptedRank']) => entry.species_group ?? entry.name,
   threat_categories: (entry: SpeciesThreat) => entry.species,
 } as const;
 const SETS = ['sensitive_species', 'accepted_proposals'] as const;
@@ -249,11 +251,15 @@ const SETS = ['sensitive_species', 'accepted_proposals'] as const;
 // JSON with the keys of each object in order, so two equal entries read the same. The mark
 // `sensitive` of a species' categories is left out: the core derives it from the sensitive
 // species when it stores a version (RuleSettings.of), so the entry that she sends and the one
-// that comes back may differ in it alone.
+// that comes back may differ in it alone. The species of a group are a set, which the core writes
+// in any order.
 function canonical(value: unknown): string {
   return JSON.stringify(value, (key, part: unknown) => {
     if (key === 'sensitive') {
       return undefined;
+    }
+    if (key === 'species' && Array.isArray(part)) {
+      return [...(part as string[])].sort();
     }
     return part !== null && typeof part === 'object' && !Array.isArray(part)
       ? Object.fromEntries(Object.entries(part).sort(([a], [b]) => a.localeCompare(b)))

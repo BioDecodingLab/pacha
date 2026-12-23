@@ -13720,15 +13720,20 @@ export interface components {
         };
         /**
          * AcceptedRank
-         * @description Holds the accepted rank, a part of the rule parameters.
+         * @description Holds the accepted rank of a species group with the group itself, a part of the parameters.
+         *
+         *     An item without an identifier forms a group, as a CharacteristicEdit without one adds a
+         *     characteristic. An item gives its group whole, so a species that it leaves out leaves the
+         *     group (UC-37 main.1, D-294).
          */
         AcceptedRank: {
+            /** Name */
+            name: string;
             rank: components["schemas"]["TaxonRank"];
-            /**
-             * Species Group
-             * Format: uuid
-             */
-            species_group: string;
+            /** Species */
+            species: string[];
+            /** Species Group */
+            species_group: string | null;
         };
         /**
          * AccessReach

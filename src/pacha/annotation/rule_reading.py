@@ -212,7 +212,7 @@ def parameters_of(
         **dataclasses.asdict(values),
         number_field_limits=settings.number_fields,
         restricted_field_agreements=settings.restricted_fields,
-        accepted_ranks=settings.accepted_ranks,
+        accepted_ranks=settings.groups.as_parameters(),
         threat_categories=settings.species,
         sensitive_species=sensitive,
         accepted_proposals=settings.accepted_proposals,

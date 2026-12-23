@@ -18,6 +18,7 @@ from pacha.annotation.consensus.field_states import FieldStates
 from pacha.annotation.consensus.judgement import RuleVersion
 from pacha.annotation.consensus.proposed import ProposedVersion
 from pacha.annotation.consensus.rule import Rule
+from pacha.annotation.consensus.taxa import NO_PLACEMENT
 from pacha.annotation.defaults import FieldRole
 from pacha.annotation.errors import ParameterOutsideRange
 from pacha.annotation.rule_reading import values_of
@@ -750,7 +751,7 @@ def test_a_judge_under_a_version_being_set_refuses_to_write_a_state(
     version = RuleVersion(Rule.of(values), frozenset())
     weights = Weights(values.animal_answer_weight, values.blank_answer_weight)
     now = organisation.world.clock.now()
-    proposed = ProposedVersion(version, weights, ArrivalKey(now, new_record_id(now)))
+    proposed = ProposedVersion(version, weights, ArrivalKey(now, new_record_id(now)), NO_PLACEMENT)
 
     with (
         organisation.world.own.transaction() as connection,

@@ -3,9 +3,10 @@
 The scene founds the organisation, so version 1 of the rule is in force, and gives it the parts
 that a version's settings name: an invented species, a species group and an expert's pending
 threat category proposal. The species and the proposal come as their records, which every computer
-and every replay derive again. No merged task writes groups from records yet, so the scene writes
-their rows. The bindings of update_consensus_rule and reject_threat_category_proposal arrange each
-clause on the scene and read the module's file.
+and every replay derive again. A species group begins with the version that forms it, and the
+founding's version 1 forms none, so the scene writes one into version 1 by hand. The bindings of
+update_consensus_rule and reject_threat_category_proposal arrange each clause on the scene and
+read the module's file.
 """
 
 import hashlib
@@ -43,6 +44,9 @@ from tests.contracts.operations.contract import Call, Clause
 from tests.support.annotation import PartitionWorld, wording_of
 from tests.support.annotation_founding import founding_record
 from tests.support.fields import value_row
+
+GROUP_NAME: Final = "Roedores"
+"""The name of the scene's species group."""
 
 
 def field_of(founding: Record, role: FieldRole) -> ObservationFieldId:
@@ -178,7 +182,11 @@ def names_exist(world: PartitionWorld, given: RuleParameters) -> bool:
         ("SELECT 1 FROM species WHERE id = ?", given.sensitive_species),
         (
             "SELECT 1 FROM species_group WHERE id = ?",
-            {each.species_group for each in given.accepted_ranks},
+            {each.species_group for each in given.accepted_ranks if each.species_group is not None},
+        ),
+        (
+            "SELECT 1 FROM species WHERE id = ?",
+            {species for each in given.accepted_ranks for species in each.species},
         ),
         (
             "SELECT 1 FROM observation_field WHERE id = ?",
@@ -256,12 +264,48 @@ class RuleScene:
             SpeciesGroupId(uuid.uuid4()),
             proposal_record,
         )
+        scene.hold_group_in(world)
+        return scene
+
+    def hold_group_in(self, world: PartitionWorld) -> None:
+        """Make version 1 of the rule hold the scene's group, with the species rank and no species.
+
+        Args:
+            world: The computer whose file holds version 1.
+        """
+        organisation = str(self.world.people.organisation)
         with world.own.transaction() as connection:
             connection.execute(
-                "INSERT INTO species_group (id, name, organisation) VALUES (?, 'Roedores', ?)",
-                (str(scene.group), str(world.people.organisation)),
+                "INSERT INTO species_group (id, name, organisation) VALUES (?, ?, ?)",
+                (str(self.group), GROUP_NAME, organisation),
             )
-        return scene
+            connection.execute(
+                "INSERT INTO group_consensus_setting"
+                " (id, accepted_rank, consensus_rule, species_group)"
+                " SELECT ?, 'species', id, ? FROM consensus_rule"
+                " WHERE number = 1 AND organisation = ?",
+                (
+                    str(uuid.uuid5(self.group, "setting of version 1")),
+                    str(self.group),
+                    organisation,
+                ),
+            )
+
+    def place(self, species: SpeciesId) -> None:
+        """Make the version in force hold a species in the scene's group, by hand.
+
+        Args:
+            species: The species, which stands in no group yet.
+        """
+        with self.world.own.transaction() as connection:
+            connection.execute(
+                "INSERT INTO species_in_group (consensus_rule, species, species_group)"
+                " SELECT id, ?, ? FROM consensus_rule WHERE organisation_ruled = ?",
+                (str(species), str(self.group), str(self.world.people.organisation)),
+            )
+            connection.execute(
+                'UPDATE species SET "group" = ? WHERE id = ?', (str(self.group), str(species))
+            )
 
     def known_in(self, other: PartitionWorld) -> None:
         """Make another computer's people view know the organisation and its coordinator.
@@ -323,8 +367,8 @@ class RuleScene:
     def species_value(self, name: str) -> tuple[SpeciesId, Record]:
         """Add an invented species to the founding's species field, with its value's record.
 
-        The species' row exists at once, since a version may name only a species that exists
-        (P3), and the record waits for the test to land it.
+        The value and the species' row exist at once, since a version may name only a species that
+        exists (P3), and the record waits for the test to land it.
 
         Args:
             name: Its invented scientific name.
@@ -333,7 +377,7 @@ class RuleScene:
             The species and the record of its value.
         """
         species, record = species_value_record(self.world, self.founding, self.coordinator, name)
-        self.add_species_row(species, name)
+        self.add_species(species, name)
         return species, record
 
     def field(self, role: FieldRole) -> ObservationFieldId:
@@ -370,7 +414,7 @@ class RuleScene:
             restricted_field_agreements=(
                 RestrictedFieldAgreement(field=self.field(FieldRole.SEX), agreeing_answers=2),
             ),
-            accepted_ranks=(AcceptedRank(species_group=self.group, rank=TaxonRank.GENUS),),
+            accepted_ranks=(self.accepted(TaxonRank.GENUS),),
             threat_categories=(
                 SpeciesThreat(
                     species=self.species,
@@ -383,6 +427,28 @@ class RuleScene:
             accepted_proposals=frozenset({self.proposal}),
         )
         return given.model_copy(update=changes)
+
+    def accepted(self, rank: TaxonRank) -> AcceptedRank:
+        """Give the scene's group another accepted rank and keep its species.
+
+        Args:
+            rank: The accepted rank.
+
+        Returns:
+            The item of the parameters, with the species that the version in force holds in it.
+        """
+        held = self.world.rows(
+            "SELECT g.species FROM species_in_group g JOIN consensus_rule r"
+            " ON r.id = g.consensus_rule WHERE r.organisation_ruled = ? AND g.species_group = ?",
+            str(self.world.people.organisation),
+            str(self.group),
+        )
+        return AcceptedRank(
+            species_group=self.group,
+            name=GROUP_NAME,
+            rank=rank,
+            species=frozenset(SpeciesId(uuid.UUID(str(species))) for (species,) in held),
+        )
 
     def sign(self, replaces: int = 1, **changes: object) -> Record:
         """Sign a version over the given one through the service, without landing it.

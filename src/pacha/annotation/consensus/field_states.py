@@ -59,8 +59,12 @@ from pacha.annotation.consensus.rule import (
     casts_vote,
     current,
 )
-from pacha.annotation.consensus.species_list import read_accepted_ranks, read_species_list
-from pacha.annotation.consensus.taxa import NO_ACCEPTED_RANKS
+from pacha.annotation.consensus.species_list import (
+    read_accepted_ranks,
+    read_placement,
+    read_species_list,
+)
+from pacha.annotation.consensus.taxa import NO_ACCEPTED_RANKS, NO_PLACEMENT
 from pacha.annotation.defaults import RULE_PARAMETERS, RuleValues
 from pacha.annotation.experts_check import ExpertsChecks
 from pacha.annotation.merges import OptionMove, arrived_moves
@@ -302,9 +306,7 @@ class FieldStates:
         # (D-696, D-1095).
         newest = versions.newest()
         rule = newest.rule
-        marked = replace(
-            shape, sensitive_values=newest.sensitive_values, accepted_ranks=newest.accepted_ranks
-        )
+        marked = newest.read(shape)
         target = rule.sensitive.target if marked.animal_is_sensitive else rule.target
         kept, _ = current(setup.answers, setup.not_counted)
         voting = [given for given in kept if casts_vote(given)]
@@ -541,7 +543,14 @@ class FieldStates:
         )
         # Each version marks its own sensitive species (D-696, D-948) and rules from its arrival
         # until the next version's arrival (D-1095). Species.sensitive holds the marks of the
-        # version that rules now, so an earlier version's marks come from its own settings.
+        # version that rules now, so an earlier version's marks come from its own settings. Each
+        # version also places the species in its own groups (A67), which rule for as long.
+        placements = [
+            read_placement(self._connection, version.identifier)
+            if shape.kind is FieldKind.SPECIES
+            else NO_PLACEMENT
+            for version in versions
+        ]
         read = [
             RuleVersion(
                 version.rule,
@@ -552,15 +561,20 @@ class FieldStates:
                 read_accepted_ranks(self._connection, version.identifier)
                 if ranked
                 else NO_ACCEPTED_RANKS,
+                None if shape.species is None else shape.species.placed_in(placement),
             )
-            for version in versions
+            for version, placement in zip(versions, placements, strict=True)
         ]
         # Each calibration that counted rules from its arrival too, in the same line (D-731).
         arrivals = [
             VersionArrival(
-                version.arrival, each, version.weights, RecordId(uuid.UUID(version.identifier))
+                version.arrival,
+                each,
+                version.weights,
+                RecordId(uuid.UUID(version.identifier)),
+                placement,
             )
-            for version, each in zip(versions, read, strict=True)
+            for version, each, placement in zip(versions, read, placements, strict=True)
         ]
         line = self._calibrations.follow(organisation, observation_field, shape.kind, arrivals)
         if self._proposed is None:
@@ -568,7 +582,7 @@ class FieldStates:
         # A signed version reads the calibration in force from its arrival (D-731), so the
         # version being set joins the line last and reads it too. Otherwise a field that a
         # calibration reopened would show as becoming Final under a version that changes nothing.
-        last = self._proposed.arriving_after(line)
+        last = self._proposed.arriving_after(line, shape.species)
         return shape, self._calibrations.follow(
             organisation, observation_field, shape.kind, [*arrivals, last]
         )

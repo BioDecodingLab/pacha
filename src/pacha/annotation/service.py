@@ -4289,7 +4289,8 @@ class Annotation:
             Each field of the result and the data it comes from:
             version: rule_in_force.number (C12.number).
             parameters: the parameters of rule_in_force, with the settings of its fields, groups and
-                species (C12, A114, A207, A208, A238).
+                species (C12, A114, A207, A208, A238). Each group comes with its name and its
+                species (C44, A67).
             signed_by: the display name of rule_in_force.signedBy (A206).
             signed_at: rule_in_force.signedAt (C12.signedAt).
             replaced: each parameter that differs from the version it replaces (A205), with its
@@ -6055,8 +6056,12 @@ class Annotation:
         Args:
             coordinator: A person with this identifier exists and holds the coordinator role (UC-37
                 pre).
-            parameters: Every species, species group, field and threat category proposal that the
-                parameters name exists (UC-37 main.1, UC-37 V2.1).
+            parameters: Every species, field and threat category proposal that the parameters name
+                exists, and so does every species group that they name by its identifier (UC-37
+                main.1, UC-37 V2.1). The species groups keep their rules, counted with the groups
+                that the parameters leave out: each group has a name, no two groups share a name, no
+                species stands in two groups, and a formed group keeps its name (C44, A67, C9 of
+                D-1066).
 
         Returns:
             Each field of the result and the data it comes from:
@@ -6069,6 +6074,11 @@ class Annotation:
         Raises:
             ParameterOutsideRange: A value lies outside its range, which the vote cannot read
                 (UC-37 E1, D-700).
+            shared_kernel.errors.InvalidInputError: The species groups break a rule of
+                SpeciesGroups, such as two groups of one name (C44, A67).
+            shared_kernel.errors.UnknownIdentifierError: The parameters name a species group that
+                the version in force does not hold, or place a species that the organisation does
+                not have.
         """
         the_organisation = self._need(self._people, "the people view").organisation_of(coordinator)
         rule_in_force = self._find_rule_in_force(the_organisation)
@@ -6077,6 +6087,7 @@ class Annotation:
         violations = self._check_ranges(parameters, rule_in_force)
         if violations:
             raise ParameterOutsideRange(describe(violations))
+        self._refuse_unknown_groups(parameters, rule_in_force)
         return self._check_feasibility(parameters, rule_in_force)
 
     def get_rule_preview(self, coordinator: PersonId, parameters: RuleParameters) -> RulePreview:
@@ -6090,22 +6101,32 @@ class Annotation:
         Args:
             coordinator: A person with this identifier exists and holds the coordinator role (UC-37
                 pre).
-            parameters: Every species, species group, field and threat category proposal that the
-                parameters name exists (UC-37 main.1, UC-37 V2.1).
+            parameters: Every species, field and threat category proposal that the parameters name
+                exists, and so does every species group that they name by its identifier (UC-37
+                main.1, UC-37 V2.1). The species groups keep their rules, counted with the groups
+                that the parameters leave out: each group has a name, no two groups share a name, no
+                species stands in two groups, and a formed group keeps its name (C44, A67, C9 of
+                D-1066).
 
         Returns:
             Each field of the result and the data it comes from:
             requirements: for each case of finality, the combinations of agreeing people that make a
                 field Final under the parameters (C12).
             effect: the fields that become or leave Final, the batches that need more people or hold
-                more, the assignments that become Complete, the boxes and the stations whose
-                position changes.
+                more, the assignments that become Complete, the sequences that a changed species
+                group or accepted rank completes or reopens, each with its batch (D-702), the boxes
+                and the stations whose position changes.
 
         Raises:
             ParameterOutsideRange: A value lies outside the range of its parameter, or outside a
                 range that another value sets (UC-37 E1, I-36, D-700).
             SensitiveSpeciesStaysSensitive: A species that the species table lists as vulnerable or
                 worse is not among the sensitive species of the parameters (UC-37 E5, I-62, D-696).
+            shared_kernel.errors.InvalidInputError: The species groups break a rule of
+                SpeciesGroups, such as two groups of one name (C44, A67).
+            shared_kernel.errors.UnknownIdentifierError: The parameters name a species group that
+                the version in force does not hold, or place a species that the organisation does
+                not have.
         """
         the_organisation = self._need(self._people, "the people view").organisation_of(coordinator)
         rule_in_force = self._find_rule_in_force(the_organisation)
@@ -8766,8 +8787,9 @@ class Annotation:
         Args:
             coordinator: A person with this identifier exists and holds the coordinator role (UC-37
                 pre).
-            parameters: Every species, species group, field and threat category proposal that the
-                parameters name exists (UC-37 main.1, UC-37 V2.1).
+            parameters: Every species, field and threat category proposal that the parameters name
+                exists, and so does every species group that they name by its identifier (UC-37
+                main.1, UC-37 V2.1).
 
         Returns:
             Each field of the result and the data it comes from:
@@ -11210,6 +11232,13 @@ class Annotation:
                 categories and its sensitive mark.
             Q29: If she accepted proposals: the version takes in each threat category proposal that
                 the coordinator accepted.
+            Q30: If the parameters form a group: each group that the parameters give without an
+                identifier exists as a species group.
+            Q31: If the parameters form a group: the group takes the name that the coordinator gave
+                it.
+            Q32: If the parameters form a group: the group belongs to the organisation.
+            Q33: Each group that the parameters give holds the species that they give it, and no
+                other; a species leaves the group that held it before.
 
         Arrival:
             The version is in force from its arrival time (D-371, D-908); when another change over
@@ -11223,8 +11252,12 @@ class Annotation:
             coordinator: A person with this identifier exists and holds the coordinator role (UC-37
                 pre).
             replaces: The version of the rule that the new one replaces exists (UC-37 main.3).
-            parameters: Every species, species group, field and threat category proposal that the
-                parameters name exists (UC-37 main.1, UC-37 V2.1).
+            parameters: Every species, field and threat category proposal that the parameters name
+                exists, and so does every species group that they name by its identifier (UC-37
+                main.1, UC-37 V2.1). The species groups keep their rules, counted with the groups
+                that the parameters leave out: each group has a name, no two groups share a name, no
+                species stands in two groups, and a formed group keeps its name (C44, A67, C9 of
+                D-1066).
 
         Raises:
             ParameterOutsideRange: A value lies outside the range of its parameter, or outside a
@@ -11233,6 +11266,12 @@ class Annotation:
                 (UC-37 E2, D-370).
             SensitiveSpeciesStaysSensitive: A species that the species table lists as vulnerable or
                 worse is not among the sensitive species of the parameters (UC-37 E5, I-62, D-696).
+            shared_kernel.errors.InvalidInputError: The species groups break a rule of
+                SpeciesGroups, such as two groups of one name (C44, A67). The command reads them
+                over the version that it replaces.
+            shared_kernel.errors.UnknownIdentifierError: The parameters name a species group that
+                the version in force does not hold, or place a species that the organisation does
+                not have.
         """
         the_organisation = self._need(self._people, "the people view").organisation_of(coordinator)
         a_rule = self._find_rule_in_force(the_organisation)
@@ -11248,6 +11287,7 @@ class Annotation:
         dropped = self._find_dropped_sensitive(parameters, a_rule)
         if dropped:
             raise _stays_sensitive(dropped)
+        self._refuse_unknown_groups(parameters, a_rule)
         signed_at = self._clock.now()
         new_rule = ConsensusRule.create(
             the_organisation, coordinator, signed_at, a_rule, parameters
@@ -15976,6 +16016,40 @@ class Annotation:
         """
         return range_violations(parameters, rule_in_force.values)
 
+    def _refuse_unknown_groups(
+        self, parameters: RuleParameters, rule_in_force: ConsensusRule
+    ) -> None:
+        """Refuse a species group or a species in a group that the organisation does not have.
+
+        The version in force holds every group that a counted version formed, since each version
+        passes on those that it leaves out. A species that the version places counts as known
+        although its value has not arrived on this computer, so she may sign what the rule page
+        shows her (C52 of D-1079).
+
+        The sequence diagrams give this check no step of its own: update_consensus_rule runs it
+        between steps 6 and 7, get_rule_preview inside step 3 and get_rule_feasibility_warning
+        before step 3.
+
+        Args:
+            parameters: The values she is setting.
+            rule_in_force: The version in force.
+
+        Raises:
+            UnknownIdentifierError: The parameters name such a group or place such a species.
+        """
+        held = rule_in_force.settings.groups.held
+        groups = {each.group.id for each in held}
+        for each in parameters.accepted_ranks:
+            if each.species_group is not None and each.species_group not in groups:
+                message = f"the version in force holds no species group {each.species_group}"
+                raise UnknownIdentifierError(message)
+        placed = {species for each in parameters.accepted_ranks for species in each.species}
+        known = RuleReads(self._own.connection).species_of(rule_in_force.organisation)
+        missing = placed - known - rule_in_force.settings.groups.group_of.keys()
+        if missing:
+            message = f"the organisation has no species {min(missing, key=str)}"
+            raise UnknownIdentifierError(message)
+
     def _find_dropped_sensitive(
         self, parameters: RuleParameters, rule_in_force: ConsensusRule
     ) -> set[SpeciesId]:
@@ -16984,6 +17058,8 @@ class Annotation:
             ParameterOutsideRange: A value lies outside its range (UC-37 E1, D-700).
             SensitiveSpeciesStaysSensitive: The parameters leave out of the sensitive species a
                 species listed as Vulnerable or worse (UC-37 E5, D-696).
+            InvalidInputError: The species groups break a rule of SpeciesGroups.
+            UnknownIdentifierError: A species group, or a species in one, is not the organisation's.
         """
         violations = self._check_ranges(parameters, rule_in_force)
         if violations:
@@ -16991,6 +17067,7 @@ class Annotation:
         dropped = self._find_dropped_sensitive(parameters, rule_in_force)
         if dropped:
             raise _stays_sensitive(dropped)
+        self._refuse_unknown_groups(parameters, rule_in_force)
         effects = RuleEffects(self._own.connection, None)
         return RulePreview(
             requirements=finality_requirements(values_of(parameters)),

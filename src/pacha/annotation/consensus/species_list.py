@@ -1,8 +1,9 @@
 """The read of the species list that the vote on a species field needs (D-293, A196).
 
-The rows give each value its scientific name, its rank, its family, order and class, and the
-species group whose accepted rank it takes (D-294). ``pacha.annotation.consensus.taxa`` turns them
-into the taxa that a value names at each rank.
+The rows give each value its scientific name, its rank and its family, order and class.
+``pacha.annotation.consensus.taxa`` turns them into the taxa that a value names at each rank. Each
+version of the rule groups the species in its own way, so the groups and their accepted ranks are
+read for one version at a time (A67, D-294, D-1095).
 """
 
 import json
@@ -15,6 +16,7 @@ from typing import Final
 from pacha.annotation.consensus.taxa import (
     AcceptedRanks,
     Lineage,
+    Placement,
     SpeciesList,
     Taxon,
     taxon_named,
@@ -30,7 +32,7 @@ from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.values import ArrivalKey
 
 _SPECIES: Final = (
-    'SELECT s.id, s.scientific_name, s.rank, s."group" FROM species s'
+    "SELECT s.id, s.scientific_name, s.rank FROM species s"
     " JOIN field_value v ON v.id = s.id WHERE v.field = ?"
 )
 # The records of one act arrive in any order (D-1091), so a species may come before its family. The
@@ -57,6 +59,7 @@ _LISTED_RANK: Final = (
 _ACCEPTED_RANKS: Final = (
     "SELECT species_group, accepted_rank FROM group_consensus_setting WHERE consensus_rule = ?"
 )
+_PLACEMENT: Final = "SELECT species, species_group FROM species_in_group WHERE consensus_rule = ?"
 
 
 def read_species_list(connection: sqlite3.Connection, field: ObservationFieldId) -> SpeciesList:
@@ -67,23 +70,17 @@ def read_species_list(connection: sqlite3.Connection, field: ObservationFieldId)
         field: The species field, whose values are the list.
 
     Returns:
-        The lineage of each value that has a row in the species list.
+        The lineage of each value that has a row in the species list, in no species group.
     """
     groups: dict[str, dict[TaxonRank, Taxon]] = defaultdict(dict)
     for species, written, name in connection.execute(_TAXONOMIC_GROUPS, (str(field),)):
         rank = TaxonRank(str(written))
         groups[str(species)][rank] = taxon_named(rank, str(name))
     lineages: dict[FieldValueId, Lineage] = {}
-    for row, name, own_rank, species_group in connection.execute(_SPECIES, (str(field),)):
+    for row, name, own_rank in connection.execute(_SPECIES, (str(field),)):
         value = FieldValueId(uuid.UUID(str(row)))
         lineages[value] = Lineage.of(
-            value,
-            str(name),
-            TaxonRank(str(own_rank)),
-            groups=groups.get(str(row), {}),
-            species_group=None
-            if species_group is None
-            else SpeciesGroupId(uuid.UUID(str(species_group))),
+            value, str(name), TaxonRank(str(own_rank)), groups=groups.get(str(row), {})
         )
     return SpeciesList(lineages)
 
@@ -101,6 +98,23 @@ def read_accepted_ranks(connection: sqlite3.Connection, version: str) -> Accepte
     return {
         SpeciesGroupId(uuid.UUID(str(group))): TaxonRank(str(rank))
         for group, rank in connection.execute(_ACCEPTED_RANKS, (version,))
+    }
+
+
+def read_placement(connection: sqlite3.Connection, version: str) -> Placement:
+    """Read the species group in which one version of the rule places each species (A67).
+
+    Args:
+        connection: The connection to Annotation's own file.
+        version: The identifier of the version.
+
+    Returns:
+        The group of each species that the version places. A species shares its identifier with
+        its value, so the vote finds the group of an answer's value.
+    """
+    return {
+        FieldValueId(uuid.UUID(str(species))): SpeciesGroupId(uuid.UUID(str(group)))
+        for species, group in connection.execute(_PLACEMENT, (version,))
     }
 
 
