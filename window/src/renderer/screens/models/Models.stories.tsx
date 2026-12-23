@@ -5,45 +5,9 @@
 
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { expect, userEvent, within } from 'storybook/test';
-import { type ReactNode, useState } from 'react';
 
-import { AvatarTone } from '../../components/Avatar.tsx';
-import type { PersonCardProps } from '../../components/PersonCard.tsx';
-import { ApplicationFrame } from '../../shell/ApplicationFrame.tsx';
-import { screenId } from '../../shell/navigation.ts';
-import { ROUTES, RouteTable } from '../../shell/routes.tsx';
-import type { FakeLocalApi } from '../../api/fake-local-api.ts';
 import { IDS, MEMBER, modelsApi, refused } from './fixtures.ts';
-import { Models, type ModelsProps } from './Models.tsx';
-
-interface StoryProps extends ModelsProps {
-  /** The fake core of the story. */
-  readonly api: FakeLocalApi;
-}
-
-// The address of the models screen in the sidebar's group «Modelos».
-const MODELS_ID = screenId('modelos');
-
-// The sidebar's person card shows an invented ML practitioner (D-1082).
-const PRACTITIONER: PersonCardProps = {
-  name: 'Mario Ibarra',
-  roles: 'Practicante de ML',
-  tone: AvatarTone.Amber,
-};
-
-function ModelsInFrame({ api, ...props }: StoryProps): ReactNode {
-  // The models row draws the screen with the story's state, made once so the screen keeps its
-  // state across renders; the other rows keep their own screens.
-  const [routes] = useState(
-    () =>
-      new RouteTable(
-        ROUTES.map((route) =>
-          route.id === MODELS_ID ? { ...route, Screen: () => <Models {...props} /> } : route,
-        ),
-      ),
-  );
-  return <ApplicationFrame routes={routes} api={api} person={PRACTITIONER} />;
-}
+import { MODELS_ID, ModelsInFrame } from './models-frame.tsx';
 
 const meta = {
   title: 'Screens/Models',

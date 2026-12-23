@@ -4,8 +4,9 @@
  *
  * The screen reads the core through the local API and keeps no model of its own. The import of a
  * model opens from two buttons and reads the list again once the core registers the model
- * (UC-28 main steps 1 and 2). The card of the current model and the removal of weights are tasks
- * of their own, and each starts from the model that this list selects.
+ * (UC-28 main steps 1 and 2). Each row changes the mapping of its model or deletes it (UC-28 V4
+ * and V1). The card of the current model and the removal of weights are tasks of their own, and
+ * each starts from the model that this list selects.
  */
 
 import { type ReactNode, useState } from 'react';
@@ -18,11 +19,14 @@ import { Button, ButtonVariant } from '../../components/Button.tsx';
 import { EmptyState } from '../../components/EmptyState.tsx';
 import { Glyph } from '../../components/icons.tsx';
 import { PageHeader } from '../../components/PageHeader.tsx';
+import { DELETION_TEXTS } from './act-texts.ts';
 import { failureText, type Loaded, useLoaded } from './calls.ts';
+import { DeletionFlow } from './DeletionFlow.tsx';
 import { ImportFlow } from './ImportFlow.tsx';
 import { IMPORT_TEXTS } from './import-texts.ts';
+import { MappingDialog } from './MappingDialog.tsx';
 import { ModelList } from './ModelList.tsx';
-import type { ModelId, ModelRow } from './model-view.ts';
+import { type ModelId, modelId, type ModelRow } from './model-view.ts';
 import { TEXTS } from './texts.ts';
 import './models.css';
 
@@ -65,6 +69,13 @@ export function Models({
   // A retry and a registered import both read the list again.
   const [reads, setReads] = useState(0);
   const [importing, setImporting] = useState(firstImporting);
+  const [mapping, setMapping] = useState<ModelRow>();
+  // Each deletion keeps its own flow, so one that waits for the cloud store is never forgotten.
+  const [deletions, setDeletions] = useState<readonly ModelRow[]>([]);
+  const [deletionFailure, setDeletionFailure] = useState<string>();
+  const closeDeletion = (model: ModelId): void => {
+    setDeletions((open) => open.filter((row) => row.model !== model));
+  };
   const models: Loaded<readonly ModelRow[]> = useLoaded(
     async () => {
       if (member === undefined) {
@@ -114,7 +125,21 @@ export function Models({
       />
     );
   } else {
-    body = <ModelList models={models.value} selected={selected} onSelect={setSelected} />;
+    body = (
+      <ModelList
+        models={models.value}
+        selected={selected}
+        onSelect={setSelected}
+        onChangeMapping={setMapping}
+        onDelete={(model) => {
+          setDeletionFailure(undefined);
+          // A model whose deletion still waits keeps its one flow.
+          setDeletions((open) =>
+            open.some((row) => row.model === model.model) ? open : [...open, model],
+          );
+        }}
+      />
+    );
   }
   const description = descriptionOf(member, models);
   // Frame 60:4739 draws the button in the header, and frame 136:13650 draws another in the empty
@@ -142,7 +167,41 @@ export function Models({
             }
           : {})}
       />
+      {member === undefined
+        ? null
+        : deletions.map((model) => (
+            <DeletionFlow
+              key={model.model}
+              member={member}
+              model={model}
+              models={models.kind === 'ready' ? models.value : []}
+              onListStale={() => {
+                setReads((count) => count + 1);
+              }}
+              onFailed={(reason) => {
+                setDeletionFailure(DELETION_TEXTS.failed(reason));
+                closeDeletion(modelId(model.model));
+              }}
+              onClose={() => {
+                closeDeletion(modelId(model.model));
+              }}
+            />
+          ))}
+      {deletionFailure === undefined ? null : (
+        <Banner tone={BannerTone.Error} icon={<Glyph name="warning-circle" />} role="alert">
+          {deletionFailure}
+        </Banner>
+      )}
       {body}
+      {mapping === undefined || member === undefined ? null : (
+        <MappingDialog
+          member={member}
+          model={mapping}
+          onClose={() => {
+            setMapping(undefined);
+          }}
+        />
+      )}
       {importing && member !== undefined ? (
         <ImportFlow
           member={member}

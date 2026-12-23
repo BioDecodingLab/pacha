@@ -55,6 +55,8 @@ export const TEXTS = {
   columnState: 'Estado',
   columnOrigin: 'Origen',
   columnWeights: 'Pesos',
+  // Only assistive tools read the name of the column of the row's acts.
+  columnActs: 'Acciones',
   untested: 'Sin probar',
   trainedHere: 'Entrenado aquí',
   publicSource: 'Público',

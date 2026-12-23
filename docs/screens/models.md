@@ -1,4 +1,4 @@
-# Models: list the organisation's models and import an external one
+# Models: list, import, change and delete the organisation's models
 
 <!-- markdownlint-disable MD013 -- table rows hold one fact per cell and cannot wrap at 80 characters -->
 
@@ -6,7 +6,9 @@
 
 The models screen is the Figma screen «Modelos», at the address `#/modelos` of the group «Modelos». An expert or an ML practitioner sees every model of the organisation with its kind, state, origin and weights, narrows the list by a search and two filters, and chooses one model ([UC-27](../use-cases/UC-27.md) main step 1, [UC-28](../use-cases/UC-28.md) V1.1 and V4.1). The core lists and orders the models, and the screen words and filters them. The card of the current model and the removal of weights are tasks of their own.
 
-An ML practitioner also imports an external model from the same screen ([UC-28](../use-cases/UC-28.md) main flow, V2, V3, E1 to E7 and E11). A dialog takes a public model or a weights file, maps each category of the model to a value of a field, records what the model learned from the organisation's photos, and shows the registered model. The dialog warns before it sends a model that stays local or that needs other hardware, and says why an import stops. The screen follows its Figma frames ([D-1117](../decisions.md#how-the-coding-runs)), and the refinements below record where it departs.
+An ML practitioner also imports an external model from the same screen ([UC-28](../use-cases/UC-28.md) main flow, V2, V3, E1 to E7 and E11). A dialog takes a public model or a weights file, maps each category of the model to a value of a field, records what the model learned from the organisation's photos, and shows the registered model. The dialog warns before it sends a model that stays local or that needs other hardware, and says why an import stops.
+
+From a model's row, an ML practitioner changes the model's mapping (V4) or deletes an imported model (V1, E9 and E10). A change applies to the proposals that the model makes from then on ([D-949](../decisions.md#privacy-and-storage)). A model leaves once the cloud store accepts its deletion ([D-853](../decisions.md#phase-2-requirements-september-to-november-2026)). The screen follows its Figma frames ([D-1117](../decisions.md#how-the-coding-runs)), and the refinements below record where it departs.
 
 ## Background
 
@@ -24,6 +26,8 @@ The following table defines each term that this page relies on, with one example
 | public model | A model of the table that ships with PACHA, which PACHA downloads from its named public source. A weights file is never one ([D-920](../decisions.md#phase-2-requirements-september-to-november-2026)). | «Google · SpeciesNet v4 · estándar». |
 | field of the model | The observation field whose values the model's categories map to; the contract calls it the job. | A detector fills «Tipo de observación». |
 | mapping | One line for each category of the model, which names the value of the field that stands for it. | The category «person» maps to the value «persona». |
+| use of a model | What keeps a model from deletion: an evaluation, a run, an acceptance, its place as the current model, a classifier that reads its boxes, or a configured training run that takes it as its base. | «Es el detector actual y SpeciesNet v4 lee sus cajas.» |
+| waiting deletion | A deletion whose record the cloud store has not answered yet. | «PACHA pidió borrar MegaDetector v6 large.» |
 | local-use-only model | A model whose licence forbids redistribution or commercial use, or is unknown. The model never travels with PACHA or its exports ([D-849](../decisions.md#phase-2-requirements-september-to-november-2026)). | A model under «CC BY-NC 4.0». |
 | declared training | What the practitioner says about the organisation's photos: the model learned from them, did not, or nobody knows ([D-922](../decisions.md#phase-2-requirements-september-to-november-2026)). | «Sí», with the version «valle-2025-v2». |
 
@@ -33,7 +37,7 @@ The following table gives each state of the screen and the operation it calls on
 
 | State | What the screen shows | Operation |
 | --- | --- | --- |
-| The list | The card «Todos los modelos» with its search, its filters «Tipo» and «Estado», its four columns and its pages (frames 60:4739 and 249:42604). | `list_registered_models` |
+| The list | The card «Todos los modelos» with its search, its filters «Tipo» and «Estado», its columns and its pages (frames 60:4739 and 249:42604). | `list_registered_models` |
 | No model yet | The card «Todavía no hay modelos» and the line «Los modelos proponen cajas y especies; las personas deciden.» (frame 136:13650). | `list_registered_models`, answered with no row |
 | No match | «Ningún modelo coincide» in the table, and the count «0 de 0». | None: the window filters the rows it holds. |
 | A failed read | An alert with the reason, and the button «Volver a intentarlo». | `list_registered_models`, refused or unanswered |
@@ -51,6 +55,7 @@ The following table gives each column of a row and the field of `RegisteredModel
 | Estado | The state as a badge, and «Sin probar» under it for an untested model. | `state`, `untested` |
 | Origen | «Entrenado aquí» with the dataset version when a run made the model, «Público» with the source, or «Importado de un archivo». | `trained_here`, `dataset_version_name`, `public_source` |
 | Pesos | «Pesos retirados» when the weights were retired, «Disponibles» otherwise. | `weights_retired` |
+| (no header) | The row's acts: «Emparejar», and «Borrar el modelo» on an imported model. | `trained_here` |
 
 A model that a run made wins over a public source, because an imported model never has a run of its own. Rows keep the core's order: Current first, then Accepted, Registered, Superseded and Rejected. Within a state they come by name, version and size compared without capitals or accents, and a model without a size comes first ([D-818](../decisions.md#phase-2-requirements-september-to-november-2026)). Below 1024 px wide the table becomes one card per row ([D-403](../decisions.md#phase-2-requirements-september-to-november-2026)).
 
@@ -102,6 +107,31 @@ The following rules govern the warnings:
 - A warning belongs to one licence and one model. A change of either withdraws it, even one typed while PACHA reads it.
 - The model needs hardware that this computer lacks when `get_hardware_need` gives a slowdown above 1. The core gives 1 when the computer has the hardware. The band rounds the slowdown up to one decimal, so it never reads «1 veces».
 
+## The change of a mapping and the deletion of a model
+
+Each row has the button «Emparejar». A row of an imported model also has «Borrar el modelo». The following table gives each state of the two acts and the operations behind it:
+
+| State | What the screen shows | Operation |
+| --- | --- | --- |
+| Mapping (V4) | The dialog «Emparejamiento de …»: one line per category, with a select of the current values of the model's fields (frame 881:114010). | `list_category_mappings`, `list_job_values` |
+| Changed line | The new value in the select, and «Antes: «…»» under it. | None |
+| Saved | The mapping that the core holds, «Antes: «…»» under each changed line, and «PACHA guardó el cambio con tu firma y su fecha.» | `update_category_mappings`, `list_category_mappings` |
+| Delete asked (V1) | A question that names the model and what its removal takes away. | None |
+| Waiting | A line that says PACHA asked for the deletion, which the cloud store accepts only with a connection. The screen asks again every two seconds. | `delete_model`, `get_model_removal`, `list_model_uses` |
+| Removed (V1) | A line that says the model, its registry record and the MB of its weights are gone, while the list is read again (frame 880:113885). | `get_model_removal` |
+| In use (E9) | The dialog «No se puede borrar …» with what uses the model and, unless a use keeps the weights, when they may go (frame 881:115051). | `delete_model` refuses, `list_model_uses` |
+| Refused on arrival (E10) | The dialog «La nube rechazó el borrado» with what the model now does, the time of its current use, and that nothing was removed (frame 881:115398). The list is read again, so the rows show the model's new use. | `get_model_removal`, `list_model_uses` |
+| A failed act or read | An alert with the reason; a failed read offers «Volver a intentarlo». | Any of the above |
+
+The two acts follow six rules:
+
+- A save sends only the lines that differ from the mapping in the core, and it sends nothing while no line differs. Adding a value is [UC-43](../use-cases/UC-43.md).
+- A select offers the current values. A category that maps to a retired value keeps that value in its own select, marked «(retirado)».
+- A removal counts once `get_model_removal` answers, and until then it answers 404. A deletion that the store refuses leaves a use of the model, so a use found while the deletion waits means it was refused.
+- A second press on «Borrar el modelo» while a deletion of the same model waits does nothing. Deletions of two models wait each on its own.
+- The dialog of E9 leaves out when the weights may go while a configured training run takes the model as its base, or a current or accepted classifier reads its boxes ([UC-27](../use-cases/UC-27.md) E2 and E6). A classifier that the list does not hold counts as current or accepted.
+- Every value name reads as `list_job_values` gives it, and a species adds its scientific name and rank.
+
 ## Refinements of the Figma
 
 Each refinement keeps the design system and waits for the Figma's reconciliation at the end ([D-1117](../decisions.md#how-the-coding-runs)). The following table lists them:
@@ -152,6 +182,21 @@ Each refinement keeps the design system and waits for the Figma's reconciliation
 | The notice names the model with its size, such as «SpeciesNet v4 · estándar», where the frame writes name and version. | Each size is a model of its own ([D-818](../decisions.md#phase-2-requirements-september-to-november-2026)), so the size says which one is registered. |
 | «Entendido» of the notice carries the check glyph of the registered model's button, where frame 237:60482 draws a turning arrow. | A turning arrow says «volver a intentar», and the notice retries nothing. |
 | One dialog holds the form, the registered model and the notice, and swaps its content. | The focus stays inside the dialog from the first control to the last button, and the frames draw each step as a card of its own. |
+| Every row has the button «Emparejar», which names the model for assistive tools. | UC-28 V4 starts from a model's row, and no frame draws a trigger for the dialog. |
+| «Borrar el modelo» shows on every imported model, and on no model that a run made. | The frames draw it on the model in question, and the screen cannot know which models are in use without asking for each. A model made by a run is deleted from that run ([UC-29](../use-cases/UC-29.md) V2). |
+| «Borrar el modelo» takes the dark ink of the error state. | The red of the frames reaches 3.3:1 on white, under the 4.5:1 of text ([D-1106](../decisions.md#rules-of-the-code)). |
+| A question comes before the deletion. | The frames draw none, and a deletion cannot be undone. |
+| A line says that the deletion waits for the cloud store, which needs a connection. | The frames draw no state between the question and the result, and the store answers seconds later, or once the computer is online. |
+| The dialog of E9 leaves out who chose the current model, which frame 881:115051 writes as «elegido por …». | `get_current_model` gives `set_by` and `set_at`, but it answers 501 today and the task of this screen does not list it. |
+| The dialog of E9 adds when the weights may go, and names the model whose weights they are. | UC-28 E9 asks PACHA to say that the weights of a Rejected model may go. After «los dos modelos», the word «Sus» would fit either model. |
+| A configured training run reads by the day on which it was configured. | UC-28 E9 asks PACHA to name the run, and no operation gives a run's name: `TrainingRunSummary` holds none, and `get_training_run` answers 501 today. |
+| The dialog of E10 gives the date with the time and no size of the weights. | No operation gives the size of a model that stays. |
+| The line of a removed model takes the focus when nothing else holds it. | The row with the focus left with the model. |
+| The category column of the mapping is 170 px wide, and a long value wraps. | The frame draws a column of 200 px, and a species reads as three names. |
+| A saved mapping shows as text with the button «Entendido». | UC-28 V4 asks PACHA to show the new mapping, and no frame draws it. |
+| A mapping of more than eight categories shows a search and pages. | A species classifier maps thousands of categories, and as many selects would freeze the window. |
+| A banner under the lines says that no value changed, or why a save failed. | The frames draw no error state. |
+| The case cards «Se importó por error» and their siblings stay out. | They belong to the prototype's review layer, which the import's notice also leaves out. |
 | A banner under the form lists the missing items on a send, and an alert says why a refused import left the form open. | The frames draw no error state. |
 | The dialog scrolls inside its veil, and a click on the veil does not close it. | The form is 923 px high in the frame, taller than a short window, and a stray click would discard it. |
 
@@ -159,6 +204,11 @@ Each refinement keeps the design system and waits for the Figma's reconciliation
 
 The following points wait for a task outside this screen:
 
+- No operation says that a deletion waits. Leaving the screen therefore loses the waiting line, and the row offers the deletion again.
+- The dialog of E9 restores «elegido por …» once `get_current_model` answers, and once an operation gives the name of the person in `set_by` to an ML practitioner. `get_person` admits coordinators only.
+- `list_model_uses` does not say whether a run of the model has ended, so for a Rejected or Superseded model that ran or was evaluated, the dialog of E9 says that its weights may go if no unfinished run or evaluation needs them ([UC-27](../use-cases/UC-27.md) E2).
+- `list_model_uses` is the one sign of a refused deletion. A deletion refused for another reason, such as a role that was withdrawn meanwhile, leaves the line waiting.
+- The two acts show to every member, while the contract admits the ML practitioner only ([D-190](../decisions.md#phase-2-requirements-september-to-november-2026)). The core refuses the others, and the screen words the refusal.
 - `get_hardware_need` answers 501 in the running core until its adapter lands, so the import stops there before it sends anything.
 - For a file that does not run, `list_validation_failures` gives the reason `NotRunnableModel` and nothing else, so the notice of E1 cannot say what the file is instead of a model.
 - In the running core, `list_target_fields`, `list_proposed_category_mappings`, `list_unmatched_categories` and `list_validation_failures` answer 501 until their tasks land. The dialog words a failed read of the fields or of the categories as «Esta parte de PACHA todavía no está construida.», and its journeys use a fake core.
@@ -169,4 +219,4 @@ The following points wait for a task outside this screen:
 - The `Models` component keeps the chosen model in its own state. The tasks of the current model, the import and the removal of weights lift it or add a prop when they need it.
 - `RegisteredModelRow.jobs` gives identifiers of observation fields, and no operation names them for an ML practitioner, so the list does not show a model's jobs. `local_use_only` has no frame, so the list does not show it.
 
-The tests live in `window/src/renderer/screens/models/`, `window/e2e/models.spec.ts` and `window/e2e/import-model.spec.ts`; the component tests of E1 to E11 are in `ImportChecks.test.tsx`; the stories are `Screens/Models` and `Screens/Models/Import` in Storybook. The invented models carry no real name ([D-1082](../decisions.md#repository-release-and-documents)), and the screen's texts and colours meet the accessibility rules of [D-1106](../decisions.md#rules-of-the-code).
+The tests live in `window/src/renderer/screens/models/`, `window/e2e/models.spec.ts`, `window/e2e/import-model.spec.ts` and `window/e2e/model-acts.spec.ts`; the component tests of E1 to E11 are in `ImportChecks.test.tsx`. The stories are `Screens/Models`, `Screens/Models/Import` and `Screens/Models/Acts` in Storybook. The invented models carry no real name ([D-1082](../decisions.md#repository-release-and-documents)), and the screen's texts and colours meet the accessibility rules of [D-1106](../decisions.md#rules-of-the-code).

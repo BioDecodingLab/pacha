@@ -64,7 +64,8 @@ async function cellsOf(name: string): Promise<string[]> {
   if (row === null) {
     throw new Error(`The cell «${name}» stands in no row.`);
   }
-  return [header, ...within(row).getAllByRole('cell')].map((cell) => cell.textContent);
+  // The last cell holds the row's acts, which no column of the list names.
+  return [header, ...within(row).getAllByRole('cell').slice(0, -1)].map((cell) => cell.textContent);
 }
 
 // The accessible name of a model's button is its visible text: the name and version, then the
@@ -81,6 +82,13 @@ function manyModels(count: number): ModelRow[] {
     model_name: `Modelo ${String(index + 1).padStart(2, '0')}`,
   })) as ModelRow[];
 }
+
+// The tests of the list alone press no row, so its handlers do nothing.
+const NO_ACTS = {
+  onSelect: () => undefined,
+  onChangeMapping: () => undefined,
+  onDelete: () => undefined,
+};
 
 describe('the screen of the route table', () => {
   it('asks the person to enter before it reads anything', () => {
@@ -159,7 +167,7 @@ describe('the list of models (UC-27 main step 1, UC-28 V1.1 and V4.1)', () => {
       within(table)
         .getAllByRole('columnheader')
         .map((header) => header.textContent),
-    ).toEqual(['Modelo', 'Estado', 'Origen', 'Pesos']);
+    ).toEqual(['Modelo', 'Estado', 'Origen', 'Pesos', 'Acciones']);
     expect(await cellsOf('Selvanet v3')).toEqual([
       'Selvanet v3 Clasificador',
       'Actual',
@@ -336,14 +344,10 @@ describe('the search and the filters', () => {
   });
 
   it('shows the last page that is left when the models shrink', async () => {
-    const view = render(
-      <ModelList models={manyModels(12)} selected={undefined} onSelect={() => undefined} />,
-    );
+    const view = render(<ModelList models={manyModels(12)} selected={undefined} {...NO_ACTS} />);
     await userEvent.click(screen.getByRole('button', { name: 'Página siguiente' }));
 
-    view.rerender(
-      <ModelList models={manyModels(3)} selected={undefined} onSelect={() => undefined} />,
-    );
+    view.rerender(<ModelList models={manyModels(3)} selected={undefined} {...NO_ACTS} />);
 
     expect(screen.getByText('1–3 de 3')).toBeVisible();
     expect(screen.getByRole('button', { name: 'Página 1' })).toHaveAttribute(
