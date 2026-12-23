@@ -4714,8 +4714,8 @@ class StationView(ReadOnlyView):
         a code that no other station holds, such as ST41-2 beside ST41. The class diagrams lack
         the method; the planner added it on 18 November 2026 (D-1114).
 
-        Steps that call it: get_archive_proposal and import_archive, through Media's
-        CardVisits.find_station.
+        Steps that call it: get_archive_proposal, get_folder_station and import_archive, through
+        Media's CardVisits.find_station.
 
         Args:
             code: The station's code, such as ``ST03``.

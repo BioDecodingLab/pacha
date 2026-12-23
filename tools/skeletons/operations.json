@@ -3398,6 +3398,21 @@
   ],
   "returns": "pacha.shared_kernel.dtos.FolderCheck"
  },
+ "get_folder_station": {
+  "module": "media",
+  "service": "MediaService",
+  "params": [
+   [
+    "coordinator",
+    "pacha.shared_kernel.identifiers.PersonId"
+   ],
+   [
+    "card_folder",
+    "str"
+   ]
+  ],
+  "returns": "pacha.shared_kernel.dtos.FolderStation"
+ },
  "get_form_lists": {
   "module": "field_register",
   "service": "FieldRegister",

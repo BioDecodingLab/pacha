@@ -164,9 +164,11 @@
   },
   "unrealised": {
     "main": {
+      "main.1:get_folder_station": "No step asks which station the name of card CAM03_R4's folder stands for; the tests of the operation do.",
       "main.1:save_folder_mapping": "The name of card CAM03_R4's folder matches its station, so no mapping is saved; V11 saves one."
     },
     "V4": {
+      "V4.1:get_folder_station": "No step asks which station the name of card CAM16_R5's folder stands for; the tests of the operation do.",
       "V4.1:save_folder_mapping": "The name of card CAM16_R5's folder matches its station, so no mapping is saved; V11 saves one."
     }
   }

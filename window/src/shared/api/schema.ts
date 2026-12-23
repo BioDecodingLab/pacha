@@ -7284,6 +7284,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/media/get_folder_station": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Returns the station that a card folder's name stands for, and the name for its mapping.
+         * @description Describe the input for the OpenAPI document; the route's own handler answers.
+         */
+        post: operations["get_folder_station"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/media/get_free_space_check": {
         parameters: {
             query?: never;
@@ -21738,6 +21758,16 @@ export interface components {
          */
         FolderState: "Free" | "OrganisationExists" | "NoValidFoundingRecord";
         /**
+         * FolderStation
+         * @description Holds the folder station that get_folder_station returns.
+         */
+        FolderStation: {
+            /** Folder Name */
+            folder_name: string;
+            /** Station */
+            station: string | null;
+        };
+        /**
          * FormLists
          * @description Holds the form lists that get_form_lists returns.
          *
@@ -23435,6 +23465,16 @@ export interface components {
             organisation_name: string;
             /** Place */
             place: string;
+        };
+        /** GetFolderStationInput */
+        GetFolderStationInput: {
+            /** Card Folder */
+            card_folder: string;
+            /**
+             * Coordinator
+             * Format: uuid
+             */
+            coordinator: string;
         };
         /** GetFormListsInput */
         GetFormListsInput: {
@@ -67186,6 +67226,84 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DestinationProblem"];
+                };
+            };
+            /** @description The act is outside a role. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoleRefusal"];
+                };
+            };
+            /** @description The input names nothing. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnknownIdentifierRefusal"];
+                };
+            };
+            /** @description The input is not valid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InputRefusal"];
+                };
+            };
+            /** @description The result broke its type. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoreFault"];
+                };
+            };
+            /** @description No task built it yet. */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotBuiltRefusal"];
+                };
+            };
+            /** @description The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+        };
+    };
+    get_folder_station: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GetFolderStationInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FolderStation"];
                 };
             };
             /** @description The act is outside a role. */

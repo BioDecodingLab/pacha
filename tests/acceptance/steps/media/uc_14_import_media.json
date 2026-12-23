@@ -1432,8 +1432,20 @@
     {
       "flow": "main",
       "step": "main.1",
+      "operation": "get_folder_station",
+      "reason": "No step asks which station the name of card CAM03_R4's folder stands for; the tests of the operation do."
+    },
+    {
+      "flow": "main",
+      "step": "main.1",
       "operation": "save_folder_mapping",
       "reason": "The name of card CAM03_R4's folder matches its station, so no mapping is saved; V11 saves one."
+    },
+    {
+      "flow": "V4",
+      "step": "V4.1",
+      "operation": "get_folder_station",
+      "reason": "No step asks which station the name of card CAM16_R5's folder stands for; the tests of the operation do."
     },
     {
       "flow": "V4",

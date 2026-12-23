@@ -228,6 +228,7 @@ ROLE_MATRIX: Final = RoleMatrix(
             "get_field_holding": (_EXPERT,),
             "get_field_outcome": (_EXPERT_OR_SPECIALIST,),
             "get_field_standing": (_EXPERT_OR_SPECIALIST,),
+            "get_folder_station": (_COORDINATOR,),
             "get_form_lists": (_COORDINATOR,),
             "get_free_space_check": (_COORDINATOR,),
             "get_free_space_result": (_COORDINATOR,),

@@ -49,7 +49,7 @@ from tests.acceptance.steps.scenario import PENDING, Step
 from tests.scenario_bindings.media.copy_again import CopyAgain
 from tests.scenario_bindings.media.register_visits import (
     DELETED_MEANWHILE,
-    FOLDER_STATION,
+    PROPOSED_DEPLOYMENT,
     RegisterVisits,
 )
 from tests.scenario_bindings.media.regroup_and_correct import RegroupAndCorrect
@@ -676,6 +676,7 @@ class ImportScenarioWorld:
             (r" starts the import of ", lambda _: self._preview()),
             (r"imports card CAM03_R5$", lambda _: v.import_at_revision(self.folder)),
             (r"imports card UNIT22_R1 from her", lambda _: v.no_visit_found(self.folder)),
+            (r"maps the folder once to station", lambda _: v.map_to_hollow_creek(self.folder)),
         ]
 
     def _cancel_at(self, step: Step) -> None:
@@ -845,7 +846,12 @@ class ImportScenarioWorld:
             (r"^the deployment is (Active|Ingested)\b", v.state_after),
             (
                 r"matches no station by the project's pattern",
-                lambda _: _pending_claim(FOLDER_STATION),
+                lambda _: v.folder_unmatched(self.folder),
+            ),
+            (r"^PACHA keeps the mapping$", lambda _: v.mapping_kept(self.folder)),
+            (
+                r"proposes the whole deployment from Epicollect",
+                lambda _: _pending_claim(PROPOSED_DEPLOYMENT),
             ),
             (r"every file is already recorded, since", lambda _: self._all_recorded()),
             *self._copy_again_thens(),

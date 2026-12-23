@@ -1163,6 +1163,13 @@ class FolderMapping(FrozenModel):
     station: StationId
 
 
+class FolderStation(FrozenModel):
+    """Holds the folder station that get_folder_station returns."""
+
+    station: StationId | None
+    folder_name: str
+
+
 class SurveyChoice(FrozenModel):
     """Holds the survey choice, a part of the archive confirmation."""
 
