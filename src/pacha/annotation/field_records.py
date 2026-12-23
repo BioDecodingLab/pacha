@@ -83,9 +83,9 @@ from pacha.annotation.domain import (
     wording_from_json,
 )
 from pacha.annotation.field_rules import holds_name, is_given, names_of
-from pacha.annotation.ports import CoordinatorsInForce
 from pacha.annotation.rule_records import mark_species
 from pacha.annotation.versions import CatalogueVersion, chain_of, normal_wording
+from pacha.shared_kernel.coordinators import CoordinatorsInForce
 from pacha.shared_kernel.enumerations import (
     FieldKind,
     FieldReaders,

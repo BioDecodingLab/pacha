@@ -1,12 +1,13 @@
-"""The scenario binding of UC-38, Report on dataset versions: flows V3 and E1.
+"""The scenario binding of UC-38, Report on dataset versions: flows V2, V3 and E1.
 
-Flow V3 asks for the versions no longer in use, and flow E1 asks for a target field that no version
-carries. The flow main reports pending, since its list warns of a failed check that a saved
-version keeps no record of, and the flow V2 reports pending until issue 228 marks the absent media
-(D-1114).
+Flow V2 reads the counts of the media that two versions lack: the fake of the views of Media holds
+why each medium is absent. Flow V3 asks for the versions no longer in use, and flow E1 asks for a
+target field that no version carries. The flow main reports pending, since its list warns of a
+failed check that a saved version keeps no record of (D-1114).
 """
 
 import dataclasses
+import datetime as dt
 import re
 import uuid
 from collections.abc import Callable, Iterator
@@ -16,13 +17,20 @@ from typing import Final
 
 import pytest
 
-from pacha.shared_kernel.dtos import DatasetVersionListing, DatasetVersionReport
+from pacha.models.datasets import ScopeContent
+from pacha.shared_kernel.dtos import (
+    AbsentMedia,
+    BinnedMedia,
+    DatasetVersionListing,
+    DatasetVersionReport,
+)
 from pacha.shared_kernel.enumerations import DeletionBlocker, ModelState
 from pacha.shared_kernel.identifiers import DatasetVersionId
 from tests.acceptance.steps.scenario import PENDING, Keyword, Step
-from tests.support.datasets import generate, scope
+from tests.support.datasets import generate, medium_id, scope, station
 from tests.support.models import PRACTITIONER, ModelsWorld
 from tests.support.version_scene import BEHAVIOUR
+from tests.support.version_views import Absence
 
 _REGISTRY: Final[list[tuple[Keyword, re.Pattern[str], Callable[..., None]]]] = []
 _WAITS: Final = {
@@ -31,12 +39,23 @@ _WAITS: Final = {
         "longer passes: a saved version keeps no record of a failed check (DV15 and QV16 of "
         "docs/design/models-and-datasets.md)"
     ),
-    "V2": (
-        "the media that await a restore, were lost, wait in the bin, were erased or were "
-        "retained, which Media's view of the held media does not serve before issue 228 marks "
-        "them"
-    ),
 }
+# Each version's twelve stations hold media of their own, so it counts only the media it lacks.
+_SIERRA_FIRST: Final = 1
+_BOSQUE_FIRST: Final = 20
+_SIERRA_STATION: Final = 7
+_BOSQUE_STATION: Final = 27
+_PHOTOS_OF_A_STATION: Final = 30
+
+
+def _stations_from(first: int) -> ScopeContent:
+    """Build a scope of twelve stations with thirty photos each, numbered from ``first``."""
+    return dataclasses.replace(
+        scope(),
+        stations=tuple(
+            station(number, media=_PHOTOS_OF_A_STATION) for number in range(first, first + 12)
+        ),
+    )
 
 
 def _step(keyword: Keyword, pattern: str) -> Callable[[Callable[..., None]], Callable[..., None]]:
@@ -50,6 +69,7 @@ def _step(keyword: Keyword, pattern: str) -> Callable[[Callable[..., None]], Cal
 
 
 @dataclasses.dataclass
+# pylint: disable-next=too-many-public-methods  # One method for each step.
 class ListWorld:
     """The practitioner's computer, with the versions that the steps generate.
 
@@ -58,12 +78,14 @@ class ListWorld:
         versions: Each version by the name that the steps give it.
         listing: What the list of versions in use last showed.
         old: What the list of versions no longer in use last showed.
+        records_before: How many records existed when the list was last asked.
     """
 
     world: ModelsWorld
     versions: dict[str, DatasetVersionId] = dataclasses.field(default_factory=dict)
     listing: DatasetVersionListing | None = None
     old: list[DatasetVersionReport] = dataclasses.field(default_factory=list)
+    records_before: int = 0
 
     def given(self, step: Step) -> None:
         """Arrange the state that a Given step states."""
@@ -96,6 +118,203 @@ class ListWorld:
         """Find the report of a version among the versions no longer in use."""
         (found,) = [report for report in self.old if report.name == name]
         return found
+
+    def _absent(self, station_number: int, kind: Absence, copies: range) -> None:
+        """Mark some photos of a station absent in the views of Media."""
+        for copy in copies:
+            self.world.versions.absences[medium_id(station_number, copy)] = kind
+
+    @_step(Keyword.GIVEN, r"Teo, an ML practitioner, is identified")
+    def teo_is_identified(self, step: Step) -> None:
+        """Read nothing: the practitioner of the tests is the world's."""
+        del step
+
+    @_step(
+        Keyword.GIVEN,
+        r"a coordinator's computer reported 12 photos of station RIO07 that "
+        r'"(?P<name>[^"]+)" holds missing from the cloud store',
+    )
+    def twelve_photos_are_missing(self, step: Step) -> None:
+        """Generate the version, whose station then lacks twelve photos."""
+        self.versions[step.quoted[0]] = generate(
+            self.world, line_name="sierra-2026", content=_stations_from(_SIERRA_FIRST)
+        )
+        self._absent(_SIERRA_STATION, Absence.AWAITING_RESTORE, range(12))
+
+    @_step(
+        Keyword.GIVEN,
+        r"Celia, a coordinator, marked 2 of those 12 photos lost after the backup proved "
+        r"damaged too",
+    )
+    def two_of_them_are_lost(self, step: Step) -> None:
+        """Turn two of the missing photos lost."""
+        del step
+        self._absent(_SIERRA_STATION, Absence.LOST, range(2))
+
+    @_step(
+        Keyword.GIVEN,
+        r'Celia emptied from the "Papelera" 3 other photos of RIO07 that "[^"]+" holds, at the '
+        r"legal request of a visitor who appears in them",
+    )
+    def three_photos_are_erased(self, step: Step) -> None:
+        """Erase three other photos of the station."""
+        del step
+        self._absent(_SIERRA_STATION, Absence.ERASED, range(12, 15))
+
+    @_step(
+        Keyword.GIVEN,
+        r'4 more photos of RIO07 that "[^"]+" holds have waited in the "Papelera" since '
+        r"2 November 2026",
+    )
+    def four_photos_wait_in_the_bin(self, step: Step) -> None:
+        """Put four more photos in the recycle bin, which erases them thirty days later."""
+        del step
+        self._absent(_SIERRA_STATION, Absence.IN_BIN, range(15, 19))
+
+    @_step(
+        Keyword.GIVEN,
+        r"Celia moved 1 more photo of RIO07 that \"[^\"]+\" holds to the coordinators' folder "
+        r"with \"retener\", because the law requires keeping it",
+    )
+    def one_photo_is_retained(self, step: Step) -> None:
+        """Move one more photo to the coordinators' folder."""
+        del step
+        self._absent(_SIERRA_STATION, Absence.RETAINED, range(19, 20))
+
+    @_step(
+        Keyword.GIVEN,
+        r'"(?P<name>[^"]+)" lacks only 3 photos of RIO08 that Celia erased, marked "borrado", '
+        r"and 1 photo of RIO08 that she moved to the coordinators' folder with \"retener\"",
+    )
+    def bosque_lacks_four_photos(self, step: Step) -> None:
+        """Generate the second version, which lacks three erased photos and a retained one."""
+        self.versions[step.quoted[0]] = generate(
+            self.world, line_name="bosque-2026", content=_stations_from(_BOSQUE_FIRST)
+        )
+        self._absent(_BOSQUE_STATION, Absence.ERASED, range(3))
+        self._absent(_BOSQUE_STATION, Absence.RETAINED, range(3, 4))
+
+    @_step(Keyword.WHEN, r"Teo asks for the dataset versions(?: again)?")
+    def teo_asks_for_the_versions(self, step: Step) -> None:
+        """Read the versions in use, and keep how many records were made before."""
+        del step
+        self.records_before = len(self.world.outbox.waiting.made)
+        self.listing = self.world.service.get_dataset_version_listing(
+            PRACTITIONER, None, None, None
+        )
+
+    def _report_in_use(self, name: str) -> DatasetVersionReport:
+        """Find the report of a version that the list last showed."""
+        assert self.listing is not None
+        (found,) = [report for report in self.listing.versions if report.name == name]
+        return found
+
+    def _absent_media(self, name: str) -> AbsentMedia:
+        """Give the absent media that the list shows for a version."""
+        absent = self._report_in_use(name).absent_media
+        assert absent is not None
+        return absent
+
+    @_step(
+        Keyword.THEN,
+        r'"[^"]+" shows a separate count for each kind of absent media:',
+    )
+    def shows_a_count_for_each_kind(self, step: Step) -> None:
+        """Read the count of each kind against the scenario's table."""
+        absent = self._absent_media(step.quoted[0])
+        shown = [
+            absent.awaiting_restore,
+            absent.lost,
+            sum(found.count for found in absent.in_bin),
+            absent.erased,
+            absent.retained,
+        ]
+        assert step.parsed.datatable is not None
+        assert shown == [int(row[1]) for row in step.parsed.datatable[1:]]
+
+    @_step(
+        Keyword.THEN,
+        r'PACHA says that a training or an evaluation on "[^"]+" cannot be repeated until a '
+        r"coordinator restores the 10 photos from the backup",
+    )
+    def a_run_waits_for_the_restore(self, step: Step) -> None:
+        """Read the ten photos that await a restore."""
+        assert self._absent_media(step.quoted[0]).awaiting_restore == 10  # The scenario's count.
+
+    @_step(
+        Keyword.THEN,
+        r'PACHA says that a coordinator can still restore the 4 photos in the "Papelera" until '
+        r'2 December 2026, and that after that date "[^"]+" can never be repeated in full',
+    )
+    def the_bin_can_be_restored_until_its_date(self, step: Step) -> None:
+        """Read the date on which the bin erases the four photos."""
+        absent = self._absent_media(step.quoted[1])
+        assert absent.in_bin == (BinnedMedia(count=4, erase_on=dt.date(2026, 12, 2)),)
+
+    @_step(Keyword.THEN, r"PACHA says that a restore skips the 3 erased photos")
+    def a_restore_skips_the_erased(self, step: Step) -> None:
+        """Read the erased photos, which an export of the version leaves out as well."""
+        del step
+        export = self.world.service.get_dataset_export(
+            PRACTITIONER, self.versions["sierra-2026-v1"]
+        )
+        assert self._absent_media("sierra-2026-v1").erased == 3  # The scenario's count.
+        assert export.media_left_out == 4  # The three erased photos and the retained one.
+
+    @_step(
+        Keyword.THEN,
+        r'PACHA says that "[^"]+" can never be repeated in full, because of the lost, the '
+        r"erased and the retained photos",
+    )
+    def never_repeated_in_full(self, step: Step) -> None:
+        """Read that the version has lost, erased and retained photos."""
+        absent = self._absent_media(step.quoted[0])
+        assert min(absent.lost, absent.erased, absent.retained) > 0
+
+    @_step(
+        Keyword.THEN,
+        r"PACHA says that a version reads only the shared folder, where the retained photo no "
+        r"longer is",
+    )
+    def the_retained_photo_left_the_shared_folder(self, step: Step) -> None:
+        """Read the retained photo, which left the shared folder."""
+        del step
+        assert self._absent_media("sierra-2026-v1").retained == 1
+
+    @_step(
+        Keyword.THEN,
+        r'PACHA records nothing, and "[^"]+", its hash and its labels do not change',
+    )
+    def pacha_records_nothing(self, step: Step) -> None:
+        """Read that no record followed the list and that the hash is the version's own."""
+        name = step.quoted[0]
+        report = self._report(name) if self.old else self._report_in_use(name)
+        ((digest,),) = self.world.rows(
+            "SELECT hash FROM dataset_version WHERE id = ?", str(self.versions[name])
+        )
+        assert (report.hash, report.blanked_values) == (digest, 0)
+        assert self.old or len(self.world.outbox.waiting.made) == self.records_before
+
+    @_step(
+        Keyword.THEN,
+        r'"[^"]+" shows 3 photos erased, marked "borrado", and 1 photo moved to the '
+        r"coordinators' folder, with no photo awaiting a restore",
+    )
+    def shows_the_erased_and_the_retained(self, step: Step) -> None:
+        """Read the counts of the second version, which lacks no other media."""
+        assert self._absent_media(step.quoted[0]) == AbsentMedia(
+            awaiting_restore=0, lost=0, in_bin=(), erased=3, retained=1
+        )
+
+    @_step(
+        Keyword.THEN,
+        r'PACHA says that a restore skips the 3 erased photos and that "[^"]+" can never be '
+        r"repeated in full",
+    )
+    def a_restore_skips_them(self, step: Step) -> None:
+        """Read that erased photos keep the second version from being repeated."""
+        absent = self._absent_media(step.quoted[0])
+        assert (absent.erased, absent.retained) == (3, 1)
 
     @_step(
         Keyword.GIVEN, r'Teo, an ML practitioner, sees the list of dataset versions offering ".*"'
@@ -180,15 +399,6 @@ class ListWorld:
         report = self._report(step.quoted[0])
         assert not report.deletable
         assert DeletionBlocker.TRAINING_RUN_NAMES_VERSION in report.deletion_blockers
-
-    @_step(
-        Keyword.THEN,
-        r'PACHA records nothing, and "[^"]+", its hash and its labels do not change',
-    )
-    def pacha_records_nothing(self, step: Step) -> None:
-        """Read that the old version's hash is the one its row keeps; the runtime reads the rest."""
-        report = self._report(step.quoted[0])
-        assert self.world.rows("SELECT 1 FROM dataset_version WHERE hash = ?", report.hash)
 
     @_step(
         Keyword.GIVEN,

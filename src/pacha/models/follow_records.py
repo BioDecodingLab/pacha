@@ -19,12 +19,9 @@ rows after a second handing, and the owed rows keep their ``taken`` mark, so a r
 the waiting records again starts no second job (C52 of D-1079).
 """
 
-import contextlib
-import json
 from enum import StrEnum
 
-from pydantic import BaseModel, ConfigDict, ValidationError
-
+from pacha.models.change_records import Reading, read_keys
 from pacha.shared_kernel.enumerations import BoxKind
 from pacha.shared_kernel.files import OwnFile, to_column
 from pacha.shared_kernel.identifiers import (
@@ -50,13 +47,7 @@ class OrderKind(StrEnum):
     """A stretch that fill_stretch emptied: the model refills it between its two ends."""
 
 
-class _Reading(BaseModel):
-    """The keys of another record's body that a handler needs; the other keys stay unread."""
-
-    model_config = ConfigDict(strict=True, frozen=True, extra="ignore")
-
-
-class _BoxReading(_Reading):
+class _BoxReading(Reading):
     sequence: SequenceId
     track: TrackId
     observation: ObservationId
@@ -69,34 +60,27 @@ class _BoxReading(_Reading):
     score: float | None
 
 
-class _FrameReading(_Reading):
+class _FrameReading(Reading):
     medium: MediaId
     instant: int | None
 
 
-class _RefillReading(_Reading):
+class _RefillReading(Reading):
     sequence: SequenceId
     track: TrackId
     first: _FrameReading
     last: _FrameReading
 
 
-class _RemovalReading(_Reading):
+class _RemovalReading(Reading):
     removed: str
     removes: str
 
 
-class _PhotoReading(_Reading):
+class _PhotoReading(Reading):
     individual: IndividualId
     medium: MediaId
     file: str | None = None
-
-
-def _read[B: BaseModel](reading: type[B], record: Record) -> B | None:
-    """Read the keys that a handler needs from a record's body, or None when it lacks them."""
-    with contextlib.suppress(ValidationError):
-        return reading.model_validate_json(json.dumps(record.body))
-    return None
 
 
 class BoxMirrored:
@@ -129,7 +113,7 @@ class BoxMirrored:
             ):
                 connection.execute(statement, (version,))
             return
-        body = _read(_BoxReading, record)
+        body = read_keys(_BoxReading, record)
         if body is None:
             return
         x, y, width, height = body.box
@@ -202,7 +186,7 @@ class BoxRemovalMirrored:
                 "DELETE FROM removed_box WHERE record = ?", (str(record.identifier),)
             )
             return
-        body = _read(_RemovalReading, record)
+        body = read_keys(_RemovalReading, record)
         if body is None or body.removes != "BoundingBox":
             return
         connection.execute(
@@ -235,7 +219,7 @@ class StretchRefilled:
         if record.verdict is Verdict.NOT_COUNTED:
             connection.execute("DELETE FROM fill_owed WHERE id = ?", (str(record.identifier),))
             return
-        body = _read(_RefillReading, record)
+        body = read_keys(_RefillReading, record)
         if body is None or arrival is not None:
             return
         connection.execute(
@@ -282,7 +266,7 @@ class ReferencePhotoGiven:
         if record.verdict is Verdict.NOT_COUNTED:
             connection.execute("DELETE FROM photo_owed WHERE record = ?", (str(record.identifier),))
             return
-        body = _read(_PhotoReading, record)
+        body = read_keys(_PhotoReading, record)
         if body is None or body.file is None or arrival is not None:
             return
         connection.execute(

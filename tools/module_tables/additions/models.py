@@ -20,10 +20,30 @@ _COUNTED: Final = "bool: its record arrived and counts"
 # a row of its own. A refused record then removes only its own row, and the model's row follows
 # from the records that remain, whatever order they came in (D-370, D-853, D-371).
 #
+# A version holds its answers' identifiers only, so a blanking keeps one row per record and the
+# version's count is read from them. A move keeps the medium's deployment and each deployment's
+# station, and the marks of the versions follow from those rows. A regrouping's removed sequences
+# are kept whichever computer made it, since the computer that holds a run may not be the one that
+# regrouped (D-833). A replay rebuilds those rows from their records.
+#
 # A dataset version is one record that holds its whole draw, and its handler writes the rows of
 # the version's parts from it (D-265, D-580). The class diagrams give each association class
 # its own columns, so the link to its version and to its other end is the planner's ruling.
 ADDITIONS: Final[tuple[Addition, ...]] = (
+    Addition(
+        "accepted_proposal",
+        "UC-34: each acceptance of a model's proposals, which the correction summary counts",
+        (
+            required("answer", "TEXT", "ObservationId: the answer that accepts, its record"),
+            required("model", "TEXT", "ModelId: a model whose proposal she accepted"),
+            required("sequence", "TEXT", "SequenceId"),
+            required("field_of_a_sequence", "TEXT", "FieldOfASequenceId"),
+            required("accepted_by", "TEXT", "PersonId"),
+            required("accepted_at", "TEXT", "DateTime (D-371)"),
+        ),
+        key=("answer", "model"),
+        indexes=(("model",),),
+    ),
     Addition(
         "begun_removal",
         "D-228: an abandon is a record that supersedes the record of the begun version",
@@ -39,6 +59,17 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         "D-265: the record of a begun version, which an abandon supersedes (D-228)",
         (required("record", "TEXT", "RecordId: the record that began the version"),),
         indexes=(("author", "parent_version"),),
+    ),
+    Addition(
+        "blanked_answer",
+        "D-1007: a record that blanks an answer, whose value no dataset version then holds",
+        (
+            required("record", "TEXT", "RecordId: the version of the answer that blanks it"),
+            required("answer", "TEXT", "ObservationId"),
+            flag("counts", "bool: no arrival check or role refused it"),
+        ),
+        key=("record",),
+        indexes=(("answer",),),
     ),
     Addition(
         "carried_field",
@@ -72,6 +103,18 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         "dataset_version",
         "D-265: the version's record, which a removal supersedes (D-228)",
         (required("record", "TEXT", "RecordId: the record that saved the version"),),
+    ),
+    Addition(
+        "deployment_station",
+        "D-681: the station of each deployment, which tells whether moved media changed station",
+        (
+            required("record", "TEXT", "RecordId: the Deployment record"),
+            required("deployment", "TEXT", "DeploymentId"),
+            required("station", "TEXT", "StationId"),
+            required("recorded_at", "TEXT", "DateTime (D-371)"),
+        ),
+        key=("record",),
+        indexes=(("deployment",),),
     ),
     Addition(
         "excluded_medium",
@@ -193,6 +236,18 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         indexes=(("model",),),
     ),
     Addition(
+        "moved_medium",
+        "D-681: a CardMedium record of a medium that a coordinator moved to another deployment",
+        (
+            required("record", "TEXT", "RecordId: the CardMedium record"),
+            required("medium", "TEXT", "MediaId"),
+            required("deployment", "TEXT", "DeploymentId: the deployment that holds it then"),
+            required("recorded_at", "TEXT", "DateTime (D-371)"),
+        ),
+        key=("record",),
+        indexes=(("medium",),),
+    ),
+    Addition(
         "photo_owed",
         "UC-49 main-create.2: the reference photo that this computer's expert gave, which the "
         "detector checks once for a person (D-966)",
@@ -216,6 +271,16 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         ),
         key=("record",),
         indexes=(("box",),),
+    ),
+    Addition(
+        "removed_sequence",
+        "D-833: a sequence that any computer's regrouping removed, which restarts the runs over it",
+        (
+            required("record", "TEXT", "RecordId: the SequenceRemoval record"),
+            required("sequence", "TEXT", "SequenceId"),
+        ),
+        key=("record",),
+        indexes=(("sequence",),),
     ),
     Addition(
         "run_sequence",

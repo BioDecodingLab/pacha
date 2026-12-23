@@ -7,15 +7,21 @@ its removal's record arrived and counts (D-228, D-370).
 """
 
 import datetime as dt
+import json
 import uuid
+from collections import defaultdict
+from collections.abc import Collection
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
 
 from pacha.models.datasets import BegunVersionId, KeptSplit, LineId, Placement
+from pacha.shared_kernel.dtos import DatasetVersionMark
 from pacha.shared_kernel.errors import UnknownIdentifierError
 from pacha.shared_kernel.files import OwnFile
 from pacha.shared_kernel.identifiers import (
     DatasetVersionId,
+    EvaluationId,
+    MediaId,
     PersonId,
     RecordId,
     RetrainingRequestId,
@@ -139,6 +145,30 @@ ORDER BY begun.began_at, begun.record
 """
 
 
+# The held media that stand at another station today: a moved medium stands in the deployment of
+# its latest record, and a deployment at the station of its latest record. A record's trusted time
+# orders two records of one row, and its identifier breaks a tie (D-371, D-1091).
+_MOVED_ELSEWHERE: Final = """
+WITH now AS (
+    SELECT medium, deployment, ROW_NUMBER() OVER (
+        PARTITION BY medium ORDER BY recorded_at DESC, record DESC
+    ) AS latest
+    FROM moved_medium WHERE medium IN (SELECT value FROM json_each(?))
+), place AS (
+    SELECT deployment, station, ROW_NUMBER() OVER (
+        PARTITION BY deployment ORDER BY recorded_at DESC, record DESC
+    ) AS latest
+    FROM deployment_station
+)
+SELECT held.dataset_version, held.medium FROM held_medium AS held
+JOIN now ON now.medium = held.medium AND now.latest = 1
+JOIN place ON place.deployment = now.deployment AND place.latest = 1
+WHERE place.station <> held.station_when_saved
+AND held.dataset_version NOT IN (SELECT version FROM version_removal WHERE counted)
+ORDER BY held.dataset_version, held.medium
+"""
+
+
 class VersionStore:
     """Reads the lines, versions and begun versions of the module's own file."""
 
@@ -254,6 +284,38 @@ class VersionStore:
         """
         rows = self._connection.execute(_USES, {"v": str(version)}).fetchall()
         return [str(row[0]) for row in rows]
+
+    def marks_of(self, media: Collection[MediaId]) -> tuple[DatasetVersionMark, ...]:
+        """Give each version that holds one of the media that now stands at another station.
+
+        The mark names the version, every evaluation made on it and those media (UC-14 V3.2,
+        V12.3; D-681). A medium moved back to its first station marks nothing. Media's result of
+        a move will list these marks once it reads them through a view.
+
+        Args:
+            media: The media that a coordinator moved.
+
+        Returns:
+            One mark for each such version that is not removed, by version.
+        """
+        moved: defaultdict[str, set[MediaId]] = defaultdict(set)
+        for version, medium in self._connection.execute(
+            _MOVED_ELSEWHERE, (json.dumps([str(each) for each in media]),)
+        ):
+            moved[str(version)].add(MediaId(uuid.UUID(str(medium))))
+        return tuple(
+            DatasetVersionMark(
+                dataset_version=DatasetVersionId(uuid.UUID(version)),
+                evaluations=frozenset(
+                    EvaluationId(uuid.UUID(str(row[0])))
+                    for row in self._connection.execute(
+                        "SELECT id FROM evaluation WHERE dataset_version = ?", (version,)
+                    )
+                ),
+                media_now_elsewhere=frozenset(found),
+            )
+            for version, found in moved.items()
+        )
 
     def kept_split(self, version: DatasetVersionId) -> KeptSplit:
         """Read the split that a version drew, which a version that extends it keeps (D-630).

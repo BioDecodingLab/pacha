@@ -190,10 +190,11 @@ def _subscribers(
 
     Annotation's consensus rule reads the experts on hand when each answer arrived. Annotation's
     handlers of threat category proposals and of the not-public mark read the coordinators when a
-    rejection or a lift arrived. Only the start holds the people view that they read, so
-    Annotation's maker takes it (D-273, D-947, UC-37 P1, UC-11 V5). The shell's maker takes the
-    view of the refused acts in the same way, to tell the coordinators of those that they may
-    count (UC-10 E9.1).
+    rejection or a lift arrived. Models and datasets' handler of answers reads them when a
+    blanking arrived. Only the start holds the people view that they read, so both makers take
+    it (D-273, D-947, UC-37 P1, UC-11 V5, UC-43 E8). The shell's maker takes the view of the
+    refused acts in the same way, to tell the coordinators of those that they may count
+    (UC-10 E9.1).
 
     Args:
         people: The read-only view of Synchronisation and membership's people.
@@ -205,6 +206,7 @@ def _subscribers(
     return {
         **{module: wiring.subscriber for module, wiring in WIRING.items()},
         Module.ANNOTATION: AnnotationSubscriber.reading_people(people),
+        Module.MODELS: ModelsSubscriber.reading_people(people),
         Module.DESKTOP_SHELL: DesktopShellSubscriber.reading_kept_acts(refused),
     }
 

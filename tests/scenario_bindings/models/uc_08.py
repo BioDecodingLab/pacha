@@ -1,18 +1,21 @@
-"""The scenario binding of UC-08, Generate dataset: flows V1, V2, V3, E1, E4 and E5.
+"""The scenario binding of UC-08, Generate dataset: flows V1, V2, V3, E1, E4, E5 and E6.
 
 Flow V1 deletes versions that were generated wrongly and reads the list of versions, which hides
 a version no longer in use. Flow V2 reads the preview of twenty stations in which the margay is a
 thin category, takes the proposal to merge it into its genus, and drops it instead. Flow V3
 abandons a version, with or without the record of a begun version. Flows E1, E4 and E5 read the
 preview of a scope that gives nothing to train on, of a scope with no agreement figure and of two
-stations that share a unit. The flows that need the files of an export or the renumbering of a
-version on arrival report pending with what they wait for (D-1114), and so do the flows whose
-steps reach an operation that keeps its skeleton body.
+stations that share a unit. Flow E6 extends a version whose kept test stations then fail a check,
+and starts a new line that draws afresh. The flows that need the files of an export or the
+renumbering of a version on arrival report pending with what they wait for (D-1114), and so do the
+flows whose steps reach an operation that keeps its skeleton body.
 """
 
 # pylint: disable=duplicate-code  # Every binding reads its steps in the same shape.
+# pylint: disable=too-many-lines  # One binding holds every step of the use case.
 
 import dataclasses
+import json
 import re
 import uuid
 from collections.abc import Callable, Iterator
@@ -30,6 +33,7 @@ from pacha.shared_kernel.dtos import (
     CategoryRef,
     DatasetCategoryProposal,
     DatasetPreview,
+    DatasetRequest,
 )
 from pacha.shared_kernel.enumerations import (
     CategoryAction,
@@ -38,6 +42,7 @@ from pacha.shared_kernel.enumerations import (
     FieldState,
     MediaExclusionReason,
     NothingToTrainOnReason,
+    SplitCheck,
     SplitNoteKind,
 )
 from pacha.shared_kernel.errors import ContractError
@@ -50,6 +55,7 @@ from pacha.shared_kernel.identifiers import (
     PersonId,
     RetrainingRequestId,
     SequenceId,
+    StationId,
     TrackId,
 )
 from tests.acceptance.steps.scenario import PENDING, Keyword, Step
@@ -78,10 +84,6 @@ _WAITS: Final = {
         "the files of an export, whose writer no task builds yet, and Media's view of the media "
         "that show people or carry a mark"
     ),
-    "E6": (
-        "a kept split that a check no longer passes, which needs the draw of a version that "
-        "extends another with unevenly arriving media (DV21 of docs/design/models-and-datasets.md)"
-    ),
     "E8": (
         "the renumbering of a version on arrival and the exchange of the begun record between two "
         "computers (DV14 of docs/design/models-and-datasets.md)"
@@ -95,6 +97,9 @@ _MONITORING_2024: Final = "the monitoring of 2024"
 _BEHAVIOUR: Final = ObservationFieldId(uuid.UUID(int=45))
 _PHOTOS_WITH_THE_BEHAVIOUR: Final = 2_980
 _STATIONS_OF_THE_BEHAVIOUR: Final = 20
+_TEST_STATIONS: Final = 4
+# 45 tracks beside three test stations of 10 each are 60% of the test tracks (UC-08 E6).
+_VISITED_TRACKS: Final = 45
 
 
 def _step(keyword: Keyword, pattern: str) -> Callable[[Callable[..., None]], Callable[..., None]]:
@@ -129,6 +134,9 @@ class VersionsWorld:
         copies: The media that the scope holds twice, one copy of each to leave out.
         first: The preview of the twenty stations before any decision.
         proposals: The proposals of fixes that the last asking returned.
+        order: The random order that the first line drew on the scope.
+        test_stations: The stations that the first line holds back.
+        visited: The station that stands for KUY09, which many new visits reach.
     """
 
     world: ModelsWorld
@@ -142,6 +150,9 @@ class VersionsWorld:
     copies: frozenset[MediaId] = frozenset()
     first: DatasetPreview | None = None
     proposals: list[DatasetCategoryProposal] = dataclasses.field(default_factory=list)
+    order: tuple[StationId, ...] = ()
+    test_stations: frozenset[StationId] = frozenset()
+    visited: StationId | None = None
 
     def given(self, step: Step) -> None:
         """Arrange the state that a Given step states."""
@@ -199,6 +210,193 @@ class VersionsWorld:
             self.world.service.delete_dataset_version(_PEOPLE[who], self.deleted)
         except (DatasetVersionNotYours, DatasetVersionInUse) as refusal:
             self.failure = refusal
+
+    def _previewed(self, ask: DatasetRequest) -> DatasetPreview:
+        """Read a preview and keep it for the steps that follow."""
+        self.preview = self.world.service.get_dataset_preview(PRACTITIONER, ask)
+        return self.preview
+
+    def _line_count(self) -> int:
+        """Count the lines of versions that the module records."""
+        ((lines,),) = self.world.rows("SELECT COUNT(*) FROM line_of_versions")
+        return int(str(lines))
+
+    def _visited_share(self) -> float:
+        """Give the share of the test tracks that the visited station now holds."""
+        tracks = {found.station: found.tracks for found in self.world.sources.content.stations}
+        return tracks[self._visited()] / sum(tracks[station] for station in self.test_stations)
+
+    def _visited(self) -> StationId:
+        assert self.visited is not None
+        return self.visited
+
+    @_step(
+        Keyword.GIVEN,
+        r"the random draw gave each of the four test stations of "
+        r'"(?P<name>[^"]+)", "KUY04", "KUY09", "TAR02" and "TAR06", about a quarter of the test '
+        r"tracks",
+    )
+    def four_stations_share_the_test(self, step: Step) -> None:
+        """Generate the first version of twenty stations, of which the draw holds four back."""
+        name = step.quoted[0]
+        self.world.sources.content = scope(20)
+        drawn = self._previewed(request()).split
+        self.order, self.test_stations = drawn.random_order, drawn.held_back_stations
+        self._generate(name, PRACTITIONER)
+        assert len(self.test_stations) == _TEST_STATIONS
+        self.visited = min(self.test_stations, key=str)
+
+    @_step(Keyword.GIVEN, r'station "KUY09" has had many new visits since')
+    def a_test_station_had_many_visits(self, step: Step) -> None:
+        """Raise the tracks of one test station."""
+        del step
+        content = self.world.sources.content
+        self.world.sources.content = dataclasses.replace(
+            content,
+            stations=tuple(
+                dataclasses.replace(found, tracks=_VISITED_TRACKS)
+                if found.station == self._visited()
+                else found
+                for found in content.stations
+            ),
+        )
+
+    @_step(Keyword.WHEN, r'Kofi generates "(?P<name>[^"]+)", which keeps those stations')
+    def kofi_extends_the_version(self, step: Step) -> None:
+        """Begin the extension of the first version and read its preview (UC-08 V4.1)."""
+        del step
+        first = self.versions["highland-2026-v1"]
+        assert not self.world.service.list_begun_versions(PRACTITIONER, first, None)
+        self.world.service.begin_dataset_version(PRACTITIONER, first, None)
+        self._previewed(request(parent_version=first))
+
+    @_step(Keyword.THEN, r'"KUY09" holds 60% of the test tracks')
+    def one_station_holds_most_of_the_test(self, step: Step) -> None:
+        """Read the visited station's share of the test tracks."""
+        del step
+        assert self._visited_share() == pytest.approx(0.6)  # The scenario's share.
+
+    @_step(
+        Keyword.THEN,
+        r"PACHA warns that the check that no station holds more than half of the test tracks fails",
+    )
+    def warns_of_the_half_check(self, step: Step) -> None:
+        """Read the failed check that names the visited station and its share."""
+        del step
+        assert self.preview is not None
+        (found,) = [
+            check
+            for check in self.preview.failed_checks
+            if check.check is SplitCheck.NO_STATION_OVER_HALF_OF_TEST_TRACKS
+        ]
+        assert found.station == self._visited()
+        assert found.test_share == pytest.approx(0.6)
+
+    @_step(
+        Keyword.THEN,
+        r"PACHA keeps the test stations, so that the scores of v2 stay comparable with those of v1",
+    )
+    def keeps_the_test_stations(self, step: Step) -> None:
+        """Read that the extension holds back the same stations."""
+        del step
+        assert self.preview is not None
+        assert self.preview.split.held_back_stations == self.test_stations
+
+    @_step(Keyword.WHEN, r"Kofi confirms the version")
+    def kofi_confirms_the_version(self, step: Step) -> None:
+        """Generate the version that the last preview showed: the extension, then the new line."""
+        del step
+        if self._line_count() == 1 and len(self.versions) == 1:
+            first = self.versions["highland-2026-v1"]
+            self._generate("highland-2026-v2", PRACTITIONER, parent_version=first)
+        else:
+            self._generate("summit-2026-v1", PRACTITIONER)
+
+    @_step(Keyword.THEN, r'PACHA records "(?P<name>[^"]+)" with the four kept test stations')
+    def records_the_extension(self, step: Step) -> None:
+        """Read the deployments that the recorded version holds back, those of the four stations."""
+        line = _line_of(step.quoted[0])
+        summary = self.world.service.get_last_dataset_version(PRACTITIONER, line)
+        assert summary.version == self.versions[step.quoted[0]]
+        ((held,),) = self.world.rows(
+            "SELECT held_back FROM dataset_version WHERE id = ?",
+            str(self.versions[step.quoted[0]]),
+        )
+        assert set(json.loads(str(held))) == {
+            str(deployment)
+            for found in self.world.sources.content.stations
+            if found.station in self.test_stations
+            for deployment in found.deployments
+        }
+
+    @_step(
+        Keyword.GIVEN,
+        r'Kofi begins another version on "(?P<name>[^"]+)", in which "KUY09" holds 60% of the '
+        r"test tracks",
+    )
+    def kofi_begins_another_version(self, step: Step) -> None:
+        """Record a begun version on the first one, while the visits still weigh."""
+        self.world.service.begin_dataset_version(PRACTITIONER, self.versions[step.quoted[0]], None)
+        assert self._visited_share() == pytest.approx(0.6)
+
+    @_step(
+        Keyword.WHEN,
+        r'Kofi abandons that version and starts a new line, "(?P<name>[^"]+)", over the same '
+        r"scope",
+    )
+    def kofi_starts_a_new_line(self, step: Step) -> None:
+        """Abandon the begun version and read the preview of a new line."""
+        del step
+        self.world.service.abandon_dataset_version(
+            PRACTITIONER, self.versions["highland-2026-v1"], None
+        )
+        self._previewed(request())
+
+    @_step(
+        Keyword.THEN,
+        r'PACHA draws the test stations of "(?P<name>[^"]+)" afresh, '
+        r"from a random order of its own",
+    )
+    def draws_afresh(self, step: Step) -> None:
+        """Read a draw that made at least one order."""
+        del step
+        assert self.preview is not None
+        assert self.preview.split.draws_made >= 1
+        assert self.preview.split.random_order
+
+    @_step(
+        Keyword.THEN,
+        r"that random order takes the line's number, 2, since \"summit-2026\" is the second line "
+        r"drawn on the scope",
+    )
+    def takes_the_lines_number(self, step: Step) -> None:
+        """Read that one line exists, so the new line takes number 2."""
+        del step
+        assert self._line_count() == 1
+
+    @_step(
+        Keyword.THEN,
+        r'that random order differs from the one of "highland-2026", the first line drawn on the '
+        r"scope",
+    )
+    def differs_from_the_first_order(self, step: Step) -> None:
+        """Compare the two random orders."""
+        del step
+        assert self.preview is not None
+        assert self.preview.split.random_order != self.order
+
+    @_step(Keyword.THEN, r'PACHA records "(?P<name>[^"]+)", with no parent version')
+    def records_the_new_line(self, step: Step) -> None:
+        """Read the new line's number on the scope and that its version has no parent."""
+        line = _line_of(step.quoted[0])
+        summary = self.world.service.get_last_dataset_version(PRACTITIONER, line)
+        assert summary.version == self.versions[step.quoted[0]]
+        ((parent, number),) = self.world.rows(
+            "SELECT version.parent, line.number_on_scope FROM dataset_version AS version "
+            "JOIN line_of_versions AS line ON line.id = version.line WHERE version.id = ?",
+            str(self.versions[step.quoted[0]]),
+        )
+        assert (parent, number) == (None, 2)  # The second line drawn on the scope.
 
     @_step(
         Keyword.GIVEN,

@@ -41,9 +41,16 @@ from pacha.shared_kernel.identifiers import (
 if TYPE_CHECKING:
     import sqlite3
 
+# A version keeps the identifiers of its answers and no value, so the values that a blanking took
+# out of it are the answers that it holds and that a blanking counts. The read counts them here,
+# and no order of arrival changes the count (D-1007, D-1091).
 _SELECT_VERSION: Final = (
     "SELECT id, number, name, saved_at, hash, evidence_level, frames_per_second, crops_per_track,"
-    " test_share, people_media_included, scope_period, labels_changed_today, blanked_values,"
+    " test_share, people_media_included, scope_period, labels_changed_today,"
+    " (SELECT COUNT(DISTINCT blanked.answer)"
+    " FROM json_each(dataset_version.observations) AS held"
+    " JOIN blanked_answer AS blanked ON blanked.answer = held.value"
+    " WHERE blanked.counts) AS blanked_values,"
     " has_test_stations, observations, generated_by, stations, fields, surveys,"
     " scope_deployments, excluded_media, line, parent, retraining_request"
     " FROM dataset_version WHERE "
@@ -51,8 +58,8 @@ _SELECT_VERSION: Final = (
 # The names of the selected columns, in the order of the select. A read names each column, so a
 # column added to the table never shifts the ones that follow it.
 _COLUMNS: Final = tuple(
-    name.strip()
-    for name in _SELECT_VERSION[len("SELECT ") : _SELECT_VERSION.index(" FROM ")].split(",")
+    name.strip().rsplit(" AS ", 1)[-1]
+    for name in _SELECT_VERSION[len("SELECT ") : _SELECT_VERSION.rindex(" FROM ")].split(",")
 )
 # The three clauses that pick versions. Each leaves out a version that a counted removal names.
 _NEWEST_FIRST: Final = (
