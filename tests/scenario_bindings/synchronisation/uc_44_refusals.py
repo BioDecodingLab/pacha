@@ -40,7 +40,7 @@ from pacha.shared_kernel.record_files import (
 from pacha.shared_kernel.records import Record, encode_record, make_record
 from pacha.synchronisation.access_check import AccessAlert, AccessCheck
 from pacha.synchronisation.act_check import MembershipCheck
-from pacha.synchronisation.arrival_check import rust_file_check
+from pacha.synchronisation.arrival_check import FORMAT_READERS
 from pacha.synchronisation.domain import (
     COORDINATORS_FOLDER,
     SHARED_FOLDER,
@@ -847,7 +847,7 @@ def _read_the_shared_folder(world: SignUpWorld, computer: FoundingWorld) -> None
         cloud=computer.cloud,
         folders=FolderList((_SHARED_FOLDER,)),
         keys=TrustedKeys(computer.own, NoExtraKeys()),
-        check=rust_file_check,
+        readers=FORMAT_READERS,
         stamps=FakeStampChecker(),
         clock=computer.clock,
         organisation=world.organisation,

@@ -329,11 +329,13 @@ TABLES: Final = Tables(
             '  "folder" TEXT, -- SharedFolder: the folder its first line names\n'
             '  "number" INTEGER, -- int: its place in its key\'s series\n'
             '  "fingerprint" TEXT, -- Fingerprint: its own, once it passed\n'
-            '  "state" TEXT NOT NULL, -- FileState: accepted, rejected or waiting\n'
-            '  "reason" TEXT, -- Optional[str]: why it was rejected or waits\n'
+            "  -- FileState: accepted, rejected, waiting or left unread\n"
+            '  "state" TEXT NOT NULL,\n'
+            '  "reason" TEXT, -- Optional[str]: why it was rejected, waits or is left unread\n'
             '  "arrived_at" TEXT, -- DateTime (D-371): the later stamp\n'
             '  "seen_at" TEXT NOT NULL, -- DateTime (D-371): when this computer saw it\n'
-            '  "content" TEXT -- Optional[str]: its lines while it waits\n'
+            '  "content" TEXT, -- Optional[str]: its lines while it waits\n'
+            '  "unread_format" INTEGER -- Optional[int]: its format while left unread\n'
             ") STRICT"
         ),
         (

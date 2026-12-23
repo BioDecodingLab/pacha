@@ -16,8 +16,8 @@ from pacha.shared_kernel.services import OUTBOX_FILE
 from pacha.shared_kernel.views import OutboxView, OwnerFile
 from pacha.synchronisation.exchange_store import FileState
 from tests.support.desktop_shell import ShellSetup, shell_in
-from tests.support.exchange_world import Computer, HalfWritingStore, World, world_in
-from tests.support.newer_format import rewrite_the_only_file
+from tests.support.exchange_world import Computer, World, world_in
+from tests.support.newer_format import writing_format_2
 from tests.support.releases import (
     FakeReleaseFiles,
     InventedReleaseKey,
@@ -48,10 +48,6 @@ def _let_the_download_end(parts: Releases) -> None:
     parts.downloads.deliver()
 
 
-def _store_of(world: World) -> HalfWritingStore:
-    return world.store
-
-
 def _world_of_two(world: World) -> tuple[Computer, Computer]:
     return world.computer("iker"), world.computer("olga")
 
@@ -73,7 +69,7 @@ def test_the_offer_counts_the_answers_in_the_real_outbox_until_the_send(tmp_path
             assert olga.arrived() == []
 
 
-def test_a_record_file_of_a_newer_format_is_refused_and_the_offer_names_the_version_needed(
+def test_a_record_file_of_a_newer_format_stays_unread_and_the_offer_names_the_version_needed(
     tmp_path: Path,
 ) -> None:
     with world_in(tmp_path) as world:
@@ -81,8 +77,8 @@ def test_a_record_file_of_a_newer_format_is_refused_and_the_offer_names_the_vers
         files = FakeReleaseFiles()
         files.add(release("1.1", store_needs="1.1"))
         olga.append(2)
-        olga.synchronise(SynchronisationTrigger.REQUEST)
-        rewrite_the_only_file(_store_of(world), olga.signer, number=2)
+        with writing_format_2():
+            olga.synchronise(SynchronisationTrigger.REQUEST)
         world.advance(5)
         with shell_in(iker.folder, running=_RUNNING) as shell:
             parts = _shell_beside(iker, files, shell)
@@ -91,11 +87,9 @@ def test_a_record_file_of_a_newer_format_is_refused_and_the_offer_names_the_vers
             shell.service.download_new_version(shell.member)
             _let_the_download_end(parts)
 
-            refused = iker.store.files_in(FileState.REJECTED)
+            unread = iker.store.files_in(FileState.LEFT_UNREAD)
             offer = shell.service.get_update_offer(shell.member)
-            assert [file.reason for file in refused] == [
-                "the file's format is not one that this version of PACHA reads"
-            ]
+            assert len(unread) == 1
             assert iker.arrived() == []
             assert (offer.new_version, offer.version_needed) == ("1.1", "1.1")
 

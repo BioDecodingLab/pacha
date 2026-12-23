@@ -29,7 +29,7 @@ from pacha.shared_kernel.records import Record, Verdict, decode_record
 from pacha.shared_kernel.values import Fingerprint
 from pacha.synchronisation import records
 from pacha.synchronisation.act_check import KeyHolders
-from pacha.synchronisation.arrival_check import FileCheck, rust_file_check
+from pacha.synchronisation.arrival_check import FORMAT_READERS, FileCheck
 from pacha.synchronisation.domain import ComputerKey, SpareKey, spare_signature_holds
 from pacha.synchronisation.exchange_parts import SigningKeys
 from pacha.synchronisation.exchange_store import ExchangeStore, FileState
@@ -57,7 +57,7 @@ class WaitingRegistration:
 
 
 def waiting_registrations(
-    own: OwnFile, check: FileCheck = rust_file_check
+    own: OwnFile, check: FileCheck = FORMAT_READERS.check
 ) -> Mapping[ComputerKeyId, WaitingRegistration]:
     """List the key registrations that wait on this computer, by key.
 
@@ -69,7 +69,7 @@ def waiting_registrations(
 
     Args:
         own: The module's own file.
-        check: The arrival check of a record file (D-1046).
+        check: The arrival check of a record file, whatever its format (D-1046, D-1093).
 
     Returns:
         Each waiting registration under its key's fingerprint.

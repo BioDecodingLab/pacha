@@ -50,7 +50,7 @@ from pacha.synchronisation.access_check import AccessAlert, AccessCheck
 from pacha.synchronisation.act_check import ActCheck, ActRefusal, ArrivedAct, KeyHolders
 from pacha.synchronisation.adapters.notaries import NotaryList
 from pacha.synchronisation.adapters.rclone import RcloneStorageProvider
-from pacha.synchronisation.arrival_check import FileCheck, rust_file_check
+from pacha.synchronisation.arrival_check import FORMAT_READERS, FormatReaders
 from pacha.synchronisation.bundles import (
     BundledArrivals,
     BundleServices,
@@ -516,7 +516,6 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
         notaries: The two fake notaries of the list.
         stopwatch: The counter that the notary list reads.
         computers: The computers by name.
-        check: The arrival check that every computer runs.
         acts: The arrival check of acts that every computer runs; by default every act counts,
             so a test of files needs no membership.
         outgoing: The folder name that each computer packs its files in.
@@ -529,7 +528,6 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
     notaries: list[FakeNotary]
     stopwatch: FakeStopwatch
     stack: ExitStack
-    check: FileCheck = rust_file_check
     acts: ActCheck = field(default_factory=EveryActCounts)
     computers: dict[str, Computer] = field(default_factory=dict)
 
@@ -609,6 +607,7 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
         named_holders: Mapping[ComputerKeyId, PersonId] | None = None,
         changes: StoreChanges | None = None,
         moves: FieldMoves | None = None,
+        readers: FormatReaders = FORMAT_READERS,
     ) -> Computer:
         """Add a computer with its own folder, key, files and exchange.
 
@@ -649,6 +648,8 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
             moves: Who may read each field, so that the computer files the answers by their
                 field's readers and copies the earlier ones; None files every answer in the
                 plan's first folder (UC-43 V7.4).
+            readers: The formats of the record file that the computer's version of PACHA reads
+                (D-1093); by default those of the version under test.
 
         Returns:
             The computer.
@@ -718,7 +719,7 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
                 if countersigned
                 else self.registry
             ),
-            check=self.check,
+            readers=readers,
             stamps=FakeStampChecker(),
             clock=clock,
             organisation=organisation,
@@ -735,6 +736,8 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
             outbox=outbox,
             cloud=self.cloud,
             folders=plan,
+            signers=Signers(signer),
+            readers=readers,
             bus=bus,
             work=work,
             clock=clock,

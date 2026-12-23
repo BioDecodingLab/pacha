@@ -236,7 +236,7 @@ Three annotators for option 0 and one expert for option 1 give option 0 a total 
 
 The record-file check takes three inputs: a file's bytes, the 32-byte public key of the computer that signed the file and, when the caller holds one, the fingerprint of the previous file in the series. The check returns a verdict for the file and one for each record. The check applies these rules in order and stops at the first that fails:
 
-1. The first line is the JSON object of [D-581](decisions.md#records-and-trust) and names format 1. A file of another format belongs to the adapter that Synchronisation and membership keeps for it ([D-1093](decisions.md#design-points-fixed-before-the-code)).
+1. The first line is the JSON object of [D-581](decisions.md#records-and-trust) and names format 1. A file of another format belongs to the reader that `FORMAT_READERS` of Synchronisation and membership holds for it ([D-1093](decisions.md#design-points-fixed-before-the-code)), and a file of a newer format stays unread until the update (UC-10 E6).
 2. The first line names the key that is the SHA-256 of the public key given.
 3. Each line ends with a line feed, the file holds at least one record, and the last line is the JSON object of [D-581](decisions.md#records-and-trust). The last line must hold the field `stamps`, a list that stays empty while the file waits for its stamps, and Python verifies the stamps ([D-371](decisions.md#records-and-trust), [D-597](decisions.md#phase-2-requirements-september-to-november-2026)).
 4. The last line lists one fingerprint for each record line.

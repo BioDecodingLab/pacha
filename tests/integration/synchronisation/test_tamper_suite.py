@@ -41,8 +41,9 @@ def test_no_file_with_one_changed_byte_before_its_stamps_counts(
         world.advance()
         reader.synchronise(REQUEST)
 
-        # A file that stops early counts as not yet arrived and keeps no row (D-590); any other
-        # change leaves the file rejected. Either way no record arrives (UC-10 E13, E15).
+        # A file that stops early counts as not yet arrived and keeps no row (D-590), and one
+        # whose format number grew stays unread (UC-10 E6). Any other change leaves the file
+        # rejected. In every case no record arrives (UC-10 E13, E15).
         assert not reader.arrived()
         assert not reader.store.files_in(FileState.ACCEPTED)
 

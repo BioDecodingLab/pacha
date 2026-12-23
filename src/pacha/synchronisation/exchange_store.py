@@ -4,8 +4,9 @@ The record files are the truth, and this file is a read model that PACHA rebuild
 (D-265, D-1057). Three tables hold what the design leaves to the code (D-583, D-694):
 
 - ``received_file`` holds each file that this computer listed in the cloud store, with its place
-  in its key's series and its state: accepted, rejected, or waiting for its stamps or for its
-  key. A waiting file keeps its lines, so a later exchange applies it without a download.
+  in its key's series and its state: accepted, rejected, waiting for its stamps or for its key, or
+  left unread for its format. A waiting file keeps its lines, so a later exchange applies it
+  without a download. A file left unread keeps its path and its format number alone.
 - ``record`` holds each record that arrived, with the verdict of its arrival check, the later
   stamp of the file that carried it and the fingerprint of its line in that file (D-1092). The
   shared kernel's bus reads these rows in arrival order (D-1091).
@@ -71,7 +72,8 @@ class FileState(StrEnum):
     place in its series check out (D-581), and a proof fixes its arrival: two notaries' stamps
     (D-371), one stamp until the second comes (UC-10 E11.2), or a coordinator's valid witness
     (D-908). A file without a proof waits for its stamps. A byte-for-byte copy of an accepted
-    file stays marked repeated and adds nothing (D-601).
+    file stays marked repeated and adds nothing (D-601). A file in a format of a newer version of
+    PACHA has no verdict and stays left unread until the update (UC-10 E6, D-592).
     """
 
     ACCEPTED = "accepted"
@@ -79,6 +81,7 @@ class FileState(StrEnum):
     REPEATED = "repeated"
     WAITING_FOR_STAMPS = "waiting for stamps"
     WAITING_FOR_KEY = "waiting for key"
+    LEFT_UNREAD = "left unread"
 
 
 class Dating(StrEnum):
@@ -122,8 +125,8 @@ class ReceivedFile:  # pylint: disable=too-many-instance-attributes  # One field
         number: Its place in its key's series, or None when the line does not read.
         fingerprint: Its own fingerprint, once the check passed it.
         state: Where the file stands.
-        reason: Why the file was rejected or waits. An accepted file has none, unless something
-            other than two stamps dates it (``Dating``).
+        reason: Why the file was rejected, waits or is left unread. An accepted file has none,
+            unless something other than two stamps dates it (``Dating``).
         arrived_at: When the file counts from: the later of two stamps, an earlier valid
             witness, or a lone stamp (D-908, UC-10 E11.2); None while the file has no proof.
         seen_at: When this computer first saw the file, by the trusted clock.
@@ -284,9 +287,22 @@ _HELD_FILES: Final = (
     " LEFT JOIN received_file ON received_file.fingerprint = held_file.fingerprint"
     " AND received_file.state IN (?, ?, ?) ORDER BY held_file.fingerprint, received_file.path"
 )
+# The statement names no «unread_format», so the row that replaces a file left unread holds none.
+# A judged file that kept the number would pass for one left unread, and every later exchange would
+# read it again and judge it anew (UC-10 E6.2).
 _REPLACE_FILE: Final = (
     "INSERT OR REPLACE INTO received_file (path, file_key, folder, number, fingerprint, state,"
     " reason, arrived_at, seen_at, content) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+)
+_LEAVE_UNREAD: Final = (
+    "INSERT OR REPLACE INTO received_file (path, state, reason, seen_at, unread_format)"
+    " VALUES (?, ?, ?, ?, ?)"
+)
+_LEFT_UNREAD_IN: Final = (
+    "SELECT path FROM received_file WHERE unread_format IN (SELECT value FROM json_each(?))"
+)
+_NEWER_FORMAT: Final = (
+    "a newer version of PACHA wrote the file in a format that this one cannot read"
 )
 # The bus reads the records before the first one that the arrival check of acts has still to
 # judge, so no module handles a verdict that a later judgement changes (D-370, C52 of D-1079).
@@ -506,12 +522,50 @@ class ExchangeStore:
         self._own = own
 
     def known_paths(self) -> set[str]:
-        """List the paths of every file that this computer judged or keeps waiting.
+        """List the paths of every file that this computer judged, keeps waiting or left unread.
 
         Returns:
             The paths.
         """
         rows = self._own.connection.execute("SELECT path FROM received_file").fetchall()
+        return {str(path) for (path,) in rows}
+
+    def leave_unread(self, path: str, file_format: int, seen_at: dt.datetime) -> None:
+        """Note a file of a newer format, in place of any earlier row of the same path (UC-10 E6).
+
+        The row keeps none of the file's bytes. This version cannot tell which folder the file
+        names, so a copy of the coordinators' folder would otherwise leave their lines on a
+        computer that may not hold them (UC-10 E22, D-354).
+
+        Args:
+            path: The file's path in the cloud store.
+            file_format: The format number that the file's first line names.
+            seen_at: When this computer saw the file, by the trusted clock.
+        """
+        with self._own.transaction() as connection:
+            connection.execute(
+                _LEAVE_UNREAD,
+                (
+                    path,
+                    to_column(FileState.LEFT_UNREAD),
+                    _NEWER_FORMAT,
+                    to_column(seen_at),
+                    file_format,
+                ),
+            )
+
+    def left_unread_in(self, formats: Collection[int]) -> set[str]:
+        """List the paths of the files left unread whose format is one of these.
+
+        Args:
+            formats: The format numbers that this version of PACHA reads.
+
+        Returns:
+            The paths of the files that an update made readable.
+        """
+        rows = self._own.connection.execute(
+            _LEFT_UNREAD_IN, (json.dumps(sorted(formats)),)
+        ).fetchall()
         return {str(path) for (path,) in rows}
 
     def files_by_witness(self) -> list[ReceivedFile]:
@@ -736,6 +790,19 @@ class ExchangeStore:
                 connection.executemany(
                     "DELETE FROM received_file WHERE path = ? AND state = ? AND reason = ?",
                     [(path, to_column(FileState.REJECTED), reason) for path in paths],
+                )
+
+    def forget_unread(self, paths: Collection[str]) -> None:
+        """Delete the rows of files left unread, in one transaction; rows in other states stay.
+
+        Args:
+            paths: The files' paths in the cloud store; an empty collection writes nothing.
+        """
+        if paths:
+            with self._own.transaction() as connection:
+                connection.executemany(
+                    "DELETE FROM received_file WHERE path = ? AND state = ?",
+                    [(path, to_column(FileState.LEFT_UNREAD)) for path in paths],
                 )
 
     def note_file(self, file: ReceivedFile) -> None:

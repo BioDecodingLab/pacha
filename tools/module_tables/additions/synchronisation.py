@@ -255,11 +255,14 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
             optional("folder", "TEXT", "SharedFolder: the folder its first line names"),
             optional("number", "INTEGER", "int: its place in its key's series"),
             optional("fingerprint", "TEXT", "Fingerprint: its own, once it passed"),
-            required("state", "TEXT", "FileState: accepted, rejected or waiting"),
-            optional("reason", "TEXT", "Optional[str]: why it was rejected or waits"),
+            required("state", "TEXT", "FileState: accepted, rejected, waiting or left unread"),
+            optional(
+                "reason", "TEXT", "Optional[str]: why it was rejected, waits or is left unread"
+            ),
             optional("arrived_at", "TEXT", "DateTime (D-371): the later stamp"),
             required("seen_at", "TEXT", "DateTime (D-371): when this computer saw it"),
             optional("content", "TEXT", "Optional[str]: its lines while it waits"),
+            optional("unread_format", "INTEGER", "Optional[int]: its format while left unread"),
         ),
         key=("path",),
     ),
