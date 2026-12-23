@@ -52,7 +52,7 @@ The following table lists the components. A screen gives each one its icon as a 
 | Data table, pages, filter menu | `DataTable.tsx`, `data-table.css`, `FilterMenu.tsx` | «tabla» [73:370] | Title, tools, columns with their Figma widths, rows, empty state, foot; current page; ticked values. The filter is a Radix menu. |
 | Empty state | `EmptyState.tsx`, `empty-state.css` | «estado vacío» [73:443] | Icon or a picture of the frame's own, title and its heading level, explanation, action. |
 | Dialog | `ConfirmDialog.tsx`, `dialog.css` | «Sistema de diseño · Diálogos y avisos» [78:9970] | Plain or destructive, icon, title, consequence, decision, the name to type, busy. A Radix dialog. |
-| Dialog with a body | `FrameDialog.tsx`, `frame-dialog.css`, `dialog.css` | The dialogs of [surveys.md](surveys.md) and [individuals.md](individuals.md) | Title, line, a tile in amber or blue, a body, and a width of 600, 680 or 880 px. A Radix dialog. |
+| Dialog with a body | `FrameDialog.tsx`, `frame-dialog.css`, `dialog.css` | The dialogs of [surveys.md](surveys.md), [field-register-import.md](field-register-import.md) and [individuals.md](individuals.md) | Title, line, a tile in amber, blue or green, a body, and a width of 600, 680 or 880 px. A Radix dialog. |
 | Band | `Banner.tsx`, `banner.css` | «Avisos breves y bandas» [78:10045] | Four tones, icon, text, role. |
 | Brief notices | `BriefNotices.tsx`, `notice.css` | «Aviso breve · guardado» [178:15231] | `useBriefNotices().show` with a text, an icon and an optional action. Radix toasts. |
 | Breadcrumbs | `Breadcrumbs.tsx`, `breadcrumbs.css` | «Navegación/Migas» [395:690] | The crumbs; a crumb with a level of its own opens it. The frame's page lists the refinements: [application-frame.md](application-frame.md). |

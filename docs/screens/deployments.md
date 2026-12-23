@@ -4,7 +4,7 @@
 
 ## Overview
 
-The deployments screen is the «Despliegues» tab of the Figma screen «Campañas y despliegues», at the address `#/campanas` of the group «Coordinar», beside the «Campañas» tab of the [surveys page](surveys.md). A coordinator lists deployments, reads one deployment's page and records a new one, as UC-13 describes. She also ends, corrects, deletes and restores a deployment, and records its habitat, its periods without work, a visit by hand and a lost card. An expert or a specialist reads the same list and pages at the station's generalised position, with no act ([D-672](../decisions.md#phase-2-requirements-september-to-november-2026), [D-355](../decisions.md#privacy-and-storage)). The core derives every state, date and night, and the screen words its answers. The screen follows its Figma frames ([D-1117](../decisions.md#how-the-coding-runs)), and fifty refinements below record where it departs.
+The deployments screen is the «Despliegues» tab of the Figma screen «Campañas y despliegues», at the address `#/campanas` of the group «Coordinar», beside the «Campañas» tab of the [surveys page](surveys.md). A coordinator lists deployments, reads one deployment's page and records a new one, as UC-13 describes. She also ends, corrects, deletes and restores a deployment, and records its habitat, its periods without work, a visit by hand and a lost card. An expert or a specialist reads the same list and pages at the station's generalised position, with no act ([D-672](../decisions.md#phase-2-requirements-september-to-november-2026), [D-355](../decisions.md#privacy-and-storage)). The core derives every state, date and night, and the screen words its answers. The screen follows its Figma frames ([D-1117](../decisions.md#how-the-coding-runs)), and fifty-one refinements below record where it departs.
 
 ## Background
 
@@ -39,6 +39,7 @@ The following table gives each state of the screen, the flow of UC-13 it serves 
 | «Ir a Cámaras» and «Registrarla aquí» beside the camera | V4 | `list_cameras` again after the registration; the dialog itself is the cameras screen's |
 | The note under a camera that is not Registered | E1 | `get_camera_status` |
 | The dialog «Las fechas chocan» | E2 | `list_date_conflicts` |
+| The message of a registered placement or visit, or the offer of its Epicollect entry (frame 870:112150) | E15 | `get_existing_registration` |
 | The longitude's message, or the warning of a far coordinate | E4 | `list_coordinate_problems` |
 | The warning «Hay noches fuera de sus campañas» | E5 | `get_survey_period_check` |
 | The dialog «Despliegue anterior», and the notice that names the group | V1 | `get_proposed_previous_deployment`, `join_deployment_group`, `get_deployment_group` |
@@ -50,20 +51,23 @@ The following table gives each state of the screen, the flow of UC-13 it serves 
 | «Cambiar sus campañas» | main-update, E7 | `update_deployment` |
 | The warnings before a correction or an end saves, with their figures | E4, E5, UC-35 E3 | `list_coordinate_problems`, `get_survey_period_check`, `get_trap_nights_change` |
 | «Periodo sin trabajar»: the period, its reason and the habitat of the station | V7, E12 | `get_period_without_work_check`, `record_period_without_work`, `record_habitat` |
-| «Añadir una visita», which takes only a missed revision on an ended deployment | V11, E1, E2 | `add_visit_by_hand`, `get_camera_status`, `list_date_conflicts` |
+| «Añadir una visita», which takes only a missed revision on an ended deployment | V11, E1, E2, E15 | `get_existing_registration`, `add_visit_by_hand`, `get_camera_status`, `list_date_conflicts` |
 | «Tarjeta perdida o ilegible», for one card that a visit took out | V12 | `record_card_problem` |
 | «Borrar», with what stops counting and the offer to reopen | main-delete, E3, V17 | `get_deployment_deletion_warning`, `get_reopen_offer`, `delete_deployment` |
 | «Ver borrados», «Restaurar» and the fixes of each conflict | V10, E13 | `list_deleted_deployments`, `get_deployment`, `get_media_time_bounds`, `list_deployment_restore_conflicts`, `restore_deployment`, `get_restore_outcome`, `get_camera_status` |
 | «Deshacer» and «Deshacer la restauración», or what blocks the undo | V10, E13 | `get_restore_outcome`, `undo_deployment_restore` |
 
-A save asks three queries in the order of the use case, then creates the deployment. Each query stops the save and shows its finding:
+A save asks the following queries, then creates the deployment. Each query stops the save and shows its finding:
 
-1. `list_date_conflicts` names a clash of dates, and the dialog gives the form back (E2).
-2. `list_coordinate_problems` runs for a new station only. The form stops an empty coordinate before any call, so any other problem that the core names, except a far value, stops the save at the longitude; a far value joins the warnings (E4).
-3. `get_survey_period_check` adds a warning when nights fall outside every survey (E5).
-4. `create_deployment` runs once the person confirmed each warning with «Guardar así», and sends the confirmed warnings as `acknowledged_warnings`.
+1. `get_existing_registration` runs for a listed station only. A registered placement ends the save with a message that says who registered it and when, and an entry of Epicollect that waits opens the offer «Registrar la entrada» or «Corregir» (E15, [D-654](../decisions.md#phase-2-requirements-september-to-november-2026)). When Epicollect cannot be asked, the save goes on and says that PACHA could not look ([D-665](../decisions.md#phase-2-requirements-september-to-november-2026)).
+2. `list_date_conflicts` names a clash of dates, and the dialog gives the form back (E2). The call leaves beside the first one, and its answer is read second.
+3. `list_coordinate_problems` runs for a new station only. The form stops an empty coordinate before any call, so any other problem that the core names, except a far value, stops the save at the longitude; a far value joins the warnings (E4).
+4. `get_survey_period_check` adds a warning when nights fall outside every survey (E5).
+5. `create_deployment` runs once the person confirmed each warning with «Guardar así», and sends the confirmed warnings as `acknowledged_warnings`.
 
 After the save, `get_active_deployment` names the camera's current deployment, and the page opens on it. A listed station that holds a deployment that ended before the start also asks for the previous deployment, because `get_proposed_previous_deployment` needs the saved deployment ([FRQ3-12 of the field register's design](../design/field-register.md)).
+
+«Añadir una visita» asks `get_existing_registration` before `add_visit_by_hand`, with the deployment's camera and station, the action and the day as typed (E15). A relocation is asked at the station that she chose, where its entry starts a deployment (V9). A new station holds no visit, so the dialog asks nothing for it. A registered visit, a waiting entry and an Epicollect that cannot be asked get the answers of the form.
 
 ## What each role reads
 
@@ -83,7 +87,7 @@ Another computer can change what a query read between the check and the act, and
 | Refusal | What the form does |
 | --- | --- |
 | `CameraNotAvailable` (E1) | Says that the camera is no longer Registered, under the camera field, and sends nothing more until she picks another camera. |
-| `DatesConflict`, `CoordinatesInvalid`, `WarningNotConfirmed` | Asks the three queries once more, which show the clash, the field or the warning of now, and drops the confirmations that she gave. A refusal that stays says its reason in a banner and creates nothing. |
+| `DatesConflict`, `CoordinatesInvalid`, `WarningNotConfirmed` | Asks the queries of steps 1 to 4 once more, which show the clash, the field or the warning of now, and drops the confirmations that she gave. A refusal that stays says its reason in a banner and creates nothing. |
 | `DeploymentAlreadyRegistered` (E15) | Says that the same camera, station and start are registered, in a banner. |
 | 403, 404, 422, 501, 503 and a core that does not answer | Says its reason in a banner, keeps the form and creates nothing. |
 
@@ -111,7 +115,7 @@ Each refinement keeps the design system and waits for the Figma's reconciliation
 
 | Refinement | Reason |
 | --- | --- |
-| The bar of tabs draws «Campañas» and «Despliegues», without «Registro de campo», and the screen draws no Epicollect band. | Issue #261 builds both with the import of the field register; a tab that opens nothing offers no choice. |
+| The deployments tab draws no Epicollect band. | The Epicollect project has its own tab, «Registro de campo», which the [import page](field-register-import.md) describes. |
 | The form takes the header of frame 54:3587, with «Cancelar» and the amber «Guardar el despliegue», and the fields of frame 718:98682; the tabs give way while it shows. | The frames differ: 54:3587 predates [D-609](../decisions.md#phase-2-requirements-september-to-november-2026), and 718:98682 draws the form under the tabs. |
 | The survey field is a list of ticked rows with each period, not the select «Campaña». | A deployment may belong to several surveys, each counting its own nights ([D-609](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | The coordinator's page shows under the list, as the expert's frame 718:100093 draws it, and not alone as frame 718:99632 does. | One layout serves both roles, as the cameras history does. |
@@ -155,6 +159,7 @@ Each refinement keeps the design system and waits for the Figma's reconciliation
 | The three ways to end are one control with one choice, where frame 61:6494 draws chips. | The design system's chips take several choices, and a deployment ends in one way. |
 | The note of a lost card or camera gives no count of nights and no dates. | No operation gives those nights before the act, and the window would repeat the core's rule. |
 | The habitat and the reason of a period are text fields, where frame 788:105279 draws selects, and the warning appears after «Registrar». | No operation lists habitats or reasons, and only the check of the typed period counts its media. |
+| While an entry of Epicollect holds the visit that she types, «Añadir una visita» gives way to the offer of frame 870:112150, which then reads «Esta visita ya está en Epicollect». «Corregir» brings back what she typed. | The frame draws the offer over the form of a new deployment only, and UC-13 E15 covers a visit too. |
 | «Añadir una visita» takes each card by its label, and asks the two answers on the clock with a choice «Sin respuesta». | Both answers are optional ([D-1036](../decisions.md#the-model-and-how-it-is-reviewed)). |
 | The warning before a deletion offers the reopening as a box to tick, or says the replaced camera's state. | Frame 61:6466 lacks both states of V17 ([D-670](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | The deleted deployments show in a list under the table, without their page and without who deleted them. | No operation gives who deleted a deployment or when, which the page of frame 789:105484 states first. The restore starts from the row of the list, so it needs no page. |

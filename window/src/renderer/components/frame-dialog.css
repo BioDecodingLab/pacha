@@ -35,3 +35,9 @@
   --dialog-icon-fill: var(--color-estados-informacion-suave);
   --dialog-icon-ink: var(--color-estados-informacion-tinta);
 }
+
+/* Frame 61:6396 draws the tile of the changed questions of an import pale green. */
+.frame-dialog__icon--green {
+  --dialog-icon-fill: var(--color-estados-exito);
+  --dialog-icon-ink: var(--color-estados-exito-tinta);
+}

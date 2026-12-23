@@ -60,6 +60,8 @@ export interface DeploymentActsProps {
   readonly onActed: (done: ActDone) => void;
   /** Reads the page again, after another person changed the deployment. */
   readonly onReload: () => void;
+  /** Opens the register's import for an entry of the given day (UC-13 E15). */
+  readonly onRegisterEntry: (day: string) => void;
 }
 
 /**
@@ -76,6 +78,7 @@ export function DeploymentActs({
   revision,
   onActed,
   onReload,
+  onRegisterEntry,
 }: DeploymentActsProps): ReactNode {
   const api = useLocalApi();
   const [open, setOpen] = useState<Act | 'undo' | undefined>();
@@ -159,6 +162,7 @@ export function DeploymentActs({
             cameras={cameras}
             stations={stations}
             stationsFailure={stationsFailure}
+            onRegisterEntry={onRegisterEntry}
           />
         );
       case Act.Card:

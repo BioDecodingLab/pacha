@@ -8,7 +8,9 @@
  * same rules again, since another computer can change what the queries read in between
  * (docs/design/field-register.md, FR1-10). After the save it asks for the deployment that the
  * camera now has (main.create.2) and, for a station that already holds deployments, for the
- * one that the new deployment continues (V1).
+ * one that the new deployment continues (V1). Before the answers of the three queries, it
+ * judges `get_existing_registration`, which says that PACHA holds the placement already or
+ * that an entry of Epicollect waits with it (E15).
  */
 
 import { useState } from 'react';
@@ -30,6 +32,7 @@ import {
   type ReadyForm,
   readForm,
 } from './deployment-view.ts';
+import { checkRegistration } from './registration.ts';
 import { CHECK_TEXTS, FAILURE_TEXTS } from './texts.ts';
 
 type Schemas = components['schemas'];
@@ -74,6 +77,16 @@ export type SaveState =
       /** Every other deployment of the station, from which the person may name another previous one. */
       readonly stationDeployments: readonly DeploymentSummary[];
     }
+  /** An entry of Epicollect that waits holds this placement, so the form offers it (E15). */
+  | {
+      readonly kind: 'entry';
+      /** The camera's identifier. */
+      readonly camera: string;
+      /** The station's identifier. */
+      readonly station: string;
+      /** The day of the placement, whose entry the register's import reads. */
+      readonly day: string;
+    }
   /** A call failed for a reason that the person reads. */
   | { readonly kind: 'failed'; readonly message: string };
 
@@ -107,7 +120,12 @@ export interface SavedDeployment {
   readonly deployment: string | undefined;
   /** The deployment's code, when the core gave it. */
   readonly code: string | undefined;
+  /** Whether Epicollect could not be asked about an entry of this placement. */
+  readonly unlooked?: boolean | undefined;
 }
+
+// What the look for a registration of the placement found, for a save that goes on or stops.
+type Lookup = 'clear' | 'unlooked' | 'stop';
 
 const NO_CHECKS: SaveChecks = { problems: {} };
 
@@ -126,8 +144,7 @@ export function useSaveDeployment(
 ): DeploymentSave {
   const [state, setState] = useState<SaveState>({ kind: 'idle' });
   const [checks, setChecks] = useState<SaveChecks>(NO_CHECKS);
-
-  const finish = async (ready: ReadyForm): Promise<void> => {
+  const finish = async (ready: ReadyForm, unlooked: boolean): Promise<void> => {
     const active = await api.call('/field_register/get_active_deployment', {
       camera: ready.deployment.camera,
       coordinator: member,
@@ -148,7 +165,7 @@ export function useSaveDeployment(
       if (proposal.outcome === CallOutcome.Done && proposal.answer.proposed !== null) {
         setState({
           kind: 'previous',
-          saved: { deployment: detail.deployment, code: detail.code },
+          saved: { deployment: detail.deployment, code: detail.code, unlooked },
           deployment: proposal.answer.new_deployment,
           proposed: proposal.answer.proposed,
           stationDeployments: proposal.answer.station_deployments,
@@ -157,7 +174,33 @@ export function useSaveDeployment(
       }
     }
     setState({ kind: 'idle' });
-    onSaved({ deployment: detail?.deployment, code: detail?.code });
+    onSaved({ deployment: detail?.deployment, code: detail?.code, unlooked });
+  };
+
+  // UC-13 E15: a placement that is registered already, or that waits in Epicollect, is not
+  // saved (D-654, D-678). A new station holds none.
+  const lookUp = async (ready: ReadyForm, offset: number): Promise<Lookup> => {
+    const { camera, station, start } = ready.deployment;
+    if (station === null) {
+      return 'clear';
+    }
+    const day = start.slice(0, 10);
+    const found = await checkRegistration(
+      api,
+      member,
+      { camera, station, day, action: 'placement' },
+      offset,
+    );
+    switch (found.kind) {
+      case 'waiting':
+        setState({ kind: 'entry', camera, station, day });
+        return 'stop';
+      case 'stopped':
+        setState({ kind: 'failed', message: found.message });
+        return 'stop';
+      default:
+        return found.kind;
+    }
   };
 
   // One pass of the checks and the act. `retry` allows one more pass after a refusal of the act
@@ -180,8 +223,10 @@ export function useSaveDeployment(
       setState({ kind: 'failed', message });
     };
 
-    // UC-13 E2: the dates, against the camera's other deployments and today.
-    const conflicts = await api.call('/field_register/list_date_conflicts', {
+    // UC-13 E2: the dates, against the camera's other deployments and today. The call leaves
+    // at once, beside the check of E15, whose answer is judged first: a placement already
+    // registered would otherwise only show as a clash of dates.
+    const asked = api.call('/field_register/list_date_conflicts', {
       coordinator: member,
       dates: {
         camera: reading.deployment.camera,
@@ -191,6 +236,11 @@ export function useSaveDeployment(
         visit_moment: null,
       },
     });
+    const lookup = await lookUp(reading, Number(values.utcOffset));
+    if (lookup === 'stop') {
+      return;
+    }
+    const conflicts = await asked;
     if (conflicts.outcome !== CallOutcome.Done) {
       fail(failureText(conflicts));
       return;
@@ -264,7 +314,7 @@ export function useSaveDeployment(
     const created = await api.call('/field_register/create_deployment', input);
     switch (created.outcome) {
       case CallOutcome.Done:
-        await finish(reading);
+        await finish(reading, lookup === 'unlooked');
         return;
       case CallOutcome.Refused:
         if (created.refusal.status !== 409) {

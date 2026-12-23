@@ -231,6 +231,23 @@ export const Previous: Story = {
   play: saveForm,
 };
 
+/** A placement that waits in Epicollect, which the form offers to register first (E15). */
+export const EntryWaiting: Story = {
+  args: {
+    api: deploymentsApi().answer(
+      '/field_register/get_existing_registration',
+      done({
+        registered_visit: null,
+        registered_by: null,
+        registered_at: null,
+        entry_not_registered: 'e-1',
+      }),
+    ),
+    deployments: { form: LISTED_FORM },
+  },
+  play: saveForm,
+};
+
 // The stories of the acts on a deployment, on the Active deployment of ST04.
 const ACTIVE = { deployments: { selected: DEPLOYMENT.d0401 } };
 
@@ -405,6 +422,28 @@ export const Visit: Story = {
   play: async ({ canvasElement }) => {
     const dialog = await openAct(canvasElement, 'Añadir una visita');
     await type(dialog.getByLabelText('Fecha y hora'), '2026-06-16T10:00');
+  },
+};
+
+/** A visit that waits in Epicollect, which the dialog offers to register instead (E15). */
+export const VisitEntryWaiting: Story = {
+  args: {
+    ...ACTIVE,
+    api: deploymentsApi().answer(
+      '/field_register/get_existing_registration',
+      done({
+        registered_visit: null,
+        registered_by: null,
+        registered_at: null,
+        entry_not_registered: 'e-1',
+      }),
+    ),
+  },
+  play: async ({ canvasElement }) => {
+    const dialog = await openAct(canvasElement, 'Añadir una visita');
+    await type(dialog.getByLabelText('Fecha y hora'), '2026-06-16T10:00');
+    await userEvent.click(dialog.getByRole('button', { name: 'Anotar la visita' }));
+    await expect(await dialog.findByRole('button', { name: 'Registrar la entrada' })).toBeVisible();
   },
 };
 

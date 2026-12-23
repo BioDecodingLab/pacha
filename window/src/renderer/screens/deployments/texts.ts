@@ -190,6 +190,7 @@ export const FORM_TEXTS = {
   cancel: 'Cancelar',
   saved: (code: string): string => `El despliegue ${code} quedó Activo.`,
   savedPlain: 'El despliegue quedó Activo y su cámara, Desplegada.',
+  unlooked: 'PACHA no pudo buscar en Epicollect si una entrada ya tiene esta instalación.',
 } as const;
 
 /** What the form says under a field that fails its own check, before any call. */
@@ -227,6 +228,42 @@ export const CHECK_TEXTS = {
   farRest: 'Confirma el valor si la estación queda de verdad tan lejos.',
   saveAsIs: 'Guardar así',
   fix: 'Corregir',
+} as const;
+
+/** The words of the offer of an entry that waits, frame 870:112150 (UC-13 E15.1). */
+export const ENTRY_OFFER_TEXTS = {
+  placementTitle: 'Esta instalación ya está en Epicollect',
+  visitTitle: 'Esta visita ya está en Epicollect',
+  // What the entry holds, as the sentence of the offer names it.
+  subjects: {
+    placement: 'una instalación',
+    revision: 'una revisión',
+    retrieval: 'un retiro',
+    swap: 'un cambio',
+    relocation: 'una reubicación',
+  },
+  offer: (subject: string, camera: string, place: string, day: string): string =>
+    `Una entrada de Epicollect que aún no registraste tiene ${subject} de ${camera} en ${place} el ${day}. ¿Quieres registrar esa entrada en su lugar?`,
+  neverTwice:
+    'Si la registras y luego guardas la tuya, PACHA dice que ya está registrada y no guarda nada: nunca guarda una visita dos veces.',
+  register: 'Registrar la entrada',
+} as const;
+
+/** What PACHA says of a registered placement or visit, which it does not save again (E15.1). */
+export const REGISTERED_TEXTS = {
+  placement: {
+    lead: 'Ese despliegue ya está registrado: la misma cámara, en la misma estación, el mismo día.',
+    typedByHand: 'Su visita se escribió a mano.',
+    byYou: (when: string): string => `Lo registraste tú el ${when}.`,
+    by: (who: string, when: string): string => `${who} lo registró el ${when}.`,
+  },
+  visit: {
+    lead: 'Esa visita ya está registrada: la misma acción, con la misma cámara, en la misma estación y el mismo día.',
+    typedByHand: 'Se escribió a mano.',
+    byYou: (when: string): string => `La registraste tú el ${when}.`,
+    by: (who: string, when: string): string => `${who} la registró el ${when}.`,
+  },
+  otherCoordinator: 'Otra persona de coordinación',
 } as const;
 
 const DATE_CONFLICT_TEXTS: Readonly<Record<DateConflictKind, string>> = {

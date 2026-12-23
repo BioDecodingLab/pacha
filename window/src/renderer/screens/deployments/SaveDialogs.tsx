@@ -1,8 +1,10 @@
 /**
- * The two dialogs that a save can open: the clash of dates (UC-13 E2, frame 237:34117) and the
- * choice of the previous deployment of a station (UC-13 V1, frame 867:111323).
+ * The three dialogs that a save can open: the clash of dates (UC-13 E2, frame 237:34117), the
+ * choice of the previous deployment of a station (UC-13 V1, frame 867:111323) and the offer of
+ * an Epicollect entry that waits (UC-13 E15, frame 870:112150). The dialog of a visit shows the
+ * offer too, inside its own window.
  *
- * Both reuse the frame of the cameras' dialogs, which keeps the design system's dialog look and
+ * All of them reuse the frame of the cameras' dialogs, which keeps the design system's dialog look and
  * the focus rules of Radix (D-1106).
  */
 
@@ -12,13 +14,21 @@ import { type PersonId } from '../../api/current-person.tsx';
 import { useLocalApi } from '../../api/LocalApiContext.tsx';
 import { CallOutcome, type OperationAnswer } from '../../api/local-api.ts';
 import { ActionBar, ActionBarPlacement } from '../../components/ActionBar.tsx';
+import { Banner, BannerTone } from '../../components/Banner.tsx';
 import { Button, ButtonVariant } from '../../components/Button.tsx';
 import { Glyph } from '../../components/icons.tsx';
 import { SelectField } from '../../components/SelectField.tsx';
-import { DialogFrame, FailureBanner, useAct } from '../cameras/CameraDialogs.tsx';
+import type { components } from '../../../shared/api/schema.ts';
+import {
+  DialogFrame,
+  type DialogFrameProps,
+  FailureBanner,
+  useAct,
+} from '../cameras/CameraDialogs.tsx';
+import { formatDay } from '../surveys/texts.ts';
 import { type DeploymentSummary, deploymentName, formatDayHere } from './deployment-view.ts';
 import { failureText } from './failure.ts';
-import { CHECK_TEXTS, dateConflictText, PREVIOUS_TEXTS } from './texts.ts';
+import { CHECK_TEXTS, dateConflictText, ENTRY_OFFER_TEXTS, PREVIOUS_TEXTS } from './texts.ts';
 import '../cameras/cameras.css';
 import './deployments.css';
 
@@ -202,6 +212,83 @@ export function PreviousDialog({
           {PREVIOUS_TEXTS.join}
         </Button>
       </ActionBar>
+    </DialogFrame>
+  );
+}
+
+/** What the offer of an Epicollect entry that waits names and does. */
+export interface EntryOffer {
+  /** What she typed: the placement of a new deployment, or a visit of one. */
+  readonly action: components['schemas']['VisitAction'];
+  /** The camera's identifier, as she reads it. */
+  readonly camera: string;
+  /** The station's place, as she reads it. */
+  readonly place: string;
+  /** The day at the place, written year-month-day. */
+  readonly day: string;
+  /** Goes back to what she typed, which PACHA does not save (E15.2). */
+  readonly onCorrect: () => void;
+  /** Opens the import of the field register from that day (E15.2, V9). */
+  readonly onRegister: () => void;
+}
+
+/**
+ * Gives the title, the line, the icon and the closing of the offer's dialog.
+ *
+ * Closing the dialog corrects, so no way out of it saves what she typed (E15.2).
+ *
+ * @param offer - The offer.
+ * @returns The properties of the dialog's frame.
+ */
+export function entryOfferFrame(offer: EntryOffer): Omit<DialogFrameProps, 'children'> {
+  const { placementTitle, visitTitle, subjects } = ENTRY_OFFER_TEXTS;
+  return {
+    title: offer.action === 'placement' ? placementTitle : visitTitle,
+    description: ENTRY_OFFER_TEXTS.offer(
+      subjects[offer.action],
+      offer.camera,
+      offer.place,
+      formatDay(offer.day),
+    ),
+    icon: <Glyph name="copy" />,
+    onClose: offer.onCorrect,
+  };
+}
+
+/**
+ * Says that PACHA never saves a visit twice, over the two ways out of the offer (E15.2).
+ *
+ * @param props - The offer.
+ * @returns The content of the offer's dialog.
+ */
+export function EntryOfferBody({ onCorrect, onRegister }: EntryOffer): ReactNode {
+  return (
+    <div className="deployments__offer">
+      <Banner tone={BannerTone.Info} icon={<Glyph name="info" />}>
+        {ENTRY_OFFER_TEXTS.neverTwice}
+      </Banner>
+      <ActionBar placement={ActionBarPlacement.Screen}>
+        <Button variant={ButtonVariant.Soft} icon={<Glyph name="pencil" />} onClick={onCorrect}>
+          {CHECK_TEXTS.fix}
+        </Button>
+        <Button variant={ButtonVariant.Primary} icon={<Glyph name="check" />} onClick={onRegister}>
+          {ENTRY_OFFER_TEXTS.register}
+        </Button>
+      </ActionBar>
+    </div>
+  );
+}
+
+/**
+ * Offers the Epicollect entry that waits instead of the save of a new deployment (E15.1).
+ *
+ * @param props - The offer.
+ * @returns The dialog.
+ */
+export function EntryOfferDialog(offer: EntryOffer): ReactNode {
+  return (
+    <DialogFrame {...entryOfferFrame(offer)}>
+      <EntryOfferBody {...offer} />
     </DialogFrame>
   );
 }

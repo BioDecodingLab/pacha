@@ -33,7 +33,7 @@ import {
   type StationOption,
   type SurveyListItem,
 } from './deployment-view.ts';
-import { ConflictDialog, PreviousDialog } from './SaveDialogs.tsx';
+import { ConflictDialog, EntryOfferDialog, PreviousDialog } from './SaveDialogs.tsx';
 import {
   type DeploymentSave,
   type PendingWarning,
@@ -61,6 +61,8 @@ export interface NewDeploymentProps {
   readonly onCancel: () => void;
   /** Opens the screen «Cámaras», where an unregistered camera is registered (UC-13 V4). */
   readonly onGoToCameras: () => void;
+  /** Opens the register's import for the entry of the placement's day (UC-13 E15). */
+  readonly onRegisterEntry: (day: string) => void;
   /** Opens the dialog that registers a camera without leaving the form (UC-13 V4). */
   readonly onRegisterCamera: () => void;
   /** Called when the deployment saved and its previous deployment, if any, was named. */
@@ -68,7 +70,8 @@ export interface NewDeploymentProps {
 }
 
 function savedText(saved: SavedDeployment): string {
-  return saved.code === undefined ? FORM_TEXTS.savedPlain : FORM_TEXTS.saved(saved.code);
+  const text = saved.code === undefined ? FORM_TEXTS.savedPlain : FORM_TEXTS.saved(saved.code);
+  return saved.unlooked === true ? `${text} ${FORM_TEXTS.unlooked}` : text;
 }
 
 /**
@@ -403,7 +406,14 @@ export function NewDeployment(props: NewDeploymentProps): ReactNode {
           </div>
         </section>
       </form>
-      <SaveDialogsOf save={save} member={member} cameraName={cameraName} onSaved={onSaved} />
+      <SaveDialogsOf
+        save={save}
+        member={member}
+        cameraName={cameraName}
+        stations={stations}
+        onRegisterEntry={props.onRegisterEntry}
+        onSaved={onSaved}
+      />
     </div>
   );
 }
@@ -657,12 +667,38 @@ interface SaveDialogsOfProps {
   readonly save: DeploymentSave;
   readonly member: PersonId;
   readonly cameraName: (camera: string | null) => string | undefined;
+  readonly stations: readonly StationOption[];
+  readonly onRegisterEntry: (day: string) => void;
   readonly onSaved: (saved: SavedDeployment, notice: string | undefined) => void;
 }
 
-// The dialog that the save has reached, if any: the clash of dates, or the previous deployment.
-function SaveDialogsOf({ save, member, cameraName, onSaved }: SaveDialogsOfProps): ReactNode {
+// The dialog that the save has reached, if any: the offer of an entry, the clash of dates, or
+// the previous deployment.
+function SaveDialogsOf({
+  save,
+  member,
+  cameraName,
+  stations,
+  onRegisterEntry,
+  onSaved,
+}: SaveDialogsOfProps): ReactNode {
   const { state } = save;
+  if (state.kind === 'entry') {
+    // UC-13 E15: the entry is offered before the save, and the form keeps what she typed.
+    const station = stations.find((candidate) => candidate.station === state.station);
+    return (
+      <EntryOfferDialog
+        action="placement"
+        camera={cameraName(state.camera) ?? ''}
+        place={station?.locationName ?? station?.code ?? ''}
+        day={state.day}
+        onCorrect={save.reset}
+        onRegister={() => {
+          onRegisterEntry(state.day);
+        }}
+      />
+    );
+  }
   if (state.kind === 'conflicts') {
     return (
       <ConflictDialog conflicts={state.conflicts} cameraName={cameraName} onClose={save.reset} />

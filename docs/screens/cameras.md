@@ -57,7 +57,7 @@ Each refinement keeps the design system and waits for the Figma's reconciliation
 
 | Refinement | Reason |
 | --- | --- |
-| The header drops frame 54:4113's «Ir a Registro de campo». | The review frames of 22 October drop it, and no field-register screen exists yet. |
+| The header drops frame 54:4113's «Ir a Registro de campo». | The review frames of 22 October drop it. |
 | The lists of makes, models and owners offer the names of the listed cameras. | No operation lists the recorded names; a new name goes through the check of E6. |
 | The form adds «Número de serie», optional. | UC-12 Create names it, and no frame draws it. |
 | The event dialog shows «Perdida» and «Robada» as cards of their own, and drops the frame's «Comentario». | The core records three kinds of loss, and an event carries only a reason. |

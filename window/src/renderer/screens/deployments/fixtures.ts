@@ -709,6 +709,8 @@ export class DeploymentsCore implements LocalApi {
           since: open === undefined ? null : dayOf(open.start),
         });
       }
+      case '/field_register/get_existing_registration':
+        return ok(null);
       case '/field_register/list_date_conflicts':
         return ok(this.#conflicts(input['dates'] as Schemas['DatesToCheck']));
       case '/field_register/list_coordinate_problems':

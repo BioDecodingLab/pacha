@@ -63,6 +63,8 @@ export interface DeploymentsProps {
   readonly embedded?: boolean | undefined;
   /** Called when the form opens or closes, so the tabs give way to the form's own header. */
   readonly onFormChange?: ((open: boolean) => void) | undefined;
+  /** Opens the register's import for an entry of the given day (UC-13 E15). */
+  readonly onRegisterEntry?: ((day: string) => void) | undefined;
 }
 
 /**
@@ -92,6 +94,7 @@ function DeploymentsContent({
   form: firstForm,
   embedded = false,
   onFormChange,
+  onRegisterEntry,
 }: DeploymentsProps): ReactNode {
   const api = useLocalApi();
   const notices = useBriefNotices();
@@ -231,6 +234,10 @@ function DeploymentsContent({
           onGoToCameras={() => {
             window.location.hash = hashOf(screenId('camaras'));
           }}
+          onRegisterEntry={(day) => {
+            setForm(undefined);
+            onRegisterEntry?.(day);
+          }}
           onRegisterCamera={() => {
             setCameraDialog(true);
           }}
@@ -311,6 +318,9 @@ function DeploymentsContent({
           onActed={acted}
           onReload={() => {
             setRevision((count) => count + 1);
+          }}
+          onRegisterEntry={(day) => {
+            onRegisterEntry?.(day);
           }}
         />
       )}
