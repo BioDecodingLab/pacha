@@ -41,10 +41,9 @@ from pacha.field_register.subscriber import FieldRegisterSubscriber
 from pacha.field_register.tables import open_own_file as open_field_register_file
 from pacha.local_api.annotation_parts import annotation_wiring
 from pacha.local_api.composed_module import ComposedModule
-from pacha.local_api.core_thread import CoreThread, ThreadsApart
+from pacha.local_api.core_thread import CoreThread, ThreadsApart, log_failure
 from pacha.local_api.desktop_shell_parts import desktop_shell_wiring
 from pacha.local_api.enforcement import CloudNeeded, EnforcementPoint, LoggedRefusals
-from pacha.local_api.exchange_starts import ExchangeStarts
 from pacha.local_api.field_register_parts import field_register_wiring
 from pacha.local_api.key_in_force import (
     FixedKey,
@@ -56,6 +55,7 @@ from pacha.local_api.key_in_force import (
 from pacha.local_api.media_parts import media_wiring
 from pacha.local_api.media_stores import RcloneNames
 from pacha.local_api.models_parts import models_wiring
+from pacha.local_api.module_starts import ModuleStarts, Start, StartMoment
 from pacha.local_api.no_record_file_read import NoRecordFileRead
 from pacha.local_api.no_store_signed_in import NoStoreSignedIn
 from pacha.local_api.no_trusted_time import NoTrustedTime
@@ -382,7 +382,7 @@ class _Shared:  # pylint: disable=too-many-instance-attributes  # One field per 
         signed = self.signed
         others = clock_of_others(key, signed.ports.clock)
         made: dict[Module, object] = {}
-        after = ExchangeStarts()
+        starts = ModuleStarts()
         for module, wiring in WIRING.items():
             made[module] = wiring.service(
                 ComposedModule(
@@ -405,10 +405,10 @@ class _Shared:  # pylint: disable=too-many-instance-attributes  # One field per 
                     signed.rclone,
                     LocalWorkTables(self.files[Module.ANNOTATION]),
                     ShellStoreNotices(self.files[Module.DESKTOP_SHELL], signed.ports.clock),
-                    after,
+                    starts,
                 )
             )
-        return Composed(key, MappingProxyType(made), after.made())
+        return Composed(key, MappingProxyType(made), starts.made())
 
 
 @dataclass(frozen=True, slots=True)
@@ -419,12 +419,14 @@ class Composed:
         key: This computer's key, None before it founded or joined an organisation, or why the
             secure store did not give it.
         services: The service of each module.
-        after_exchange: The starts that follow a completed exchange, as the modules added them.
+        starts: The starts of the modules' long work, by the moment that calls them.
     """
 
     key: KeyRead
     services: Mapping[Module, object]
-    after_exchange: tuple[Callable[[], object], ...] = ()
+    starts: Mapping[StartMoment, tuple[Start, ...]] = field(
+        default_factory=lambda: ModuleStarts().made()
+    )
 
 
 def _subscribe(
@@ -663,18 +665,39 @@ class Core:  # pylint: disable=too-many-instance-attributes  # One per part that
             return
         cast("Annotation", services[Module.ANNOTATION]).hand_back_overdue_assignments(now)
 
+    def start_at_opening(self) -> None:
+        """Start the work that each module owes once PACHA opened.
+
+        The core's thread calls it before any call of the window, so Media erases the copy of a
+        person who lost her access before anyone can open it (UC-36 main-delete.2, D-769).
+        """
+        self._start(StartMoment.OPENING)
+
+    def start_after_arrival(self) -> None:
+        """Start the work that each module owes after an exchange handed over what arrived.
+
+        Every exchange but the closing one calls it, whatever its outcome, because records may
+        arrive before the store stops answering. Media then prepares the media of the takes and
+        sends the photos brought here (UC-01 main.4, UC-49 main-create.2).
+        """
+        self._start(StartMoment.ARRIVAL)
+
     def start_after_exchange(self) -> None:
         """Start the work that each module owes after an exchange that completed.
 
         The clock's tick calls it, so Media's check of the cloud store follows each exchange of a
-        coordinator's computer (UC-10 E20.1). Each start runs its work apart.
+        coordinator's computer (UC-10 E20.1).
         """
+        self._start(StartMoment.COMPLETED_EXCHANGE)
+
+    def _start(self, moment: StartMoment) -> None:
         # A founding or a sign-up that made the key, or a secure store that answers again, leaves
         # the composition without it, and the composition holds the starts, so the call refreshes
         # it first (D-580, D-885).
         self._services_in_force()
-        for start in self._composed.after_exchange:
-            start()
+        for start in self._composed.starts[moment]:
+            # One module's failure must not keep the others from their work.
+            log_failure(f"a start of the moment {moment.name}", start)
 
     def look_for_new_version(self) -> None:
         """Look for a new version of PACHA when the day's look is due (UC-10 V5.1; D-592).

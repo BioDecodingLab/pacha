@@ -13,8 +13,8 @@ from pacha.annotation.adapters import LocalWorkTables
 from pacha.desktop_shell.changes import ListChanges
 from pacha.desktop_shell.releases import Releases
 from pacha.local_api.core_thread import ThreadsApart
-from pacha.local_api.exchange_starts import ExchangeStarts
 from pacha.local_api.media_stores import RcloneNames
+from pacha.local_api.module_starts import ModuleStarts
 from pacha.shared_kernel.bus import RecordBus
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import ComputerKeyId
@@ -56,9 +56,9 @@ class ComposedModule:  # pylint: disable=too-many-instance-attributes  # One fie
             repair acts keep or drop (UC-02 E1.2, E14.2).
         notices: The Desktop shell's notices about the cloud store: the room, the record files and
             the media files that the check finds (UC-10 E3.2, E27.1, E20.1, E24.1).
-        after_exchange: Where the module's wiring adds the start of its work once an exchange
-            completed; every module of one composition shares the registry, which the core reads
-            when the composition is done.
+        starts: Where the module's wiring adds the starts of its long work, such as Media's
+            erasure at PACHA's opening; every module of one composition shares the registry,
+            which the core reads when the composition is done.
     """
 
     module: Module
@@ -80,4 +80,4 @@ class ComposedModule:  # pylint: disable=too-many-instance-attributes  # One fie
     rclone: RcloneNames | None
     unsaved_work: LocalWorkTables
     notices: StoreNotices | None = None
-    after_exchange: ExchangeStarts = field(default_factory=ExchangeStarts)
+    starts: ModuleStarts = field(default_factory=ModuleStarts)

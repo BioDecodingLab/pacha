@@ -8,6 +8,7 @@ import subprocess
 import sys
 import uuid
 from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
+from typing import Final
 
 import pytest
 
@@ -16,6 +17,9 @@ from pacha.media.store_paths import store_path
 from pacha.shared_kernel.dtos import ArchiveSource
 from pacha.shared_kernel.identifiers import MediaId
 from tests.support.media_samples import SERIAL_NUMBER, photo
+
+_LEAVING: Final = pytest.mark.parametrize("path", ["../outside/IMG_0001.JPG", "/etc/IMG_0001.JPG"])
+"""The paths that leave the local store, one that climbs out and an absolute one."""
 
 
 def _write(folder: Path, files: dict[str, bytes]) -> Path:
@@ -114,7 +118,7 @@ def test_a_copy_lies_in_the_folder_of_its_card_with_no_temporary_file_left(
 ) -> None:
     card = _write(tmp_path / "cards" / "CAM03_R4", {"DCIM/100MEDIA/IMG_0001.JPG": photo("JPEG")})
     [file] = CardFolder().files(str(card))
-    store = LocalMediaStore(tmp_path / "store", dict[MediaId, PurePosixPath]().get)
+    store = LocalMediaStore(tmp_path / "store", lambda _media: {})
 
     store.copy_file(file, str(card))
 
@@ -128,24 +132,48 @@ def test_a_copy_that_fails_its_check_leaves_no_file(tmp_path: Path) -> None:
     card = _write(tmp_path / "cards" / "CAM03_R4", {"IMG_0001.JPG": photo("JPEG")})
     [file] = CardFolder().files(str(card))
     (card / "IMG_0001.JPG").write_bytes(b"bytes that a faulty card returned")
-    store = LocalMediaStore(tmp_path / "store", dict[MediaId, PurePosixPath]().get)
+    store = LocalMediaStore(tmp_path / "store", lambda _media: {})
 
     store.copy_file(file, str(card))
 
     assert [path for path in (tmp_path / "store").rglob("*") if path.is_file()] == []
 
 
-@pytest.mark.parametrize("path", ["../outside/IMG_0001.JPG", "/etc/IMG_0001.JPG"])
-def test_the_store_refuses_a_path_that_leaves_it(tmp_path: Path, path: str) -> None:
-    medium = MediaId(uuid.uuid4())
-    store = LocalMediaStore(tmp_path / "store", {medium: PurePosixPath(path)}.get)
+@_LEAVING
+def test_a_path_that_leaves_the_store_hides_no_other_file_of_the_store(
+    tmp_path: Path, path: str
+) -> None:
+    # A person's downloads and the erasure ask about every photo at once, so one such path must
+    # stop neither (D-769).
+    leaving, held = MediaId(uuid.uuid4()), MediaId(uuid.uuid4())
+    _write(tmp_path / "outside", {"IMG_0001.JPG": photo("JPEG")})
+    _write(tmp_path / "store" / "CAM03_R4", {"IMG_0001.JPG": photo("JPEG")})
+    paths = {leaving: PurePosixPath(path), held: PurePosixPath("CAM03_R4/IMG_0001.JPG")}
+    store = LocalMediaStore(tmp_path / "store", lambda _media: paths)
+
+    assert store.held_among([leaving, held]) == {held}
+
+
+@_LEAVING
+def test_the_store_neither_writes_reads_nor_removes_a_file_at_a_path_that_leaves_it(
+    tmp_path: Path, path: str
+) -> None:
+    medium, content = MediaId(uuid.uuid4()), photo("JPEG")
+    outside = _write(tmp_path / "outside", {"IMG_0001.JPG": content}) / "IMG_0001.JPG"
+    store = LocalMediaStore(tmp_path / "store", lambda _media: {medium: PurePosixPath(path)})
 
     with pytest.raises(ValueError, match="leaves the local store"):
-        store.holds(medium)
+        store.receive_file(medium, b"another photo")
+    with pytest.raises(ValueError, match="leaves the local store"):
+        store.read(medium)
+    with pytest.raises(ValueError, match="leaves the local store"):
+        store.remove_file(medium)
+
+    assert outside.read_bytes() == content
 
 
 def test_the_store_creates_its_folder(tmp_path: Path) -> None:
-    LocalMediaStore(tmp_path / "data" / "media", dict[MediaId, PurePosixPath]().get)
+    LocalMediaStore(tmp_path / "data" / "media", lambda _media: {})
 
     assert (tmp_path / "data" / "media").is_dir()
 

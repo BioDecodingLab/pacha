@@ -9,6 +9,7 @@ set inactive erases the organisation's media once that record has arrived, and k
 """
 
 import dataclasses
+import errno
 import io
 import uuid
 from collections.abc import Iterator
@@ -323,11 +324,25 @@ def test_the_store_finds_a_card_file_at_its_path_and_a_brought_photo_under_broug
     scene.land(record)
     brought = MediaId(uuid.UUID(str(record.body["medium"])))
 
-    path_of = stored_paths(scene.world.own)
+    paths = stored_paths(scene.world.own)([scene.medium(), brought, MediaId(uuid.uuid4())])
 
-    assert path_of(scene.medium()) == PurePosixPath(card_medium.store_path)
-    assert path_of(brought) == brought_photo_path(brought)
-    assert path_of(MediaId(uuid.uuid4())) is None
+    assert paths == {
+        scene.medium(): PurePosixPath(card_medium.store_path),
+        brought: brought_photo_path(brought),
+    }
+
+
+def test_the_store_finds_every_photo_past_the_500_that_one_statement_takes(scene: Scene) -> None:
+    # A lookup that gave the first part alone would leave the later photos on the disk of a
+    # person who lost her access (D-769).
+    brought = [MediaId(uuid.UUID(int=number)) for number in range(1, 1_002)]
+    with scene.world.own.transaction():
+        # pylint: disable-next=no-value-for-parameter  # Peewee's database_required fills it.
+        BroughtPhotoRow.insert_many([{"id": str(medium)} for medium in brought]).execute()
+
+    paths = stored_paths(scene.world.own)(brought)
+
+    assert paths == {medium: brought_photo_path(medium) for medium in brought}
 
 
 def test_a_photo_signed_on_another_computer_is_not_kept_here(
@@ -443,6 +458,29 @@ def test_a_computer_whose_person_lost_access_erases_the_cards_it_imported_too(
     assert _without_access(scene, gone).erase_if_access_lost() == len(held)
 
     assert not any(scene.world.ports.store.holds(medium) for medium in held)
+
+
+def test_an_erasure_leaves_a_file_that_another_program_holds_open_to_the_next_start(
+    scene: Scene, gone: FakeComputers, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Windows refuses to remove an open file; the other files leave all the same (D-769).
+    held = sorted((MediaId(uuid.UUID(r.id)) for r in scene.world.card_media()), key=str)
+    store = scene.world.ports.store
+    remove = store.remove_file
+
+    def refuse_the_first(medium: MediaId) -> None:
+        if medium == held[0]:
+            raise PermissionError(errno.EACCES, "another program holds the file open")
+        remove(medium)
+
+    her_copy = _without_access(scene, gone)
+    with monkeypatch.context() as patched:
+        patched.setattr(store, "remove_file", refuse_the_first)
+        erased = her_copy.erase_if_access_lost()
+    left = store.held_among(held)
+
+    assert (erased, left) == (len(held) - 1, frozenset(held[:1]))
+    assert her_copy.erase_if_access_lost() == 1
 
 
 def test_a_computer_whose_key_has_no_registration_yet_keeps_its_copy(scene: Scene) -> None:

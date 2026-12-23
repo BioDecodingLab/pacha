@@ -6,7 +6,7 @@ restore and the download of one file all meet at one place. A backup place keeps
 where the medium's identifier names each file.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Collection, Mapping
 from pathlib import PurePath, PurePosixPath
 
 from pacha.media.card_files import CardFile
@@ -14,11 +14,18 @@ from pacha.shared_kernel.identifiers import MediaId
 from pacha.shared_kernel.records import folder_label
 
 type MediumPaths = Callable[[MediaId], PurePosixPath | None]
-"""Looks up the path of a medium's file inside a store; None for a medium that the lookup lacks.
+"""Looks up the path of a medium's file in the cloud store; None for a medium that it lacks.
 
 ``recorded_paths`` holds the media of the cards alone, so the cloud store keeps the file of any
-other medium under its identifier. ``stored_paths`` also gives the local store the path of each
-photo that an expert brought.
+other medium under its identifier.
+"""
+
+type PathsAmong = Callable[[Collection[MediaId]], Mapping[MediaId, PurePosixPath]]
+"""Looks up the paths of some media's files in the local store, and leaves out the others.
+
+The core's thread asks about every photo that a person ever took, after each exchange, and must
+answer the window within a second (QA-6). One lookup therefore serves many media at once.
+``stored_paths`` gives the path of a card's file and that of a photo that an expert brought.
 """
 
 

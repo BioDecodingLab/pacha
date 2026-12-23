@@ -9,7 +9,7 @@ camera serial number and GPS mark, and checks each copy against the fingerprint.
 # pylint: disable=too-many-lines  # One protocol for each outside service keeps the ports in one file (C12 of D-1066).
 
 import datetime as dt
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from typing import Protocol
@@ -61,7 +61,7 @@ from pacha.shared_kernel.identifiers import (
 )
 from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.services import TrustedClock, Withdrawal
-from pacha.shared_kernel.values import Fingerprint, PersonReading
+from pacha.shared_kernel.values import Fingerprint, ListedDownload, PersonReading
 from pacha.shared_kernel.views import Deployment, Visit
 from pacha.shared_kernel.work import BackgroundWork
 
@@ -169,10 +169,31 @@ class MediaStore(Protocol):
         list_sequence_media 4, list_inference_missing_media 4 and 2 more.
         """
 
+    def held_among(self, media: Collection[MediaId]) -> frozenset[MediaId]:
+        """Name which of some media the store holds a file of, and change nothing.
+
+        The class diagram asks about one medium at a time. The core's thread asks about every
+        photo that a person ever took, after each exchange, so one call answers for them all
+        and the window waits less than a second (QA-6).
+
+        Steps that call it: AssignmentMedia.start, LocalCopy.start and
+        LocalCopy.erase_if_access_lost.
+
+        Args:
+            media: The media.
+
+        Returns:
+            The media among them whose file the store holds; none for a path that leaves it.
+        """
+
     def remove_file(self, medium: MediaId) -> None:
         """Removes the local file of a medium; a medium without a local file changes nothing.
 
-        Steps that call it: free_space 6.
+        Steps that call it: free_space 6, AssignmentMedia.start and
+        LocalCopy.erase_if_access_lost.
+
+        Raises:
+            OSError: When this computer refuses to remove the file.
         """
 
     def read(self, medium: MediaId) -> bytes:
@@ -191,7 +212,7 @@ class MediaStore(Protocol):
         an assignment's media must arrive on the holder's computer (UC-01 main.4). The caller
         checks the content against the medium's fingerprint first (D-584).
 
-        Steps that call it: AssignmentMedia.prepare.
+        Steps that call it: AssignmentMedia.start and LocalCopy.start.
 
         Args:
             medium: The medium, whose path the import recorded.
@@ -199,6 +220,8 @@ class MediaStore(Protocol):
 
         Raises:
             LookupError: When the medium has no path in the store.
+            ValueError: When this computer reads the medium's path outside the store.
+            OSError: When this computer cannot write the file.
         """
 
 
@@ -243,8 +266,8 @@ class CloudStore(Protocol):
         The check compares the hash that the provider reports with the content's SHA-256
         (D-584).
 
-        Steps that call it: restore_from_backup 9, and LocalCopy.keep_brought_photos for a
-        photo that an expert brought (UC-49 main-create.2).
+        Steps that call it: restore_from_backup 9, and LocalCopy.start for a photo that an
+        expert brought (UC-49 main-create.2).
 
         Args:
             medium: The medium, whose file lies at the path that its import recorded, or under
@@ -296,7 +319,7 @@ class CloudStore(Protocol):
         receives an original with GPS and a member receives its copy without GPS (D-354).
 
         Steps that call it: get_medium 5, back_up_media 7 for a medium that this computer does
-        not hold («sin copia local», D-969), and AssignmentMedia.prepare.
+        not hold («sin copia local», D-969), and AssignmentMedia.start.
 
         Args:
             medium: The medium.
@@ -761,6 +784,16 @@ class CardWork(Protocol):
             Its kind and its state, or None when this computer's list holds no such task.
         """
 
+    def unfinished_downloads(self) -> list[ListedDownload]:
+        """Give each download of the list that has not finished, with the take that it names.
+
+        Steps that call it: AssignmentMedia.start, which goes on with a take's download and
+        leaves a cancelled one stopped (UC-50 V1, V3).
+
+        Returns:
+            The downloads of this computer's list of background work.
+        """
+
 
 class Assignments(Protocol):
     """The takes and batches of Annotation, which AssignmentView and BatchView read (D-1038).
@@ -772,7 +805,7 @@ class Assignments(Protocol):
     def is_open(self, person: PersonId, batch: BatchId) -> bool:
         """Tell whether a person holds an assignment of a batch that counted and has not ended.
 
-        Steps that call it: list_media_shortfalls 3 and AssignmentMedia.prepare.
+        Steps that call it: list_media_shortfalls 3 and AssignmentMedia.start.
 
         Args:
             person: The holder.
@@ -785,7 +818,7 @@ class Assignments(Protocol):
     def sequences_of(self, batch: BatchId) -> set[SequenceId]:
         """List the sequences that a batch holds now.
 
-        Steps that call it: AssignmentMedia.prepare.
+        Steps that call it: AssignmentMedia.start.
 
         Args:
             batch: The batch, of either kind.
@@ -824,7 +857,7 @@ class Assignments(Protocol):
     def sequences_ever_in(self, batch: BatchId) -> set[SequenceId]:
         """List every sequence that a batch has held, those that left it included.
 
-        Steps that call it: AssignmentMedia.prepare, which removes the files of an ended
+        Steps that call it: AssignmentMedia.start, which removes the files of an ended
         assignment.
 
         Args:
@@ -1071,7 +1104,7 @@ class Computers(Protocol):
     def person_of(self, key: ComputerKeyId) -> PersonId | None:
         """Give the person whose computer a key signs for.
 
-        Steps that call it: AssignmentMedia.prepare, LocalCopy.keep_brought_photos and
+        Steps that call it: AssignmentMedia.start, LocalCopy.start and
         LocalCopy.erase_if_access_lost.
 
         Args:
@@ -1084,7 +1117,7 @@ class Computers(Protocol):
     def is_removed(self, person: PersonId) -> bool:
         """Tell whether a removal record deleted a person (D-228).
 
-        Steps that call it: AssignmentMedia.prepare, LocalCopy.keep_brought_photos and
+        Steps that call it: AssignmentMedia.start, LocalCopy.start and
         LocalCopy.erase_if_access_lost.
 
         Args:
@@ -1097,7 +1130,7 @@ class Computers(Protocol):
     def status_of(self, person: PersonId) -> PersonStatus | None:
         """Give a person's status as the last arrived record left it (D-769, UC-36 V3).
 
-        Steps that call it: AssignmentMedia.prepare, LocalCopy.keep_brought_photos and
+        Steps that call it: AssignmentMedia.start, LocalCopy.start and
         LocalCopy.erase_if_access_lost.
 
         Args:

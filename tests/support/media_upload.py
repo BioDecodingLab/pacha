@@ -315,6 +315,39 @@ class InlineApart(WorkApart, ThreadApart):
         step()
 
 
+class BusyApart(InlineApart):
+    """Runs work at once, while a test may keep an earlier run going or close the core.
+
+    Attributes:
+        busy: The names whose earlier run still goes on.
+        closing: Whether the core closes, which drops each step from then on.
+    """
+
+    def __init__(self) -> None:
+        """Start with no run going on, in an open core."""
+        super().__init__()
+        self.busy: set[str] = set()
+        self.closing = False
+
+    @property
+    def stopping(self) -> bool:
+        """Whether the test closed the core."""
+        return self.closing
+
+    def hand_back(self, step: Callable[[], None]) -> None:
+        """Run the step at once, or drop it once the core closes."""
+        if not self.closing:
+            step()
+
+    def runs(self, name: str) -> bool:
+        """Tell whether the test left work of the name running."""
+        return name in self.busy
+
+    def run_apart(self, name: str, work: Callable[[ThreadApart], None]) -> bool:
+        """Run the work at once, or refuse it while an earlier run goes on."""
+        return name not in self.busy and super().run_apart(name, work)
+
+
 class DeferredApart(InlineApart):
     """Runs the upload's work at once and keeps its steps until the test runs them.
 

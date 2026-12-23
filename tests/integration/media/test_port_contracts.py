@@ -7,7 +7,7 @@ LocalMediaStore over the test's own folder (C12 of D-1066). Every card is invent
 
 import hashlib
 import uuid
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Protocol
@@ -52,7 +52,10 @@ class _DiskWorld:
 
     def __post_init__(self) -> None:
         self.source: SourceFolder = CardFolder()
-        self.store: MediaStore = LocalMediaStore(self.folder / "store", self.paths.get)
+        self.store: MediaStore = LocalMediaStore(self.folder / "store", self._paths_among)
+
+    def _paths_among(self, media: Collection[MediaId]) -> dict[MediaId, PurePosixPath]:
+        return {medium: self.paths[medium] for medium in media if medium in self.paths}
 
     def add_card(self, name: str, files: Mapping[str, bytes]) -> str:
         card = self.folder / "cards" / name

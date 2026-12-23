@@ -309,6 +309,18 @@ TABLES: Final = Tables(
             ") STRICT"
         ),
         (
+            'CREATE TABLE "transfer_restart" (\n'
+            "  -- RecordId: the PhotoTransfer record of the restart\n"
+            '  "record" TEXT NOT NULL PRIMARY KEY,\n'
+            '  "task" TEXT NOT NULL, -- TaskId: the cancelled task that it starts again\n'
+            '  "counts" INTEGER NOT NULL\n'
+            '    CHECK ("counts" IN (0, 1)), -- bool: the record arrived and counts (D-370)\n'
+            "  -- bool: a run went on with the task after this restart\n"
+            '  "taken" INTEGER NOT NULL\n'
+            '    CHECK ("taken" IN (0, 1))\n'
+            ") STRICT"
+        ),
+        (
             'CREATE TABLE "verified_copy" (\n'
             '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the VerifiedCopy\n'
             '  "verified_at" TEXT NOT NULL, -- DateTime\n'
@@ -729,6 +741,20 @@ class TakenBatchRow(peewee.Model):
         table_name = "taken_batch"
 
 
+class TransferRestartRow(peewee.Model):
+    """One row of the table transfer_restart, which keeps one restart of a transfer (UC-50 V5)."""
+
+    record = peewee.TextField(primary_key=True)
+    task = peewee.TextField()
+    counts = peewee.BooleanField()
+    taken = peewee.BooleanField()
+
+    class Meta:
+        """The table that the model maps."""
+
+        table_name = "transfer_restart"
+
+
 class VerifiedCopyRow(peewee.Model):
     """One row of the table verified_copy, which keeps one VerifiedCopy."""
 
@@ -769,6 +795,7 @@ ROWS: Final[tuple[type[peewee.Model], ...]] = (
     SequenceRow,
     StoreFindingRow,
     TakenBatchRow,
+    TransferRestartRow,
     VerifiedCopyRow,
 )
 

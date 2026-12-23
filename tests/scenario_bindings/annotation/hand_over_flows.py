@@ -6,9 +6,10 @@ people and answers through the service, as the flows of ``assign_flows`` do, rea
 the list of answers that the queries of task Q-A6 give, and carries out the act through the
 commands of the module. The person whose assignment changed reads why through
 ``get_assignment_notice`` (UC-02 E4.1, E9.1), and the person newly named finds her assignment
-through ``get_open_assignment`` (UC-01 main.4). A flow reports pending, at the step, for what no
-merged task built: ``AssignmentMedia.prepare`` for the steps that move the media, and the audience
-of the Desktop shell's notice of a reopened field for the step that tells the other authors.
+through ``get_open_assignment`` (UC-01 main.4). Two kinds of step report their flow pending: a step
+that moves the media waits for Media's part of the core, which this world does not hold, and the
+step that tells the other authors waits for the audience of the Desktop shell's notice of a
+reopened field, which no merged task built.
 """
 
 import re

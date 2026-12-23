@@ -222,10 +222,10 @@ class BroughtPhotoHandler:
     Annotation derives the photo's medium from the photo's own identifier, so every computer
     names the same brought photo (A76). Only the first version of a photo carries the file,
     which Media reads on the computer that signed the record (UC-49 main-create.2). The handler
-    keeps that file, the record's author and its key in ``row_record``, so
-    ``LocalCopy.keep_brought_photos`` finds the file and names the expert as the medium's
-    importer (A27). A second handing writes nothing (C52 of D-1079), and a first version that
-    the arrival check refuses removes both rows.
+    keeps that file, the record's author and its key in ``row_record``, so ``LocalCopy.start``
+    finds the file and names the expert as the medium's importer (A27). A second handing writes
+    nothing (C52 of D-1079), and a first version that the arrival check refuses removes both
+    rows.
     """
 
     def __init__(self, own: OwnRows) -> None:

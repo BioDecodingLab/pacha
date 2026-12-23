@@ -241,4 +241,20 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         ),
         key=("id",),
     ),
+    # A person starts a cancelled download again with a record, and she may do so twice
+    # before a run goes on with it. This computer therefore notes each restart by its
+    # record, and whether a run took it, so neither a record that arrives later nor a
+    # replay undoes her second cancel (UC-50 V1.2, V5; C52 of D-1079; MA21 in
+    # docs/design/media.md).
+    Addition(
+        "transfer_restart",
+        "restart of a transfer (UC-50 V5)",
+        (
+            required("record", "TEXT", "RecordId: the PhotoTransfer record of the restart"),
+            required("task", "TEXT", "TaskId: the cancelled task that it starts again"),
+            flag("counts", "bool: the record arrived and counts (D-370)"),
+            flag("taken", "bool: a run went on with the task after this restart"),
+        ),
+        key=("record",),
+    ),
 )

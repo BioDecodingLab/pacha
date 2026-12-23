@@ -6,12 +6,14 @@ ruling of 17 December 2026 under D-1114). A task that wires Media changes this f
 view with ``media_view`` from this file, since none may import ``core.py``, which imports them all.
 """
 
+from functools import partial
 from pathlib import Path
 
 from pacha.local_api.composed_module import ComposedModule
 from pacha.local_api.handing_outbox import HandingOutbox
 from pacha.local_api.kept_work import AnnotationKeptWork
 from pacha.local_api.media_stores import SignedInBackupPlaces, SignedInMediaCloud
+from pacha.local_api.module_starts import StartMoment
 from pacha.local_api.store_check_start import store_check_start
 from pacha.media.adapters import ADAPTERS as MEDIA_ADAPTERS
 from pacha.media.adapters import (
@@ -20,6 +22,8 @@ from pacha.media.adapters import (
     RegisterViews,
     recorded_paths,
 )
+from pacha.media.assignment_media import AssignmentMedia
+from pacha.media.local_copy import LocalCopy, stored_paths
 from pacha.media.ports import MediaPorts
 from pacha.media.query_views import MediaQueryViews
 from pacha.media.service import MediaService
@@ -66,13 +70,15 @@ def media_wiring(parts: ComposedModule) -> MediaService:
         parts: What the start-up gives every module's service.
 
     Returns:
-        The service, whose check of the cloud store follows each completed exchange.
+        The service. The core's starts receive the work that no operation runs: the erasure, the
+        media of the takes, the brought photos and the check of the cloud store.
     """
     organisations = OrganisationView(OwnerFile.of(parts.folder, Module.SYNCHRONISATION))
     register = OwnerFile.of(parts.folder, Module.FIELD_REGISTER)
-    paths = recorded_paths(parts.own)
-    store = MEDIA_ADAPTERS.media_store(parts.folder / MEDIA_STORE_FOLDER, paths)
-    cloud = SignedInMediaCloud(parts.rclone, parts.exchange.folders, paths)
+    # The local store also keeps the photos brought here, which no import recorded; the cloud
+    # store holds those by their identifiers alone (UC-49 main-create.2, D-227).
+    store = MEDIA_ADAPTERS.media_store(parts.folder / MEDIA_STORE_FOLDER, stored_paths(parts.own))
+    cloud = SignedInMediaCloud(parts.rclone, parts.exchange.folders, recorded_paths(parts.own))
     ports = MediaPorts(
         outbox=HandingOutbox(parts.outbox, parts.bus),
         clock=parts.clock,
@@ -119,7 +125,17 @@ def media_wiring(parts: ComposedModule) -> MediaService:
             InferenceRunView(OwnerFile.of(parts.folder, Module.MODELS)),
         ),
     )
-    # The check of the cloud store follows each completed exchange on a thread apart (UC-10 E20.1).
-    start = store_check_start(parts.own, ports, cloud, parts.apart, parts.notices)
-    parts.after_exchange.add(start)
+    _add_starts(parts, ports, cloud)
     return MediaService(parts.own, ports)
+
+
+def _add_starts(parts: ComposedModule, ports: MediaPorts, cloud: SignedInMediaCloud) -> None:
+    """Add the work of Media that the core runs by itself, over the service's own ports."""
+    assignment_media = AssignmentMedia(parts.own, ports, MEDIA_ADAPTERS.in_store(parts.own))
+    local_copy = LocalCopy(parts.own, ports)
+    # A removal reached this computer in an earlier run of PACHA, and D-769 erases at the start.
+    parts.starts.add(StartMoment.OPENING, local_copy.erase_if_access_lost)
+    parts.starts.add(StartMoment.ARRIVAL, partial(assignment_media.start, parts.apart, cloud))
+    parts.starts.add(StartMoment.ARRIVAL, partial(local_copy.start, parts.apart, cloud))
+    check = store_check_start(parts.own, ports, cloud, parts.apart, parts.notices)
+    parts.starts.add(StartMoment.COMPLETED_EXCHANGE, check)

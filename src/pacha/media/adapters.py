@@ -12,7 +12,7 @@ import os
 import shutil
 import stat
 import tempfile
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
@@ -39,7 +39,7 @@ from pacha.media.ports import (
 )
 from pacha.media.readers import reader_for
 from pacha.media.shared_copies import shared_copy_fingerprint
-from pacha.media.store_paths import MediumPaths, store_path
+from pacha.media.store_paths import MediumPaths, PathsAmong, store_path
 from pacha.media.store_ports import MediaInStore, StoreListing
 from pacha.media.tables import CardMediumRow
 from pacha.shared_kernel.dtos import (
@@ -71,6 +71,7 @@ from pacha.shared_kernel.identifiers import (
     VisitId,
 )
 from pacha.shared_kernel.paths import inside, joined
+from pacha.shared_kernel.values import ListedDownload
 from pacha.shared_kernel.views import (
     AssignmentView,
     BatchView,
@@ -327,17 +328,17 @@ class HiddenCopy:
 class LocalMediaStore:
     """Serves MediaStore from a folder on this computer, which holds one folder per card (TC-11)."""
 
-    def __init__(self, root: Path, paths: MediumPaths) -> None:
+    def __init__(self, root: Path, paths_among: PathsAmong) -> None:
         """Opens the store's folder, and creates it when it does not exist yet.
 
         Args:
             root: The folder of the local store.
-            paths: Gives the path of each medium's file inside the store, from the paths that
-                the import recorded with store_path.
+            paths_among: Gives the paths of some media's files inside the store, from the paths
+                that the import recorded with store_path.
         """
         root.mkdir(parents=True, exist_ok=True)
         self._root = root
-        self._paths = paths
+        self._paths_among = paths_among
 
     def free_space(self) -> int:
         """Gives the free bytes of the volume that holds the store.
@@ -433,16 +434,30 @@ class LocalMediaStore:
         Returns:
             True when the medium has a path and a file lies there.
         """
-        path = self._paths(medium)
-        return path is not None and self._inside(path).is_file()
+        return medium in self.held_among([medium])
+
+    def held_among(self, media: Collection[MediaId]) -> frozenset[MediaId]:
+        """Names which of some media the store holds a file of.
+
+        Args:
+            media: The media.
+
+        Returns:
+            The media that have a path inside the store where a file lies.
+        """
+        paths = self._paths_among(media)
+        return frozenset(medium for medium, path in paths.items() if self._has_file_at(path))
 
     def remove_file(self, medium: MediaId) -> None:
         """Removes the local file of a medium; a medium without a local file changes nothing.
 
         Args:
             medium: The medium.
+
+        Raises:
+            OSError: When this computer refuses to remove the file.
         """
-        path = self._paths(medium)
+        path = self._path_of(medium)
         if path is not None:
             self._inside(path).unlink(missing_ok=True)
 
@@ -458,9 +473,10 @@ class LocalMediaStore:
 
         Raises:
             LookupError: When the medium has no path in the store.
+            ValueError: When this computer reads the medium's path outside the store.
             OSError: When the store cannot be written.
         """
-        path = self._paths(medium)
+        path = self._path_of(medium)
         if path is None:
             message = f"the medium {medium} has no path in the local store"
             raise LookupError(message)
@@ -489,10 +505,24 @@ class LocalMediaStore:
         Raises:
             FileNotFoundError: When the store holds no file of the medium.
         """
-        path = self._paths(medium)
+        path = self._path_of(medium)
         if path is None:
             raise FileNotFoundError(medium)
         return self._inside(path).read_bytes()
+
+    def _path_of(self, medium: MediaId) -> PurePosixPath | None:
+        return self._paths_among([medium]).get(medium)
+
+    def _has_file_at(self, path: PurePosixPath) -> bool:
+        """Tells whether a file of the store lies at a path.
+
+        No file of the store lies at a path that leaves it. One such path must not stop the
+        question about the other media, or no download and no erasure would run (D-769).
+        """
+        try:
+            return self._inside(path).is_file()
+        except ValueError:
+            return False
 
     def _inside(self, path: PurePosixPath) -> Path:
         """Gives the place of a path inside the store, and refuses one that would leave it.
@@ -583,7 +613,7 @@ class AnnotationAssignments:
 
 
 def recorded_paths(own: OwnRows) -> MediumPaths:
-    """Gives both stores' lookup of each medium's path, from the path that its import recorded.
+    """Gives the cloud store's lookup of a medium's path, from the path that its import recorded.
 
     Args:
         own: Media's own file, whose ``card_medium`` rows keep each path that store_path gave.
@@ -885,6 +915,14 @@ class ModelsAndShellCardWork:
         """
         return self._tasks.standing_of(task)
 
+    def unfinished_downloads(self) -> list[ListedDownload]:
+        """Give each download of this computer's list that has not finished and names its work.
+
+        Returns:
+            The downloads, as the shell's file keeps them.
+        """
+        return self._tasks.unfinished_downloads()
+
 
 @dataclass(frozen=True, slots=True)
 class PortsAndAdapters:  # pylint: disable=too-many-instance-attributes  # One field per port.
@@ -897,7 +935,7 @@ class PortsAndAdapters:  # pylint: disable=too-many-instance-attributes  # One f
     Attributes:
         source_folder: The adapter of SourceFolder.
         media_store: The adapter of MediaStore, made from the store's folder and the lookup of
-            each medium's path.
+            some media's paths.
         cloud_store: The adapter of CloudStore, made from the remote control of rclone's
             daemon, rclone's name of each folder that this computer reaches and the lookup of
             each medium's path.
@@ -909,13 +947,14 @@ class PortsAndAdapters:  # pylint: disable=too-many-instance-attributes  # One f
             and datasets and of the shell it reads through their views.
         changes: The adapter of ChangeViews, made from the data folder, whose owners' files it
             reads through their views.
-        store_listing: The adapter of StoreListing, made as the adapter of CloudStore is.
+        store_listing: The adapter of StoreListing, made from the remote control and the folders,
+            as the adapter of CloudStore is, since it names each file as the store does.
         in_store: The adapter of MediaInStore, made from the module's own file, which the
             handler of CardUpload records fills.
     """
 
     source_folder: Callable[[], SourceFolder]
-    media_store: Callable[[Path, MediumPaths], MediaStore]
+    media_store: Callable[[Path, PathsAmong], MediaStore]
     cloud_store: Callable[[RemoteControl, Mapping[FolderKind, str], MediumPaths], CloudStore]
     assignments: Callable[[AssignmentView, BatchView], Assignments]
     card_visits: Callable[[RegisterViews, OrganisationView], CardVisits]

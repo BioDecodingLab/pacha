@@ -38,8 +38,8 @@ from tests.support.take import Offer
 _CODE: Final = r"(?P<code>CAM\d{2}-\d{4}-[0-9a-f]{4})"
 _GIB: Final = 1024**3
 _MEDIA_WAIT: Final = (
-    f"{PENDING} the media of a counted take reach the local store only when the core runs"
-    " AssignmentMedia.prepare after records arrive, and no merged task makes the core run it"
+    f"{PENDING} the media of a counted take reach the local store through Media's AssignmentMedia,"
+    " which the core runs after each exchange, and this world holds Annotation alone"
     " (UC-01 main.4)"
 )
 _LOST_TAKE_WAIT: Final = (

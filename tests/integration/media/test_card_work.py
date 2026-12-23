@@ -23,6 +23,7 @@ from pacha.shared_kernel.errors import UnknownIdentifierError
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import TaskId
 from pacha.shared_kernel.records import card_named
+from pacha.shared_kernel.values import ListedDownload
 from tests.support.desktop_shell import ShellSetup, shell_in
 from tests.support.media_archive import MAPPED, PATTERNED, arrange_archive, confirmation
 from tests.support.media_world import FakeCardWork, MediaWorld
@@ -56,6 +57,29 @@ def test_both_name_the_task_of_the_card_s_import_and_its_empty_run(
 
     empty = ClassificationTask(task=started.task, models=(), sequence_count=0)
     assert answers == [(started.task, empty), (started.task, empty)]
+
+
+def test_both_list_the_downloads_that_name_their_work_and_have_not_finished(
+    module_files: ModuleFiles, shell: ShellSetup
+) -> None:
+    # A finished download, one of a new version, which names no work, and an upload stay out.
+    failed_take, stopped_take = uuid.UUID(int=8801), uuid.UUID(int=8802)
+    failed = shell.work.start(TaskKind.DOWNLOAD, shell.member, 3, works_on=failed_take)
+    failed.fail("the cloud store does not answer")
+    shell.later()
+    stopped = shell.work.start(TaskKind.DOWNLOAD, shell.member, 3, works_on=stopped_take)
+    stopped.stopped()
+    shell.work.start(TaskKind.DOWNLOAD, shell.member, 3, works_on=failed_take).finish()
+    shell.work.start(TaskKind.DOWNLOAD, shell.member, 3)
+    shell.work.start(TaskKind.UPLOAD, shell.member, 3, works_on=failed_take)
+
+    answers = [work.unfinished_downloads() for work in _both(module_files.folder, shell)]
+
+    listed = [
+        ListedDownload(task=failed.task, works_on=failed_take, state=TaskState.FAILED),
+        ListedDownload(task=stopped.task, works_on=stopped_take, state=TaskState.CANCELLED),
+    ]
+    assert answers == [listed, listed]
 
 
 def test_both_refuse_a_card_whose_import_this_computer_never_listed(

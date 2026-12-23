@@ -174,6 +174,7 @@ from pacha.shared_kernel.values import (
     HardwareFigures,
     Interval,
     KeptActs,
+    ListedDownload,
     MediumReading,
     MediumRow,
     MultilingualText,
@@ -5064,6 +5065,34 @@ class TaskView(ReadOnlyView):
             'SELECT "kind", "state" FROM "background_task" WHERE "id" = ?', (to_column(task),)
         )
         return (TaskKind(str(rows[0][0])), TaskState(str(rows[0][1]))) if rows else None
+
+    def unfinished_downloads(self) -> list[ListedDownload]:
+        """Give each download of this computer's list that has not finished and names its work.
+
+        Media brings the photos of a take in a download that names the take, so it goes on with
+        the same task after an outage and leaves a cancelled one stopped (UC-50 V1, V3). The
+        download of a new version names nothing, so it stays out. The class diagrams lack the
+        method, which task M-RUN added (D-1114).
+
+        Steps that call it, through Media's CardWork.unfinished_downloads: AssignmentMedia.start.
+
+        Returns:
+            The downloads in the order they started, with the state that Media last reported.
+        """
+        rows = self._owner_file.rows(
+            'SELECT t."id", w."works_on", t."state" FROM "background_task" AS t'
+            ' JOIN "task_works_on" AS w ON w."task" = t."id"'
+            ' WHERE t."kind" = ? AND t."state" <> ? ORDER BY t."started_at", t."id"',
+            (TaskKind.DOWNLOAD.value, TaskState.FINISHED.value),
+        )
+        return [
+            ListedDownload(
+                task=TaskId(UUID(str(task))),
+                works_on=UUID(str(works_on)),
+                state=TaskState(str(state)),
+            )
+            for task, works_on, state in rows
+        ]
 
     def freeing_of(self, this_computer: ComputerKeyId) -> FreeingProgress:
         """Reads data that another module offers through this read-only view.

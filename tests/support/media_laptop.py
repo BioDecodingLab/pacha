@@ -4,7 +4,8 @@ UC-02 E14 ends on the laptop: the erased files that the annotator's take brought
 next update (D-956). Another computer imported the card, so this module opens a second world of
 Media, with a key of its own. The laptop receives Media's records as the cloud store hands them,
 holds the copies that its holder's take brought, and runs the preparation that the core runs
-after records arrive (UC-01 main.4). It changes nothing of the first world.
+after records arrive (UC-01 main.4). It changes nothing of the first world. ``take_record`` also
+serves the tests of Media that hand a take to a world of their own.
 """
 
 import dataclasses
@@ -18,12 +19,43 @@ from pacha.media.reactions import TAKE
 from pacha.media.service import MediaService
 from pacha.shared_kernel.identifiers import BatchId, ComputerKeyId, MediaId, PersonId, SequenceId
 from pacha.shared_kernel.records import Record, make_record
+from pacha.shared_kernel.services import TrustedClock
 from tests.support.media import FakeAssignments
 from tests.support.media_world import MediaWorld
 from tests.support.store_check import FakeMediaInStore
 
 LAPTOP_KEY: Final = ComputerKeyId("a" * 64)
 """The key of the laptop, which no record of the card's import carries."""
+
+
+def take_record(
+    clock: TrustedClock,
+    batch: BatchId,
+    holder: PersonId,
+    key: ComputerKeyId,
+    signer: PersonId | None = None,
+) -> Record:
+    """Make the record that gives a person a batch, as Annotation writes it (UC-01 main.3).
+
+    Args:
+        clock: The trusted clock, whose time orders two records.
+        batch: The batch.
+        holder: The person who holds it.
+        key: The key of the computer that signs the record.
+        signer: Who gives the batch: the holder herself when None, or a coordinator (UC-07 main.4).
+
+    Returns:
+        The record.
+    """
+    author = signer or holder
+    return make_record(
+        clock,
+        record_type=TAKE,
+        version=1,
+        author=author,
+        key=key,
+        body={"batch": str(batch), "holder": str(holder), "assigned_by": str(author)},
+    )
 
 
 @dataclasses.dataclass
@@ -78,14 +110,7 @@ class Laptop:
             sequences: The sequences that it holds.
             files: The cloud store's file of each medium of the card.
         """
-        record = make_record(
-            self.world.shell.clock,
-            record_type=TAKE,
-            version=1,
-            author=holder,
-            key=LAPTOP_KEY,
-            body={"batch": str(batch), "holder": str(holder), "assigned_by": str(holder)},
-        )
+        record = take_record(self.world.shell.clock, batch, holder, LAPTOP_KEY)
         self.world.outbox.bus.hand_on_waiting([record])
         self.assignments.batches[batch] = sequences
         self.assignments.open.add((holder, batch))

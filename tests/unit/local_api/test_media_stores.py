@@ -10,7 +10,7 @@ rclone's names, and the destination keeps its file of locations in the data fold
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Final, cast
 
 import pytest
@@ -136,6 +136,7 @@ CLOUD_ACTS: Final[dict[str, Callable[[SignedInMediaCloud], object]]] = {
     "hash_of": lambda cloud: cloud.hash_of(MEDIUM, FolderKind.SHARED_FOLDER),
     "reachable": lambda cloud: cloud.reachable(),
     "fetch": lambda cloud: cloud.fetch(MEDIUM),
+    "cloud_for": lambda cloud: cloud.cloud_for([MEDIUM]),
 }
 PLACE_ACTS: Final[dict[str, Callable[[SignedInBackupPlaces], object]]] = {
     "keep_location": lambda places: places.keep_location(_place(), "/media/invented-disk"),
@@ -254,6 +255,30 @@ def test_a_coordinator_s_computer_fetches_from_the_coordinators_folder_first() -
 
     looked = [params["fs"] for command, params in names.control.calls if command.endswith("stat")]
     assert looked == [f"invented-drive:{ROOT}/coordinators", f"invented-drive:{ROOT}/shared"]
+
+
+def test_the_store_for_a_thread_apart_reads_the_folders_and_the_paths_before_it_leaves() -> None:
+    # Only the core's thread may read the files that keep both, so a download that runs apart
+    # finds each of its media with what the call read (D-1057, D-1059).
+    names = FakeNames()
+    folders = FakeFolders([SHARED])
+    read: list[MediaId] = []
+
+    def recorded(medium: MediaId) -> PurePosixPath:
+        read.append(medium)
+        return PurePosixPath("CAM03_R1/IMG_0001.JPG")
+
+    cloud = SignedInMediaCloud(names, folders, recorded).cloud_for([MEDIUM])
+    before_it_leaves, asked = list(read), list(names.asked)
+    folders.listed.clear()
+    read.clear()
+
+    with pytest.raises(FileNotFoundError):
+        cloud.fetch(MEDIUM)
+
+    looked = [params["remote"] for command, params in names.control.calls if "stat" in command]
+    assert looked == ["media/CAM03_R1/IMG_0001.JPG"]
+    assert (before_it_leaves, read, names.asked) == ([MEDIUM], [], asked)
 
 
 def test_each_call_reads_the_folders_again_so_a_founding_while_the_core_runs_counts() -> None:

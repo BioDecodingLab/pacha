@@ -5,6 +5,7 @@ the one thread of the core (D-1056, D-565).
 """
 
 import asyncio
+import dataclasses
 import datetime as dt
 import functools
 import logging
@@ -36,6 +37,8 @@ class _Exchanges:
         self.tick_completes: bool | None = None
         self.ticked = threading.Event()
         self.answered: threading.Event | None = None
+        # Whether an urgent act's exchange runs, which no act before a sign-up has.
+        self.act_exchanges = True
 
     def tick(self) -> bool:
         self._note("tick")
@@ -54,11 +57,14 @@ class _Exchanges:
 
     def after_act(self) -> bool:
         self.urgent_owed = False
+        self.wait_for_the_answer("after_act")
+        return self._note("after_act") and self.act_exchanges
+
+    def wait_for_the_answer(self, job: str) -> None:
         if self.answered is not None and not self.answered.wait(timeout=30):
-            # An exchange that ran before the answer would block the call, so the wait ends at
-            # its timeout with the answer unseen.
-            self.jobs.append("after_act before the answer")
-        return self._note("after_act")
+            # A job that ran before the answer would block the call, so the wait ends at its
+            # timeout with the answer unseen.
+            self.jobs.append(f"{job} before the answer")
 
     def closing(self) -> bool:
         return self._note("closing")
@@ -80,12 +86,18 @@ class _Core:
         self.look_fails = False
         # The looks stand apart from the jobs, since every tick ends with one.
         self.looks: list[str] = []
+        # The jobs that came before each start at the opening and after records arrived.
+        self.openings: list[list[str]] = []
+        self.arrivals: list[list[str]] = []
+        self.opening_fails = False
+        self.arrival_fails = False
+        self.owes_exchange = True
         self.apart = ThreadsApart()
 
     def call(self, operation: object, checked: object) -> object:
         del operation, checked
         self.jobs.append("call")
-        self.exchanges.urgent_owed = True
+        self.exchanges.urgent_owed = self.owes_exchange
         if self.subscriber_fails:
             # The bus raises after the outbox took the act's records and its listeners heard
             # of them, so the act stays saved and owes its exchange.
@@ -98,6 +110,21 @@ class _Core:
         self.exchanges.threads.append(threading.current_thread().name)
         if self.hand_back_fails:
             message = "the module's file refused the hand-back"
+            raise sqlite3.OperationalError(message)
+
+    def start_at_opening(self) -> None:
+        self.openings.append(list(self.jobs))
+        self.exchanges.threads.append(threading.current_thread().name)
+        if self.opening_fails:
+            message = "the module's file refused the composition"
+            raise sqlite3.OperationalError(message)
+
+    def start_after_arrival(self) -> None:
+        self.exchanges.wait_for_the_answer("start")
+        self.arrivals.append(list(self.jobs))
+        self.exchanges.threads.append(threading.current_thread().name)
+        if self.arrival_fails:
+            message = "the module's file refused the start"
             raise sqlite3.OperationalError(message)
 
     def start_after_exchange(self) -> None:
@@ -122,8 +149,20 @@ def _opened(core: _Core, ticks: dt.timedelta | None = None) -> CoreThread:
     return CoreThread(lambda: cast("Core", core), ticks)
 
 
-def _call(thread: CoreThread) -> object:
-    return asyncio.run(thread.run(cast("Operation", None), cast("OperationInput", None)))
+@dataclasses.dataclass(frozen=True)
+class _Named:
+    """An operation as the core's thread reads it, by its name alone."""
+
+    name: str
+
+
+def _call(thread: CoreThread, operation: str = "take_batch") -> object:
+    named = cast("Operation", _Named(operation))
+    return asyncio.run(thread.run(named, cast("OperationInput", None)))
+
+
+def _pool(threads: list[str]) -> set[str]:
+    return {name.rsplit("_", 1)[0] for name in threads}
 
 
 def test_an_urgent_calls_exchange_runs_next_on_the_core_thread() -> None:
@@ -134,7 +173,7 @@ def test_an_urgent_calls_exchange_runs_next_on_the_core_thread() -> None:
 
     assert answer == "saved"
     assert core.jobs == ["call", "after_act", "tick", "hand_back", "start", "closing", "close"]
-    assert {name.rsplit("_", 1)[0] for name in core.exchanges.threads} == {"pacha-core"}
+    assert _pool(core.exchanges.threads) == {"pacha-core"}
 
 
 def test_an_urgent_call_answers_before_its_exchange_goes_on() -> None:
@@ -244,6 +283,110 @@ def test_a_failing_start_after_an_exchange_leaves_a_log_line_and_the_tick_still_
     ]
 
 
+def test_the_starts_at_the_opening_run_before_the_first_call() -> None:
+    # A person who lost her access opens PACHA, and the copy goes before she can open a photo
+    # (UC-36 main-delete.2, D-769).
+    core = _Core()
+    with _opened(core) as thread:
+        _call(thread)
+
+    assert core.openings == [[]]
+    assert _pool(core.exchanges.threads) == {"pacha-core"}
+
+
+def test_a_failing_opening_leaves_a_log_line_and_the_first_call_still_answers(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    core = _Core()
+    core.opening_fails = True
+    with caplog.at_level(logging.WARNING), _opened(core) as thread:
+        answer = _call(thread)
+
+    assert answer == "saved"
+    assert [record.getMessage() for record in caplog.records] == [
+        "the starts at PACHA's opening stopped: OperationalError"
+    ]
+
+
+@pytest.mark.parametrize("completed", [True, False], ids=["completed", "cut-short"])
+def test_the_starts_after_an_arrival_follow_each_exchange_of_the_clock(*, completed: bool) -> None:
+    # An exchange that lost its connection half-way may have brought records before that.
+    core = _Core()
+    core.exchanges.tick_completes = completed
+    with _opened(core) as thread:
+        thread.tick()
+
+    assert core.arrivals == [["tick"]]
+
+
+def test_the_starts_after_an_arrival_follow_the_exchange_of_an_urgent_act() -> None:
+    # A take is an urgent act, and its media arrive once its own exchange ran (UC-01 main.4).
+    core = _Core()
+    with _opened(core) as thread:
+        _call(thread)
+
+    assert core.arrivals == [["call", "after_act"]]
+
+
+def test_an_urgent_act_whose_exchange_did_not_run_starts_nothing() -> None:
+    core = _Core()
+    core.exchanges.act_exchanges = False
+    with _opened(core) as thread:
+        _call(thread)
+
+    assert not core.arrivals
+
+
+def test_the_starts_after_an_arrival_follow_the_exchange_that_a_person_asks_for() -> None:
+    core = _Core()
+    core.owes_exchange = False
+    with _opened(core) as thread:
+        _call(thread, "synchronise")
+
+    assert core.arrivals == [["call"]]
+
+
+def test_an_exchange_that_a_person_asks_for_answers_before_its_starts_go_on() -> None:
+    # She sees what the exchange brought at once, and the starts follow the answer (D-577).
+    core = _Core()
+    core.owes_exchange = False
+    answered = threading.Event()
+    core.exchanges.answered = answered
+    with _opened(core) as thread:
+        answer = _call(thread, "synchronise")
+        answered.set()
+
+    assert answer == "saved"
+    assert core.arrivals == [["call"]]
+
+
+def test_no_start_after_an_arrival_runs_without_an_exchange() -> None:
+    # The closing exchange starts nothing either, since the core closes its files right after.
+    core = _Core()
+    core.owes_exchange = False
+    core.exchanges.outcome = False
+    with _opened(core) as thread:
+        _call(thread, "list_batches")
+        thread.tick()
+
+    assert not core.arrivals
+    assert core.jobs == ["call", "tick", "closing", "close"]
+
+
+def test_a_failing_start_after_an_arrival_leaves_a_log_line_and_the_hand_back_still_runs(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    core = _Core()
+    core.arrival_fails = True
+    with caplog.at_level(logging.WARNING), _opened(core) as thread:
+        thread.tick()
+
+    assert core.jobs == ["tick", "hand_back", "start", "closing", "close"]
+    assert [record.getMessage() for record in caplog.records] == [
+        "the starts after records arrived stopped: OperationalError"
+    ]
+
+
 def test_the_clock_ticks_on_its_own_thread_until_the_core_closes() -> None:
     core = _Core()
     with _opened(core, ticks=dt.timedelta(milliseconds=5)):
@@ -252,7 +395,7 @@ def test_the_clock_ticks_on_its_own_thread_until_the_core_closes() -> None:
     assert ticked is True
     assert core.jobs[-2:] == ["closing", "close"]
     assert "tick" not in core.jobs[core.jobs.index("closing") :]
-    assert {name.rsplit("_", 1)[0] for name in core.exchanges.threads} == {"pacha-core"}
+    assert _pool(core.exchanges.threads) == {"pacha-core"}
 
 
 def _clocks() -> set[threading.Thread]:

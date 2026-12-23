@@ -6,8 +6,8 @@ Annotators answer through ``record_sequence_answers`` and their records land thr
 the queries read what the module made of the answers. A person newly named reads her assignment
 through ``get_open_assignment`` (UC-01 main.4), and a person whose assignment changed reads why
 through ``get_assignment_notice`` (UC-02 E4.1, E9.1). A step that moves the media of a batch
-reports the scenario pending, at that step, for ``AssignmentMedia.prepare``, which no merged task
-makes the core run.
+reports the scenario pending, at that step, for Media's part of the core, which this world of
+Annotation alone does not hold.
 """
 
 import datetime as dt
@@ -49,8 +49,9 @@ _NUMBERS: Final = {"one": 1, "two": 2, "three": 3, "four": 4}
 _SPECIES: Final = ("tapir", "deer", "fox")
 """The three species that the annotators of V8 name on one sequence."""
 MEDIA_WAIT: Final = (
-    "AssignmentMedia.prepare, which brings the media of an open assignment to a computer and"
-    " removes those of an ended one, and which no merged task makes the core run (UC-01 main.4)"
+    "a world that joins Media to Annotation: Media's AssignmentMedia brings the files of an open"
+    " assignment and removes those of an ended one, and the core runs it after each exchange"
+    " (UC-01 main.4)"
 )
 """What the steps that move the media of a batch wait for."""
 

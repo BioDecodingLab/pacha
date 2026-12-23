@@ -78,9 +78,10 @@ class RcloneCloudStore:
             folders: rclone's name of each folder this computer reaches, such as
                 «drive:PACHA/compartida»; the shared folder is required.
             paths: Gives the path that the import of each card's medium recorded, and None for
-                a photo that an expert brought. The lookup reads Media's own file, so only the
-                core's thread may call a method that takes a medium. ``listing`` and
-                ``delete_file`` name files alone and may run on a thread apart.
+                a photo that an expert brought. ``recorded_paths`` reads Media's own file, so
+                over that lookup only the core's thread may call a method that takes a medium.
+                ``listing`` and ``delete_file`` name files alone and may run on a thread apart,
+                as every method may over the fixed paths of ``CloudReach.cloud_for``.
 
         Raises:
             ValueError: When the folders lack the shared folder.

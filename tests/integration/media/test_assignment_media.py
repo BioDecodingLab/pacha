@@ -27,9 +27,9 @@ from pacha.media.adapters import LocalMediaStore, recorded_paths
 from pacha.media.assignment_media import AssignmentMedia
 from pacha.media.backup_destination import MEDIA_FOLDER
 from pacha.media.cloud_store import RcloneCloudStore
-from pacha.media.local_copy import LocalCopy
+from pacha.media.local_copy import LocalCopy, stored_paths
 from pacha.media.ports import CloudStore, MediaStore
-from pacha.media.reactions import TAKE, TakeHandler
+from pacha.media.reactions import TakeHandler
 from pacha.media.records import (
     RECORD_VERSION,
     latest_medium_records,
@@ -73,6 +73,7 @@ from tests.support.backup_places import no_recorded_path, silent_rclone_control
 from tests.support.bus import History, Waiting
 from tests.support.fake_people import FakePeople
 from tests.support.media import FakeAssignments, FakeComputers
+from tests.support.media_laptop import take_record
 from tests.support.media_samples import photo
 from tests.support.media_world import KEY, MediaWorld, burst, jpeg, local
 from tests.support.store_check import FakeMediaInStore
@@ -120,15 +121,7 @@ class Holder:
         author: PersonId | None = None,
     ) -> Record:
         """Hand Media the record of a take, or of a coordinator's assignment, of a batch."""
-        signer = author or holder
-        record = make_record(
-            self.world.shell.clock,
-            record_type=TAKE,
-            version=1,
-            author=signer,
-            key=key,
-            body={"batch": str(batch), "holder": str(holder), "assigned_by": str(signer)},
-        )
+        record = take_record(self.world.shell.clock, batch, holder, key, author)
         self.world.outbox.bus.hand_on_waiting([record])
         self.takes.append(record)
         return record
@@ -237,7 +230,7 @@ def holder(tmp_path: Path, control: RcloneControl) -> Iterator[Holder]:
         sequences = {SequenceId(uuid.UUID(r.sequence)) for r in rows}
         assignments = FakeAssignments(batches={BATCH: sequences})
         store = tmp_path / "laptop" / "media"
-        laptop = LocalMediaStore(store, paths)
+        laptop = LocalMediaStore(store, stored_paths(world.own))
         world.ports = dataclasses.replace(
             world.ports, key=HIS_COMPUTER, store=laptop, cloud=cloud, assignments=assignments
         )
@@ -425,7 +418,7 @@ def test_an_update_that_replaces_media_s_tables_still_removes_the_files_at_the_e
         assert updated.outcome is TablesOutcome.REPLACED
         _replay(updated, [*holder.world.outbox.appended, *holder.takes])
         holder.end_assignment()
-        laptop = LocalMediaStore(holder.store, recorded_paths(updated))
+        laptop = LocalMediaStore(holder.store, stored_paths(updated))
         ports = dataclasses.replace(holder.world.ports, store=laptop)
         AssignmentMedia(updated, ports, holder.in_store).prepare()
 
@@ -468,6 +461,25 @@ def test_a_file_whose_bytes_match_neither_fingerprint_is_not_kept(holder: Holder
     assert holder.failures() == ["1 file did not arrive whole from the cloud store"]
     assert _shown(holder, spoiled) == (FileState.UNVERIFIED.value, "Altered")
     assert {_shown(holder, m)[0] for m in holder.media if m != spoiled} == {"available"}
+
+
+def test_a_whole_file_ends_its_mark_although_the_disk_refuses_the_file(holder: Holder) -> None:
+    # The mark tells about the cloud store's file, and the download found that file whole, so
+    # the medium is available again for every batch (UC-10 E20.2).
+    holder.record_whole()
+    spoiled = next(iter(holder.media))
+    holder.shared_file(spoiled).write_bytes(photo("PNG"))
+    holder.take()
+    holder.count_take()
+    holder.prepare()
+    marked = _shown(holder, spoiled)[0]
+    holder.shared_file(spoiled).write_bytes(holder.media[spoiled])
+    holder.use(store=_RefusesEveryFile(holder.store, stored_paths(holder.world.own)))
+
+    holder.prepare()
+
+    assert spoiled not in holder.stored()
+    assert (marked, _shown(holder, spoiled)[0]) == ("unverified", "available")
 
 
 def test_a_medium_that_no_folder_holds_fails_the_download_and_arrives_at_a_later_run(
@@ -835,7 +847,7 @@ def test_a_cancel_stops_the_download_after_its_file_and_the_next_run_brings_the_
     assert len(holder.stored()) == 1
     assert holder.downloads() == [TaskState.CANCELLED]
 
-    holder.use(store=LocalMediaStore(holder.store, recorded_paths(holder.world.own)))
+    holder.use(store=LocalMediaStore(holder.store, stored_paths(holder.world.own)))
     holder.prepare()
 
     assert holder.stored() == holder.media
@@ -907,11 +919,18 @@ def test_a_take_handed_twice_keeps_one_row_and_a_refused_take_leaves_none(
         assert TakenBatchRow.get_or_none(TakenBatchRow.id == str(record.identifier)) is None
 
 
+class _RefusesEveryFile(LocalMediaStore):
+    """A local store whose disk refuses every file, as a folder without write permission does."""
+
+    def receive_file(self, medium: MediaId, content: bytes) -> None:
+        raise PermissionError(medium, content)
+
+
 class _NearlyFull(LocalMediaStore):
     """A local store whose volume reports a fixed free room, as a nearly full disk does."""
 
     def __init__(self, holder: Holder, free: int) -> None:
-        super().__init__(holder.store, recorded_paths(holder.world.own))
+        super().__init__(holder.store, stored_paths(holder.world.own))
         self._free = free
 
     def free_space(self) -> int:
@@ -922,7 +941,7 @@ class _CancelsAtTheFirstFile(LocalMediaStore):
     """A local store whose holder cancels the download once its first file arrives (UC-50 V1)."""
 
     def __init__(self, holder: Holder) -> None:
-        super().__init__(holder.store, recorded_paths(holder.world.own))
+        super().__init__(holder.store, stored_paths(holder.world.own))
         self._holder = holder
         self._cancelled = False
 
