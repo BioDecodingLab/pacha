@@ -37,7 +37,7 @@ from pacha.synchronisation import records
 from pacha.synchronisation.answer_copies import ANSWER_COPY, AnswerCopyBody
 from pacha.synchronisation.domain import points_beyond_sign_up
 from pacha.synchronisation.role_matrix import ROLE_MATRIX
-from pacha.synchronisation.written_types import WRITERS
+from pacha.synchronisation.writers import WRITERS
 
 _FOUNDING: Final = "found_organisation"
 # Six operations that ask for no role act on the author herself: her sign-up, her names and

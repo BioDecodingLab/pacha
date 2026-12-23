@@ -5,6 +5,8 @@ The tests of the use cases' source and of the expected matrix are in test_expect
 
 import json
 import runpy
+import subprocess
+import sys
 from pathlib import Path
 from typing import Final
 
@@ -22,8 +24,11 @@ from tools.role_matrix import (
     render,
     requirements_of,
 )
-from tools.role_matrix.__main__ import main
+from tools.role_matrix import __main__ as command
 from tools.role_matrix.expected import EXPECTED_FILE, read_expected
+from tools.role_matrix.expected_records import EXPECTED_RECORDS_FILE, read_record_authors
+from tools.role_matrix.use_cases import Callers
+from tools.role_matrix.writers import WRITERS_FILE
 
 COORDINATOR_ONLY: Final = (
     "PeopleView[coordinator]->notEmpty() and "
@@ -229,14 +234,14 @@ def test_the_design_files_and_the_ledger_feed_the_generator(tmp_path: Path) -> N
     assert read_actors(tmp_path)["sign_up"] is None
 
 
-def test_the_command_writes_both_matrices_and_names_what_the_planner_reads(
+def test_the_command_writes_each_matrix_and_names_what_the_planner_reads(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     design = tmp_path / "design"
     (design / "p4" / "design").mkdir(parents=True)
     contracts = {
         "contracts": [
-            _contract("create_person", COORDINATOR_ONLY),
+            _contract("create_person", COORDINATOR_ONLY) | {"records": [{"type": "Person"}]},
             _contract("record_backup_keeper", KEEPER_IS_A_COORDINATOR, definitions=KEEPER_ROW),
         ],
     }
@@ -267,8 +272,10 @@ def test_the_command_writes_both_matrices_and_names_what_the_planner_reads(
     (tmp_path / MATRIX_FILE).parent.mkdir(parents=True)
     (tmp_path / EXPECTED_FILE).parent.mkdir(parents=True)
     monkeypatch.chdir(tmp_path)
+    # The core's own table names contract types that this small design does not hold.
+    monkeypatch.setattr(command, "WRITTEN_AS", {"PersonForCoordinators": ("Person",)})
 
-    status = main([str(design)])
+    status = command.main([str(design)])
 
     built = runpy.run_path(str(tmp_path / MATRIX_FILE))
     coordinators = (frozenset({Role.COORDINATOR}),)
@@ -282,7 +289,12 @@ def test_the_command_writes_both_matrices_and_names_what_the_planner_reads(
         "create_person",
         "record_backup_keeper",
     ]
+    assert read_record_authors(tmp_path / EXPECTED_RECORDS_FILE) == {
+        "Person": Callers(frozenset({Role.COORDINATOR})),
+        "PersonForCoordinators": Callers(frozenset({Role.COORDINATOR})),
+    }
     assert capsys.readouterr().out.splitlines()[2:] == [
+        f"{EXPECTED_RECORDS_FILE}: 2 record types",
         "Preconditions on roles that stay in their operations: 1",
         "  record_backup_keeper P1",
         "Contradictions between a contract and its use cases: 1",
@@ -293,10 +305,38 @@ def test_the_command_writes_both_matrices_and_names_what_the_planner_reads(
     ]
 
 
+def test_the_command_starts_while_the_modules_that_it_writes_are_missing() -> None:
+    # Two branches that each add an operation meet in a merge conflict in these modules, and
+    # running the command again resolves it. Python refuses to import a module that sys.modules
+    # holds as None, as it refuses a missing one.
+    written = [
+        ".".join(path.relative_to("src").with_suffix("").parts)
+        for path in (MATRIX_FILE, WRITERS_FILE)
+    ]
+    script = (
+        f"import runpy, sys; sys.modules.update(dict.fromkeys({written!r}));"
+        " runpy.run_module('tools.role_matrix', run_name='__main__')"
+    )
+
+    result = subprocess.run(  # noqa: S603 -- the test runs this interpreter on a script of its own.
+        [sys.executable, "-c", script],
+        cwd=Path(__file__).parents[3],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    # Without a design folder the command shows its use and writes nothing.
+    assert (result.returncode, result.stderr.splitlines()) == (
+        2,
+        ["Write the role matrices from the design: python -m tools.role_matrix DESIGN."],
+    )
+
+
 def test_the_command_without_its_design_folder_answers_2(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    status = main([])
+    status = command.main([])
 
     assert status == 2
     assert "DESIGN" in capsys.readouterr().err
@@ -307,7 +347,7 @@ def test_the_command_takes_an_option_for_no_design_folder(
 ) -> None:
     monkeypatch.chdir(tmp_path)
 
-    status = main(["--help"])
+    status = command.main(["--help"])
 
     # «--help» names no folder, so the command writes no matrix and shows its use.
     assert status == 2

@@ -1,9 +1,14 @@
 """The tamper suite: no altered record file counts, and no untouched file is rejected (QA-4).
 
-Hypothesis writes a record file through a computer's exchange, changes one byte of it in the
-store, and lets a second computer receive it. The changed byte lies anywhere before the stamps,
-which the abuser tests of UC-10 E16 alter on their own. The pull-request profile draws a few
-dozen files; the nightly profile draws 1,000 (D-605, D-1119).
+Hypothesis draws two kinds of altered file, and a second computer receives each one:
+
+- A file of a computer's exchange with one byte changed in the store. The byte lies anywhere before
+  the stamps, which the abuser tests of UC-10 E16 alter on their own.
+- A file that a changed copy of PACHA wrote, with an act outside its author's role among other
+  records. Its signature and its stamps are true, so only the role refuses the act (UC-10 E23).
+
+The pull-request profile draws up to 100 files of each kind; the nightly profile draws 1,000
+(D-605, D-1119).
 """
 
 import tempfile
@@ -13,8 +18,15 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from pacha.shared_kernel.enumerations import SynchronisationTrigger
+from pacha.shared_kernel.records import Verdict
 from pacha.synchronisation.exchange_store import FileState
 from tests.support.exchange_world import HalfWritingStore, world_in
+from tests.support.role_acts import (
+    DrawnFile,
+    files_with_an_act_outside_a_role,
+    may_count,
+    one_role_world,
+)
 
 REQUEST = SynchronisationTrigger.REQUEST
 _STAMPS_KEY = b',"stamps":'
@@ -73,6 +85,25 @@ def test_no_untouched_file_is_rejected(bodies: list[dict[str, int | str | bool |
         assert [arrival.record.identifier for arrival in reader.arrived()] == sorted(
             record.identifier for record in made
         )
+
+
+@given(file=files_with_an_act_outside_a_role())
+def test_each_record_of_a_file_with_an_act_outside_a_role_is_judged_on_its_own(
+    file: DrawnFile,
+) -> None:
+    with (
+        tempfile.TemporaryDirectory() as folder,
+        one_role_world(Path(folder), file.role) as org,
+    ):
+        sent = org.send(*file.kinds)
+
+        verdicts = org.verdicts()
+
+    # A refused act takes no other record of its file with it (UC-10 E23.2).
+    counted = [verdicts[record][0] is Verdict.COUNTS for record in sent]
+    assert counted == [may_count(kind, file.role) for kind in file.kinds]
+    # The strategy promises an act outside the role, or this kind of file would test nothing.
+    assert not all(counted)
 
 
 def _only_file(store: HalfWritingStore) -> tuple[str, bytes]:

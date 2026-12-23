@@ -22,8 +22,8 @@ _ROOT: Final = Path(__file__).resolve().parents[3]
 _IGNORE: Final = "--ignore="
 _DESELECT: Final = "--deselect="
 # The consensus rule's package, and the modules of Synchronisation and membership that check a
-# record file at arrival and decide whether its records count (D-1119). written_types.py stays
-# out: its one function runs while the module loads, before mutmut picks a mutant.
+# record file at arrival and decide whether its records count (D-1119). writers.py stays out:
+# its one function runs while the module loads, before mutmut picks a mutant.
 _SCORED_CODE: Final = frozenset(
     {
         Path("src/pacha/annotation/consensus"),
