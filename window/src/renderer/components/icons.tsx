@@ -33,6 +33,7 @@ const GLYPH_PATHS = {
   'caret-line-left': 'M6 5v14M18 5l-9 7 9 7z',
   'caret-line-right': 'M18 5v14M6 5l9 7-9 7z',
   check: 'M5 12.5l4.5 4.5L19 7.5',
+  'chart-bar': 'M5 20V11M12 20V4M19 20v-6M3 20h18',
   'check-circle': 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM8 12.5l3 3 5-6',
   'chevron-right': 'M9 5l7 7-7 7',
   'circle-dashed':

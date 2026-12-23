@@ -1,0 +1,246 @@
+/*
+ * The calibration on the consensus rule page: the card «Confiabilidad aprendida» (frame
+ * 53:3750), the dialog of the values (61:6283), the saved page (895:120416) and the validation
+ * report (895:119685). The cards reuse .rule-card of the rule page.
+ */
+
+.calibration-note {
+  margin: 0;
+  font: var(--text-cuerpo-14-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+.calibration-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.calibration-section--ruled {
+  padding-block-start: 12px;
+  border-block-start: 1px solid var(--color-neutros-linea);
+}
+
+/* The card's links start at its left edge, as frame 53:3750 draws them. */
+.calibration-card > .button {
+  align-self: flex-start;
+}
+
+.calibration-section__title {
+  margin: 0;
+  font: var(--text-cuerpo-14-negrita);
+  color: var(--color-neutros-tinta-2);
+}
+
+.calibration-list,
+.calibration-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.calibration-list li {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.calibration-list--figures li {
+  flex-direction: row;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.calibration-list__figure {
+  text-align: end;
+}
+
+.calibration-list__title {
+  font: var(--text-cuerpo-14-negrita);
+  color: var(--color-neutros-tinta);
+}
+
+.calibration-list__sub {
+  display: block;
+  font: var(--text-etiqueta-12-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+.calibration-rows li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 80px 40px;
+  align-items: center;
+  gap: 12px;
+}
+
+.calibration-rows__text {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+}
+
+.calibration-rows__bar {
+  block-size: 8px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--color-neutros-pista-de-progreso);
+}
+
+/* The fill is a graphic beside the figure, which already says the value. */
+.calibration-rows__bar span {
+  display: block;
+  block-size: 100%;
+  background: var(--color-marca-hoja-texto);
+}
+
+.calibration-rows__bar span[data-falls] {
+  background: var(--color-estados-error);
+}
+
+.calibration-rows__figure {
+  font: var(--text-cuerpo-14-negrita);
+  text-align: end;
+}
+
+.calibration-page {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.calibration-page:focus {
+  outline: none;
+}
+
+.calibration-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 24px;
+}
+
+.calibration-table {
+  inline-size: 100%;
+  border-collapse: collapse;
+  font: var(--text-cuerpo-14-regular);
+}
+
+.calibration-table caption {
+  padding-block-end: 4px;
+  text-align: start;
+  font: var(--text-cuerpo-14-negrita);
+}
+
+.calibration-table th,
+.calibration-table td {
+  padding: 6px 8px 6px 0;
+  text-align: end;
+  vertical-align: top;
+}
+
+.calibration-table th:first-child {
+  text-align: start;
+}
+
+.calibration-table thead th {
+  font: var(--text-etiqueta-13-negrita);
+}
+
+.calibration-table tbody th {
+  font: var(--text-cuerpo-14-negrita);
+}
+
+/* A month or a species heads the rows of the four methods under it. */
+.calibration-table th[scope='rowgroup'] {
+  padding-block-start: 12px;
+  color: var(--color-neutros-tinta-2);
+  text-align: start;
+}
+
+.calibration-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.calibration-notice > :first-child {
+  flex: 1 1 320px;
+}
+
+.calibration-dialog {
+  inline-size: min(560px, calc(100vw - 32px));
+  max-block-size: calc(100vh - 32px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+/* The violet tile of the calibration, as frame 61:6283 draws it (D-1117). */
+.calibration-dialog .dialog__icon {
+  background: var(--color-estados-violeta-suave);
+  color: var(--color-estados-violeta-tinta);
+}
+
+.calibration-dialog--warning .dialog__icon {
+  background: var(--color-estados-aviso);
+  color: var(--color-estados-aviso-tinta);
+}
+
+.calibration-dialog__scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font: var(--text-cuerpo-14-regular);
+  color: var(--color-neutros-tinta-2);
+}
+
+.calibration-dialog__scroll p {
+  margin: 0;
+}
+
+.calibration-dialog__values {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0 0 8px;
+}
+
+.calibration-dialog__values div {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr);
+  gap: 12px;
+}
+
+.calibration-dialog__values dt {
+  color: var(--color-neutros-tinta-2);
+}
+
+.calibration-dialog__values dd {
+  margin: 0;
+  font: var(--text-cuerpo-14-seminegrita);
+  color: var(--color-neutros-tinta);
+}
+
+.calibration-dialog__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 12px;
+}
+
+.calibration-dialog__actions--ruled {
+  padding-block-start: 16px;
+  border-block-start: 1px solid var(--color-neutros-linea);
+}
+
+@media (width < 1024px) {
+  .calibration-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

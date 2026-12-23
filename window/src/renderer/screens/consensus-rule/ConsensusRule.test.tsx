@@ -1834,7 +1834,12 @@ describe('the parameters in words (UC-37 main.1, D-692)', WALK, () => {
       part === 'agreeing_answers' ? 'restricted_field_agreements' : 'number_field_limits';
     const names = {
       kind: 'ready' as const,
-      value: { species: new Map(), fields: new Map([['f1', 'Altura']]), units: new Map() },
+      value: {
+        species: new Map(),
+        fields: new Map([['f1', 'Altura']]),
+        units: new Map(),
+        values: new Map(),
+      },
     };
 
     const text = violationText(
@@ -2016,6 +2021,7 @@ describe('the words of the effect (UC-37 main.2)', WALK, () => {
       species: new Map([['s1', { name: 'Paca', scientificName: null, current: true }]]),
       fields: new Map([['f1', 'Altura']]),
       units: new Map(),
+      values: new Map(),
     },
   };
 

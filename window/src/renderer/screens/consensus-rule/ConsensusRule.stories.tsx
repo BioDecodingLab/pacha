@@ -5,51 +5,11 @@
 
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { expect, userEvent, within } from 'storybook/test';
-import { type ReactNode, useState } from 'react';
 
 import { CallOutcome } from '../../api/local-api.ts';
-import type { FakeLocalApi } from '../../api/fake-local-api.ts';
-import type { SignedInPerson } from '../../api/sign-in.tsx';
-import { AvatarTone } from '../../components/Avatar.tsx';
-import type { PersonCardProps } from '../../components/PersonCard.tsx';
-import { ApplicationFrame } from '../../shell/ApplicationFrame.tsx';
-import { screenId } from '../../shell/navigation.ts';
-import { ROUTES, RouteTable } from '../../shell/routes.tsx';
-import { ConsensusRule } from './ConsensusRule.tsx';
 import { greta, refused, RuleCore, type Store } from './fixtures.ts';
+import { addressRulePage, RuleInFrame } from './RuleInFrame.tsx';
 import { TEXTS } from './texts.ts';
-
-interface StoryProps {
-  /** The fake core of the story. */
-  readonly api: FakeLocalApi;
-  readonly member: SignedInPerson;
-}
-
-// The address of the rule page in the sidebar's group «Organización».
-const RULE_ID = screenId('regla');
-
-// The sidebar's person card shows the invented coordinator of the fixtures (D-1082).
-const COORDINATOR: PersonCardProps = {
-  name: 'Greta Rivas',
-  roles: 'Coordinadora',
-  tone: AvatarTone.Amber,
-};
-
-function RuleInFrame({ api, member }: StoryProps): ReactNode {
-  // The rule row draws the page with the story's person, made once so the page keeps its state
-  // across renders; the other rows keep their own screens.
-  const [routes] = useState(
-    () =>
-      new RouteTable(
-        ROUTES.map((route) =>
-          route.id === RULE_ID
-            ? { ...route, Screen: () => <ConsensusRule person={member} /> }
-            : route,
-        ),
-      ),
-  );
-  return <ApplicationFrame routes={routes} api={api} person={COORDINATOR} />;
-}
 
 const core = (store: Store = 'stamps'): RuleCore => {
   const api = new RuleCore();
@@ -62,14 +22,7 @@ const meta = {
   component: RuleInFrame,
   parameters: { layout: 'fullscreen' },
   args: { api: core(), member: greta(['coordinator', 'expert']) },
-  // The frame opens the screen that the address names, so each story addresses the rule page
-  // and gives the address back when it ends.
-  beforeEach: () => {
-    window.location.hash = `#/${RULE_ID}`;
-    return () => {
-      window.location.hash = '';
-    };
-  },
+  beforeEach: addressRulePage,
 } satisfies Meta<typeof RuleInFrame>;
 
 export default meta;

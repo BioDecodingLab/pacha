@@ -137,7 +137,7 @@ export const PROPOSAL: Schemas['ThreatCategoryProposalView'] = {
   proposed_at: '2026-10-18T14:05:00Z',
 };
 
-const value = (id: string, name: string, scientific: string): Schemas['FieldValueView'] => ({
+const value = (id: string, name: string, scientific: string | null): Schemas['FieldValueView'] => ({
   value: id,
   name,
   scientific_name: scientific,
@@ -185,7 +185,7 @@ export const FIELDS: readonly Schemas['ObservationFieldView'][] = [
   { ...fieldView(IDS.nestField, 'Altura del nido', 'number'), unit: 'm' },
   // A field of another kind, whose values are no species.
   fieldView(IDS.groupField, 'Composición del grupo', 'list of values', [
-    value(IDS.family, 'Familia', ''),
+    value(IDS.family, 'Familia', null),
   ]),
 ];
 
@@ -462,7 +462,13 @@ export class RuleCore extends FakeLocalApi {
       .answer('/annotation/get_rule_feasibility_warning', done(null))
       .answer('/annotation/reject_threat_category_proposal', done(undefined))
       .answer('/annotation/open_sequence_answers', done(undefined))
-      .answer('/annotation/open_field_answers', done(undefined));
+      .answer('/annotation/open_field_answers', done(undefined))
+      // The calibration's card reads who calibrated last, and no calibration counts yet.
+      .answer('/annotation/get_counted_calibration', refused(404))
+      .answer(
+        '/synchronisation/get_people_listing',
+        done({ coordinators_folder_holders: 1, only_active_coordinator: true, people: [] }),
+      );
   }
 
   override call<P extends OperationPath>(
