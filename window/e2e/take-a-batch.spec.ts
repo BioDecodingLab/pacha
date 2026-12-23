@@ -20,6 +20,7 @@ const STORY = 'screens-take-a-batch--';
 // Every state the screen shows, by the story that reaches it and the heading that proves it.
 const STATES = [
   ['offer', 'Por qué te lo recomendamos'],
+  ['two-deployments', 'Por qué te lo recomendamos'],
   ['another-batch-chosen', 'RIV25-1008-d21c'],
   ['night-batches', 'RIV25-1009-e60a'],
   ['nothing-matches', 'Elige tu próximo lote'],
@@ -57,6 +58,7 @@ const LAST_TEXTS: Readonly<Partial<Record<string, string>>> = {
   taken: 'Descargando 0,4 de 0,6 GB',
   'taken-media-arrived': 'Llegaron los 0,6 GB de fotos y videos',
   offer: 'Quedan 1,1 GB libres sobre los 2 GB reservados',
+  'two-deployments': 'Quedan 1,1 GB libres sobre los 2 GB reservados',
   'another-batch-chosen': 'Quedan 1,1 GB libres sobre los 2 GB reservados',
   'night-batches': '2 de 5 lotes',
   'nothing-matches': 'Ningún lote coincide con este filtro. Elige otro o vuelve a «Todos».',
@@ -324,6 +326,7 @@ async function showWholeContent(page: Page, width: number): Promise<void> {
 
 for (const [story, heading] of [
   ['offer', 'Por qué te lo recomendamos'],
+  ['two-deployments', 'Por qué te lo recomendamos'],
   ['night-batches', 'RIV25-1009-e60a'],
   ['taken', 'El lote RIV25-1003-a71f es tuyo'],
   ['assignment-open', 'Ya tienes un lote abierto'],

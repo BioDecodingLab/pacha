@@ -12,6 +12,7 @@ import type { components } from '../../../shared/api/schema.ts';
 import { Badge, BadgeTone } from '../../components/Badge.tsx';
 import { Button, ButtonSize, ButtonVariant } from '../../components/Button.tsx';
 import { Glyph } from '../../components/icons.tsx';
+import { DeploymentsLine } from './DeploymentsLine.tsx';
 import { Figure } from './Figure.tsx';
 import type { Names } from './reading.ts';
 import {
@@ -87,6 +88,9 @@ export function OfferDetail({ offer, names, room, busy, onTake }: OfferDetailPro
           )}
         </div>
         <p className="offer-detail__origin">{origin(survey, cameras, period)}</p>
+        <p className="offer-detail__origin">
+          <DeploymentsLine codes={offer.deployment_codes} />
+        </p>
         {reasons === undefined ? null : (
           <div className="offer-reasons">
             <h3 className="offer-reasons__title">{DETAIL.why}</h3>

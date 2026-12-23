@@ -186,6 +186,12 @@
   color: var(--color-neutros-tinta-2);
 }
 
+/* A code of a deployment moves whole to the next line, so its date never splits at a hyphen
+   while the code fits the column. */
+.take-code {
+  display: inline-block;
+}
+
 .offer-row__amount {
   display: flex;
   flex: none;

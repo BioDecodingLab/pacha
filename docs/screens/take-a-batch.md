@@ -15,6 +15,7 @@ The following table defines each term that this page relies on, with one example
 | Term | Definition | Example |
 | --- | --- | --- |
 | batch on offer | A batch that holds sequences the annotator has not answered and her roles may answer. A batch that already has the people its consensus rule needs leaves the offer ([D-541](../decisions.md#phase-2-requirements-september-to-november-2026)). | The list shows 12 batches, and a thirteenth with enough people stays out. |
+| deployment | One camera at one station for one continuous period, from its placement to its retrieval. The screen calls it «despliegue», and its code joins the station, the camera and the local start date. | «RIV03 CAM 031 2025-06-20» |
 | recommendation | The one batch that PACHA marks, by three criteria in order: the priority that the experts set, the kind of batch she answers best, and the shortest time ([D-414](../decisions.md#phase-2-requirements-september-to-november-2026)). | When the priority and the kind tie, the batch of 20 minutes beats the batch of 40. |
 | take | The record that issues the assignment to the annotator herself. The take counts only when it is among the first that the batch's limit allows ([D-901](../decisions.md#phase-2-requirements-september-to-november-2026)). | Two annotators take the last place within a second; the cloud store orders the records, and the later one loses. |
 | room above the floor | The free space of this computer minus the 2 GB that PACHA keeps free; below that floor no media arrive ([D-593](../decisions.md#phase-2-requirements-september-to-november-2026)). | With 3.0 GB free, 1.0 GB lies above the floor, so a batch of 1.8 GB does not fit. |
@@ -48,13 +49,14 @@ The route table holds one row for the screen, in the group «Mi trabajo», and t
 
 The screen hands the top bar its own crumb through `useScreenBar` ([application-frame.md](application-frame.md)). The list reads «Anotar › Tomar un lote», as frame 48:1817 draws it, and «Lote tomado» adds the batch's code, as frame 48:2109 draws it. A review take reads «Revisar › Tomar un lote» and the code, as frame 237:16511 draws it. The crumbs are text, because a press on «Tomar un lote» after a take would only meet the dialog of E1.
 
-## The screen moves through eighteen states
+## The screen moves through nineteen states
 
 Each state is a Storybook story of `Screens/Take a batch`, checked by axe in both colour modes. The following table lists them:
 
 | State | What the annotator sees | Figma frame |
 | --- | --- | --- |
 | Offer | The chips, the recommended batch and the others, and the detail of the recommended one with the reasons | «Tomar un lote» [48:1817], dark [249:38054] |
+| Two deployments | The recommended batch when its media come from two deployments, both named in its row and in the detail | [48:1817]; see the refinements |
 | Another batch chosen | The detail of the chosen batch, without reasons | [48:1817] |
 | Night batches | The list under one chip, with the recommendation drawn again among those batches and the line of V3 under the title | [48:1817], and «Filtra la lista» [237:16733] for the line |
 | Nothing matches | The line «Ningún lote coincide con este filtro» under the chips | None; see the refinements |
@@ -117,7 +119,7 @@ The following table records where the screen departs from its frames ([D-1117](.
 | --- | --- |
 | The photos of each row, the strip of three photos of the detail and the large photo of «Lote tomado» are a grey tile with a camera glyph, or left out. | No operation of this screen gives a photo of a batch. |
 | A row and the detail write «survey · cameras · period», such as «Monitoreo 2025 · RIV03 y RIV04 · 20–25 jun», where the frames write «Retiro de la cámara · MPC03». | `BatchOffer` carries a survey and cameras as identifiers and no description; `get_survey` and `get_camera` give their names. |
-| A row and the detail name no deployment, although UC-01 main.2 shows each batch's deployments. | The frames draw none, and the role matrix lets only an expert, a specialist or a coordinator call `get_deployment`, so an annotator's window cannot read a deployment's code. |
+| A row and the detail name the batch's deployments on a line under the origin, such as «Despliegues: RIV03 CAM 031 2025-06-20 y RIV04 CAM 044 2025-06-28», where frame [48:1817] draws none. At 1440 px a row therefore takes four lines or more where the frame draws two, and a code moves whole to the next line while the code fits the column. | UC-01 main.2 shows each batch's deployments, and `BatchOffer` carries their codes in `deployment_codes`, since an annotator may not call `get_deployment`. A code split at a hyphen would break its date in two. |
 | The reasons write «1 · Prioridad: no decidió…» and «2 · Tipo: no decidió…» where the frame writes «la misma en todos» and «2 · De día: es lo que mejor respondes», and the time line ends «de los lotes que quedaban». | `recommended_by` names only the criterion that decided, so a cause given for another criterion could be false: the core also decides by time when it knows her best kind. |
 | «En el orden de la recomendación» is left out. | The core ranks only the first batch, and the others keep its order. |
 | «Este lote te pide», in the detail and in «Lote tomado», is left out. | No operation lists the fields that a batch asks. |
@@ -172,5 +174,4 @@ The following points wait for other tasks, each named by its key and issue:
 - **Names of holders and fields.** The planner must give `ReviewBatchOffer` the holders' names and the fields' names, or let an expert read them. The role matrix lets an expert call `list_observation_fields`, never `get_person`, and a later task then names both in the row and the detail.
 - **What E9 says of the connection.** Frame [908:120510] says «Se cortó tu conexión», while `NeverReachedCloudStore` does not say why the record is unconfirmed. Task W3-LOST (#577) words the case that the take never arrived.
 - **Links to other screens.** «Volver al inicio», «Ver la guía (2 min)», «Devolver mi lote» and «Cómo liberar espacio» belong to task W3-LINKS (#578), once tasks WS1 (#254), WS14 (#268), WS11 (#265) and WS18 (#272) have built their screens.
-- **Deployments of a batch.** UC-01 main.2 shows each batch's deployments, but an annotator may not call `get_deployment`. The planner ruled on 3 December 2026 under [D-1114](../decisions.md#how-the-coding-runs) that `BatchOffer` carries `deployment_codes`, and task W3-DEPLOY (#715) adds them to the row and the detail.
 - **What no operation returns.** The photos of a batch, «Este lote te pide», a batch's name, the order of the other batches, her medians and the disk's used space come from no operation of the catalog. The table of refinements keeps them until the Figma is reconciled ([D-1117](../decisions.md#how-the-coding-runs)).
