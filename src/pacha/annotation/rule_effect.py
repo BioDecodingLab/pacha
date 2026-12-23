@@ -11,6 +11,11 @@ Example: version 7 asks 3 agreeing people, and she raises the minimum to 4. A sp
 that three annotators made Final would then lead by 4.16 points with 3 people, so it leaves
 Final. The three annotators hold the batch of that sequence, which would then need 4 people, so
 it needs one more annotator.
+
+The effect also names each sequence that a changed species group or accepted rank would complete or
+reopen, with its batch (D-702). For example, the answers of three annotators name one genus and two
+species. Once she accepts the genus for the group of both, the species field is Final and the
+sequence complete.
 """
 
 import datetime as dt
@@ -22,7 +27,9 @@ from functools import partial
 from typing import Final
 
 from pacha.annotation.answering import field_state
+from pacha.annotation.batch_fields import is_complete
 from pacha.annotation.batch_records import ASKED_FIELDS, answered_by
+from pacha.annotation.batch_recount import STATES_OF_SEQUENCE
 from pacha.annotation.consensus.calibrated import Weights
 from pacha.annotation.consensus.experts import ExpertsInForce
 from pacha.annotation.consensus.field_states import FieldStates
@@ -33,6 +40,7 @@ from pacha.annotation.consensus.rule import EXPERT_ROLES, Rule
 from pacha.annotation.domain import BatchAssignment
 from pacha.annotation.rule_reading import values_of
 from pacha.annotation.rule_records import RuleReads
+from pacha.annotation.species_groups import NO_GROUPS, SpeciesGroups
 from pacha.shared_kernel.dtos import (
     AssignmentEffect,
     BatchEffect,
@@ -40,6 +48,7 @@ from pacha.shared_kernel.dtos import (
     FieldEffect,
     RuleEffect,
     RuleParameters,
+    SequenceDoneChange,
 )
 from pacha.shared_kernel.enumerations import (
     AssignmentState,
@@ -48,6 +57,7 @@ from pacha.shared_kernel.enumerations import (
     FieldKind,
     FieldState,
     FinalityCase,
+    MembershipEnd,
     Role,
 )
 from pacha.shared_kernel.identifiers import (
@@ -102,6 +112,21 @@ _STILL_HELD: Final = (
 _TAKES: Final = (
     "SELECT a.id, a.holder, a.state, j.covered_sequences FROM assignment a"
     " JOIN batch_assignment j ON j.id = a.id WHERE j.batch = ? ORDER BY a.id"
+)
+
+# The open annotation batches that a sequence completes or returns to: those that hold it, and those
+# that freed it as complete, which hold it again once it is not (D-904,
+# pacha.annotation.batch_recount). A stay that a coordinator's freeing or a withdrawal ended never
+# comes back.
+_BATCHES_OF_SEQUENCE: Final = (
+    "SELECT b.id, b.code FROM batch_membership m JOIN batch b ON b.id = m.batch"
+    " JOIN annotation_batch a ON a.id = b.id"
+    " WHERE m.sequence = ? AND b.state = ? AND m.arrived = 1 AND a.arrived = 1"
+    " AND (m.held = 1 OR m.freed_because = ?) ORDER BY b.code"
+)
+
+_ASKED_BY: Final = (
+    "SELECT observation_field FROM annotation_batch_asked_fields WHERE annotation_batch = ?"
 )
 
 # The fields that a batch asks of a sequence and that have no row there yet: a sequence gets a
@@ -292,11 +317,17 @@ class RuleEffects:
 
         Returns:
             The fields that would become Final or leave it, the held batches that would need
-            more people or hold more than they need, and the assignments that would become
-            Complete. Sequences done by an accepted rank, boxes, number fields ended by a
-            narrowed range and stations stay empty (docs/design/annotation.md, UC-37).
+            more people or hold more than they need, the assignments that would become Complete,
+            and the sequences that a changed species group would complete or reopen. Boxes, number
+            fields ended by a narrowed range and stations stay empty (docs/design/annotation.md,
+            UC-37).
+
+        Raises:
+            InvalidInputError: The species groups break a rule of SpeciesGroups.
         """
-        proposed = self._proposed(organisation, parameters, now)
+        in_force = self._groups_in_force(organisation)
+        groups = SpeciesGroups.of(parameters.accepted_ranks, organisation, in_force, made_at=now)
+        proposed = self._proposed(parameters, groups, now)
         judged = {each.row: each for each in self._judge(organisation, proposed)}
         held = list(self._held_batches(organisation))
         changes = [
@@ -314,7 +345,9 @@ class RuleEffects:
             batches_needing_more=tuple(each for each in changes if each.people_difference > 0),
             batches_holding_more=tuple(each for each in changes if each.people_difference < 0),
             assignments_becoming_complete=tuple(self._completing(held, judged, name_of)),
-            sequences_done_changing=(),
+            sequences_done_changing=()
+            if _group_alike(groups, in_force)
+            else tuple(self._done_changing(judged, self._proposed(parameters, in_force, now))),
             boxes_changing=(),
             number_fields_leaving_final=(),
             stations_changing=(),
@@ -342,7 +375,16 @@ class RuleEffects:
 
         Returns:
             The warning, or None when the active people can meet the values.
+
+        Raises:
+            InvalidInputError: The species groups break a rule of SpeciesGroups.
         """
+        groups = SpeciesGroups.of(
+            parameters.accepted_ranks,
+            organisation,
+            self._groups_in_force(organisation),
+            made_at=now,
+        )
         annotators, experts = count_roles(active)
         requirements = {
             each.case: each.combinations for each in finality_requirements(values_of(parameters))
@@ -363,7 +405,7 @@ class RuleEffects:
             return None
         waiting = [
             each
-            for each in self._judge(organisation, self._proposed(organisation, parameters, now))
+            for each in self._judge(organisation, self._proposed(parameters, groups, now))
             if each.after.state is not FieldState.FINAL
         ]
         stuck = 0 if sensitive else sum(1 for each in waiting if each.sensitive_species_field)
@@ -380,24 +422,27 @@ class RuleEffects:
             fields_waiting_on_coordinators_list=stuck if experts else 0,
         )
 
+    def _groups_in_force(self, organisation: OrganisationId) -> SpeciesGroups:
+        rule = RuleReads(self._connection).in_force(organisation)
+        return NO_GROUPS if rule is None else rule.settings.groups
+
     def _proposed(
-        self, organisation: OrganisationId, parameters: RuleParameters, now: dt.datetime
+        self, parameters: RuleParameters, groups: SpeciesGroups, now: dt.datetime
     ) -> FieldStates:
         # The species of the parameters are values of the species field, whose identifiers they
         # share, so they mark the field's values as a signed version marks them (D-696, D-948).
         values = values_of(parameters)
-        # A signed version keeps the accepted rank of each group that it leaves out, such as a
-        # group added after she read the rule (rule_records.ConsensusRuleHandler). The preview
-        # keeps those ranks too, so it lists what her signature will change (UC-37 main.2).
-        in_force = RuleReads(self._connection).in_force(organisation)
-        kept = () if in_force is None else in_force.settings.accepted_ranks
+        # The groups hold those that she leaves out too, since they pass on to a signed version
+        # (rule_records.ConsensusRuleHandler), so the preview lists what her signature will change
+        # (UC-37 main.2).
         version = RuleVersion(
             Rule.of(values),
             frozenset(FieldValueId(species) for species in parameters.sensitive_species),
-            {each.species_group: each.rank for each in (*kept, *parameters.accepted_ranks)},
+            groups.accepted_ranks,
         )
+        placement = {FieldValueId(each): group for each, group in groups.group_of.items()}
         weights = Weights(values.animal_answer_weight, values.blank_answer_weight)
-        proposed = ProposedVersion(version, weights, ArrivalKey(now, _LAST_RECORD))
+        proposed = ProposedVersion(version, weights, ArrivalKey(now, _LAST_RECORD), placement)
         return FieldStates(self._connection, self._experts, proposed)
 
     def _judge(self, organisation: OrganisationId, proposed: FieldStates) -> list[_Judged]:
@@ -421,6 +466,48 @@ class RuleEffects:
                 )
             )
         return judged
+
+    def _done_changing(
+        self, judged: Mapping[FieldOfASequenceId, _Judged], with_groups_in_force: FieldStates
+    ) -> Iterator[SequenceDoneChange]:
+        # A sequence is listed when the groups decide it: its batch would find it complete, or not
+        # complete, under her version, and it would not under her other values with the groups in
+        # force. A sequence that a raised target alone reopens stays with the fields that leave
+        # Final (D-702).
+        moving = {
+            each.sequence for each in judged.values() if each.becomes_final or each.leaves_final
+        }
+        for sequence in sorted(moving, key=str):
+            rows = [
+                (
+                    FieldOfASequenceId(uuid.UUID(str(row))),
+                    ObservationFieldId(uuid.UUID(str(field))),
+                    FieldState(str(stored)),
+                )
+                for row, field, stored in self._connection.execute(
+                    STATES_OF_SEQUENCE, (str(sequence),)
+                )
+            ]
+            for batch, code in self._connection.execute(
+                _BATCHES_OF_SEQUENCE,
+                (str(sequence), BatchState.OPEN.value, MembershipEnd.COMPLETE.value),
+            ).fetchall():
+                asked = [
+                    ObservationFieldId(uuid.UUID(str(field)))
+                    for (field,) in self._connection.execute(_ASKED_BY, (str(batch),))
+                ]
+                done_now, done_as_proposed, done_with_groups_in_force = (
+                    is_complete(asked, _states_by_field(rows, state_of))
+                    for state_of in (
+                        lambda _, stored: stored,
+                        partial(_state_under, judged),
+                        partial(_state_judged, with_groups_in_force),
+                    )
+                )
+                if done_as_proposed not in (done_now, done_with_groups_in_force):
+                    yield SequenceDoneChange(
+                        sequence=sequence, becomes_done=done_as_proposed, batch=BatchCode(str(code))
+                    )
 
     def _held_batches(self, organisation: OrganisationId) -> Iterator[_HeldBatch]:
         rows = self._connection.execute(
@@ -549,7 +636,10 @@ class RuleEffects:
         for sequence in sequences:
             rows = self._connection.execute(ASKED_FIELDS, (str(sequence), batch.batch)).fetchall()
             states = [
-                _state_under(judged, str(row), FieldState(str(stored))) for row, stored in rows
+                _state_under(
+                    judged, FieldOfASequenceId(uuid.UUID(str(row))), FieldState(str(stored))
+                )
+                for row, stored in rows
             ]
             if field_state(states) is not FieldState.FINAL and not answered_by(
                 self._connection, holder, sequence
@@ -558,10 +648,36 @@ class RuleEffects:
         return False
 
 
+def _group_alike(one: SpeciesGroups, other: SpeciesGroups) -> bool:
+    return (one.accepted_ranks, one.group_of) == (other.accepted_ranks, other.group_of)
+
+
+def _states_by_field(
+    rows: Iterable[tuple[FieldOfASequenceId, ObservationFieldId, FieldState]],
+    state_of: Callable[[FieldOfASequenceId, FieldState], FieldState],
+) -> dict[ObservationFieldId, list[FieldState]]:
+    states: dict[ObservationFieldId, list[FieldState]] = {}
+    for row, field, stored in rows:
+        states.setdefault(field, []).append(state_of(row, stored))
+    return states
+
+
+# No rule judges a row whose observation field this file lacks, so _state_judged and _state_under
+# both keep the state that the file holds. That state decides when a batch asks a field whose
+# creation has not arrived here yet: the row stays Unannotated, so the sequence is not done. The
+# row of a deleted field decides nothing, since no open batch asks a field once its deletion
+# arrived (D-370, D-904).
+def _state_judged(states: FieldStates, row: FieldOfASequenceId, stored: FieldState) -> FieldState:
+    judgement = states.judgement(row)
+    return stored if judgement is None else judgement.state
+
+
 def _state_under(
-    judged: Mapping[FieldOfASequenceId, _Judged] | None, row: str, stored: FieldState
+    judged: Mapping[FieldOfASequenceId, _Judged] | None,
+    row: FieldOfASequenceId,
+    stored: FieldState,
 ) -> FieldState:
-    field = None if judged is None else judged.get(FieldOfASequenceId(uuid.UUID(row)))
+    field = None if judged is None else judged.get(row)
     return stored if field is None else field.after.state
 
 

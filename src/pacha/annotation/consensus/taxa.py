@@ -12,7 +12,7 @@ at both ranks.
 
 import functools
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 from typing import Final, NewType
 
@@ -37,6 +37,12 @@ RANKS: Final = (
 
 type AcceptedRanks = Mapping[SpeciesGroupId, TaxonRank]
 """The accepted rank of each species group in one version of the rule (A207, D-294)."""
+
+type Placement = Mapping[FieldValueId, SpeciesGroupId]
+"""The species group of each value that one version of the rule places in a group (A67)."""
+
+NO_PLACEMENT: Final[Placement] = MappingProxyType({})
+"""A version that places no value in a group."""
 
 NO_ACCEPTED_RANKS: Final[AcceptedRanks] = MappingProxyType({})
 """A version that sets no accepted rank, under which every field needs its species."""
@@ -150,6 +156,22 @@ class SpeciesList:
     """
 
     lineages: Mapping[FieldValueId, Lineage] = field(default_factory=dict)
+
+    def placed_in(self, groups: Placement) -> "SpeciesList":
+        """Give the list as one version of the rule groups it (A67).
+
+        Args:
+            groups: The species group of each value that the version places.
+
+        Returns:
+            The list, in which each value stands in the version's group for it, or in none.
+        """
+        placed = {
+            value: replace(self.lineages[value], species_group=group)
+            for value, group in groups.items()
+            if value in self.lineages
+        }
+        return SpeciesList({**self.lineages, **placed})
 
     @functools.cached_property
     def _named(self) -> Mapping[tuple[TaxonRank, Taxon], FieldValueId]:

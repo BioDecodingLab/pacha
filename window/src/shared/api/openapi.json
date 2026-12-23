@@ -601,20 +601,42 @@
       },
       "AcceptedRank": {
         "additionalProperties": false,
-        "description": "Holds the accepted rank, a part of the rule parameters.",
+        "description": "Holds the accepted rank of a species group with the group itself, a part of the parameters.\n\nAn item without an identifier forms a group, as a CharacteristicEdit without one adds a\ncharacteristic. An item gives its group whole, so a species that it leaves out leaves the\ngroup (UC-37 main.1, D-294).",
         "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
           "rank": {
             "$ref": "#/components/schemas/TaxonRank"
           },
+          "species": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Species",
+            "type": "array",
+            "uniqueItems": true
+          },
           "species_group": {
-            "format": "uuid",
-            "title": "Species Group",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Species Group"
           }
         },
         "required": [
           "species_group",
-          "rank"
+          "name",
+          "rank",
+          "species"
         ],
         "title": "AcceptedRank",
         "type": "object"

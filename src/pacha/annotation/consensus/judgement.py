@@ -212,11 +212,23 @@ class RuleVersion:
             ask the stricter rule (D-696, D-948).
         accepted_ranks: The accepted rank that it gives each species group, at which PACHA stops
             asking (D-294, D-702).
+        species: The species list in the groups of the version, for a field that votes at every
+            rank (A67); None keeps the list of the field's shape as it stands.
     """
 
     rule: Rule
     sensitive_values: frozenset[FieldValueId] = frozenset()
     accepted_ranks: AcceptedRanks = NO_ACCEPTED_RANKS
+    species: SpeciesList | None = None
+
+    def read(self, shape: FieldShape) -> FieldShape:
+        """Give the shape with this version's sensitive species, groups and accepted ranks."""
+        return replace(
+            shape,
+            sensitive_values=self.sensitive_values,
+            accepted_ranks=self.accepted_ranks,
+            species=shape.species if self.species is None else self.species,
+        )
 
 
 @dataclass(frozen=True)
@@ -513,15 +525,9 @@ class _Scales:
             finding: Whether the detector ran on the sequence and found nothing.
 
         Returns:
-            The scales, whose shape marks the species that this version marks sensitive and holds
-            the ranks that it accepts.
+            The scales, whose shape is the one that the version reads.
         """
-        marked = replace(
-            shape,
-            sensitive_values=version.sensitive_values,
-            accepted_ranks=version.accepted_ranks,
-        )
-        return cls(marked, version.rule, finding)
+        return cls(version.read(shape), version.rule, finding)
 
     def weigh(self, arrived: _Arrived, waiver: Waiver) -> _Weighing:
         """Weigh the current answers that had arrived by one arrival under one waiver.

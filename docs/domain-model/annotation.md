@@ -935,7 +935,9 @@ classDiagram
     SpeciesGroup "group 0..1" -- "species *" Species
 ```
 
-- Reading: A species group holds many species. A species belongs to one species group, or to none until the coordinator places it.
+The following points give the reading of the pair and the decisions behind it:
+
+- Reading: A species group holds many species. A species belongs to one species group, or to none until the coordinator places it. She places it with a version of the consensus rule, which gives each group its species.
 - Decisions:
   - [D-294](../decisions.md#phase-2-requirements-september-to-november-2026): A coordinator sets each species group's accepted rank; a species field Final there or finer lets the sequence complete.
   - [D-715](../decisions.md#phase-2-requirements-september-to-november-2026): A species answer counts at its author's reliability for the species group; any other answer at her reliability for the field.

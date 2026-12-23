@@ -24,10 +24,10 @@ from pacha.annotation.consensus.rule import (
     arrival_order,
     points_of,
 )
+from pacha.annotation.consensus.taxa import NO_PLACEMENT, Placement
 from pacha.shared_kernel.enumerations import FieldKind
 from pacha.shared_kernel.identifiers import (
     CalibrationId,
-    FieldValueId,
     ObservationFieldId,
     OrganisationId,
     PersonId,
@@ -47,10 +47,6 @@ _FIELD_FIGURES: Final = (
 _GROUP_FIGURES: Final = (
     "SELECT r.person, g.species_group, r.value FROM reliability r"
     " JOIN group_reliability g ON g.id = r.id WHERE r.calibration = ?"
-)
-_GROUPS_OF_VALUES: Final = (
-    'SELECT s.id, s."group" FROM species s JOIN field_value v ON v.id = s.id'
-    ' WHERE v.field = ? AND s."group" IS NOT NULL'
 )
 
 
@@ -76,12 +72,15 @@ class VersionArrival:
         version: Its parameters and its sensitive values for one observation field.
         weights: Its weights of an animal and a blank answer.
         identifier: The identifier of its record, which keys the points it gives.
+        placement: The species group in which it places each value of a species field. A species
+            answer counts at its author's figure for that group (D-715).
     """
 
     arrival: ArrivalKey
     version: RuleVersion
     weights: Weights
     identifier: RecordId
+    placement: Placement = NO_PLACEMENT
 
 
 class Calibrations:
@@ -153,18 +152,18 @@ class Calibrations:
             return version.version
         key = (calibration, version.identifier, observation_field)
         if key not in self._points:
-            self._points[key] = self._learned(calibration, version.weights, observation_field, kind)
+            self._points[key] = self._learned(calibration, version, observation_field, kind)
         rule = replace(version.version.rule, learned=self._points[key])
         return replace(version.version, rule=rule)
 
     def _learned(
         self,
         calibration: CalibrationId,
-        weights: Weights,
+        version: VersionArrival,
         observation_field: ObservationFieldId,
         kind: FieldKind,
     ) -> LearnedPoints:
-        connection = self._connection
+        connection, weights = self._connection, version.weights
         fields = {
             PersonId(uuid.UUID(str(person))): _figure(float(value), weights)
             for person, value in connection.execute(
@@ -172,18 +171,13 @@ class Calibrations:
             )
         }
         groups: dict[tuple[PersonId, SpeciesGroupId], Points] = {}
-        group_of: dict[FieldValueId, SpeciesGroupId] = {}
         if kind is FieldKind.SPECIES:
             for person, group, value in connection.execute(_GROUP_FIGURES, (str(calibration),)):
                 named = (PersonId(uuid.UUID(str(person))), SpeciesGroupId(uuid.UUID(str(group))))
                 groups[named] = points_of(float(value), weights.animal)
-            group_of = {
-                FieldValueId(uuid.UUID(str(value))): SpeciesGroupId(uuid.UUID(str(group)))
-                for value, group in connection.execute(_GROUPS_OF_VALUES, (str(observation_field),))
-            }
         # The role averages stay out of the vote: they are the targets of the pull, and a person
         # without a figure keeps her role's starting value in the version (D-695, D-722).
-        return LearnedPoints(fields, groups, group_of)
+        return LearnedPoints(fields, groups, version.placement)
 
     def _arrivals_of(self, organisation: OrganisationId) -> list[tuple[ArrivalKey, CalibrationId]]:
         if organisation not in self._arrivals:

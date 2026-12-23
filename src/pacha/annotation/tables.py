@@ -897,6 +897,14 @@ TABLES: Final = Tables(
             ") STRICT"
         ),
         (
+            'CREATE TABLE "species_in_group" (\n'
+            '  "consensus_rule" TEXT NOT NULL, -- A207: ConsensusRule, the version\n'
+            '  "species" TEXT NOT NULL, -- A67: Species, in one group of the version at most\n'
+            '  "species_group" TEXT NOT NULL, -- A67: SpeciesGroup\n'
+            '  PRIMARY KEY ("consensus_rule", "species")\n'
+            ") STRICT"
+        ),
+        (
             'CREATE TABLE "species_taxonomic_group" (\n'
             '  "species" TEXT NOT NULL, -- A196: Species, a value of the species list\n'
             '  "rank" TEXT NOT NULL, -- TaxonRank: family, order or class\n'

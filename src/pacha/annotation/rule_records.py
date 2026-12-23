@@ -17,6 +17,7 @@ import math
 import sqlite3
 import uuid
 from collections.abc import Iterable
+from dataclasses import replace
 from typing import Any, Final
 
 from pydantic import BaseModel, ConfigDict, JsonValue, TypeAdapter, ValidationError
@@ -25,13 +26,14 @@ from pacha.annotation.consensus.rule import MILLIONTHS
 from pacha.annotation.defaults import RULE_PARAMETERS, RuleValues
 from pacha.annotation.domain import ConsensusRule, RuleSettings
 from pacha.annotation.proposal_states import accept
+from pacha.annotation.species_groups import PlacedGroup, SpeciesGroup, SpeciesGroups
 from pacha.shared_kernel.dtos import (
-    AcceptedRank,
     NumberFieldLimits,
     RestrictedFieldAgreement,
     SpeciesThreat,
 )
 from pacha.shared_kernel.enumerations import TaxonRank, ThreatCategory
+from pacha.shared_kernel.errors import InvalidInputError
 from pacha.shared_kernel.files import OwnFile, to_column
 from pacha.shared_kernel.identifiers import (
     ObservationFieldId,
@@ -50,8 +52,12 @@ RULE_SETTING_TABLES: Final = (
     "field_consensus_setting",
     "group_consensus_setting",
     "species_consensus_setting",
+    "species_group",
+    "species_in_group",
 )
 """The setting tables that only this module's handler writes, which a replay clears.
+
+The species groups stand among them, because a group begins with the version that forms it.
 
 The settings of the number fields share their table with the settings that a new field's record
 gives, so ``FIELD_TABLES`` of pacha.annotation.field_records lists that table.
@@ -100,11 +106,15 @@ _INSERT_RULE: Final = (
 )
 # The species of an organisation are the values of its species fields; Annotation keeps no other
 # link from a species to an organisation. The version that rules the organisation decides each
-# one's sensitive mark, which the consensus rule reads (D-696, D-948).
-_MARK_SENSITIVE: Final = (
+# one's sensitive mark, which the consensus rule reads (D-696, D-948), and its species group, by
+# which the review queue is cut and a calibration learns (A67, UC-06 V5, D-715).
+_MARK_SPECIES: Final = (
     "UPDATE species SET sensitive = EXISTS (SELECT 1 FROM species_consensus_setting c"
     "  JOIN consensus_rule r ON r.id = c.consensus_rule"
-    "  WHERE r.organisation_ruled = :organisation AND c.species = species.id AND c.sensitive = 1)"
+    "  WHERE r.organisation_ruled = :organisation AND c.species = species.id AND c.sensitive = 1),"
+    ' "group" = (SELECT g.species_group FROM species_in_group g'
+    "  JOIN consensus_rule r ON r.id = g.consensus_rule"
+    "  WHERE r.organisation_ruled = :organisation AND g.species = species.id)"
     " WHERE id IN (SELECT v.id FROM field_value v JOIN observation_field o ON o.id = v.field"
     "  WHERE o.organisation = :organisation)"
 )
@@ -121,6 +131,17 @@ class _NumberFieldBody(BaseModel):
     tolerance: float
 
 
+class _GroupBody(BaseModel):
+    """A species group as the body writes it; the signature gave each one its identifier."""
+
+    model_config = ConfigDict(strict=True, frozen=True, extra="forbid")
+
+    species_group: SpeciesGroupId
+    name: str
+    rank: TaxonRank
+    species: tuple[SpeciesId, ...]
+
+
 class _RuleBody(BaseModel):
     """The keys of a version's body, as ConsensusRule.body writes them."""
 
@@ -131,7 +152,7 @@ class _RuleBody(BaseModel):
     values: dict[str, JsonValue]
     number_fields: tuple[_NumberFieldBody, ...]
     restricted_fields: tuple[RestrictedFieldAgreement, ...]
-    accepted_ranks: tuple[AcceptedRank, ...]
+    accepted_ranks: tuple[_GroupBody, ...]
     species: tuple[SpeciesThreat, ...]
     accepted_proposals: frozenset[ThreatCategoryProposalId]
 
@@ -152,8 +173,8 @@ def read_version(record: Record) -> tuple[RuleVersionNumber, ConsensusRule] | No
 
     Returns:
         The number replaced and the version; None when the body breaks the format that
-        ConsensusRule.body writes. A handler that raised on such a body would hold every later
-        record back for good.
+        ConsensusRule.body writes, or a rule that its species groups keep. A handler that raised
+        on such a body would hold every later record back for good.
     """
     try:
         body = _RuleBody.model_validate_json(json.dumps(record.body))
@@ -163,7 +184,19 @@ def read_version(record: Record) -> tuple[RuleVersionNumber, ConsensusRule] | No
         )
         given["detector_blank_weight"] = millionths / MILLIONTHS
         values = _VALUES.validate_json(json.dumps(given), strict=True)
-    except (KeyError, ValidationError):
+        groups = SpeciesGroups(
+            tuple(
+                PlacedGroup(
+                    group=SpeciesGroup(
+                        id=each.species_group, name=each.name, organisation=body.organisation
+                    ),
+                    accepted_rank=each.rank,
+                    species=frozenset(each.species),
+                )
+                for each in body.accepted_ranks
+            )
+        )
+    except (KeyError, ValidationError, InvalidInputError):
         return None
     settings = RuleSettings(
         number_fields=tuple(
@@ -176,7 +209,7 @@ def read_version(record: Record) -> tuple[RuleVersionNumber, ConsensusRule] | No
             for each in body.number_fields
         ),
         restricted_fields=body.restricted_fields,
-        accepted_ranks=body.accepted_ranks,
+        groups=groups,
         species=body.species,
         accepted_proposals=body.accepted_proposals,
     )
@@ -193,17 +226,18 @@ def read_version(record: Record) -> tuple[RuleVersionNumber, ConsensusRule] | No
 
 
 def mark_species(connection: sqlite3.Connection, organisation: OrganisationId) -> None:
-    """Mark each species of the organisation sensitive as the version that rules it says.
+    """Give each species of the organisation the mark and the group of the version that rules it.
 
-    A version that comes into force marks them, and so does the arrival of a species' value,
-    which may come after the version that lists the species. Either order of arrival therefore
-    gives every computer the same mark (C52 of D-1079).
+    A version that comes into force marks the sensitive species and places each species in its
+    group. The arrival of a species' value does the same, since it may come after the version that
+    names the species. Either order of arrival therefore gives every computer the same mark and
+    the same group (C52 of D-1079, A67).
 
     Args:
         connection: Annotation's own file, inside the handler's transaction.
         organisation: The organisation whose species are marked.
     """
-    connection.execute(_MARK_SENSITIVE, {"organisation": str(organisation)})
+    connection.execute(_MARK_SPECIES, {"organisation": str(organisation)})
 
 
 class ConsensusRuleHandler:
@@ -253,7 +287,7 @@ class ConsensusRuleHandler:
         arrival: ArrivalKey,
         arrived_record: RecordId,
     ) -> None:
-        """Write a version over the one it replaces, its settings, its proposals and its marks."""
+        """Write a version over the one it replaces, with its settings, its groups and its marks."""
         ruling = self._connection.execute(
             "SELECT id FROM consensus_rule WHERE organisation_ruled = ? AND number = ?",
             (str(version.organisation), replaces),
@@ -264,6 +298,16 @@ class ConsensusRuleHandler:
         if ruling is None:
             return
         replaced = str(ruling[0])
+        try:
+            groups = SpeciesGroups.at_arrival(
+                version.settings.groups.given,
+                read_groups(self._connection, replaced, version.organisation),
+            )
+        except InvalidInputError:
+            # Only a body that gives a formed group another name is refused here, and no PACHA signs
+            # one. A formed group keeps its name (C44), so the body gives no version, as a body that
+            # breaks the format gives none.
+            return
         self._connection.execute(_STOP_RULING, (to_column(arrival.stamp), replaced))
         self._connection.execute(
             _INSERT_RULE,
@@ -283,6 +327,7 @@ class ConsensusRuleHandler:
         )
         rows = _SettingRows(self._connection, version.id)
         rows.write(version.settings)
+        rows.write_groups(groups)
         rows.carry_from(replaced)
         accept(self._connection, version.id, version.settings.accepted_proposals)
         mark_species(self._connection, version.organisation)
@@ -296,7 +341,7 @@ class _SettingRows:
         self._version = version
 
     def write(self, settings: RuleSettings) -> None:
-        """Write one row for each setting that the version's record names (A238, A114, A207, A208).
+        """Write a row for each field and species that the version's record sets (A238, A114, A208).
 
         Args:
             settings: The version's settings.
@@ -334,19 +379,6 @@ class _SettingRows:
             ],
         )
         self._connection.executemany(
-            "INSERT OR REPLACE INTO group_consensus_setting"
-            " (id, accepted_rank, consensus_rule, species_group) VALUES (?, ?, ?, ?)",
-            [
-                (
-                    self._row("group consensus setting", each.species_group),
-                    each.rank.value,
-                    rule,
-                    str(each.species_group),
-                )
-                for each in settings.accepted_ranks
-            ],
-        )
-        self._connection.executemany(
             "INSERT OR REPLACE INTO species_consensus_setting"
             " (id, iucn_category, national_category, sensitive, consensus_rule, species)"
             " VALUES (?, ?, ?, ?, ?, ?)",
@@ -363,11 +395,43 @@ class _SettingRows:
             ],
         )
 
-    def carry_from(self, replaced: str) -> None:
-        """Keep each setting of the version replaced whose field or group the new one leaves out.
+    def write_groups(self, groups: SpeciesGroups) -> None:
+        """Write each species group that the version holds, its accepted rank and its species.
 
-        A field created or restricted, or a group added, after she read the rule would otherwise
-        lose its setting when her version arrives, and the field would have no range in force.
+        The groups that the version leaves out are among them, since they pass on to it with
+        their species and their rank (A67, A207).
+
+        Args:
+            groups: The groups that the version holds.
+        """
+        rule = str(self._version)
+        # A group keeps its row, since no later version changes its name or its organisation.
+        self._connection.executemany(
+            "INSERT OR IGNORE INTO species_group (id, name, organisation) VALUES (?, ?, ?)",
+            [
+                (str(each.group.id), each.group.name, str(each.group.organisation))
+                for each in groups.held
+            ],
+        )
+        self._connection.executemany(
+            "INSERT INTO group_consensus_setting"
+            " (id, accepted_rank, consensus_rule, species_group) VALUES (?, ?, ?, ?)",
+            [
+                (self._row("group consensus setting", group), rank.value, rule, str(group))
+                for group, rank in groups.accepted_ranks.items()
+            ],
+        )
+        self._connection.executemany(
+            "INSERT INTO species_in_group (consensus_rule, species, species_group)"
+            " VALUES (?, ?, ?)",
+            [(rule, str(species), str(group)) for species, group in groups.group_of.items()],
+        )
+
+    def carry_from(self, replaced: str) -> None:
+        """Keep each setting of the version replaced whose field the new one leaves out.
+
+        A field created or restricted after she read the rule would otherwise lose its setting
+        when her version arrives, and it would have no range in force.
         Species pass on only as she gives them, since leaving a species out takes its sensitive
         mark away by her choice (D-1000).
 
@@ -415,19 +479,43 @@ _CARRIED: Final = (
             " (id, consensus_rule, observation_field, agreeing_answers) VALUES (?, ?, ?, ?)"
         ),
     ),
-    (
-        "group consensus setting",
-        (
-            "SELECT species_group, accepted_rank FROM group_consensus_setting"
-            " WHERE consensus_rule = ? AND species_group NOT IN"
-            " (SELECT species_group FROM group_consensus_setting WHERE consensus_rule = ?)"
-        ),
-        (
-            "INSERT OR REPLACE INTO group_consensus_setting"
-            " (id, consensus_rule, species_group, accepted_rank) VALUES (?, ?, ?, ?)"
-        ),
-    ),
 )
+
+
+def read_groups(
+    connection: sqlite3.Connection, version: str, organisation: OrganisationId
+) -> tuple[PlacedGroup, ...]:
+    """Read the species groups that one version of the rule holds, as its arrival wrote them.
+
+    Args:
+        connection: The connection to Annotation's own file.
+        version: The identifier of the version.
+        organisation: The organisation that it ruled.
+
+    Returns:
+        Each group with its accepted rank and its species, in the order of the groups'
+        identifiers. The species include those whose values have not arrived on this computer.
+    """
+    placed: dict[str, set[SpeciesId]] = {}
+    for species, group in connection.execute(
+        "SELECT species, species_group FROM species_in_group WHERE consensus_rule = ?", (version,)
+    ):
+        placed.setdefault(str(group), set()).add(SpeciesId(uuid.UUID(str(species))))
+    rows = connection.execute(
+        "SELECT g.id, g.name, s.accepted_rank FROM group_consensus_setting s"
+        " JOIN species_group g ON g.id = s.species_group WHERE s.consensus_rule = ? ORDER BY g.id",
+        (version,),
+    )
+    return tuple(
+        PlacedGroup(
+            group=SpeciesGroup(
+                id=SpeciesGroupId(uuid.UUID(str(group))), name=str(name), organisation=organisation
+            ),
+            accepted_rank=TaxonRank(str(rank)),
+            species=frozenset(placed.get(str(group), ())),
+        )
+        for group, name, rank in rows
+    )
 
 
 class RuleReads:
@@ -495,17 +583,7 @@ class RuleReads:
                         rule,
                     )
                 ),
-                accepted_ranks=tuple(
-                    AcceptedRank(
-                        species_group=SpeciesGroupId(uuid.UUID(str(group))),
-                        rank=TaxonRank(str(rank)),
-                    )
-                    for group, rank in self._rows(
-                        "SELECT species_group, accepted_rank FROM group_consensus_setting"
-                        " WHERE consensus_rule = ? ORDER BY species_group",
-                        rule,
-                    )
-                ),
+                groups=self._groups(rule, organisation),
                 species=tuple(
                     SpeciesThreat(
                         species=SpeciesId(uuid.UUID(str(species))),
@@ -527,6 +605,43 @@ class RuleReads:
                 ),
             ),
         )
+
+    def _groups(self, rule: str, organisation: OrganisationId) -> SpeciesGroups:
+        # A species that left the list, by a deletion or because a rival took its name, keeps its
+        # place in the rows of the version, and the page shows it no more. A species whose value
+        # has not arrived has no version here yet. It stays in its group, since a coordinator who
+        # signs what this computer shows would otherwise take it out unseen (C52 of D-1079).
+        left = frozenset(
+            SpeciesId(uuid.UUID(str(species)))
+            for (species,) in self._rows(
+                "SELECT g.species FROM species_in_group g WHERE g.consensus_rule = ?"
+                " AND NOT EXISTS (SELECT 1 FROM species s WHERE s.id = g.species)"
+                " AND EXISTS (SELECT 1 FROM field_version v WHERE v.entity = g.species)",
+                rule,
+            )
+        )
+        return SpeciesGroups(
+            tuple(
+                replace(each, species=each.species - left)
+                for each in read_groups(self._connection, rule, organisation)
+            )
+        )
+
+    def species_of(self, organisation: OrganisationId) -> frozenset[SpeciesId]:
+        """Read every value of the organisation's species list, retired ones included.
+
+        Args:
+            organisation: The organisation, whose species fields list the species.
+
+        Returns:
+            The species and the values of a coarser rank, such as a genus (C43).
+        """
+        rows = self._connection.execute(
+            "SELECT s.id FROM species s JOIN field_value v ON v.id = s.id"
+            " JOIN observation_field o ON o.id = v.field WHERE o.organisation = ?",
+            (str(organisation),),
+        )
+        return frozenset(SpeciesId(uuid.UUID(str(row[0]))) for row in rows)
 
     def sensitive_species(self, organisation: OrganisationId) -> frozenset[SpeciesId]:
         """Read the species that the version in force marks sensitive.

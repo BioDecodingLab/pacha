@@ -16,42 +16,15 @@ from pacha.shared_kernel.dtos import NumberFieldLimits, RuleParameters, SpeciesT
 from pacha.shared_kernel.enumerations import ThreatCategory
 from pacha.shared_kernel.identifiers import (
     ObservationFieldId,
-    OrganisationId,
-    PersonId,
-    RecordId,
     RuleVersionNumber,
     SpeciesId,
 )
-from pacha.shared_kernel.records import Record
-from tests.support.annotation import KEY
 from tests.support.clock import START
 from tests.support.rule_contract import bare_parameters
+from tests.support.rule_versions import COORDINATOR, FIRST, ORGANISATION, record_of
 
-ORGANISATION: Final = OrganisationId(uuid.UUID(int=3))
-COORDINATOR: Final = PersonId(uuid.UUID(int=1))
-FIRST: Final = ConsensusRule(
-    id=RecordId(uuid.UUID(int=8)),
-    number=RuleVersionNumber(1),
-    organisation=ORGANISATION,
-    signed_by=COORDINATOR,
-    signed_at=START,
-    values=DEFAULT_RULE,
-)
 TAPIR: Final = SpeciesId(uuid.UUID(int=11))
 BY_HAND: Final = SpeciesId(uuid.UUID(int=12))
-
-
-def _record(version: ConsensusRule) -> Record:
-    return Record(
-        identifier=version.id,
-        type=ConsensusRule.record_type,
-        version=1,
-        author=version.signed_by,
-        key=KEY,
-        time=version.signed_at,
-        superseded_record=None,
-        body=version.body(),
-    )
 
 
 @given(
@@ -88,7 +61,7 @@ def test_a_version_s_body_reads_back_the_same_version_and_the_same_millionths(
     ).model_copy(update={"detector_blank_weight": millionths / MILLIONTHS + drift})
     version = ConsensusRule.create(ORGANISATION, COORDINATOR, START, FIRST, parameters)
 
-    read = read_version(_record(version))
+    read = read_version(record_of(version))
 
     assert read == (RuleVersionNumber(1), version)
     values = version.body()["values"]
@@ -103,7 +76,7 @@ def test_a_body_whose_detector_vote_holds_no_whole_millionths_reads_as_no_versio
     millionths: float,
 ) -> None:
     version = ConsensusRule.create(ORGANISATION, COORDINATOR, START, FIRST, bare_parameters())
-    record = _record(version)
+    record = record_of(version)
     given = record.body["values"]
     assert isinstance(given, dict)
     values = dict(given)

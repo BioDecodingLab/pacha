@@ -142,18 +142,24 @@ class AnsweredFields:
             FieldStates(connection).derive(self.row(sequence, role))
         return sequence
 
-    def held_batch(self, sequences: int, holders: Iterable[PersonId]) -> HeldBatch:
-        """Cut a batch that asks the species field, and let each holder take it.
+    def held_batch(
+        self,
+        sequences: int,
+        holders: Iterable[PersonId],
+        asked: Iterable[FieldRole] = (FieldRole.SPECIES,),
+    ) -> HeldBatch:
+        """Cut a batch that asks default fields of its sequences, and let each holder take it.
 
         Args:
             sequences: How many sequences it holds.
             holders: The annotators who take it.
+            asked: The default fields that it asks; the species alone by default.
 
         Returns:
             The batch.
         """
         offer = self.people.annotation_batch(
-            sequences=sequences, founded=(self.rule.field(FieldRole.SPECIES),)
+            sequences=sequences, founded=tuple(self.rule.field(role) for role in asked)
         )
         return self._taken(offer, holders)
 

@@ -57,11 +57,15 @@ _STAYS_OF_BATCH: Final = (
 # The rows of a track whose removal arrived stay out of the sequence's state, as the screen reads
 # it. A removal that waits is on its author's computer alone, so it hides nothing here until it
 # arrives (D-370, C52 of D-1079).
-_STATES_OF_SEQUENCE: Final = (
-    "SELECT s.field, s.state FROM field_of_a_sequence s WHERE s.sequence = ?"
+STATES_OF_SEQUENCE: Final = (
+    "SELECT s.id, s.field, s.state FROM field_of_a_sequence s WHERE s.sequence = ?"
     " AND NOT EXISTS (SELECT 1 FROM removal_record r"
     " WHERE r.removed = s.track AND r.arrived_at IS NOT NULL)"
 )
+"""Each row that decides whether a sequence is complete in a batch, with its field and its state.
+
+The rule page's preview reads the same rows, to tell which sequences a version would complete.
+"""
 
 
 def _recorded(connection: sqlite3.Connection, batch: BatchId) -> frozenset[ObservationFieldId]:
@@ -276,7 +280,7 @@ class CompleteSequences:
 
     def _states_of(self, sequence: SequenceId) -> dict[ObservationFieldId, list[FieldState]]:
         states: dict[ObservationFieldId, list[FieldState]] = {}
-        for field, state in self._connection.execute(_STATES_OF_SEQUENCE, (str(sequence),)):
+        for _, field, state in self._connection.execute(STATES_OF_SEQUENCE, (str(sequence),)):
             states.setdefault(ObservationFieldId(uuid.UUID(str(field))), []).append(
                 FieldState(str(state))
             )

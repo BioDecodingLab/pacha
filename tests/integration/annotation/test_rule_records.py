@@ -24,7 +24,6 @@ from pacha.annotation.errors import ParameterOutsideRange
 from pacha.annotation.field_rules import wording_of
 from pacha.annotation.rule_records import ConsensusRuleHandler, RuleReads, read_version
 from pacha.shared_kernel.dtos import (
-    AcceptedRank,
     NumberFieldLimits,
     RestrictedFieldAgreement,
     SpeciesThreat,
@@ -51,26 +50,14 @@ _RULE_ROWS: Final = (
     "SELECT * FROM group_consensus_setting ORDER BY id",
     "SELECT * FROM species_consensus_setting ORDER BY id",
     "SELECT * FROM threat_category_proposal ORDER BY id",
-    "SELECT id, sensitive FROM species ORDER BY id",
+    "SELECT * FROM species_group ORDER BY id",
+    "SELECT * FROM species_in_group ORDER BY consensus_rule, species",
+    'SELECT id, sensitive, "group" FROM species ORDER BY id',
 )
-# The rows that the scene writes by hand, since no merged task writes them from records.
-_SEEDED: Final = ("species_group",)
 
 
 def _rows(world: PartitionWorld) -> list[list[tuple[object, ...]]]:
     return [world.rows(statement) for statement in _RULE_ROWS]
-
-
-def _copy_seeds(scene: RuleScene, target: PartitionWorld) -> None:
-    # The species comes to the other computer as its value's record, which the test lands there.
-    source = scene.world.own.connection
-    with target.own.transaction() as connection:
-        for table in _SEEDED:
-            query = f"SELECT * FROM {table}"  # noqa: S608  # The names come from _SEEDED.
-            for row in source.execute(query).fetchall():
-                marks = ", ".join("?" * len(row))
-                insert = f"INSERT INTO {table} VALUES ({marks})"  # noqa: S608  # The table is a constant.
-                connection.execute(insert, row)
 
 
 def test_the_first_change_counts_at_arrival_and_another_computer_derives_its_rows(
@@ -82,7 +69,6 @@ def test_the_first_change_counts_at_arrival_and_another_computer_derives_its_row
         PartitionWorld.open(tmp_path / "replay") as fresh,
     ):
         scene = RuleScene.found(world)
-        _copy_seeds(scene, fresh)
         first = scene.sign(minimum_agreeing_people=4)
         rival = scene.sign(minimum_agreeing_people=2)
         waiting = world.rows("SELECT number, organisation_ruled IS NOT NULL FROM consensus_rule")
@@ -91,6 +77,7 @@ def test_the_first_change_counts_at_arrival_and_another_computer_derives_its_row
 
         world.arrive(first, rival)
         fresh.arrive(scene.founding)
+        scene.hold_group_in(fresh)
         fresh.arrive_in_one_file(scene.species_record, scene.proposal_record)
         fresh.arrive(first, rival)
 
@@ -119,7 +106,6 @@ def test_a_replay_after_an_earlier_change_lands_late_gives_another_computer_s_ro
         PartitionWorld.open(tmp_path / "fresh") as fresh,
     ):
         scene = RuleScene.found(world)
-        _copy_seeds(scene, fresh)
         taking = scene.sign(minimum_agreeing_people=4)
         earlier = scene.sign(minimum_agreeing_people=2, accepted_proposals=frozenset())
         world.history.land(arrival(taking, 10))
@@ -153,7 +139,6 @@ def test_a_replay_gives_the_proposal_to_an_earlier_change_that_takes_it_in_too(
         PartitionWorld.open(tmp_path / "fresh") as fresh,
     ):
         scene = RuleScene.found(world)
-        _copy_seeds(scene, fresh)
         taking = scene.sign(minimum_agreeing_people=4)
         earlier = scene.sign(minimum_agreeing_people=2)
         world.history.land(arrival(taking, 10))
@@ -186,7 +171,6 @@ def test_a_replay_that_stops_counting_a_version_returns_its_proposal_and_its_spe
     ):
         scene = RuleScene.found(world)
         agouti, value = scene.species_value("Dasyprocta inventa")
-        _copy_seeds(scene, fresh)
         listed = SpeciesThreat(
             species=agouti, iucn=ThreatCategory.VULNERABLE, national=None, sensitive=True
         )
@@ -548,7 +532,7 @@ def test_the_version_in_force_reads_back_as_its_record_gives_it(tmp_path: Path) 
             restricted_field_agreements=(
                 RestrictedFieldAgreement(field=scene.field(FieldRole.SEX), agreeing_answers=3),
             ),
-            accepted_ranks=(AcceptedRank(species_group=scene.group, rank=TaxonRank.SPECIES),),
+            accepted_ranks=(scene.accepted(TaxonRank.SPECIES),),
             threat_categories=(
                 SpeciesThreat(
                     species=scene.species,

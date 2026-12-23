@@ -89,11 +89,7 @@ class CalibrationScene:
         world.people.give(annotator, Role.ANNOTATOR)
         if not world.rows("SELECT 1 FROM species WHERE id = ?", str(rules.species)):
             rules.add_species_row(rules.species, "Cuniculus inventus")
-        with world.own.transaction() as connection:
-            connection.execute(
-                'UPDATE species SET "group" = ? WHERE id = ?',
-                (str(rules.group), str(rules.species)),
-            )
+        rules.place(rules.species)
         sex = rules.field(FieldRole.SEX)
         values = [
             FieldValueId(uuid.UUID(str(value)))
@@ -421,8 +417,6 @@ def calibration_of(
     Returns:
         Its record, which waits for its arrival.
     """
-    rule = RuleReads(scene.world.own.connection).in_force(scene.world.people.organisation)
-    assert rule is not None
     weighed = scene.rules.field(field_role)
     values = domain.CalibrationValues(
         field_reliabilities=tuple(
@@ -437,15 +431,33 @@ def calibration_of(
             for person in people
         )
     )
-    signed = scene.world.clock.now()
+    return signed_calibration(scene.rules, values, replaced)
+
+
+def signed_calibration(
+    rules: RuleScene, values: domain.CalibrationValues, replaced: CalibrationId | None = None
+) -> Record:
+    """Sign a calibration with the given values under the version in force, outside the service.
+
+    Args:
+        rules: The founded organisation, whose coordinator signs it.
+        values: The figures of the calibration.
+        replaced: The calibration it replaces.
+
+    Returns:
+        Its record, which waits for its arrival.
+    """
+    world = rules.world
+    rule = RuleReads(world.own.connection).in_force(world.people.organisation)
+    assert rule is not None
     calibration = domain.Calibration.create(
-        rule, scene.rules.coordinator, signed, replaced, None, values
+        rule, rules.coordinator, world.clock.now(), replaced, None, values
     )
     return make_record(
-        scene.world.clock,
+        world.clock,
         record_type="Calibration",
         version=1,
-        author=scene.rules.coordinator,
-        key=scene.world.key,
+        author=rules.coordinator,
+        key=world.key,
         body=calibration.body(),
     )
