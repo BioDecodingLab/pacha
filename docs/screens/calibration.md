@@ -41,6 +41,8 @@ The rule page calls `useCalibrationSection` (`window/src/renderer/screens/calibr
 | `decline_calibration` | At «Mantener los valores» | V3 |
 | `get_validation_report` | At «Ver el informe de validación» | V2 |
 
+The calibration takes the names of the observation fields and of their values from the rule page, which reads them with `list_observation_fields` and `get_observation_field`. A field or a value that neither read names shows the last four characters of its identifier.
+
 The audit's values stay hidden until `open_field_answers` succeeds. A field whose values she saw never reaches her review batches or random checks ([D-782](../decisions.md#phase-2-requirements-september-to-november-2026)). The saved page says so only to a coordinator who is also an expert or a specialist, and only once that record stands.
 
 A newer version moves the rule page onto it, with her unsigned edits, so that the audit line is that of the version that computed the values. The page does not move while a change that she signed waits for the cloud store. The report names no version, so the page reads the rule in force each time the report opens.
@@ -118,8 +120,6 @@ The following points need a read that no operation gives yet:
 - the values of the counted calibration, and the number of confirmed fields;
 - the value that the rule decided on an audited field, which UC-47 main.2 puts in its sentence ([D-716](../decisions.md#phase-2-requirements-september-to-november-2026));
 - the counts behind each score, and the names of the people who receive the disagreements or are told.
-
-The names of the observation fields also wait for the two reads of [task Q-A9](https://github.com/BioDecodingLab/pacha/issues/197). Until then a field shows the last four characters of its identifier.
 
 ## Tests
 

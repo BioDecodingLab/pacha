@@ -464,8 +464,6 @@ At the end, each member's computer must give the same digest as the founder's fo
 | Models and datasets | `classification_owed`, `fill_owed` | Each computer lists the work that it still owes the models. |
 | Desktop shell | `background_task`, `notice`, `progress_record`, `task_works_on` | The background work and the notices belong to one computer ([D-1059](decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). |
 
-The coordinator's queries `list_observation_fields` and `get_observation_field_by_name` answer 501 until their task builds them. The test therefore reads the identifiers of the default field «Tipo de observación» through the read-only view of the founder's file.
-
 ## Real data stays outside the repository
 
 The repository holds invented test data only. The organisation's camera cards, field-register form, script and spreadsheet sit in a private folder outside the repository, and nothing from it is committed, quoted or copied into a test file ([D-1107](decisions.md#repository-release-and-documents)).

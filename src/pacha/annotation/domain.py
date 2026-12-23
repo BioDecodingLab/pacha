@@ -35,6 +35,7 @@ from pacha.annotation.field_rules import (
     definition_of,
     finest_group,
     groups_of,
+    holds_name,
     is_given,
     most_threatened,
     rank_of,
@@ -47,6 +48,7 @@ from pacha.annotation.rule_reading import changes as changed_values
 from pacha.annotation.rule_reading import describe_parameters, parameters_of, setting_changes
 from pacha.annotation.sequence_fields import field_identifier
 from pacha.annotation.species_groups import NO_GROUPS, SpeciesGroup, SpeciesGroups
+from pacha.annotation.versions import normal_wording
 from pacha.shared_kernel import dtos
 from pacha.shared_kernel.dtos import (
     AnimalToIdentify,
@@ -117,13 +119,14 @@ from pacha.shared_kernel.dtos import (
     IndividualView,
     LastAnswer,
     LeftOutGroup,
+    LocalisedText,
     LockConflict,
     MergeEntry,
     MergeRefusal,
     MessageDraft,
     NameHolder,
     NumberFieldLimits,
-    ObservationFieldChange,
+    NumberRange,
     ObservationFieldDraft,
     ObservationFieldListItem,
     ObservationFieldView,
@@ -143,7 +146,6 @@ from pacha.shared_kernel.dtos import (
     ProposalView,
     ProposedBatch,
     ReferencePhotoView,
-    RemovalSummary,
     RestrictedFieldAgreement,
     ReturnWarning,
     ReviewAssignmentSummary,
@@ -161,6 +163,7 @@ from pacha.shared_kernel.dtos import (
     TargetFieldOffer,
     TextChange,
     ThreatCategoryProposalView,
+    ThreatProposal,
     TrackStretch,
     TrackView,
     UnsavedWork,
@@ -220,6 +223,7 @@ from pacha.shared_kernel.enumerations import (
     ThreatList,
     TrackKind,
     TrackOrigin,
+    ValueStatus,
 )
 from pacha.shared_kernel.errors import InvalidInputError, UnknownIdentifierError
 from pacha.shared_kernel.identifiers import (
@@ -3559,6 +3563,44 @@ class AnswerBlanking:
         return {"blanked": True, "answer": str(self.answer), "field": str(self.field)}
 
 
+@dataclass(frozen=True, slots=True)
+class FieldSurroundings:
+    """What a field's page shows that the field itself does not hold.
+
+    Attributes:
+        depends_on: The names of the fields it depends on.
+        number_range: The range of a number field in the rule in force, or None.
+        tolerance: The tolerance of a number field in the rule in force, or None.
+        earlier_names: The names that each value held before, oldest first; a value that kept
+            its name has no entry.
+        scientific_names: The scientific name of each species among the values.
+    """
+
+    depends_on: tuple[str, ...]
+    number_range: NumberRange | None
+    tolerance: float | None
+    earlier_names: Mapping[FieldValueId, tuple[str, ...]]
+    scientific_names: Mapping[FieldValueId, str]
+
+
+def _localised(translations: Mapping[InterfaceLanguage, str]) -> tuple[LocalisedText, ...]:
+    # The order of the languages is fixed, so two computers give one page for one record.
+    return tuple(
+        LocalisedText(language=language, text=text)
+        for language, text in sorted(translations.items())
+    )
+
+
+def _asked_order(value: "FieldValue") -> tuple[bool, int, str]:
+    # The values marked to be seen first come before the others, each group in the order of the
+    # field's list (UC-43 V4).
+    return (not value.shown_first, value.position, str(value.id))
+
+
+def _holding_order(value: "FieldValue") -> tuple[bool, bool, int]:
+    return (bool(value.replaced_by), value.retired, value.position)
+
+
 @dataclass(frozen=True, kw_only=True)
 # pylint: disable-next=too-many-public-methods,too-many-instance-attributes  # The design gives each method; D-580's versions and the derived reads add attributes.
 class ObservationField:
@@ -3784,25 +3826,6 @@ class ObservationField:
             groups={each.rank: groups[each.key] for each in named if each.key in groups},
         )
 
-    def circle_through(self, depends_on: set[ObservationFieldId]) -> "list[ObservationField]":
-        """Derived query: computes its answer from stored data and changes nothing.
-
-        Steps that call it: list_dependency_circle 3. The walk that update_observation_field
-        needs lives in ``field_rules.dependency_circle``, since a field holds only the
-        identifiers of its neighbours.
-        """
-        raise NotImplementedError
-
-    def get_dependents(self) -> "set[ObservationField]":
-        """Basic query: returns stored data and changes nothing.
-
-        Steps that call it: restrict_observation_field 4 and list_dependent_fields 3. The checks
-        that update_observation_field and delete_observation_field make read the current
-        dependents through ``FieldReads.current_dependents``, since a field holds only the
-        identifiers of its dependents.
-        """
-        raise NotImplementedError
-
     def has_changed_since(self, version: RecordId) -> bool:
         """Tell whether someone saved the field after the version that a person read.
 
@@ -4016,8 +4039,11 @@ class ObservationField:
         """Derived query: computes its answer from stored data and changes nothing.
 
         Steps that call it: restrict_observation_field 3 and get_restriction_impact 3.
+
+        Returns:
+            The answers to the field on this computer, without the models' proposals (UC-43 E8).
         """
-        raise NotImplementedError
+        return self.answers
 
     def change_readers(self, readers: FieldReaders, *, made_at: dt.datetime) -> "ObservationField":
         """Make the next version of the field, which the given readers may read and answer.
@@ -4059,40 +4085,139 @@ class ObservationField:
             for answer in answers
         ]
 
-    def summarise(self, member: PersonId) -> ObservationFieldListItem:
-        """Delegated step: carries out part of an operation on the data this object holds.
+    def summarise(self, *, hidden: bool) -> ObservationFieldListItem:
+        """Give the field's line in the listing, with its current and retired values counted.
+
+        A person whom the field's mark does not admit gets no count of its values, since a
+        restricted field shows her only as hidden (UC-43 end state, D-360, D-955).
 
         Steps that call it: list_observation_fields 4.
-        """
-        raise NotImplementedError
 
-    def describe(self, *, hid: bool) -> ObservationFieldView:
-        """Delegated step: carries out part of an operation on the data this object holds.
+        Args:
+            hidden: Whether the field's mark does not admit the person who lists.
+
+        Returns:
+            The line.
+        """
+        retired = sum(value.retired for value in self.values)
+        return ObservationFieldListItem(
+            field=self.id,
+            name=self.name.original,
+            hidden=hidden,
+            current_values=None if hidden else len(self.values) - retired,
+            retired_values=None if hidden else retired,
+        )
+
+    def describe(self, *, hid: bool, around: "FieldSurroundings") -> ObservationFieldView:
+        """Give the field's page: its attributes, its values and what surrounds it.
+
+        A person whom the field's mark does not admit gets its names, its dependencies and the
+        mark, and nothing of its values or their counts (UC-43 Retrieve, D-955).
 
         Steps that call it: get_observation_field 4 and get_observation_field_by_name 4.
-        """
-        raise NotImplementedError
 
-    def as_asked(self, changes: ObservationFieldChange) -> FieldAsAsked:
-        """Delegated step: carries out part of an operation on the data this object holds.
+        Args:
+            hid: Whether the field's mark does not admit the person.
+            around: What the page shows that the field itself does not hold.
+
+        Returns:
+            The page. The values that annotators see first come first (UC-43 V4).
+        """
+        number = self if isinstance(self, NumberField) else None
+        shown = sorted(self.values, key=_asked_order)
+        return ObservationFieldView(
+            field=self.id,
+            name=self.name.original,
+            hidden=hid,
+            name_translations=_localised(self.name.translations),
+            description=(None if hid or self.description is None else self.description.original),
+            kind=None if hid else self.kind,
+            several_values=None if hid else self.several_values,
+            answer_granularity=None if hid else self.answer_granularity,
+            unit=None if hid or number is None else number.unit,
+            range=None if hid else around.number_range,
+            tolerance=None if hid else around.tolerance,
+            depends_on=tuple(sorted(around.depends_on)),
+            retired=None if hid else self.retired,
+            fixed=self.fixed,
+            readers=None if hid else self.readers,
+            values=()
+            if hid
+            else tuple(
+                value.to_view(
+                    earlier_names=around.earlier_names.get(value.id, ()),
+                    scientific_name=around.scientific_names.get(value.id),
+                )
+                for value in shown
+            ),
+        )
+
+    def as_asked(self, name: MultilingualText, changed: "tuple[FieldValue, ...]") -> FieldAsAsked:
+        """Give the field as annotators will be asked it after a change that nothing saved.
 
         Steps that call it: get_field_as_asked 3.
-        """
-        raise NotImplementedError
 
-    def holder_of(self, name: MultilingualText) -> NameHolder:
-        """Delegated step: carries out part of an operation on the data this object holds.
+        Args:
+            name: The field's name after the change.
+            changed: The versions of values that the change would make, added ones included.
+
+        Returns:
+            The name and the values that are not retired, those seen first before the others.
+        """
+        latest = {value.id: value for value in (*self.values, *changed)}
+        offered = sorted((each for each in latest.values() if not each.retired), key=_asked_order)
+        return FieldAsAsked(name=name.original, values=tuple(each.to_asked() for each in offered))
+
+    def holder_of(
+        self,
+        names: frozenset[str],
+        *,
+        worked_on: ObservationFieldId | None,
+        scientific_names: Mapping[FieldValueId, str],
+    ) -> NameHolder | None:
+        """Say whether the field or one of its values holds a name (UC-43 E1, I-72).
+
+        The field's own name does not count against the field that the person works on, since a
+        field's name clashes with other fields only. A value that a merge or a split replaced
+        comes after one that stands, so the value that holds the name today answers first.
 
         Steps that call it: get_name_holder 3.
+
+        Args:
+            names: The compared forms of the name (``field_rules.names_of``).
+            worked_on: The field that the person works on, or None for a new field.
+            scientific_names: The scientific name of each species among the values.
+
+        Returns:
+            The holder, or None when neither the field nor a value holds the name.
         """
-        raise NotImplementedError
+        if self.id != worked_on and holds_name(self.name, names):
+            return NameHolder(field=self.name.original, value=None, retired=self.retired)
+        for value in sorted(self.values, key=_holding_order):
+            scientific = scientific_names.get(value.id)
+            if holds_name(value.name, names) or (
+                scientific is not None and normal_wording(scientific) in names
+            ):
+                return NameHolder(
+                    field=self.name.original, value=value.name.original, retired=value.retired
+                )
+        return None
 
     def count_answers_to_move(self, readers: FieldReaders) -> int:
-        """Derived query: computes its answer from stored data and changes nothing.
+        """Count the answers that new readers would place in another folder (UC-43 V7, D-955).
+
+        Each of the three sets of readers has a folder of its own, so a change of readers moves
+        every answer of the field, and the same readers move none.
 
         Steps that call it: get_answers_to_move 3.
+
+        Args:
+            readers: The readers after the change; every member for a lifted mark.
+
+        Returns:
+            The number of answers.
         """
-        raise NotImplementedError
+        return 0 if readers is self.readers else self.answers
 
     def offer(self) -> TargetFieldOffer:
         """Delegated query: answers from the data this object holds, changing nothing.
@@ -4348,33 +4473,52 @@ class FieldValue:
             made_at=made_at,
         )
 
-    def get_retired(self) -> bool:
-        """Basic query: returns stored data and changes nothing.
+    def to_view(
+        self, *, earlier_names: tuple[str, ...], scientific_name: str | None
+    ) -> FieldValueView:
+        """Give the value as its field's page shows it.
 
-        Steps that call it: list_observation_fields 4.1.
+        Steps that call it: get_observation_field 4.1, get_observation_field_by_name 4.1 and
+        get_value_change_result 3.
+
+        Args:
+            earlier_names: The names that it held before, oldest first (D-580).
+            scientific_name: Its scientific name when it is a species.
+
+        Returns:
+            The view, with the definition in the original language first.
         """
-        raise NotImplementedError
-
-    def to_view(self) -> FieldValueView:
-        """Delegated query: answers from the data this object holds, changing nothing.
-
-        Steps that call it: get_observation_field 4.1 and get_observation_field_by_name 4.1.
-        """
-        raise NotImplementedError
+        definitions: tuple[LocalisedText, ...] = ()
+        if self.definition is not None:
+            original = LocalisedText(
+                language=self.definition.original_language, text=self.definition.original
+            )
+            definitions = (original, *_localised(self.definition.translations))
+        return FieldValueView(
+            value=self.id,
+            name=self.name.original,
+            earlier_names=earlier_names,
+            name_translations=_localised(self.name.translations),
+            definitions=definitions,
+            scientific_name=scientific_name,
+            camtrap_term=self.camtrap_term,
+            status=ValueStatus.RETIRED if self.retired else ValueStatus.CURRENT,
+            shown_first=self.shown_first,
+            answers=self.answers,
+        )
 
     def to_asked(self) -> ValueAsAsked:
-        """Delegated query: answers from the data this object holds, changing nothing.
+        """Give the value as an annotator is asked it, with its one-line definition (D-808).
 
         Steps that call it: get_field_as_asked 3.1.
-        """
-        raise NotImplementedError
 
-    def get_name(self) -> MultilingualText:
-        """Basic query: returns stored data and changes nothing.
-
-        Steps that call it: get_name_holder 3.1.
+        Returns:
+            Its name and definition in their original language.
         """
-        raise NotImplementedError
+        return ValueAsAsked(
+            name=self.name.original,
+            definition=None if self.definition is None else self.definition.original,
+        )
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -9151,12 +9295,30 @@ class ValueImport:
     incomplete_rows: tuple[RefusedRow, ...]
     proposals: frozenset[ThreatCategoryProposalId]
 
-    def summarise(self) -> ValueImportResult:
-        """Delegated step: carries out part of an operation on the data this object holds.
+    def summarise(
+        self,
+        value_names: Mapping[FieldValueId, str],
+        threats: tuple[ThreatProposal, ...],
+    ) -> ValueImportResult:
+        """Give what the person reads after a list or a table (UC-43 V2.2).
+
+        A row that lacked a cell is in neither list, since the contract's result names the
+        rows refused as already in use alone.
 
         Steps that call it: get_value_import_result 3.
+
+        Args:
+            value_names: The name of each value of the field.
+            threats: The threat categories of the proposals that the table made.
+
+        Returns:
+            The names added, in the order of the field's list, and those refused.
         """
-        raise NotImplementedError
+        return ValueImportResult(
+            added=tuple(name for value, name in value_names.items() if value in self.added_values),
+            refused=tuple(sorted(self.refused_names)),
+            threat_proposals=threats,
+        )
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -10370,13 +10532,6 @@ class RemovalRecord:
             return {"removed": str(self.removed)}
         return {"removed": str(self.removed), "act": str(self.act)}
 
-    def summarise(self) -> RemovalSummary:
-        """Delegated step: carries out part of an operation on the data this object holds.
-
-        Steps that call it: get_removal_summary 3.
-        """
-        raise NotImplementedError
-
 
 @dataclass(frozen=True, kw_only=True)
 class GroupReliability(Reliability):
@@ -11383,6 +11538,7 @@ class NumberFieldSetting:
         }
 
 
+@dataclass(frozen=True, kw_only=True)
 class ValueChange:
     """The last split or merge of the values of a field.
 
@@ -11393,12 +11549,25 @@ class ValueChange:
     replaced_values: frozenset[FieldValueId]
     replacing_values: frozenset[FieldValueId]
 
-    def summarise(self) -> ValueChangeResult:
-        """Delegated step: carries out part of an operation on the data this object holds.
+    def summarise(self, views: Mapping[FieldValueId, FieldValueView]) -> ValueChangeResult:
+        """Show the values that the split or merge retired and those that replace them.
 
         Steps that call it: get_value_change_result 3.
+
+        Args:
+            views: The view of each value of the field, in the order of the field's list.
+
+        Returns:
+            The retired values and the new ones, each in that order.
         """
-        raise NotImplementedError
+        return ValueChangeResult(
+            old_values=tuple(
+                view for value, view in views.items() if value in self.replaced_values
+            ),
+            new_values=tuple(
+                view for value, view in views.items() if value in self.replacing_values
+            ),
+        )
 
 
 class DrawingWeight:

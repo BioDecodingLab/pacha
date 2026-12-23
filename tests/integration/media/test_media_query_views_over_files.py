@@ -26,14 +26,17 @@ from pacha.shared_kernel.identifiers import (
     MessageId,
     SequenceId,
 )
+from pacha.shared_kernel.services import OUTBOX_FILE
 from pacha.shared_kernel.views import (
     BatchView,
+    BlankingView,
     DatasetVersionView,
     DeploymentView,
     FieldOfASequenceView,
     InferenceRun,
     InferenceRunView,
     MessageView,
+    OwnerFile,
     SurveyView,
 )
 from tests.support.module_files import ModuleFiles
@@ -76,6 +79,9 @@ def _views(
         DatasetVersionView(models),
         runs or InferenceRunView(models),
         MessageView(annotation),
+        BlankingView(
+            files.owner_file(Module.SYNCHRONISATION), OwnerFile(files.folder / OUTBOX_FILE)
+        ),
     )
 
 

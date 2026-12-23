@@ -13,6 +13,7 @@ from pacha.annotation.adapters import (
     OwnerViews,
     PartitionViews,
 )
+from pacha.annotation.field_use_views import FieldUseViews
 from pacha.annotation.service import Annotation
 from pacha.local_api.composed_module import ComposedModule
 from pacha.local_api.handing_outbox import HandingOutbox
@@ -39,6 +40,9 @@ def annotation_wiring(parts: ComposedModule) -> Annotation:
         key=parts.key,
         reads=PartitionViews(parts.own, OwnerViews.in_folder(parts.folder)),
         consult=ConsultViews(parts.own, OwnerViews.in_folder(parts.folder)),
+        # UC-43's warnings read the current models and the dataset versions from Models' file and
+        # the packages from Publication's, each opened read-only (D-1038, D-1057).
+        field_uses=FieldUseViews.in_folder(parts.folder),
         # A lock's marks live in the coordinators' folder of the store that the exchange reaches
         # (D-904, D-354), so a computer of no organisation answers that the store is unavailable.
         heartbeats=LockMarkFiles(parts.exchange.cloud, parts.exchange.folders),

@@ -53,9 +53,10 @@ def _names(scene: FieldScene, field: str) -> list[str]:
 
 
 def _last_import(scene: FieldScene, field: str, member: PersonId = EXPERT) -> ValueImport:
-    # The private query stands in for get_value_import_result, which task Q-A9 builds (UC-43 V2.2).
+    # get_value_import_result gives names and categories, while these tests compare the
+    # identifiers that the command kept, so they read the private query behind it (UC-43 V2.2).
     service = scene.world.service
-    return service._find_last_import(member, scene.field_named(field))  # noqa: SLF001  # pylint: disable=protected-access  # Stands in for Q-A9.
+    return service._find_last_import(member, scene.field_named(field))  # noqa: SLF001  # pylint: disable=protected-access  # The kept identifiers.
 
 
 # The figures of UC-43 V2.
@@ -484,7 +485,10 @@ def test_a_list_table_that_gives_families_adds_its_values_and_writes_no_group(
 
 
 def test_no_import_is_on_record_before_the_person_gives_a_table(tmp_path: Path) -> None:
-    with FieldScene.open(tmp_path) as scene, pytest.raises(ValueError, match="added no list"):
+    with (
+        FieldScene.open(tmp_path) as scene,
+        pytest.raises(UnknownIdentifierError, match="added no list"),
+    ):
         _last_import(scene, _SPECIES)
 
 

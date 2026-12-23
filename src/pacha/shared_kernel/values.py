@@ -436,11 +436,16 @@ class CorrectionRow(FrozenModel):
 
 
 class DatasetVersionReading(FrozenModel):
-    """The class diagrams name this type without its fields.
+    """A dataset version as the warning before a restriction names it (UC-43 E8).
 
-    The kernel holds it because a view or two modules use it. The task that first needs its fields
-    gives them.
+    The class diagrams name this type without its fields, so get_restriction_impact, which reads
+    them first, gives them.
+
+    Attributes:
+        name: The version's name.
     """
+
+    name: str
 
 
 class DeploymentScope(FrozenModel):
@@ -468,11 +473,16 @@ class HardwareFigures(FrozenModel):
 
 
 class PackageReading(FrozenModel):
-    """The class diagrams name this type without its fields.
+    """A published package as the warning before a restriction names it (UC-43 E8).
 
-    The kernel holds it because a view or two modules use it. The task that first needs its fields
-    gives them.
+    The class diagrams name this type without its fields, so get_restriction_impact, which reads
+    them first, gives them.
+
+    Attributes:
+        name: The package's title and version number, as in «Monitoreo 1.0».
     """
+
+    name: str
 
 
 class PersonReading(FrozenModel):

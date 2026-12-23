@@ -12,7 +12,6 @@ import csv
 import datetime as dt
 import hashlib
 import time
-import uuid
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -37,7 +36,6 @@ from pacha.shared_kernel.identifiers import (
 )
 from pacha.shared_kernel.records import new_record_id
 from pacha.shared_kernel.values import Fingerprint
-from pacha.shared_kernel.views import OwnerFile
 from tests.support.field_register import camera_details, new_deployment, new_visit
 from tests.support.media_world import jpeg, plain_confirmation
 from tests.support.organisation_members import (
@@ -301,20 +299,14 @@ def _open_the_uploaded_photos(
 
 
 def _observation_type(founder: Member) -> _Field:
-    """Read the default field «Tipo de observación» and its values from the founder's file.
-
-    ``list_observation_fields`` and ``get_observation_field_by_name`` answer 501 until their
-    task builds them, and no built operation names a field to a coordinator. The journey reads
-    the two identifiers through the module's read-only view and writes nothing.
-    """
-    annotation = OwnerFile.of(founder.computer.folder, Module.ANNOTATION)
-    ((field,),) = annotation.rows(
-        "SELECT id FROM observation_field WHERE camtrap_column = 'observationType'"
+    """Read the default field «Tipo de observación» and its values, as the founder's screen does."""
+    page = founder.call(
+        "get_observation_field_by_name", member=founder.person, name="Tipo de observación"
     )
-    values = annotation.rows("SELECT camtrap_term, id FROM field_value WHERE field = ?", (field,))
+    assert isinstance(page, dtos.ObservationFieldView)
     return _Field(
-        ObservationFieldId(uuid.UUID(str(field))),
-        {str(term): str(value) for term, value in values},
+        page.field,
+        {each.camtrap_term: str(each.value) for each in page.values if each.camtrap_term},
     )
 
 

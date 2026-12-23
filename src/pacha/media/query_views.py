@@ -1,7 +1,8 @@
 """The adapter that gives Media's queries what other modules hold, through their views.
 
 Annotation owns the fields and the batches, Models and datasets the dataset versions and the runs
-of the models, and the Field register the surveys and the deployments. Each module's file is
+of the models, the Field register the surveys and the deployments, and Synchronisation and
+membership the arrived records. Each module's file is
 private to it, so Media reads their data only through the read-only views that the module's design
 names (D-1038, D-1057). The name of a run also reads the labels of its cards in Media's own file.
 When the owner of a view writes its body, the query that depends on it answers with no change here
@@ -23,12 +24,14 @@ from pacha.shared_kernel.identifiers import (
     FieldOfASequenceId,
     MediaId,
     MessageId,
+    ObservationFieldId,
     PersonId,
     SequenceId,
     SurveyId,
 )
 from pacha.shared_kernel.views import (
     BatchView,
+    BlankingView,
     DatasetVersionView,
     DeploymentView,
     FieldOfASequenceView,
@@ -53,8 +56,9 @@ class MediaQueryViews:  # pylint: disable=too-many-instance-attributes  # One vi
         versions: DatasetVersionView,
         runs: InferenceRunView,
         messages: MessageView,
+        blanking: BlankingView,
     ) -> None:
-        """Keep Media's own file and the seven views that answer.
+        """Keep Media's own file and the eight views that answer.
 
         Args:
             own: Media's own file, which holds the label of each card.
@@ -65,6 +69,8 @@ class MediaQueryViews:  # pylint: disable=too-many-instance-attributes  # One vi
             versions: The view of Models and datasets' dataset versions.
             runs: The view of Models and datasets' runs of the models.
             messages: Annotation's view of the messages of the conversations.
+            blanking: The view of the acts that blanked answers, which Synchronisation and
+                membership holds.
         """
         self._own = own
         self._fields = fields
@@ -74,6 +80,7 @@ class MediaQueryViews:  # pylint: disable=too-many-instance-attributes  # One vi
         self._versions = versions
         self._runs = runs
         self._messages = messages
+        self._blanking = blanking
 
     def message_erased_at(self, message: MessageId) -> dt.datetime:
         """Give the moment a coordinator erased a message's text, from Annotation's view.
@@ -203,6 +210,10 @@ class MediaQueryViews:  # pylint: disable=too-many-instance-attributes  # One vi
             self._run_name(run)
             for run in self._runs.reading_on_this_computer(set(media), this_computer)
         )
+
+    def get_blanking_time(self, field: ObservationFieldId) -> dt.datetime:
+        """Give the time of the last act that blanked answers of a field (UC-43 E8.3)."""
+        return self._blanking.get_blanking_time(field)
 
     def _run_name(self, run: InferenceRun) -> str:
         """Name a run by what it covered, as the report on inference runs does (D-856).

@@ -28,9 +28,11 @@ from pacha.media.ports import MediaPorts
 from pacha.media.query_views import MediaQueryViews
 from pacha.media.service import MediaService
 from pacha.shared_kernel.files import Module
+from pacha.shared_kernel.services import OUTBOX_FILE
 from pacha.shared_kernel.views import (
     AssignmentView,
     BatchView,
+    BlankingView,
     ComputerView,
     DatasetVersionView,
     DeploymentView,
@@ -125,6 +127,10 @@ def media_wiring(parts: ComposedModule) -> MediaService:
             DatasetVersionView(OwnerFile.of(parts.folder, Module.MODELS)),
             InferenceRunView(OwnerFile.of(parts.folder, Module.MODELS)),
             MessageView(OwnerFile.of(parts.folder, Module.ANNOTATION)),
+            BlankingView(
+                OwnerFile.of(parts.folder, Module.SYNCHRONISATION),
+                OwnerFile(parts.folder / OUTBOX_FILE),
+            ),
         ),
     )
     _add_starts(parts, ports, cloud)

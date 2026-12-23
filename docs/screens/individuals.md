@@ -20,7 +20,7 @@ The following table defines each term that this page relies on, with one example
 
 ## The screen finds its species through the species field
 
-No operation lists the species identified individually, so the screen reads them in two steps. First, it takes every current value of the species field from `list_observation_fields` and `get_observation_field`. Second, it drops each value that `list_characteristics` refuses as unknown, which it does for a species that is not identified individually. The core does not yet answer the field reads, which [task Q-A9](https://github.com/BioDecodingLab/pacha/issues/197) builds, so on a real core the screen says «Esta parte de PACHA todavía no está construida.».
+No operation lists the species identified individually, so the screen reads them in two steps. First, it takes every current value of the species field from `list_observation_fields` and `get_observation_field`. Second, it drops each value that `list_characteristics` refuses as unknown, which it does for a species that is not identified individually.
 
 The following table lists each operation with the moment of its call:
 
