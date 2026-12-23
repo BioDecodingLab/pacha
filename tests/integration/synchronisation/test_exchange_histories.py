@@ -4,17 +4,18 @@ Three computers of one founded organisation write records and exchange them thro
 cloud store that loses its connection halfway through a file, refuses writes, goes silent,
 hands out a file twice, holds a file back and gives it late, and receives altered copies. Files
 are also deleted, edited or stripped of their stamps in place, and a computer that holds the
-original uploads it again (D-267). The coordinator may revoke another computer's key. While no
-notary answers, the coordinator's computer, when online, witnesses the files that wait (D-908).
-When the faults end and each computer has exchanged a few more times, every computer holds the same
-records with the same verdicts in the same arrival order, nothing is lost and nothing counts twice
-(D-585, level 1; UC-10 E13 to E18).
+original uploads it again (D-267). The coordinator may revoke another computer's key or remove
+another person's role. While no notary answers, the coordinator's computer, when online,
+witnesses the files that wait (D-908). When the faults end and each computer has exchanged a few
+more times, every computer holds the same records with the same verdicts in the same arrival order,
+nothing is lost and nothing counts twice (D-585, level 1; UC-10 E9, E13 to E18).
 """
 
 import hashlib
 import tempfile
 from contextlib import ExitStack
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from hypothesis import settings
@@ -27,16 +28,19 @@ from pacha.synchronisation.act_check import MembershipCheck
 from pacha.synchronisation.exchange_store import FileState
 from pacha.synchronisation.file_parts import with_stamps
 from pacha.synchronisation.ports import CloudStoreFullError
+from tests.support.clock_episodes import SetClockError
 from tests.support.exchange_world import (
     SHARED,
     Computer,
     FixedCoordinators,
     HalfWritingStore,
-    SetClockError,
     World,
     world_in,
 )
 from tests.support.membership import found, grant, person_of, revoke, sign_up
+
+if TYPE_CHECKING:
+    from pacha.shared_kernel.identifiers import RecordId
 
 NAMES = ("iker", "nadia", "olga")
 TRIGGERS = [
@@ -67,7 +71,7 @@ def _signer_of(name: str) -> Ed25519Signer:
     return Ed25519Signer(Ed25519PrivateKey.from_private_bytes(seed))
 
 
-class ExchangeHistory(RuleBasedStateMachine):
+class ExchangeHistory(RuleBasedStateMachine):  # pylint: disable=too-many-instance-attributes  # Each kind of fault keeps what it did.
     """Writes, exchanges and faults in any order, then checks that the computers agree."""
 
     def __init__(self) -> None:
@@ -93,6 +97,7 @@ class ExchangeHistory(RuleBasedStateMachine):
             for name in NAMES
         }
         self._written: set[object] = set()
+        self._grants: dict[str, RecordId] = {}
         self._held: dict[str, bytes] = {}
         self._copied: dict[str, str] = {}
         self._edited: set[str] = set()
@@ -110,7 +115,8 @@ class ExchangeHistory(RuleBasedStateMachine):
         for name, computer in self._computers.items():
             if name != FOUNDER:
                 sign_up(computer)
-            grant(founder, computer.author, Role.ANNOTATOR, self._world.clock.now())
+            given = grant(founder, computer.author, Role.ANNOTATOR, self._world.clock.now())
+            self._grants[name] = given.identifier
         grant(founder, founder.author, Role.COORDINATOR, self._world.clock.now())
         for computer in self._computers.values():
             self.exchange(computer.name, SynchronisationTrigger.REQUEST)
@@ -240,6 +246,14 @@ class ExchangeHistory(RuleBasedStateMachine):
         revoke(self._computers[FOUNDER], self._computers[name].key)
         self.exchange(FOUNDER, SynchronisationTrigger.URGENT_ACT)
 
+    @rule(name=st.sampled_from(NAMES[1:]))
+    def remove_a_role(self, name: str) -> None:
+        """The coordinator removes a person's role; her later acts are kept without counting."""
+        author, now = self._computers[name].author, self._world.clock.now()
+        founder, given = self._computers[FOUNDER], self._grants[name]
+        grant(founder, author, Role.ANNOTATOR, now, removing=given)
+        self.exchange(FOUNDER, SynchronisationTrigger.URGENT_ACT)
+
     @invariant()
     def only_altered_copies_are_rejected(self) -> None:
         """A half-sent file is no rejected file: it has not arrived yet (D-590).
@@ -291,6 +305,15 @@ class ExchangeHistory(RuleBasedStateMachine):
         assert all(other == first for other in others), "the computers hold different records"
         answers = {record.identifier for _, record in first if record.type == "Answer"}
         assert answers == self._written, "a written record is missing or invented"
+        marks = [
+            set(
+                computer.own.connection.execute("SELECT id, coordinator_may_count FROM refused_act")
+            )
+            for computer in self._computers.values()
+        ]
+        # Files reach the computers in different orders, and the mark follows the arrivals alone
+        # (D-694).
+        assert all(marked == marks[0] for marked in marks), "a coordinator may count other acts"
         accepted = [
             {file.fingerprint for file in computer.store.files_in(FileState.ACCEPTED)}
             for computer in self._computers.values()

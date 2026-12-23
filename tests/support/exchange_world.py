@@ -56,7 +56,10 @@ from pacha.synchronisation.bundles import (
     BundleServices,
     Bundling,
 )
-from pacha.synchronisation.clock_rule import ClockEpisodes, MeasuredError
+from pacha.synchronisation.clock_rule import (
+    ClockErrorCheck,
+    ClockReminder,
+)
 from pacha.synchronisation.domain import LocalSettings, StampAnswer
 from pacha.synchronisation.exchange import Exchange
 from pacha.synchronisation.exchange_parts import FolderPlan, ThisComputer
@@ -89,7 +92,6 @@ from pacha.synchronisation.service import Collaborators, Synchronisation
 from pacha.synchronisation.subscriber import SynchronisationSubscriber
 from pacha.synchronisation.tables import open_own_file
 from pacha.synchronisation.witnesses import (
-    ClockErrorCheck,
     CoordinatorRoles,
     NotaryWatch,
     Witnessing,
@@ -639,8 +641,10 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
                 leaves them (UC-10 E12); None gives new files.
             coordinators: Who held the coordinator role, which decides whether a witness counts
                 (D-908); None counts no witness.
-            clock_error: The check of the computer's clock; with ``coordinators``, the computer
-                witnesses the files that wait for their stamps when its person is a coordinator.
+            clock_error: The check of the computer's clock; with ``notices``, each exchange
+                reminds the computer's person of a clock that is off. With ``coordinators``, the
+                computer witnesses the files that wait for their stamps when its person is a
+                coordinator.
             named_holders: Keys that the test adds to the chain of trust with their holders, as
                 a coordinator's countersignature would; None adds none (D-954).
             changes: The store's whole listings and lists of changes, which the computer's
@@ -798,6 +802,9 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
             listing=listing,
             third=None if moves is None else moves.third(own, self.cloud, outbox),
             mover=None if moves is None else moves.mover(own, outbox, RecordMaker(clock, key)),
+            reminder=None
+            if clock_error is None or notices is None
+            else ClockReminder(clock_error, notices),
         )
         made = Computer(
             name=name,
@@ -930,48 +937,6 @@ class NamedHolders(KeyHolders):
             Each key's holder.
         """
         return {**self.chain.holders(), **self.named}
-
-
-@dataclass
-class _KeptError:
-    """Keeps the last error in memory, as the module's file keeps it."""
-
-    error: dt.timedelta | None = None
-
-    def keep(self, error: dt.timedelta, measured_at: dt.datetime) -> None:
-        del measured_at  # The test reads only the error.
-        self.error = error
-
-    def last(self) -> dt.timedelta | None:
-        return self.error
-
-
-@dataclass
-class SetClockError(ClockErrorCheck):
-    """Gives the error of the computer's clock that a test sets, or no time at all.
-
-    Each check keeps the error through the module's own episodes (``ClockEpisodes``), so a test
-    sees one episode open and end as on a real computer.
-
-    Attributes:
-        error: The error that each check measures; None when no source answers.
-        clock: The clock that dates each check, which names its episode.
-    """
-
-    error: dt.timedelta | None = dt.timedelta(0)
-    clock: TrustedClock | None = None
-    episodes: ClockEpisodes = field(default_factory=lambda: ClockEpisodes(_KeptError()))
-
-    def measure(self) -> MeasuredError | None:
-        """Keep the error that the test set, as a check would.
-
-        Returns:
-            The error with its episode, or None.
-        """
-        if self.error is None:
-            return None
-        self.episodes.keep(self.error, START if self.clock is None else self.clock.now())
-        return MeasuredError(self.error, self.episodes.off_since)
 
 
 def _files_digest(cloud: FakeCloudStore) -> bytes:

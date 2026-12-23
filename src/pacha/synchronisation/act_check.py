@@ -14,6 +14,12 @@ The check reads the following, each as the records that arrived before the act l
 - her roles in force: one operation that writes the record's type must admit them;
 - whether PACHA can read the act: a type that no operation writes, a membership body that does
   not read, or an answer copy whose line does not match its fingerprint.
+
+A coordinator may later count an act that arrived too late: its author's access, or a role that
+allowed the act, ended before the act arrived (CE-7, UC-10 E9). No coordinator can count an act
+refused for any other cause (UC-10 E18, E23). The check therefore looks for the other causes
+first. For example, an annotator who grants himself the coordinator role after his access ended
+held no role that allows the grant, so the grant stays among the acts that nobody can count.
 """
 
 import datetime as dt
@@ -59,9 +65,10 @@ _NAMED_KEY: Final = "the key that it names is registered to another person"
 _UNKNOWN_TYPE: Final = "no version of PACHA writes a record of this type"
 _UNREADABLE_BODY: Final = "its body does not read as a record of its type"
 _FALSE_COPY: Final = "the answer that it carries is not the one that its fingerprint names"
-_ACCESS_ENDED: Final = "its author's access had ended when it arrived"
+_MEMBERSHIP_ENDED: Final = "its author's access had ended when it arrived"
 _NO_MEMBER: Final = "its author was no member of the organisation when it arrived"
 _NO_ROLE: Final = "its author held no role that allows it when it arrived"
+_ROLE_ENDED: Final = "its author's role that allows it had ended when it arrived"
 _SECOND_FOUNDING: Final = "the organisation was already founded when it arrived"
 
 
@@ -72,10 +79,13 @@ class ActRefusal:
     Attributes:
         reason: The cause that the coordinators' list of refused acts shows (UC-10 E18, E23).
         words: The reason in words, which the record keeps (D-370).
+        coordinator_may_count: Whether the act only arrived too late, after its author's access or
+            a role that allowed it ended, so a coordinator may still count it (CE-7, UC-10 E9).
     """
 
     reason: RefusedActReason
     words: str
+    coordinator_may_count: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -144,7 +154,11 @@ class _Grant:
 
     def holds_at(self, moment: dt.datetime) -> bool:
         """Tell whether the grant is in force at an instant, its last instant included (D-265)."""
-        return self.valid_from <= moment and (self.valid_to is None or moment <= self.valid_to)
+        return self.valid_from <= moment and not self.expired_at(moment)
+
+    def expired_at(self, moment: dt.datetime) -> bool:
+        """Tell whether the grant's end date lies before an instant (D-278)."""
+        return self.valid_to is not None and self.valid_to < moment
 
 
 class _Holders:
@@ -196,6 +210,52 @@ class _Holders:
         self._registered.setdefault(key, person)
 
 
+class _RoleGrants:
+    """The grants of roles, with the roles that each person held and lost."""
+
+    def __init__(self) -> None:
+        # An expired grant stays here, since its end date alone tells that it ended.
+        self._given: dict[RecordId, tuple[PersonId, _Grant]] = {}
+        # The roles that a removal ended, by the person who held them.
+        self._removed: dict[PersonId, set[Role]] = {}
+
+    def take(self, record: Record, arrived_at: dt.datetime) -> None:
+        """Give a role, or end the grant whose record this one names."""
+        body = records.read_body(records.RoleGrantBody, record)
+        # A record that ends or changes a grant supersedes the grant's record (D-265), and a
+        # removal ends the grant from the removal's own arrival.
+        replaced = (
+            None
+            if record.superseded_record is None
+            else self._given.pop(record.superseded_record, None)
+        )
+        if body.removed_at is None:
+            grant = _Grant(body.role, body.valid_from, body.valid_to)
+            self._given[record.identifier] = (body.person, grant)
+        elif replaced is not None:
+            holder, removed = replaced
+            # A grant removed before its first instant never gave its role.
+            if removed.valid_from <= arrived_at:
+                self._removed.setdefault(holder, set()).add(removed.role)
+
+    def in_force(self, person: PersonId, at: dt.datetime) -> frozenset[Role]:
+        """Give the roles that a person holds at an instant."""
+        return frozenset(
+            grant.role
+            for holder, grant in self._given.values()
+            if holder == person and grant.holds_at(at)
+        )
+
+    def ended(self, person: PersonId, at: dt.datetime) -> frozenset[Role]:
+        """Give the roles that a person held and that ended before an instant (UC-10 E9)."""
+        expired = {
+            grant.role
+            for holder, grant in self._given.values()
+            if holder == person and grant.expired_at(at)
+        }
+        return frozenset(expired | self._removed.get(person, set()))
+
+
 class Membership:
     """Who belongs to the organisation, with which keys and roles, as the arrived records left it.
 
@@ -217,7 +277,7 @@ class Membership:
         self._inactive: set[PersonId] = set()
         self._removed: set[PersonId] = set()
         self._revoked: set[ComputerKeyId] = set()
-        self._grants: dict[RecordId, tuple[PersonId, _Grant]] = {}
+        self._grants = _RoleGrants()
 
     def refusal_of(self, act: ArrivedAct, founding: PersonId | None = None) -> ActRefusal | None:
         """Judge one act against the membership at its arrival.
@@ -263,9 +323,26 @@ class Membership:
         writers: tuple[str, ...],
         founding: PersonId | None,
     ) -> ActRefusal | None:
+        lacking = self._permission_refusal(record, at, writers, founding)
+        # A cause that no coordinator can lift goes first, so an act that no role of its author
+        # ever allowed never joins the acts that a coordinator may count (UC-10 E23.1).
+        if lacking is not None and not lacking.coordinator_may_count:
+            return lacking
+        if record.author in self._removed or record.author in self._inactive:
+            return ActRefusal(
+                RefusedActReason.ACT_NOT_ALLOWED, _MEMBERSHIP_ENDED, coordinator_may_count=True
+            )
+        return lacking
+
+    def _permission_refusal(
+        self,
+        record: Record,
+        at: dt.datetime,
+        writers: tuple[str, ...],
+        founding: PersonId | None,
+    ) -> ActRefusal | None:
+        """Judge the act by its author's membership and roles, whether or not her access ended."""
         author = record.author
-        if author in self._removed or author in self._inactive:
-            return ActRefusal(RefusedActReason.ACT_NOT_ALLOWED, _ACCESS_ENDED)
         if record.type == records.FOUNDING_RECORD:
             # Only the first founding counts; a later one would make its author a coordinator of
             # an organisation that someone else founded (UC-10 E23).
@@ -280,10 +357,20 @@ class Membership:
         about_herself = _about_herself(record, self._holders.of)
         if author not in self._members and not about_herself:
             return ActRefusal(RefusedActReason.ACT_NOT_ALLOWED, _NO_MEMBER)
-        held = self.roles_of(author, at)
-        if any(_admits(operation, held, about_herself=about_herself) for operation in writers):
+
+        def allowed_by(held: frozenset[Role]) -> bool:
+            return any(
+                _admits(operation, held, about_herself=about_herself) for operation in writers
+            )
+
+        if allowed_by(self.roles_of(author, at)):
             return None
-        return ActRefusal(RefusedActReason.ACT_NOT_ALLOWED, _NO_ROLE)
+        ended = allowed_by(self._grants.ended(author, at))
+        return ActRefusal(
+            RefusedActReason.ACT_NOT_ALLOWED,
+            _ROLE_ENDED if ended else _NO_ROLE,
+            coordinator_may_count=ended,
+        )
 
     def roles_of(self, person: PersonId, at: dt.datetime) -> frozenset[Role]:
         """Give the roles that a person holds at an instant.
@@ -295,11 +382,7 @@ class Membership:
         Returns:
             The roles of her grants in force at that instant.
         """
-        return frozenset(
-            grant.role
-            for holder, grant in self._grants.values()
-            if holder == person and grant.holds_at(at)
-        )
+        return self._grants.in_force(person, at)
 
     def take(self, act: ArrivedAct) -> None:
         """Fold a counted act into the membership.
@@ -335,15 +418,7 @@ class Membership:
             self._inactive.discard(body.person)
 
     def _grant(self, act: ArrivedAct) -> None:
-        record = act.arrival.record
-        body = records.read_body(records.RoleGrantBody, record)
-        # A record that ends or changes a grant supersedes the grant's record (D-265), and a
-        # removal ends the grant from the removal's own arrival.
-        if record.superseded_record is not None:
-            self._grants.pop(record.superseded_record, None)
-        if body.removed_at is None:
-            grant = _Grant(body.role, body.valid_from, body.valid_to)
-            self._grants[record.identifier] = (body.person, grant)
+        self._grants.take(act.arrival.record, act.arrival.key.stamp)
 
     def _registration(self, act: ArrivedAct) -> None:
         body = records.read_body(records.ComputerKeyRegistrationBody, act.arrival.record)

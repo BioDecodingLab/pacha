@@ -88,6 +88,11 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
             required("id", "INTEGER", "int: always 1, since the file keeps one error"),
             required("error", "INTEGER", "int: microseconds that the computer's clock lags"),
             required("measured_at", "TEXT", "DateTime (D-371): the check's time"),
+            optional(
+                "off_since",
+                "TEXT",
+                "Optional[DateTime] (D-602): the first check of the episode in which it is off",
+            ),
         ),
     ),
     # Each ConfidentialityCommitment record gives one row, so a waiting row marks the founding
@@ -279,6 +284,19 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
             required("line", "TEXT", "Fingerprint (D-1092): the SHA-256 of its line"),
         ),
         indexes=(("superseded_record",), ("type", "arrived_at")),
+    ),
+    # The shell tells the coordinators of the acts that they may count, and the list of refused
+    # acts leaves these acts out (CE-7, UC-10 E9, E18, E23).
+    Addition(
+        "refused_act",
+        "D-1114, the arbiter's ruling of 17 December 2026 on the notices of UC-10: the act check "
+        "keeps whether a coordinator may count the act",
+        (
+            flag(
+                "coordinator_may_count",
+                "bool: it only arrived after its author's access or role ended (CE-7)",
+            ),
+        ),
     ),
     # Of two records with one identifier and different content, the copy with the
     # earliest stamp counts; each other copy stays here, out of the record table that the

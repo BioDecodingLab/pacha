@@ -19,6 +19,7 @@ from pacha.annotation.subscriber import AnnotationSubscriber
 from pacha.annotation.tables import open_own_file as open_annotation
 from pacha.desktop_shell import subscriber as shell
 from pacha.desktop_shell.audience import NoticeAudience
+from pacha.desktop_shell.kept_acts import KeptActsReading
 from pacha.desktop_shell.subscriber import DesktopShellSubscriber, RefusalNotices
 from pacha.desktop_shell.tables import open_own_file as open_desktop_shell
 from pacha.field_register.subscriber import FieldRegisterSubscriber
@@ -312,8 +313,8 @@ def _noticed(opened: _Opened) -> set[str]:
 class _NoVisitNotices:
     """The shell's notices of refusals as an earlier version had them: none for a refused visit."""
 
-    def __init__(self, own: OwnFile, audience: NoticeAudience) -> None:
-        self._notices = RefusalNotices(own, audience)
+    def __init__(self, own: OwnFile, audience: NoticeAudience, kept: KeptActsReading) -> None:
+        self._notices = RefusalNotices(own, audience, kept)
 
     def refused(self, refused: Arrival) -> None:
         if refused.record.type != "Visit":

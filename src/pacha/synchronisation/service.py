@@ -2082,7 +2082,10 @@ class Synchronisation:
         return list(offered.values())
 
     def list_refused_acts(self, coordinator: PersonId) -> list[dtos.RefusedAct]:
-        """Lists the acts of other members that this computer refused, each with its cause.
+        """Lists the refused acts of other members that no coordinator can count, with their cause.
+
+        The acts that a coordinator may count stay out: they arrived after their author's access
+        or role ended, and a notice tells the coordinators of them (UC-10 E9.1, CE-7).
 
         Use-case steps: UC-10 E18.1, UC-10 E23.1.
 

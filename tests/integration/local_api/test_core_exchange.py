@@ -26,6 +26,7 @@ import keyring
 import pytest
 from fastapi.testclient import TestClient
 
+from pacha.desktop_shell.audience import NobodyKnown
 from pacha.local_api.app import create_app
 from pacha.local_api.changes import ChangeFeed
 from pacha.local_api.core import Core, CoreThread, KernelPorts
@@ -35,7 +36,7 @@ from pacha.media.adapters import MEDIA_STORE_FOLDER
 from pacha.shared_kernel.dtos import SharedFolder
 from pacha.shared_kernel.enumerations import FileState, FolderKind
 from pacha.shared_kernel.files import Module, own_file_path
-from pacha.shared_kernel.identifiers import ComputerKeyId, OrganisationId
+from pacha.shared_kernel.identifiers import ComputerKeyId, OrganisationId, PersonId
 from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.services import OUTBOX_FILE, FolderRule, MarkedTime, OneFolder
 from pacha.synchronisation.adapters.provider_hashes import RcloneHashes
@@ -251,6 +252,41 @@ def test_the_core_sends_the_founding_and_hands_on_what_another_computer_sent(
     for module in Module:
         checkpoint = _one(module.value, data, "SELECT record FROM subscriber_checkpoint")
         assert checkpoint == str(record.identifier), module
+
+
+def test_the_core_tells_the_coordinators_of_an_act_that_arrived_after_its_authors_access_ended(
+    control: RcloneControl, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with _founded(control, tmp_path, monkeypatch) as founded:
+        world, coordinator = founded.world, PersonId(UUID(founded.founder))
+        # No module names the coordinators to the shell of the running core until task
+        # D-AUDIENCE (#435), so the test names the founder in its place.
+        monkeypatch.setattr(NobodyKnown, "coordinators", lambda _self, _as_of: {coordinator})
+        founded.synchronise()
+        bruno = founded.other("bruno")
+        founded.sign_up(bruno)
+        _exchange_in_turn(founded, bruno)
+        body = {"coordinator": founded.founder, "person": str(bruno.author)}
+        ended = founded.client.post("/synchronisation/delete_person", json=body, headers=_HEADERS)
+        assert ended.status_code == 204, ended.text
+        world.advance()
+        founded.synchronise()
+        late = founded.sign_up(bruno)
+        _exchange_in_turn(founded, bruno)
+
+        kept = "SELECT person, record, text FROM notice WHERE kind = 'RecordsKeptNotCounted'"
+        ((person, record, text),) = _rows("desktop_shell", founded.data, kept)
+
+    # The core hands the shell the view of the refused acts, which names the late act (D-1057).
+    assert (person, record) == (founded.founder, str(late.identifier))
+    assert json.loads(text)["acts"] == 1
+
+
+def _exchange_in_turn(founded: _Founded, other: Computer) -> None:
+    founded.world.advance()
+    other.synchronise()
+    founded.world.advance()
+    founded.synchronise()
 
 
 def test_the_founding_stays_when_a_record_lands_before_the_checkpoint(

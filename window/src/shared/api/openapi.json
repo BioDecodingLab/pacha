@@ -116558,7 +116558,7 @@
             "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
           }
         },
-        "summary": "Lists the acts of other members that this computer refused, each with its cause.",
+        "summary": "Lists the refused acts of other members that no coordinator can count, with their cause.",
         "tags": [
           "synchronisation"
         ]

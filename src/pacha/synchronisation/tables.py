@@ -77,7 +77,9 @@ TABLES: Final = Tables(
             "  -- int: always 1, since the file keeps one error\n"
             '  "id" INTEGER NOT NULL PRIMARY KEY,\n'
             '  "error" INTEGER NOT NULL, -- int: microseconds that the computer\'s clock lags\n'
-            '  "measured_at" TEXT NOT NULL -- DateTime (D-371): the check\'s time\n'
+            '  "measured_at" TEXT NOT NULL, -- DateTime (D-371): the check\'s time\n'
+            "  -- Optional[DateTime] (D-602): the first check of the episode in which it is off\n"
+            '  "off_since" TEXT\n'
             ") STRICT"
         ),
         (
@@ -366,7 +368,10 @@ TABLES: Final = Tables(
             'CREATE TABLE "refused_act" (\n'
             '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the RefusedAct\n'
             '  "record" TEXT NOT NULL, -- RecordId\n'
-            '  "reason" TEXT NOT NULL -- str\n'
+            '  "reason" TEXT NOT NULL, -- str\n'
+            "  -- bool: it only arrived after its author's access or role ended (CE-7)\n"
+            '  "coordinator_may_count" INTEGER NOT NULL\n'
+            '    CHECK ("coordinator_may_count" IN (0, 1))\n'
             ") STRICT"
         ),
         (

@@ -48,12 +48,12 @@ from pacha.synchronisation.records import (
 from pacha.synchronisation.records import COMPUTER_KEY_REVOCATION as REVOCATION
 from pacha.synchronisation.room_ports import StoreNotices
 from pacha.synchronisation.stamps import encode_stamp
+from tests.support.clock_episodes import SetClockError
 from tests.support.exchange_world import (
     SHARED,
     Computer,
     FixedCoordinators,
     HalfWritingStore,
-    SetClockError,
     World,
     world_in,
 )

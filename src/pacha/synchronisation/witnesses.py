@@ -34,12 +34,7 @@ from pacha.shared_kernel.identifiers import ComputerKeyId, PersonId
 from pacha.shared_kernel.services import RecordOutbox, TrustedClock
 from pacha.shared_kernel.values import Fingerprint
 from pacha.synchronisation.act_check import KeyHolders
-from pacha.synchronisation.clock_rule import (
-    ClockEpisodes,
-    ClockOffNotice,
-    MeasuredError,
-    clock_is_off,
-)
+from pacha.synchronisation.clock_rule import ClockErrorCheck, ClockOffNotice, clock_is_off
 from pacha.synchronisation.domain import RecordFile, StampAnswer
 from pacha.synchronisation.exchange_parts import FolderPlan, ThisComputer
 from pacha.synchronisation.exchange_store import (
@@ -48,7 +43,7 @@ from pacha.synchronisation.exchange_store import (
     FileState,
     ReceivedFile,
 )
-from pacha.synchronisation.ports import NotaryPort, TimeCheck, TimeSourceError
+from pacha.synchronisation.ports import NotaryPort
 from pacha.synchronisation.records import WITNESS_RECORD, RecordMaker
 from pacha.synchronisation.room_ports import StoreNotices
 from pacha.synchronisation.store import MembershipRows
@@ -152,48 +147,6 @@ class RoleRows(CoordinatorRoles):
             True when a grant of the coordinator role held at that instant.
         """
         return Role.COORDINATOR in self._rows.roles_in_force(person, at)
-
-
-class ClockErrorCheck(Protocol):
-    """Checks the time against the cloud's and gives the error of the computer's clock."""
-
-    def measure(self) -> MeasuredError | None:
-        """Ask the sources of the time and measure the computer's clock against them (D-371).
-
-        Returns:
-            What the check found, or None when no source gave a time, so that nothing was
-            measured.
-        """
-
-
-class CheckedClockError(ClockErrorCheck):
-    """Measures the error through the trusted clock's own check (``adapters.clock.StoreClock``)."""
-
-    def __init__(self, time: TimeCheck, episodes: ClockEpisodes) -> None:
-        """Join the check of the time with the store of the error that the check keeps.
-
-        Args:
-            time: The check, which keeps the error that it measures in ``episodes``.
-            episodes: Where the check keeps the error, beside the episode it opens or ends.
-        """
-        self._time = time
-        self._episodes = episodes
-
-    def measure(self) -> MeasuredError | None:
-        """Check the time now and give the error that the check kept.
-
-        Returns:
-            The error with its episode, or None when no source gave a time. A source that
-            fails leaves the error of an earlier check kept, which this check did not measure.
-        """
-        try:
-            self._time.check()
-        except TimeSourceError:
-            return None
-        error = self._episodes.last()
-        if error is None:
-            return None
-        return MeasuredError(error, self._episodes.off_since)
 
 
 class NotaryWatch(NotaryPort):

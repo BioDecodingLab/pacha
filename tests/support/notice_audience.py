@@ -25,7 +25,7 @@ from pacha.shared_kernel.identifiers import (
     SequenceId,
 )
 from pacha.shared_kernel.records import Record
-from pacha.shared_kernel.values import ArrivalKey
+from pacha.shared_kernel.values import ArrivalKey, KeptActs
 from tests.support.bus import stamp_at
 from tests.support.records import sample_record
 
@@ -101,6 +101,24 @@ class FakeAudience:
         """Give the count that the test set for the place."""
         self._ask("deployments_without_verified_copy", as_of)
         return self.uncovered.get(place, 0)
+
+
+@dataclass
+class FakeKeptActs:
+    """The refused acts that a coordinator may count, as each test sets them.
+
+    Attributes:
+        kept: What is kept beside each such act, by the act's record.
+        asked: The acts that the shell asked about, in order.
+    """
+
+    kept: dict[RecordId, KeptActs] = field(default_factory=dict)
+    asked: list[RecordId] = field(default_factory=list)
+
+    def kept_beside(self, act: RecordId) -> KeptActs | None:
+        """Give what the test kept beside the act."""
+        self.asked.append(act)
+        return self.kept.get(act)
 
 
 def act(kind: str, author: PersonId, number: int = 0, **body: JsonValue) -> Record:

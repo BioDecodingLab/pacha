@@ -7,14 +7,16 @@ that arrives and does not count to ``RefusalNotices``, whatever its type, so the
 list of the types that the other modules write (pacha.shared_kernel.bus).
 """
 
+import functools
 import json
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from types import MappingProxyType
-from typing import Final
+from typing import Final, Self
 
 from pacha.desktop_shell.audience import NobodyKnown, NoticeAudience
 from pacha.desktop_shell.domain import TaskSource
+from pacha.desktop_shell.kept_acts import KeptActsNotice, KeptActsReading, NoActsKept
 from pacha.desktop_shell.reactions import REACTIONS, NoticeBoard
 from pacha.desktop_shell.runs import RUN_REACTIONS, RunParts
 from pacha.shared_kernel.bus import (
@@ -96,22 +98,25 @@ class RefusalNotices:
     A refused record tells its author, as ``RefusedActNotice`` does, so a record of any type
     reaches her, even one of a type that no version writes (UC-10 E23). A copy that reused the
     identifier of a record that counts, with other content, tells the coordinators in force at
-    its arrival instead (UC-10 E17, D-583). Its notice names the identifier and both files.
+    its arrival instead (UC-10 E17, D-583). Its notice names the identifier and both files. An act
+    that a coordinator may still count tells its author and the coordinators (UC-10 E9.1).
     """
 
-    def __init__(self, own: OwnFile, audience: NoticeAudience) -> None:
+    def __init__(self, own: OwnFile, audience: NoticeAudience, kept: KeptActsReading) -> None:
         """Write the notices into the shell's own file, and ask the audience for the coordinators.
 
         Args:
             own: The shell's own file, open for writing.
             audience: Who the coordinators are.
+            kept: Which refused acts a coordinator may count.
         """
         self._author = RefusedActNotice(own)
+        self._kept = KeptActsNotice(own, audience, kept)
         self._board = NoticeBoard(own)
         self._audience = audience
 
     def refused(self, arrival: Arrival) -> None:
-        """List the notice of one refused record, once.
+        """List the notices of one refused record, once.
 
         Args:
             arrival: The refused record, with the two files when it reused an identifier.
@@ -120,6 +125,7 @@ class RefusalNotices:
         files = arrival.reused
         if files is None:
             self._author.handle(record, arrival.key)
+            self._kept.handle(record, arrival.key)
             return
         # list_notices returns the text and not the notice's record, so the text names the
         # identifier beside both paths, and the window reads them by these names (UC-51).
@@ -215,13 +221,18 @@ class DesktopShellSubscriber:
     """
 
     def __init__(
-        self, own: OwnFile, audience: NoticeAudience | None = None, runs: RunParts | None = None
+        self,
+        own: OwnFile,
+        audience: NoticeAudience | None = None,
+        runs: RunParts | None = None,
+        kept: KeptActsReading | None = None,
     ) -> None:
         """Read the checkpoint and make the handlers of the maps of reactions.
 
-        Every type of ``REACTIONS`` and ``RUN_REACTIONS`` also gets the notice that tells an
-        author her act was refused, before its reactions. The bus hands a refused record of any
-        other type to ``RefusalNotices``, which lists the same notice (C13 of D-1066).
+        Every type of ``REACTIONS`` and ``RUN_REACTIONS`` also gets two notices, before its
+        reactions: the one that tells an author her act was refused, and the one that tells the
+        coordinators of an act they may count. The bus hands a refused record of any other type
+        to ``RefusalNotices``, which lists the same notices (C13 of D-1066).
 
         Args:
             own: The module's own file, open for writing.
@@ -232,21 +243,40 @@ class DesktopShellSubscriber:
             runs: This computer's key and the source of the training pack. The default knows
                 neither, so no run is listed and no pack downloaded until PACHA's start hands
                 them over (pacha.desktop_shell.runs).
+            kept: Which refused acts a coordinator may count, from the view of Synchronisation
+                and membership. The default knows none (pacha.desktop_shell.kept_acts).
         """
         heard = NobodyKnown() if audience is None else audience
         parts = RunParts() if runs is None else runs
+        late = NoActsKept() if kept is None else kept
         handlers: dict[str, RecordHandler] = {}
         for kind in sorted(REACTIONS.keys() | RUN_REACTIONS.keys()):
             reactions = [make(own, heard) for make in REACTIONS.get(kind, ())]
             runs_made = [make(own, parts) for make in RUN_REACTIONS.get(kind, ())]
-            handlers[kind] = InOrder([RefusedActNotice(own), *reactions, *runs_made])
+            refusals: list[RecordHandler] = [
+                RefusedActNotice(own),
+                KeptActsNotice(own, heard, late),
+            ]
+            handlers[kind] = InOrder([*refusals, *reactions, *runs_made])
         self.subscriber: Final = Subscriber(
             Module.DESKTOP_SHELL,
             own,
             handlers,
             rebuilt=REBUILT,
-            refusals=RefusalNotices(own, heard),
+            refusals=RefusalNotices(own, heard, late),
         )
+
+    @classmethod
+    def reading_kept_acts(cls, kept: KeptActsReading) -> Callable[[OwnFile], Self]:
+        """Give the maker of a subscriber that reads which refused acts a coordinator may count.
+
+        Args:
+            kept: The view of Synchronisation and membership's refused acts.
+
+        Returns:
+            The maker, which takes the shell's own file, as the core makes every subscriber.
+        """
+        return functools.partial(cls, kept=kept)
 
     @property
     def checkpoint(self) -> ArrivalKey | None:

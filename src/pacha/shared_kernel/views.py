@@ -172,6 +172,7 @@ from pacha.shared_kernel.values import (
     GroupingSurvey,
     HardwareFigures,
     Interval,
+    KeptActs,
     MediumReading,
     MediumRow,
     MultilingualText,
@@ -3839,6 +3840,43 @@ class StoreRoomView(ReadOnlyView):
         """
         rows = self._owner_file.rows('SELECT "writes" FROM "store_room"')
         return StoreWrites.ACCEPTED if not rows else StoreWrites(str(rows[0][0]))
+
+
+# The acts of one author and one arrival stamp that a coordinator may count, asked by one of them.
+# The records of a file share its arrival stamp, so one notice covers one author and one stamp
+# (D-1114). No index of the records starts with their author or their stamp, so SQLite, left to
+# itself, reads every arrived record for each act that the shell asks about: 640,000 of them after
+# one season. CROSS JOIN makes SQLite read the few refused acts first and find the record of each
+# one by its identifier (QA-4).
+KEPT_BESIDE: Final = (
+    'SELECT other."reason" FROM "refused_act" asked'
+    ' JOIN "record" act ON act."id" = asked."id"'
+    ' CROSS JOIN "refused_act" kept ON kept."coordinator_may_count" = 1'
+    ' CROSS JOIN "record" other ON other."id" = kept."id" AND other."author" = act."author"'
+    ' AND other."arrived_at" = act."arrived_at"'
+    ' WHERE asked."id" = ? AND asked."coordinator_may_count" = 1 ORDER BY other."id"'
+)
+
+
+class RefusedActView(ReadOnlyView):
+    """Synchronisation and membership's view of the refused acts that a coordinator may count.
+
+    The Desktop shell reads it while it handles a refused record, to tell the coordinators
+    (UC-10 E9.1, D-1057). The arrival check judges every record that an exchange received before
+    any module handles one, so a group is whole when the shell asks (D-370).
+    """
+
+    def kept_beside(self, act: RecordId) -> KeptActs | None:
+        """Give the acts kept with one refused act: the same author and the same arrival stamp.
+
+        Args:
+            act: The refused act's record.
+
+        Returns:
+            The acts, itself among them; None when no coordinator can count this one.
+        """
+        rows = self._owner_file.rows(KEPT_BESIDE, (to_column(act),))
+        return None if not rows else KeptActs(acts=len(rows), cause=str(rows[0][0]))
 
 
 # The grants of one role in an organisation whose records arrived and count before a key, each

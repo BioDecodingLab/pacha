@@ -47,6 +47,7 @@ def test_the_shell_declares_its_refusal_notices_and_the_reactions_of_each_type(
 
     assert declared.handlers["GiveBack"] == (
         f"{_SHELL}.subscriber.InOrder({_SHELL}.subscriber.RefusedActNotice,"
+        f" {_SHELL}.kept_acts.KeptActsNotice,"
         f" {_SHELL}.reactions.GiveBackNotice)"
     )
     assert declared.handlers.keys() == REACTIONS.keys() | RUN_REACTIONS.keys()

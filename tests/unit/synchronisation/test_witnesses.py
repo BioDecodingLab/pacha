@@ -6,25 +6,15 @@ stamps is tested through the exchange, in ``tests/integration/synchronisation``.
 
 import datetime as dt
 import uuid
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 
 import pytest
 
-from pacha.shared_kernel.enumerations import NoticeKind
 from pacha.shared_kernel.identifiers import ComputerKeyId, PersonId
-from pacha.shared_kernel.services import MarkedTime, TimeMark
 from pacha.shared_kernel.values import Fingerprint
-from pacha.synchronisation.clock_rule import (
-    ClockEpisodes,
-    ClockOffNotice,
-    MeasuredError,
-    clock_is_off,
-)
 from pacha.synchronisation.domain import RecordFile, StampAnswer
 from pacha.synchronisation.exchange_store import CarriedWitness
-from pacha.synchronisation.ports import TimeSourceError
 from pacha.synchronisation.witnesses import (
-    CheckedClockError,
     NotaryWatch,
     SignedWitness,
     earliest_proof,
@@ -52,16 +42,6 @@ def _witness(
 ) -> CarriedWitness:
     body = {"file": _FILE, "received_at": at.isoformat()}
     return CarriedWitness(author, key, body, signed_by, witnessed_by=_IKER_KEY, counts=True)
-
-
-def test_a_clock_two_minutes_off_is_right_and_one_second_more_is_off() -> None:
-    two = dt.timedelta(minutes=2)
-    assert [clock_is_off(error) for error in (two, -two, two + _SECOND, -two - _SECOND)] == [
-        False,
-        False,
-        True,
-        True,
-    ]
 
 
 def test_witnesses_five_minutes_apart_are_not_shown_and_one_second_more_are() -> None:
@@ -97,93 +77,6 @@ def test_a_witness_time_without_a_time_zone_is_no_proof() -> None:
     naive = _witness(_TEN_FORTY.replace(tzinfo=None))
     assert SignedWitness.read(naive) is None
     assert SignedWitness.read(_witness(_TEN_FORTY)) is not None
-
-
-@dataclass
-class _Kept:
-    errors: list[dt.timedelta] = field(default_factory=list)
-
-    def keep(self, error: dt.timedelta, measured_at: dt.datetime) -> None:
-        del measured_at  # Only the error matters here.
-        self.errors.append(error)
-
-    def last(self) -> dt.timedelta | None:
-        return self.errors[-1] if self.errors else None
-
-
-@dataclass
-class _Sources:
-    """Stands for the trusted clock's check: it keeps each error in the episodes, or fails."""
-
-    episodes: ClockEpisodes
-    errors: list[dt.timedelta | None]
-    at: dt.datetime = _TEN_FORTY
-
-    def check(self) -> MarkedTime:
-        error = self.errors.pop(0)
-        if error is None:
-            message = "no source of the time answered"
-            raise TimeSourceError(message)
-        self.at += dt.timedelta(hours=1)
-        self.episodes.keep(error, self.at)
-        return MarkedTime(self.at, TimeMark.CHECKED)
-
-
-def _measured(errors: list[dt.timedelta | None]) -> list[MeasuredError | None]:
-    episodes = ClockEpisodes(_Kept())
-    check = CheckedClockError(_Sources(episodes, list(errors)), episodes)
-    return [check.measure() for _ in errors]
-
-
-def test_the_clock_check_gives_the_kept_error_and_nothing_when_no_source_answers() -> None:
-    three = dt.timedelta(minutes=3)
-
-    found = _measured([three, None, dt.timedelta(0)])
-
-    assert found == [
-        MeasuredError(three, _TEN_FORTY + dt.timedelta(hours=1)),
-        None,
-        MeasuredError(dt.timedelta(0), None),
-    ]
-
-
-def test_a_check_with_no_source_and_no_earlier_error_measures_nothing() -> None:
-    assert _measured([None]) == [None]
-
-
-def test_a_check_that_kept_no_error_measures_nothing() -> None:
-    @dataclass
-    class _Silent:
-        def check(self) -> MarkedTime:
-            return MarkedTime(_TEN_FORTY, TimeMark.UNCHECKED)
-
-    assert CheckedClockError(_Silent(), ClockEpisodes(_Kept())).measure() is None
-
-
-@dataclass
-class _Told:
-    occasions: list[str] = field(default_factory=list)
-
-    def tell(self, person: PersonId, kind: NoticeKind, text: str | None, occasion: str) -> None:
-        del person, text  # The occasion decides whether the shell lists a new notice.
-        assert kind is NoticeKind.CLOCK_OFF
-        if occasion not in self.occasions:
-            self.occasions.append(occasion)
-
-
-def test_one_clock_off_notice_covers_one_episode_and_a_right_check_ends_it() -> None:
-    off, right = dt.timedelta(minutes=3), dt.timedelta(seconds=30)
-    told = _Told()
-    notice = ClockOffNotice(told)
-
-    for measured in _measured([off, off, off, right, off]):
-        assert measured is not None
-        notice.tell(_GRETA, measured)
-
-    assert told.occasions == [
-        f"clock off from {(_TEN_FORTY + dt.timedelta(hours=1)).isoformat()}",
-        f"clock off from {(_TEN_FORTY + dt.timedelta(hours=5)).isoformat()}",
-    ]
 
 
 @dataclass

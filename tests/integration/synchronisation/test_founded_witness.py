@@ -22,7 +22,8 @@ from pacha.shared_kernel.values import Fingerprint
 from pacha.synchronisation.exchange_store import ExchangeStore, FileState
 from pacha.synchronisation.records import WITNESS_RECORD
 from pacha.synchronisation.store import MembershipRows
-from tests.support.exchange_world import SHARED, SetClockError, waiting_file
+from tests.support.clock_episodes import SetClockError
+from tests.support.exchange_world import SHARED, waiting_file
 from tests.support.founded_upload import founded_uploader
 from tests.support.media_upload import FakeMediaFiles, InlineApart
 from tests.support.records import sample_record

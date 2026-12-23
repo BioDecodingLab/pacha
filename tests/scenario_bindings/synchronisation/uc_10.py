@@ -16,7 +16,7 @@ tests decide when a task is done (D-1114). Each step waits for the following tas
 The steps of E20 and E24 that tell the coordinators about what the check of the store found run in
 uc_10_store, and the steps of E10, the access check, run in uc_10_access; both read the alerts
 through the shell's ``list_notices``. The steps of V4 and E25, which pack and receive the weekly
-bundles, run in uc_10_bundles.
+bundles, run in uc_10_bundles. The steps of E19, a laptop's clock set back, run in uc_10_clock.
 """
 
 import datetime as dt
@@ -37,6 +37,7 @@ from tests.acceptance.steps.scenario import Step
 from tests.scenario_bindings.synchronisation import (
     uc_10_access,
     uc_10_bundles,
+    uc_10_clock,
     uc_10_refusals,
     uc_10_status,
     uc_10_store,
@@ -46,6 +47,7 @@ from tests.scenario_bindings.synchronisation import (
 )
 from tests.scenario_bindings.synchronisation.uc_10_access import ACCESS_FLOWS, AccessEpisode
 from tests.scenario_bindings.synchronisation.uc_10_bundles import BUNDLE_FLOWS, BundleEpisode
+from tests.scenario_bindings.synchronisation.uc_10_clock import CLOCK_FLOWS, ClockEpisode
 from tests.scenario_bindings.synchronisation.uc_10_refusals import REFUSAL_FLOWS
 from tests.scenario_bindings.synchronisation.uc_10_status import STATUS_FLOWS
 from tests.scenario_bindings.synchronisation.uc_10_store import STORE_FLOWS, StoreEpisode
@@ -79,6 +81,7 @@ _FLOWS: Final = (
     | ACCESS_FLOWS
     | WITNESS_FLOWS
     | BUNDLE_FLOWS
+    | CLOCK_FLOWS
 )
 _DAY: Final = START.replace(hour=0, minute=0)
 # Seven seconds after the world's clock, so a time read from the servers differs from it.
@@ -115,10 +118,6 @@ _FLOWS_WAITING: Final = {
     "V2": (
         "Annotation's FieldView.changed_by, still a skeleton, which get_exchange_report reads "
         "for what the first exchange shows"
-    ),
-    "E19": (
-        "task S-KEPT-NOTICES (#858), which writes the notice ClockOff that reminds Olga that her "
-        "clock is off"
     ),
 }
 _NOTICE_TASK: Final = "task S3-FILES, which tells the coordinators about a rejected file"
@@ -170,6 +169,7 @@ class Uc10World:  # pylint: disable=too-many-instance-attributes  # One scenario
         self.sent_paths: tuple[str, ...] = ()
         self.originals: dict[str, bytes] = {}
         self.shell: ShellSetup
+        self.clock: ClockEpisode
         self.room: FakeRoom
         self.backup: Path
         self.annotation: OwnFile
@@ -191,6 +191,19 @@ class Uc10World:  # pylint: disable=too-many-instance-attributes  # One scenario
             *names: The names of its computers.
         """
         self._episode(start, *names, store=ReadingStore())
+
+    def folder_for(self, name: str) -> Path:
+        """Make a folder of the scenario for a computer that a step sets up before its episode.
+
+        Args:
+            name: The folder's name, which no episode uses.
+
+        Returns:
+            The folder.
+        """
+        folder = self._folder / name
+        folder.mkdir(parents=True)
+        return folder
 
     def keep_open[T](self, context: AbstractContextManager[T]) -> T:
         """Enter a context that stays open until the scenario ends.
@@ -438,6 +451,11 @@ class Uc10World:  # pylint: disable=too-many-instance-attributes  # One scenario
         shared = uc_10_refusals.SHARED_THEN if step.flow in REFUSAL_FLOWS else uc_10_store.THEN
         return shared[step.text](self, step)
 
+    def _greta_removes_olgas_expert_role(self, step: Step) -> bool:
+        # E19 sets Olga's clock back after the removal, and E16 tampers with her file.
+        shared = uc_10_clock.GIVEN if step.flow in CLOCK_FLOWS else uc_10_tamper.GIVEN
+        return shared[step.text](self, step)
+
     def _greta_is_told(self, step: Step) -> bool:
         # E25 tells Greta of a bundle, and the flows of tampering of a file.
         shared = uc_10_bundles.THEN if step.flow in BUNDLE_FLOWS else uc_10_tamper.THEN
@@ -481,6 +499,9 @@ class Uc10World:  # pylint: disable=too-many-instance-attributes  # One scenario
         **uc_10_refusals.GIVEN,
         **uc_10_tamper.GIVEN,
         **uc_10_witness.GIVEN,
+        "at 10:00 Greta, a coordinator, removes Olga's expert role": (
+            _greta_removes_olgas_expert_role
+        ),
     }
     _WHEN: Final[Mapping[str, Callable[["Uc10World", Step], bool]]] = {
         "the clock reaches 10:00, 10:05 and 10:10": _the_clock_reaches_ten_oclock_to_ten_ten,
@@ -501,6 +522,7 @@ class Uc10World:  # pylint: disable=too-many-instance-attributes  # One scenario
         **uc_10_refusals.WHEN,
         **uc_10_tamper.WHEN,
         **uc_10_witness.WHEN,
+        **uc_10_clock.WHEN,
     }
     _THEN: Final[Mapping[str, Callable[["Uc10World", Step], bool]]] = {
         "Iker's computer receives at 10:00, at 10:05 and at 10:10": _iker_receives_at_each_tick,
@@ -534,6 +556,7 @@ class Uc10World:  # pylint: disable=too-many-instance-attributes  # One scenario
         **uc_10_refusals.THEN,
         **uc_10_tamper.THEN,
         **uc_10_witness.THEN,
+        **uc_10_clock.THEN,
         "PACHA tells the coordinators": _the_coordinators_are_told,
         "PACHA tells Greta": _greta_is_told,
     }

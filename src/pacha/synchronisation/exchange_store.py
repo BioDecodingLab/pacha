@@ -1634,15 +1634,22 @@ def _judge_acts(
             "UPDATE record SET verdict = ?, reason = ? WHERE id = ?",
             (_COUNTS if refusal is None else _NOT_COUNTED, words, identifier),
         )
-        # The refused act keeps its cause, which the coordinators' list shows apart from the
-        # acts that they may count (UC-10 E18, E23). Only a judged record that did not count
-        # has such a row, since keeping a record removes its row.
+        # The refused act keeps its cause and whether a coordinator may count it, since the
+        # coordinators' list shows only the acts that nobody can count (UC-10 E9, E18, E23). Only
+        # a judged record that did not count has such a row, since keeping a record removes its
+        # row.
         if record.verdict is Verdict.NOT_COUNTED and record.reason != _UNJUDGED:
             connection.execute("DELETE FROM refused_act WHERE id = ?", (identifier,))
         if refusal is not None:
             connection.execute(
-                "INSERT INTO refused_act (id, record, reason) VALUES (?, ?, ?)",
-                (identifier, identifier, refusal.reason.value),
+                "INSERT INTO refused_act (id, record, reason, coordinator_may_count)"
+                " VALUES (?, ?, ?, ?)",
+                (
+                    identifier,
+                    identifier,
+                    refusal.reason.value,
+                    to_column(refusal.coordinator_may_count),
+                ),
             )
     return changed
 

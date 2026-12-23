@@ -30,6 +30,7 @@ import requests
 from pacha.shared_kernel.enumerations import StorageKind
 from pacha.shared_kernel.files import OwnFile, to_column
 from pacha.shared_kernel.services import MarkedTime, TimeMark, TrustedClock
+from pacha.synchronisation.clock_rule import EpisodeStart
 from pacha.synchronisation.ports import (
     ClockErrorStore,
     ComputerClock,
@@ -355,6 +356,16 @@ class SystemClock(ComputerClock):
 _MICROSECOND: Final = dt.timedelta(microseconds=1)
 
 
+def _writing(own: OwnFile) -> contextlib.AbstractContextManager[sqlite3.Connection]:
+    if own.connection.in_transaction:
+        # A command of this module may read the time first inside its own transaction of this
+        # file, as the people commands do, and SQLite refuses a second transaction on one
+        # connection. The row then commits or rolls back with the caller's writes; a lost row
+        # only waits for the next check, which keeps the error again (D-371).
+        return contextlib.nullcontext(own.connection)
+    return own.transaction()
+
+
 class KeptClockError(ClockErrorStore):
     """Keeps the last known error of the computer's clock in the module's own file (D-1057).
 
@@ -380,21 +391,14 @@ class KeptClockError(ClockErrorStore):
             error: How far the trusted time lies ahead of the computer's clock.
             measured_at: The trusted time of the check, in UTC.
         """
-        with self._writing() as connection:
+        with _writing(self._own) as connection:
+            # The update leaves the start of an open episode in the row (KeptEpisodeStart).
             connection.execute(
-                "INSERT OR REPLACE INTO clock_error (id, error, measured_at) VALUES (1, ?, ?)",
+                "INSERT INTO clock_error (id, error, measured_at) VALUES (1, ?, ?)"
+                " ON CONFLICT (id) DO UPDATE SET error = excluded.error,"
+                " measured_at = excluded.measured_at",
                 (error // _MICROSECOND, to_column(measured_at)),
             )
-
-    def _writing(self) -> contextlib.AbstractContextManager[sqlite3.Connection]:
-        connection = self._own.connection
-        if connection.in_transaction:
-            # A command of this module may read the time first inside its own transaction of
-            # this file, as the people commands do, and SQLite refuses a second transaction on
-            # one connection. The row then commits or rolls back with the caller's writes; a lost
-            # row only waits for the next check, which keeps the error again (D-371).
-            return contextlib.nullcontext(connection)
-        return self._own.transaction()
 
     def last(self) -> dt.timedelta | None:
         """Give the error that the last check kept.
@@ -404,6 +408,45 @@ class KeptClockError(ClockErrorStore):
         """
         row = self._own.connection.execute("SELECT error FROM clock_error WHERE id = 1").fetchone()
         return None if row is None else dt.timedelta(microseconds=int(row[0]))
+
+
+class KeptEpisodeStart(EpisodeStart):
+    """Keeps the start of the episode in which the clock is off, in the row of the kept error.
+
+    One notice covers one episode, so a restart while the clock stays off must not open a new one
+    (UC-10 E19.2). An update that rebuilds the file loses the row, and the next check then opens
+    a new episode (S2 of D-1061).
+    """
+
+    def __init__(self, own: OwnFile) -> None:
+        """Keep the start in Synchronisation and membership's own file.
+
+        Args:
+            own: The module's own file, open for writing.
+        """
+        self._own = own
+
+    def keep(self, off_since: dt.datetime | None) -> None:
+        """Write the start into the row that the check's error made.
+
+        Args:
+            off_since: The trusted time of the check that opened the episode; None ends it.
+        """
+        with _writing(self._own) as connection:
+            connection.execute(
+                "UPDATE clock_error SET off_since = ? WHERE id = 1", (to_column(off_since),)
+            )
+
+    def last(self) -> dt.datetime | None:
+        """Give the start of the open episode.
+
+        Returns:
+            The start, in UTC, or None while the clock is right or no check ever gave a time.
+        """
+        row = self._own.connection.execute(
+            "SELECT off_since FROM clock_error WHERE id = 1"
+        ).fetchone()
+        return None if row is None or row[0] is None else dt.datetime.fromisoformat(str(row[0]))
 
 
 @dataclass(frozen=True, slots=True)

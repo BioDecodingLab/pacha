@@ -10,7 +10,9 @@ serve ``Uc10World`` of ``uc_10``.
 """
 
 import datetime as dt
+import json
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final, NoReturn
 
 import pytest
@@ -27,10 +29,15 @@ from pacha.shared_kernel.enumerations import (
     Role,
     SynchronisationTrigger,
 )
+from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.records import Record, Verdict
+from pacha.shared_kernel.views import OwnerFile, RefusedActView
 from pacha.synchronisation.act_check import MembershipCheck
+from pacha.synchronisation.adapters.clock import StoreClock
+from pacha.synchronisation.clock_rule import ClockErrorCheck
 from pacha.synchronisation.exchange_parts import FolderPlan
 from pacha.synchronisation.records import FOUNDING_RECORD, ORGANISATION
+from pacha.synchronisation.room_ports import StoreNotices
 from pacha.synchronisation.store import MembershipRows
 from tests.acceptance.steps.scenario import Step
 from tests.support.annotation import PartitionWorld
@@ -39,7 +46,7 @@ from tests.support.clock import START
 from tests.support.consensus import FoundedBatch
 from tests.support.desktop_shell import shell_in
 from tests.support.exchange_world import ORGANISATION as ORGANISATION_ID
-from tests.support.exchange_world import PERSON
+from tests.support.exchange_world import PERSON, Computer
 from tests.support.membership import found, grant, person_of, put, set_status, sign_up
 from tests.support.misplaced_copy import KINDS
 from tests.support.notice_audience import FakeAudience
@@ -52,19 +59,30 @@ REFUSAL_FLOWS: Final = frozenset({"E8", "E9", "E14", "E21", "E23"})
 _REQUEST: Final = SynchronisationTrigger.REQUEST
 _DAY: Final = START.replace(hour=0, minute=0)
 _NOT_ALLOWED: Final = "its author held no role that allows it when it arrived"
+_ROLE_ENDED: Final = "its author's role that allows it had ended when it arrived"
 # No port of the storage stops sharing the folders with a person whose access ended, and the fake
 # store of the exchange world serves every computer.
-# No merged part writes the notice RecordsKeptNotCounted, which tells the coordinators of records
-# that arrived after a change of role (UC-10 E9.1).
-_KEPT_NOTICE_TASK: Final = (
-    "task S-KEPT-NOTICES (#858), which writes the notice RecordsKeptNotCounted for the coordinators"
-)
 _SHARING_TASK: Final = (
     "task S-ENDED-FOLDERS (#859), which withdraws through StorageProviderPort the folders of a "
     "person whose access ended"
 )
 
 type Handler = Callable[["Uc10World", Step], bool]
+
+
+@dataclass(frozen=True)
+class MemberClock:
+    """A member's computer whose own clock PACHA checks against the cloud's time (D-371).
+
+    Attributes:
+        clock: The trusted time of the computer, which dates its records.
+        check: The check of the computer's clock, which each exchange runs.
+        notices: The notices of the computer's shell to its person.
+    """
+
+    clock: StoreClock
+    check: ClockErrorCheck
+    notices: StoreNotices
 
 
 def _at(hour: int, minute: int) -> dt.datetime:
@@ -81,6 +99,7 @@ def organisation(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # Each
     role: Role = Role.ANNOTATOR,
     member_reacts: bool = False,
     countersigned: bool = False,
+    member_clock: MemberClock | None = None,
 ) -> Record:
     """Found the organisation from Greta's computer and sign up one member with one role.
 
@@ -103,6 +122,8 @@ def organisation(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # Each
         countersigned: True to let Greta's and Nadia's computers check each file through the
             chain of trust, so that a key outside the world's registry counts only from a
             coordinator's countersignature, as in the running core (D-954).
+        member_clock: The clock of the member's computer (UC-10 E19); None gives it the time of
+            the world and no check of a clock.
 
     Returns:
         The grant of the member's role, which a later record may remove.
@@ -120,7 +141,7 @@ def organisation(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # Each
         kinds=None if greta_reads is None else KINDS,
         countersigned=countersigned,
     )
-    annotator = world.world.computer(member, author=person_of(member), reacts=member_reacts)
+    annotator = _computer_of(world, member, member_clock, reacts=member_reacts)
     reader = world.world.computer(
         "nadia", author=person_of("nadia"), reacts=True, countersigned=countersigned
     )
@@ -138,9 +159,31 @@ def organisation(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # Each
     annotator.synchronise(_REQUEST)
     greta.synchronise(_REQUEST)
     if shell_reacts:
-        audience = FakeAudience(coordinator_set=frozenset({greta.author}))
-        greta.bus.subscribe(DesktopShellSubscriber(world.shell.own, audience).subscriber)
+        _let_the_shell_react(world, greta)
     return granted
+
+
+def _computer_of(
+    world: "Uc10World", member: str, own_clock: MemberClock | None, *, reacts: bool
+) -> Computer:
+    person = person_of(member)
+    if own_clock is None:
+        return world.world.computer(member, author=person, reacts=reacts)
+    return world.world.computer(
+        member,
+        author=person,
+        reacts=reacts,
+        clock=own_clock.clock,
+        clock_error=own_clock.check,
+        notices=own_clock.notices,
+    )
+
+
+def _let_the_shell_react(world: "Uc10World", greta: Computer) -> None:
+    audience = FakeAudience(coordinator_set=frozenset({greta.author}))
+    kept = RefusedActView(OwnerFile.of(greta.folder, Module.SYNCHRONISATION))
+    shell = DesktopShellSubscriber(world.shell.own, audience, kept=kept)
+    greta.bus.subscribe(shell.subscriber)
 
 
 def advance_to(world: "Uc10World", instant: dt.datetime) -> None:
@@ -219,18 +262,29 @@ def _bruno_receives_nothing_more(_world: "Uc10World", step: Step) -> bool:
 
 
 def _olga_reviews_offline(world: "Uc10World", _step: Step) -> bool:
-    world.sent["grant"] = [organisation(world, _at(9, 40), "olga", role=Role.EXPERT)]
+    expert = organisation(world, _at(9, 40), "olga", role=Role.EXPERT, shell_reacts=True)
+    world.sent["grant"] = [expert]
     advance_to(world, _at(9, 50))
     world.sent["reviews"] = world.computers["annotator"].append(3)
     return True
 
 
-def _greta_removes_olgas_expert_role(world: "Uc10World", _step: Step) -> bool:
-    greta, (expert,) = world.computers["greta"], world.sent["grant"]
-    advance_to(world, _at(10, 0))
-    olga = world.computers["annotator"].author
-    grant(greta, olga, Role.EXPERT, world.world.clock.now(), removing=expert.identifier)
+def remove_expert_role(world: "Uc10World", expert: Record) -> None:
+    """Remove the member's expert role from Greta's computer now, an urgent act (D-372).
+
+    Args:
+        world: The scenario's world, whose organisation has a member who is an expert.
+        expert: The grant that ``organisation`` gave.
+    """
+    greta, member = world.computers["greta"], world.computers["annotator"].author
+    grant(greta, member, Role.EXPERT, world.world.clock.now(), removing=expert.identifier)
     greta.synchronise(SynchronisationTrigger.URGENT_ACT)
+
+
+def _greta_removes_olgas_expert_role(world: "Uc10World", _step: Step) -> bool:
+    (expert,) = world.sent["grant"]
+    advance_to(world, _at(10, 0))
+    remove_expert_role(world, expert)
     return True
 
 
@@ -243,7 +297,7 @@ def _olgas_reviews_arrive_at_1020(world: "Uc10World", _step: Step) -> bool:
 
 
 def _olgas_reviews_are_kept_not_counted(world: "Uc10World", _step: Step) -> bool:
-    # Olga held only the expert role, so from 10:00 no role of hers allows an answer (D-370).
+    # Olga held only the expert role, which ended at 10:00, before her file arrived (D-370).
     greta = world.computers["greta"]
     report = greta.service.get_exchange_report(greta.author)
     reviews = world.sent["reviews"]
@@ -255,12 +309,40 @@ def _olgas_reviews_are_kept_not_counted(world: "Uc10World", _step: Step) -> bool
     return (
         report.records_not_counted == len(reviews)
         and verdicts(world, "greta", reviews) == {Verdict.NOT_COUNTED}
-        and reasons == {_NOT_ALLOWED}
+        and reasons == {_ROLE_ENDED}
     )
 
 
-def _the_coordinators_are_told(_world: "Uc10World", step: Step) -> bool:
-    return _pending(step, _KEPT_NOTICE_TASK)
+def coordinators_hear_of_late_acts(world: "Uc10World", acts: int) -> bool:
+    """Tell whether one notice gives Greta the member's acts that came after her role ended.
+
+    Args:
+        world: The scenario's world, whose organisation lets the shell react.
+        acts: How many acts the notice must count.
+
+    Returns:
+        Whether her notices of kept acts are that one.
+    """
+    author = world.computers["annotator"].author
+    notices = world.shell.service.list_notices(PERSON, None)
+    kept = [n.text or "" for n in notices if n.kind is NoticeKind.RECORDS_KEPT_NOT_COUNTED]
+    group = {"author": str(author), "acts": acts, "cause": _ROLE_ENDED}
+    return [json.loads(text) for text in kept] == [group]
+
+
+def _the_coordinators_are_told(world: "Uc10World", _step: Step) -> bool:
+    return coordinators_hear_of_late_acts(world, len(world.sent["reviews"]))
+
+
+def _a_coordinator_may_count_the_reviews(world: "Uc10World", _step: Step) -> bool:
+    # The list of refused acts holds only the acts that no coordinator can count, so the reviews
+    # stay out of it while the exchange report counts them (UC-10 E9.1, CE-7).
+    greta, reviews = world.computers["greta"], world.sent["reviews"]
+    listed = {act.record for act in greta.service.list_refused_acts(greta.author)}
+    report = greta.service.get_exchange_report(greta.author)
+    return report.records_not_counted == len(reviews) and listed.isdisjoint(
+        review.identifier for review in reviews
+    )
 
 
 # E23: an annotator grants himself the coordinator role ---------------------------------------
@@ -583,6 +665,7 @@ THEN: Final[Mapping[str, Handler]] = {
     "Olga's reviews are kept but do not count as an expert's answers": (
         _olgas_reviews_are_kept_not_counted
     ),
+    "a coordinator may count the reviews": _a_coordinator_may_count_the_reviews,
     "every computer checks the act against the state at its arrival": (
         _every_computer_checks_the_act_at_its_arrival
     ),

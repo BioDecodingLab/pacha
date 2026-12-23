@@ -22,6 +22,7 @@ from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.services import OUTBOX_FILE, OneFolder, RecordOutbox
 from pacha.shared_kernel.work import WorkApart
 from pacha.synchronisation.adapters.notaries import NotaryList
+from pacha.synchronisation.clock_rule import ClockErrorCheck
 from pacha.synchronisation.domain import LocalSettings
 from pacha.synchronisation.exchange_sources import (
     ExchangeParts,
@@ -37,7 +38,6 @@ from pacha.synchronisation.room_ports import StoreRoom
 from pacha.synchronisation.service import Collaborators, Synchronisation
 from pacha.synchronisation.subscriber import SynchronisationSubscriber
 from pacha.synchronisation.tables import open_own_file
-from pacha.synchronisation.witnesses import ClockErrorCheck
 from tests.support.clock import FakeClock
 from tests.support.exchange_world import (
     SHARED,

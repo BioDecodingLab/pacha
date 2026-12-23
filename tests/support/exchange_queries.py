@@ -134,7 +134,8 @@ def refuse(
             (to_column(seen), number, str(record.identifier)),
         )
         connection.execute(
-            "INSERT INTO refused_act (id, record, reason) VALUES (?, ?, ?)",
+            "INSERT INTO refused_act (id, record, reason, coordinator_may_count)"
+            " VALUES (?, ?, ?, 0)",
             (str(record.identifier), str(record.identifier), reason.value),
         )
 
