@@ -52,17 +52,12 @@ from pacha.shared_kernel.services import OneFolder
 from pacha.shared_kernel.values import Interval
 from tests.support.annotation import KEY, SHARED_FOLDER
 from tests.support.clock import START, FakeClock
-from tests.support.disclosure import (
-    KnownStation,
-    exposed_coordinates,
-    exposed_positions,
-    local_api_document,
-    request_bodies,
-)
+from tests.support.disclosure import local_api_document, request_bodies
 from tests.support.field_register import ORGANISATION, RegisterWorld, new_deployment
 from tests.support.module_files import ModuleFiles
 from tests.support.outside import NO_OUTSIDE
 from tests.support.synchronisation import InMemoryKeyring
+from tools.coordinate_search import KnownStation, exposed_coordinates, exposed_positions
 
 # An invented key whose text appears nowhere else, so finding it anywhere is a leak.
 THE_KEY: Final = "la4-launch-key-0f6b2d9e4a7c1385b0e2d4f6a8c1e3b5"

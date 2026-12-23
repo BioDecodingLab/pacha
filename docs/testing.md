@@ -318,7 +318,7 @@ Learning Domain-Driven Design, Ch. 10, matches the test shape to the pattern of 
 
 ## Three suites gate every release
 
-The following suites run before every release. Each case of the tampering suite plays one threat of the [threat model](security/threat-model.md) and checks that PACHA defeats it. The thresholds of QA-4 stay provisional until these release tests measure them ([D-605](decisions.md#phase-2-requirements-september-to-november-2026)).
+Three suites run before every release. Each case of the tampering suite plays one threat of the [threat model](security/threat-model.md) and checks that PACHA defeats it. The thresholds of QA-4 stay provisional until these release tests measure them ([D-605](decisions.md#phase-2-requirements-september-to-november-2026)). The coordinate scan of [QA-0](quality-attributes.md#qa-0-and-the-two-folders) lives in `tools/coordinate_scan.py` and reads the record files, weekly bundles, SQLite files and logs of a folder, such as the store that the synchronisation suite leaves. The following table gives the three suites:
 
 | Suite | What it runs | Decision and reason |
 | --- | --- | --- |
@@ -343,8 +343,9 @@ A test passes on Windows when it avoids the following:
 | A Linux path in a comparison | `Path` writes «\\» between names, so a path of another system differs. | Give the pure path class of that system: `PurePosixPath("/data/pacha")` in `test_os_disk_lock.py`. Write a path in a message with `as_posix()`, as the scan of the worker's imports in `test_worker_messages.py` and the check for a missing decision history in `tools/docs_rules.py` do. |
 | A backslash that a program reads as an escape | OpenSSL reads a backslash in its configuration as an escape, so the local notary in `tests/support/synchronisation.py` answered status 500. `shlex.split` drops a backslash from an unquoted command. | Write the path with `as_posix()` in the notary's configuration and join a command with `shlex.join`. |
 | A name that Windows refuses | A folder cannot hold «?» or «:», and a folder named after a device, such as «NUL», never appears in a listing. | Keep the case that Windows holds, such as `data #%`, and skip only the other. A generated name leaves out the device names, as in `test_network_drive_rclone.py`. |
-| A mode bit | Windows keeps no executable bit, and `chmod(0)` blocks nothing. | Test the executable bit off Windows, and deny a listing there with `icacls`, as `test_adapters.py` does. |
+| A mode bit | Windows keeps no executable bit, and `chmod(0)` blocks nothing. | Test the executable bit off Windows, and deny a listing with `refusing_to_list` of `tests/support/closed_folders.py`, which calls `icacls` on Windows. |
 | A call that Windows lacks | `signal.SIGHUP` and `fcntl` raise at import. | Assert the system at the top of the module and list the module in `collect_ignore` of its folder's `conftest.py`. |
+| Paths sorted as `Path` objects | Windows compares two paths without regard to case, so `register.sqlite3` comes before `ST22.txt` there and after it elsewhere. | Sort by `path.parts`, as `tools/coordinate_scan.py` does. |
 | A store at the root «/» | Windows reads «/» as the root of the current drive only, so rclone there reaches no path that starts with a drive, such as «C:/Users/…». | Compose `SignedInStore`, which calls rclone at the root of each drive, as `test_network_drive_rclone.py` does. |
 | A program found by its bare name | Windows finds a program by the extension that PATHEXT lists. | Name the file `rclone.exe` there. |
 | The system's own time-zone database | Windows holds none, so `st.timezones()` finds no «UTC». | The dev group installs `tzdata` through `hypothesis[zoneinfo]`. |

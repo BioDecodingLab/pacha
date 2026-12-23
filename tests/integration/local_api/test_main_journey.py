@@ -31,7 +31,6 @@ from pacha.shared_kernel.identifiers import (
     MediaId,
     ObservationFieldId,
     PartitionLockId,
-    PersonId,
     SequenceId,
     SurveyId,
     TrackId,
@@ -39,19 +38,19 @@ from pacha.shared_kernel.identifiers import (
 from pacha.shared_kernel.records import new_record_id
 from pacha.shared_kernel.values import Fingerprint
 from pacha.shared_kernel.views import OwnerFile
-from pacha.synchronisation.domain import folder_name_of
 from tests.support.field_register import camera_details, new_deployment, new_visit
-from tests.support.journey_core import PLACE_NAME
 from tests.support.media_world import jpeg, plain_confirmation
-from tests.support.network_drive import PASSWORD
-from tests.support.running_cores import Computer, Computers, playing
+from tests.support.organisation_members import (
+    NOTARY_LISTINGS,
+    ORGANISATION_NAME,
+    Member,
+    found_organisation,
+    sign_up_members,
+)
+from tests.support.running_cores import playing
 
-_ORGANISATION: Final = "Ridge Trust"
-_ANNOTATORS: Final = {"nadia": "Nadia Invented", "iker": "Iker Invented", "teo": "Teo Invented"}
-_EXPERT: Final = {"olga": "Olga Invented"}
-
-_NOTARY_LISTINGS: Final = 20
-"""A core rests a listed notary for 15 s after it asks it, and this journey sends files faster."""
+_ANNOTATORS: Final = ("nadia", "iker", "teo")
+_EXPERT: Final = "olga"
 
 _CARD: Final = "ST22_R1"
 _BURSTS: Final = (0, 10, 30)
@@ -67,27 +66,6 @@ _ANIMAL: Final = "animal"
 _HUMAN: Final = "human"
 _DOUBT: Final = "Una persona o un animal"
 """The doubt that flags a field for the expert's review (UC-01 V3)."""
-
-
-@dataclass(frozen=True, slots=True)
-class _Member:
-    """A person of the organisation, at their own computer."""
-
-    computer: Computer
-    person: PersonId
-
-    def call(self, operation: str, **arguments: object) -> object:
-        """Call an operation on this person's computer."""
-        return self.computer.call(operation, **arguments)
-
-    def synchronise(self) -> None:
-        """Send this computer's waiting records and receive the others' (UC-10)."""
-        self.call(
-            "synchronise",
-            member=self.person,
-            trigger=enumerations.SynchronisationTrigger.CONNECTION_RETURNED,
-            scope=enumerations.SynchronisationScope.RECORDS_AND_MEDIA,
-        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -126,23 +104,29 @@ def test_five_computers_run_the_main_journey_and_derive_the_same_state(
     office_data.mkdir()
     (office_data / "duckdb-extensions").symlink_to(duckdb_extensions)
 
-    with playing(tmp_path, listings=_NOTARY_LISTINGS) as computers:
-        founder = _found_the_organisation(computers)
-        members = _sign_up_the_members(computers, founder, tmp_path)
+    with playing(tmp_path, listings=NOTARY_LISTINGS) as computers:
+        founder = found_organisation(computers)
+        members = sign_up_members(
+            computers,
+            founder,
+            tmp_path,
+            dict.fromkeys(_ANNOTATORS, enumerations.Role.ANNOTATOR)
+            | {_EXPERT: enumerations.Role.EXPERT},
+        )
         survey = _register_a_visit(founder)
         photos = _import_the_card(founder, tmp_path / "cards" / _CARD)
         field = _observation_type(founder)
         _cut_one_batch(founder, survey, field, enumerations.BatchKind.ANNOTATION)
         founder.synchronise()
-        _open_the_uploaded_photos(founder, [members["nadia"], members["olga"]], photos)
+        _open_the_uploaded_photos(founder, [members["nadia"], members[_EXPERT]], photos)
         _annotate([members[name] for name in _ANNOTATORS], field)
         founder.synchronise()
         _cut_one_batch(founder, survey, field, enumerations.BatchKind.REVIEW)
         founder.synchronise()
-        doubtful = _review_the_doubtful_field(members["olga"], field.values[_ANIMAL])
+        doubtful = _review_the_doubtful_field(members[_EXPERT], field.values[_ANIMAL])
         _converge(founder, list(members.values()))
 
-        assert _state_of(members["olga"], doubtful) is enumerations.FieldState.FINAL
+        assert _state_of(members[_EXPERT], doubtful) is enumerations.FieldState.FINAL
         _read_the_survey_to_export(founder, survey)
         package = _export_the_survey(founder, survey, tmp_path / "export")
         _check_package(package)
@@ -150,7 +134,7 @@ def test_five_computers_run_the_main_journey_and_derive_the_same_state(
         assert _differing_from(founder, members.values()) == []
 
 
-def _annotate(annotators: Sequence[_Member], field: _Field) -> None:
+def _annotate(annotators: Sequence[Member], field: _Field) -> None:
     """Let the three annotators take the batch and answer its three sequences (UC-01, UC-02).
 
     The first sequence gets three equal answers, the second a flagged «Unknown» and the third a
@@ -176,7 +160,7 @@ def _check_package(package: Path) -> None:
     assert observations == [_ANIMAL, _ANIMAL]
 
 
-def _differing_from(founder: _Member, members: Iterable[_Member]) -> list[str]:
+def _differing_from(founder: Member, members: Iterable[Member]) -> list[str]:
     """Name each module's file that differs from the founder's in what records give (QA-4)."""
     return [
         f"{member.computer.name}: {module.value}"
@@ -186,111 +170,7 @@ def _differing_from(founder: _Member, members: Iterable[_Member]) -> list[str]:
     ]
 
 
-def _found_the_organisation(computers: Computers) -> _Member:
-    """Found the organisation on the network drive and send its founding record (UC-44 V1)."""
-    office = computers.start("office")
-    access = dtos.StorageAccess(
-        storage=enumerations.StorageKind.NETWORK_DRIVE,
-        client=None,
-        account=None,
-        login=dtos.NetworkDriveLogin(user_name="oficina", password=PASSWORD),
-    )
-    places = office.call("list_storage_places", access=access)
-    assert isinstance(places, list)
-    place = next(found.place for found in places if Path(found.name).name == PLACE_NAME)
-    office.call(
-        "found_organisation",
-        founder=access,
-        place=place,
-        details=dtos.FoundingDetails(
-            organisation_name=_ORGANISATION,
-            full_name="Greta Invented",
-            display_name="Greta I.",
-            contact="greta@example.org",
-        ),
-    )
-    signed_in = office.call("get_signed_in_person")
-    assert isinstance(signed_in, dtos.SignedInPerson)
-    founder = _Member(office, signed_in.person)
-    founder.synchronise()
-    return founder
-
-
-def _sign_up_the_members(
-    computers: Computers, founder: _Member, folder: Path
-) -> dict[str, _Member]:
-    """Sign up each member on a computer of their own and give each a role (UC-44, UC-36)."""
-    drive_folder = folder / "drive" / PLACE_NAME / folder_name_of(_ORGANISATION)
-    members = {
-        name: _sign_up(computers.start(name), full_name, drive_folder)
-        for name, full_name in {**_ANNOTATORS, **_EXPERT}.items()
-    }
-    founder.synchronise()
-    office = founder.call("get_signed_in_person")
-    assert isinstance(office, dtos.SignedInPerson)
-    for member in members.values():
-        signed_in = member.call("get_signed_in_person")
-        assert isinstance(signed_in, dtos.SignedInPerson)
-        founder.call(
-            "countersign_key_registration",
-            coordinator_computer=office.this_computer,
-            computer_key=signed_in.this_computer,
-        )
-    founder.synchronise()
-    for name, member in members.items():
-        role = enumerations.Role.EXPERT if name in _EXPERT else enumerations.Role.ANNOTATOR
-        founder.call(
-            "update_person",
-            coordinator=founder.person,
-            person=member.person,
-            changes=dtos.PersonChanges(
-                roles_to_grant=(
-                    dtos.RoleGrantData(
-                        role=role,
-                        ends_on=None,
-                        specialty=frozenset(),
-                        escalation_days=None,
-                        review_batch_days=None,
-                    ),
-                ),
-                roles_to_remove=frozenset(),
-                specialty=None,
-                status=None,
-            ),
-        )
-    founder.synchronise()
-    for name, member in members.items():
-        member.synchronise()
-        signed_in = member.call("get_signed_in_person")
-        assert isinstance(signed_in, dtos.SignedInPerson)
-        assert signed_in.roles == {
-            enumerations.Role.EXPERT if name in _EXPERT else enumerations.Role.ANNOTATOR
-        }
-    return members
-
-
-def _sign_up(computer: Computer, full_name: str, drive_folder: Path) -> _Member:
-    """Sign a person up with the folder of the organisation on the drive (UC-44 V4)."""
-    found = computer.call("get_organisation_in_folder", drive_folder=drive_folder.as_posix())
-    assert isinstance(found, dtos.OrganisationFound)
-    computer.call(
-        "sign_up",
-        storage_account=None,
-        request=dtos.SignUpRequest(
-            organisation=found.organisation,
-            full_name=full_name,
-            display_name=f"{full_name.split(maxsplit=1)[0]} I.",
-            language=enumerations.InterfaceLanguage.SPANISH,
-            commitment_accepted=True,
-            credentials=None,
-        ),
-    )
-    signed_in = computer.call("get_signed_in_person")
-    assert isinstance(signed_in, dtos.SignedInPerson)
-    return _Member(computer, signed_in.person)
-
-
-def _register_a_visit(founder: _Member) -> SurveyId:
+def _register_a_visit(founder: Member) -> SurveyId:
     """Register a survey, a camera, its deployment and the visit that brought its card (UC-13)."""
     today = dt.datetime.now(dt.UTC).replace(hour=15, minute=0, second=0, microsecond=0)
     boss = founder.person
@@ -304,7 +184,7 @@ def _register_a_visit(founder: _Member) -> SurveyId:
             contributors=(
                 dtos.ContributorEntry(
                     member=None,
-                    typed_name=_ORGANISATION,
+                    typed_name=ORGANISATION_NAME,
                     typed_kind=enumerations.ContributorKind.INSTITUTION,
                     role="rightsHolder",
                 ),
@@ -343,7 +223,7 @@ def _register_a_visit(founder: _Member) -> SurveyId:
     return survey
 
 
-def _import_the_card(founder: _Member, card: Path) -> dict[MediaId, bytes]:
+def _import_the_card(founder: Member, card: Path) -> dict[MediaId, bytes]:
     """Write an invented card of three bursts, import it, and give each photo's bytes (UC-14)."""
     (card / "DCIM").mkdir(parents=True)
     first = dt.datetime.now(dt.UTC).replace(hour=10, minute=0, second=0, microsecond=0)
@@ -397,7 +277,7 @@ def _import_the_card(founder: _Member, card: Path) -> dict[MediaId, bytes]:
 
 
 def _open_the_uploaded_photos(
-    founder: _Member, readers: Sequence[_Member], photos: Mapping[MediaId, bytes]
+    founder: Member, readers: Sequence[Member], photos: Mapping[MediaId, bytes]
 ) -> None:
     """Open every photo of the card on computers that never held it (UC-02 E1.1, UC-16 E1.1).
 
@@ -420,7 +300,7 @@ def _open_the_uploaded_photos(
         ] == imported
 
 
-def _observation_type(founder: _Member) -> _Field:
+def _observation_type(founder: Member) -> _Field:
     """Read the default field «Tipo de observación» and its values from the founder's file.
 
     ``list_observation_fields`` and ``get_observation_field_by_name`` answer 501 until their
@@ -439,7 +319,7 @@ def _observation_type(founder: _Member) -> _Field:
 
 
 def _cut_one_batch(
-    founder: _Member, survey: SurveyId, field: _Field, kind: enumerations.BatchKind
+    founder: Member, survey: SurveyId, field: _Field, kind: enumerations.BatchKind
 ) -> None:
     """Cut the survey's sequences into one batch to annotate or to review (UC-06)."""
     review = kind is enumerations.BatchKind.REVIEW
@@ -483,7 +363,7 @@ def _cut_one_batch(
     )
 
 
-def _answer_the_batch(annotator: _Member, answers: Sequence[dtos.FieldAnswer]) -> None:
+def _answer_the_batch(annotator: Member, answers: Sequence[dtos.FieldAnswer]) -> None:
     """Take the offered batch and answer each of its sequences in the order shown (UC-01, UC-02)."""
     annotator.synchronise()
     offers = annotator.call(
@@ -529,7 +409,7 @@ def _answer_the_batch(annotator: _Member, answers: Sequence[dtos.FieldAnswer]) -
     annotator.synchronise()
 
 
-def _wait_for_the_photos(annotator: _Member) -> None:
+def _wait_for_the_photos(annotator: Member) -> None:
     """Wait until the annotator's local store holds every photo of the card."""
     store = annotator.computer.folder / MEDIA_STORE_FOLDER
     deadline = time.monotonic() + _PATIENCE
@@ -538,7 +418,7 @@ def _wait_for_the_photos(annotator: _Member) -> None:
         time.sleep(0.05)
 
 
-def _track_of(annotator: _Member, sequence: SequenceId, shown: dtos.SequenceToAnswer) -> TrackId:
+def _track_of(annotator: Member, sequence: SequenceId, shown: dtos.SequenceToAnswer) -> TrackId:
     """Give the sequence's animal, placing its box when no one has yet (UC-01 main.3)."""
     tracks = annotator.call("list_tracks", annotator=annotator.person, sequence=sequence)
     assert isinstance(tracks, list)
@@ -559,14 +439,14 @@ def _track_of(annotator: _Member, sequence: SequenceId, shown: dtos.SequenceToAn
     return track
 
 
-def _assignment_of(member: _Member, kind: enumerations.AssignmentKind) -> AssignmentId:
+def _assignment_of(member: Member, kind: enumerations.AssignmentKind) -> AssignmentId:
     """Give the assignment that the member holds open."""
     view = member.call("get_open_assignment", holder=member.person, kind=kind)
     assert isinstance(view, dtos.AssignmentSummary)
     return view.assignment
 
 
-def _review_the_doubtful_field(expert: _Member, value: str) -> FieldOfASequenceId:
+def _review_the_doubtful_field(expert: Member, value: str) -> FieldOfASequenceId:
     """Take the review batch and answer its doubtful field (UC-16)."""
     expert.synchronise()
     offers = expert.call(
@@ -602,7 +482,7 @@ def _review_the_doubtful_field(expert: _Member, value: str) -> FieldOfASequenceI
     return flagged.field
 
 
-def _converge(founder: _Member, members: Sequence[_Member]) -> None:
+def _converge(founder: Member, members: Sequence[Member]) -> None:
     """Exchange until each computer holds every record that it may read (UC-10).
 
     The first round brings each member's records to the founder's computer, and the second
@@ -614,24 +494,24 @@ def _converge(founder: _Member, members: Sequence[_Member]) -> None:
             member.synchronise()
 
 
-def _state_of(member: _Member, field: FieldOfASequenceId) -> enumerations.FieldState:
+def _state_of(member: Member, field: FieldOfASequenceId) -> enumerations.FieldState:
     """Read the state of a field that the expert answered, on the expert's computer (UC-16)."""
     view = member.call("get_answered_field", member=member.person, field_of_a_sequence=field)
     assert isinstance(view, dtos.AnsweredFieldView)
     return view.outcome.state
 
 
-def _read_the_survey_to_export(founder: _Member, survey: SurveyId) -> None:
+def _read_the_survey_to_export(founder: Member, survey: SurveyId) -> None:
     """Read the contributors and the design that the export form shows (UC-11 main.1)."""
     detail = founder.call("get_survey", member=founder.person, survey=survey)
     assert isinstance(detail, dtos.SurveyDetail)
-    assert [contributor.name for contributor in detail.contributors] == [_ORGANISATION]
+    assert [contributor.name for contributor in detail.contributors] == [ORGANISATION_NAME]
     assert detail.design is enumerations.SamplingDesign.SYSTEMATIC_RANDOM
     # The annotators answered the observation type alone, so no Final field names a species.
     assert detail.species == ()
 
 
-def _export_the_survey(founder: _Member, survey: SurveyId, destination: Path) -> Path:
+def _export_the_survey(founder: Member, survey: SurveyId, destination: Path) -> Path:
     """Export the survey's Final fields as a Camtrap DP package for publication (UC-11)."""
     founder.call(
         "export_package",
