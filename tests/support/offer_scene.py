@@ -13,11 +13,21 @@ from dataclasses import dataclass
 from typing import Final
 
 from pacha.annotation.domain import MediumFacts, SequenceFacts
-from pacha.shared_kernel.enumerations import FieldReaders, FileState, ReviewReason, Role
+from pacha.annotation.offers import FinalOutcome, GivenAnswer
+from pacha.shared_kernel.enumerations import (
+    AnswerKind,
+    FieldReaders,
+    FileState,
+    FinalKind,
+    ReviewReason,
+    Role,
+    TaxonRank,
+)
 from pacha.shared_kernel.identifiers import (
     CameraId,
     CardId,
     DeploymentId,
+    FieldValueId,
     ObservationFieldId,
     PersonId,
     SequenceId,
@@ -41,6 +51,27 @@ MEDIA_BYTES: Final = 1_000_000
 
 FIRST_DAY: Final = dt.datetime(2030, 1, 1, 9, 0, tzinfo=dt.UTC)
 """When the first sequence of a scene was taken."""
+
+NAMED: Final = FieldValueId(uuid.UUID(int=71))
+"""The value that a seeded answer names on a Final list field."""
+
+ANOTHER: Final = FieldValueId(uuid.UUID(int=72))
+"""The value that the field takes where her seeded answer does not match it."""
+
+
+@dataclass(frozen=True)
+class FinalSeed:
+    """Where one seeded answer on a Final field lies.
+
+    Attributes:
+        answer: The answer's identifier.
+        sequence: Its sequence.
+        field: The observation field.
+    """
+
+    answer: str
+    sequence: SequenceId
+    field: ObservationFieldId
 
 
 @dataclass
@@ -171,6 +202,138 @@ class OfferScene:
                         "UPDATE answer SET time_taken = ? WHERE id = ?", (micros, answer)
                     )
         return seeded
+
+    def final_answer(
+        self,
+        person: PersonId,
+        given: GivenAnswer,
+        outcome: FinalOutcome,
+        *,
+        night: bool = False,
+        sequence: SequenceId | None = None,
+    ) -> FinalSeed:
+        """Seed her answer on a new field that became Final, as the rule leaves it.
+
+        Args:
+            person: Who answered.
+            given: What her answer says.
+            outcome: What the field took; its ranks, if any, are those of a species field.
+            night: Whether the medium of a new sequence was taken at night.
+            sequence: The sequence of an earlier answer, for a second field of it; None seeds a
+                new sequence.
+
+        Returns:
+            Where the answer lies.
+        """
+        if sequence is None:
+            sequence = SequenceId(uuid.uuid4())
+            self.describe([sequence], night=night)
+        asked = ObservationFieldId(uuid.uuid4())
+        self.scene.world.give_field(asked, FieldReaders.EVERY_MEMBER)
+        row = self._field_row(sequence, asked)
+        answer = self.scene.seed_answer(person, sequence, asked)
+        with self.scene.world.own.transaction() as connection:
+            connection.execute(
+                "UPDATE field_of_a_sequence SET state = 'Final', final_kind = ?, final_number = ?"
+                " WHERE id = ?",
+                (outcome.kind.value, outcome.number, row),
+            )
+            connection.executemany(
+                "INSERT INTO field_of_a_sequence_final_values (field_of_a_sequence, field_value)"
+                " VALUES (?, ?)",
+                [(row, str(value)) for value in outcome.values],
+            )
+            connection.executemany(
+                "INSERT INTO field_of_a_sequence_final_ranks (field_of_a_sequence, rank, taxon,"
+                " field_value) VALUES (?, ?, ?, NULL)",
+                [
+                    (row, each.rank.value, each.taxon)
+                    for each in (outcome.taxa.ranks if outcome.taxa else ())
+                ],
+            )
+            connection.execute(
+                "UPDATE answer SET answer_kind = ? WHERE id = ?", (given.kind.value, answer)
+            )
+            connection.execute(
+                "UPDATE observation SET number_value = ? WHERE id = ?", (given.number, answer)
+            )
+            connection.executemany(
+                "INSERT INTO observation_values (observation, field_value) VALUES (?, ?)",
+                [(answer, str(value)) for value in given.values],
+            )
+        return FinalSeed(answer, sequence, asked)
+
+    def judged(self, person: PersonId, *, count: int, night: bool, matched: int) -> None:
+        """Seed her answers on Final list fields, of which the first ones match the field.
+
+        Args:
+            person: Who answered.
+            count: How many answers on fields that are Final.
+            night: Whether their sequences were taken at night.
+            matched: How many of them name the value that the field took.
+        """
+        for number in range(count):
+            self.final_answer(
+                person,
+                GivenAnswer(AnswerKind.VALUE, frozenset({NAMED})),
+                FinalOutcome(FinalKind.VALUE, frozenset({NAMED if number < matched else ANOTHER})),
+                night=night,
+            )
+
+    def give_values(
+        self,
+        observation_field: ObservationFieldId,
+        values: Mapping[FieldValueId, str],
+        *,
+        added_at: str = "2030-01-01T09:00:00.000000+00:00",
+    ) -> None:
+        """Seed values of a field's list, with the moment they joined the list.
+
+        Args:
+            observation_field: The field.
+            values: Each value with its name.
+            added_at: When they joined the list, in the form that the file keeps.
+        """
+        with self.scene.world.own.transaction() as connection:
+            connection.executemany(
+                "INSERT INTO field_value (id, name, shown_first, added_at, retired, field,"
+                " position) VALUES (?, ?, 0, ?, 0, ?, 0)",
+                [
+                    (str(value), f'{{"es": "{name}"}}', added_at, str(observation_field))
+                    for value, name in values.items()
+                ],
+            )
+
+    def give_species(
+        self,
+        observation_field: ObservationFieldId,
+        species: Mapping[FieldValueId, tuple[str, TaxonRank]],
+        *,
+        family: str,
+    ) -> None:
+        """Seed the species list of a species field, each value with its scientific name and rank.
+
+        Args:
+            observation_field: The field, which becomes a species field.
+            species: Each value with its scientific name and its own rank.
+            family: The family that every value belongs to.
+        """
+        self.give_values(observation_field, {v: name for v, (name, _) in species.items()})
+        with self.scene.world.own.transaction() as connection:
+            connection.execute(
+                "UPDATE observation_field SET kind = 'species' WHERE id = ?",
+                (str(observation_field),),
+            )
+            connection.executemany(
+                "INSERT INTO species (id, scientific_name, rank, sensitive,"
+                " identified_individually) VALUES (?, ?, ?, 0, 0)",
+                [(str(v), name, rank.value) for v, (name, rank) in species.items()],
+            )
+            connection.executemany(
+                "INSERT INTO species_taxonomic_group (species, rank, taxonomic_group)"
+                " VALUES (?, 'family', ?)",
+                [(str(v), family) for v in species],
+            )
 
     def take(self, person: PersonId, offer: Offer) -> Record:
         """Take the batch for a person, and land the take as counted in the cloud store.

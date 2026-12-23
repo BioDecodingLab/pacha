@@ -11,9 +11,22 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Final
 
+from pacha.annotation.consensus.ranks import FinalRank, agrees_with
+from pacha.annotation.consensus.taxa import SpeciesList
 from pacha.shared_kernel.dtos import BatchOffer
-from pacha.shared_kernel.enumerations import BatchFilter, RecommendationCriterion
-from pacha.shared_kernel.identifiers import AssignmentId, BatchCode, BatchId, PersonId
+from pacha.shared_kernel.enumerations import (
+    AnswerKind,
+    BatchFilter,
+    FinalKind,
+    RecommendationCriterion,
+)
+from pacha.shared_kernel.identifiers import (
+    AssignmentId,
+    BatchCode,
+    BatchId,
+    FieldValueId,
+    PersonId,
+)
 from pacha.shared_kernel.values import alphabetical_key
 
 OWN_MEDIAN_FROM: Final = 30
@@ -228,6 +241,89 @@ def expected_duration(left_with: int, left_without: int, times: OfferTimes) -> d
 
 
 @dataclass(frozen=True)
+class GivenAnswer:
+    """What one of her answers says, as the score compares it with what the Final field took.
+
+    Attributes:
+        kind: Whether she named a value, said not visible or said unknown.
+        values: The values of the list that she named, none on a number field.
+        number: The count that she gave on a number field.
+    """
+
+    kind: AnswerKind
+    values: frozenset[FieldValueId] = frozenset()
+    number: float | None = None
+
+
+@dataclass(frozen=True)
+class FinalTaxa:
+    """The ranks at which a species field is Final, with the list that places species in ranks.
+
+    Attributes:
+        species: The species list of the field.
+        ranks: The ranks at which the field is Final, the settled rank first; at least one.
+    """
+
+    species: SpeciesList
+    ranks: tuple[FinalRank, ...]
+
+
+@dataclass(frozen=True)
+class FinalOutcome:
+    """What a Final field took.
+
+    Attributes:
+        kind: Whether it is Final as a value, as not visible or as unknown.
+        values: The values that it keeps and that its list held when she answered (D-886).
+        number: The number that a number field reached.
+        taxa: The Final ranks of a species field, or None for any other field.
+    """
+
+    kind: FinalKind
+    values: frozenset[FieldValueId] = frozenset()
+    number: float | None = None
+    taxa: FinalTaxa | None = None
+
+
+def answer_matches(given: GivenAnswer, outcome: FinalOutcome) -> bool:
+    """Tell whether her answer names what the Final field took (UC-01 main.2).
+
+    Not visible and unknown keep no value and no number, so an answer of either kind matches a
+    field Final as the same. A species answer meets the Final ranks at the coarser of the two
+    ranks, as the calibration judges it: the genus Leopardus matches a field Final as
+    Leopardus tigrinus (D-293).
+
+    Args:
+        given: Her answer.
+        outcome: What the field took.
+
+    Returns:
+        True when her answer matches.
+    """
+    # The two enumerations write «value», «not visible» and «unknown» alike, so their texts
+    # compare.
+    if given.kind.value != outcome.kind.value:
+        return False
+    if outcome.taxa is not None:
+        lineage = outcome.taxa.species.lineage_of(given.values)
+        return agrees_with(lineage, outcome.taxa.ranks)
+    return (given.values, given.number) == (outcome.values, outcome.number)
+
+
+@dataclass(frozen=True)
+class JudgedAnswer:
+    """One of her answers on a Final field, as the score counts it.
+
+    Attributes:
+        night: Whether its sequence is a night sequence.
+        matched: Whether it names what the field took.
+    """
+
+    night: bool
+    matched: bool
+
+
+@dataclass(frozen=True)
 class KindScores:
     """How well a person answers day and night sequences.
 
@@ -246,6 +342,24 @@ class KindScores:
     day_count: int = 0
     night_count: int = 0
 
+    @classmethod
+    def of(cls, judged: Iterable[JudgedAnswer]) -> "KindScores":
+        """Count her answers on each kind of sequence and the share of each kind that matched.
+
+        Example: 30 day answers of which 27 matched give a day score of 0.9 on 30 answers.
+
+        Args:
+            judged: Her answers on Final fields.
+
+        Returns:
+            Her scores; a kind without an answer scores 0 on 0 answers.
+        """
+        day: list[bool] = []
+        night: list[bool] = []
+        for answer in judged:
+            (night if answer.night else day).append(answer.matched)
+        return cls(_share(day), _share(night), len(day), len(night))
+
     def best_kind_is_night(self) -> bool | None:
         """Tell which kind she answers best, once 30 of her answers of each kind count.
 
@@ -256,6 +370,10 @@ class KindScores:
         if min(self.day_count, self.night_count) < BEST_KIND_FROM or self.day == self.night:
             return None
         return self.night > self.day
+
+
+def _share(matched: list[bool]) -> float:
+    return sum(matched) / len(matched) if matched else 0.0
 
 
 @dataclass(frozen=True)
