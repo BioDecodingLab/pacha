@@ -145,17 +145,22 @@ export const TEXTS = {
   formDesign: 'Diseño',
   formDesignPlaceholder: 'Elige un diseño',
   contributorsLegend: 'Colaboradores',
-  contributorsHint:
-    'Añade tu cuenta o escribe el nombre de alguien de fuera, una persona o una institución, con su rol.',
+  contributorsLegendNote:
+    'cuenta de PACHA: se elige al escribir. Sin marca: alguien de fuera, persona o institución.',
+  membersListLabel: 'Miembros de la organización',
+  membersFound: (count: number): string =>
+    count === 1
+      ? '1 miembro coincide. Elígelo con las flechas e Intro.'
+      : `${formatCount(count)} miembros coinciden. Elige uno con las flechas e Intro.`,
+  memberPicked: (name: string): string => `${name}: cuenta de PACHA elegida.`,
+  membersUnread: (reason: string): string => `No se pudo leer la lista de miembros. ${reason}`,
   contributorName: 'Persona o institución',
   contributorKind: 'Es',
   kindPerson: 'Persona',
   kindInstitution: 'Institución',
   contributorRole: 'Rol',
+  contributorRoleHint: 'necesario para añadir',
   addContributor: 'Añadir',
-  addMyAccount: 'Añadir mi cuenta',
-  myAccount: 'Tu cuenta',
-  removeContributor: 'Quitar',
   create: 'Crear la campaña',
   save: 'Guardar',
   saveAnyway: 'Guardar de todos modos',

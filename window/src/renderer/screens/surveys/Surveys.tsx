@@ -26,9 +26,10 @@ import { failureText, type Loaded, useLoaded } from './loading.ts';
 import {
   type DeletedSurveyItem,
   type DialogOutcome,
+  ReadFailure,
   type SurveyDetail,
-  type SurveyDialogState,
   SurveyDialogs,
+  type SurveyDialogState,
 } from './SurveyDialogs.tsx';
 import { isoDay, SurveyAccess, SurveyStatus, surveyStatus } from './survey-view.ts';
 import {
@@ -185,31 +186,6 @@ function SurveysContent({
           }}
         />
       )}
-    </div>
-  );
-}
-
-/**
- * Draws a failed read with a button that reads again.
- *
- * @param props - The failure's text and the handler of the button.
- * @returns The banner and the button.
- */
-function ReadFailure({
-  message,
-  onRetry,
-}: {
-  readonly message: string;
-  readonly onRetry: () => void;
-}): ReactNode {
-  return (
-    <div className="surveys__failure">
-      <Banner tone={BannerTone.Error} icon={<Glyph name="warning-circle" />} role="alert">
-        {message}
-      </Banner>
-      <Button variant={ButtonVariant.Secondary} icon={<Glyph name="spinner" />} onClick={onRetry}>
-        {TEXTS.retry}
-      </Button>
     </div>
   );
 }

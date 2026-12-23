@@ -131,3 +131,40 @@ export function sumNights(rows: readonly { readonly nights_counted: number }[]):
 export function periodsDiffer(left: Period, right: Period): boolean {
   return left.start !== right.start || left.end !== right.end;
 }
+
+/** A member of the organisation as the form's suggestions need her. */
+export interface Member {
+  readonly person: string;
+  readonly full_name: string;
+}
+
+// A name as the search compares it: without accents and without case, so «raul» finds «Raúl».
+const folded = (text: string): string =>
+  text
+    .normalize('NFD')
+    .replace(/\p{Diacritic}/gu, '')
+    .toLocaleLowerCase('es');
+
+/**
+ * Gives the members that the field offers while she types (UC-35 main-create, step 1).
+ *
+ * A member already among the contributors is not offered again, so one account is credited once.
+ *
+ * @param members - The members of the organisation.
+ * @param typed - What the field holds.
+ * @param added - The member of each contributor added so far; null for a typed name.
+ * @returns The members whose full name holds what she typed, in alphabetical order.
+ */
+export function suggestedMembers<M extends Member>(
+  members: readonly M[],
+  typed: string,
+  added: readonly (string | null)[],
+): readonly M[] {
+  const sought = folded(typed.trim());
+  if (sought === '') {
+    return [];
+  }
+  return members
+    .filter((member) => !added.includes(member.person) && folded(member.full_name).includes(sought))
+    .toSorted((left, right) => left.full_name.localeCompare(right.full_name, 'es'));
+}

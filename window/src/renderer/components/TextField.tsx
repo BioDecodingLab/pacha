@@ -136,7 +136,11 @@ export interface TextFieldProps extends Omit<
 > {
   /** The label above the field, which is also its accessible name. */
   readonly label: string;
-  /** Whether the person may leave the field empty. */
+  /**
+   * Whether the person may leave the field empty; the label then carries «opcional», and the
+   * browser does not require the input. A field that only a part of its form asks for passes
+   * `required={false}` instead, so the browser saves the form and the label stays bare.
+   */
   readonly optional?: boolean | undefined;
   /** A few words after the label that say what the field takes, as «carpeta o unidad» does. */
   readonly hint?: string | undefined;
@@ -163,6 +167,7 @@ export function TextField({
   icon,
   check,
   disabled,
+  required = !optional,
   'aria-describedby': describedBy,
   ...rest
 }: TextFieldProps): ReactNode {
@@ -201,7 +206,7 @@ export function TextField({
           id={controlId}
           className="field__input"
           disabled={disabled}
-          required={!optional}
+          required={required}
           aria-invalid={check?.kind === 'error' || undefined}
           aria-describedby={descriptions.length === 0 ? undefined : descriptions.join(' ')}
         />

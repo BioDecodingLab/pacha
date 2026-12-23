@@ -75,6 +75,17 @@ section.surveys__card[aria-labelledby] {
   color: var(--color-estados-exito-tinta);
 }
 
+/* Frame 699:96285 draws the mark at 14 px inside a chip and at 12 px in the legend. */
+.surveys__chip .surveys__chip-icon {
+  width: 14px;
+  height: 14px;
+}
+
+.surveys__legend .surveys__chip-icon {
+  width: 12px;
+  height: 12px;
+}
+
 .surveys__legend,
 .surveys__note {
   display: flex;
@@ -139,9 +150,9 @@ section.surveys__card[aria-labelledby] {
   gap: 6px;
   align-items: center;
   padding: 4px 10px;
-  border-radius: var(--radius-chip);
+  border-radius: var(--radius-pill);
   font: var(--text-etiqueta-13-seminegrita);
-  background: var(--color-neutros-boton-secundario);
+  background: var(--color-neutros-superficie-2);
 }
 
 /* The mark of an account stays in the accessible name while the icon shows it to the eye. */
@@ -273,9 +284,19 @@ section.surveys__card[aria-labelledby] {
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
 }
 
+/* The name is 320 px wide, as frame 699:96285 draws it, with «Es» beside it; «Rol» and
+ * «Añadir» take the row below. */
 .survey-fields--contributor {
-  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  grid-template-columns: minmax(0, 320px) auto;
+  column-gap: 8px;
+  justify-content: start;
+  justify-items: start;
   align-items: end;
+}
+
+.survey-fields--contributor > .field,
+.survey-fields--contributor > div:has(> .field) {
+  justify-self: stretch;
 }
 
 .survey-pick {
@@ -290,40 +311,72 @@ section.surveys__card[aria-labelledby] {
   accent-color: var(--color-marca-bosque);
 }
 
+/* The rows of the card stand 6 px apart, and its title 12 px from the first one, as frame
+ * 699:96285 draws them. A fieldset's gap does not reach below its legend, hence the margin. */
 .survey-contributors {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 6px;
   margin: 0;
   padding: 0;
   border: 0;
 }
 
 .survey-contributors__legend {
+  margin-bottom: 12px;
   padding: 0;
   font: var(--text-cuerpo-14-seminegrita);
 }
 
-.survey-contributors__list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  font: var(--text-cuerpo-14-regular);
+.survey-contributors > .surveys__legend {
+  margin-top: 0;
 }
 
-.survey-contributors__item,
-.survey-contributors__actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
+/* The button that takes a contributor off her chip, at the least size of a target (D-1106). */
+.survey-contributors__remove {
+  display: inline-flex;
+  flex: none;
+  justify-content: center;
   align-items: center;
+  width: 24px;
+  height: 24px;
+  margin-block: -4px;
+  margin-inline-end: -6px;
+  padding: 4px;
+  border: 0;
+  border-radius: var(--radius-chip);
+  color: var(--color-neutros-tinta);
+  background: transparent;
+  cursor: pointer;
 }
 
-.survey-contributors__item {
-  justify-content: space-between;
+/* The mark of a picked account takes the place of «Es», at the foot of its cell. */
+.survey-contributors__picked {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  min-height: 40px;
+  margin: 0;
+  font: var(--text-etiqueta-13-seminegrita);
+}
+
+/* The suggestions are as wide as their field and scroll when they outgrow the window. */
+.survey-members {
+  width: var(--radix-popover-trigger-width);
+  max-height: min(var(--radix-popover-content-available-height), 240px);
+}
+
+.survey-members__option {
+  width: 100%;
+  border: 0;
+  font: inherit;
+  color: inherit;
+  text-align: start;
+  background: transparent;
+}
+
+.survey-members__option:hover {
+  background: var(--color-neutros-boton-secundario);
 }
 
 /* The amber box of the Figma's warnings, with the warning tokens of a banner. */
