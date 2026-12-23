@@ -36,9 +36,11 @@ from pacha.shared_kernel.identifiers import (
     SequenceId,
     SpeciesGroupId,
     SpeciesId,
+    TrackId,
 )
 from pacha.shared_kernel.records import Record, Verdict, make_record
 from tests.support.annotation import PartitionWorld
+from tests.support.answers import insert_row
 from tests.support.bus import arrival
 from tests.support.calibration_contract import foreign_field, signed_calibration
 from tests.support.clock import START
@@ -653,6 +655,14 @@ def test_the_preview_lists_a_sequence_that_the_accepted_rank_alone_completes(
     )
 
 
+def _unanswered_animal(world: PartitionWorld, field: ObservationFieldId) -> TrackId:
+    # An animal of another sequence, with the row of one field that nobody answered.
+    sequence = SequenceId(uuid.uuid4())
+    track = open_track(world, sequence)
+    insert_row(world, sequence, field, track)
+    return track
+
+
 @pytest.mark.parametrize("unanswered", [0, 1], ids=["the first animal", "the second animal"])
 def test_a_sequence_with_an_animal_that_nobody_answered_is_not_done(
     organisation: AnsweredFields, unanswered: int
@@ -664,9 +674,9 @@ def test_a_sequence_with_an_animal_that_nobody_answered_is_not_done(
     # The unanswered animal's row stands before the answered one in the first case and after it in
     # the second, so neither the first row nor the last may stand for the field. The row joins the
     # sequence after the votes, since the scene finds a field's row by the sequence alone.
-    before = open_track(world, SequenceId(uuid.uuid4()), [rule.field(FieldRole.SPECIES)])
+    before = _unanswered_animal(world, rule.field(FieldRole.SPECIES))
     (sequence,) = _split_vote(organisation, held, holders, *cats)
-    after = open_track(world, SequenceId(uuid.uuid4()), [rule.field(FieldRole.SPECIES)])
+    after = _unanswered_animal(world, rule.field(FieldRole.SPECIES))
     with world.own.transaction() as connection:
         connection.execute(
             "UPDATE field_of_a_sequence SET sequence = ? WHERE track = ?",

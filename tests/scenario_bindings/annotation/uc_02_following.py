@@ -248,12 +248,6 @@ class FollowingSteps:  # pylint: disable=too-many-instance-attributes  # One scr
         )
         self.models = models
 
-    def _type_field_row(self, track: TrackId) -> None:
-        # The rows of the fields that the batch asks, which no command writes yet.
-        scene = self.owner.scene_now
-        for asked in (scene.listed, scene.number):
-            scene.give_row(asked, track, scene.sequence)
-
     def _place(self, track: TrackId | None, frame: int, box: Box = _RECTANGLE) -> None:
         scene = self.owner.scene_now
         assert self.clip is not None
@@ -276,15 +270,12 @@ class FollowingSteps:  # pylint: disable=too-many-instance-attributes  # One scr
         for _ in range(count):
             self._place(None, 0)
         self.tracks = self._animals()
-        for track in self.tracks:
-            self._type_field_row(track)
         self._taken()
 
     def _place_track(self, index: int, frames: range) -> None:
         if not self.tracks:
             self._place(None, frames[0])
             self.tracks = self._animals()
-            self._type_field_row(self.tracks[0])
             frames = frames[1:]
         for frame in frames:
             self._place(self.tracks[index], frame)
@@ -357,7 +348,6 @@ class FollowingSteps:  # pylint: disable=too-many-instance-attributes  # One scr
     def _draws(self) -> None:
         self._place(None, 0)
         self.tracks = self._animals()
-        self._type_field_row(self.tracks[0])
         self._follows()
 
     def _moves(self, frame: int) -> None:

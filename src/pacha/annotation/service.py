@@ -121,6 +121,7 @@ from pacha.annotation.domain import (
     SET_BY_COORDINATOR,
     AnnotationBatch,
     AnswerPoint,
+    AnswerRules,
     Assignment,
     Audit,
     AuditFlags,
@@ -1304,6 +1305,15 @@ class Annotation:
     def _own_record(self, entity: _OwnRecord, author: PersonId, made_at: dt.datetime) -> Record:
         # The entity is its own record, so the record takes the entity's identifier (D-580).
         return self._record_of(entity.record_type, entity.body(), author, made_at, entity.id)
+
+    def _field_record(
+        self, a_field: FieldOfASequence, author: PersonId, made_at: dt.datetime
+    ) -> Record:
+        # Two people may create one field on two computers, so its identifier derives from what
+        # it covers and each record takes an identifier of its own. Two records with one
+        # identifier would count once and reach the coordinators as a reused one (UC-10 E17.2,
+        # D-583).
+        return self._record_of(a_field.record_type, a_field.body(), author, made_at)
 
     def _annotation_records(
         self,
@@ -6895,11 +6905,11 @@ class Annotation:
                 TrackOrigin.DRAWN,
                 made_at=made_at,
             )
-            a_field = new_track.add_field(sequence, type_field, made_at=made_at)
+            a_field = new_track.add_field(sequence, self._answer_rules(type_field))
             records.extend(
                 (
                     self._own_record(new_track, annotator, made_at),
-                    self._own_record(a_field, annotator, made_at),
+                    self._field_record(a_field, annotator, made_at),
                 )
             )
         else:
@@ -7463,24 +7473,16 @@ class Annotation:
         """
         del coordinator  # The enforcement point checks who acts (D-190).
         self._refuse_unknown_batch(batch)
-        rows = self._own.connection.execute(
-            "SELECT f.id, f.state, f.answers_still_needed FROM held_field h"
-            " JOIN field_of_a_sequence f ON f.id = h.field_of_a_sequence"
-            " WHERE h.review_batch = ? AND h.held = 1 ORDER BY f.sequence, f.field, f.id",
-            (str(batch),),
-        ).fetchall()
-        if not rows:
+        if not BatchActReads(self._own.connection).held_doubts(batch):
             message = f"batch {batch} is no review batch that holds a doubtful field"
             raise ValueError(message)
-        if all(state == FieldState.FINAL.value for _, state, _ in rows):
+        rows = DoubtRows(self._own.connection).held_by(batch)
+        if all(row.is_final for row in rows):
             message = f"review batch {batch} holds nothing left to review"
             raise ReviewBatchNothingLeft(message)
         return [
-            BatchFieldNeed(
-                sequence_field=FieldOfASequenceId(UUID(str(row))),
-                agreeing_answers_needed=int(still),
-            )
-            for row, _, still in rows
+            BatchFieldNeed(sequence_field=row.identifier, agreeing_answers_needed=row.still_needed)
+            for row in rows
         ]
 
     def list_batch_histories(
@@ -7574,8 +7576,7 @@ class Annotation:
             a_batch = self._find_batch(identifier)
             if a_batch.state is not BatchState.OPEN:
                 continue
-            review = a_batch.kind is BatchKind.REVIEW
-            each = needs.of(a_batch.open_fields, exact=True, review=review)
+            each = needs.of(a_batch, exact=True)
             allowed = people_allowed([n.answered for n in each], [n.more_people for n in each])
             found.append(
                 BatchNeed(
@@ -8328,19 +8329,12 @@ class Annotation:
         people = self._need(self._people, "the people view")
         for named in naming.people:
             people.get_person(named.person)
-        rows = self._own.connection.execute(
-            "SELECT f.id, f.needs_another_expert FROM held_field h"
-            " JOIN field_of_a_sequence f ON f.id = h.field_of_a_sequence"
-            " WHERE h.review_batch = ? AND h.held = 1 AND f.state = ?"
-            " ORDER BY f.sequence, f.field, f.id",
-            (str(naming.batch), FieldState.FINAL.value),
-        ).fetchall()
         return [
             FinalityWarning(
-                sequence_field=FieldOfASequenceId(UUID(str(row))),
-                waits_on_coordinators_list=bool(waits),
+                sequence_field=row.identifier, waits_on_coordinators_list=row.needs_another_expert
             )
-            for row, waits in rows
+            for row in DoubtRows(self._own.connection).held_by(naming.batch)
+            if row.is_final
         ]
 
     def list_guide_parts(self, annotator: PersonId, assignment: AssignmentId) -> list[GuidePart]:
@@ -10111,11 +10105,11 @@ class Annotation:
                 TrackOrigin.DRAWN,
                 made_at=made_at,
             )
-            a_field = new_track.add_field(sequence, type_field, made_at=made_at)
+            a_field = new_track.add_field(sequence, self._answer_rules(type_field))
             records.extend(
                 (
                     self._own_record(new_track, annotator, made_at),
-                    self._own_record(a_field, annotator, made_at),
+                    self._field_record(a_field, annotator, made_at),
                 )
             )
         else:
@@ -10551,6 +10545,7 @@ class Annotation:
             open (UC-02 E4.1; D-370); an answer written offline waits in her outbox.
 
         Records:
+            FieldOfASequence, for each field that her first answer creates (D-1114).
             Answer (D-265, D-580).
             Message (D-265, D-580).
             BehaviourSpan (D-265, D-580).
@@ -11767,7 +11762,7 @@ class Annotation:
         found.difficulty_override = None if row[8] is None else BatchDifficulty(str(row[8]))
         found.completed_at = None if row[9] is None else dt.datetime.fromisoformat(str(row[9]))
         found.held_sequences = self._held_sequences(batch)
-        found.open_fields = self._open_fields(batch, review=is_review)
+        found.open_fields = self._open_doubts(batch) if is_review else self._open_fields(batch)
         for identifier, holder, state in connection.execute(
             "SELECT a.id, a.holder, a.state FROM assignment a"
             " JOIN batch_assignment b ON b.id = a.id WHERE b.batch = ?",
@@ -11824,73 +11819,79 @@ class Annotation:
         rows = self._own.connection.execute(HELD_SEQUENCES, (str(batch), str(batch))).fetchall()
         return frozenset(SequenceId(UUID(str(held[0]))) for held in rows)
 
-    def _open_fields(self, batch: BatchId, *, review: bool) -> tuple[OpenField, ...]:
+    def _open_doubts(self, batch: BatchId) -> tuple[OpenField, ...]:
+        # A doubtful field of a review batch has work left while a row that held_by gives is not
+        # Final. An animal that nobody doubted therefore leaves no work, and the batch leaves the
+        # experts' offer once every doubted animal is Final (UC-16 V4, UC-01 E2). A sequence in
+        # repair has no work left until its media open again, because nobody answers from damaged
+        # media (D-301, UC-02 E1.2).
+        reads = DoubtRows(self._own.connection)
+        left = [row for row in reads.held_by(batch) if not row.is_final]
+        work = reads.work_on(left)
+        pairs = self._own.connection.execute(
+            "SELECT DISTINCT s.sequence, s.field, COALESCE(o.readers, ?)"
+            " FROM field_of_a_sequence s LEFT JOIN observation_field o ON o.id = s.field"
+            " WHERE s.id IN (SELECT value FROM json_each(?))"
+            " AND NOT EXISTS (SELECT 1 FROM sequence_repair r"
+            "  WHERE r.sequence = s.sequence AND r.in_repair = 1)",
+            (
+                FieldReaders.EVERY_MEMBER.value,
+                json.dumps([str(row.identifier) for row in left]),
+            ),
+        ).fetchall()
+        doubts = (
+            (DoubtKey(SequenceId(UUID(str(s))), ObservationFieldId(UUID(str(f)))), readers)
+            for s, f, readers in pairs
+        )
+        return tuple(
+            OpenField(
+                doubt.sequence,
+                doubt.field,
+                FieldReaders(str(readers)),
+                work[doubt].answered_by,
+                work[doubt].escalated_by,
+            )
+            for doubt, readers in doubts
+        )
+
+    def _open_fields(self, batch: BatchId) -> tuple[OpenField, ...]:
         # A field has work left when no row of it exists yet, or when a row of it, one per animal
-        # for a field answered per animal, is not Final (D-269). A sequence in repair has no work
-        # left until its media open again, because nobody answers from damaged media (D-301,
-        # UC-02 E1.2). A species that went to the experts as «Especie sensible» needs no more
-        # annotators, so it leaves an annotation batch's work (D-944). The statement for each kind
-        # is fixed, so no text is built at run time.
-        connection = self._own.connection
-        if review:
-            pairs = connection.execute(
-                "SELECT s.sequence, s.field, COALESCE(o.readers, ?) FROM held_field h"
-                " JOIN field_of_a_sequence s ON s.id = h.field_of_a_sequence"
-                " LEFT JOIN observation_field o ON o.id = s.field"
-                " WHERE h.review_batch = ? AND h.held = 1 AND s.state != ?"
-                " AND NOT EXISTS (SELECT 1 FROM sequence_repair r"
-                "  WHERE r.sequence = s.sequence AND r.in_repair = 1)",
-                (FieldReaders.EVERY_MEMBER.value, str(batch), FieldState.FINAL.value),
-            ).fetchall()
-        else:
-            pairs = connection.execute(
-                "SELECT m.sequence, f.observation_field, COALESCE(o.readers, ?)"
-                " FROM batch_membership m"
-                " JOIN annotation_batch_asked_fields f ON f.annotation_batch = m.batch"
-                " LEFT JOIN observation_field o ON o.id = f.observation_field"
-                " WHERE m.batch = ? AND m.held = 1"
-                " AND NOT EXISTS (SELECT 1 FROM sequence_repair r"
-                "  WHERE r.sequence = m.sequence AND r.in_repair = 1) AND ("
-                "  NOT EXISTS (SELECT 1 FROM field_of_a_sequence s"
-                "   WHERE s.sequence = m.sequence AND s.field = f.observation_field)"
-                "  OR EXISTS (SELECT 1 FROM field_of_a_sequence s"
-                "   WHERE s.sequence = m.sequence AND s.field = f.observation_field"
-                "   AND s.state != ?))"
-                " AND NOT EXISTS (SELECT 1 FROM field_of_a_sequence s"
-                "  JOIN review_queue_entry q ON q.field_of_a_sequence = s.id"
-                "  WHERE s.sequence = m.sequence AND s.field = f.observation_field"
-                "  AND q.waiting = 1 AND q.reason = ?)",
-                (
-                    FieldReaders.EVERY_MEMBER.value,
-                    str(batch),
-                    FieldState.FINAL.value,
-                    ReviewReason.SENSITIVE_SPECIES.value,
-                ),
-            ).fetchall()
+        # for a field answered per animal, is not Final (D-269). A sequence in repair has none, as
+        # in a review batch. A species that went to the experts as «Especie sensible» needs no more
+        # annotators, so it leaves an annotation batch's work (D-944).
+        pairs = self._own.connection.execute(
+            "SELECT m.sequence, f.observation_field, COALESCE(o.readers, ?)"
+            " FROM batch_membership m"
+            " JOIN annotation_batch_asked_fields f ON f.annotation_batch = m.batch"
+            " LEFT JOIN observation_field o ON o.id = f.observation_field"
+            " WHERE m.batch = ? AND m.held = 1"
+            " AND NOT EXISTS (SELECT 1 FROM sequence_repair r"
+            "  WHERE r.sequence = m.sequence AND r.in_repair = 1) AND ("
+            "  NOT EXISTS (SELECT 1 FROM field_of_a_sequence s"
+            "   WHERE s.sequence = m.sequence AND s.field = f.observation_field)"
+            "  OR EXISTS (SELECT 1 FROM field_of_a_sequence s"
+            "   WHERE s.sequence = m.sequence AND s.field = f.observation_field"
+            "   AND s.state != ?))"
+            " AND NOT EXISTS (SELECT 1 FROM field_of_a_sequence s"
+            "  JOIN review_queue_entry q ON q.field_of_a_sequence = s.id"
+            "  WHERE s.sequence = m.sequence AND s.field = f.observation_field"
+            "  AND q.waiting = 1 AND q.reason = ?)",
+            (
+                FieldReaders.EVERY_MEMBER.value,
+                str(batch),
+                FieldState.FINAL.value,
+                ReviewReason.SENSITIVE_SPECIES.value,
+            ),
+        ).fetchall()
         return tuple(
             OpenField(
                 SequenceId(UUID(str(sequence))),
                 ObservationFieldId(UUID(str(field))),
                 FieldReaders(str(readers)),
                 self._answered_by(str(sequence), str(field)),
-                self._escalated_to_nobody_by(str(sequence), str(field)) if review else frozenset(),
             )
             for sequence, field, readers in pairs
         )
-
-    def _escalated_to_nobody_by(self, sequence: str, field: str) -> frozenset[PersonId]:
-        # A field that an expert escalated waits on the coordinators' list «necesita otro experto
-        # o un especialista» while its mark holds, and the expert who escalated it is not offered
-        # it again (UC-01 V1.2, D-941).
-        rows = self._own.connection.execute(
-            "SELECT DISTINCT a.assigned_by FROM escalation e"
-            " JOIN assignment a ON a.id = e.id"
-            " JOIN escalation_escalated_fields x ON x.escalation = e.id"
-            " JOIN field_of_a_sequence s ON s.id = x.field_of_a_sequence"
-            " WHERE s.sequence = ? AND s.field = ? AND s.needs_another_expert = 1",
-            (sequence, field),
-        ).fetchall()
-        return frozenset(PersonId(UUID(str(held[0]))) for held in rows)
 
     def _answered_by(self, sequence: str, field: str) -> frozenset[PersonId]:
         # A discarded answer counts as no answer, and a superseded one is replaced by a newer
@@ -12218,7 +12219,7 @@ class Annotation:
             left = {f.sequence for f in a_batch.open_fields if f.waits_for(row.holder, roles)}
             if left & row.covered:
                 return None
-        needs = BatchNeeds(self._own.connection).of(a_batch.open_fields)
+        needs = BatchNeeds(self._own.connection).of(a_batch)
         open_rows = frozenset(each.row for each in needs if each.row and each.still_needed > 0)
         if not placed or not open_rows:
             return None
@@ -12245,7 +12246,7 @@ class Annotation:
         summary = self._summarise_batch(a_batch.id)
         reads = DistributionReads(self._own.connection)
         review = a_batch.kind is BatchKind.REVIEW
-        needs = BatchNeeds(self._own.connection).of(a_batch.open_fields, review=review)
+        needs = BatchNeeds(self._own.connection).of(a_batch)
         answers_needed = sum(each.still_needed for each in needs)
         facts = self._reads.facts_of(a_batch.held_sequences)
         notice = self._open_fields_notice(a_batch)
@@ -12563,15 +12564,9 @@ class Annotation:
         # A field answered per animal holds one row per track, and DoubtfulFieldNeed names no
         # track, so the pair shows the answers that its most demanding row still needs. The design
         # leaves this open, and the planner may reopen it (D-1114).
-        needs = {
-            (SequenceId(UUID(str(sequence))), ObservationFieldId(UUID(str(field)))): int(needed)
-            for sequence, field, needed in self._own.connection.execute(
-                "SELECT s.sequence, s.field, MAX(s.answers_still_needed) FROM held_field h"
-                " JOIN field_of_a_sequence s ON s.id = h.field_of_a_sequence"
-                " WHERE h.review_batch = ? AND h.held = 1 GROUP BY s.sequence, s.field",
-                (str(a_batch.id),),
-            )
-        }
+        needs: defaultdict[DoubtKey, int] = defaultdict(int)
+        for row in DoubtRows(self._own.connection).held_by(a_batch.id):
+            needs[row.doubt] = max(needs[row.doubt], row.still_needed)
         mine = sorted(
             {(f.sequence, f.field) for f in a_batch.open_fields if f.waits_for(expert, roles)},
             key=str,
@@ -12586,7 +12581,7 @@ class Annotation:
             survey=a_batch.survey if a_batch.survey is not None or not listed else listed[0].survey,
             period=_period_of(listed) if listed else None,
             doubtful_fields=tuple(
-                DoubtfulFieldNeed(sequence=s, field=f, answers_still_needed=needs.get((s, f), 0))
+                DoubtfulFieldNeed(sequence=s, field=f, answers_still_needed=needs[DoubtKey(s, f)])
                 for s, f in mine
             ),
             holders=frozenset(held.holder for held in holding),
@@ -13203,17 +13198,14 @@ class Annotation:
         row = connection.execute(
             "SELECT s.id, s.state, s.final_kind, s.final_number, s.lead, s.answers_still_needed,"
             " s.needs_another_expert, s.final_under_waiver, s.names_sensitive_species,"
-            " s.disputed_blank, s.shown_by, o.kind, o.several_values"
-            " FROM field_of_a_sequence s JOIN observation_field o ON o.id = s.field"
+            " s.disputed_blank, s.shown_by FROM field_of_a_sequence s"
             " WHERE s.sequence = ? AND s.field = ? AND s.track IS ?",
             (str(sequence), str(field), None if track is None else str(track)),
         ).fetchone()
         if row is None:
             message = f"sequence {sequence} has no field {field} for track {track}"
             raise UnknownIdentifierError(message)
-        values = connection.execute(
-            "SELECT id, camtrap_term FROM field_value WHERE field = ?", (str(field),)
-        ).fetchall()
+        rules = self._answer_rules(field)
         return FieldOfASequence(
             id=FieldOfASequenceId(UUID(str(row[0]))),
             state=FieldState(str(row[1])),
@@ -13229,12 +13221,10 @@ class Annotation:
             shown_by=frozenset(PersonId(UUID(str(text))) for text in json.loads(str(row[10]))),
             field=field,
             track=track,
-            kind=FieldKind(str(row[11])),
-            several_values=bool(row[12]),
-            values=frozenset(FieldValueId(UUID(str(value[0]))) for value in values),
-            people_values=frozenset(
-                FieldValueId(UUID(str(value[0]))) for value in values if value[1] in PEOPLE_TERMS
-            ),
+            kind=rules.kind,
+            several_values=rules.several_values,
+            values=rules.values,
+            people_values=rules.people_values,
         )
 
     def _track_records(  # pylint: disable=too-many-arguments  # One track's act needs each part.
@@ -13248,15 +13238,23 @@ class Annotation:
         """Make the records of her answers on one track: answers, spans, marks and doubts.
 
         The loop follows fragments F2 to F5 of the sequence diagram. Each field takes one answer,
-        which names every value she chose for it (UC-02 main.3).
+        which names every value she chose for it (UC-02 main.3). The first answer to a field of
+        the track creates that field, so the records of new fields come before her answers
+        (D-1114).
         """
         given_by_field: dict[ObservationFieldId, list[FieldAnswer]] = {}
         for given in track_answer.field_answers:
             given_by_field.setdefault(given.field, []).append(given)
+        created: list[Record] = []
         records: list[Record] = []
         answers: list[domain.Answer] = []
         for field, field_answers in given_by_field.items():
-            a_field = self._find_field_of(answer.sequence, field, track_answer.track)
+            a_field = self._find_created_field(answer.sequence, field, track_answer.track)
+            if a_field is None:
+                a_field = self._need_track(answer.sequence, track_answer.track).add_field(
+                    answer.sequence, self._answer_rules(field)
+                )
+                created.append(self._field_record(a_field, annotator, made_at))
             new_answer = a_assignment.answer_field(
                 annotator,
                 a_field,
@@ -13266,13 +13264,80 @@ class Annotation:
                 time_taken=answer.time_on_screen,
             )
             answers.append(new_answer)
-            doubt = next((g.doubt for g in field_answers if g.doubt is not None), None)
-            records.extend(self._answer_records(new_answer, a_field, doubt, track_answer.track))
+            records.extend(
+                self._answer_records(
+                    new_answer,
+                    a_field,
+                    next((g.doubt for g in field_answers if g.doubt is not None), None),
+                    track_answer.track,
+                )
+            )
         records.extend(
             self._own_record(span, annotator, made_at)
             for span in self._spans_of(answer.sequence, track_answer, answers)
         )
-        return records
+        return [*created, *records]
+
+    def _find_created_field(
+        self, sequence: SequenceId, field: ObservationFieldId, track: TrackId
+    ) -> FieldOfASequence | None:
+        """Read the field of a sequence that an earlier act created for the track.
+
+        A refused record creates no field, because it stays in the history without effect
+        (D-370). From a refusal until another record of the field or an answer to it counts, each
+        answer therefore creates the field again, even while such a record waits. All these
+        records name one identifier, so the file keeps one row.
+
+        Args:
+            sequence: The sequence.
+            field: The observation field.
+            track: The track.
+
+        Returns:
+            The field, or None while it has no row, or while one of its records was refused and
+            neither another record of it nor an answer to it counts yet.
+        """
+        created = self._own.connection.execute(
+            "SELECT 1 FROM field_of_a_sequence WHERE sequence = ? AND field = ? AND track = ?"
+            " AND (refused = 0 OR arrived_at IS NOT NULL)",
+            (str(sequence), str(field), str(track)),
+        ).fetchone()
+        return None if created is None else self._find_field_of(sequence, field, track)
+
+    def _answer_rules(self, field: ObservationFieldId) -> AnswerRules:
+        """Read what an observation field lets an answer hold.
+
+        Args:
+            field: The observation field.
+
+        Returns:
+            Its kind, whether it takes several values, and the values of its list.
+
+        Raises:
+            UnknownIdentifierError: When the file holds no such observation field.
+        """
+        connection = self._own.connection
+        row = connection.execute(
+            "SELECT kind, several_values FROM observation_field WHERE id = ?", (str(field),)
+        ).fetchone()
+        if row is None:
+            message = f"no observation field {field} exists"
+            raise UnknownIdentifierError(message)
+        terms = {
+            FieldValueId(UUID(str(value))): term
+            for value, term in connection.execute(
+                "SELECT id, camtrap_term FROM field_value WHERE field = ?", (str(field),)
+            )
+        }
+        return AnswerRules(
+            field=field,
+            kind=FieldKind(str(row[0])),
+            several_values=bool(row[1]),
+            values=frozenset(terms),
+            # An answer that names a person or a vehicle keeps its media out of the published
+            # packages (D-966).
+            people_values=frozenset(value for value, term in terms.items() if term in PEOPLE_TERMS),
+        )
 
     def _answer_records(
         self,
@@ -14234,11 +14299,12 @@ class Annotation:
         self, batches: Sequence[BatchId], held: Collection[SequenceId] | None = None
     ) -> tuple[frozenset[ObservationFieldId], _Members, tuple[FieldProgressFigure, ...]]:
         # The doubt may lie on another animal's row than the held one, so the reason comes from
-        # every row of the doubtful field (C103).
-        rows = self._own.connection.execute(
+        # every row of the doubtful field (C103). The state and the need come from the rows that
+        # held_by gives, so an animal that needs no expert adds nothing to them (UC-16 V4).
+        held_doubts = self._own.connection.execute(
             # The batch of an experts' check holds each field for the check itself, whatever entry
             # an earlier doubt left on the field (UC-47 V6).
-            "SELECT f.sequence, f.field, f.state, f.answers_still_needed,"
+            "SELECT DISTINCT f.sequence, f.field,"
             " CASE WHEN r.is_experts_check = 1 THEN ? ELSE COALESCE(("
             " SELECT q.reason FROM field_of_a_sequence o"
             " JOIN review_queue_entry q ON q.field_of_a_sequence = o.id"
@@ -14254,34 +14320,38 @@ class Annotation:
                 json.dumps([str(batch) for batch in batches]),
             ),
         ).fetchall()
-        if held is not None:
-            kept = {str(each) for each in held}
-            rows = [row for row in rows if row[0] in kept]
         doubtful = tuple(
             DoubtfulFieldView(
-                sequence=SequenceId(UUID(r[0])),
-                field=ObservationFieldId(UUID(r[1])),
-                reason=ReviewReason(r[4]),
+                sequence=SequenceId(UUID(str(sequence))),
+                field=ObservationFieldId(UUID(str(field))),
+                reason=ReviewReason(str(reason)),
             )
-            for r in rows
+            for sequence, field, reason in held_doubts
+            if held is None or SequenceId(UUID(str(sequence))) in held
         )
-        fields = frozenset(d.field for d in doubtful)
+        reads = DoubtRows(self._own.connection)
+        left: defaultdict[DoubtKey, int] = defaultdict(int)
+        for row in (row for batch in batches for row in reads.held_by(batch)):
+            if not row.is_final:
+                left[row.doubt] += row.still_needed
+        shown = [DoubtKey(d.sequence, d.field) for d in doubtful]
+        fields = frozenset(d.field for d in shown)
         progress = tuple(
             FieldProgressFigure(
                 field=field,
-                final=sum(1 for r in rows if r[1] == str(field) and r[2] == FieldState.FINAL.value),
-                asked=sum(1 for r in rows if r[1] == str(field)),
+                final=sum(1 for d in shown if d.field == field and d not in left),
+                asked=sum(1 for d in shown if d.field == field),
             )
             for field in sorted(fields, key=str)
         )
-        final = sum(1 for r in rows if r[2] == FieldState.FINAL.value)
-        sequences = tuple(dict.fromkeys(d.sequence for d in doubtful))
+        final = sum(1 for d in shown if d not in left)
+        sequences = tuple(dict.fromkeys(d.sequence for d in shown))
         members = _Members(
             sequences,
             sequences,
             doubtful,
-            final / len(rows) if rows else 0.0,
-            sum(int(r[3]) for r in rows if r[2] != FieldState.FINAL.value),
+            final / len(shown) if shown else 0.0,
+            sum(left[d] for d in shown if d in left),
         )
         return fields, members, progress
 
@@ -15106,11 +15176,12 @@ class Annotation:
 
         The conversation names an observation field, and a field answered per animal has one row
         for each track, so the contract's «any row» needs a rule. A reply takes the row of the
-        message it answers (I-33). Any other message takes the row of the whole sequence, or
-        the earliest row of an animal when the field has none, so that every message and every
-        choice about one field of a sequence meets at one row. The field comes with the people
-        who hold or answered it on every row, since the conversation is about the observation
-        field and no one animal.
+        message it answers (I-33). Any other message takes the row that arrived first, so the
+        messages and the choices about one field meet at one row: a row with a later stamp never
+        takes its place (UC-52 V7). Of the rows with one stamp, the row of the whole sequence comes
+        first, then the lowest identifier. A row that waits serves only while none arrived. The
+        field comes with the people who hold or answered it on every row, since the conversation
+        is about the observation field and no one animal.
 
         Steps that call it: write_message 2 and open_field_messages 2.
 
@@ -15139,7 +15210,7 @@ class Annotation:
             return row
         found = self._own.connection.execute(
             "SELECT id FROM field_of_a_sequence WHERE sequence = ? AND field = ?"
-            " ORDER BY track IS NOT NULL, id LIMIT 1",
+            " ORDER BY arrived_at IS NULL, arrived_at, track IS NOT NULL, id LIMIT 1",
             (str(sequence), str(field)),
         ).fetchone()
         if found is None:
@@ -17015,10 +17086,10 @@ class Annotation:
         for field, answer in self._find_her_answers_on(annotator, a_second.id).items():
             if opened_by_a_box(answer):
                 continue
-            a_field = self._find_field_on(a_first.id, field)
+            a_field = self._find_created_field(a_first.sequence, field, a_first.id)
             if a_field is None:
-                a_field = a_first.add_field(a_first.sequence, field, made_at=made_at)
-                records.append(self._own_record(a_field, annotator, made_at))
+                a_field = a_first.add_field(a_first.sequence, self._answer_rules(field))
+                records.append(self._field_record(a_field, annotator, made_at))
             new_answer = a_field.take_answer(answer, a_assignment, made_at=made_at)
             doubt = self._doubt_of(answer)
             records.extend(self._answer_records(new_answer, a_field, doubt, a_first.id))

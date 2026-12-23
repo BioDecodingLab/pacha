@@ -159,7 +159,7 @@ class RankSteps:
 
     def _selma_answers(self) -> None:
         sequence = self._hers.sequences[0]
-        track = open_track(self._world.world, sequence, (self._scene.listed,))
+        track = open_track(self._world.world, sequence)
         self._answer(self._world.world, self._voter, self._hers, track, _GENUS)
 
     @property

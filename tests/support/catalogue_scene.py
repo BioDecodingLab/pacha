@@ -24,7 +24,7 @@ from pacha.shared_kernel.identifiers import (
     StationId,
     TrackId,
 )
-from tests.support.annotation import PartitionWorld
+from tests.support.annotation import SEEDED_ARRIVAL, PartitionWorld
 from tests.support.partition_data import write_observation
 
 SEEN_AT: Final = dt.datetime(2026, 5, 4, 9, 30, tzinfo=dt.UTC)
@@ -213,8 +213,8 @@ def _field(
         connection.execute(
             "INSERT INTO field_of_a_sequence (id, state, lead, answers_still_needed,"
             " needs_another_expert, final_under_waiver, names_sensitive_species, disputed_blank,"
-            " sequence, shown_by, field, track)"
-            " VALUES (?, ?, 0, 0, 0, 0, 0, 0, ?, '[]', ?, ?)",
-            (field, state.value, str(sequence), observation_field, str(track)),
+            " refused, arrived_at, sequence, shown_by, field, track)"
+            " VALUES (?, ?, 0, 0, 0, 0, 0, 0, 0, ?, ?, '[]', ?, ?)",
+            (field, state.value, SEEDED_ARRIVAL, str(sequence), observation_field, str(track)),
         )
     return field

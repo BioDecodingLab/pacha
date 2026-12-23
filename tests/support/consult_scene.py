@@ -62,7 +62,7 @@ from pacha.shared_kernel.identifiers import (
     StationId,
 )
 from tests.contracts.operations.contract import Call, Clause
-from tests.support.annotation import PartitionWorld
+from tests.support.annotation import SEEDED_ARRIVAL, PartitionWorld
 from tests.support.annotation_founding import founding_record
 from tests.support.answers import insert_proposal
 from tests.support.assign_queries import AssignScene
@@ -239,9 +239,9 @@ class ConsultScene:  # pylint: disable=too-many-instance-attributes  # One scene
             connection.execute(
                 "INSERT INTO field_of_a_sequence (id, state, lead, answers_still_needed,"
                 " needs_another_expert, final_under_waiver, names_sensitive_species,"
-                " disputed_blank, sequence, shown_by, field)"
-                " VALUES (?, ?, 0.0, 1, 0, 0, 0, 0, ?, '[]', ?)",
-                (str(row), state.value, str(sequence), str(field)),
+                " disputed_blank, refused, arrived_at, sequence, shown_by, field)"
+                " VALUES (?, ?, 0.0, 1, 0, 0, 0, 0, 0, ?, ?, '[]', ?)",
+                (str(row), state.value, SEEDED_ARRIVAL, str(sequence), str(field)),
             )
         add_message(self.world, str(row), text, 3)
         return row

@@ -676,8 +676,8 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
         self.preview = self._service.get_comment_preview(scene.holder, scene.sequence, comment)
 
     def _box_three(self, step: Step) -> None:
-        # Each box without a track starts a new animal (UC-02 V1.2). The preparation of a batch
-        # gives each track the rows of the fields the batch asks, which no command writes yet.
+        # Each box without a track starts a new animal (UC-02 V1.2), and her answers then create
+        # the other fields of each one.
         del step
         scene = self._scene
         for left in (0.1, 0.4, 0.7):
@@ -687,9 +687,6 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
                 box=Box(bbox_x=left, bbox_y=0.4, bbox_width=0.1, bbox_height=0.1),
             )
             self._service.place_box(scene.holder, scene.sequence, placement)
-        for track in self._tracks():
-            for asked in (scene.listed, scene.number):
-                scene.give_row(asked, track, scene.sequence)
 
     def _raise_count(self, step: Step) -> None:
         (count,) = step.numbers

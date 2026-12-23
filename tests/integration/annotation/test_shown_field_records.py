@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from pacha.annotation.box_records import FieldOfASequenceHandler, handle_track_removal
-from pacha.annotation.domain import FieldOfASequence, RemovalRecord
+from pacha.annotation.domain import RemovalRecord
 from pacha.annotation.shown_records import ShownFieldHandler, set_locks
 from pacha.shared_kernel.enumerations import AssignmentKind
 from pacha.shared_kernel.files import database_digest
@@ -27,6 +27,7 @@ from pacha.shared_kernel.identifiers import (
 )
 from pacha.shared_kernel.records import Record, Verdict, new_record_id
 from tests.support.annotation import KEY, PartitionWorld
+from tests.support.annotation_records import created_field, field_record, record_seeded_fields
 from tests.support.bus import arrival
 from tests.support.shown_fields import ShownScene
 from tests.support.take import Scene
@@ -56,23 +57,8 @@ def _handle_field(scene: ShownScene, record: Record) -> None:
         FieldOfASequenceHandler(scene.world.own).handle(record, None)
 
 
-def _field_record(
-    scene: ShownScene, field: FieldOfASequenceId, track: TrackId | None = None
-) -> Record:
-    return Record(
-        identifier=RecordId(field),
-        type=FieldOfASequence.record_type,
-        version=1,
-        author=scene.coordinator,
-        key=KEY,
-        time=scene.world.clock.now(),
-        superseded_record=None,
-        body={
-            "sequence": str(scene.sequence),
-            "field": str(scene.listed),
-            "track": None if track is None else str(track),
-        },
-    )
+def _field_record(scene: ShownScene, track: TrackId | None = None) -> Record:
+    return field_record(scene.world, scene.sequence, scene.listed, track)
 
 
 def _her_marks(scene: ShownScene) -> dict[str, tuple[object, ...]]:
@@ -144,10 +130,11 @@ def test_the_person_of_a_shown_field_is_the_author_of_its_record(scene: ShownSce
 def test_a_shown_field_that_arrives_before_its_field_leaves_its_person_on_the_field_when_it_comes(
     scene: ShownScene,
 ) -> None:
-    later = FieldOfASequenceId(new_record_id(scene.world.clock.now()))
+    created = _field_record(scene)
+    later = created_field(created)
     _handle_shown(scene, scene.shown_record(later, scene.world.clock.now()))
 
-    _handle_field(scene, _field_record(scene, later))
+    _handle_field(scene, created)
 
     (row,) = scene.world.rows("SELECT shown_by FROM field_of_a_sequence WHERE id = ?", str(later))
     assert row[0] == f'["{scene.coordinator}"]'
@@ -202,6 +189,7 @@ def test_showing_a_sequence_leaves_her_answers_on_another_sequence_open(
 
 
 def test_the_shown_fields_come_back_after_a_replay_of_the_records(scene: ShownScene) -> None:
+    record_seeded_fields(scene.world)
     other = scene.world.people.give(PersonId(uuid.uuid4()))
     now = scene.world.clock.now()
     records = [
@@ -268,6 +256,7 @@ def test_the_people_of_a_field_are_kept_in_sorted_order_whichever_record_comes_f
 
 
 def test_a_replay_clears_a_shown_field_that_no_record_gives(scene: ShownScene) -> None:
+    record_seeded_fields(scene.world)
     now = scene.world.clock.now()
     with scene.world.own.transaction() as connection:
         connection.execute(
@@ -430,18 +419,18 @@ def test_a_field_that_arrives_after_she_showed_every_field_opens_her_answers_aga
 ) -> None:
     answering.answer_as_herself(answering.votes.answers.values[0])
     now = answering.world.clock.now()
-    later = FieldOfASequenceId(new_record_id(now))
+    later = _field_record(answering)
     shown = [
         answering.shown_record(answering.listed_field, now),
         answering.shown_record(answering.count_field, now),
     ]
 
     if order == "the new field first":
-        _handle_field(answering, _field_record(answering, later))
+        _handle_field(answering, later)
     answering.world.arrive(*shown)
     covered = answering.answer_flags(answering.her)
     if order == "the shown fields first":
-        _handle_field(answering, _field_record(answering, later))
+        _handle_field(answering, later)
 
     assert covered == ([(0, 0), (0, 0)] if order == "the new field first" else [(1, 0), (1, 0)])
     assert answering.answer_flags(answering.her) == [(0, 0), (0, 0)]
@@ -458,9 +447,7 @@ def _removal_of_a_drawn_track_with_a_field(answering: ShownScene) -> Record:
             (str(drawn), str(answering.sequence)),
         )
     now = answering.world.clock.now()
-    _handle_field(
-        answering, _field_record(answering, FieldOfASequenceId(new_record_id(now)), track=drawn)
-    )
+    _handle_field(answering, _field_record(answering, track=drawn))
     answering.answer_as_herself(answering.votes.answers.values[0])
     return Record(
         identifier=RecordId(new_record_id(now)),
@@ -610,9 +597,7 @@ def test_a_field_that_arrives_leaves_the_lock_of_someone_who_showed_nothing_on_i
             "UPDATE answer SET locked = 1 WHERE classified_by = ?", (str(scene.first.person),)
         )
 
-    _handle_field(
-        scene, _field_record(scene, FieldOfASequenceId(new_record_id(scene.world.clock.now())))
-    )
+    _handle_field(scene, _field_record(scene))
 
     assert scene.answer_flags(scene.first) == [(1, 0), (1, 0)]
 

@@ -248,8 +248,11 @@ def find_field_of_a_sequence(
 ) -> FieldOfASequenceId | None:
     """Find the row of one field of one sequence, which a doubtful field names.
 
-    A field answered for each animal has a row for each track. A doubt names the sequence and
-    the field only, so the row without a track comes first.
+    A field answered for each animal has a row for each track, and a doubt names the sequence and
+    the field only, so the row that arrived first stands for the field. Of the rows with one stamp,
+    the row without a track comes first, then the lowest identifier. A row whose record waits is on
+    its author's computer alone, so it never holds the doubt (D-370). Every computer that handled
+    the same records therefore picks the same row (C52 of D-1079).
 
     Args:
         connection: The connection to Annotation's own file.
@@ -257,11 +260,12 @@ def find_field_of_a_sequence(
         field: The observation field.
 
     Returns:
-        The identifier of the row, or None when the file holds none.
+        The identifier of the row, or None when the field has no arrived row.
     """
     row = connection.execute(
         'SELECT id FROM field_of_a_sequence WHERE "sequence" = ? AND "field" = ?'
-        " ORDER BY track IS NOT NULL, id LIMIT 1",
+        " AND arrived_at IS NOT NULL"
+        " ORDER BY arrived_at, track IS NOT NULL, id LIMIT 1",
         (str(sequence), str(field)),
     ).fetchone()
     return None if row is None else FieldOfASequenceId(uuid.UUID(str(row[0])))
@@ -718,9 +722,14 @@ class HeldFieldHandler:
     def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
         """Insert the held field, or delete it when its record does not count.
 
-        A doubt on a field that this file holds no row for gets no row, because the row's link to
-        the field of a sequence has nothing to name. The record keeps the holding, and a replay
-        after the field's record arrives gives the row (S2 of D-1061).
+        A holding whose record arrives before every row of its field gets no row in the file on
+        any computer, because its link to the field of a sequence has nothing to name. A replay
+        gives none either, since the replay clears the fields too and hands every record in the
+        order of arrival (D-1091).
+
+        The coordinator's computer picks the row while her record waits, and the arrival of the
+        record picks it again. Two files may share one stamp, so a row that arrived in between can
+        come before the first pick, and the other computers pick at the arrival alone (QA-4).
 
         Args:
             record: The holding's record.
@@ -747,8 +756,9 @@ class HeldFieldHandler:
         if held is None:
             return
         self._connection.execute(
-            "INSERT OR IGNORE INTO held_field (id, period, held, review_batch, field_of_a_sequence)"
-            " VALUES (?, ?, 1, ?, ?)",
+            "INSERT INTO held_field (id, period, held, review_batch, field_of_a_sequence)"
+            " VALUES (?, ?, 1, ?, ?)"
+            " ON CONFLICT (id) DO UPDATE SET field_of_a_sequence = excluded.field_of_a_sequence",
             (str(record.identifier), _json(body["period"]), str(batch), str(held)),
         )
         # A review batch never holds a field of a withdrawn sequence either (D-537).
@@ -757,8 +767,9 @@ class HeldFieldHandler:
 
     def _end(self, record: Record, batch: RecordId) -> None:
         # The version holds the whole holding with its period ended, so it writes the row itself
-        # when it arrives before the first record, and the first record's insert then leaves the
-        # ended row as it is, in any arrival order (C52 of D-1079).
+        # when it arrives before the first record. The first record's insert then picks the
+        # field's row again and leaves the period and the end as the version wrote them, in any
+        # arrival order (C52 of D-1079).
         body = record.body
         if record.verdict is Verdict.NOT_COUNTED:
             # The author's computer ended the holding while the version waited, so a version that
@@ -1647,6 +1658,9 @@ REBUILT: Final[Mapping[str, DerivedRows]] = MappingProxyType(
                 "discard",
                 "discard_discarded_answers",
                 "organisation_settings",
+                # Every field of a sequence comes from a record (D-1114). The judge writes the state
+                # of each field again as its answers replay.
+                "field_of_a_sequence",
                 # Only the judge writes these values, and it writes them again as each field's
                 # answers replay, so a replay may clear them (C52 of D-1079).
                 "field_of_a_sequence_final_values",

@@ -189,14 +189,22 @@ def test_an_annotators_answer_fills_no_place_for_the_expert_answers_she_gave_els
     assert need.more_people_allowed == 2
 
 
-def test_an_expert_whose_answers_a_coordinator_discarded_fills_no_place_by_answering(
-    scene: AssignScene,
+@pytest.mark.parametrize("ending", ["discarded", "superseded"])
+def test_an_expert_whose_answers_no_longer_stand_fills_no_place_by_answering(
+    scene: AssignScene, ending: str
 ) -> None:
     scene.expert_answers_the_review(scene.petra)
-    for answer in scene.world.rows(
-        "SELECT id FROM answer WHERE classified_by = ?", str(scene.petra)
-    ):
-        scene.scene.seed_discard(str(answer[0]))
+    if ending == "superseded":
+        with scene.world.own.transaction() as connection:
+            connection.execute(
+                "UPDATE answer SET state = 'Superseded' WHERE classified_by = ?",
+                (str(scene.petra),),
+            )
+    else:
+        for answer in scene.world.rows(
+            "SELECT id FROM answer WHERE classified_by = ?", str(scene.petra)
+        ):
+            scene.scene.seed_discard(str(answer[0]))
 
     (need,) = scene.world.service.list_batch_needs(scene.coordinator, {scene.review.batch})
 

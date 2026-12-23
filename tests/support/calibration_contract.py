@@ -43,7 +43,7 @@ from pacha.shared_kernel.identifiers import (
 )
 from pacha.shared_kernel.records import Record, make_record, new_record_id
 from tests.contracts.operations.contract import Call, Clause
-from tests.support.annotation import PartitionWorld
+from tests.support.annotation import SEEDED_ARRIVAL, PartitionWorld
 from tests.support.rule_contract import RuleScene
 
 _MODEL = ModelId(uuid.UUID("6f0b4a9e-31c7-4f55-9d0e-2b7a1c5e8d30"))
@@ -131,9 +131,10 @@ class CalibrationScene:
             connection.execute(
                 "INSERT INTO field_of_a_sequence (id, state, final_kind, lead,"
                 " answers_still_needed, needs_another_expert, final_under_waiver,"
-                " names_sensitive_species, disputed_blank, sequence, shown_by, field)"
-                " VALUES (?, 'Final', 'value', 5.0, 0, 0, 0, 0, 0, ?, '[]', ?)",
-                (str(field), str(sequence), str(observation_field)),
+                " names_sensitive_species, disputed_blank, refused, arrived_at, sequence,"
+                " shown_by, field)"
+                " VALUES (?, 'Final', 'value', 5.0, 0, 0, 0, 0, 0, 0, ?, ?, '[]', ?)",
+                (str(field), SEEDED_ARRIVAL, str(sequence), str(observation_field)),
             )
             connection.execute(
                 "INSERT INTO field_of_a_sequence_final_values VALUES (?, ?)",

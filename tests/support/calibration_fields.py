@@ -26,6 +26,7 @@ from pacha.shared_kernel.identifiers import (
     PersonId,
     SequenceId,
 )
+from tests.support.annotation import SEEDED_ARRIVAL
 
 _ANSWER: Final = (
     "INSERT INTO answer (id, answer_kind, flagged, time_estimated, author_role, counted,"
@@ -79,9 +80,9 @@ def write_field(
     connection.execute(
         "INSERT INTO field_of_a_sequence (id, state, final_kind, lead, answers_still_needed,"
         " needs_another_expert, final_under_waiver, names_sensitive_species, disputed_blank,"
-        " sequence, shown_by, field) VALUES (?, 'Unannotated', NULL, 0.0, 3, 0, 0, 0, 0, ?,"
-        " '[]', ?)",
-        (str(field), str(sequence), str(observation_field)),
+        " refused, arrived_at, sequence, shown_by, field)"
+        " VALUES (?, 'Unannotated', NULL, 0.0, 3, 0, 0, 0, 0, 0, ?, ?, '[]', ?)",
+        (str(field), SEEDED_ARRIVAL, str(sequence), str(observation_field)),
     )
     add_replies(connection, field, replies)
     return field

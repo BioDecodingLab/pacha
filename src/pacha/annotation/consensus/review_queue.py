@@ -31,10 +31,12 @@ exception: its entry waits, still Final, until an expert's or a specialist's ans
 (D-251, D-273).
 
 The draw runs each time every field of a sequence is Final, at the record that made the last
-field Final (D-1085). The draw reads the fields as every read of the sequence does, so the rows
-of a track that a counted removal ended stay out, since nobody answers them (UC-02 V7.4). When
-that removal arrives after the other fields became Final, the drawn fields enter the queue at
-the removal's arrival, and the draw still hashes the stamp of the last Final arrival.
+field Final (D-1085). The draw reads each field from its arrival on, since a field that waits is
+on its author's computer alone. A record of the field gives that arrival or, after a refusal, the
+first answer to the field that counts (D-370). The rows of a track that a counted removal ended
+stay out of the draw, since nobody answers them (UC-02 V7.4). When that removal arrives after the
+other fields became Final, the drawn fields enter the queue at the removal's arrival, and the draw
+still hashes the stamp of the last Final arrival.
 
 A drawn field waits for its expert while it stays Final, even when another field of the
 sequence leaves Final, since the check asks the expert for each Final field (D-731, D-935). An
@@ -300,6 +302,9 @@ _VERSION_AT: Final = (
     " WHERE organisation = ? AND (arrived_at, arrived_record) <= (?, ?)"
     " ORDER BY arrived_at DESC, arrived_record DESC LIMIT 1"
 )
+# A field whose record waits is on its author's computer alone, and a refused record creates none
+# (D-370), so the draw reads a field from its arrival on, as the experts' check does. Every
+# computer then draws the same sequences (D-1085).
 # A row names the track whose counted removal ended it, so the draw leaves the row out from that
 # removal's arrival on (UC-02 V7.4, D-1085). A row of a field answered once per sequence names no
 # track, and a waiting removal has no arrival yet, so neither one leaves the draw.
@@ -308,7 +313,7 @@ _FIELDS_OF: Final = (
     " EXISTS (SELECT 1 FROM removal_record r WHERE r.removed = f.track"
     "  AND r.arrived_at IS NOT NULL)"
     " FROM field_of_a_sequence f JOIN observation_field o ON o.id = f.field"
-    " WHERE f.sequence = ? ORDER BY f.id"
+    " WHERE f.sequence = ? AND f.arrived_at IS NOT NULL ORDER BY f.id"
 )
 _TRACKS_ENDED: Final = (
     "SELECT r.arrived_at, r.id FROM removal_record r JOIN track t ON t.id = r.removed"

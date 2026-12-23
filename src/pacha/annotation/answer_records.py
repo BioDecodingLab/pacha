@@ -30,6 +30,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, ValidationError
 from pacha.annotation.domain import Answer, BehaviourSpan, Message, NotPublicMark
 from pacha.annotation.escalation_records import settle_escalation_of_answer
 from pacha.annotation.ports import CoordinatorsInForce
+from pacha.annotation.sequence_fields import let_answer_bring_refused_field
 from pacha.annotation.shown_records import answer_is_not_blind, answers_are_closed, set_locks
 from pacha.shared_kernel.bus import RecordHandler
 from pacha.shared_kernel.enumerations import (
@@ -267,6 +268,7 @@ class AnswerHandler:
             "UPDATE answer SET counted = ?, not_counted_reason = ? WHERE id = ?",
             (int(counted), reason, answer),
         )
+        let_answer_bring_refused_field(self._connection, body.field_of_a_sequence)
         # Her counted answer to the last field that her escalation holds closes the escalation as
         # Complete (UC-19 E8.2). The escalation derives its state from the answers that count, and
         # the rows of this one are written by now, so an answer that does not count moves nothing.

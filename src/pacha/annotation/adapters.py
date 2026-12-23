@@ -120,13 +120,16 @@ _ANSWERS_OF: Final = (
 # (set_aside_field P4; UC-16 V5.1, UC-48 V5.1), so her field work belongs to the review batch that
 # holds the field now or to the escalation that names it. An annotation batch claims no field
 # work: an annotator sets aside whole sequences (UC-02 V11.1). Two review batches of one expert may
-# hold different fields of one sequence, so a review batch never claims a field by its sequence.
+# hold different fields of one sequence, so a review batch never claims a field by its sequence. It
+# claims the row of every animal of a field that it holds (UC-16 V4).
 _FIELD_WORK_OF: Final = (
     "SELECT w.field_of_a_sequence, w.work FROM unsaved_field_work AS w"
     " JOIN assignment AS a ON a.holder = w.member"
     " LEFT JOIN batch_assignment AS b ON b.id = a.id"
-    " WHERE a.id = ? AND (EXISTS (SELECT 1 FROM held_field AS h WHERE h.review_batch = b.batch"
-    " AND h.held = 1 AND h.field_of_a_sequence = w.field_of_a_sequence)"
+    " WHERE a.id = ? AND (EXISTS (SELECT 1 FROM held_field AS h"
+    " JOIN field_of_a_sequence AS named ON named.id = h.field_of_a_sequence"
+    " JOIN field_of_a_sequence AS f ON f.sequence = named.sequence AND f.field = named.field"
+    " WHERE h.review_batch = b.batch AND h.held = 1 AND f.id = w.field_of_a_sequence)"
     " OR EXISTS (SELECT 1 FROM escalation_escalated_fields AS e"
     " WHERE e.escalation = a.id AND e.field_of_a_sequence = w.field_of_a_sequence))"
     " ORDER BY w.place"

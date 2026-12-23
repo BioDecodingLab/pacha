@@ -15,30 +15,116 @@ from typing import Final
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+from pacha.annotation.box_records import FIELD_OF_A_SEQUENCE
+from pacha.annotation.sequence_fields import read_sequence_field
 from pacha.annotation.subscriber import AnnotationSubscriber
 from pacha.annotation.tables import open_own_file
 from pacha.shared_kernel.bus import RecordBus, Subscriber
 from pacha.shared_kernel.files import OwnFile, database_digest
-from pacha.shared_kernel.identifiers import OrganisationId
+from pacha.shared_kernel.identifiers import (
+    FieldOfASequenceId,
+    ObservationFieldId,
+    OrganisationId,
+    PersonId,
+    SequenceId,
+    TrackId,
+)
 from pacha.shared_kernel.record_files import Ed25519Signer
-from pacha.shared_kernel.records import Record, Verdict, decode_record
-from tests.support.annotation import SHARED_FOLDER, PartitionWorld
+from pacha.shared_kernel.records import Record, Verdict, decode_record, make_record
+from tests.support.annotation import SEEDED_ARRIVAL, SHARED_FOLDER, PartitionWorld
 from tests.support.bus import History, Waiting, arrival
 from tests.support.record_check import FileVerdict, check_file
 
-# The tables that a world seeds with rows that no record gives (``give_field`` and
-# ``give_field_of_a_sequence``), since the operations that write them belong to other tasks. A
-# replay copies their rows into the fresh file, so that its digest compares with the live one.
-# The rows that no record gives yet: the fields, the fields of a sequence, the tracks, their boxes
-# and the values that answers name, which later tasks derive from records.
-SEEDED_TABLES: Final = (
-    "observation_field",
-    "field_of_a_sequence",
-    "track",
-    "bounding_box",
-    "field_value",
-)
+# The tables that a world seeds with rows that no record of the scene gives (``give_field`` and
+# ``give_field_of_a_sequence``): the fields, the fields of a sequence, the tracks, their boxes and
+# the values that answers name. A seeded row spares a scene the act that writes its record, as her
+# first answer to a field writes the record of that field of the sequence. A replay copies the
+# seeded rows into the fresh file, so that its digest compares with the live one. A field of a
+# sequence that a record created stays out of the copy, so the replay must create it from that
+# record, or its digest differs (C52 of D-1079).
+_SEEDED_ROWS: Final = {
+    "observation_field": "SELECT * FROM observation_field",
+    "field_of_a_sequence": "SELECT * FROM field_of_a_sequence WHERE arrived_at = :seeded",
+    "track": "SELECT * FROM track",
+    "bounding_box": "SELECT * FROM bounding_box",
+    "field_value": "SELECT * FROM field_value",
+}
 _ORGANISATION: Final = OrganisationId(uuid.UUID(int=3))
+
+
+def created_field(record: Record) -> FieldOfASequenceId:
+    """Give the field of a sequence that a FieldOfASequence record creates.
+
+    Args:
+        record: The field's record, whose body names the sequence, the field and the track.
+
+    Returns:
+        The identifier of the field's row, which is never the record's own (I-24, D-583).
+    """
+    body = read_sequence_field(record)
+    assert body is not None, "the body names no field of a sequence"
+    return body.identifier
+
+
+def field_record(
+    world: PartitionWorld,
+    sequence: SequenceId,
+    observation_field: ObservationFieldId,
+    track: TrackId | None = None,
+) -> Record:
+    """Make the record that creates a field of a sequence, without landing it.
+
+    Args:
+        world: The world whose clock and key the record takes.
+        sequence: The sequence.
+        observation_field: The observation field.
+        track: The track that the field covers, or None for a field of the whole sequence.
+
+    Returns:
+        The record, without a verdict, of an author whom no other record names.
+    """
+    return make_record(
+        world.clock,
+        record_type=FIELD_OF_A_SEQUENCE,
+        version=1,
+        author=PersonId(uuid.uuid4()),
+        key=world.key,
+        body={
+            "sequence": str(sequence),
+            "field": str(observation_field),
+            "track": None if track is None else str(track),
+        },
+    )
+
+
+def record_seeded_fields(world: PartitionWorld) -> None:
+    """Land the record of each field of a sequence that a scene seeded by hand.
+
+    A record that lands late makes the subscriber clear the fields and replay every record, so a
+    field without a record would not come back (C52 of D-1079). The scene must seed each field
+    under its derived identifier, as ``insert_row`` does.
+
+    Args:
+        world: The world, before any record lands late.
+    """
+    seeded = world.rows(
+        "SELECT sequence, field, track FROM field_of_a_sequence WHERE arrived_at = ?",
+        SEEDED_ARRIVAL,
+    )
+    with world.own.transaction() as connection:
+        # Each field takes the arrival of its record, as a replay gives it.
+        connection.execute(
+            "UPDATE field_of_a_sequence SET arrived_at = NULL WHERE arrived_at = ?",
+            (SEEDED_ARRIVAL,),
+        )
+    for sequence, observation_field, track in seeded:
+        created = field_record(
+            world,
+            SequenceId(uuid.UUID(str(sequence))),
+            ObservationFieldId(uuid.UUID(str(observation_field))),
+            None if track is None else TrackId(uuid.UUID(str(track))),
+        )
+        world.arrive(created)
 
 
 def replayed_digest(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # A replay takes the records and each way they may arrive.
@@ -131,9 +217,8 @@ def copy_seeded_rows(source: OwnFile, target: OwnFile) -> None:
         source: The file of a world that seeded the rows.
         target: A fresh file, which a replay or another computer then fills from records.
     """
-    for table in SEEDED_TABLES:
-        select = f"SELECT * FROM {table}"  # noqa: S608  # SEEDED_TABLES names the table.
-        rows = source.connection.execute(select).fetchall()
+    for table, select in _SEEDED_ROWS.items():
+        rows = source.connection.execute(select, {"seeded": SEEDED_ARRIVAL}).fetchall()
         if rows:
             marks = ", ".join("?" * len(rows[0]))
             insert = f"INSERT INTO {table} VALUES ({marks})"  # noqa: S608  # Fixed table name.

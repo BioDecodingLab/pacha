@@ -45,6 +45,7 @@ from pacha.annotation.field_rules import (
 from pacha.annotation.frames import FrameOrder
 from pacha.annotation.rule_reading import changes as changed_values
 from pacha.annotation.rule_reading import describe_parameters, parameters_of, setting_changes
+from pacha.annotation.sequence_fields import field_identifier
 from pacha.annotation.species_groups import NO_GROUPS, SpeciesGroup, SpeciesGroups
 from pacha.shared_kernel import dtos
 from pacha.shared_kernel.dtos import (
@@ -645,10 +646,12 @@ class OpenField:
         field: The observation field.
         readers: Who may read and answer the field (D-955).
         answered_by: The people whose answer on the field stands; an answer that a coordinator
-            discarded counts as no answer (D-521).
-        escalated_by: The experts who escalated the field to nobody while it waits on the
-            coordinators' list «necesita otro experto o un especialista»; the field is no work of
-            theirs until another expert or a specialist answers it (UC-01 V1.2, D-941).
+            discarded counts as no answer (D-521). A field of a review batch names only those who
+            answered every animal of it that still needs an expert (UC-16 V4).
+        escalated_by: The other experts with nothing left on the field, because they escalated it to
+            nobody while it waits on the coordinators' list «necesita otro experto o un
+            especialista»; the field is no work of theirs until another expert or a specialist
+            answers it (UC-01 V1.2, D-941).
     """
 
     sequence: SequenceId
@@ -3087,22 +3090,20 @@ class Track:  # pylint: disable=too-many-instance-attributes  # The commands rea
         """
         return {"sequence": str(self.sequence), "number": self.number, "origin": self.origin.value}
 
-    def add_field(
-        self, sequence: SequenceId, field: ObservationFieldId, *, made_at: dt.datetime
-    ) -> "FieldOfASequence":
+    def add_field(self, sequence: SequenceId, rules: "AnswerRules") -> "FieldOfASequence":
         """Create the field of the sequence that covers this track for one observation field.
 
-        Steps that call it: place_box 10 and give_stretch 11.
+        Steps that call it: place_box 10 and give_stretch 11, both with «Tipo de observación».
+        join_tracks and record_sequence_answers call it for any field that the track lacks.
 
         Args:
             sequence: The sequence.
-            field: The observation field, which is «Tipo de observación» in both callers.
-            made_at: The trusted time of the act.
+            rules: The observation field, with what it lets an answer hold.
 
         Returns:
             The field of the sequence.
         """
-        return FieldOfASequence.create(self, sequence, field, made_at=made_at)
+        return FieldOfASequence.create(self, sequence, rules)
 
     def boxes_of(self, annotator: PersonId) -> tuple[BoundingBox, ...]:
         """Give the boxes of the annotator's current answers on this track.
@@ -4445,6 +4446,27 @@ class FieldHolders:
 
 
 @dataclass(frozen=True, kw_only=True)
+class AnswerRules:
+    """What an observation field lets an answer hold, which its fields of a sequence follow.
+
+    Example: «Comportamiento» takes several values of its list, and a count takes one number.
+
+    Attributes:
+        field: The observation field.
+        kind: Whether it takes a list value, a number or a species.
+        several_values: Whether it takes several values at once (D-688).
+        values: Every value of its list (A65), retired ones included.
+        people_values: The values whose Camtrap DP term is a person or a vehicle (D-966).
+    """
+
+    field: ObservationFieldId
+    kind: FieldKind
+    several_values: bool
+    values: frozenset[FieldValueId]
+    people_values: frozenset[FieldValueId]
+
+
+@dataclass(frozen=True, kw_only=True)
 # pylint: disable-next=too-many-public-methods,too-many-instance-attributes  # The design gives each method; the answer's rules read the field's kind and values.
 class FieldOfASequence:
     """One observation field of one sequence.
@@ -4457,7 +4479,7 @@ class FieldOfASequence:
     sequence follows the rules of its observation field.
 
     Attributes:
-        id: The row's identifier.
+        id: Its identifier, which derives from the sequence, the field and the track.
         field: The observation field (A82).
         track: The track it covers, or None for a field of the whole sequence (A83).
         kind: Whether the observation field takes a list value, a number or a species.
@@ -5248,22 +5270,18 @@ class FieldOfASequence:
     record_type: ClassVar[str] = "FieldOfASequence"
 
     @classmethod
-    def create(
-        cls, track: Track, sequence: SequenceId, field: ObservationFieldId, *, made_at: dt.datetime
-    ) -> Self:
-        """Create the field of a sequence that covers a new track, with no answer yet.
+    def create(cls, track: Track, sequence: SequenceId, rules: AnswerRules) -> Self:
+        """Create the field of a sequence that covers a track, with no answer yet.
 
-        Both callers give «Tipo de observación», PACHA's fixed field of one value from a list
-        (D-802), so the row takes that kind. Its values stay empty here: the answer that opens on
-        it names no value, and her later answer reads the field's values from the module's file.
+        The identifier derives from the sequence, the observation field and the track, so two
+        people who answer one track before an exchange create one field (I-24, D-1114).
 
         Steps that call it: place_box 10.1 and give_stretch 11.1.
 
         Args:
             track: The track that the field covers.
             sequence: The sequence.
-            field: The observation field.
-            made_at: The trusted time of the act.
+            rules: The observation field, with what it lets an answer hold.
 
         Returns:
             The field of the sequence, Unannotated until an answer counts on it.
@@ -5280,13 +5298,13 @@ class FieldOfASequence:
             disputed_blank=False,
             sequence=sequence,
             shown_by=frozenset(),
-            id=FieldOfASequenceId(new_record_id(made_at)),
-            field=field,
+            id=field_identifier(sequence, rules.field, track.id),
+            field=rules.field,
             track=track.id,
-            kind=FieldKind.LIST_OF_VALUES,
-            several_values=False,
-            values=frozenset(),
-            people_values=frozenset(),
+            kind=rules.kind,
+            several_values=rules.several_values,
+            values=rules.values,
+            people_values=rules.people_values,
         )
 
     def body(self) -> dict[str, JsonValue]:

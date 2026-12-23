@@ -16,6 +16,7 @@ from pacha.annotation.service import Annotation
 from pacha.shared_kernel.dtos import MediaReference
 from pacha.shared_kernel.enumerations import FieldReaders, Role
 from pacha.shared_kernel.errors import InvalidInputError, UnknownIdentifierError
+from pacha.shared_kernel.files import to_column
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
     FieldOfASequenceId,
@@ -26,7 +27,8 @@ from pacha.shared_kernel.identifiers import (
     SequenceId,
 )
 from pacha.shared_kernel.records import new_record_id
-from tests.support.annotation import PartitionWorld
+from tests.support.annotation import SEEDED_ARRIVAL, PartitionWorld
+from tests.support.bus import stamp_at
 from tests.support.conversation import ConversationScene
 
 
@@ -34,17 +36,20 @@ def _records(scene: ConversationScene) -> int:
     return sum(len(act) for act in scene.world.outbox.appended)
 
 
-def _add_row(scene: ConversationScene, row: int, *, track: bool) -> FieldOfASequenceId:
+def _add_row(
+    scene: ConversationScene, row: int, *, track: bool, arrived: str | None = SEEDED_ARRIVAL
+) -> FieldOfASequenceId:
     """Add one more row of the scene's field, for the track of one animal or for the sequence."""
     identifier = uuid.UUID(int=row)
     with scene.world.own.transaction() as connection:
         connection.execute(
             "INSERT INTO field_of_a_sequence (id, state, lead, answers_still_needed,"
             " needs_another_expert, final_under_waiver, names_sensitive_species, disputed_blank,"
-            " sequence, shown_by, field, track)"
-            " VALUES (?, 'Open', 0.0, 1, 0, 0, 0, 0, ?, '[]', ?, ?)",
+            " refused, arrived_at, sequence, shown_by, field, track)"
+            " VALUES (?, 'Open', 0.0, 1, 0, 0, 0, 0, 0, ?, ?, '[]', ?, ?)",
             (
                 str(identifier),
+                arrived,
                 str(scene.sequence),
                 str(scene.field),
                 str(uuid.uuid4()) if track else None,
@@ -134,6 +139,40 @@ def test_a_message_about_a_field_answered_per_animal_meets_the_earliest_row_of_a
         scene.write(scene.coordinator)
 
         assert _row_of_last_message(scene) == str(uuid.UUID(int=11))
+
+
+@pytest.mark.parametrize(
+    ("track", "arrived"),
+    [(True, str(to_column(stamp_at(1)))), (False, str(to_column(stamp_at(1)))), (True, None)],
+    ids=["another animal", "the whole sequence", "another animal that waits"],
+)
+def test_the_messages_about_a_field_meet_at_one_row_whatever_row_comes_after_the_first(
+    tmp_path: Path,
+    track: bool,  # noqa: FBT001  # pytest passes each parametrized value by keyword.
+    arrived: str | None,
+) -> None:
+    with PartitionWorld.open(tmp_path / "world") as world:
+        scene = ConversationScene.open(world)
+        _only_animals(scene)
+        before = scene.write(scene.coordinator)
+        # The new row has the lowest identifier of the three.
+        _add_row(scene, 10, track=track, arrived=arrived)
+
+        after = scene.write(scene.coordinator)
+
+        assert (_row_of(scene, before), _row_of(scene, after)) == (str(uuid.UUID(int=11)),) * 2
+
+
+def test_a_message_meets_a_row_that_waits_while_none_of_the_field_arrived(tmp_path: Path) -> None:
+    with PartitionWorld.open(tmp_path / "world") as world:
+        scene = ConversationScene.open(world)
+        with world.own.transaction() as connection:
+            connection.execute("DELETE FROM field_of_a_sequence")
+        waiting = _add_row(scene, 11, track=True, arrived=None)
+
+        scene.write(scene.coordinator)
+
+        assert _row_of_last_message(scene) == str(waiting)
 
 
 def test_a_message_meets_the_row_of_the_whole_sequence_before_any_row_of_an_animal(

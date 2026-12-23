@@ -78,7 +78,7 @@ from pacha.shared_kernel.services import OneFolder, RecordOutbox
 from pacha.shared_kernel.values import MultilingualText
 from tests.support.annotation_media import FakeMedia
 from tests.support.annotation_models import FakeModels
-from tests.support.bus import History, Waiting, arrival
+from tests.support.bus import History, Waiting, arrival, stamp_at
 from tests.support.clock import FakeClock
 from tests.support.consult_reads import FakeConsult
 from tests.support.fake_people import FakePeople
@@ -92,6 +92,14 @@ SURVEY_CODE: Final = "S26"
 REQUEST_SIZE: Final = 100
 SHARED_FOLDER: Final = SharedFolder(folder="shared-folder", shared_by="a coordinator")
 _OUTBOX_FILE: Final = "outbox.sqlite3"
+
+SEEDED_ARRIVAL: Final = str(to_column(stamp_at(0)))
+"""The arrival of each field of a sequence that a scene seeds, before every record of the scene.
+
+The draw of the random check and the state of a batch's sequence read a field from its arrival on
+(D-370), so a scene seeds a field as one that arrived. The stamp also tells a seeded row from a row
+that a record created.
+"""
 
 
 def wording_of(text: str) -> MultilingualText:
@@ -899,9 +907,9 @@ class PartitionWorld:  # pylint: disable=too-many-instance-attributes  # One mod
             connection.execute(
                 "INSERT INTO field_of_a_sequence (id, state, lead, answers_still_needed,"
                 " needs_another_expert, final_under_waiver, names_sensitive_species,"
-                " disputed_blank, sequence, shown_by, field)"
-                " VALUES (?, 'Open', 0.0, 1, 0, 0, 0, 0, ?, '[]', ?)",
-                (str(uuid.uuid4()), str(sequence), str(field)),
+                " disputed_blank, refused, arrived_at, sequence, shown_by, field)"
+                " VALUES (?, 'Open', 0.0, 1, 0, 0, 0, 0, 0, ?, ?, '[]', ?)",
+                (str(uuid.uuid4()), SEEDED_ARRIVAL, str(sequence), str(field)),
             )
 
     def foreign_lock(

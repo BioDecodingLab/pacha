@@ -46,6 +46,7 @@ from pacha.shared_kernel.identifiers import (
     SequenceId,
     TrackId,
 )
+from tests.support.annotation import SEEDED_ARRIVAL
 from tests.support.consult_scene import (
     CAMERA,
     DEPLOYMENT,
@@ -360,8 +361,14 @@ def test_the_state_of_another_field_of_the_sequence_does_not_hide_the_messages_o
     scene.world.own.connection.execute(
         "INSERT INTO field_of_a_sequence (id, state, lead, answers_still_needed,"
         " needs_another_expert, final_under_waiver, names_sensitive_species, disputed_blank,"
-        " sequence, shown_by, field) VALUES (?, 'Open', 0.0, 1, 0, 0, 0, 0, ?, '[]', ?)",
-        (str(uuid.uuid4()), str(scene.sequences[0]), str(scene.assign.review.fields[0])),
+        " refused, arrived_at, sequence, shown_by, field)"
+        " VALUES (?, 'Open', 0.0, 1, 0, 0, 0, 0, 0, ?, ?, '[]', ?)",
+        (
+            str(uuid.uuid4()),
+            SEEDED_ARRIVAL,
+            str(scene.sequences[0]),
+            str(scene.assign.review.fields[0]),
+        ),
     )
 
     shown = scene.world.service.list_conversation_messages(scene.coordinator, _row(scene))

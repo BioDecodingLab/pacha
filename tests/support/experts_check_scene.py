@@ -54,6 +54,7 @@ from pacha.shared_kernel.records import Record, Verdict, new_record_id
 from pacha.shared_kernel.values import ArrivalKey
 from tests.support.annotation import KEY, PartitionWorld
 from tests.support.annotation_founding import FOUNDER, ORGANISATION, founding_record
+from tests.support.annotation_records import created_field
 from tests.support.bus import stamp_at
 from tests.support.clock import FakeClock
 from tests.support.consensus import FakeExperts
@@ -179,7 +180,7 @@ class CheckRecords:
         """
         body: dict[str, JsonValue] = {
             "sequence": row.body["sequence"],
-            "field_of_a_sequence": str(row.identifier),
+            "field_of_a_sequence": str(created_field(row)),
             "assignment": str(take.identifier),
             "classified_by": str(person),
             "classification_timestamp": self.clock.now().isoformat(),
@@ -192,7 +193,7 @@ class CheckRecords:
     def shown(self, row: Record, person: PersonId) -> Record:
         """Make the record of a coordinator who shows the answers of a field on purpose."""
         body = {
-            "field_of_a_sequence": str(row.identifier),
+            "field_of_a_sequence": str(created_field(row)),
             "sequence": row.body["sequence"],
             "shown_at": self.clock.now().isoformat(),
             "closes_answers": False,

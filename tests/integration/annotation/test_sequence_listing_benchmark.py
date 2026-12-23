@@ -69,7 +69,7 @@ def _rows_of(sequence: SequenceId, shared: _Shared) -> dict[str, list[tuple[obje
     observed = [(proposal, "machine", None), *((answer, "human", stamp) for answer in answers)]
     return {
         "field": [
-            (str(row), "Open", 0.0, 1, 0, 0, 0, 0, str(sequence), "[]", str(field))
+            (str(row), "Open", 0.0, 1, 0, 0, 0, 0, 0, stamp, str(sequence), "[]", str(field))
             for row, field in fields
         ],
         "observation": [
@@ -97,7 +97,8 @@ _INSERTS: Final = {
     "field": (
         "INSERT INTO field_of_a_sequence (id, state, lead, answers_still_needed,"
         " needs_another_expert, final_under_waiver, names_sensitive_species, disputed_blank,"
-        " sequence, shown_by, field) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        " refused, arrived_at, sequence, shown_by, field)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
     ),
     "observation": (
         "INSERT INTO observation (id, classification_method, classification_timestamp,"

@@ -74,13 +74,18 @@ _ASSIGNMENTS: Final = (
     " JOIN batch_assignment b ON b.id = a.id WHERE b.batch = ? AND a.state IN (?, ?, ?)"
 )
 
-# The rows of an ended track stay out of the sequence's state, as the screen reads it.
+# A field or a removal that waits is on its author's computer alone, and a refused record creates
+# no field (D-370). The rule therefore reads a field from its arrival on, and it leaves out the
+# rows of an ended track from the arrival of that track's removal on. A freeing then completes the
+# same assignments on every computer (C52 of D-1079).
 ASKED_FIELDS: Final = (
     "SELECT id, state FROM field_of_a_sequence WHERE sequence = ? AND field IN"
     " (SELECT observation_field FROM annotation_batch_asked_fields WHERE annotation_batch = ?)"
-    " AND NOT EXISTS (SELECT 1 FROM removal_record r WHERE r.removed = field_of_a_sequence.track)"
+    " AND arrived_at IS NOT NULL"
+    " AND NOT EXISTS (SELECT 1 FROM removal_record r"
+    "  WHERE r.removed = field_of_a_sequence.track AND r.arrived_at IS NOT NULL)"
 )
-"""The rows of the fields that a batch asks of one sequence, with their states.
+"""The arrived rows of the fields that a batch asks of one sequence, with their states.
 
 A sequence is complete in its batch when these rows are Final together, which completes an
 assignment and which the rule page's preview reads as well (D-690).
@@ -96,15 +101,16 @@ def answered_by(connection: sqlite3.Connection, holder: str, sequence: SequenceI
         sequence: The sequence.
 
     Returns:
-        True when one of her answers is Current and no coordinator discarded it.
+        True when one of her answers arrived, is Current and no coordinator discarded it.
     """
     # An answer counts as the holder's while it is Current and no coordinator discarded it
-    # (D-521).
+    # (D-521). An answer that waits is on her computer alone, so it completes nothing until it
+    # arrives (D-370, C52 of D-1079).
     found = connection.execute(
         "SELECT 1 FROM answer a JOIN observation o ON o.id = a.id"
         " JOIN field_of_a_sequence s ON s.id = o.field_of_a_sequence"
         " WHERE a.classified_by = ? AND s.sequence = ? AND a.state = ?"
-        " AND COALESCE(a.not_counted_reason, '') != ? LIMIT 1",
+        " AND o.arrived_at IS NOT NULL AND COALESCE(a.not_counted_reason, '') != ? LIMIT 1",
         (
             holder,
             str(sequence),

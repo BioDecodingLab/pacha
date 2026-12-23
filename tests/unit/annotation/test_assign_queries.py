@@ -709,6 +709,20 @@ def test_a_person_who_may_not_see_a_restricted_field_is_refused_with_that_field(
     ]
 
 
+def test_an_expert_is_refused_a_review_batch_of_a_field_kept_to_the_coordinators(
+    scene: AssignScene,
+) -> None:
+    kept = scene.offers.review(readers=FieldReaders.COORDINATORS_ONLY)
+
+    refused = scene.world.service.list_refused_people(
+        scene.coordinator, {scene.naming(kept, scene.petra)}, None
+    )
+
+    assert [(each.person, each.reason, each.restricted_field) for each in refused] == [
+        (scene.petra, RefusalReason.FIELD_NOT_VISIBLE, kept.fields[0])
+    ]
+
+
 def test_a_person_with_a_counted_answer_on_every_open_field_has_nothing_left_to_answer(
     scene: AssignScene,
 ) -> None:
