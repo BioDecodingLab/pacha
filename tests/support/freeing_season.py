@@ -43,8 +43,14 @@ class FreedSeason:
 
 
 # pylint: disable-next=too-many-locals  # One local per column list that the cloned rows share.
-def arrange_season_to_free(
-    scene: RestoreScene, *, label: str, files: int, size: int, with_gps: int
+def arrange_season_to_free(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One per fact.
+    scene: RestoreScene,
+    *,
+    label: str,
+    files: int,
+    size: int,
+    with_gps: int,
+    backed_up: bool = True,
 ) -> FreedSeason:
     """Arrange the files of a new deployment, on this computer, backed up and whole in the cloud.
 
@@ -56,6 +62,7 @@ def arrange_season_to_free(
         files: How many files the deployment holds.
         size: Each file's size in bytes, as its row records it.
         with_gps: How many of the files, the first ones, carry GPS coordinates.
+        backed_up: Whether a verified copy of each file lies on the scene's place.
 
     Returns:
         The season.
@@ -77,7 +84,7 @@ def arrange_season_to_free(
             _first_row(model) for model in (CardRow, CardMediumRow, MediaRow)
         )
     with world.own.transaction():
-        card_row.update(id=card, label=label, deployment=str(deployment), backed_up=True)
+        card_row.update(id=card, label=label, deployment=str(deployment), backed_up=backed_up)
         # pylint: disable-next=no-value-for-parameter  # Pylint reads Peewee's insert as a function.
         CardRow.insert(card_row).execute()
         for start in range(0, files, _CHUNK):
@@ -110,6 +117,8 @@ def arrange_season_to_free(
                     for number, medium in chunk
                 ]
             ).execute()
+            if not backed_up:
+                continue
             # pylint: disable-next=no-value-for-parameter  # Pylint reads Peewee's insert as a function.
             VerifiedCopyRow.insert_many(
                 [

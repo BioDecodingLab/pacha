@@ -338,8 +338,14 @@ def _first_row(model: type[peewee.Model]) -> dict[str, object]:
     return dict(row)
 
 
-def arrange_season(
-    world: MediaWorld, place: BackupPlaceId, *, photos: int, size: int, label: str
+def arrange_season(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One per fact.
+    world: MediaWorld,
+    place: BackupPlaceId | None,
+    *,
+    photos: int,
+    size: int,
+    label: str,
+    deployment: DeploymentId | None = None,
 ) -> DeploymentId:
     """Arrange the photos of one card of a new deployment, each verified on the place.
 
@@ -348,15 +354,17 @@ def arrange_season(
 
     Args:
         world: Media, with one card imported.
-        place: The place that verified each photo.
+        place: The place that verified each photo, or None when no place verified any.
         photos: How many photos the card holds, such as 16,412 (UC-15 V2).
         size: Each photo's size in bytes.
         label: The card's label.
+        deployment: The deployment that holds the card, such as one of the Field register's; a new
+            identifier when None.
 
     Returns:
-        The new deployment.
+        The deployment.
     """
-    deployment = DeploymentId(uuid.uuid4())
+    deployment = deployment or DeploymentId(uuid.uuid4())
     card = str(uuid.uuid4())
     now = to_column(world.ports.clock.now())
     with world.own.bound():
@@ -365,7 +373,9 @@ def arrange_season(
         )
     identifiers = [str(uuid.uuid4()) for _ in range(photos)]
     with world.own.transaction():
-        card_row.update(id=card, label=label, deployment=str(deployment), backed_up=True)
+        card_row.update(
+            id=card, label=label, deployment=str(deployment), backed_up=place is not None
+        )
         # pylint: disable-next=no-value-for-parameter  # Pylint reads Peewee's insert as a function.
         CardRow.insert(card_row).execute()
         for start in range(0, photos, 1_000):
@@ -389,6 +399,8 @@ def arrange_season(
                     for n, i in enumerate(chunk, start=start)
                 ]
             ).execute()
+            if place is None:
+                continue
             # pylint: disable-next=no-value-for-parameter  # Pylint reads Peewee's insert as a function.
             VerifiedCopyRow.insert_many(
                 [
