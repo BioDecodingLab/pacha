@@ -126,15 +126,30 @@ export const LIST = {
 } as const;
 
 /**
+ * Gives the words that stand before one item of a list in Spanish prose: commas between the
+ * items and «y» before the last.
+ *
+ * The join has this one home, so the cameras and the deployments of a batch read alike.
+ *
+ * @param index - The position of the item, from 0.
+ * @param count - How many items the list holds.
+ * @returns Nothing before the first item, «, » before a middle one and « y » before the last.
+ */
+export function separatorBefore(index: number, count: number): string {
+  if (index === 0) {
+    return '';
+  }
+  return index === count - 1 ? ' y ' : ', ';
+}
+
+/**
  * Writes a list of codes as Spanish prose: commas between them and «y» before the last.
  *
  * @param items - The codes, in the order to write them.
  * @returns For example «RIV03», «RIV03 y RIV04» or «RIV03, RIV04 y RIV05».
  */
 export function listed(items: readonly string[]): string {
-  const head = items.slice(0, -1);
-  const last = items.at(-1) ?? '';
-  return head.length === 0 ? last : `${head.join(', ')} y ${last}`;
+  return items.map((item, index) => `${separatorBefore(index, items.length)}${item}`).join('');
 }
 
 /**
@@ -156,6 +171,16 @@ export function origin(
   return [survey, listed(cameras), period]
     .filter((part) => part !== undefined && part !== '')
     .join(' · ');
+}
+
+/**
+ * Writes the word that opens the line of a batch's deployments.
+ *
+ * @param count - How many deployments the batch has.
+ * @returns «Despliegue:» for one and «Despliegues:» for any other number.
+ */
+export function deploymentsLabel(count: number): string {
+  return count === 1 ? 'Despliegue:' : 'Despliegues:';
 }
 
 /**

@@ -22,6 +22,7 @@ import {
   offerOf,
   RECOMMENDED,
   REVIEW_NOBODY,
+  SPANNING,
 } from './fixtures.ts';
 import { TakeABatch, type TakeABatchProps } from './TakeABatch.tsx';
 import { ApplicationFrame } from '../../shell/ApplicationFrame.tsx';
@@ -99,6 +100,35 @@ describe('the list (UC-01 main flow, steps 1 and 2)', () => {
     expect(core.calls[0]?.input).toStrictEqual({ annotator: ANNOTATOR, filter: 'All' });
   });
 
+  it('names both deployments of a batch in its row and in its detail (UC-01 main.2)', async () => {
+    const setup = mainFlowSetup();
+    setup.offers = [SPANNING, ...OFFERS.slice(1)];
+    show(new BatchesCore(setup));
+
+    await listShown();
+
+    const names = 'Despliegues: RIV03 CAM 031 2025-06-20 y RIV04 CAM 044 2025-06-28';
+    expect(rowOf(SPANNING.code)).toHaveTextContent(names);
+    expect(screen.getByRole('region', { name: 'Detalle del lote' })).toHaveTextContent(names);
+  });
+
+  it('names a code once for each of two deployments that share it (UC-13 E3)', async () => {
+    const shared = 'RIV03 CAM 031 2025-06-20';
+    const setup = mainFlowSetup();
+    setup.offers = [{ ...SPANNING, deployment_codes: [shared, shared] }, ...OFFERS.slice(1)];
+    const user = show(new BatchesCore(setup));
+    await listShown();
+    const detail = screen.getByRole('region', { name: 'Detalle del lote' });
+    const names = `Despliegues: ${shared} y ${shared}`;
+    expect(rowOf(SPANNING.code)).toHaveTextContent(names);
+    expect(detail).toHaveTextContent(names);
+
+    await user.click(rowOf('RIV25-1008-d21c'));
+
+    expect(detail).toHaveTextContent('Despliegue: RIV20 CAM 052 2025-06-20');
+    expect(detail).not.toHaveTextContent(shared);
+  });
+
   it('writes each row with its survey, cameras, period, figures and difficulty', async () => {
     show(new BatchesCore());
 
@@ -106,6 +136,7 @@ describe('the list (UC-01 main flow, steps 1 and 2)', () => {
 
     const row = rowOf('RIV25-1003-0d4e');
     expect(within(row).getByText('Monitoreo 2025 · RIV03 · 20–25 jun')).toBeInTheDocument();
+    expect(row).toHaveTextContent('Despliegue: RIV03 CAM 031 2025-06-20');
     expect(within(row).getByText('12 secuencias')).toBeInTheDocument();
     expect(within(row).getByText('≈ 25 min')).toBeInTheDocument();
     expect(within(row).getByText('Noche 0 %')).toBeInTheDocument();

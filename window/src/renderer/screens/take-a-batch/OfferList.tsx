@@ -13,6 +13,7 @@ import { type ReactNode } from 'react';
 import { Badge, BadgeTone } from '../../components/Badge.tsx';
 import { Glyph } from '../../components/icons.tsx';
 import '../../components/choice-chips.css';
+import { DeploymentsLine } from './DeploymentsLine.tsx';
 import type { Names } from './reading.ts';
 import {
   type BatchFilter,
@@ -133,6 +134,9 @@ function OfferRow({ offer, names }: OfferRowProps): ReactNode {
       <span className="offer-row__name">
         <span className="offer-row__code">{offer.code}</span>
         <span className="offer-row__origin">{originOf(offer, names)}</span>
+        <span className="offer-row__origin">
+          <DeploymentsLine codes={offer.deployment_codes} />
+        </span>
       </span>
       <span className="offer-row__amount">
         <span className="offer-row__sequences">{sequencesLeft(offer.sequences_left)}</span>

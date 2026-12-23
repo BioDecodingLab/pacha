@@ -17,6 +17,7 @@ import {
   offerOf,
   RECOMMENDED,
   REVIEW_NOBODY,
+  SPANNING,
 } from './fixtures.ts';
 import { StartToAnnotate } from '../start-to-annotate/StartToAnnotate.tsx';
 import { TakeABatch } from './TakeABatch.tsx';
@@ -129,6 +130,17 @@ export const Offer: Story = {
     await expect(
       within(canvasElement).getByRole('heading', { name: 'Por qué te lo recomendamos' }),
     ).toBeVisible();
+  },
+};
+
+/** A batch of two deployments, named in its row and in the detail pane (UC-01 main.2). */
+export const TwoDeployments: Story = {
+  args: { makeApi: () => core((setup) => (setup.offers = [SPANNING, ...OFFERS.slice(1)])) },
+  play: async ({ canvasElement }) => {
+    await listShown(canvasElement);
+    await expect(
+      within(canvasElement).getByRole('region', { name: 'Detalle del lote' }),
+    ).toHaveTextContent('Despliegues: RIV03 CAM 031 2025-06-20 y RIV04 CAM 044 2025-06-28');
   },
 };
 

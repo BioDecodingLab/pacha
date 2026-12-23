@@ -109,6 +109,8 @@ export const OFFERS: readonly Schemas['BatchOffer'][] = [
     expected_duration: 'PT30M',
     cameras: [CAMERA_IDS.RIV04],
     period: { start: '2025-06-28', end: '2025-07-03' },
+    deployments: ['22222222-3333-4444-8555-666666666602'],
+    deployment_codes: ['RIV04 CAM 044 2025-06-28'],
   }),
   offerOf('RIV25-1008-d21c', {
     sequences_left: 52,
@@ -116,6 +118,8 @@ export const OFFERS: readonly Schemas['BatchOffer'][] = [
     difficulty: 5 / 6,
     expected_duration: 'PT1H5M',
     cameras: [CAMERA_IDS.RIV20],
+    deployments: ['22222222-3333-4444-8555-666666666603'],
+    deployment_codes: ['RIV20 CAM 052 2025-06-20'],
     people_count: 2,
   }),
   offerOf('RIV25-1009-e60a', {
@@ -125,8 +129,22 @@ export const OFFERS: readonly Schemas['BatchOffer'][] = [
     difficulty: 5 / 6,
     expected_duration: 'PT45M',
     cameras: [CAMERA_IDS.RIV07],
+    deployments: ['22222222-3333-4444-8555-666666666604'],
+    deployment_codes: ['RIV07 CAM 017 2025-06-20'],
   }),
 ];
+
+/**
+ * The recommended batch when its media come from two deployments, one on each of two cameras,
+ * so a story and a test can name both (UC-01 main.2).
+ */
+export const SPANNING = offerOf(RECOMMENDED.code, {
+  recommended_by: 'ShortestTime',
+  deployments: ['22222222-3333-4444-8555-666666666601', '22222222-3333-4444-8555-666666666602'],
+  deployment_codes: ['RIV03 CAM 031 2025-06-20', 'RIV04 CAM 044 2025-06-28'],
+  cameras: [CAMERA_IDS.RIV03, CAMERA_IDS.RIV04],
+  period: { start: '2025-06-20', end: '2025-07-03' },
+});
 
 /**
  * Builds the doubtful fields of a review batch: one field for each number in the list, which is
