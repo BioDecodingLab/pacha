@@ -12,15 +12,17 @@ folder. Every person and folder is invented (D-1082).
 import re
 from typing import Final
 
-from pacha.shared_kernel.dtos import OrganisationFound
 from pacha.shared_kernel.enumerations import Role
 from pacha.synchronisation.adapters.folder_lookup import shared_folder_reading
 from pacha.synchronisation.domain import SHARED_FOLDER, JoinCode, JoinCodeContent, folder_name_of
 from tests.acceptance.steps.scenario import Keyword
+from tests.scenario_bindings.synchronisation.uc_44_checks import (
+    assert_form_opens,
+    assert_nothing_recorded,
+    monte_sol,
+    organisations_found,
+)
 from tests.scenario_bindings.synchronisation.uc_44_world import (
-    CELIA,
-    COMMITMENT,
-    INVITEES,
     ORGANISATION,
     SignUpWorld,
     Steps,
@@ -41,18 +43,6 @@ _CYRILLIC_O: Final = chr(0x043E)
 """The Cyrillic small letter o, which the look-alike's name holds in place of the Latin one."""
 
 
-def _organisations_found(world: SignUpWorld, name: str, code: str) -> list[OrganisationFound]:
-    """List the organisations that a person's computer opens for the join code she pastes."""
-    laptop = world.computer(name)
-    # The scripted storage signs her in with her account through the code's client.
-    account = laptop.console.accounts[CLIENT.client_id]
-    return laptop.service.list_organisations_found(account, {code})
-
-
-def _monte_sol(world: SignUpWorld) -> OrganisationFound:
-    return OrganisationFound(organisation=world.organisation, name=ORGANISATION, shared_by=CELIA)
-
-
 def _darios_code(world: SignUpWorld) -> str:
     """Give the join code that Darío made from his forged founding record (UC-44 E5).
 
@@ -70,16 +60,6 @@ def _darios_code(world: SignUpWorld) -> str:
         founding_fingerprint=folder.founding_record.fingerprint,
     )
     return JoinCode(world.organisation).text(content)
-
-
-def _assert_nothing_recorded(world: SignUpWorld, name: str) -> None:
-    """Check that a person's computer made no record, no person, no key and kept no account."""
-    laptop = world.computer(name)
-    assert world.waiting(name) == []
-    (people,) = laptop.own.connection.execute('SELECT COUNT(*) FROM "person"').fetchone()
-    assert people == 0
-    assert not laptop.secrets.private_keys
-    assert laptop.secrets.login_account() is None
 
 
 # E5: a founding record without its founder's valid signature --------------------------------
@@ -123,7 +103,7 @@ def _dario_sends_his_code(world: SignUpWorld, found: re.Match[str]) -> None:
 @FOLDERS.step(Keyword.WHEN, r"Hugo pastes Darío's code and signs in")
 def _hugo_pastes_darios_code(world: SignUpWorld, found: re.Match[str]) -> None:
     del found
-    world.found["Hugo"] = _organisations_found(world, "Hugo", _darios_code(world))
+    world.found["Hugo"] = organisations_found(world, "Hugo", _darios_code(world))
 
 
 @FOLDERS.step(
@@ -150,7 +130,7 @@ def _the_folder_is_not_shown(world: SignUpWorld, found: re.Match[str]) -> None:
 @FOLDERS.step(Keyword.THEN, r"PACHA records nothing")
 def _nothing_recorded_for_hugo(world: SignUpWorld, found: re.Match[str]) -> None:
     del found
-    _assert_nothing_recorded(world, "Hugo")
+    assert_nothing_recorded(world.computer("Hugo"))
 
 
 @FOLDERS.step(
@@ -159,7 +139,7 @@ def _nothing_recorded_for_hugo(world: SignUpWorld, found: re.Match[str]) -> None
 )
 def _hugo_pastes_celias_code(world: SignUpWorld, found: re.Match[str]) -> None:
     del found
-    world.found["Hugo"] = _organisations_found(world, "Hugo", world.join_code)
+    world.found["Hugo"] = organisations_found(world, "Hugo", world.join_code)
     # He confirms the organisation found, and his sign-up goes on at step 3, whose form reads
     # Celia's records, as it does in the main flow.
     world.copy_records("Hugo")
@@ -182,19 +162,15 @@ def _darios_folder_stays_closed(world: SignUpWorld, found: re.Match[str]) -> Non
 )
 def _celias_folder_is_found(world: SignUpWorld, found: re.Match[str]) -> None:
     del found
-    assert world.found["Hugo"] == [_monte_sol(world)]
+    assert world.found["Hugo"] == [monte_sol(world)]
 
 
 @FOLDERS.step(Keyword.THEN, r"PACHA asks him for his full name and his display name")
 def _the_form_asks_for_both_names(world: SignUpWorld, found: re.Match[str]) -> None:
     del found
-    laptop = world.computer("Hugo")
-    prefill = laptop.service.get_sign_up_prefill(INVITEES["Hugo"].account, world.organisation)
     # The form fills in the full name that Celia recorded, and he writes his display name
     # himself (D-810).
-    assert prefill.suggested_full_name == INVITEES["Hugo"].full_name
-    assert prefill.recorded_by_coordinator
-    assert prefill.commitment_text == COMMITMENT
+    assert_form_opens(world, "Hugo")
 
 
 # E12: a look-alike organisation's folder ------------------------------------------------------
@@ -235,7 +211,7 @@ def _celia_sends_the_code_alone(world: SignUpWorld, found: re.Match[str]) -> Non
 @FOLDERS.step(Keyword.WHEN, r"Irene pastes the join code and signs in")
 def _irene_pastes_the_code(world: SignUpWorld, found: re.Match[str]) -> None:
     del found
-    world.found["Irene"] = _organisations_found(world, "Irene", world.join_code)
+    world.found["Irene"] = organisations_found(world, "Irene", world.join_code)
 
 
 @FOLDERS.step(Keyword.THEN, r"PACHA does not open the one folder shared with her")
@@ -257,7 +233,7 @@ def _the_look_alike_is_named(world: SignUpWorld, found: re.Match[str]) -> None:
     # The look-alike's own founder signed its record, so PACHA never says that it fails its
     # check, as it says of Darío's forged record in E5.
     assert laptop.service.list_folders_failing_check(account, {world.join_code}) == []
-    _assert_nothing_recorded(world, "Irene")
+    assert_nothing_recorded(world.computer("Irene"))
 
 
 @FOLDERS.step(
@@ -266,11 +242,11 @@ def _the_look_alike_is_named(world: SignUpWorld, found: re.Match[str]) -> None:
 def _celia_shares_the_folder(world: SignUpWorld, found: re.Match[str]) -> None:
     del found
     world.share_with("Irene")
-    world.found["Irene"] = _organisations_found(world, "Irene", world.join_code)
+    world.found["Irene"] = organisations_found(world, "Irene", world.join_code)
 
 
 @FOLDERS.step(Keyword.THEN, r"PACHA finds the folder that matches her code")
 def _the_organisation_is_found(world: SignUpWorld, found: re.Match[str]) -> None:
     del found
     # The look-alike's folder stays shared with her and stays closed.
-    assert world.found["Irene"] == [_monte_sol(world)]
+    assert world.found["Irene"] == [monte_sol(world)]

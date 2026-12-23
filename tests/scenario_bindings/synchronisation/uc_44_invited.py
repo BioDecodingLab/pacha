@@ -25,8 +25,8 @@ from tests.scenario_bindings.synchronisation.uc_44_world import (
     CELIA,
     INVITEES,
     ORGANISATION,
+    OWN_LOCK,
     RESTRICTED_FIELD,
-    THIRD_FOLDER,
     WRITER,
     SignUpWorld,
     Steps,
@@ -54,8 +54,8 @@ _GOOGLE: Final = (
     " (choice 6 of the test strategy)"
 )
 _ACCESS: Final = (
-    "a third folder in this world's store; PACHA makes it once a field admits experts and"
-    " specialists, and no step of this world restricts a field"
+    "a step that opens a restricted field to experts and specialists: the store holds the third"
+    " folder only from then on, and no step of the main flow opens one"
 )
 
 
@@ -327,7 +327,7 @@ def _her_record_and_key(world: SignUpWorld, found: re.Match[str]) -> None:
         assert result.computer_key in MembershipRows(connection).keys_of(world.people[name])
     assert world.holds_the_shared_folder(name)
     if "third folder" in found[0]:
-        wait(found, THIRD_FOLDER)
+        wait(found, OWN_LOCK)
 
 
 @INVITED.step(Keyword.WHEN, r"PACHA starts the next morning")
@@ -363,4 +363,4 @@ def _nothing_changed(world: SignUpWorld, found: re.Match[str]) -> None:
 @INVITED.step(Keyword.THEN, r"PACHA keeps the copy of the third folder under its own lock, .*")
 def _the_third_folder_under_its_own_lock(world: SignUpWorld, found: re.Match[str]) -> None:
     del world
-    wait(found, THIRD_FOLDER)
+    wait(found, OWN_LOCK)

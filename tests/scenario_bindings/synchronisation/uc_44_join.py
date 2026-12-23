@@ -19,6 +19,7 @@ from pacha.synchronisation.records import (
 )
 from pacha.synchronisation.store import MembershipRows
 from tests.acceptance.steps.scenario import Keyword
+from tests.scenario_bindings.synchronisation.uc_44_checks import monte_sol, organisations_found
 from tests.scenario_bindings.synchronisation.uc_44_world import (
     ADDED_COMPUTER,
     CELIA,
@@ -26,8 +27,8 @@ from tests.scenario_bindings.synchronisation.uc_44_world import (
     IVAN,
     ORGANISATION,
     OTHER_ORGANISATION,
+    OWN_LOCK,
     RESTRICTED_FIELD,
-    THIRD_FOLDER,
     WRITER,
     SignUpWorld,
     Steps,
@@ -54,18 +55,6 @@ _KEY_NOTICE: Final = (
 _OTHER_ROLE: Final = Role.EXPERT
 """The role that Iván gives a member of «Red Bosque Seco», unlike her annotator role in «Fundación
 Monte Sol»."""
-
-
-def _organisations_found(world: SignUpWorld, name: str, *codes: str) -> list[OrganisationFound]:
-    """List the organisations that a person's computer opens for the join codes she pastes."""
-    laptop = world.computer(name)
-    # The scripted storage signs her in with her account through the codes' client.
-    account = laptop.console.accounts[CLIENT.client_id]
-    return laptop.service.list_organisations_found(account, set(codes))
-
-
-def _monte_sol(world: SignUpWorld) -> OrganisationFound:
-    return OrganisationFound(organisation=world.organisation, name=ORGANISATION, shared_by=CELIA)
 
 
 def _red_bosque_seco(world: SignUpWorld) -> OrganisationFound:
@@ -134,7 +123,7 @@ def _nuria_signs_in_on_the_new_laptop(world: SignUpWorld, found: re.Match[str]) 
 )
 def _her_account_is_recognised(world: SignUpWorld, found: re.Match[str]) -> None:
     del found
-    assert world.found["Nuria"] == [_monte_sol(world)]
+    assert world.found["Nuria"] == [monte_sol(world)]
     (registration,) = world.new_laptop("Nuria").outbox.records_for(SHARED)
     # PACHA found the record that Celia made for her account, and registers the key under it.
     assert read_body(ComputerKeyRegistrationBody, registration).person == world.people["Nuria"]
@@ -182,7 +171,7 @@ def _the_coordinators_are_told(world: SignUpWorld, found: re.Match[str]) -> None
 )
 def _the_third_folder_on_the_laptop(world: SignUpWorld, found: re.Match[str]) -> None:
     del world
-    wait(found, THIRD_FOLDER)
+    wait(found, OWN_LOCK)
 
 
 @JOIN.step(
@@ -268,7 +257,7 @@ def _celia_shared_her_folder(world: SignUpWorld, found: re.Match[str]) -> None:
 @JOIN.step(Keyword.WHEN, r"Adrián pastes the join code of each organisation and signs in")
 def _adrian_pastes_two_codes(world: SignUpWorld, found: re.Match[str]) -> None:
     del found
-    world.found["Adrián"] = _organisations_found(
+    world.found["Adrián"] = organisations_found(
         world, "Adrián", world.join_code, world.other().join_code
     )
 
@@ -276,12 +265,12 @@ def _adrian_pastes_two_codes(world: SignUpWorld, found: re.Match[str]) -> None:
 @JOIN.step(Keyword.THEN, r"PACHA opens only the folders whose founding records match the two codes")
 def _each_code_opens_its_folder(world: SignUpWorld, found: re.Match[str]) -> None:
     del found
-    both = {_monte_sol(world), _red_bosque_seco(world)}
+    both = {monte_sol(world), _red_bosque_seco(world)}
     assert set(world.found["Adrián"]) == both
     assert len(world.found["Adrián"]) == len(both)
     # Both folders are shared with him, yet each code opens its own folder alone (UC-44 V5.1).
-    assert _organisations_found(world, "Adrián", world.join_code) == [_monte_sol(world)]
-    assert _organisations_found(world, "Adrián", world.other().join_code) == [
+    assert organisations_found(world, "Adrián", world.join_code) == [monte_sol(world)]
+    assert organisations_found(world, "Adrián", world.other().join_code) == [
         _red_bosque_seco(world)
     ]
 
@@ -406,7 +395,7 @@ def _pacha_offers_the_new_folder(world: SignUpWorld, found: re.Match[str]) -> No
 )
 def _alba_joins_the_other(world: SignUpWorld, found: re.Match[str]) -> None:
     assert found[1] == OTHER_ORGANISATION
-    world.found["Alba"] = _organisations_found(world, "Alba", world.other().join_code)
+    world.found["Alba"] = organisations_found(world, "Alba", world.other().join_code)
     assert world.found["Alba"] == [_red_bosque_seco(world)], "the code opens Iván's folder"
     world.join_other("Alba", "Alba")
 

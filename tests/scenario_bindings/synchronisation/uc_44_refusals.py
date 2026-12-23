@@ -38,17 +38,15 @@ from pacha.shared_kernel.record_files import (
     write_record_file,
 )
 from pacha.shared_kernel.records import Record, encode_record, make_record
-from pacha.synchronisation.access_check import AccessAlert, AccessCheck
 from pacha.synchronisation.act_check import MembershipCheck
 from pacha.synchronisation.arrival_check import FORMAT_READERS
 from pacha.synchronisation.domain import (
-    COORDINATORS_FOLDER,
     SHARED_FOLDER,
     ComputerKey,
     folder_name_of,
     folders_of,
 )
-from pacha.synchronisation.exchange_sources import FolderList, NoExtraKeys, ThisComputersWaiting
+from pacha.synchronisation.exchange_sources import FolderList, NoExtraKeys
 from pacha.synchronisation.exchange_store import ExchangeStore, FileState
 from pacha.synchronisation.file_parts import fingerprint_of_file, with_stamps
 from pacha.synchronisation.incoming import Incoming
@@ -67,6 +65,7 @@ from pacha.synchronisation.records import (
 from pacha.synchronisation.stamps import encode_stamp
 from pacha.synchronisation.store import MembershipRows
 from tests.acceptance.steps.scenario import Keyword
+from tests.scenario_bindings.synchronisation.uc_44_checks import check_access
 from tests.scenario_bindings.synchronisation.uc_44_world import (
     CELIA,
     COMMITMENT,
@@ -83,7 +82,7 @@ from tests.scenario_bindings.synchronisation.uc_44_world import (
 )
 from tests.support.computers import arrive
 from tests.support.exchange_world import FakeStampChecker
-from tests.support.founding import SHARED, FoundingWorld
+from tests.support.founding import FoundingWorld
 from tests.support.key_registrations import keep_arrived_in_file, keep_waiting_records
 from tests.support.network_drive import PASSWORD, record_path
 from tests.support.people import (
@@ -91,7 +90,6 @@ from tests.support.people import (
     key_of,
     no_changes,
     organisation_of,
-    storage_of,
 )
 from tests.support.synchronisation import FakeNotary
 
@@ -169,7 +167,7 @@ def _editors_cannot_share(world: SignUpWorld, found: re.Match[str]) -> None:
     del found
     # The store lists the setting on, and the access check of Celia's exchange turns it off (D-933).
     world.office.console.editors_can_share.add(_SHARED_FOLDER.folder)
-    _check_access(world)
+    check_access(world)
     assert _SHARED_FOLDER.folder not in world.office.console.editors_can_share
 
 
@@ -221,7 +219,7 @@ def _teo_signs_up(world: SignUpWorld, found: re.Match[str]) -> None:
     # Celia's computer receives his sign-up, countersigns his key and runs the access check of
     # its exchange (UC-44 E2.3, UC-10 E10).
     world.countersign("Teo")
-    _check_access(world)
+    check_access(world)
 
 
 @REFUSALS.step(
@@ -297,7 +295,7 @@ def _celia_gives_teo_a_role(world: SignUpWorld, found: re.Match[str]) -> None:
     world.office.service.update_person(world.people[CELIA], world.people["Teo"], changes)
     # Celia's next exchange, a quarter of an hour later, runs the access check again.
     world.office.clock.advance(dt.timedelta(minutes=15))
-    _check_access(world)
+    check_access(world)
 
 
 @REFUSALS.step(Keyword.THEN, r"the access check no longer keeps Teo in its report")
@@ -306,29 +304,6 @@ def _teo_leaves_the_report(world: SignUpWorld, found: re.Match[str]) -> None:
     teo = str(world.people["Teo"])
     assert any(teo in (text or "") for text in world.notices.told.values()), "a check named him"
     assert teo not in _awaiting_now(world)
-
-
-def _check_access(world: SignUpWorld) -> None:
-    """Run the access check of an exchange on Celia's computer, as each exchange runs it.
-
-    Args:
-        world: The scenario's world, whose notices keep what the check tells Celia.
-    """
-    office = world.office
-    kinds = {
-        _SHARED_FOLDER.folder: FolderKind.SHARED_FOLDER,
-        f"{ROOT}/{COORDINATORS_FOLDER}": FolderKind.COORDINATORS_FOLDER,
-    }
-    alert = AccessAlert(world.notices, RecordMaker(office.clock, world.celia_key), office.outbox)
-    check = AccessCheck(
-        office.own,
-        storage=storage_of(office),
-        kinds=kinds,
-        clock=office.clock,
-        alert=alert,
-        waiting=ThisComputersWaiting(office.own, office.outbox, FolderList((SHARED,))),
-    )
-    check.run(world.people[CELIA])
 
 
 def _awaiting_now(world: SignUpWorld) -> str:
