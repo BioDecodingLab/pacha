@@ -78,6 +78,7 @@ function detail(
       role,
       kind: 'person',
       is_account: false,
+      member: null,
     })),
   };
 }

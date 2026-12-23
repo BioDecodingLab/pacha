@@ -2689,9 +2689,10 @@ class FieldRegister:
             area: a.area (C4.area, derived) exact for coordinators; a.generalisedArea
                 (C4.generalisedArea, derived) for experts and specialists; empty for annotators and
                 ML practitioners (QA-0, D-354, D-791).
-            contributors: a.contributors (A52): name, kind, whether the member has an account and
-                the role; experts and specialists see institutions and members' display names only,
-                never a typed name (D-928).
+            contributors: a.contributors (A52): name, kind, whether the member has an account, the
+                role and, for coordinators only, the member; experts and specialists see
+                institutions and members' display names only, never a person typed by hand
+                (D-928).
             deployments: a.deployments (A2) with code, state and the nights each counts inside the
                 survey's period (D-609); empty for annotators and ML practitioners (D-791, D-675).
             trap_nights: a.trapNights (C4.trapNights, derived).
@@ -2728,7 +2729,7 @@ class FieldRegister:
             design: a.samplingDesign (C4.samplingDesign).
             state: Live, since the survey is not deleted.
             area: a.area (C4.area, derived), exact because a coordinator asks.
-            contributors: a.contributors (A52).
+            contributors: a.contributors (A52), each account with its member.
             deployments: a.deployments (A2).
             trap_nights: a.trapNights (C4.trapNights, derived).
             species: the species with a field at Final, to date (BC1 view).
@@ -6279,9 +6280,11 @@ class FieldRegister:
     def _contributor_views(self, survey: SurveyId, sight: "_Sight") -> tuple[ContributorView, ...]:
         """Give a survey's contributors as a member with this sight may see them (D-928).
 
-        A coordinator sees every contributor. Every other member sees institutions and the
-        display names of members, never the name of a person typed by hand. A typed name whose
-        record for coordinators has not reached this computer yet shows to nobody.
+        A coordinator sees every contributor, with the member behind each account. A change of
+        the contributors names that member again. Every other member sees institutions and the
+        display names of members, never the name of a person typed by hand or a member's
+        identifier. A person's typed name whose record for coordinators has not reached this
+        computer yet shows to nobody.
         """
         views: list[ContributorView] = []
         for contributor in self._find_contributors(survey):
@@ -6296,7 +6299,11 @@ class FieldRegister:
                 continue
             views.append(
                 ContributorView(
-                    name=name, kind=contributor.kind, is_account=is_account, role=contributor.role
+                    name=name,
+                    kind=contributor.kind,
+                    is_account=is_account,
+                    role=contributor.role,
+                    member=contributor.member if sight is _Sight.EXACT else None,
                 )
             )
         return tuple(sorted(views, key=lambda view: (view.name, view.role)))

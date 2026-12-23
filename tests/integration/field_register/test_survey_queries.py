@@ -8,9 +8,18 @@ import datetime as dt
 import uuid
 from pathlib import Path
 
+import pytest
+
 from pacha.field_register.rules import GENERALISED_KM, generalise
 from pacha.field_register.tables import DeploymentRow, PurposeVisitsRow, VisitRow
-from pacha.shared_kernel.dtos import CameraDetails, DeploymentFilter, NewStation, Period, Position
+from pacha.shared_kernel.dtos import (
+    CameraDetails,
+    ContributorEntry,
+    DeploymentFilter,
+    NewStation,
+    Period,
+    Position,
+)
 from pacha.shared_kernel.enumerations import CameraListKind, DeploymentState, Role
 from pacha.shared_kernel.files import to_column
 from pacha.shared_kernel.identifiers import DeploymentId, PersonId, PurposeId, SurveyId
@@ -234,6 +243,42 @@ def test_an_expert_sees_institutions_and_members_and_never_a_typed_person(tmp_pa
             "Dara Quill"
         ]
         assert world.service.get_survey(EXPERT, survey).contributors == ()
+
+
+@pytest.mark.parametrize(
+    ("reader", "role", "members"),
+    [
+        (COORDINATOR, Role.COORDINATOR, {"Dara Quill": None, "Member": ANNOTATOR}),
+        (EXPERT, Role.EXPERT, {"Member": None}),
+        (ANNOTATOR, Role.ANNOTATOR, {"Member": None}),
+    ],
+)
+def test_only_a_coordinator_reads_the_member_behind_an_account(
+    tmp_path: Path, reader: PersonId, role: Role, members: dict[str, PersonId | None]
+) -> None:
+    with RegisterWorld.open(tmp_path) as world:
+        survey = scene(world).survey
+        account = ContributorEntry(member=ANNOTATOR, typed_name=None, typed_kind=None, role="field")
+        typed = ContributorEntry(member=None, typed_name="Dara Quill", typed_kind=None, role="lead")
+        both = changes(contributors=(account, typed))
+        world.service.update_survey(COORDINATOR, survey, both, warning_confirmed=False)
+        world.people[reader] = frozenset({role})
+
+        detail = world.service.get_survey(reader, survey)
+
+        assert {view.name: view.member for view in detail.contributors} == members
+
+
+def test_a_survey_read_by_name_gives_the_member_behind_an_account(tmp_path: Path) -> None:
+    with RegisterWorld.open(tmp_path) as world:
+        survey = scene(world).survey
+        account = ContributorEntry(member=ANNOTATOR, typed_name=None, typed_kind=None, role="field")
+        only_account = changes(contributors=(account,))
+        world.service.update_survey(COORDINATOR, survey, only_account, warning_confirmed=False)
+
+        detail = world.service.get_survey_by_name(COORDINATOR, "Monitoring 2026")
+
+        assert [view.member for view in detail.contributors] == [ANNOTATOR]
 
 
 def test_a_close_owner_and_a_close_model_are_named(tmp_path: Path) -> None:
