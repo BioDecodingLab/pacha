@@ -1,11 +1,12 @@
 """Tests of the benchmarks' pins against the kernel's topology files and through pins.sh.
 
-tools/benchmark_cores.py reads each CPU's thread_siblings_list under /sys/devices/system/cpu. The
-first tests lay out such a folder in a temporary folder, and one reads the real kernel. The next
-ones source scripts/lib/pins.sh, as scripts/check.sh and scripts/nightly.sh do, with a fake uv
-that records its arguments and prints a fixed list for each part, and a fake taskset that
-records its own and runs the rest. The last ones run the pins of check_benchmarks in check.sh
-and of the benchmarks and the mutation step in nightly.sh, with the same fakes.
+tools/benchmark_cores.py reads each CPU's thread_siblings_list, and the shared_cpu_list of its L3
+cache, under /sys/devices/system/cpu. The first tests lay out such a folder in a temporary folder,
+and one reads the real kernel. The next ones source scripts/lib/pins.sh, as scripts/check.sh and
+scripts/nightly.sh do, with a fake uv that records its arguments and prints a fixed list for each
+part, and a fake taskset that records its own and runs the rest. The last ones run the pins of
+check_benchmarks in check.sh and of the benchmarks and the mutation step in nightly.sh, with the
+same fakes.
 """
 
 import os
@@ -13,20 +14,27 @@ import re
 import shutil
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
-from tools.benchmark_cores import Pins, pins_of_this_process, read_siblings
+from tools.benchmark_cores import (
+    Pins,
+    pins_of_this_process,
+    read_cache_sharers,
+    read_siblings,
+)
 
 REPOSITORY = Path(__file__).resolve().parents[3]
 PINS_LIBRARY = REPOSITORY / "scripts" / "lib" / "pins.sh"
 CHECK_SCRIPT = REPOSITORY / "scripts" / "check.sh"
 NIGHTLY_SCRIPT = REPOSITORY / "scripts" / "nightly.sh"
 BASH = shutil.which("bash") or "bash"
-# The allocation of 27 November 2026: CPU n and CPU n + 128 are the two threads of one core.
+# The allocation of 27 November 2026: CPU n and CPU n + 128 are the two threads of one core, and
+# each four cores, such as 8 to 11, share one L3 cache.
 NODE_THREADS = (5, 6, 8, 9, 10, 11, 12, 13)
-NODE_PINS = Pins(benchmarks=(138, 139, 140, 141), others=(5, 6, 8, 9, 133, 134, 136, 137))
+NODE_PINS = Pins(benchmarks=(136, 137, 138, 139), others=(5, 6, 12, 13, 133, 134, 140, 141))
 
 
 def _write_siblings(system: Path, cpu: int, text: str) -> None:
@@ -35,10 +43,18 @@ def _write_siblings(system: Path, cpu: int, text: str) -> None:
     (topology / "thread_siblings_list").write_text(text, encoding="ascii")
 
 
+def _write_cache_sharers(system: Path, cpu: int, text: str) -> None:
+    cache = system / f"cpu{cpu}" / "cache" / "index3"
+    cache.mkdir(parents=True)
+    (cache / "shared_cpu_list").write_text(text, encoding="ascii")
+
+
 def _node_system(system: Path) -> None:
-    for cpu in NODE_THREADS:
-        _write_siblings(system, cpu, f"{cpu},{cpu + 128}\n")
-        _write_siblings(system, cpu + 128, f"{cpu},{cpu + 128}\n")
+    for core in NODE_THREADS:
+        first = core - core % 4
+        for cpu in (core, core + 128):
+            _write_siblings(system, cpu, f"{core},{core + 128}\n")
+            _write_cache_sharers(system, cpu, f"{first}-{first + 3},{first + 128}-{first + 131}\n")
 
 
 def test_the_siblings_come_from_the_kernels_file_of_each_cpu(tmp_path: Path) -> None:
@@ -49,11 +65,23 @@ def test_the_siblings_come_from_the_kernels_file_of_each_cpu(tmp_path: Path) -> 
     assert read_siblings(7, tmp_path) == frozenset({6, 7})
 
 
-def test_a_missing_or_malformed_file_gives_no_siblings(tmp_path: Path) -> None:
-    _write_siblings(tmp_path, 9, "nine\n")
+def test_the_cache_sharers_come_from_the_kernels_file_of_the_l3_cache(tmp_path: Path) -> None:
+    _write_cache_sharers(tmp_path, 110, "108-111,236-239\n")
 
-    assert read_siblings(8, tmp_path) is None
-    assert read_siblings(9, tmp_path) is None
+    sharers = read_cache_sharers(110, tmp_path)
+
+    assert sharers == frozenset({108, 109, 110, 111, 236, 237, 238, 239})
+
+
+@pytest.mark.parametrize("read", [read_siblings, read_cache_sharers])
+def test_a_missing_or_malformed_file_names_no_cpu(
+    read: Callable[[int, Path], frozenset[int] | None], tmp_path: Path
+) -> None:
+    _write_siblings(tmp_path, 9, "nine\n")
+    _write_cache_sharers(tmp_path, 9, "nine\n")
+
+    assert read(8, tmp_path) is None
+    assert read(9, tmp_path) is None
 
 
 def test_the_process_pins_by_the_node_files_it_reads(

@@ -6,7 +6,7 @@ hold no test account (choice 6 of the test strategy).
 """
 
 import json
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import cast
 
@@ -102,9 +102,11 @@ class _Rclone:
         return {}
 
 
-def _shared(replies: list[ApiReply]) -> tuple[_Api, _Rclone]:
+def _shared(replies: Iterable[ApiReply]) -> tuple[_Api, _Rclone]:
     calls: list[str] = []
-    return _Api(replies, calls), _Rclone(calls)
+    # _Api empties its list as it answers, and pytest keeps the values of a parametrized case for
+    # the whole process, in which mutmut runs every test twice. A copy leaves them whole (D-1119).
+    return _Api(list(replies), calls), _Rclone(calls)
 
 
 def test_drive_takes_the_page_token_before_it_lists_and_places_each_item_by_its_parent() -> None:
@@ -444,12 +446,12 @@ def test_onedrive_refuses_an_expired_delta_link() -> None:
 @pytest.mark.parametrize(
     "replies",
     [
-        [ApiReply(200, {"value": [], "@odata.nextLink": "https://example.org/next"})],
-        [ApiReply(200, {"value": [], "@odata.deltaLink": "https://example.org/delta"})],
+        (ApiReply(200, {"value": [], "@odata.nextLink": "https://example.org/next"}),),
+        (ApiReply(200, {"value": [], "@odata.deltaLink": "https://example.org/delta"}),),
     ],
     ids=["next-link", "delta-link"],
 )
-def test_a_link_outside_microsoft_graph_is_never_followed(replies: list[ApiReply]) -> None:
+def test_a_link_outside_microsoft_graph_is_never_followed(replies: tuple[ApiReply, ...]) -> None:
     api, rclone = _shared(replies)
     first = f"{GRAPH_API}me/drive/root/delta?token=L1"
 

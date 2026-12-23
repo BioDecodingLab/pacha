@@ -1,10 +1,11 @@
 """Tests of the rule that chooses the benchmarks' CPUs and the CPUs of the other pinned steps.
 
-The rule is the planner's of 27 November 2026, under D-1114: the benchmarks take the highest CPU
-of each of the four physical cores with the highest CPU numbers, the other pinned steps take every
-CPU of the other cores, and nothing is pinned below 16 CPUs or eight cores. The property tests
-generate topologies with one to three hardware threads per core, CPU numbers in any order, an
-affinity that may leave out CPUs, and CPUs whose topology cannot be read.
+The rule is the planner's of 27 November 2026, under D-1114, with the shared cache of 23 December
+2026: the benchmarks take the highest CPU of each of four physical cores under one L3 cache, the
+other pinned steps take every CPU of the other cores, and nothing is pinned below 16 CPUs or eight
+cores. The property tests generate topologies with one to three hardware threads per core, CPU
+numbers in any order, an affinity that may leave out CPUs, and CPUs whose topology cannot be read,
+and they spread the cores over caches of any size.
 """
 
 from collections.abc import Iterable
@@ -19,9 +20,9 @@ from tools.benchmark_cores import (
     LEAST_CPUS,
     Part,
     Pins,
+    cpu_groups,
     main,
     parse_cpu_list,
-    physical_cores,
     plan_pins,
 )
 
@@ -31,6 +32,12 @@ NODE_CORES = tuple(
     for pair in ((5, 133), (6, 134), (8, 136), (9, 137), (10, 138), (11, 139), (12, 140), (13, 141))
 )
 NODE_AFFINITY = frozenset(cpu for core in NODE_CORES for cpu in core)
+# The node's L3 caches each serve four cores, and only 8 to 11 lie whole in that allocation.
+NODE_CACHES = (
+    frozenset({5, 6, 133, 134}),
+    frozenset({8, 9, 10, 11, 136, 137, 138, 139}),
+    frozenset({12, 13, 140, 141}),
+)
 
 
 @dataclass(frozen=True)
@@ -98,22 +105,38 @@ def core_lists(
     )
 
 
+@st.composite
+def cores_under_caches(
+    draw: st.DrawFn,
+) -> tuple[tuple[frozenset[int], ...], tuple[frozenset[int], ...]]:
+    """Draw cores that the rule pins, and the caches above them; a core may lie under none."""
+    cores = draw(core_lists(least_cores=LEAST_CORES, least_cpus=LEAST_CPUS))
+    places = draw(st.lists(st.integers(0, 3), min_size=len(cores), max_size=len(cores)))
+    caches = tuple(
+        frozenset(
+            cpu for core, place in zip(cores, places, strict=True) if place == n for cpu in core
+        )
+        for n in range(1, 4)
+    )
+    return cores, tuple(cache for cache in caches if cache)
+
+
 def _sorted_cores(cores: Iterable[frozenset[int]]) -> list[frozenset[int]]:
     return sorted(cores, key=min)
 
 
-def test_the_node_of_27_november_times_on_138_to_141_and_mutmut_avoids_10_to_13() -> None:
+def test_the_node_of_27_november_times_under_the_one_cache_that_lies_whole_in_it() -> None:
     node = Topology(NODE_CORES, NODE_AFFINITY, unreadable=frozenset())
 
-    pins = plan_pins(physical_cores(NODE_AFFINITY, node.siblings))
+    pins = plan_pins(cpu_groups(NODE_AFFINITY, node.siblings), NODE_CACHES)
 
-    assert pins == Pins(benchmarks=(138, 139, 140, 141), others=(5, 6, 8, 9, 133, 134, 136, 137))
+    assert pins == Pins(benchmarks=(136, 137, 138, 139), others=(5, 6, 12, 13, 133, 134, 140, 141))
 
 
 def test_a_computer_whose_topology_cannot_be_read_treats_each_cpu_as_a_core() -> None:
-    cores = physical_cores(NODE_AFFINITY, lambda _cpu: None)
+    cores = cpu_groups(NODE_AFFINITY, lambda _cpu: None)
 
-    pins = plan_pins(cores)
+    pins = plan_pins(cores, caches=cores)
 
     assert len(cores) == len(NODE_AFFINITY)
     assert pins == Pins(benchmarks=(138, 139, 140, 141), others=tuple(sorted(NODE_AFFINITY)[:-4]))
@@ -122,7 +145,7 @@ def test_a_computer_whose_topology_cannot_be_read_treats_each_cpu_as_a_core() ->
 def test_fifteen_cpus_pin_nothing() -> None:
     cores = tuple(frozenset({cpu}) for cpu in range(LEAST_CPUS - 1))
 
-    assert plan_pins(cores) is None
+    assert plan_pins(cores, caches=()) is None
 
 
 def test_sixteen_cpus_on_seven_cores_pin_nothing() -> None:
@@ -132,13 +155,13 @@ def test_sixteen_cpus_on_seven_cores_pin_nothing() -> None:
     )
 
     assert sum(sizes) == LEAST_CPUS
-    assert plan_pins(cores) is None
+    assert plan_pins(cores, caches=()) is None
 
 
 def test_an_unread_cpu_joins_the_core_of_the_sibling_that_lists_it() -> None:
     topology = Topology(NODE_CORES, NODE_AFFINITY, unreadable=frozenset({138}))
 
-    cores = physical_cores(NODE_AFFINITY, topology.siblings)
+    cores = cpu_groups(NODE_AFFINITY, topology.siblings)
 
     assert _sorted_cores(cores) == _sorted_cores(NODE_CORES)
 
@@ -169,7 +192,7 @@ def test_cores_as_read_split_only_a_core_whose_every_usable_cpu_was_unread(
         else:
             expected.extend(frozenset({cpu}) for cpu in usable)
 
-    cores = physical_cores(topology.affinity, topology.siblings)
+    cores = cpu_groups(topology.affinity, topology.siblings)
 
     assert list(cores) == _sorted_cores(expected)
 
@@ -180,30 +203,35 @@ def test_the_plan_pins_nothing_below_its_least_cpus_or_cores(
 ) -> None:
     too_small = sum(len(core) for core in cores) < LEAST_CPUS or len(cores) < LEAST_CORES
 
-    pins = plan_pins(cores)
+    pins = plan_pins(cores, caches=())
 
     assert (pins is None) == too_small
 
 
-@given(core_lists(least_cores=LEAST_CORES, least_cpus=LEAST_CPUS))
-def test_the_benchmarks_take_the_highest_cpu_of_the_four_highest_cores(
-    cores: tuple[frozenset[int], ...],
+@given(cores_under_caches())
+def test_the_benchmarks_take_the_four_highest_cores_of_the_highest_cache_that_holds_four(
+    computer: tuple[tuple[frozenset[int], ...], tuple[frozenset[int], ...]],
 ) -> None:
-    pins = plan_pins(cores)
+    cores, caches = computer
+    roomy = [cache for cache in caches if sum(core <= cache for core in cores) >= 4]
+    # Without a cache that holds four cores, the rule chooses among all the cores.
+    chosen_from = max(roomy, key=max) if roomy else frozenset().union(*cores)
+
+    pins = plan_pins(cores, caches)
 
     assert pins is not None
     timed = [core for core in cores if max(core) in pins.benchmarks]
     rest = [core for core in cores if core not in timed]
     assert len(pins.benchmarks) == len(timed) == 4
     assert list(pins.benchmarks) == sorted(max(core) for core in timed)
-    assert all(max(other) < min(pins.benchmarks) for other in rest)
+    assert all(core <= chosen_from for core in timed)
+    assert all(max(core) < min(pins.benchmarks) for core in rest if core <= chosen_from)
     assert list(pins.others) == sorted(cpu for core in rest for cpu in core)
-    assert not set(pins.others) & {cpu for core in timed for cpu in core}
 
 
 @given(topologies(least_cores=LEAST_CORES, least_threads=2))
 def test_no_other_pinned_cpu_shares_a_readable_core_with_a_benchmark(topology: Topology) -> None:
-    pins = plan_pins(physical_cores(topology.affinity, topology.siblings))
+    pins = plan_pins(cpu_groups(topology.affinity, topology.siblings), caches=())
 
     assume(pins is not None)
     assert pins is not None
@@ -249,5 +277,5 @@ def test_the_help_shows_each_example_command_on_a_line_of_its_own(
 
     lines = [line.strip() for line in capsys.readouterr().out.splitlines()]
     assert stop.value.code == 0
-    assert "python -m tools.benchmark_cores benchmarks    # 138,139,140,141" in lines
-    assert "python -m tools.benchmark_cores others        # 5,6,8,9,133,134,136,137" in lines
+    assert "python -m tools.benchmark_cores benchmarks    # 136,137,138,139" in lines
+    assert "python -m tools.benchmark_cores others        # 5,6,12,13,133,134,140,141" in lines
