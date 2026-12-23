@@ -13,7 +13,7 @@ import json
 from pydantic import JsonValue, model_validator
 
 from pacha.field_register import domain
-from pacha.field_register.records import RECORD_VERSION
+from pacha.field_register.record_versions import RECORD_VERSION
 from pacha.field_register.tables import KeptAnswerRow
 from pacha.shared_kernel.enumerations import FileState, RegisterNotesAnswer
 from pacha.shared_kernel.files import OwnRows, to_column

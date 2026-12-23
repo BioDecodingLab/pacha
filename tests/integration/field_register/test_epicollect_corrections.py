@@ -35,6 +35,7 @@ from pacha.shared_kernel.dtos import (
     AnswerChoice,
     DoubtResolution,
     GroupingCorrection,
+    QuestionMatch,
     VisitChanges,
     VisitDeletion,
 )
@@ -46,7 +47,9 @@ from pacha.shared_kernel.enumerations import (
     EndCause,
     GroupingKind,
     VisitAction,
+    VisitAnswerKind,
 )
+from pacha.shared_kernel.errors import InvalidInputError
 from pacha.shared_kernel.identifiers import CameraId, CardId, DeploymentId, SurveyId
 from pacha.shared_kernel.values import Interval
 from tests.contract_bindings.field_register.cameras import deleted
@@ -541,21 +544,33 @@ def test_a_revision_the_team_retyped_as_a_retrieval_ends_its_deployment(tmp_path
         assert deployment.ending_event is None
 
 
-def test_she_cannot_take_the_form_camera_of_a_visit_yet(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("question", "label", "refusal"),
+    [
+        pytest.param("5_Camara", "CAM 302", "no camera carries the label CAM 302", id="camera"),
+        pytest.param("2_Estacion", "CAM 301", "changes the visit's StationName", id="station"),
+    ],
+)
+def test_a_form_answer_that_no_visit_can_take_is_refused(
+    tmp_path: Path, question: str, label: str, refusal: str
+) -> None:
+    """A new camera is recorded first, and no contract records a visit's move of station."""
     with RegisterWorld.open(tmp_path) as world:
         _imported(world)
+        station = QuestionMatch(question="2_Estacion", meaning=VisitAnswerKind.STATION_NAME)
+        world.service.save_form_mapping(COORDINATOR, {*MAPPING, station})
         (revision,) = [
             e for e in world.epicollect.entries.values() if e.identifier.endswith("7002")
         ]
-        world.epicollect.add(dataclasses.replace(revision, camera_label="CAM 302"))
+        world.epicollect.add(dataclasses.replace(revision, camera_label=label))
         choice = AnswerChoice(
             visit=_visit_of(world, 7002).id,
-            question="5_Camara",
+            question=question,
             chosen_source=AnswerSource.EPICOLLECT,
         )
         before = world.snapshot()
 
-        with pytest.raises(ValueError, match="changes the visit's Camera"):
+        with pytest.raises(InvalidInputError, match=refusal):
             world.service.confirm_visit_changes(
                 COORDINATOR,
                 VisitChanges(answer_choices=(choice,), visit_deletions=(), doubt_resolutions=()),

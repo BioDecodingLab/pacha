@@ -413,6 +413,8 @@ function visit(
     camera_time_before_correction: null,
     cards_in: [...cardsIn],
     cards_out: [...cardsOut],
+    changed_at: null,
+    changed_by: null,
     clock_found_wrong: null,
     moment,
     no_longer_in_epicollect: false,

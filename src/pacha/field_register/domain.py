@@ -24,6 +24,7 @@ from pacha.field_register.rules import (
     origin_of,
     possible_events,
 )
+from pacha.field_register.visit_answers import VisitAnswers
 from pacha.shared_kernel.dtos import (
     CameraProfile,
     CameraStatus,
@@ -1367,6 +1368,18 @@ class EpicollectEntry:
     altitude_metres: float | None
     imported_by: PersonId
     visit: VisitId
+    # Each compared answer as the last import that the coordinator confirmed read it, so that a
+    # later import tells her correction from Epicollect's change (D-656, D-647). Empty on an
+    # entry that an earlier version of PACHA registered before its visit reached this computer.
+    imported_moment: dt.datetime | None = None
+    imported_action: VisitAction | None = None
+    imported_camera_on: bool | None = None
+    imported_clock_found_wrong: bool | None = None
+    imported_camera_time_before_correction: dt.datetime | None = None
+    imported_camera: str | None = None
+    # The offset from UTC that placed the typed times above, so that a move of the visit to a
+    # deployment with another offset is no change of its time (D-647).
+    imported_utc_offset: dt.timedelta | None = None
 
     @classmethod
     def create(  # noqa: PLR0913, PLR0917  # pylint: disable=too-many-arguments,too-many-positional-arguments  # The class diagram fixes this method's parameters.
@@ -1408,6 +1421,50 @@ class EpicollectEntry:
         Steps that call it: confirm_visit_changes 14.
         """
         return replace(self, no_longer_in_epicollect=no_longer_in_epicollect)
+
+    def take_imported(self, answers: VisitAnswers, utc_offset: dt.timedelta) -> "EpicollectEntry":
+        """Keep the answers of a confirmed import as the ones the next import compares with.
+
+        Args:
+            answers: The entry's six compared answers as the confirmed import read them.
+            utc_offset: The offset that placed the typed times of those answers.
+
+        Returns:
+            The entry with those answers.
+        """
+        return replace(
+            self,
+            imported_moment=answers.moment,
+            imported_action=answers.action,
+            imported_camera_on=answers.camera_on,
+            imported_clock_found_wrong=answers.clock_found_wrong,
+            imported_camera_time_before_correction=answers.camera_time_before_correction,
+            imported_camera=answers.camera,
+            imported_utc_offset=utc_offset,
+        )
+
+    def imported_answers(self) -> VisitAnswers | None:
+        """Give the answers as the last confirmed import read them.
+
+        Returns:
+            The answers, or None for an entry that keeps none.
+        """
+        # Every visit has a moment, an action and a camera, so an entry that keeps its answers
+        # keeps all three.
+        if (
+            self.imported_moment is None
+            or self.imported_action is None
+            or self.imported_camera is None
+        ):
+            return None
+        return VisitAnswers(
+            moment=self.imported_moment,
+            action=self.imported_action,
+            camera_on=self.imported_camera_on,
+            clock_found_wrong=self.imported_clock_found_wrong,
+            camera_time_before_correction=self.imported_camera_time_before_correction,
+            camera=self.imported_camera,
+        )
 
 
 class CameraRestore(FrozenModel):

@@ -52430,6 +52430,14 @@
             "title": "Doubt Resolutions",
             "type": "array"
           },
+          "visit_corrections": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/VisitCorrection"
+            },
+            "title": "Visit Corrections",
+            "type": "array"
+          },
           "visit_deletions": {
             "items": {
               "$ref": "#/components/schemas/VisitDeletion"
@@ -52444,6 +52452,96 @@
           "doubt_resolutions"
         ],
         "title": "VisitChanges",
+        "type": "object"
+      },
+      "VisitCorrection": {
+        "additionalProperties": false,
+        "description": "Holds the visit correction, a part of the visit changes.",
+        "properties": {
+          "action": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VisitAction"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "camera": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Camera"
+          },
+          "camera_on": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Camera On"
+          },
+          "camera_time_before_correction": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Camera Time Before Correction"
+          },
+          "clock_found_wrong": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Clock Found Wrong"
+          },
+          "moment": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Moment"
+          },
+          "visit": {
+            "format": "uuid",
+            "title": "Visit",
+            "type": "string"
+          }
+        },
+        "required": [
+          "visit",
+          "moment",
+          "action",
+          "camera_on",
+          "clock_found_wrong",
+          "camera_time_before_correction",
+          "camera"
+        ],
+        "title": "VisitCorrection",
         "type": "object"
       },
       "VisitDeletion": {
@@ -52554,6 +52652,30 @@
             "type": "array",
             "uniqueItems": true
           },
+          "changed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Changed At"
+          },
+          "changed_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Changed By"
+          },
           "clock_found_wrong": {
             "anyOf": [
               {
@@ -52593,7 +52715,9 @@
           "camera_brought",
           "added_by_hand",
           "no_longer_in_epicollect",
-          "answers"
+          "answers",
+          "changed_by",
+          "changed_at"
         ],
         "title": "VisitView",
         "type": "object"

@@ -22,6 +22,7 @@ from pacha.field_register.import_views import planned_visit_id
 from pacha.field_register.rules import EARTH_RADIUS_KM
 from pacha.field_register.tables import (
     CameraEventRow,
+    CameraRow,
     DeploymentRow,
     EpicollectEntryRow,
     PeriodWithoutWorkRow,
@@ -35,6 +36,7 @@ from pacha.shared_kernel.dtos import (
     ImportConfirmation,
     Position,
     VisitChanges,
+    VisitCorrection,
     VisitDeletion,
 )
 from pacha.shared_kernel.enumerations import (
@@ -731,3 +733,57 @@ def test_every_entry_of_a_confirmed_preview_lands_in_exactly_one_visit(
         assert len(world.rows(DeploymentRow)) == len(shown)
         # Each site has one name and one point, so the preview shows one station per site.
         assert _codes(world) == sorted({entry.station_name for entry in entries})
+
+
+def _visit_of(world: RegisterWorld, number: int) -> VisitRow:
+    """Give the visit that the entry of an invented number gave."""
+    (entry,) = [r for r in world.rows(EpicollectEntryRow) if r.id.endswith(str(number + 7000))]
+    (visit,) = world.rows(VisitRow, VisitRow.id == entry.visit)
+    return visit
+
+
+@pytest.mark.parametrize("changed", ["ended", "moved in", "started and ended"])
+def test_a_visit_change_keeps_the_end_that_an_imported_move_gave(
+    tmp_path: Path, changed: str
+) -> None:
+    # CAM 301 stands at ST41 from 2 March, moves to ST43 on 2 April and to ST45 on 2 May. An
+    # imported move keeps its visit in the deployment that it starts (row FRC-1).
+    with RegisterWorld.open(tmp_path) as world:
+        connected(world)
+        _add(world, 1, VisitAction.PLACEMENT, typed_time(2026, 3, 2, 9, 0))
+        _add(world, 2, VisitAction.REVISION, typed_time(2026, 3, 20, 9, 0))
+        _add(world, 3, VisitAction.RELOCATION, typed_time(2026, 4, 2, 9, 0), "ST43", NEAR)
+        _add(world, 4, VisitAction.REVISION, typed_time(2026, 4, 20, 9, 0), "ST43", NEAR)
+        far = _north_of_here(12_000)
+        _add(world, 5, VisitAction.RELOCATION, typed_time(2026, 5, 2, 9, 0), "ST45", far)
+        world.epicollect.add(
+            visit_entry(6, VisitAction.PLACEMENT, typed_time(2026, 3, 2, 9, 0), camera="CAM 302"),
+            visit_entry(7, VisitAction.REVISION, typed_time(2026, 3, 25, 9, 0), camera="CAM 302"),
+        )
+        _confirm_shown(world)
+        number = {"ended": 2, "moved in": 7, "started and ended": 4}[changed]
+        visit = _visit_of(world, number)
+        kept = [DeploymentId(uuid.UUID(_visit_of(world, first).deployment)) for first in (1, 3)]
+        before = [_deployment(world, deployment) for deployment in kept]
+        (camera,) = world.rows(CameraRow, CameraRow.identifier == "CAM 301")
+        moment = dt.datetime.fromisoformat(visit.moment) + dt.timedelta(hours=2)
+        given = (
+            {"camera": CameraId(uuid.UUID(camera.id))}
+            if changed == "moved in"
+            else {"moment": moment}
+        )
+        correction = VisitCorrection.model_validate(
+            dict.fromkeys(VisitCorrection.model_fields)
+            | {"visit": VisitId(uuid.UUID(visit.id))}
+            | given
+        )
+        changes = VisitChanges(
+            answer_choices=(),
+            visit_deletions=(),
+            doubt_resolutions=(),
+            visit_corrections=(correction,),
+        )
+
+        world.service.confirm_visit_changes(COORDINATOR, changes)
+
+        assert [_deployment(world, deployment) for deployment in kept] == before

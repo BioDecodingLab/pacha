@@ -82,6 +82,18 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
     ),
     _restore_undo("deployment"),
     Addition(
+        "epicollect_entry",
+        "D-647 and D-1114: a later import compares Epicollect's typed times under the offset "
+        "that placed the imported ones, which no computer can derive after the visit moves",
+        (
+            optional(
+                "imported_utc_offset",
+                "INTEGER",
+                "Optional[Duration]: the offset that placed the imported times",
+            ),
+        ),
+    ),
+    Addition(
         "failed_card",
         "failed card (D-668)",
         (
@@ -143,6 +155,15 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
             optional("record", "TEXT", "RecordId: the shared record that last wrote it"),
             optional("superseded_record", "TEXT", "RecordId: the one that record superseded"),
             optional("last_restore", "TEXT", "SurveyRestore: what its undo puts back"),
+        ),
+    ),
+    Addition(
+        "visit",
+        "D-371 and D-1114: who confirmed the visit's last change and when, from the author and "
+        "time of that record (UC-13 V14 step 5)",
+        (
+            optional("changed_by", "TEXT", "Optional[PersonId]: who confirmed the last change"),
+            optional("changed_at", "TEXT", "Optional[DateTime]: when she confirmed it"),
         ),
     ),
 )
