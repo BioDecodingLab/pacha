@@ -46,6 +46,7 @@ function facts(name: string, contributors: readonly [string, string][]): SurveyF
       role,
       kind: 'person' as const,
       is_account: false,
+      member: null,
     })),
   } as unknown as SurveyFacts;
 }

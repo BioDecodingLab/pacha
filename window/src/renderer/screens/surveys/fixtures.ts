@@ -86,9 +86,27 @@ export const SURVEY: Schemas['SurveyDetail'] = {
     precision: 0,
   },
   contributors: [
-    { name: 'Nora Salcedo', kind: 'person', is_account: true, role: 'Investigadora principal' },
-    { name: 'Instituto Andino de Fauna', kind: 'institution', is_account: false, role: 'Socio' },
-    { name: 'Fermín Olaizola', kind: 'person', is_account: false, role: 'Técnico de campo' },
+    {
+      name: 'Nora Salcedo',
+      kind: 'person',
+      is_account: true,
+      role: 'Investigadora principal',
+      member: MEMBER,
+    },
+    {
+      name: 'Instituto Andino de Fauna',
+      kind: 'institution',
+      is_account: false,
+      role: 'Socio',
+      member: null,
+    },
+    {
+      name: 'Fermín Olaizola',
+      kind: 'person',
+      is_account: false,
+      role: 'Técnico de campo',
+      member: null,
+    },
   ],
   deployments: DEPLOYMENT_NIGHTS.map(([code, state, nights], index) => ({
     deployment: `5d4e6f7a-8b9c-4dae-8fb0-${String(index).padStart(12, '0')}`,
@@ -100,11 +118,16 @@ export const SURVEY: Schemas['SurveyDetail'] = {
   species: ['Tapir de montaña', 'Oso andino', 'Puma'],
 };
 
-/** The same survey as an expert sees it: a generalised area and no name typed by hand. */
+/**
+ * The same survey as an expert sees it: a generalised area, no person typed by hand and no
+ * member's identifier.
+ */
 export const EXPERT_SURVEY: Schemas['SurveyDetail'] = {
   ...SURVEY,
   area: { ...SURVEY.area, positions: SURVEY.area?.positions ?? [], precision: 1 },
-  contributors: SURVEY.contributors.filter((contributor) => contributor.name !== 'Fermín Olaizola'),
+  contributors: SURVEY.contributors
+    .filter((contributor) => contributor.name !== 'Fermín Olaizola')
+    .map((contributor) => ({ ...contributor, member: null })),
 };
 
 /** The same survey as an annotator sees it: no area and no deployments (D-791). */

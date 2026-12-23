@@ -3089,12 +3089,27 @@ class ContributorEntry(FrozenModel):
 
 
 class ContributorView(FrozenModel):
-    """Holds the contributor view, a part of the survey detail."""
+    """Holds the contributor view, a part of the survey detail.
+
+    A change of the contributors names each account by its person's identifier, so a
+    coordinator needs that identifier to keep an account in the new list (UC-35 main-update.1).
+    Every other role sees only institutions and members' display names (D-928), so it receives
+    no identifier.
+
+    Attributes:
+        name: The typed name, or the display name of the member's account.
+        kind: Whether the contributor is a person or an institution.
+        is_account: Whether the contributor is a member's account.
+        role: What the contributor did in the survey.
+        member: The member whom the contributor credits; None for a typed name, and for every
+            reader who is no coordinator.
+    """
 
     name: str
     kind: ContributorKind
     is_account: bool
     role: str
+    member: PersonId | None
 
 
 class ConversationMessage(FrozenModel):

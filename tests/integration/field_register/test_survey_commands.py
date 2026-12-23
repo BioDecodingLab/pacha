@@ -23,7 +23,7 @@ from pacha.field_register.errors import (
 from pacha.field_register.records import entity_of
 from pacha.field_register.tables import ContributorRow, DeploymentRow, SurveyRow
 from pacha.shared_kernel.dtos import ContributorEntry, NewVisit, Period
-from pacha.shared_kernel.enumerations import SamplingDesign, VisitAction
+from pacha.shared_kernel.enumerations import ContributorKind, SamplingDesign, VisitAction
 from pacha.shared_kernel.files import Module, own_file_path
 from pacha.shared_kernel.identifiers import DeploymentId
 from pacha.shared_kernel.records import Record
@@ -43,6 +43,7 @@ from tests.contract_bindings.field_register.surveys import (
 )
 from tests.support.bus import arrival
 from tests.support.field_register import (
+    ANNOTATOR,
     COORDINATOR,
     RegisterWorld,
     new_visit,
@@ -376,6 +377,47 @@ def test_a_second_replacement_keeps_the_time_of_the_first_removal(tmp_path: Path
     assert times == [
         ("Dara Quill", "2026-10-19T15:00:00.000000+00:00"),
         ("Ivo Rand", "2026-10-21T15:00:00.000000+00:00"),
+    ]
+
+
+def test_a_coordinator_sends_the_contributors_she_reads_back_with_one_more(
+    tmp_path: Path,
+) -> None:
+    with RegisterWorld.open(tmp_path) as world:
+        survey = scene(world).survey
+        account = ContributorEntry(member=ANNOTATOR, typed_name=None, typed_kind=None, role="lead")
+        institution = ContributorEntry(
+            member=None,
+            typed_name="River Trust",
+            typed_kind=ContributorKind.INSTITUTION,
+            role="partner",
+        )
+        first = changes(contributors=(account, institution, TYPED))
+        world.service.update_survey(COORDINATOR, survey, first, warning_confirmed=False)
+        read = world.service.get_survey(COORDINATOR, survey).contributors
+        kept = tuple(
+            ContributorEntry(
+                member=view.member,
+                typed_name=None if view.is_account else view.name,
+                typed_kind=None if view.is_account else view.kind,
+                role=view.role,
+            )
+            for view in read
+        )
+        added = ContributorEntry(member=None, typed_name="Sol Marín", typed_kind=None, role="field")
+
+        world.service.update_survey(
+            COORDINATOR, survey, changes(contributors=(*kept, added)), warning_confirmed=False
+        )
+
+        after = world.service.get_survey(COORDINATOR, survey).contributors
+    # The expected values are written out, because a comparison with what was read would pass
+    # when the read itself gives a wrong member, kind or role (UC-35 main-update.1).
+    assert [(view.name, view.kind, view.role, view.member) for view in after] == [
+        ("Ivo Rand", ContributorKind.PERSON, "field", None),
+        ("Member", ContributorKind.PERSON, "lead", ANNOTATOR),
+        ("River Trust", ContributorKind.INSTITUTION, "partner", None),
+        ("Sol Marín", ContributorKind.PERSON, "field", None),
     ]
 
 

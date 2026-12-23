@@ -9748,7 +9748,7 @@
       },
       "ContributorView": {
         "additionalProperties": false,
-        "description": "Holds the contributor view, a part of the survey detail.",
+        "description": "Holds the contributor view, a part of the survey detail.\n\nA change of the contributors names each account by its person's identifier, so a\ncoordinator needs that identifier to keep an account in the new list (UC-35 main-update.1).\nEvery other role sees only institutions and members' display names (D-928), so it receives\nno identifier.\n\nAttributes:\n    name: The typed name, or the display name of the member's account.\n    kind: Whether the contributor is a person or an institution.\n    is_account: Whether the contributor is a member's account.\n    role: What the contributor did in the survey.\n    member: The member whom the contributor credits; None for a typed name, and for every\n        reader who is no coordinator.",
         "properties": {
           "is_account": {
             "title": "Is Account",
@@ -9756,6 +9756,18 @@
           },
           "kind": {
             "$ref": "#/components/schemas/ContributorKind"
+          },
+          "member": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Member"
           },
           "name": {
             "title": "Name",
@@ -9770,7 +9782,8 @@
           "name",
           "kind",
           "is_account",
-          "role"
+          "role",
+          "member"
         ],
         "title": "ContributorView",
         "type": "object"
