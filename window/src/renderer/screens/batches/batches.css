@@ -1,0 +1,697 @@
+/*
+ * The screen «Lotes» and the page «Partir en lotes» (frames 136:13449, 143:14309, 52:3183,
+ * 61:5977 and 603:92891). Sizes follow the frames; no text is under 12 px (D-1106).
+ */
+
+.batches {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 32px 32px;
+}
+
+/* A glyph fills its box, so each place that draws one outside a button sizes it. */
+.phrase-word svg,
+.phrase-applied button svg,
+.phrase-help svg,
+.phrase-note svg,
+.proposal-pill svg,
+.proposal-reservation svg,
+.batches-footer__unverified p svg,
+.batches-loading-note svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+.phrase-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 308px;
+  gap: 24px;
+  padding: 9px 24px;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: var(--radius-card);
+  background: var(--color-neutros-superficie);
+  box-shadow: var(--shadow-sombra-tarjeta);
+}
+
+.phrase-card__request,
+.phrase-card__side {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-block: 12px;
+}
+
+.phrase-sentence {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--color-neutros-tinta);
+  font: var(--text-titulo-22-extranegrita);
+}
+
+.phrase-word {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 38px;
+  padding: 4px 12px;
+  border: 2px solid var(--color-marca-hoja-texto);
+  border-radius: var(--radius-field);
+  background: var(--color-neutros-superficie);
+  color: var(--color-marca-hoja-texto);
+  font: inherit;
+  cursor: pointer;
+}
+
+.phrase-help,
+.phrase-note {
+  display: flex;
+  gap: 6px;
+  margin: 0;
+  color: var(--color-neutros-tinta-2);
+  font: var(--text-etiqueta-13-regular);
+}
+
+.phrase-popover {
+  z-index: 40;
+  max-height: 320px;
+  min-width: 220px;
+  overflow-y: auto;
+  padding: 12px;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: var(--radius-field);
+  background: var(--color-neutros-superficie);
+  box-shadow: var(--shadow-sombra-emergente);
+  color: var(--color-neutros-tinta);
+  font: var(--text-cuerpo-14-regular);
+}
+
+.phrase-options,
+.phrase-fields {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.phrase-options legend,
+.phrase-fields legend {
+  padding: 0;
+  color: var(--color-neutros-tinta);
+  font: var(--text-etiqueta-13-negrita);
+}
+
+.phrase-option,
+.phrase-field,
+.proposal-mark,
+.move-list label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+}
+
+.phrase-option__note,
+.phrase-field__note {
+  color: var(--color-neutros-tinta-2);
+  font: var(--text-etiqueta-13-regular);
+}
+
+.phrase-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.phrase-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.phrase-form input {
+  min-height: 32px;
+  padding-inline: 8px;
+  border: 1px solid var(--color-neutros-tinta-2);
+  border-radius: 8px;
+  background: var(--color-neutros-superficie);
+  color: inherit;
+  font: inherit;
+}
+
+.phrase-filters,
+.phrase-fields__list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+}
+
+.phrase-filters {
+  gap: 8px;
+}
+
+.phrase-chip,
+.phrase-applied {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 4px 12px;
+  border-radius: var(--radius-pill);
+  font: var(--text-etiqueta-13-seminegrita);
+}
+
+.phrase-chip {
+  border: 1px solid var(--color-neutros-tinta-2);
+  background: var(--color-neutros-superficie-2);
+  color: var(--color-neutros-tinta-2);
+  cursor: pointer;
+}
+
+.phrase-applied {
+  background: var(--color-estados-exito-tenue);
+  color: var(--color-estados-exito-tinta);
+}
+
+.phrase-applied button {
+  display: inline-flex;
+  width: 24px;
+  height: 24px;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+
+.phrase-field input,
+.phrase-option input,
+.proposal-mark input,
+.proposal-mark-all,
+.move-list input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--color-marca-hoja-texto);
+}
+
+/* The Figma marks a batch and a sequence of the move dialog in amber (frames 52:3183 and
+   603:92891). */
+.proposal-mark input,
+.proposal-mark-all,
+.move-list input {
+  accent-color: var(--color-marca-ambar);
+}
+
+.entering {
+  padding: 10px 16px;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: var(--radius-field);
+  background: var(--color-neutros-superficie-2);
+  color: var(--color-neutros-tinta-2);
+  font: var(--text-etiqueta-13-regular);
+}
+
+.entering h2 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--color-neutros-tinta);
+  font: var(--text-cuerpo-14-negrita);
+}
+
+.entering dl {
+  margin: 4px 0;
+}
+
+.entering dl div {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.entering dd {
+  margin: 0;
+  white-space: nowrap;
+  color: var(--color-neutros-tinta);
+  font: var(--text-etiqueta-13-seminegrita);
+}
+
+.entering__status {
+  margin: 0;
+}
+
+.entering__total {
+  margin: 0;
+  padding-top: 4px;
+  border-top: 1px solid var(--color-neutros-linea);
+}
+
+.proposal-reservation,
+.proposal-unproven {
+  display: flex;
+  gap: 8px;
+  margin: 4px 0 0;
+  padding: 6px 12px;
+  border-radius: 10px;
+  background: var(--color-estados-informacion-suave);
+  color: var(--color-estados-informacion-tinta);
+  font: var(--text-etiqueta-13-regular);
+}
+
+.proposal-unproven {
+  background: var(--color-estados-aviso);
+  color: var(--color-estados-aviso-tinta);
+}
+
+.proposal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 6px;
+}
+
+/* The frame draws the buttons of the marked batch white with a border, which no type of
+   «Botón» has. The border takes a grey that reaches 3:1 on white (D-1106, D-1117). */
+.proposal-actions .button {
+  --button-bg: var(--color-neutros-superficie);
+  --button-bg-hover: var(--color-neutros-superficie-2);
+  --button-ink: var(--color-neutros-tinta);
+  --button-shadow: none;
+
+  border: 1px solid var(--color-neutros-tinta-2);
+}
+
+.proposal-actions__marked {
+  width: 100%;
+  text-align: end;
+  color: var(--color-estados-aviso-tinta);
+  font: var(--text-etiqueta-12-seminegrita);
+}
+
+tr:has(.proposal-mark input:checked) {
+  background: var(--color-estados-aviso);
+}
+
+.proposal-stack,
+.proposal-difficulty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+
+/* The fields that a batch asks wrap under its name, so that each one is read whole. */
+.proposal-mark .proposal-stack {
+  min-width: 0;
+}
+
+.proposal-mark .data-cell__sub {
+  white-space: normal;
+}
+
+/* The Figma tints the marked batch, so that she sees which one the buttons change. */
+.data-table__row:has(.proposal-mark input:checked),
+.data-card:has(.proposal-mark input:checked) {
+  background: var(--color-estados-aviso);
+}
+
+.proposal-hidden {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.proposal-hidden svg,
+.entering h2 svg {
+  width: 16px;
+  height: 16px;
+}
+
+.proposal-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+  padding: 2px 10px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  font: var(--text-etiqueta-12-seminegrita);
+  cursor: pointer;
+}
+
+.proposal-pill--easy {
+  background: var(--color-estados-exito-tenue);
+  color: var(--color-estados-exito-tinta);
+}
+
+.proposal-pill--medium {
+  background: var(--color-estados-aviso);
+  color: var(--color-estados-aviso-tinta);
+}
+
+.proposal-pill--hard {
+  background: var(--color-estados-error-suave);
+  color: var(--color-estados-error-tinta);
+}
+
+.proposal-menu-item {
+  min-height: 28px;
+  padding: 4px 8px;
+  cursor: pointer;
+}
+
+.proposal-menu-item[data-highlighted] {
+  background: var(--color-neutros-superficie-2);
+}
+
+.batches-footer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 12px;
+  align-items: start;
+}
+
+.batches-footer__unverified {
+  padding: 8px 16px;
+  border-radius: var(--radius-field);
+  background: var(--color-estados-aviso);
+  color: var(--color-estados-aviso-tinta);
+  font: var(--text-etiqueta-13-seminegrita);
+}
+
+.batches-footer__unverified p {
+  margin: 0;
+}
+
+.batches-footer__unverified a,
+.batches-footer__unverified summary {
+  display: inline-flex;
+  min-height: 24px;
+  align-items: center;
+  color: inherit;
+  cursor: pointer;
+}
+
+.batches-footer__unverified summary {
+  display: list-item;
+}
+
+/* The table's column heading names the switch, whose own words only assistive tools read. */
+.proposal-blind .switch__label {
+  position: absolute;
+  overflow: hidden;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.move-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(560px, 100%);
+  max-height: 90vh;
+  overflow-y: auto;
+}
+
+.move-dialog > * {
+  flex: none;
+}
+
+.move-dialog .dialog__icon {
+  background: var(--color-estados-exito-tenue);
+  color: var(--color-estados-exito-tinta);
+}
+
+.held-dialog .dialog__icon {
+  background: var(--color-estados-aviso);
+  color: var(--color-estados-aviso-tinta);
+}
+
+.move-list {
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: var(--radius-field);
+}
+
+.move-list__head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 16px;
+  background: var(--color-neutros-superficie-2);
+  font: var(--text-etiqueta-13-seminegrita);
+}
+
+.move-list ul,
+.unverified-list {
+  max-height: 240px;
+  overflow-y: auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.move-list li {
+  padding: 4px 16px;
+  border-top: 1px solid var(--color-neutros-linea);
+}
+
+.move-list li:has(input:checked) {
+  background: var(--color-estados-aviso);
+}
+
+.move-list__proposal {
+  margin-left: auto;
+  color: var(--color-neutros-tinta-2);
+  font: var(--text-etiqueta-13-regular);
+}
+
+.move-dialog__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.batches-empty {
+  padding: 40px 24px;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: var(--radius-card);
+  background: var(--color-neutros-superficie);
+}
+
+.batches-empty__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 14px;
+}
+
+.batches-illustration {
+  display: inline-flex;
+}
+
+.batches-illustration .icon-tile {
+  width: 60px;
+  height: 60px;
+}
+
+.batches-illustration .icon-tile + .icon-tile {
+  margin-left: -4px;
+}
+
+.batches-illustration svg {
+  width: 28px;
+  height: 28px;
+}
+
+.batches-loading-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0;
+  padding: 12px 24px;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: var(--radius-field);
+  background: var(--color-neutros-superficie);
+  color: var(--color-neutros-tinta-2);
+  font: var(--text-cuerpo-14-seminegrita);
+}
+
+.batches-skeleton {
+  margin-top: 16px;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: var(--radius-card);
+  background: var(--color-neutros-superficie);
+}
+
+.batches-skeleton div {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 40px;
+  padding: 22px 28px;
+  border-bottom: 1px solid var(--color-neutros-linea);
+}
+
+.batches-skeleton span {
+  height: 12px;
+  border-radius: 6px;
+  background: var(--color-neutros-boton-secundario);
+}
+
+@media (width < 1024px) {
+  .phrase-card,
+  .batches-footer {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.batches-footer__unverified p svg {
+  display: inline;
+  margin-right: 8px;
+  vertical-align: text-bottom;
+}
+
+.proposal-difficulty .data-cell__sub {
+  white-space: normal;
+}
+
+/* The words and ways on of a lock's banner, each on its own line (frame 237:23659). */
+.lock-banner__text,
+.lock-banner__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 4px;
+}
+
+/* The banners of another's lock and of a lapsed one have a line, the icon at the top, a title
+   of 15 px and a body in the regular weight (frames 237:23659 and 925:142754). */
+.lock-banner .banner {
+  align-items: flex-start;
+  padding: 16px 20px;
+  border: 1px solid transparent;
+  font: var(--text-cuerpo-14-regular);
+}
+
+.lock-banner .banner--warning {
+  --banner-fill: var(--color-estados-aviso-2);
+  --banner-ink: var(--color-estados-aviso-tinta-2);
+
+  border-color: var(--color-estados-aviso-linea);
+}
+
+.lock-banner .banner--info {
+  border-color: var(--color-estados-informacion-linea);
+}
+
+.lock-banner strong {
+  display: block;
+  font: var(--text-cuerpo-15-negrita);
+}
+
+/* The card that stands where the proposal would be (frames 237:23356 and 237:23962). */
+.batches-card {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  padding: 40px 24px;
+  border-radius: var(--radius-card);
+  background: var(--color-neutros-superficie);
+  color: var(--color-neutros-tinta-2);
+  text-align: center;
+}
+
+.batches-card__disc {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background: var(--color-neutros-insignia);
+}
+
+.batches-card__disc svg {
+  width: 28px;
+  height: 28px;
+}
+
+.batches-card h2,
+.batches-card p {
+  margin: 0;
+}
+
+.batches-card h2 {
+  color: var(--color-neutros-tinta);
+  font: var(--text-subtitulo-16-negrita);
+}
+
+/* The lines of the created batches wrap, since their columns are too narrow for them in the
+   medium layout (D-402, D-403). */
+.created-batches .data-cell__main,
+.created-batches .data-cell__sub {
+  white-space: normal;
+}
+
+/* The frame centres the glyphs of the empty page in their tiles (frame 136:13449). */
+.batches-illustration .icon-tile {
+  align-items: center;
+  justify-content: center;
+}
+
+/* The frame draws the buttons of the marked batch 32 px high with 13 px text (52:3183). */
+.proposal-actions .button {
+  min-height: 32px;
+  padding: 6px 12px;
+  font: var(--text-etiqueta-13-negrita);
+}
+
+.phrase-word--error {
+  border-color: var(--color-estados-error);
+  background: var(--color-estados-error-suave);
+  color: var(--color-estados-error-tinta);
+}
+
+.phrase-help--error {
+  color: var(--color-estados-error-tinta);
+}
+
+.proposal-mark-all {
+  margin-right: 10px;
+  vertical-align: middle;
+}
+
+.move-list__time {
+  display: inline-flex;
+  flex: none;
+  padding: 6px;
+  border-radius: var(--radius-icon-button);
+  background: var(--color-estados-informacion-suave);
+  color: var(--color-estados-informacion-tinta);
+}
+
+.move-list__time svg {
+  width: 18px;
+  height: 18px;
+}
+
+.waiting-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.waiting-list li {
+  display: grid;
+  gap: 2px;
+}
