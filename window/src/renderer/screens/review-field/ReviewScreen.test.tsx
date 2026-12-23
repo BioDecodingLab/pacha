@@ -1,0 +1,280 @@
+/**
+ * The row «Revisar»: what it shows when a field waits for her, when none does and after she ends
+ * a batch (UC-01 V1 and E1; UC-16 main flow and V6), read through the calls that it sends.
+ */
+
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { SignInProvider } from '../../api/sign-in.tsx';
+import { ApplicationFrame } from '../../shell/ApplicationFrame.tsx';
+import { screenId } from '../../shell/navigation.ts';
+import { RouteTable, ScreenGroup } from '../../shell/routes.tsx';
+import { MEDIA } from '../annotate-sequence/fixtures.ts';
+import { ASSIGNMENT_ID, REVIEW_NOBODY } from '../take-a-batch/fixtures.ts';
+import { EXCEPTIONS, REVIEW, TRAIL_CRUMB } from '../take-a-batch/texts.ts';
+import { EXPERT, MAIN, OPEN_REVIEW, REVIEW_ASSIGNMENT } from './fixtures.ts';
+import { END_REVIEW_TEXTS, REVIEW_TEXTS, ROUTE_TEXTS } from './review-texts.ts';
+import { ReviewScreen } from './ReviewScreen.tsx';
+import { ESCALATED, ReviewRowCore, type ReviewRowSetup } from './row-fixtures.ts';
+
+// Each medium's file is a few invented bytes; jsdom decodes no image, so any bytes serve.
+const CONTENTS = Object.fromEntries(MEDIA.map((view) => [view.medium, 'AAEC']));
+
+// Radix's select and slider need what jsdom lacks, as the canvas's own tests arrange.
+class StillObserver {
+  observe(): void {
+    // jsdom draws nothing, so no size ever changes.
+  }
+  unobserve(): void {
+    // Nothing is observed.
+  }
+  disconnect(): void {
+    // Nothing is observed.
+  }
+}
+
+const POINTER = ['hasPointerCapture', 'releasePointerCapture', 'scrollIntoView'] as const;
+
+beforeEach(() => {
+  for (const name of POINTER) {
+    Object.defineProperty(Element.prototype, name, { value: () => false, configurable: true });
+  }
+  vi.stubGlobal('innerWidth', 1440);
+  vi.stubGlobal('ResizeObserver', StillObserver);
+  vi.stubGlobal('URL', {
+    ...URL,
+    createObjectURL: () => 'blob:test/1',
+    revokeObjectURL: () => undefined,
+  });
+});
+
+afterEach(() => {
+  for (const name of POINTER) {
+    Reflect.deleteProperty(Element.prototype, name);
+  }
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+// The route table's screen takes no waits, so the take of the test gives 0 to both.
+function RowOfTheTest(): React.ReactNode {
+  return <ReviewScreen settleMs={0} retryMs={0} />;
+}
+
+// Mounts the row as the window does, with the sign-in that names the person around the frame.
+function arrange(setup: ReviewRowSetup = {}): ReviewRowCore {
+  const core = new ReviewRowCore({ contents: CONTENTS, ...setup });
+  const routes = new RouteTable([
+    {
+      id: screenId('revisar'),
+      group: ScreenGroup.MyWork,
+      label: ROUTE_TEXTS.label,
+      icon: null,
+      Screen: RowOfTheTest,
+    },
+  ]);
+  render(
+    <SignInProvider api={core}>
+      <ApplicationFrame routes={routes} api={core} />
+    </SignInProvider>,
+  );
+  return core;
+}
+
+const nextRead = (assignment: string | null): object => ({
+  member: EXPERT,
+  assignment,
+  local_media_only: false,
+});
+
+const field = (): Promise<HTMLElement> =>
+  screen.findByRole('region', { name: 'Campo con duda: especie' });
+
+const offers = (): Promise<HTMLElement> =>
+  screen.findByRole('radiogroup', { name: REVIEW.listName });
+
+const title = (): HTMLElement => screen.getByRole('heading', { level: 1, name: REVIEW.title });
+
+const done = (): HTMLElement => screen.getByRole('button', { name: /^Listo, siguiente/u });
+
+// Answers the field on screen with margay and waits for the reveal.
+async function answer(): Promise<void> {
+  await field();
+  await userEvent.click(await screen.findByRole('radio', { name: /^margay/u }));
+  await userEvent.click(done());
+  await screen.findByText('Tu respuesta quedó guardada: Leopardus wiedii · margay');
+}
+
+const question = (): Promise<HTMLElement> =>
+  screen.findByRole('dialog', { name: END_REVIEW_TEXTS.question });
+
+describe('a field waits for her (UC-16 step 1)', () => {
+  it('opens the canvas on a field of her review batch and reads no offer', async () => {
+    const core = arrange({ waiting: [MAIN] });
+
+    await field();
+
+    expect(core.inputsOf('/annotation/get_next_doubtful_field')).toEqual([nextRead(null)]);
+    expect(core.inputsOf('/annotation/list_offered_review_batches')).toEqual([]);
+    expect(core.inputsOf('/annotation/get_open_assignment')).toEqual([]);
+  });
+
+  it('opens a field escalated to her with no batch, reads no offer, and after her answer asks for all her work again', async () => {
+    const core = arrange({ waiting: [ESCALATED] });
+    await field();
+    expect(core.inputsOf('/annotation/list_offered_review_batches')).toEqual([]);
+    await answer();
+
+    await userEvent.click(done());
+
+    // The escalation is no batch to end, so the second read names no assignment, and it finds
+    // nothing, which opens the offers.
+    await offers();
+    expect(core.inputsOf('/annotation/get_next_doubtful_field')).toEqual([
+      nextRead(null),
+      nextRead(null),
+    ]);
+    expect(core.inputsOf('/annotation/list_offered_review_batches')).toEqual([
+      { expert: EXPERT, local_media_only: false },
+    ]);
+    await waitFor(() => {
+      expect(title()).toHaveFocus();
+    });
+  });
+
+  it('names the batch of the field after an escalated one, and keeps it when she goes back to her answers', async () => {
+    const core = arrange({ waiting: [ESCALATED, MAIN] });
+    await answer();
+    await userEvent.click(done());
+    await answer();
+    await userEvent.click(done());
+    await userEvent.click(
+      within(await question()).getByRole('button', { name: END_REVIEW_TEXTS.review }),
+    );
+    await screen.findByText('Duda 12 de 62');
+
+    await userEvent.click(done());
+
+    await question();
+    expect(core.inputsOf('/annotation/get_next_doubtful_field')).toEqual([
+      nextRead(null),
+      nextRead(null),
+      nextRead(REVIEW_ASSIGNMENT),
+      nextRead(REVIEW_ASSIGNMENT),
+    ]);
+  });
+});
+
+describe('no field waits for her (UC-01 V1)', () => {
+  it('offers an expert the review batches, and opens the canvas on the batch that she takes', async () => {
+    // A person may hold several roles (D-413), and the expert one among them is enough.
+    const core = arrange({ roles: ['specialist', 'expert'], taken: [MAIN] });
+
+    await offers();
+
+    // The first visit leaves the focus where it was.
+    expect(title()).not.toHaveFocus();
+    const trail = screen.getByRole('navigation', { name: 'Migas de pan' });
+    expect(within(trail).getByText(TRAIL_CRUMB)).toBeVisible();
+    expect(core.inputsOf('/annotation/list_offered_review_batches')).toEqual([
+      { expert: EXPERT, local_media_only: false },
+    ]);
+    await userEvent.click(screen.getByRole('button', { name: 'Tomar este lote' }));
+    await userEvent.click(await screen.findByRole('button', { name: REVIEW.start }));
+
+    await field();
+    expect(core.inputsOf('/annotation/take_batch')).toEqual([
+      { holder: EXPERT, batch: REVIEW_NOBODY.batch },
+    ]);
+    expect(core.inputsOf('/annotation/get_open_assignment')).toEqual([
+      { holder: EXPERT, kind: 'review' },
+    ]);
+    expect(core.inputsOf('/annotation/get_next_doubtful_field')).toEqual([
+      nextRead(null),
+      nextRead(ASSIGNMENT_ID),
+    ]);
+    // The button that she pressed left with the offers, so the canvas takes the focus.
+    await waitFor(() => {
+      expect(screen.getByRole('region', { name: REVIEW_TEXTS.screenLabel })).toHaveFocus();
+    });
+  });
+
+  it('asks whether she ends the batch that holds no field for her, and offers batches again once she closes the card', async () => {
+    const core = arrange({
+      offers: (setup) => {
+        setup.openReview = OPEN_REVIEW;
+      },
+    });
+    const mine = await screen.findByRole('dialog', { name: EXCEPTIONS.openTitle });
+    await userEvent.click(within(mine).getByRole('button', { name: EXCEPTIONS.goToMine }));
+    const asked = await question();
+    await userEvent.click(within(asked).getByRole('button', { name: END_REVIEW_TEXTS.end }));
+    const ended = await screen.findByRole('dialog', { name: END_REVIEW_TEXTS.completedTitle });
+
+    await userEvent.click(within(ended).getByRole('button', { name: END_REVIEW_TEXTS.close }));
+
+    await offers();
+    expect(core.inputsOf('/annotation/get_next_doubtful_field')).toEqual([
+      nextRead(null),
+      nextRead(REVIEW_ASSIGNMENT),
+      nextRead(null),
+    ]);
+    expect(core.inputsOf('/annotation/get_open_assignment')).toEqual([
+      { holder: EXPERT, kind: 'review' },
+    ]);
+    expect(core.inputsOf('/annotation/get_review_progress')).toEqual([
+      { member: EXPERT, assignment: REVIEW_ASSIGNMENT },
+    ]);
+    expect(core.inputsOf('/annotation/end_batch')).toEqual([
+      { holder: EXPERT, assignment: REVIEW_ASSIGNMENT },
+    ]);
+    expect(core.inputsOf('/annotation/get_assignment')).toContainEqual({
+      holder: EXPERT,
+      assignment: REVIEW_ASSIGNMENT,
+    });
+    expect(core.inputsOf('/annotation/list_offered_review_batches')).toHaveLength(2);
+    await waitFor(() => {
+      expect(title()).toHaveFocus();
+    });
+  });
+
+  it.each([
+    { who: 'a specialist', roles: ['specialist'] },
+    { who: 'an annotator who coordinates', roles: ['annotator', 'coordinator'] },
+  ] as const)('keeps the sentence for $who, and never reads the offers', async ({ roles }) => {
+    const core = arrange({ roles });
+
+    expect(await screen.findByText(REVIEW_TEXTS.nothingLeft)).toBeVisible();
+
+    expect(core.inputsOf('/annotation/get_next_doubtful_field')).toEqual([nextRead(null)]);
+    expect(core.inputsOf('/annotation/list_offered_review_batches')).toEqual([]);
+    expect(core.inputsOf('/annotation/get_open_assignment')).toEqual([]);
+  });
+
+  it('keeps the failure of the first read with its retry, and offers no batch until a read answers', async () => {
+    const core = arrange({ failingReads: 1 });
+    const retry = await screen.findByRole('button', { name: REVIEW_TEXTS.retry });
+    expect(core.inputsOf('/annotation/list_offered_review_batches')).toEqual([]);
+
+    await userEvent.click(retry);
+
+    await offers();
+    expect(core.inputsOf('/annotation/get_next_doubtful_field')).toEqual([
+      nextRead(null),
+      nextRead(null),
+    ]);
+    await waitFor(() => {
+      expect(title()).toHaveFocus();
+    });
+  });
+
+  it('asks who she is on a computer with no person, and reads nothing of her review', async () => {
+    const core = arrange({ nobody: true });
+
+    expect(await screen.findByRole('heading', { name: ROUTE_TEXTS.noPersonTitle })).toBeVisible();
+
+    expect(core.inputsOf('/annotation/get_next_doubtful_field')).toEqual([]);
+  });
+});

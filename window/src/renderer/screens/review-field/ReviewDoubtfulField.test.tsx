@@ -2,7 +2,6 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { CurrentPersonProvider, personId } from '../../api/current-person.tsx';
 import { CallOutcome, type OperationPath } from '../../api/local-api.ts';
 import { MEDIA, required } from '../annotate-sequence/fixtures.ts';
 import { TEXTS } from '../annotate-sequence/texts.ts';
@@ -34,7 +33,6 @@ import {
   fieldOf,
 } from './fixtures.ts';
 import { ReviewDoubtfulField, type ReviewDoubtfulFieldProps } from './ReviewDoubtfulField.tsx';
-import { ReviewScreen } from './ReviewScreen.tsx';
 import {
   ANSWER_FAILURE_TEXTS,
   CARD_TEXTS,
@@ -92,26 +90,6 @@ function arrange(
       label: 'Revisar',
       icon: null,
       Screen: () => <ReviewDoubtfulField member={EXPERT} {...props} />,
-    },
-  ]);
-  render(<ApplicationFrame routes={routes} api={api} />);
-  return api;
-}
-
-// Mounts the screen as the row «Revisar» of the application does: `ReviewScreen`, which knows the
-// person from the sign-in and passes no way home.
-function arrangeRouted(api: ReviewCore): ReviewCore {
-  const routes = new RouteTable([
-    {
-      id: screenId('revisar'),
-      group: ScreenGroup.MyWork,
-      label: 'Revisar',
-      icon: null,
-      Screen: () => (
-        <CurrentPersonProvider person={personId(EXPERT)}>
-          <ReviewScreen />
-        </CurrentPersonProvider>
-      ),
     },
   ]);
   render(<ApplicationFrame routes={routes} api={api} />);
@@ -1235,8 +1213,8 @@ describe('the end of her review batch (UC-16 V6)', () => {
     expect(screen.getByText('Duda 12 de 62')).toBeVisible();
   });
 
-  it('gives the ended card a control that closes it, on the screen as the row «Revisar» mounts it', async () => {
-    const core = arrangeRouted(reviewCore(CONTENTS, [MAIN]));
+  it('gives the ended card a control that closes it when the screen has no way home', async () => {
+    const core = arrange(reviewCore(CONTENTS, [MAIN]));
     await answerLast(core);
     const dialog = await question();
     await userEvent.click(within(dialog).getByRole('button', { name: END_REVIEW_TEXTS.end }));

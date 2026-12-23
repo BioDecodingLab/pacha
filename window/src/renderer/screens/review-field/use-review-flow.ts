@@ -7,6 +7,10 @@
  * arrives after she asked for another never replaces it. A field that she already answered
  * shows with her answer's reveal, since the core lists answered fields among the neighbours
  * (V11.1) and gives no answers of them until she has answered (D-735).
+ *
+ * The next read names the batch of the session, so that it gives the batch's next field and, at
+ * its end, the question whether she ends it. A field that an expert escalated to her belongs to no
+ * batch, so it gives the session none.
  */
 
 import { useEffect, useEffectEvent, useState } from 'react';
@@ -37,7 +41,10 @@ export type ReviewStage =
 export interface ReviewFlow {
   /** What the screen shows now. */
   readonly stage: ReviewStage;
-  /** The assignment of the last field she saw, or the one the screen was given. */
+  /**
+   * The assignment of the batch of the session: that of the last field of a batch she saw, or the
+   * one the screen was given; none while she saw only escalated fields.
+   */
   readonly assignment: string | undefined;
   /** Asks for the next doubtful field that she has not answered. */
   readonly next: () => void;
@@ -70,6 +77,14 @@ interface Read {
 
 const LOADING: ReviewStage = { kind: 'loading' };
 
+// An escalated field's assignment is the escalation, which holds no batch: a read that named it
+// would give only that escalation's fields, and ending it would fail because the core has no batch
+// to summarise. She sees such a field only while the session has no batch, since escalated fields
+// come first (UC-16 step 1) and a read that names a batch gives only that batch's fields.
+function sessionOf(under: SequenceUnderReview): string | undefined {
+  return under.batch === null ? undefined : under.assignment;
+}
+
 /**
  * Reads the doubtful fields of her review work, from the first one on.
  *
@@ -92,12 +107,12 @@ export function useReviewFlow(member: string, given: string | undefined): Review
       if (reveal.outcome !== CallOutcome.Done) {
         return {
           stage: { kind: 'failed', message: failure(reveal) },
-          assignment: shown.under.assignment,
+          assignment: asked.assignment,
         };
       }
       return {
         stage: { kind: 'field', shown: { ...shown, answered: reveal.answer } },
-        assignment: shown.under.assignment,
+        assignment: asked.assignment,
       };
     }
     const result =
@@ -135,7 +150,7 @@ export function useReviewFlow(member: string, given: string | undefined): Review
     }
     return {
       stage: { kind: 'field', shown: { under, field, answered } },
-      assignment: under.assignment,
+      assignment: sessionOf(under),
     };
   });
   useEffect(() => {
@@ -174,7 +189,7 @@ export function useReviewFlow(member: string, given: string | undefined): Review
         id: before.id + 1,
         kind: 'look',
         shown,
-        assignment: shown.under.assignment,
+        assignment,
       }));
     },
     again: () => {

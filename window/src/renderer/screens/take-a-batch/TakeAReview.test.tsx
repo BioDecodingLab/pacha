@@ -4,7 +4,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { CurrentPersonProvider } from '../../api/current-person.tsx';
 import { LocalApiProvider } from '../../api/LocalApiContext.tsx';
-import { CallOutcome, type LocalApi } from '../../api/local-api.ts';
+import {
+  CallOutcome,
+  type LocalApi,
+  type OperationInput,
+  type OperationPath,
+  type OperationResult,
+} from '../../api/local-api.ts';
 import {
   ANNOTATOR,
   BatchesCore,
@@ -290,6 +296,26 @@ describe('V2: she takes no review batch', () => {
 });
 
 describe('taking a review batch (UC-01 V1, steps 3 and 4)', () => {
+  it('gives the title the focus when the list arrives, and leaves it on the take button while the take runs', async () => {
+    const core = new BatchesCore();
+    const held: LocalApi = {
+      call: <P extends OperationPath>(path: P, input: OperationInput<P>) =>
+        path === '/annotation/take_batch'
+          ? new Promise<OperationResult<P>>(() => undefined)
+          : core.call(path, input),
+      onListChanged: () => () => undefined,
+    };
+    const user = show(held, { takeFocus: true });
+    await listShown();
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { level: 1 })).toHaveFocus();
+    });
+
+    await take(user);
+
+    expect(screen.getByRole('button', { name: 'Tomar este lote' })).toHaveFocus();
+  });
+
   it('takes the batch that nobody holds, reads its result and shows her new assignment', async () => {
     const core = new BatchesCore();
     const user = show(core);

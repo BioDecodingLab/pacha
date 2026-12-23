@@ -34,10 +34,11 @@ function PatientTake(): ReactNode {
   return <StartToAnnotate settleMs={0} retryMs={3_600_000} />;
 }
 
-// The row «Revisar» of the window's route table opens the review screen of UC-16. The stories of
-// the review variant put the take screen in that row, so it shows in its frame under the same
-// sidebar as the window draws. The button «Empezar a revisar» shows because the frame draws it; a
-// press does nothing in a story.
+// The row «Revisar» of the window's route table opens the review screen of UC-16, which shows the
+// take screen when no field waits for an expert. The stories of the review variant put the take
+// screen in that row directly, so the take screen shows in its frame under the same sidebar as the
+// window draws. The button «Empezar a revisar» shows because the frame draws it; a press does
+// nothing in a story.
 function InstantReview(): ReactNode {
   return <TakeABatch kind="review" settleMs={0} retryMs={0} onStart={fn()} />;
 }
