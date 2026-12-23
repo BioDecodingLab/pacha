@@ -10,6 +10,7 @@ drive opens the organisation's folder herself, and the adapter reads its foundin
 """
 
 import string
+import sys
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
@@ -19,7 +20,12 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from pacha.shared_kernel.dtos import ExistingOrganisation, SharedFolder, StorageAccess
+from pacha.shared_kernel.dtos import (
+    ConnectionState,
+    ExistingOrganisation,
+    SharedFolder,
+    StorageAccess,
+)
 from pacha.shared_kernel.enumerations import PlaceKind, StorageKind
 from pacha.shared_kernel.identifiers import StoragePlaceId
 from pacha.shared_kernel.records import encode_record, fingerprint_of
@@ -229,6 +235,27 @@ def test_a_drive_folder_gives_nothing_unless_a_drive_holds_its_shared_folder(
 
     reading = _provider(rclone_control, office).folder_at(DriveFolder(str(folder)))
 
+    assert reading is None
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="Windows ignores a folder's mode bits, so chmod(0) leaves the folder readable",
+)
+def test_a_drive_that_denies_its_folder_answers_and_offers_nothing(
+    rclone_control: RcloneControl, office: Path
+) -> None:
+    provider = _provider(rclone_control, office)
+    office.chmod(0)
+    try:
+        places = provider.places_for(_ACCESS)
+        connection = provider.connection_state(StorageKind.NETWORK_DRIVE)
+        reading = provider.folder_at(DriveFolder(str(office / "Proyectos")))
+    finally:
+        office.chmod(0o755)
+
+    assert not places
+    assert connection == ConnectionState(network_answers=True, storage_answers=True)
     assert reading is None
 
 

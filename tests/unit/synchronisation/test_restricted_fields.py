@@ -3,19 +3,27 @@
 The rule reads the readers from a fake of Annotation's ``FieldView``, so each test sets the one
 thing that decides: who may read the answer's field on this computer. A record that is no answer
 goes to the rule of record types, as the running core composes it (D-354).
+``every_member_reads`` reads the same readers for the file of a person's unsent answers (D-993).
 """
 
 import uuid
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Final
 
 import pytest
 
 from pacha.local_api.core import folder_rule_of
 from pacha.shared_kernel.enumerations import FieldReaders, FolderKind
-from pacha.shared_kernel.identifiers import ObservationFieldId
+from pacha.shared_kernel.identifiers import ObservationFieldId, ObservationId
 from pacha.shared_kernel.records import Record
 from pacha.synchronisation.exchange_sources import folders_in
-from pacha.synchronisation.restricted_fields import ANSWER, AnswerFolderRule
+from pacha.synchronisation.restricted_fields import (
+    ANSWER,
+    BEHAVIOUR_SPAN,
+    AnswerFolderRule,
+    every_member_reads,
+)
 from tests.support.records import sample_record
 from tests.support.synchronisation import FakeFieldReaders
 
@@ -24,6 +32,29 @@ if TYPE_CHECKING:
 
 _FOLDERS: Final = folders_in("Shared drive/PACHA · Invented Páramo Group")
 _FIELD: Final = ObservationFieldId(uuid.UUID("0190f2a4-7c3e-7d1a-9b2c-3d4e5f607182"))
+_ANSWER: Final = ObservationId(uuid.UUID("0190f2a4-7c3e-7d1a-9b2c-3d4e5f607183"))
+
+
+@dataclass
+class _FakeAnsweredFields(FakeFieldReaders):
+    """The fake of ``FieldView`` that also knows the field of each answer.
+
+    Attributes:
+        answers: The field of each answer that this computer holds; any other answer is unknown.
+    """
+
+    answers: dict[ObservationId, ObservationFieldId] = field(default_factory=dict)
+
+    def field_of(self, answer: ObservationId) -> ObservationFieldId | None:
+        """Give an answer's field, or None for an answer that this computer does not hold.
+
+        Args:
+            answer: The answer that a behaviour span names.
+
+        Returns:
+            The field that the test set.
+        """
+        return self.answers.get(answer)
 
 
 def _rule(readers: FakeFieldReaders) -> AnswerFolderRule:
@@ -32,6 +63,10 @@ def _rule(readers: FakeFieldReaders) -> AnswerFolderRule:
 
 def _answer(body: "dict[str, object]") -> Record:
     return sample_record(record_type=ANSWER).model_copy(update={"body": body})
+
+
+def _span(body: "dict[str, object]") -> Record:
+    return sample_record(record_type=BEHAVIOUR_SPAN).model_copy(update={"body": body})
 
 
 @pytest.mark.parametrize(
@@ -104,3 +139,41 @@ def test_the_rule_keeps_its_folders_when_the_caller_changes_its_own_mapping() ->
     folder = rule.folder_of(_answer({"field": str(_FIELD)}))
 
     assert folder == _FOLDERS[FolderKind.COORDINATORS_FOLDER]
+
+
+@pytest.mark.parametrize(
+    ("readers", "expected"),
+    [
+        ({_FIELD: FieldReaders.EVERY_MEMBER}, True),
+        ({_FIELD: FieldReaders.COORDINATORS_ONLY}, False),
+        # Experts and specialists read the field, and other members still do not (D-955).
+        ({_FIELD: FieldReaders.COORDINATORS_EXPERTS_AND_SPECIALISTS}, False),
+        # A deletion that arrived erased the field's row, and the field may have been restricted.
+        ({}, False),
+    ],
+)
+def test_every_member_reads_an_answer_and_its_span_only_while_the_field_is_known_to_be_open(
+    readers: dict[ObservationFieldId, FieldReaders], *, expected: bool
+) -> None:
+    fields = _FakeAnsweredFields(readers, {_ANSWER: _FIELD})
+    answer = _answer({"field": str(_FIELD), "values": []})
+    span = _span({"observation": str(_ANSWER)})
+
+    assert every_member_reads(answer, fields) is expected
+    assert every_member_reads(span, fields) is expected
+
+
+@pytest.mark.parametrize(
+    "given",
+    [
+        pytest.param(lambda: _answer({"field": "not a field"}), id="an answer without its field"),
+        pytest.param(lambda: _span({}), id="a span without its answer"),
+        pytest.param(lambda: _span({"observation": str(uuid.uuid4())}), id="an unknown answer"),
+    ],
+)
+def test_a_record_whose_field_cannot_be_known_is_not_for_every_member(
+    given: Callable[[], Record],
+) -> None:
+    fields = _FakeAnsweredFields({_FIELD: FieldReaders.EVERY_MEMBER}, {_ANSWER: _FIELD})
+
+    assert not every_member_reads(given(), fields)

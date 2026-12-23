@@ -205,6 +205,17 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         (required("field", "TEXT", "ObservationFieldId: a field that may lack answer copies"),),
         key=("field",),
     ),
+    # Only an exchange of this computer finds the refusal, so no record gives the row and no
+    # replay clears it. An update that rebuilds the file drops the row, and the next exchange
+    # that the storage refuses writes it again (S2 of D-1061).
+    Addition(
+        "folder_refusal",
+        "D-769 and D-929: a person whom the storage refuses the shared folder lost her access",
+        (
+            required("id", "INTEGER", "int: always 1, since a computer has one shared folder"),
+            required("refused_at", "TEXT", "DateTime (D-371): the exchange that first met it"),
+        ),
+    ),
     Addition(
         "founding_record",
         "D-772 and D-1092: the join code carries the fingerprint of the founding record",

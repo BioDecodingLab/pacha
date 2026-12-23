@@ -1,13 +1,16 @@
-"""Unit tests of the view that tells Media whose computer a key signs for, and who lost access.
+"""Unit tests of the view that tells whose computer a key signs for, and who lost her access.
 
-Each test arranges Synchronisation's rows in its own data folder, as its subscriber writes them,
-and reads them through the kernel's read-only view (D-1038, D-1057). Media serves an assignment
-on its holder's computers and erases the copy of a person deleted or set inactive there (UC-07
-main.4, D-769). Annotation reads a key's person through the people view, which asks this view
-(UC-05 V4.1). Every person and key is invented.
+Each test arranges Synchronisation's rows in its own data folder, as the module writes them, and
+reads them through the kernel's read-only view (D-1038, D-1057). Media serves an assignment on
+its holder's computers (UC-07 main.4). Media erases its copy, and Synchronisation saves the unsent
+answers, once the one rule of lost access holds (D-769, D-929). Annotation reads a key's person
+through the people view, which asks this view (UC-05 V4.1). Every person and key is invented.
 """
 
 import uuid
+from typing import Final
+
+import pytest
 
 from pacha.local_api.no_trusted_time import NoTrustedTime
 from pacha.shared_kernel.enumerations import PersonStatus
@@ -18,9 +21,11 @@ from tests.support.module_files import ModuleFiles
 
 NORA = PersonId(uuid.UUID(int=8201))
 OSCAR = PersonId(uuid.UUID(int=8202))
-PIA = PersonId(uuid.UUID(int=8203))
 NORA_S_KEY = ComputerKeyId("1" * 64)
 REVOKED_KEY = ComputerKeyId("2" * 64)
+UNREGISTERED_KEY = ComputerKeyId("3" * 64)
+ACTIVE: Final = PersonStatus.ACTIVE
+INACTIVE: Final = PersonStatus.INACTIVE
 
 
 def _view(files: ModuleFiles) -> ComputerView:
@@ -44,7 +49,7 @@ def test_a_registered_key_names_its_person_even_once_revoked(module_files: Modul
 def test_a_key_whose_registration_has_not_arrived_names_nobody(
     module_files: ModuleFiles,
 ) -> None:
-    assert _view(module_files).person_of(ComputerKeyId("3" * 64)) is None
+    assert _view(module_files).person_of(UNREGISTERED_KEY) is None
 
 
 def test_the_people_view_names_a_keys_person_without_reading_the_time(
@@ -56,33 +61,46 @@ def test_the_people_view_names_a_keys_person_without_reading_the_time(
     people = PeopleView(module_files.owner_file(Module.SYNCHRONISATION), NoTrustedTime())
 
     assert people.person_of(NORA_S_KEY) == NORA
-    assert people.person_of(ComputerKeyId("3" * 64)) is None
+    assert people.person_of(UNREGISTERED_KEY) is None
 
 
-def test_only_a_person_whose_removal_arrived_is_removed(module_files: ModuleFiles) -> None:
-    view = _view(module_files)
+@pytest.mark.parametrize(
+    ("key", "statuses", "expected"),
+    [
+        # Oscar's removal arrived and dropped his row, so no status is left to read.
+        (REVOKED_KEY, {NORA: ACTIVE}, True),
+        # A coordinator set Nora inactive, which ends her access as a removal does.
+        (NORA_S_KEY, {NORA: INACTIVE}, True),
+        # An active person keeps her access, whatever happened to Oscar.
+        (NORA_S_KEY, {NORA: ACTIVE}, False),
+        # Her key's registration arrived before any record of hers, so nothing says she left.
+        (NORA_S_KEY, {}, False),
+        # A key whose registration has not arrived names nobody who lost her access.
+        (UNREGISTERED_KEY, {NORA: INACTIVE}, False),
+    ],
+)
+def test_a_person_loses_her_access_once_she_is_deleted_or_inactive(
+    module_files: ModuleFiles,
+    key: ComputerKeyId,
+    statuses: dict[PersonId, PersonStatus],
+    *,
+    expected: bool,
+) -> None:
+    rows = [{"id": person, "status": status} for person, status in statuses.items()]
+    module_files.arrange(Module.SYNCHRONISATION, "person", *rows)
 
-    assert view.is_removed(OSCAR)
-    assert not view.is_removed(NORA)
+    assert _view(module_files).has_lost_access(key) is expected
 
 
-def test_a_person_s_status_reads_as_her_row_holds_it(module_files: ModuleFiles) -> None:
+@pytest.mark.parametrize("key", [NORA_S_KEY, UNREGISTERED_KEY])
+def test_a_kept_refusal_of_the_shared_folder_takes_her_access_whatever_her_status(
+    module_files: ModuleFiles, key: ComputerKeyId
+) -> None:
+    # The refusal withdraws the folder that would bring her inactive status, so the computer may
+    # still hold her as active (D-769).
+    module_files.arrange(Module.SYNCHRONISATION, "person", {"id": NORA, "status": ACTIVE})
     module_files.arrange(
-        Module.SYNCHRONISATION,
-        "person",
-        {"id": NORA, "status": PersonStatus.ACTIVE},
-        {"id": PIA, "status": PersonStatus.INACTIVE},
+        Module.SYNCHRONISATION, "folder_refusal", {"id": 1, "refused_at": "2030-01-07T09:30:00Z"}
     )
 
-    view = _view(module_files)
-
-    assert view.status_of(NORA) is PersonStatus.ACTIVE
-    assert view.status_of(PIA) is PersonStatus.INACTIVE
-
-
-def test_a_person_without_a_row_has_no_status(module_files: ModuleFiles) -> None:
-    # Oscar's removal dropped his row, and nobody's record named the third person yet.
-    view = _view(module_files)
-
-    assert view.status_of(OSCAR) is None
-    assert view.status_of(PersonId(uuid.UUID(int=8204))) is None
+    assert _view(module_files).has_lost_access(key)

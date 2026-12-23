@@ -8,6 +8,9 @@ following parts make the rule:
 
 - ``AnswerFolderRule`` files an answer by its field's readers and hands every other record to the
   rule of record types (C11 and C17 of D-1066).
+- ``every_member_reads`` tells whether this computer knows that every member may read an answer or
+  a behaviour span. The file of a person's unsent answers locks every other one (rule 25 of D-993,
+  ``unsent_answers``).
 - ``ThirdFolderHandler`` keeps each act that admits experts and specialists to a field. The
   handler of field versions calls it (``answer_moves``), since one handler serves each type.
 - ``ThirdFolder`` names the first of those acts in arrival order that Annotation counts, as
@@ -30,7 +33,12 @@ from typing import Final, Protocol
 from pacha.shared_kernel.dtos import SharedFolder
 from pacha.shared_kernel.enumerations import FieldReaders, FolderKind
 from pacha.shared_kernel.files import OwnFile
-from pacha.shared_kernel.identifiers import ComputerKeyId, ObservationFieldId, RecordId
+from pacha.shared_kernel.identifiers import (
+    ComputerKeyId,
+    ObservationFieldId,
+    ObservationId,
+    RecordId,
+)
 from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.services import FolderRule
 from pacha.shared_kernel.values import ArrivalKey
@@ -39,6 +47,9 @@ from pacha.synchronisation.ports import CloudStore
 
 ANSWER: Final = "Answer"
 """The type of Annotation's record of a person's answer, whose body names its field in «field»."""
+BEHAVIOUR_SPAN: Final = "BehaviourSpan"
+"""The type of Annotation's record of a stretch of a track with a behaviour. Its body names no
+field: it names the answer that holds the behaviour in «observation» (UC-02 V13.1)."""
 OBSERVATION_FIELD: Final = "ObservationField"
 """The type of Annotation's record of a field's version, which names its readers in «readers»."""
 
@@ -63,6 +74,21 @@ class FieldReadersSource(Protocol):
 
         Returns:
             The field's readers, or None for a field that this computer does not hold.
+        """
+        raise NotImplementedError
+
+
+class AnsweredFieldsSource(FieldReadersSource, Protocol):
+    """Names the field of an answer too, as Annotation's ``FieldView`` does (C12 of D-1066)."""
+
+    def field_of(self, answer: ObservationId) -> ObservationFieldId | None:
+        """Name the field that an answer of this computer's file answers.
+
+        Args:
+            answer: The answer, by its identifier, which a behaviour span names.
+
+        Returns:
+            The field, or None for an answer that this computer does not hold.
         """
         raise NotImplementedError
 
@@ -162,17 +188,48 @@ class AnswerFolderRule:
         return self.folders[kind]
 
 
+def every_member_reads(given: Record, fields: AnsweredFieldsSource) -> bool:
+    """Tell whether this computer knows that every member may read an answer or a behaviour span.
+
+    A field that this computer does not hold gives no such knowledge. A deletion that arrives
+    erases the field's row, while an answer given under the field's restriction may still wait in
+    the outbox (D-360, UC-43). The rule therefore answers True only for a field that stands open.
+
+    Args:
+        given: The record of the answer or of the span.
+        fields: The readers of each field and the field of each answer, from Annotation's file.
+
+    Returns:
+        True when every member may read the field now; False when a coordinator closed it to some
+        members, and when this computer does not know the field or its readers.
+    """
+    field = _field_of_span(given, fields) if given.type == BEHAVIOUR_SPAN else _field_of(given)
+    return field is not None and fields.readers_of(field) is FieldReaders.EVERY_MEMBER
+
+
+def _field_of_span(span: Record, fields: AnsweredFieldsSource) -> ObservationFieldId | None:
+    """Read the field of a behaviour span, which is the field of the answer that it names."""
+    answer = _identifier_in(span, "observation")
+    return None if answer is None else fields.field_of(ObservationId(answer))
+
+
 def _field_of(answer: Record) -> ObservationFieldId | None:
     """Read the field that an answer names, or None when its body holds no field identifier.
 
     Annotation always writes the field, so only a damaged body names none; the rule of record
     types then files it, since no field's readers can apply to it.
     """
-    named = answer.body.get("field")
+    field = _identifier_in(answer, "field")
+    return None if field is None else ObservationFieldId(field)
+
+
+def _identifier_in(record: Record, key: str) -> uuid.UUID | None:
+    """Read the identifier that a record's body holds under a key, or None when it holds none."""
+    named = record.body.get(key)
     if not isinstance(named, str):
         return None
     try:
-        return ObservationFieldId(uuid.UUID(named))
+        return uuid.UUID(named)
     except ValueError:
         return None
 

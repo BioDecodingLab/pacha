@@ -400,16 +400,19 @@ def test_a_photo_that_would_leave_less_than_2_gb_free_waits(
     assert copy.keep_brought_photos() == 1
 
 
-@pytest.fixture(params=["deleted", "set-inactive"])
+@pytest.fixture(params=["deleted", "set-inactive", "refused"])
 def gone(request: pytest.FixtureRequest) -> FakeComputers:
-    """Give this computer's person as her removal or her inactive status leaves Synchronisation."""
+    """Give this computer as each of the three facts of lost access leaves Synchronisation."""
     if request.param == "deleted":
         return FakeComputers(people={KEY: EXPERT}, removed={EXPERT})
+    if request.param == "refused":
+        # The storage withdrew the shared folder before any record of the act arrived (D-769).
+        return FakeComputers(people={KEY: EXPERT}, folder_refused=True)
     return FakeComputers(people={KEY: EXPERT}, statuses={EXPERT: PersonStatus.INACTIVE})
 
 
 def _without_access(scene: Scene, computers: FakeComputers) -> LocalCopy:
-    """Run this computer's copy once the record that ends its person's access has arrived."""
+    """Run this computer's copy once its person has lost her access."""
     scene.world.ports = dataclasses.replace(scene.world.ports, computers=computers)
     return LocalCopy(scene.world.own, scene.world.ports)
 

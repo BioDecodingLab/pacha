@@ -184,6 +184,13 @@ TABLES: Final = Tables(
             ") STRICT"
         ),
         (
+            'CREATE TABLE "folder_refusal" (\n'
+            "  -- int: always 1, since a computer has one shared folder\n"
+            '  "id" INTEGER NOT NULL PRIMARY KEY,\n'
+            '  "refused_at" TEXT NOT NULL -- DateTime (D-371): the exchange that first met it\n'
+            ") STRICT"
+        ),
+        (
             'CREATE TABLE "founding_record" (\n'
             '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the FoundingRecord\n'
             '  "organisation" TEXT NOT NULL, -- OrganisationId\n'

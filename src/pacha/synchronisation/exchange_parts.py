@@ -41,7 +41,8 @@ class FolderPlan(Protocol):
         """List the folders whose record files this computer receives.
 
         Returns:
-            The folders this computer may read.
+            The folders this computer may read, the shared folder first, since every member reads
+            it (D-354); none on a computer of no organisation.
         """
 
 

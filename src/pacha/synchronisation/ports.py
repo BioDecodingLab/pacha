@@ -13,7 +13,7 @@ import datetime as dt
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
-from pathlib import PurePath
+from pathlib import Path, PurePath
 from typing import NewType, Protocol
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -66,9 +66,10 @@ class StoredFileMissingError(CloudStoreError):
 
 
 class CloudStoreRefusedError(CloudStoreError):
-    """The cloud store refuses this computer's writes, so its answers wait in the outbox.
+    """The cloud store refuses this computer, so its answers wait in the outbox.
 
-    UC-10 E3 and D-591 describe the case.
+    UC-10 E3 and D-591 describe a refused write. A refused reading of the shared folder shows that
+    this computer's person lost her access (D-769).
     """
 
 
@@ -281,6 +282,7 @@ class CloudStore(Protocol):
         Raises:
             StoredFileMissingError: When no folder lies at the path, so that a caller can tell a
                 drive that went away from an empty one.
+            CloudStoreRefusedError: When the store denies this computer the folder.
             CloudStoreError: When the store did not answer.
         """
 
@@ -1146,6 +1148,29 @@ class DiskLockPort(Protocol):
 
         Steps that call it: get_disk_lock_advice 3, the design's ``DiskLockAdvice.forThisSystem``.
         Only the operating system knows its own edition, so the port answers for it.
+        """
+
+
+class DocumentsFolder(Protocol):
+    """Puts a new file where the person finds her own documents.
+
+    The file of her unsent answers goes there, because she gives it to a coordinator herself
+    (D-929).
+    """
+
+    def keep_new(self, name: str, content: bytes) -> Path:
+        """Put a file into the folder whole, and never in place of a file already there.
+
+        Args:
+            name: The file's name, with its suffix. When the folder holds a file of that name, the
+                new one takes the next free number after the name.
+            content: The whole file.
+
+        Returns:
+            Where the file is.
+
+        Raises:
+            OSError: When the system refuses the folder or the file.
         """
 
 

@@ -43,7 +43,7 @@ from pacha.media.rules import MINIMUM_FREE_BYTES
 from pacha.media.store_ports import CloudReach, MediaInStore
 from pacha.media.store_rules import Finding, StoreProblem
 from pacha.media.tables import CardMediumRow, MediaRow, TakenBatchRow
-from pacha.shared_kernel.enumerations import FileState, FolderKind, PersonStatus, TaskKind
+from pacha.shared_kernel.enumerations import FileState, FolderKind, TaskKind
 from pacha.shared_kernel.files import OwnRows, to_column
 from pacha.shared_kernel.identifiers import (
     BatchId,
@@ -97,24 +97,19 @@ def fits_above_floor(free_bytes: int, size_bytes: int) -> bool:
 def access_lost_here(computers: Computers, key: ComputerKeyId) -> bool:
     """Tell whether the person whose key this computer holds has lost her access.
 
-    She loses it when a removal deletes her or a coordinator sets her inactive (UC-36
-    main-delete.2, main-update.2). From the arrival of either record, the computer receives no
-    media, and its next start erases the organisation's copy (D-769). A role granted to her
-    again makes her active, so the rule reads her status as the last arrived record left it
-    (UC-36 V3). A key whose registration has not arrived names no person, so its computer
-    keeps its access.
+    From that moment the computer receives no media, and its next start erases the organisation's
+    copy (D-769). Synchronisation decides it from her removal, her inactive status and the
+    storage's refusal of the shared folder (UC-36 main-delete.2, main-update.2). A role granted to
+    her again, or an exchange that reaches the folder again, gives the access back (UC-36 V3).
 
     Args:
-        computers: Synchronisation's people of the computers' keys.
+        computers: Synchronisation's people of the computers' keys, with its rule of lost access.
         key: This computer's key, by its full fingerprint.
 
     Returns:
-        True while this computer's person is deleted or inactive.
+        True while she has no access.
     """
-    person = computers.person_of(key)
-    if person is None:
-        return False
-    return computers.is_removed(person) or computers.status_of(person) is PersonStatus.INACTIVE
+    return computers.has_lost_access(key)
 
 
 @dataclasses.dataclass(frozen=True)

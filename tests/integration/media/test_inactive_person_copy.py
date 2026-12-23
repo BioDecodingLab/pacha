@@ -187,4 +187,4 @@ def test_a_person_made_active_again_before_her_laptop_starts_keeps_its_copy(
 
         assert held
         assert _held(her_world) == held
-        assert laptop.status_of(organisation.iris) is PersonStatus.ACTIVE
+        assert not laptop.has_lost_access(iris_key)

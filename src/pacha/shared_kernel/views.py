@@ -1406,11 +1406,22 @@ class ComputerKeyView(ReadOnlyView):
     """
 
 
+# A removal drops the person's row and keeps her identifier, so the two tables answer apart (D-228).
+_ACCESS_LOST: Final = (
+    'SELECT 1 FROM "folder_refusal"'
+    ' UNION ALL SELECT 1 FROM "computer_key" k WHERE k."computer_key" = ?'
+    ' AND (EXISTS (SELECT 1 FROM "person_removal" r WHERE r."id" = k."person")'
+    ' OR EXISTS (SELECT 1 FROM "person" p WHERE p."id" = k."person" AND p."status" = ?))'
+    " LIMIT 1"
+)
+
+
 class ComputerView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
-    The following modules read ComputerView: Media. Each method reads the owner's SQLite file,
-    opened read-only, and never writes it (D-1038, D-1057).
+    The following modules read ComputerView: Media. Synchronisation and membership, the owner,
+    reads the rule of lost access here too, so the rule exists once. Each method reads the
+    owner's SQLite file, opened read-only, and never writes it (D-1038, D-1057).
     """
 
     def person_of(self, key: ComputerKeyId) -> PersonId | None:
@@ -1432,36 +1443,27 @@ class ComputerView(ReadOnlyView):
         )
         return None if not rows else PersonId(UUID(str(rows[0][0])))
 
-    def is_removed(self, person: PersonId) -> bool:
-        """Tell whether a removal record deleted a person (D-228, UC-36 main-delete.1).
+    def has_lost_access(self, key: ComputerKeyId) -> bool:
+        """Tell whether the person of this computer has lost her access to the organisation.
+
+        She loses it once one of three facts holds (D-769, D-929):
+
+        - Her removal has arrived here (UC-36 main-delete.2).
+        - Her inactive status has arrived here (UC-36 main-update.2).
+        - An exchange of this computer met the storage's refusal of the shared folder.
+
+        The rule reads what holds now. A role granted to her again makes her active (UC-36 V3),
+        and an exchange that reaches the folder again clears the refusal. A key whose
+        registration has not arrived names nobody, so there only the refusal counts.
 
         Args:
-            person: The person.
+            key: This computer's key, by its full fingerprint.
 
         Returns:
-            True once her removal has arrived.
+            True while one of the three facts holds.
         """
-        rows = self._owner_file.rows(
-            'SELECT 1 FROM "person_removal" WHERE "id" = ?', (to_column(person),)
-        )
+        rows = self._owner_file.rows(_ACCESS_LOST, (to_column(key), PersonStatus.INACTIVE.value))
         return bool(rows)
-
-    def status_of(self, person: PersonId) -> PersonStatus | None:
-        """Give a person's status as the last arrived record left it (D-769, UC-36 V3).
-
-        Setting her inactive makes her PACHA erase the organisation's copy, and a role granted
-        to her again makes her active, so Media reads the status as it stands at each start.
-
-        Args:
-            person: The person.
-
-        Returns:
-            Her status; None while no record of hers has arrived, and once her removal has.
-        """
-        rows = self._owner_file.rows(
-            'SELECT "status" FROM "person" WHERE "id" = ?', (to_column(person),)
-        )
-        return None if not rows else PersonStatus(str(rows[0][0]))
 
 
 class ConsensusRuleView(ReadOnlyView):
@@ -2095,6 +2097,25 @@ class FieldView(ReadOnlyView):
             'SELECT "readers" FROM "observation_field" WHERE "id" = ?', (to_column(field),)
         )
         return FieldReaders(str(rows[0][0])) if rows else None
+
+    def field_of(self, answer: ObservationId) -> ObservationFieldId | None:
+        """Name the observation field that an answer answers.
+
+        A behaviour span names its answer and no field, so Synchronisation and membership reads
+        here whether a field's restriction covers the span (UC-02 V13.1, D-360).
+
+        Args:
+            answer: The answer, by its identifier.
+
+        Returns:
+            The field, or None for an answer that this computer does not hold.
+        """
+        rows = self._owner_file.rows(
+            'SELECT f."field" FROM "observation" o'
+            ' JOIN "field_of_a_sequence" f ON f."id" = o."field_of_a_sequence" WHERE o."id" = ?',
+            (to_column(answer),),
+        )
+        return ObservationFieldId(UUID(str(rows[0][0]))) if rows else None
 
     def version_counts(self, version: RecordId) -> bool:
         """Tell whether a field's version arrived on this computer and counts.

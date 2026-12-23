@@ -34,7 +34,6 @@ from pacha.shared_kernel.enumerations import (
     EvaluationLevel,
     FolderKind,
     InferenceRunState,
-    PersonStatus,
     StorageProblem,
     TaskKind,
     TaskState,
@@ -1096,9 +1095,9 @@ class Organisations(Protocol):
 class Computers(Protocol):
     """The people of the computers' keys, which ComputerView reads from Synchronisation (D-1038).
 
-    Media serves the media of an assignment on its holder's computer. It erases the local copy
-    of a person who was deleted or set inactive, so it asks whose computer a key signs for and
-    what became of her (UC-07 main.4, UC-36 main-delete.2, main-update.2).
+    Media serves the media of an assignment on its holder's computer, so it asks whose computer a
+    key signs for (UC-07 main.4). It erases the local copy of a person who lost her access, so it
+    asks for that too (UC-36 main-delete.2, main-update.2).
     """
 
     def person_of(self, key: ComputerKeyId) -> PersonId | None:
@@ -1114,30 +1113,21 @@ class Computers(Protocol):
             The person; None while the key's registration has not arrived.
         """
 
-    def is_removed(self, person: PersonId) -> bool:
-        """Tell whether a removal record deleted a person (D-228).
+    def has_lost_access(self, key: ComputerKeyId) -> bool:
+        """Tell whether the person of this computer has lost her access to the organisation.
+
+        Synchronisation owns the rule (D-769, D-929), and only it can tell a shared folder that
+        the storage refuses from a provider that does not answer.
 
         Steps that call it: AssignmentMedia.start, LocalCopy.start and
         LocalCopy.erase_if_access_lost.
 
         Args:
-            person: The person.
+            key: This computer's key, by its full fingerprint.
 
         Returns:
-            True once her removal has arrived.
-        """
-
-    def status_of(self, person: PersonId) -> PersonStatus | None:
-        """Give a person's status as the last arrived record left it (D-769, UC-36 V3).
-
-        Steps that call it: AssignmentMedia.start, LocalCopy.start and
-        LocalCopy.erase_if_access_lost.
-
-        Args:
-            person: The person.
-
-        Returns:
-            Her status; None while no record of hers has arrived, and once her removal has.
+            True while she is deleted or inactive, or while the storage refuses this computer the
+            shared folder.
         """
 
 

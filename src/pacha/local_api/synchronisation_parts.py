@@ -7,13 +7,20 @@ membership changes this file alone, so ``core.py`` stays under Pylint's limit of
 
 from typing import Final
 
+from pacha.annotation.answer_records import ANSWER_RECORD_TYPES
 from pacha.field_register.records import at_protected_position
 from pacha.local_api.composed_module import ComposedModule
 from pacha.local_api.media_parts import media_view
 from pacha.local_api.stand_ins import PersonActivityNotBuilt
 from pacha.media.shared_copies import shared_copy_of
 from pacha.shared_kernel.files import Module
-from pacha.shared_kernel.views import AssignmentView, FieldView, OwnerFile, StationView
+from pacha.shared_kernel.views import (
+    AssignmentView,
+    ComputerView,
+    FieldView,
+    OwnerFile,
+    StationView,
+)
 from pacha.synchronisation.adapters import ADAPTERS as SYNCHRONISATION_ADAPTERS
 from pacha.synchronisation.adapters.disk_lock import OsDiskLock
 from pacha.synchronisation.blankings import StationTexts
@@ -23,8 +30,10 @@ from pacha.synchronisation.exchange_sources import (
     FoundedExchange,
     ThisComputersWaiting,
 )
+from pacha.synchronisation.key_trust import TrustedKeys
 from pacha.synchronisation.media_upload import UploadParts
 from pacha.synchronisation.service import Collaborators, Synchronisation
+from pacha.synchronisation.unsent_answers import UnsentAnswerParts, UnsentAnswers
 
 OUTGOING_FOLDER: Final = "outgoing"
 """The folder of PACHA's data folder where a packed record file waits until the store holds it."""
@@ -85,3 +94,27 @@ def synchronisation_wiring(parts: ComposedModule) -> Synchronisation:
         waiting=ThisComputersWaiting(parts.own, parts.outbox, parts.exchange.folders),
     )
     return Synchronisation(parts.own, collaborators)
+
+
+def unsent_answers_of(parts: ComposedModule) -> UnsentAnswers:
+    """Make what saves a person's unsent answers once she loses her access (D-769, D-929).
+
+    Args:
+        parts: What the start-up gives Synchronisation and membership.
+
+    Returns:
+        The writer of the file, over the outbox, the module's own file and Annotation's fields.
+    """
+    return UnsentAnswers(
+        UnsentAnswerParts(
+            own=parts.own,
+            outbox=parts.outbox,
+            secrets=parts.secrets,
+            access=ComputerView(OwnerFile.of(parts.folder, Module.SYNCHRONISATION)),
+            answer_types=ANSWER_RECORD_TYPES,
+            fields=FieldView(OwnerFile.of(parts.folder, Module.ANNOTATION)),
+            keys=TrustedKeys(parts.own, parts.exchange.extra_keys),
+            clock=parts.clock,
+            documents=SYNCHRONISATION_ADAPTERS.documents_folder(),
+        )
+    )

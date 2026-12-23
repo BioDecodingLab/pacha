@@ -34,6 +34,9 @@ requires-python = ">=3.12,<3.13"
 # matching takes time that grows with the cube of the tracks, where a search over the pairings
 # doubles with each track (D-1051). Its release 3.7 dates from 21 September 2026, within the
 # twelve months, and the training pack already brings it through PyTorch.
+# platformdirs finds the person's Documents folder, which each system keeps in another place and
+# lets her move, for the file of her unsent answers (D-929). Its release 4.14.5 dates from
+# 4 November 2026, within the twelve months of D-1051, and it is under the MIT licence.
 dependencies = [
   "av>=19.0.2",
   "cryptography>=50.0.2",
@@ -48,6 +51,7 @@ dependencies = [
   "peewee>=4.5.3",
   "pillow>=13.0.0",
   "pi-heif>=1.4.0",
+  "platformdirs>=4.14.5",
   "pydantic>=2.14.3",
   "referencing>=0.37.0",
   "requests>=2.34.2",

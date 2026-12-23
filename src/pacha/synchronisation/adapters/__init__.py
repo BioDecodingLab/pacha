@@ -17,6 +17,7 @@ from pacha.synchronisation.adapters.clock import (
     WebStorageTime,
 )
 from pacha.synchronisation.adapters.disk_lock import OsDiskLock
+from pacha.synchronisation.adapters.documents_folder import OsDocumentsFolder
 from pacha.synchronisation.adapters.key_store import KeyringSecretStore
 from pacha.synchronisation.adapters.network_drives import SystemNetworkDrives
 from pacha.synchronisation.adapters.notaries import NotaryList, Rfc3161Notary, Rfc3161StampChecker
@@ -30,6 +31,7 @@ from pacha.synchronisation.ports import (
     CloudStore,
     ComputerClock,
     DiskLockPort,
+    DocumentsFolder,
     InterfaceLocale,
     NetworkDrives,
     NotaryPort,
@@ -76,6 +78,7 @@ class PortsAndAdapters:  # pylint: disable=too-many-instance-attributes  # One f
             (D-812).
         organisation_folder_store: The adapter of OrganisationFolderStore, in the module's own
             file (D-1057).
+        documents_folder: The adapter of DocumentsFolder, the folder that the system names (D-929).
     """
 
     storage_provider: type[StorageProviderPort]
@@ -96,6 +99,7 @@ class PortsAndAdapters:  # pylint: disable=too-many-instance-attributes  # One f
     interface_locale: type[InterfaceLocale]
     network_drives: type[NetworkDrives]
     organisation_folder_store: type[OrganisationFolderStore]
+    documents_folder: type[DocumentsFolder]
 
 
 ADAPTERS: Final = PortsAndAdapters(
@@ -117,5 +121,6 @@ ADAPTERS: Final = PortsAndAdapters(
     interface_locale=OsInterfaceLocale,
     network_drives=SystemNetworkDrives,
     organisation_folder_store=KeptOrganisationFolder,
+    documents_folder=OsDocumentsFolder,
 )
 """The adapters that serve the ports of Synchronisation and membership on this computer."""
