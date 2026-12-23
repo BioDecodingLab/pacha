@@ -157,7 +157,13 @@ from pacha.shared_kernel.identifiers import (
 from pacha.shared_kernel.package_lines import FIRST_VERSION, PublishedFacts, next_number
 from pacha.shared_kernel.paths import inside
 from pacha.shared_kernel.periods import period_window
-from pacha.shared_kernel.records import ArchiveId, Verdict, archive_named, card_named
+from pacha.shared_kernel.records import (
+    ArchiveId,
+    Verdict,
+    archive_named,
+    card_named,
+    decode_record,
+)
 from pacha.shared_kernel.role_grants import role_grant_at
 from pacha.shared_kernel.services import TrustedClock
 from pacha.shared_kernel.values import (
@@ -1249,6 +1255,16 @@ class BlankingView(ReadOnlyView):
     opened read-only, and never writes it (D-1038, D-1057).
     """
 
+    def __init__(self, owner_file: OwnerFile, outbox: OwnerFile) -> None:
+        """Keep the owner's file and the file of its outbox, which holds the acts not yet sent.
+
+        Args:
+            owner_file: The file of Synchronisation and membership.
+            outbox: The file of the outbox, ``OUTBOX_FILE``.
+        """
+        super().__init__(owner_file)
+        self._outbox = outbox
+
     def blanked_since(self, last_run_at: dt.datetime) -> set[BlankingAct]:
         """Reads data that another module offers through this read-only view.
 
@@ -1257,11 +1273,43 @@ class BlankingView(ReadOnlyView):
         raise NotImplementedError
 
     def get_blanking_time(self, field: ObservationFieldId) -> dt.datetime:
-        """Reads data that another module offers through this read-only view.
+        """Give the time of the last act that blanked answers of a field.
+
+        A coordinator reads the backups right after she blanks, while her act may still wait in
+        the outbox, so the waiting acts count with the arrived ones (UC-43 E8.3, D-953). The last
+        act decides, since a backup that ran before it still holds the answers that it blanked.
 
         Steps that call it: list_backups_holding_field_answers 2.
+
+        Args:
+            field: The observation field.
+
+        Returns:
+            The trusted time at which the act was made (D-371).
+
+        Raises:
+            UnknownIdentifierError: When no act blanked an answer of the field, against P2.
         """
-        raise NotImplementedError
+        arrived = self._owner_file.rows(
+            # The type and the mark are Annotation's record of a blanked answer (D-953).
+            'SELECT "time" FROM "record" WHERE "type" = \'Answer\' AND "verdict" = ?'
+            " AND json_extract(\"body\", '$.blanked') = 1"
+            " AND json_extract(\"body\", '$.field') = ?",
+            (to_column(Verdict.COUNTS), str(field)),
+        )
+        times = [dt.datetime.fromisoformat(str(time)) for (time,) in arrived]
+        times.extend(self._waiting_times(field))
+        if not times:
+            message = f"no act blanked an answer of the field {field}"
+            raise UnknownIdentifierError(message)
+        return max(times)
+
+    def _waiting_times(self, field: ObservationFieldId) -> Iterator[dt.datetime]:
+        for (line,) in self._outbox.rows('SELECT "line" FROM "outbox_records"'):
+            record = decode_record(cast("bytes", line))
+            blanks = record.type == "Answer" and record.body.get("blanked") is True
+            if blanks and record.body.get("field") == str(field):
+                yield record.time
 
 
 class CameraView(ReadOnlyView):
@@ -1508,11 +1556,23 @@ class DatasetVersionView(ReadOnlyView):
     """
 
     def carrying(self, field: ObservationFieldId) -> list[DatasetVersionReading]:
-        """Reads data that another module offers through this read-only view.
+        """Give every dataset version that carries a field.
 
         Steps that call it: get_restriction_impact 4.
+
+        Args:
+            field: The observation field.
+
+        Returns:
+            Every version that carries the field, in the order of their names, whether it is
+            still in use or not, since its values stay readable until they are blanked (D-953).
         """
-        raise NotImplementedError
+        rows = self._owner_file.rows(
+            'SELECT v."name" FROM "dataset_version" v WHERE EXISTS (SELECT 1 FROM "carried_field" c'
+            ' WHERE c."dataset_version" = v."id" AND c."field" = ?) ORDER BY v."name", v."number"',
+            (str(field),),
+        )
+        return [DatasetVersionReading(name=str(name)) for (name,) in rows]
 
     def marks_for(self, media: set[MediaId]) -> list[DatasetVersionMark]:
         """Reads data that another module offers through this read-only view.
@@ -3865,11 +3925,24 @@ class PackageView(ReadOnlyView):
     """
 
     def carrying(self, field: ObservationFieldId) -> list[PackageReading]:
-        """Reads data that another module offers through this read-only view.
+        """Give every published package whose observation tags hold a field.
 
         Steps that call it: get_restriction_impact 5.
+
+        Args:
+            field: The observation field.
+
+        Returns:
+            Every package whose observation tags hold the field, in the order of their titles,
+            since PACHA cannot recall one (UC-43 E8, D-953).
         """
-        raise NotImplementedError
+        rows = self._owner_file.rows(
+            'SELECT p."title", p."version_number" FROM "published_package" p'
+            ' WHERE EXISTS (SELECT 1 FROM json_each(p."observation_tags") t WHERE t.value = ?)'
+            ' ORDER BY p."title", p."version_number", p."id"',
+            (str(field),),
+        )
+        return [PackageReading(name=" ".join((str(title), str(number)))) for title, number in rows]
 
     def next_version_number(
         self, earlier_package: PublishedPackageId | None, design: SamplingDesign | None

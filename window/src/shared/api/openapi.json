@@ -37173,8 +37173,15 @@
         "description": "Holds one observation field list item, an item of what list_observation_fields returns.",
         "properties": {
           "current_values": {
-            "title": "Current Values",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Values"
           },
           "field": {
             "format": "uuid",
@@ -37190,8 +37197,15 @@
             "type": "string"
           },
           "retired_values": {
-            "title": "Retired Values",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retired Values"
           }
         },
         "required": [

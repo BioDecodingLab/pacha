@@ -2970,8 +2970,17 @@ class MediaService:
         Returns:
             Each field of the result and the data it comes from:
             name: the name of the place (C39.name).
+
+        Raises:
+            shared_kernel.errors.UnknownIdentifierError: No act blanked an answer of the field,
+                against P2.
         """
-        raise NotImplementedError
+        # The local API lets only a coordinator call it, so the query reads no role (QA-5).
+        del coordinator
+        blanked_at = self._ports.queries.get_blanking_time(field)
+        with self._own.bound():
+            places = self._find_places_run_before(blanked_at)
+        return sorted(place.name for place in places)
 
     def list_backups_kept(self, coordinator: PersonId, person: PersonId) -> list[BackupHeld]:
         """Lists the backup places that the person keeps.
@@ -6244,19 +6253,21 @@ class MediaService:
         return {place for place in self._find_places() if place.keeper == person}
 
     def _find_places_run_before(self, erased_at: dt.datetime) -> set[BackupPlace]:
-        """Read the places that may still hold a text erased at this time (D-958).
+        """Read the places that may still hold what an act removed at this time (D-953, D-958).
 
-        A place whose last run is older than the erasure, or that no run has written to, still
-        lists the text as not cleaned. Read it inside ``own.bound()``.
+        The act erased a message's text or blanked the answers of a field. A place whose last run
+        is older than the act, or that no run has written to, counts as not cleaned. Read it
+        inside ``own.bound()``.
 
         Steps that call it: list_backups_not_cleaned 3 and list_backups_holding_field_answers 3.
 
         Args:
-            erased_at: When the coordinator erased the text.
+            erased_at: When the text was erased or the answers were blanked.
 
         Returns:
             The places.
         """
+        # A place that never ran counts too, since the contract of both callers selects it.
         return {
             place
             for place in self._find_places()

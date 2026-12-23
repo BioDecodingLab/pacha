@@ -82,7 +82,7 @@ The texts state 150 training crops, 1 000 photos, 50 tracks and 3 stations. The 
 
 ## Names the screen cannot read yet
 
-The core does not yet answer `list_observation_fields`, `get_observation_field` or `list_target_fields`. Until it does, the screen says that this part is not built, offers no field and generates no version. The list of versions still shows, with its categories unnamed.
+The core does not yet answer `list_target_fields`. Until it does, the screen of an ML practitioner who is no coordinator says that this part is not built, offers no field and generates no version. Her list of versions still shows, with its categories unnamed.
 
 The local API also gives the screen no name for the following, so the screen uses neutral words:
 

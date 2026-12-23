@@ -43,7 +43,7 @@ The screen is `ConsensusRuleScreen` (`window/src/renderer/screens/consensus-rule
 
 The button «Calibrar con las respuestas de expertos» and the card «Confiabilidad aprendida» belong to the [calibration](calibration.md), which shares this page.
 
-The core does not yet answer `list_observation_fields` and `get_observation_field`, which [task Q-A9](https://github.com/BioDecodingLab/pacha/issues/197) builds. Until then each list that needs a name says «Esta parte de PACHA todavía no está construida.», and the other parameters stay usable. The screen sends back unchanged what she cannot see.
+When the screen cannot read the names of the species and the fields, each list that needs a name says why, and the other parameters stay usable. The screen sends back unchanged what she cannot see.
 
 The call that shows the answers depends on her roles. An expert calls `open_field_answers` with every row of the field, which [`FieldView`](../design/annotation.md) names. A coordinator without the expert's role calls `open_sequence_answers`, which closes her own answers ([D-744](../decisions.md#phase-2-requirements-september-to-november-2026), [D-1018](../decisions.md#phase-2-requirements-september-to-november-2026)).
 

@@ -151,6 +151,7 @@ from pacha.annotation.domain import (
     FieldHolders,
     FieldOfASequence,
     FieldReliability,
+    FieldSurroundings,
     GroupReliability,
     HeldField,
     Individual,
@@ -253,6 +254,7 @@ from pacha.annotation.escalation_reads import EscalationReads
 from pacha.annotation.escalation_records import fields_handed_on, held_fields
 from pacha.annotation.field_changes import FieldChange
 from pacha.annotation.field_deletions import refuse_deleting_field, refuse_deleting_value
+from pacha.annotation.field_queries import FieldQueryReads
 from pacha.annotation.field_reads import FieldReads
 from pacha.annotation.field_restrictions import (
     refuse_changing_readers,
@@ -262,7 +264,9 @@ from pacha.annotation.field_restrictions import (
 from pacha.annotation.field_rules import (
     GroupKey,
     GroupName,
+    dependency_circle,
     level_for,
+    names_of,
     refuse_unfit_draft,
     repeated_value_name,
     wording_of,
@@ -296,6 +300,7 @@ from pacha.annotation.ports import (
     BackupPort,
     BatchLimits,
     ConsultReads,
+    FieldUses,
     LocalStore,
     LocalWorkStore,
     LockHeartbeats,
@@ -1215,6 +1220,7 @@ class Annotation:
         time_limits: TimeLimitReads | None = None,
         backups: BackupPort | None = None,
         experts: ExpertsInForce | None = None,
+        field_uses: FieldUses | None = None,
     ) -> None:
         """Wire the service to the module's file and to the outside services it uses.
 
@@ -1249,6 +1255,8 @@ class Annotation:
             backups: The backups, which a coordinator's erasure of a message's text tells.
             experts: Reads the experts on hand when an answer arrived, with which a read of a
                 waiting undoing waives an absent expert, as the subscriber does (D-273).
+            field_uses: The other modules' uses of a field, which the warning before a
+                restriction (UC-43 E8) and the count of proposals (UC-43 E2) read.
         """
         self._own = own
         self._outbox = outbox
@@ -1266,6 +1274,7 @@ class Annotation:
         self._time_limits = time_limits
         self._backups = backups
         self._experts = experts
+        self._field_uses = field_uses
         # The record of the field's version that each person read last, so that
         # update_observation_field can tell that someone else saved the field since (UC-43 E4).
         # The contract gives the operation no argument that carries the version, so the service
@@ -1276,11 +1285,19 @@ class Annotation:
         # after add_field_values. The refused rows exist on the computer that read the table
         # alone, so no record carries them, and the core keeps them in memory (UC-43 V2.2, E1.2).
         self._last_imports: dict[tuple[PersonId, ObservationFieldId], ValueImport] = {}
+        # The last split or merge and the last deletions of each person, which the screen reads
+        # right after. No record names its author's act as a whole, and the arrival of a
+        # deletion drops the rows that named what it removed, so the core keeps both in memory
+        # (UC-43 V3.2, main-delete.2).
+        self._last_changes: dict[tuple[PersonId, ObservationFieldId], ValueChange] = {}
+        self._removals: dict[
+            tuple[PersonId, ObservationFieldId, FieldValueId | None], RemovalSummary
+        ] = {}
 
     def _note_field_read(self, member: PersonId, field: ObservationFieldId) -> RecordId:
         """Remember the version of a field that a person sees, and give it.
 
-        The task of ``get_observation_field`` calls it when a person opens a field, and
+        The page of a field calls it when a person opens the field, and
         ``update_observation_field`` calls it after her own change, so that her next change
         compares with what she saw (UC-43 E4).
 
@@ -2414,8 +2431,15 @@ class Annotation:
             Each field of the result and the data it comes from:
             count: the number of proposals (C113) on a_field that name the value, or that the
                 current model of the field made when no value is given (A210).
+
+        Raises:
+            shared_kernel.errors.InvalidInputError: The field's mark does not admit her (D-955).
         """
-        raise NotImplementedError
+        a_field = self._find_observation_field(field)
+        self._refuse_hidden(member, a_field)
+        uses = self._need(self._field_uses, "the other modules' uses of a field")
+        proposals = FieldQueryReads(self._own.connection).proposals_naming(field, value)
+        return sum(count for model, count in proposals.items() if uses.is_current_for(model, field))
 
     def count_sequences_left(self, holder: PersonId, assignment: AssignmentId) -> int:
         """Counts the sequences of the assignment that the holder has not answered yet.
@@ -2805,6 +2829,14 @@ class Annotation:
         now = self._clock.now()
         deletion = a_field.remove_value(value, made_at=now)
         self._outbox.append(self._version_record(deletion, member, now))
+        named = next(each for each in a_field.values if each.id == value)
+        # A value's deletion leaves no batch, which asks the field and never one value.
+        self._removals[(member, field, value)] = RemovalSummary(
+            removed_field=None,
+            removed_value=named.name.original,
+            open_batches_left=(),
+            sequences_judged_again=0,
+        )
 
     def delete_individual(self, expert: PersonId, individual: IndividualId) -> None:
         """Deletes an individual that no sighting and no answer that still counts names.
@@ -2884,7 +2916,15 @@ class Annotation:
         a_field = self._find_observation_field(field)
         refuse_deleting_field(a_field, FieldReads(self._own.connection))
         now = self._clock.now()
+        # The batches are read before the deletion is written, while they still ask the field.
+        batches = FieldQueryReads(self._own.connection).asking_batches(field)
         self._outbox.append(self._version_record(a_field.destroy(made_at=now), member, now))
+        self._removals[(member, field, None)] = RemovalSummary(
+            removed_field=a_field.name.original,
+            removed_value=None,
+            open_batches_left=tuple(code for code, _ in batches),
+            sequences_judged_again=sum(count for _, count in batches),
+        )
 
     def discard_assignment_answers(
         self,
@@ -3872,7 +3912,10 @@ class Annotation:
         )
 
     def get_answers_to_move(
-        self, coordinator: PersonId, field: ObservationFieldId, readers: FieldReaders | None
+        self,
+        coordinator: PersonId,  # noqa: ARG002  # pylint: disable=unused-argument  # The catalog fixes the parameters (S1 of D-1061).
+        field: ObservationFieldId,
+        readers: FieldReaders | None,
     ) -> AnswersToMove:
         """Returns the answers that a change of readers would move.
 
@@ -3894,7 +3937,9 @@ class Annotation:
             answers: the answers to the field that the new readers place in another folder (D-955).
             to: the readers given, or every member when she lifts the mark.
         """
-        raise NotImplementedError
+        a_field = self._find_observation_field(field)
+        new_readers = FieldReaders.EVERY_MEMBER if readers is None else readers
+        return AnswersToMove(answers=a_field.count_answers_to_move(new_readers), to=new_readers)
 
     def get_assignment(self, holder: PersonId, assignment: AssignmentId) -> AssignmentSummary:
         """Returns the assignment with its batch, state and sequences left.
@@ -4738,16 +4783,27 @@ class Annotation:
                 C42.shownFirst), each with its name and definition.
 
         Raises:
-            NameAlreadyHeld: Another field, or another value of the field, holds a new name; retired
-                ones count (UC-43 E1, I-72).
+            NameAlreadyHeld: Another field, or another value of the field, holds a new name;
+                retired ones count (UC-43 E1, I-72).
             DependencyCircle: The new dependencies make the field depend on itself (UC-43 E9,
                 D-805).
             FieldHasCurrentDependents: The changes retire the field while other current fields
                 depend on it (UC-43 E11).
             FieldChangedMeanwhile: Someone else changed the field after the version she read (UC-43
                 E4).
+            shared_kernel.errors.InvalidInputError: The field's mark does not admit her (D-955).
         """
-        raise NotImplementedError
+        a_field = self._find_observation_field(field)
+        self._refuse_hidden(member, a_field)
+        reads = FieldReads(self._own.connection)
+        change = FieldChange.of(a_field, changes)
+        change.refuse_held_names(reads)
+        change.refuse_circle(reads)
+        change.refuse_current_dependents(reads)
+        self._refuse_changed_meanwhile(member, a_field)
+        # The versions are made to be shown and never signed, so nothing is written.
+        versions = change.versions(self._clock.now())
+        return a_field.as_asked(change.name, versions.values)
 
     def get_field_disagreements(
         self,
@@ -5527,8 +5583,39 @@ class Annotation:
                 holds it (C41.name).
             value: the name of the value that holds it (C42.name); empty when a field holds it.
             retired: whether the holder is retired (C41.retired, C42.retired).
+
+        Raises:
+            shared_kernel.errors.InvalidInputError: She works on a field whose mark does not admit
+                her (D-955).
+            shared_kernel.errors.UnknownIdentifierError: No field, value or species holds the name.
         """
-        raise NotImplementedError
+        worked_on = None if field is None else self._find_observation_field(field)
+        if worked_on is not None:
+            self._refuse_hidden(member, worked_on)
+        reads = FieldReads(self._own.connection)
+        wording = wording_of(name, InterfaceLanguage.SPANISH, ())
+        names = names_of(wording)
+        found = self._find_holder(wording, field)
+        if found is not None:
+            candidates: tuple[ObservationField, ...] = (found,)
+        elif worked_on is not None:
+            candidates = (worked_on,)
+        else:
+            # A new field clashes with field names alone, so a value found for it is one that
+            # she may see (D-955).
+            roles = self._roles_of(member)
+            candidates = tuple(
+                each for each in reads.all_fields() if may_answer(each.readers, roles)
+            )
+        for each in candidates:
+            scientific = {
+                value: taxon.scientific_name for value, taxon in reads.taxa_of(each.id).items()
+            }
+            holder = each.holder_of(names, worked_on=field, scientific_names=scientific)
+            if holder is not None:
+                return holder
+        message = f"no field, value or species holds the name «{name}»"
+        raise UnknownIdentifierError(message)
 
     def get_next_animal_to_identify(self, member: PersonId) -> AnimalToIdentify | None:
         """Returns the next animal track that waits for an individual answer.
@@ -5729,7 +5816,8 @@ class Annotation:
             readers: a_field.readers (C41.readers); empty when hidden.
             values: each value of a_field.values (A65) as a FieldValueView; none when hidden.
         """
-        raise NotImplementedError
+        a_field = self._find_observation_field(field)
+        return self._describe_field(member, a_field)
 
     def get_observation_field_by_name(self, member: PersonId, name: str) -> ObservationFieldView:
         """Returns the observation field that carries the name.
@@ -5767,8 +5855,15 @@ class Annotation:
             fixed: a_field.fixed (C41.fixed).
             readers: a_field.readers (C41.readers); empty when hidden.
             values: each value of a_field.values (A65) as a FieldValueView; none when hidden.
+
+        Raises:
+            shared_kernel.errors.UnknownIdentifierError: No observation field carries the name.
         """
-        raise NotImplementedError
+        found = self._find_field_by_name(wording_of(name, InterfaceLanguage.SPANISH, ()))
+        if found is None:
+            message = f"no observation field carries the name «{name}»"
+            raise UnknownIdentifierError(message)
+        return self._describe_field(member, found)
 
     def get_offer_counts(self, annotator: PersonId) -> OfferCounts:
         """Counts the offered batches that match each filter the annotator can pick.
@@ -6056,8 +6151,16 @@ class Annotation:
             open_batches_left: the codes (C7.code) of the open annotation batches that asked the
                 field.
             sequences_judged_again: the number of sequences (A6) of those batches.
+
+        Raises:
+            shared_kernel.errors.InvalidInputError: The field's mark does not admit her (D-955).
+            shared_kernel.errors.UnknownIdentifierError: She deleted no such field or value since
+                this core started.
         """
-        raise NotImplementedError
+        a_field = FieldReads(self._own.connection).find(field)
+        if value is not None and a_field is not None:
+            self._refuse_hidden(member, a_field)
+        return self._find_removal(member, field, value)
 
     def get_reopened_fields_reminder(self, coordinator: PersonId) -> ReopenedFieldsReminder | None:
         """Returns the reminder that fields reopened and need a batch.
@@ -6102,7 +6205,9 @@ class Annotation:
         )
 
     def get_restriction_impact(
-        self, coordinator: PersonId, field: ObservationFieldId
+        self,
+        coordinator: PersonId,  # noqa: ARG002  # pylint: disable=unused-argument  # The catalog fixes the parameters (S1 of D-1061).
+        field: ObservationFieldId,
     ) -> RestrictionImpact:
         """Returns what restricting the field would change for readers and for the rule.
 
@@ -6123,7 +6228,13 @@ class Annotation:
             packages: the names of the packages that carry the field as observation tags (A229, BC6
                 view).
         """
-        raise NotImplementedError
+        a_field = self._find_observation_field(field)
+        uses = self._need(self._field_uses, "the other modules' uses of a field")
+        return RestrictionImpact(
+            answers=a_field.count_answers(),
+            dataset_versions=uses.versions_carrying(field),
+            packages=uses.packages_carrying(field),
+        )
 
     def get_return_warning(
         self, coordinator: PersonId, target: CalibrationId | None
@@ -6805,8 +6916,25 @@ class Annotation:
             old_values: the retired values of the change (A198, C42.retired), each as a
                 FieldValueView.
             new_values: the values that replace them (A198), each as a FieldValueView.
+
+        Raises:
+            shared_kernel.errors.InvalidInputError: The field's mark does not admit her (D-955).
+            shared_kernel.errors.UnknownIdentifierError: She split or merged nothing on the field
+                since this core started.
         """
-        raise NotImplementedError
+        a_field = self._find_observation_field(field)
+        self._refuse_hidden(member, a_field)
+        change = self._find_last_change(member, field)
+        around = self._surroundings_of(a_field)
+        return change.summarise(
+            {
+                each.id: each.to_view(
+                    earlier_names=around.earlier_names.get(each.id, ()),
+                    scientific_name=around.scientific_names.get(each.id),
+                )
+                for each in a_field.values
+            }
+        )
 
     def get_value_import_result(
         self, member: PersonId, field: ObservationFieldId
@@ -6832,8 +6960,19 @@ class Annotation:
                 (UC-43 E1.2).
             threat_proposals: the threat categories proposed for the species added (C45, A69), with
                 the scientific name (C43.scientificName).
+
+        Raises:
+            shared_kernel.errors.InvalidInputError: The field's mark does not admit her (D-955).
+            shared_kernel.errors.UnknownIdentifierError: She added no list or table to the field
+                since this core started.
         """
-        raise NotImplementedError
+        a_field = self._find_observation_field(field)
+        self._refuse_hidden(member, a_field)
+        an_import = self._find_last_import(member, field)
+        return an_import.summarise(
+            {each.id: each.name.original for each in a_field.values},
+            FieldQueryReads(self._own.connection).threat_proposals(an_import.proposals),
+        )
 
     def get_what_to_start(self, member: PersonId) -> WhatToStart:
         """Returns the batches on offer and the one PACHA recommends.
@@ -8066,7 +8205,10 @@ class Annotation:
         return [self._summarise_batch(batch) for batch in self._find_batches_made_under(lock)]
 
     def list_dependency_circle(
-        self, member: PersonId, field: ObservationFieldId, depends_on: set[ObservationFieldId]
+        self,
+        member: PersonId,  # noqa: ARG002  # pylint: disable=unused-argument  # The catalog fixes the parameters (S1 of D-1061).
+        field: ObservationFieldId,
+        depends_on: set[ObservationFieldId],
     ) -> list[str]:
         """Lists the names of the fields that would form a circle with the new dependency.
 
@@ -8085,9 +8227,18 @@ class Annotation:
             names: the names (C41.name) of the fields on the chain from the field back to itself
                 through A66.
         """
-        raise NotImplementedError
+        self._find_observation_field(field)
+        reads = FieldReads(self._own.connection)
+        circle = dependency_circle(field, depends_on, reads.dependencies())
+        if circle is None:
+            return []
+        return [self._find_observation_field(each).name.original for each in circle]
 
-    def list_dependent_fields(self, member: PersonId, field: ObservationFieldId) -> list[str]:
+    def list_dependent_fields(
+        self,
+        member: PersonId,  # noqa: ARG002  # pylint: disable=unused-argument  # The catalog fixes the parameters (S1 of D-1061).
+        field: ObservationFieldId,
+    ) -> list[str]:
         """Lists the names of the fields that depend on the field.
 
         Only current fields count. Use-case steps: UC-43 E11.1, UC-43 E12.1.
@@ -8103,7 +8254,9 @@ class Annotation:
             names: the names (C41.name) of the fields that are not retired and depend on the field
                 (A66).
         """
-        raise NotImplementedError
+        self._find_observation_field(field)
+        dependents = FieldReads(self._own.connection).current_dependents(field)
+        return sorted((each.name.original for each in dependents), key=normal_wording)
 
     def list_escalation_candidates(
         self, member: PersonId, fields_of_a_sequence: set[FieldOfASequenceId]
@@ -8810,7 +8963,12 @@ class Annotation:
             current_values: the values of f (A65) that are not retired (C42.retired).
             retired_values: the values of f (A65) that are retired (C42.retired).
         """
-        raise NotImplementedError
+        roles = self._roles_of(member)
+        listed = sorted(
+            self._find_observation_fields(),
+            key=lambda each: (normal_wording(each.name.original), str(each.id)),
+        )
+        return [each.summarise(hidden=not may_answer(each.readers, roles)) for each in listed]
 
     def list_offered_batches(
         self,
@@ -11735,10 +11893,7 @@ class Annotation:
         change.refuse_held_names(reads)
         change.refuse_circle(reads)
         change.refuse_current_dependents(reads)
-        read = self._fields_read.get((member, field))
-        if read is not None and a_field.has_changed_since(read):
-            message = f"the field «{a_field.name.original}» changed after the version she read"
-            raise FieldChangedMeanwhile(message)
+        self._refuse_changed_meanwhile(member, a_field)
         now = self._clock.now()
         versions = change.versions(now)
         records = [self._version_record(each, member, now) for each in versions.in_record_order()]
@@ -16067,12 +16222,12 @@ class Annotation:
         """
         raise NotImplementedError
 
-    def _find_observation_fields(self) -> set[ObservationField]:
+    def _find_observation_fields(self) -> tuple[ObservationField, ...]:
         """Basic query: returns stored data and changes nothing.
 
         Steps that call it: list_askable_fields 2 and list_observation_fields 2.
         """
-        raise NotImplementedError
+        return FieldReads(self._own.connection).all_fields()
 
     def _find_holder(
         self, name: MultilingualText, field: ObservationFieldId | None
@@ -16291,6 +16446,10 @@ class Annotation:
                 for each in a_rule.add_species_settings(values, replaced, made_at=now)
             )
         self._outbox.append(*records)
+        self._last_changes[(member, field)] = ValueChange(
+            replaced_values=frozenset(replaced),
+            replacing_values=frozenset(each.id for each in values),
+        )
 
     def _find_held_names(self, names: set[str], field: ObservationFieldId) -> set[str]:
         """Derived query: computes its answer from stored data and changes nothing.
@@ -17448,33 +17607,12 @@ class Annotation:
             for identifier, set_by in rows
         }
 
-    def _find_field_by_name(self, name: MultilingualText) -> ObservationField:
+    def _find_field_by_name(self, name: MultilingualText) -> ObservationField | None:
         """Basic query: returns stored data and changes nothing.
 
         Steps that call it: get_observation_field_by_name 2.
         """
-        raise NotImplementedError
-
-    def _find_proposals(self, field: ObservationFieldId, value: FieldValueId) -> set[Proposal]:
-        """Derived query: computes its answer from stored data and changes nothing.
-
-        Steps that call it: count_proposals_naming 2.
-        """
-        raise NotImplementedError
-
-    def _find_removal(self, field: ObservationFieldId, value: FieldValueId) -> RemovalRecord:
-        """Basic query: returns stored data and changes nothing.
-
-        Steps that call it: get_removal_summary 2.
-        """
-        raise NotImplementedError
-
-    def _find_last_change(self, member: PersonId, field: ObservationFieldId) -> ValueChange:
-        """Basic query: returns stored data and changes nothing.
-
-        Steps that call it: get_value_change_result 2.
-        """
-        raise NotImplementedError
+        return FieldReads(self._own.connection).find_holder(name, None)
 
     def _find_last_import(self, member: PersonId, field: ObservationFieldId) -> ValueImport:
         """Give the last table that a person gave a field, from the service's memory.
@@ -17494,13 +17632,13 @@ class Annotation:
             proposals made.
 
         Raises:
-            ValueError: She added no list or table to the field since this core started, which
-                breaks P3 of get_value_import_result.
+            UnknownIdentifierError: She added no list or table to the field since this core
+                started, which breaks P3 of get_value_import_result.
         """
         found = self._last_imports.get((member, field))
         if found is None:
-            message = f"{member} added no list or table to the field {field} since the core started"
-            raise ValueError(message)
+            message = f"she added no list or table to the field {field} since the core started"
+            raise UnknownIdentifierError(message)
         return found
 
     def _next_code(self, species: SpeciesId) -> str:
@@ -17755,6 +17893,91 @@ class Annotation:
         Steps that call it: get_field_disagreements 5.
         """
         raise NotImplementedError
+
+    def _roles_of(self, member: PersonId) -> frozenset[Role]:
+        """Give the roles that a person holds now, which decide the restricted fields she sees."""
+        return self._need(self._people, "the people view").get_person(member).roles_in_force
+
+    def _refuse_hidden(self, member: PersonId, a_field: ObservationField) -> None:
+        """Refuse to show the values of a restricted field to a person its mark does not admit.
+
+        The screen shows such a field as hidden, so only a call that comes round it arrives here
+        (UC-43 pre, D-955).
+
+        Raises:
+            InvalidInputError: The field's mark does not admit her.
+        """
+        if not may_answer(a_field.readers, self._roles_of(member)):
+            message = "the field is restricted, and its mark does not admit this person"
+            raise InvalidInputError(_FIELD_INPUT, message)
+
+    def _refuse_changed_meanwhile(self, member: PersonId, a_field: ObservationField) -> None:
+        """Refuse a change over a field that someone saved after she read it (UC-43 E4).
+
+        Raises:
+            FieldChangedMeanwhile: The version in force is not the one she read.
+        """
+        read = self._fields_read.get((member, a_field.id))
+        if read is not None and a_field.has_changed_since(read):
+            message = f"the field «{a_field.name.original}» changed after the version she read"
+            raise FieldChangedMeanwhile(message)
+
+    def _surroundings_of(self, a_field: ObservationField) -> FieldSurroundings:
+        """Read what a field's page shows that the field itself does not hold."""
+        reads = FieldReads(self._own.connection)
+        queries = FieldQueryReads(self._own.connection)
+        number = isinstance(a_field, NumberField)
+        return FieldSurroundings(
+            depends_on=tuple(
+                found.name.original
+                for each in a_field.depends_on
+                if (found := reads.find(each)) is not None
+            ),
+            number_range=self._range_in_force(a_field.id) if number else None,
+            tolerance=queries.tolerance_in_force(a_field.id) if number else None,
+            earlier_names=queries.earlier_names(a_field.values),
+            scientific_names={
+                value: taxon.scientific_name for value, taxon in reads.taxa_of(a_field.id).items()
+            },
+        )
+
+    def _describe_field(self, member: PersonId, a_field: ObservationField) -> ObservationFieldView:
+        """Give a field's page to a person and remember the version that she saw (UC-43 E4)."""
+        self._note_field_read(member, a_field.id)
+        hid = not may_answer(a_field.readers, self._roles_of(member))
+        return a_field.describe(hid=hid, around=self._surroundings_of(a_field))
+
+    def _find_removal(
+        self, member: PersonId, field: ObservationFieldId, value: FieldValueId | None
+    ) -> RemovalSummary:
+        """Give what her last deletion of a field or value removed.
+
+        Steps that call it: get_removal_summary 2.
+
+        Raises:
+            UnknownIdentifierError: She deleted no such field or value since this core started,
+                which breaks P2 or P3 of get_removal_summary.
+        """
+        found = self._removals.get((member, field, value))
+        if found is None:
+            message = f"no record of a removal from the field {field} is at hand"
+            raise UnknownIdentifierError(message)
+        return found
+
+    def _find_last_change(self, member: PersonId, field: ObservationFieldId) -> ValueChange:
+        """Give the last split or merge that a person saved on a field.
+
+        Steps that call it: get_value_change_result 2.
+
+        Raises:
+            UnknownIdentifierError: She split or merged nothing on the field since this core
+                started, which breaks P3 of get_value_change_result.
+        """
+        found = self._last_changes.get((member, field))
+        if found is None:
+            message = f"no split or merge of the field {field} is at hand"
+            raise UnknownIdentifierError(message)
+        return found
 
     def _find_observation_field(self, field: ObservationFieldId) -> ObservationField:
         """Basic query: returns stored data and changes nothing.

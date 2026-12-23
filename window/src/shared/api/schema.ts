@@ -30342,7 +30342,7 @@ export interface components {
          */
         ObservationFieldListItem: {
             /** Current Values */
-            current_values: number;
+            current_values: number | null;
             /**
              * Field
              * Format: uuid
@@ -30353,7 +30353,7 @@ export interface components {
             /** Name */
             name: string;
             /** Retired Values */
-            retired_values: number;
+            retired_values: number | null;
         };
         /**
          * ObservationFieldView

@@ -65,6 +65,7 @@ from pacha.shared_kernel.identifiers import (
     DeploymentId,
     FieldOfASequenceId,
     MessageId,
+    ModelId,
     ObservationFieldId,
     ObservationId,
     PartitionLockId,
@@ -599,6 +600,33 @@ class FakeBackups(BackupPort):
 
 
 @dataclass
+class FakeFieldUses:
+    """Serves FieldUses from what a test says the other modules hold of each field.
+
+    Attributes:
+        current_models: The fields that each model in use fills.
+        versions: The names of the dataset versions that carry each field.
+        packages: The names of the packages that carry each field.
+    """
+
+    current_models: dict[ModelId, set[ObservationFieldId]] = field(default_factory=dict)
+    versions: dict[ObservationFieldId, tuple[str, ...]] = field(default_factory=dict)
+    packages: dict[ObservationFieldId, tuple[str, ...]] = field(default_factory=dict)
+
+    def is_current_for(self, model: ModelId, field: ObservationFieldId) -> bool:
+        """Tell whether the test says that the model fills the field now."""
+        return field in self.current_models.get(model, set())
+
+    def versions_carrying(self, field: ObservationFieldId) -> tuple[str, ...]:
+        """Give the dataset versions that the test gave the field."""
+        return self.versions.get(field, ())
+
+    def packages_carrying(self, field: ObservationFieldId) -> tuple[str, ...]:
+        """Give the packages that the test gave the field."""
+        return self.packages.get(field, ())
+
+
+@dataclass
 class FakeLimits(BatchLimits):
     """Fakes the consensus rule's limit of people for each batch.
 
@@ -736,6 +764,7 @@ class PartitionWorld:  # pylint: disable=too-many-instance-attributes  # One mod
     counts_places: bool = False
     time_limits: FakeTimeLimits = field(default_factory=FakeTimeLimits)
     experts: ExpertsInForce | None = None
+    field_uses: FakeFieldUses = field(default_factory=FakeFieldUses)
     coordinators: CoordinatorsInForce | None = None
     minutes: int = 0
     service: Annotation = field(init=False)
@@ -796,6 +825,7 @@ class PartitionWorld:  # pylint: disable=too-many-instance-attributes  # One mod
             limits=self.limits_in_use(),
             time_limits=self.time_limits,
             backups=self.backups,
+            field_uses=self.field_uses,
         )
 
     @classmethod

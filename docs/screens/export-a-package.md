@@ -104,7 +104,7 @@ The following table lists where the screen departs from the Figma, with each rea
 The following points wait for work outside this screen:
 
 - **The count of the files that show people ([UC-11](../use-cases/UC-11.md) E2).** `get_export_preview` gives no count of the files that a package with people will hold. The dialog names the mark «interno: personas» and leaves the number out, so the contract of the preview needs that count.
-- **The names of the fields written as tags.** [UC-11](../use-cases/UC-11.md) step 2 and frame 58:5621 name them, and the preview gives only their identifiers. `list_observation_fields` will give each name once the core builds it.
+- **The names of the fields written as tags.** [UC-11](../use-cases/UC-11.md) step 2 and frame 58:5621 name them, and the preview gives only their identifiers. `list_observation_fields` gives each name, and the screen does not call it yet.
 - **The package for publication, the version and the inputs for R.** W7b adds the switch «Es para publicar», the species list, the version and the lift of the mark not public. W7c adds the tab «Entradas para R», E1, E5 and E6.
 - **A folder chooser and «Abrir la carpeta».** The bridge of the window needs two calls, one that opens a native chooser and one that shows a folder in the system's file manager.
 - **The words of the core.** The core writes the cause of each problem in English, and the screen shows it as given beside the kind in Spanish. A task of the core may give each problem a key that the window words, as the surveys do.

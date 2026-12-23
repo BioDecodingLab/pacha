@@ -503,6 +503,21 @@ class FieldRows:
         rows = self._connection.execute(_VERSIONS_OF, (str(entity),)).fetchall()
         return _chain_of_rows(rows, arrived_only=arrived_only, waiting_deletion=waiting_deletion)
 
+    def founding_name(self, value: FieldValue) -> MultilingualText:
+        """Give the name that the founding of the organisation gave a value of a default field.
+
+        Args:
+            value: A value that PACHA gave (``field_rules.is_given``), whose position is its
+                place in the default list of its field.
+
+        Returns:
+            The name that PACHA ships for that place.
+        """
+        ((column,),) = self._connection.execute(
+            "SELECT camtrap_column FROM observation_field WHERE id = ?", (str(value.field),)
+        ).fetchall()
+        return _GIVEN_BY_COLUMN[str(column)].values[value.position].name
+
     def heads(
         self,
         record_types: tuple[str, ...],

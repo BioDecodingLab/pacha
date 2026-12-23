@@ -151,8 +151,6 @@ The following points stay open, and each one is reopenable ([D-1114](../decision
 
 - The core cuts no prioritised set. The screen offers the set only when
   `get_latest_prioritised_set` answers, which today it does for experts only.
-- The core has not built `list_observation_fields` yet, so the screen cannot
-  name the fields to ask.
 - The core applies no filter by species or type, by field state or by
   difficulty. The screen then shows the core's refusal in plain words.
 - `list_askable_fields` answers `Restricted` both for a restricted field and for

@@ -178,7 +178,7 @@ export const Reject: Story = {
   },
 };
 
-/** The core does not build the reads of the names yet. */
+/** A core that refuses the reads of the names as not built. */
 export const NamesNotBuilt: Story = {
   args: { api: core().answer('/annotation/list_observation_fields', refused(501)) },
   play: async ({ canvasElement }) => {

@@ -32,6 +32,7 @@ from pacha.shared_kernel.identifiers import (
 )
 from pacha.shared_kernel.views import (
     BatchView,
+    BlankingView,
     DatasetVersion,
     DatasetVersionView,
     DeploymentView,
@@ -169,6 +170,7 @@ def _adapter(
         versions or _Versions(),
         runs or _Runs(),
         MessageView(_UNUSED),
+        BlankingView(_UNUSED, _UNUSED),
     )
 
 

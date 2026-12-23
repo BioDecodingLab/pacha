@@ -155,6 +155,19 @@ class FieldReads:
                 return self._read(row)
         return None
 
+    def all_fields(self) -> tuple[ObservationField, ...]:
+        """Read every field of the organisation that no deletion took, retired ones included.
+
+        Returns:
+            The fields in the order of their identifiers (UC-43 Listing).
+        """
+        rows = self._connection.execute(_ALL).fetchall()
+        return tuple(
+            self._read(row)
+            for row in rows
+            if not self._rows.is_deleted(uuid.UUID(str(row[0])), waiting=True)
+        )
+
     def dependencies(self) -> dict[ObservationFieldId, frozenset[ObservationFieldId]]:
         """Give what every field depends on now, for the walk that looks for a circle (I-14).
 

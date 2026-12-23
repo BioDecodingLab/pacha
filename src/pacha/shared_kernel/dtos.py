@@ -6136,8 +6136,8 @@ class ObservationFieldListItem(FrozenModel):
     field: ObservationFieldId
     name: str
     hidden: bool
-    current_values: int
-    retired_values: int
+    current_values: int | None
+    retired_values: int | None
 
 
 class ObservationFieldView(FrozenModel):

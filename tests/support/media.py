@@ -45,6 +45,7 @@ from pacha.shared_kernel.identifiers import (
     FieldOfASequenceId,
     MediaId,
     MessageId,
+    ObservationFieldId,
     PersonId,
     SequenceId,
     SurveyId,
@@ -484,6 +485,7 @@ class FakeQueryViews:  # pylint: disable=too-many-instance-attributes  # One ans
         versions: The names of the dataset versions that reference any file.
         erasures: When a coordinator erased the text of each message.
         runs: The names of the runs that read any file here.
+        blanking_times: When the last act blanked answers of each field.
         asked: What the last freeing preview asked of each read, by read.
     """
 
@@ -498,6 +500,7 @@ class FakeQueryViews:  # pylint: disable=too-many-instance-attributes  # One ans
     batches_here: tuple[BatchCode, ...] = ()
     versions: tuple[str, ...] = ()
     runs: tuple[str, ...] = ()
+    blanking_times: dict[ObservationFieldId, dt.datetime] = dataclasses.field(default_factory=dict)
     asked: dict[str, object] = dataclasses.field(default_factory=dict)
     erasures: dict[MessageId, dt.datetime] = dataclasses.field(default_factory=dict)
 
@@ -507,6 +510,13 @@ class FakeQueryViews:  # pylint: disable=too-many-instance-attributes  # One ans
             error = f"no coordinator erased the text of message {message}"
             raise UnknownIdentifierError(error)
         return self.erasures[message]
+
+    def get_blanking_time(self, field: ObservationFieldId) -> dt.datetime:
+        """Give the time that the test gave the field, or refuse a field with no blanked answer."""
+        if field not in self.blanking_times:
+            message = f"no act blanked an answer of the field {field}"
+            raise UnknownIdentifierError(message)
+        return self.blanking_times[field]
 
     def sequence_of_field(self, field: FieldOfASequenceId) -> SequenceId:
         """Give the sequence that the test gave the field."""

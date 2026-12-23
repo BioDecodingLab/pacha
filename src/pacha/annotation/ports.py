@@ -36,6 +36,7 @@ from pacha.shared_kernel.identifiers import (
     MediaId,
     MessageId,
     ModelId,
+    ObservationFieldId,
     ObservationId,
     OrganisationId,
     PartitionLockId,
@@ -871,4 +872,50 @@ class BatchLimits(Protocol):
 
         Returns:
             The number, those people included, or None when no limit is known for the batch.
+        """
+
+
+class FieldUses(Protocol):
+    """Reads what other modules hold of a field: the model in use and what carries the field.
+
+    UC-43's warnings count the proposals of the model in use and name the dataset versions and
+    packages that hold a field's values. Models and datasets and Publication and analysis own
+    those data, so an adapter over their read-only views serves this port (D-1038, D-1057).
+    """
+
+    def is_current_for(self, model: ModelId, field: ObservationFieldId) -> bool:
+        """Tell whether a model is the one in use for a field (D-852).
+
+        Steps that call it: count_proposals_naming 3.
+
+        Args:
+            model: The model that made a proposal.
+            field: The observation field.
+
+        Returns:
+            True when the model is the field's current model.
+        """
+
+    def versions_carrying(self, field: ObservationFieldId) -> tuple[str, ...]:
+        """Name the dataset versions that carry a field.
+
+        Steps that call it: get_restriction_impact 4.
+
+        Args:
+            field: The observation field.
+
+        Returns:
+            The names of the versions, in order.
+        """
+
+    def packages_carrying(self, field: ObservationFieldId) -> tuple[str, ...]:
+        """Name the published packages that carry a field as observation tags.
+
+        Steps that call it: get_restriction_impact 5.
+
+        Args:
+            field: The observation field.
+
+        Returns:
+            Each package's title and version number, in order.
         """

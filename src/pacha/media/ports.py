@@ -50,6 +50,7 @@ from pacha.shared_kernel.identifiers import (
     FieldOfASequenceId,
     MediaId,
     MessageId,
+    ObservationFieldId,
     OrganisationId,
     PersonId,
     SequenceId,
@@ -1070,6 +1071,21 @@ class QueryViews(Protocol):
 
         Returns:
             The versions' names.
+        """
+
+    def get_blanking_time(self, field: ObservationFieldId) -> dt.datetime:
+        """Give the time of the last act that blanked answers of a field (BlankingView).
+
+        Steps that call it: list_backups_holding_field_answers 2.
+
+        Args:
+            field: The observation field.
+
+        Returns:
+            The trusted time at which the act was made, which every backup run after it follows.
+
+        Raises:
+            shared_kernel.errors.UnknownIdentifierError: No act blanked an answer of the field.
         """
 
     def runs_reading_here(
