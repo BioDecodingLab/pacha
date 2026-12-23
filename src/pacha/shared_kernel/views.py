@@ -3308,11 +3308,29 @@ class MessageView(ReadOnlyView):
         raise NotImplementedError
 
     def get_erasure_time(self, message: MessageId) -> dt.datetime:
-        """Reads data that another module offers through this read-only view.
+        """Give the moment a coordinator first erased a message's text (D-957).
 
         Steps that call it: list_backups_not_cleaned 2.
+
+        Args:
+            message: The message.
+
+        Returns:
+            The time of the earliest erasure.
+
+        Raises:
+            UnknownIdentifierError: When no coordinator erased its text, because the caller
+                broke P2.
         """
-        raise NotImplementedError
+        # Two coordinators may erase one message, and a backup run after the first one no longer
+        # writes the text.
+        rows = self._owner_file.rows(
+            'SELECT "erased_at" FROM "message_erasure" WHERE "message" = ?', (str(message),)
+        )
+        if not rows:
+            error = f"no coordinator erased the text of message {message}"
+            raise UnknownIdentifierError(error)
+        return min(dt.datetime.fromisoformat(str(erased_at)) for (erased_at,) in rows)
 
 
 class ModelView(ReadOnlyView):

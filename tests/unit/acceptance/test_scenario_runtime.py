@@ -26,8 +26,8 @@ from tests.acceptance.steps.scenario import (
     perform,
 )
 
-SKELETON = Operation("get_message", Cqs.QUERY, "annotation", "Annotation")
-CONVERSATION = Operation("get_conversation", Cqs.QUERY, "annotation", "Annotation")
+SKELETON = Operation("count_proposals_naming", Cqs.QUERY, "annotation", "Annotation")
+OTHER_SKELETON = Operation("get_field_as_asked", Cqs.QUERY, "annotation", "Annotation")
 UC_05 = "annotation/uc_05_hand_back_a_batch.feature"
 
 
@@ -45,11 +45,11 @@ def filled() -> int:
     return 1
 
 
-def ask_message() -> None:
+def ask_skeleton() -> None:
     """Call the operation as a binding would, through the service class."""
-    # A skeleton raises before it reads its two arguments, so each may be None.
-    method: Callable[..., object] = Annotation.get_message
-    method(object.__new__(Annotation), None, None)
+    # A skeleton raises before it reads its three arguments, so each may be None.
+    method: Callable[..., object] = Annotation.count_proposals_naming
+    method(object.__new__(Annotation), None, None, None)
 
 
 def body(*arguments: object) -> None:
@@ -105,9 +105,9 @@ def test_a_body_of_its_own_or_a_function_without_source_is_no_skeleton() -> None
 
 
 def test_every_generated_operation_of_the_core_still_counts_as_a_skeleton() -> None:
-    assert pending_operations((SKELETON, CONVERSATION)) == (
-        "get_message",
-        "get_conversation",
+    assert pending_operations((SKELETON, OTHER_SKELETON)) == (
+        "count_proposals_naming",
+        "get_field_as_asked",
     )
 
 
@@ -133,13 +133,13 @@ def test_a_step_without_a_row_realises_nothing_and_names_no_operation() -> None:
 
 
 def test_a_when_that_calls_the_operation_of_its_row_passes(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(Annotation, "get_message", body)
-    perform(World(ask_message), step(Keyword.WHEN, SKELETON))
+    monkeypatch.setattr(Annotation, "count_proposals_naming", body)
+    perform(World(ask_skeleton), step(Keyword.WHEN, SKELETON))
 
 
 def test_a_when_that_skips_the_operation_of_its_row_fails(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(Annotation, "get_message", body)
-    with pytest.raises(AssertionError, match="did not call get_message"):
+    monkeypatch.setattr(Annotation, "count_proposals_naming", body)
+    with pytest.raises(AssertionError, match="did not call count_proposals_naming"):
         perform(World(), step(Keyword.WHEN, SKELETON))
 
 
@@ -160,8 +160,10 @@ def test_a_then_that_changes_the_state_it_reads_fails() -> None:
 
 
 def test_a_given_that_reaches_a_skeleton_reports_pending() -> None:
-    arrange = World(ask_message)
-    with pytest.raises(pytest.skip.Exception, match=f"^{PENDING} .*Annotation.get_message"):
+    arrange = World(ask_skeleton)
+    with pytest.raises(
+        pytest.skip.Exception, match=f"^{PENDING} .*Annotation.count_proposals_naming"
+    ):
         perform(arrange, step(Keyword.GIVEN))
 
 
@@ -206,7 +208,7 @@ def test_a_scenario_waits_for_the_operations_of_its_rows_and_names_them(
     monkeypatch.setattr("tests.acceptance.steps.scenario.table_of", one_row_table)
     tags = frozenset({"UC-05", "flow-main"})
     reason = RunningScenario.from_tags(UC_05, "A hand-back", tags, frozenset({7})).pending_reason()
-    assert reason == f"{PENDING} UC-05 flow main waits for get_message, still skeletons"
+    assert reason == f"{PENDING} UC-05 flow main waits for count_proposals_naming, still skeletons"
 
 
 def test_a_scenario_whose_operations_have_bodies_is_not_pending(

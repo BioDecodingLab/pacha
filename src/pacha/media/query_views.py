@@ -8,6 +8,8 @@ When the owner of a view writes its body, the query that depends on it answers w
 (C12 and C13 of D-1066; QR1 in docs/design/media.md).
 """
 
+import datetime as dt
+
 from pacha.media import media_rows
 from pacha.shared_kernel.dtos import PartitionRequest, PreparationStage
 from pacha.shared_kernel.enumerations import EvaluationLevel, InferenceRunState
@@ -20,6 +22,7 @@ from pacha.shared_kernel.identifiers import (
     DeploymentId,
     FieldOfASequenceId,
     MediaId,
+    MessageId,
     PersonId,
     SequenceId,
     SurveyId,
@@ -31,11 +34,12 @@ from pacha.shared_kernel.views import (
     FieldOfASequenceView,
     InferenceRun,
     InferenceRunView,
+    MessageView,
     SurveyView,
 )
 
 
-class MediaQueryViews:
+class MediaQueryViews:  # pylint: disable=too-many-instance-attributes  # One view per owner.
     """Serves QueryViews: each read goes to the view of the module that owns the data."""
 
     # pylint: disable-next=too-many-arguments,too-many-positional-arguments  # One view per owner.
@@ -48,8 +52,9 @@ class MediaQueryViews:
         batches: BatchView,
         versions: DatasetVersionView,
         runs: InferenceRunView,
+        messages: MessageView,
     ) -> None:
-        """Keep Media's own file and the six views that answer.
+        """Keep Media's own file and the seven views that answer.
 
         Args:
             own: Media's own file, which holds the label of each card.
@@ -59,6 +64,7 @@ class MediaQueryViews:
             batches: Annotation's view of the batches and of a partition's scope.
             versions: The view of Models and datasets' dataset versions.
             runs: The view of Models and datasets' runs of the models.
+            messages: Annotation's view of the messages of the conversations.
         """
         self._own = own
         self._fields = fields
@@ -67,6 +73,18 @@ class MediaQueryViews:
         self._batches = batches
         self._versions = versions
         self._runs = runs
+        self._messages = messages
+
+    def message_erased_at(self, message: MessageId) -> dt.datetime:
+        """Give the moment a coordinator erased a message's text, from Annotation's view.
+
+        Args:
+            message: The message.
+
+        Returns:
+            The time of the earliest erasure.
+        """
+        return self._messages.get_erasure_time(message)
 
     def sequence_of_field(self, field: FieldOfASequenceId) -> SequenceId:
         """Give the sequence of a field, from Annotation's file.

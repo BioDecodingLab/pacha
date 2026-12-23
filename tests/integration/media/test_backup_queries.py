@@ -25,7 +25,13 @@ from pacha.shared_kernel.enumerations import (
     TaskState,
 )
 from pacha.shared_kernel.errors import UnknownIdentifierError
-from pacha.shared_kernel.identifiers import BackupPlaceId, CardId, DeploymentId, MediaId
+from pacha.shared_kernel.identifiers import (
+    BackupPlaceId,
+    CardId,
+    DeploymentId,
+    MediaId,
+    MessageId,
+)
 from tests.contract_bindings.media.backups import LOCATION, PASSWORD, BackupScene, scene_in
 from tests.support.backup_queries import arrange_season
 from tests.support.media_world import burst, local
@@ -375,3 +381,23 @@ def test_a_season_verified_on_one_disk_is_offered_whole_for_a_second_place(
     assert [(c.files_verified, c.verified_on) for c in status.copies] == [
         (PHOTOS, world.ports.clock.now().astimezone(dt.UTC).date())
     ]
+
+
+def test_a_backup_run_at_the_moment_of_an_erasure_no_longer_holds_the_erased_text(
+    scene: BackupScene,
+) -> None:
+    erased_at = dt.datetime(2030, 3, 1, 12, 0, tzinfo=dt.UTC)
+    message = MessageId(uuid.uuid4())
+    for name, last_run in (
+        ("Disco A", erased_at - dt.timedelta(microseconds=1)),
+        ("Disco B", erased_at),
+    ):
+        scene.place(name)
+        with scene.world.own.bound():
+            query = BackupPlaceRow.update(last_run_at=last_run)
+            query.where(BackupPlaceRow.name == name).execute()
+    scene.world.queries.erasures[message] = erased_at
+
+    waiting = scene.world.service.list_backups_not_cleaned(scene.world.coordinator, message)
+
+    assert waiting == ["Disco A"]

@@ -532,11 +532,13 @@ class MessageHandler:
     def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
         """Keep the message's row, whatever its verdict, since the history keeps it (D-370).
 
+        A message shows from the moment it is written. The row keeps whether its record arrived
+        only so that its author's screen can say that it still waits to be sent (UC-45 E2).
+
         Args:
             record: The message's record; its verdict is None while it waits.
-            arrival: The record's arrival key, which the message does not read.
+            arrival: The record's arrival key; None while it waits.
         """
-        del arrival  # A message is part of the conversation from the moment it is written.
         body = _read(_MessageBody, record)
         if body is None:
             return
@@ -546,8 +548,11 @@ class MessageHandler:
         self._connection.execute(
             "INSERT INTO message (id, text, written_at, author_role, instant, erased,"
             " sequence, author, addressed_to, points_to, replies_to, flagged_answer, escalation,"
-            " field_of_a_sequence, counted) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
-            " ON CONFLICT (id) DO UPDATE SET counted = MIN(counted, excluded.counted)",
+            " field_of_a_sequence, counted, arrived)"
+            " VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            # A later waiting copy keeps the mark of arrival (C52 of D-1079).
+            " ON CONFLICT (id) DO UPDATE SET counted = MIN(counted, excluded.counted),"
+            " arrived = COALESCE(excluded.arrived, arrived)",
             (
                 str(record.identifier),
                 body.text,
@@ -563,6 +568,7 @@ class MessageHandler:
                 to_column(body.escalation),
                 to_column(body.field_of_a_sequence),
                 int(record.verdict is not Verdict.NOT_COUNTED),
+                None if arrival is None else 1,
             ),
         )
         # An erasure that arrived before the message leaves it without its text, in whichever

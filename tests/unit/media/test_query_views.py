@@ -38,6 +38,7 @@ from pacha.shared_kernel.views import (
     FieldOfASequenceView,
     InferenceRun,
     InferenceRunView,
+    MessageView,
     OwnerFile,
     SurveyView,
 )
@@ -167,6 +168,7 @@ def _adapter(
         batches or _Batches(),
         versions or _Versions(),
         runs or _Runs(),
+        MessageView(_UNUSED),
     )
 
 

@@ -352,6 +352,7 @@ The following table gives each point of UC-15 that the design leaves open and ho
 | MB25 | After a run of every card not backed up that stopped before its first copy, the progress and the result show the run before it and offer only cards already backed up (MB18). | A stopped run writes no record of its own, only one per copy it checked (MB3). Before its first copy, no row shows that it ran. |
 | MB26 | The destination problem of a place that is not connected shows `NotConnected` with 0 bytes free. | Such a place cannot report its room (UC-15 E1.1). The field `free` has no empty value, so 0 stands for the room that the place cannot report. |
 | MB27 | A new folder lies on the disk of the folder above it, while a recorded place whose folder is missing lies on no disk of this computer (MB24). | A new place's folder may not exist yet. An unplugged disk's mount point under «/media» lies on the system disk, so it would read as the local store's disk (UC-15 E1.1). |
+| MB28 | `list_backups_not_cleaned` names each place that no run wrote to, and each place whose last run came before the first erasure of the message. Media reads that time through its view of Annotation's erasures. | A backup drops an erased text at its next run ([D-957](../decisions.md#phase-2-requirements-september-to-november-2026)). Runs copy no record files yet (MB7), so a listed place holds no message text today. |
 
 ### What the restore and a lost medium decide beyond the design
 

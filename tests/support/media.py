@@ -33,6 +33,7 @@ from pacha.shared_kernel.enumerations import (
     PersonStatus,
     StorageProblem,
 )
+from pacha.shared_kernel.errors import UnknownIdentifierError
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
     BatchCode,
@@ -43,6 +44,7 @@ from pacha.shared_kernel.identifiers import (
     DeploymentId,
     FieldOfASequenceId,
     MediaId,
+    MessageId,
     PersonId,
     SequenceId,
     SurveyId,
@@ -480,6 +482,7 @@ class FakeQueryViews:  # pylint: disable=too-many-instance-attributes  # One ans
         run_states: The state of the latest run over each card; a card without one has no run.
         batches_here: The codes of the open batches that need any file.
         versions: The names of the dataset versions that reference any file.
+        erasures: When a coordinator erased the text of each message.
         runs: The names of the runs that read any file here.
         asked: What the last freeing preview asked of each read, by read.
     """
@@ -496,6 +499,14 @@ class FakeQueryViews:  # pylint: disable=too-many-instance-attributes  # One ans
     versions: tuple[str, ...] = ()
     runs: tuple[str, ...] = ()
     asked: dict[str, object] = dataclasses.field(default_factory=dict)
+    erasures: dict[MessageId, dt.datetime] = dataclasses.field(default_factory=dict)
+
+    def message_erased_at(self, message: MessageId) -> dt.datetime:
+        """Give the erasure time that the test gave the message, or fail as the view would."""
+        if message not in self.erasures:
+            error = f"no coordinator erased the text of message {message}"
+            raise UnknownIdentifierError(error)
+        return self.erasures[message]
 
     def sequence_of_field(self, field: FieldOfASequenceId) -> SequenceId:
         """Give the sequence that the test gave the field."""

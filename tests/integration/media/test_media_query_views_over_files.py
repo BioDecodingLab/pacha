@@ -7,6 +7,7 @@ whose bodies a later task writes, and ``tests/unit/media/test_query_views.py`` c
 views that give answers.
 """
 
+import datetime as dt
 import uuid
 from collections.abc import Iterator
 
@@ -22,6 +23,7 @@ from pacha.shared_kernel.identifiers import (
     ComputerKeyId,
     FieldOfASequenceId,
     MediaId,
+    MessageId,
     SequenceId,
 )
 from pacha.shared_kernel.views import (
@@ -31,6 +33,7 @@ from pacha.shared_kernel.views import (
     FieldOfASequenceView,
     InferenceRun,
     InferenceRunView,
+    MessageView,
     SurveyView,
 )
 from tests.support.module_files import ModuleFiles
@@ -72,6 +75,7 @@ def _views(
         BatchView(annotation),
         DatasetVersionView(models),
         runs or InferenceRunView(models),
+        MessageView(annotation),
     )
 
 
@@ -142,3 +146,23 @@ def test_the_run_that_pacha_made_after_an_import_is_named_by_its_cards_labels(
     )
 
     assert names == ("RIO03_R1, RIO04_R1",)
+
+
+def test_the_earliest_erasure_of_a_message_bounds_the_backups_that_still_hold_its_text(
+    module_files: ModuleFiles, own: OwnRows
+) -> None:
+    # Two coordinators may erase one message, and a backup that ran between them holds no text.
+    message, other = MessageId(uuid.uuid4()), MessageId(uuid.uuid4())
+    first, later = "2030-01-07T09:00:00.000000+00:00", "2030-01-09T09:00:00.000000+00:00"
+    module_files.arrange(
+        Module.ANNOTATION,
+        "message_erasure",
+        {"message": message, "erased_at": later},
+        {"message": message, "erased_at": first},
+        {"message": other, "erased_at": "2030-01-01T09:00:00.000000+00:00"},
+    )
+    views = _views(module_files, own)
+
+    assert views.message_erased_at(message) == dt.datetime.fromisoformat(first)
+    with pytest.raises(UnknownIdentifierError):
+        views.message_erased_at(MessageId(uuid.uuid4()))

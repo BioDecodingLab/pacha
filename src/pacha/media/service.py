@@ -3035,7 +3035,12 @@ class MediaService:
             Each field of the result and the data it comes from:
             name: the name of the place (C39.name).
         """
-        raise NotImplementedError
+        # The local API lets only a coordinator call it, so the query reads no role (QA-5).
+        del coordinator
+        # A message that no coordinator erased breaks P2, and the view refuses it.
+        erased_at = self._ports.queries.message_erased_at(message)
+        with self._own.bound():
+            return sorted(place.name for place in self._find_places_run_before(erased_at))
 
     def list_card_sequences(self, coordinator: PersonId, card: CardId) -> list[SequenceSummary]:
         """Lists the sequences of the card.
@@ -6239,11 +6244,24 @@ class MediaService:
         return {place for place in self._find_places() if place.keeper == person}
 
     def _find_places_run_before(self, erased_at: dt.datetime) -> set[BackupPlace]:
-        """Basic query: returns stored data and changes nothing.
+        """Read the places that may still hold a text erased at this time (D-958).
+
+        A place whose last run is older than the erasure, or that no run has written to, still
+        lists the text as not cleaned. Read it inside ``own.bound()``.
 
         Steps that call it: list_backups_not_cleaned 3 and list_backups_holding_field_answers 3.
+
+        Args:
+            erased_at: When the coordinator erased the text.
+
+        Returns:
+            The places.
         """
-        raise NotImplementedError
+        return {
+            place
+            for place in self._find_places()
+            if place.last_run_at is None or place.last_run_at < erased_at
+        }
 
     @staticmethod
     def _find_shortfall_reports() -> set[MediaShortfall]:
