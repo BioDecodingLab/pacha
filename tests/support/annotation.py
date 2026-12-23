@@ -19,7 +19,8 @@ from pathlib import Path
 from typing import Final, Self
 
 from pacha.annotation.consensus.experts import ExpertsInForce
-from pacha.annotation.domain import LocalWork, PartitionLock, SequenceFacts
+from pacha.annotation.consensus.limits import ConsensusLimits
+from pacha.annotation.domain import BatchPeople, LocalWork, PartitionLock, SequenceFacts
 from pacha.annotation.ports import (
     BackupPort,
     BatchLimits,
@@ -65,6 +66,7 @@ from pacha.shared_kernel.identifiers import (
     FieldOfASequenceId,
     MessageId,
     ObservationFieldId,
+    ObservationId,
     PartitionLockId,
     PersonId,
     PrioritisedSetId,
@@ -608,15 +610,23 @@ class FakeLimits(BatchLimits):
     allowed: dict[BatchId, int] = field(default_factory=dict)
     default: int | None = None
 
-    def people_allowed(self, batch: BatchId) -> int | None:
+    def people_allowed(
+        self,
+        batch: BatchId,
+        people: BatchPeople,
+        discarded: frozenset[ObservationId] = frozenset(),
+    ) -> int | None:
         """Give the number of people that a batch may have.
 
         Args:
             batch: The batch.
+            people: The people who fill a place of it, which change no limit that a test sets.
+            discarded: The answers that the act discards, which change none either.
 
         Returns:
             The limit, or None.
         """
+        del people, discarded  # The test sets the whole number, the people of the batch included.
         return self.allowed.get(batch, self.default)
 
 
@@ -695,6 +705,8 @@ class PartitionWorld:  # pylint: disable=too-many-instance-attributes  # One mod
         store: The fake disk.
         backups: The fake backups.
         limits: The fake limits of people for each batch.
+        counts_places: Whether the consensus rule limits the people of each batch over the
+            world's own file, in place of the fake limits.
         time_limits: The fake days of a specialist's escalations.
         experts: Reads the experts on hand for the consensus rule's waiver, or None to waive
             nothing, as a module without that reader does.
@@ -721,6 +733,7 @@ class PartitionWorld:  # pylint: disable=too-many-instance-attributes  # One mod
     store: FakeStore = field(default_factory=FakeStore)
     backups: FakeBackups = field(default_factory=FakeBackups)
     limits: FakeLimits = field(default_factory=FakeLimits)
+    counts_places: bool = False
     time_limits: FakeTimeLimits = field(default_factory=FakeTimeLimits)
     experts: ExpertsInForce | None = None
     coordinators: CoordinatorsInForce | None = None
@@ -730,19 +743,26 @@ class PartitionWorld:  # pylint: disable=too-many-instance-attributes  # One mod
     def __post_init__(self) -> None:
         """Subscribe Annotation's subscriber to the bus and wire the service to the fakes.
 
-        The subscriber and the service read the same fake limits, so a limit that a test sets
-        decides both whether the command refuses a take and whether an arriving take counts
-        (D-370).
+        The subscriber and the service read the same limits, so a limit that a test sets decides
+        both whether the command refuses a take and whether an arriving take counts (D-370).
         """
         subscriber = AnnotationSubscriber(
             self.own,
-            limits=self.limits,
+            limits=self.limits_in_use(),
             experts=self.experts,
             people=self.people,
             coordinators=self.coordinators,
         )
         self.bus.subscribe(subscriber.subscriber)
         self.service = self.wired(self.media)
+
+    def limits_in_use(self) -> BatchLimits:
+        """Give the limits that the world's subscriber and service read.
+
+        Returns:
+            The consensus rule's limits over the world's own file, or the fake ones.
+        """
+        return ConsensusLimits(self.own, self.experts) if self.counts_places else self.limits
 
     def wired(self, media: MediaReads, work: LocalWorkStore | None = None) -> Annotation:
         """Wire a service to the world's parts, with a media view of the test's choice.
@@ -773,7 +793,7 @@ class PartitionWorld:  # pylint: disable=too-many-instance-attributes  # One mod
             media=media,
             models=self.models,
             store=self.store,
-            limits=self.limits,
+            limits=self.limits_in_use(),
             time_limits=self.time_limits,
             backups=self.backups,
         )
@@ -787,6 +807,7 @@ class PartitionWorld:  # pylint: disable=too-many-instance-attributes  # One mod
         key: ComputerKeyId = KEY,
         experts: ExpertsInForce | None = None,
         coordinators: CoordinatorsInForce | None = None,
+        counts_places: bool = False,
     ) -> Iterator[Self]:
         """Open a world in a folder, and close its files at the end of the with block.
 
@@ -796,6 +817,7 @@ class PartitionWorld:  # pylint: disable=too-many-instance-attributes  # One mod
             experts: Reads the experts on hand for the consensus rule, or None to waive nothing.
             coordinators: Tells who was a coordinator at an arrival, or None so that no lift of a
                 not-public mark counts.
+            counts_places: Whether the consensus rule limits the people of each batch.
 
         Yields:
             The world.
@@ -819,6 +841,7 @@ class PartitionWorld:  # pylint: disable=too-many-instance-attributes  # One mod
                 key=key,
                 experts=experts,
                 coordinators=coordinators,
+                counts_places=counts_places,
             )
 
     def cover(self, scope: PartitionScope, *sequences: SequenceId) -> None:

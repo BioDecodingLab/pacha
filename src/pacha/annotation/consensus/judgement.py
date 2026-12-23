@@ -40,8 +40,9 @@ them at the second and third evidence levels: Final fields with the fields an ex
 and every human answer.
 """
 
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
+from types import MappingProxyType
 from typing import Final
 
 from pacha.annotation.consensus.cases import (
@@ -96,7 +97,7 @@ from pacha.annotation.consensus.taxa import (
 )
 from pacha.annotation.merges import OptionMove, Sent, follow_merges, sent_after
 from pacha.shared_kernel.enumerations import AnswerKind, FieldState, FinalKind, TaxonRank
-from pacha.shared_kernel.identifiers import FieldValueId, ObservationId
+from pacha.shared_kernel.identifiers import FieldOfASequenceId, FieldValueId, ObservationId
 from pacha.shared_kernel.values import ArrivalKey
 
 _NO_LEAD: Final = Points(0)
@@ -185,6 +186,20 @@ class FieldJudgement:  # pylint: disable=too-many-instance-attributes  # The der
     options: tuple[OptionVote, ...] = ()
     final_ranks: tuple[FinalRank, ...] = ()
     decided_lead: Points = _NO_LEAD
+
+
+@dataclass(frozen=True)
+class DiscardedAnswers:
+    """The answers that an act discards, read before the file holds its record (UC-07 V1.2).
+
+    Attributes:
+        answers: The answers.
+        judged: Each field of a sequence that loses one of them, as the rule judges it without
+            them.
+    """
+
+    answers: frozenset[ObservationId] = frozenset()
+    judged: Mapping[FieldOfASequenceId, FieldJudgement] = MappingProxyType({})
 
 
 @dataclass(frozen=True)

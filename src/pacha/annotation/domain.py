@@ -688,6 +688,10 @@ def _arrival_to_json(arrival: ArrivalKey | None) -> dict[str, JsonValue] | None:
     }
 
 
+# The key under which the column of covered sequences marks that the completion arrived.
+_COMPLETED_KEY: Final = "completed"
+
+
 def _arrival_from_json(written: JsonValue) -> ArrivalKey | None:
     if written is None:
         return None
@@ -1635,6 +1639,63 @@ class AssignmentReassignment:
     discard: "Discard | None"
 
 
+@dataclass(frozen=True, slots=True)
+class BatchPeople:
+    """The people who fill the places of a batch, parted by whether they still work it.
+
+    A holder will answer the fields she has not answered yet, and a person who finished will
+    answer no more, so a field that stays open counts on the holders alone (UC-07 V8, D-901). A
+    person counts once, whatever number of assignments she had on the batch.
+
+    Attributes:
+        holders: The people with an assignment that is Issued or Being worked.
+        finished: The other people, whose assignment is Complete.
+    """
+
+    holders: frozenset[PersonId] = frozenset()
+    finished: frozenset[PersonId] = frozenset()
+
+    def __post_init__(self) -> None:
+        """Refuse a person in both groups, whom ``len`` would count twice.
+
+        Raises:
+            ValueError: When a holder is also among the people who finished.
+        """
+        if not self.holders.isdisjoint(self.finished):
+            message = "a person who holds the batch again no longer counts as finished"
+            raise ValueError(message)
+
+    @classmethod
+    def of(cls, assignments: Iterable[tuple[PersonId, bool]]) -> Self:
+        """Part the people of a batch by their assignments that fill a place.
+
+        Args:
+            assignments: The person of each assignment that is Issued, Being worked or Complete,
+                and whether she finished it.
+
+        Returns:
+            The people; one who finished an assignment and holds another is a holder.
+        """
+        kept = tuple(assignments)
+        holders = frozenset(person for person, finished in kept if not finished)
+        return cls(holders, frozenset(person for person, _ in kept) - holders)
+
+    def with_holder(self, person: PersonId) -> "BatchPeople":
+        """Give the people once a person takes the batch or is named on it.
+
+        Args:
+            person: The person, who may have finished an earlier assignment on the batch.
+
+        Returns:
+            The people, with her among the holders.
+        """
+        return BatchPeople(self.holders | {person}, self.finished - {person})
+
+    def __len__(self) -> int:
+        """Count the places that the people fill."""
+        return len(self.holders) + len(self.finished)
+
+
 # pylint: disable-next=too-many-public-methods,too-many-instance-attributes  # The design gives each method and attribute.
 class Batch:
     """A set of sequences or doubtful fields, prepared for distribution.
@@ -1660,7 +1721,7 @@ class Batch:
     open_fields: tuple["OpenField", ...]
     assignments: set[AssignmentId]
     holders: set[PersonId]
-    people: set[PersonId]
+    people: BatchPeople
     people_allowed: int | None
 
     def __init__(  # pylint: disable=too-many-arguments  # A batch has these parts.
@@ -1694,7 +1755,7 @@ class Batch:
         # whose assignment is Complete, since each fills a place of the batch's limit (D-518,
         # D-901). The limit is None while no adapter gives it, and then refuses nobody.
         self.holders = set()
-        self.people = set()
+        self.people = BatchPeople()
         self.people_allowed = None
         self.id = identifier
         self.code = code
@@ -1823,7 +1884,7 @@ class Batch:
             raise ValueError(message)
         self.assignments.add(new_assignment.id)
         self.holders.add(new_assignment.holder)
-        self.people.add(new_assignment.holder)
+        self.people = self.people.with_holder(new_assignment.holder)
 
     def delete(self, deleted_at: dt.datetime, *, answered: bool) -> "Batch":
         """Delete the batch, which frees its sequences, when nobody holds it and it has no answer.
@@ -1953,7 +2014,9 @@ class Batch:
 
         The limit is as many people as the batch's neediest answer needs when everyone agrees,
         and the people already named on the batch count, the ones named earlier in the same act
-        included (UC-07 E7, D-541, D-545). No limit known refuses nobody.
+        included (UC-07 E7, D-541, D-545). No limit known refuses nobody. The arrival of her
+        assignment compares the same two numbers, so the command refuses whom it would drop
+        (D-370).
 
         Steps that call it: assign_batch 9.
 
@@ -1963,9 +2026,10 @@ class Batch:
         Returns:
             True when she would be one person too many.
         """
-        if self.people_allowed is None:
-            return False
-        return len(self.people | {person}) > self.people_allowed
+        # A person who finished the batch and comes back needs a free place as anybody does, since
+        # the count adds her earlier place to the limit as well (UC-07 V5.2).
+        del person
+        return self.people_allowed is not None and len(self.people) >= self.people_allowed
 
     def assign(  # pylint: disable=too-many-arguments  # The act needs these parts.
         self,
@@ -6709,6 +6773,36 @@ class BatchAssignment(Assignment):
             frozenset(SequenceId(uuid.UUID(text)) for text in kept["sequences"]),
             _arrival_from_json(kept["arrival"]),
         )
+
+    @staticmethod
+    def completed_column(column: str) -> str:
+        """Mark in the ``covered_sequences`` column that the assignment's completion arrived.
+
+        The holder's own computer shows her assignment Complete before the record of its
+        completion arrives, and no other computer does. The places of a batch are counted alike
+        everywhere, so they read this mark and not the state alone (D-370).
+
+        Args:
+            column: The column's text.
+
+        Returns:
+            The text with the mark, and with everything else that the column kept.
+        """
+        return json.dumps(
+            {**json.loads(column), _COMPLETED_KEY: True}, sort_keys=True, separators=(",", ":")
+        )
+
+    @staticmethod
+    def completion_arrived(column: str) -> bool:
+        """Tell whether the column carries the mark of ``completed_column()``.
+
+        Args:
+            column: The column's text.
+
+        Returns:
+            True once the assignment's completion arrived.
+        """
+        return _COMPLETED_KEY in json.loads(column)
 
     def is_open(self) -> bool:
         """Tell whether the holder may still work the assignment and its batch.

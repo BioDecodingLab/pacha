@@ -16,6 +16,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from pacha.annotation.box_records import FIELD_OF_A_SEQUENCE
+from pacha.annotation.consensus.limits import ConsensusLimits
 from pacha.annotation.sequence_fields import read_sequence_field
 from pacha.annotation.subscriber import AnnotationSubscriber
 from pacha.annotation.tables import open_own_file
@@ -182,13 +183,14 @@ def replayed_digest(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # A
 
 
 def _subscriber(rebuilt: OwnFile, live: PartitionWorld | None) -> Subscriber:
-    # The fresh file reads the limits, the experts and the coordinators of the live world, since
-    # they belong to the world's readers and no record gives them.
+    # The fresh file reads the fake limits, the experts and the coordinators of the live world,
+    # since they belong to the world's readers and no record gives them. The consensus rule's
+    # limits come from the records instead, so the fresh file counts them from its own rows.
     if live is None:
         return AnnotationSubscriber(rebuilt).subscriber
     return AnnotationSubscriber(
         rebuilt,
-        limits=live.limits,
+        limits=(ConsensusLimits(rebuilt, live.experts) if live.counts_places else live.limits),
         experts=live.experts,
         people=live.people,
         coordinators=live.coordinators,

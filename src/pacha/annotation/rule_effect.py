@@ -121,8 +121,9 @@ _ASKED_BY: Final = (
 
 # The fields that a batch asks of a sequence and that have no arrived row there yet: a sequence
 # gets a field's row only once an answer or a track gives it one (D-235), and ASKED_FIELDS reads
-# that row from its arrival on. Such a field takes what an unanswered field takes, as the batch's
-# limit counts it (UC-07 step 2).
+# that row from its arrival on. Such a field takes what an unanswered field takes (UC-07 step 2).
+# The batch's limit differs in two cases: it also counts a field so once the animal of its one row
+# was removed, and it spares the fields with no row of a sequence that the vote calls blank.
 _UNANSWERED: Final = (
     "SELECT f.observation_field FROM annotation_batch_asked_fields f WHERE f.annotation_batch = ?"
     " AND NOT EXISTS (SELECT 1 FROM field_of_a_sequence s"

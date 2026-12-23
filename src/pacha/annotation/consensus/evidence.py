@@ -52,6 +52,8 @@ class FieldEvidence:  # pylint: disable=too-many-instance-attributes  # One per 
         detector: What the detector gave the field's sequence.
         moves: The merges of two individuals that arrived and counted, which only an individual
             field reads.
+        waits_for_species: Whether the species of the field's animal is not Final yet, so the
+            answers on its individual are left out of ``answers``.
     """
 
     place: FieldPlace
@@ -61,6 +63,7 @@ class FieldEvidence:  # pylint: disable=too-many-instance-attributes  # One per 
     not_counted: tuple[NotCountedAnswer, ...]
     detector: Detector
     moves: tuple[OptionMove, ...] = ()
+    waits_for_species: bool = False
 
     def judged(self) -> FieldJudgement:
         """Judge the field from this evidence.

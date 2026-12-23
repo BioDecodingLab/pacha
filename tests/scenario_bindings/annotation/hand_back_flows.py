@@ -120,7 +120,11 @@ class HandBackMain:  # pylint: disable=too-many-instance-attributes  # One world
         for place, sequence in enumerate(sequences):
             if place not in {window, *aside}:
                 self.scene.act.scene.seed_answer(
-                    self.scene.holder, sequence, self.scene.listed, assignment=self.scene.assignment
+                    self.scene.holder,
+                    sequence,
+                    self.scene.listed,
+                    assignment=self.scene.assignment,
+                    waits=True,
                 )
         work = WindowWork(open_sequence=sequences[window])
         work.set_aside(self.scene.holder, *(sequences[place] for place in aside))

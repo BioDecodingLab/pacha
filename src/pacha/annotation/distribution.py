@@ -10,7 +10,7 @@ change of policy touches one place and no query (C15 of D-1066).
 import datetime as dt
 import math
 from collections import Counter
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Final
 
@@ -195,26 +195,6 @@ def readable(
     if own or final or shown_by_her:
         return True
     return not (is_expert or still_to_answer)
-
-
-def people_allowed(answered: Collection[Collection[PersonId]], more: Iterable[int]) -> int:
-    """Give how many people the neediest field takes if everyone agrees (D-541, D-901).
-
-    A field takes the people who already answered it and the further agreeing answers that its
-    vote still needs. The batch takes as many people as its neediest field takes.
-
-    Example: a field that two people answered and that needs one more agreeing answer takes 3.
-
-    Args:
-        answered: The people who answered each open field, in the order of ``more``.
-        more: The further agreeing people that each open field takes.
-
-    Returns:
-        The people the batch may have; 0 when no field is open.
-    """
-    return max(
-        (len(people) + extra for people, extra in zip(answered, more, strict=True)), default=0
-    )
 
 
 def match_tallies(

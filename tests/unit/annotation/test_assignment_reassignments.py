@@ -131,6 +131,24 @@ def test_a_reassignment_discards_only_the_answers_on_the_fields_she_names(
     assert len(_new_assignments(scene, other)) == 1
 
 
+def test_only_the_mark_of_the_new_assignment_names_the_answers_that_the_act_discards(
+    scene: AssignmentActScene,
+) -> None:
+    scene.reassign(scene.annotator("replacement"), scene.listed, scene.number)
+
+    marks = {
+        record.type: record.body["reassigned"]
+        for record in scene.world.outbox.appended[-1]
+        if record.type != "Reassignment"
+    }
+    answers = sorted(str(answer) for (answer,) in scene.world.rows("SELECT id FROM answer"))
+    shared = marks["Discard"]
+    assert isinstance(shared, dict)
+    assert "discarded" not in shared
+    # The answers come in order, so the same act always writes the same record.
+    assert marks["BatchAssignment"] == {**shared, "discarded": answers}
+
+
 def test_nothing_changes_until_the_records_of_the_reassignment_arrive(
     scene: AssignmentActScene,
 ) -> None:
@@ -730,6 +748,29 @@ def test_a_new_assignment_that_arrives_first_shows_to_nobody_until_its_reassignm
     view = AssignmentView(OwnerFile.of(scene.world.folder, Module.ANNOTATION))
     assert not view.is_open(other, scene.act.offer.batch)
     scene.world.arrive(_record_of(records, "Reassignment"))
+    assert [row[1] for row in _new_assignments(scene, other)] == ["Issued"]
+
+
+def test_a_take_of_the_same_file_does_not_fill_the_place_that_a_reassignment_freed(
+    scene: AssignmentActScene,
+) -> None:
+    # The three records share one stamp, so their identifiers order them: the reassignment, the
+    # take of another person and the new assignment. The new assignment counts where its
+    # reassignment sits, so the take that lies between them came after it (D-1091).
+    scene.world.limits.allowed[scene.act.offer.batch] = 1
+    other = scene.annotator("replacement")
+    records = scene.elsewhere(lambda: scene.reassign(other))
+    closing = _record_of(records, "Reassignment")
+    second, third = (RecordId(uuid.UUID(int=closing.identifier.int + step)) for step in (1, 2))
+    take = scene.act.scene.foreign_take(scene.annotator("newcomer"), scene.act.offer)
+    new = _record_of(records, "BatchAssignment")
+
+    scene.world.arrive_in_one_file(
+        _with_body(closing, replacement=str(third)),
+        take.model_copy(update={"identifier": second}),
+        new.model_copy(update={"identifier": third}),
+    )
+
     assert [row[1] for row in _new_assignments(scene, other)] == ["Issued"]
 
 
