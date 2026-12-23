@@ -13,9 +13,10 @@ writes or counts as full, the following holds (D-594):
 - Every query answers, so reading goes on.
 
 The local API's enforcement point asks ``refuses_while``, and the exchange packs only the records
-that ``goes_into_reserve`` accepts while the store counts as full. While only the reserve is left,
-the exchange sends only the local files that hold such a record. A new act enters as one row of
-``STORE_ACTS`` or ``RESERVE_RECORDS`` (C13 of D-1066).
+that ``goes_into_reserve`` accepts while the store counts as full, with the stamps that the files
+of these records need (``RoomWatch``). While only the reserve is left, the exchange sends only the
+local files that hold such a record. A new act enters as one row of ``STORE_ACTS`` or
+``RESERVE_RECORDS`` (C13 of D-1066).
 """
 
 import datetime as dt
@@ -26,7 +27,7 @@ from types import MappingProxyType
 from typing import Final
 
 from pacha.shared_kernel.dtos import PersonChanges
-from pacha.shared_kernel.enumerations import PersonStatus, StoreWrites
+from pacha.shared_kernel.enumerations import FieldReaders, PersonStatus, StoreWrites
 from pacha.shared_kernel.records import Record
 from pacha.synchronisation.room_ports import Room
 
@@ -65,6 +66,11 @@ def _only_removes_or_ends_access(arguments: Mapping[str, object]) -> bool:
         and changes.specialty is None
         and changes.status in {None, PersonStatus.INACTIVE}
     )
+
+
+def _blanks_earlier_answers(arguments: Mapping[str, object]) -> bool:
+    """Tell whether a restriction of a field also blanks the field's earlier answers (D-987)."""
+    return arguments.get("blank_answers") is True
 
 
 @dataclass(frozen=True, slots=True)
@@ -106,6 +112,11 @@ STORE_ACTS: Final[Mapping[str, StoreAct]] = MappingProxyType(
         "revoke_computer_key": StoreAct(_RESERVE, "UC-36 E12.1 (V4), D-891"),
         "disconnect_computer": StoreAct(_RESERVE, "UC-36 E12.1 (V6), D-891"),
         "erase_message_text": StoreAct(_RESERVE, "UC-10 E3.1, D-891"),
+        "restrict_observation_field": StoreAct(
+            _RESERVE,
+            "UC-10 E3.1, UC-43 E8.3, D-987: blanking the field's earlier answers",
+            _blanks_earlier_answers,
+        ),
         "remove_misplaced_copy": StoreAct(_RESERVE, "UC-10 E3.1 (E22), D-891, D-970"),
         "synchronise": StoreAct(_GOES_ON, "UC-10 E3.2: a coordinator learns at her exchange"),
         "close_guide": StoreAct(_GOES_ON, _NO_RECORD),
@@ -120,11 +131,9 @@ STORE_ACTS: Final[Mapping[str, StoreAct]] = MappingProxyType(
 )
 """The commands that do not need the cloud while the store refuses writes, by operation.
 
-Every other command needs the cloud. Two acts of the reserve have no command yet, so each one's
-task adds its row here:
-
-- Blanking an answer, for which the catalog holds no operation.
-- Erasing a medium with «Borrar el archivo», for which the catalog holds no operation either.
+Every other command needs the cloud. Erasing a medium with «Borrar el archivo» is an act of the
+reserve too, and its task adds its row here, since the catalog holds no operation for it yet. The
+exchange signs a ``RecordBlanking`` by itself, so that act has no command and no row.
 
 ``RESERVE_RECORDS`` already takes ``BlankingAct``, so only «Borrar el archivo» adds a row there
 too.
@@ -188,6 +197,26 @@ def _ends_access(record: Record) -> bool:
     return record.body.get("status") == PersonStatus.INACTIVE.value
 
 
+def _blanks_an_answer(record: Record) -> bool:
+    # An Answer record also records an answer; only the one that blanks an earlier answer is a
+    # privacy act (D-891, D-957).
+    return record.body.get("blanked") is True
+
+
+def _restricts_a_field(record: Record) -> bool:
+    # A blanking takes the answer only where the field's new readers no longer read, so it does
+    # nothing until the version that restricts the field arrives too (D-987, BL4). A version that
+    # opens a field takes no text away, so it waits for room.
+    readers = record.body.get("readers")
+    return readers is not None and readers != FieldReaders.EVERY_MEMBER.value
+
+
+def _replaces_a_station(record: Record) -> bool:
+    # The exchange blanks a protected station's position and writes its position at about 11 km
+    # beside the act. Without that new record the station would have no position (D-998, BL7).
+    return record.superseded_record is not None
+
+
 def _every_record(record: Record) -> bool:
     del record
     return True
@@ -200,6 +229,15 @@ RESERVE_RECORDS: Final[Mapping[str, Callable[[Record], bool]]] = MappingProxyTyp
         "ComputerKeyRevocation": _every_record,
         "MessageErasure": _every_record,
         "BlankingAct": _every_record,
+        "RecordBlanking": _every_record,
+        "Station": _replaces_a_station,
+        "Answer": _blanks_an_answer,
+        "ObservationField": _restricts_a_field,
+        # Only a restriction writes this record, which belongs to the version that restricts.
+        "FieldConsensusSetting": _every_record,
+        # A blanked answer leaves the wider folder only once its copy lies in the folder of the
+        # field's readers, so the copy goes up with the blanking (D-987, BL4).
+        "AnswerCopy": _every_record,
         "MisplacedCopyRemoval": _every_record,
     }
 )
@@ -213,7 +251,7 @@ def goes_into_reserve(record: Record) -> bool:
         record: A record that waits in the outbox.
 
     Returns:
-        True when its type and body record an act of the reserve.
+        True when its type and body record such an act, or a record that the act cannot do without.
     """
     rule = RESERVE_RECORDS.get(record.type)
     return rule is not None and rule(record)

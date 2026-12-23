@@ -23,6 +23,9 @@ from pacha.synchronisation.exchange_store import FileState
 from pacha.synchronisation.file_parts import last_line_of, lines_of
 from pacha.synchronisation.records import MISPLACED_COPY_REMOVAL
 from tests.acceptance.steps.scenario import Step
+from tests.scenario_bindings.synchronisation.uc_10_blanking import (
+    someone_copies_back_a_blanked_original,
+)
 from tests.scenario_bindings.synchronisation.uc_10_refusals import (
     advance_to,
     greta_hears_of_the_missing_file,
@@ -45,11 +48,10 @@ _EDITED: Final = "a record of the file no longer matches the fingerprint that it
 _FORGED: Final = "a stamp of the file does not verify against its notary's certificate"
 _REPEATED: Final = "the file is a copy of a file that this computer applied already"
 _POSITIONS: Final = "DeploymentForCoordinators"
-# The coordinators restrict a field, open it to experts and specialists or blank its earlier
-# answers through one operation of Annotation, which task A16 builds.
+# E22 needs a scene in which the coordinators open a field to experts and specialists.
 _RESTRICTION_TASK: Final = (
-    "restrict_observation_field of task A16 (#196), still a skeleton, which restricts a field to "
-    "its readers and blanks its earlier answers (UC-43 V5.1, E8.2)"
+    "a binding over restrict_observation_field, which opens a restricted field to experts and "
+    "specialists (UC-43 V5.1)"
 )
 # The notary table of the core lists the notaries without the moments from which they count, so
 # no part judges a stamp by the list of its own time.
@@ -368,7 +370,7 @@ def _the_other_copy_is_kept_as_reused(world: "Uc10World", _step: Step) -> bool:
         for arrival in world.computers["greta"].arrived()
         if arrival.record.identifier == first.identifier and arrival.reused is not None
     ]
-    return len(reused) == 1 and reused[0].record.body == {"n": 99}
+    return len(reused) == 1 and reused[0].record.body.get("n") == 99
 
 
 def _the_reused_identifier_notice(world: "Uc10World", _step: Step) -> bool:
@@ -378,10 +380,6 @@ def _the_reused_identifier_notice(world: "Uc10World", _step: Step) -> bool:
     original, reusing = world.sent_paths
     named = {"identifier": str(first.identifier), "counted_in": original, "kept_in": reusing}
     return [json.loads(text) for text in _texts(world, NoticeKind.REUSED_IDENTIFIER)] == [named]
-
-
-def _someone_copies_back_a_blanked_original(_world: "Uc10World", step: Step) -> bool:
-    return _pending(step, _RESTRICTION_TASK)
 
 
 # E22: someone copies a file of the coordinators' folder into the shared folder ----------------
@@ -496,7 +494,7 @@ WHEN: Final[Mapping[str, Handler]] = {
         _a_copied_record_reuses_an_identifier
     ),
     "on Saturday someone copies back the original of one of Iker's files whose «Madriguera» "
-    "answer Greta blanked": _someone_copies_back_a_blanked_original,
+    "answer Greta blanked": someone_copies_back_a_blanked_original,
     "someone copies file 0012 into the shared folder": (
         _someone_copies_file_0012_into_the_shared_folder
     ),

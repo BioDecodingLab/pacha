@@ -28,7 +28,8 @@ An answer copy brings the answer that it carries into the history, at the place 
 itself arrived (``answer_copies``). The answer counts from its original while this computer holds
 one, and otherwise from the first copy that counts. A later record that reuses the answer's
 identifier with other content loses to that copy, as it loses to the original on a computer that
-holds it (UC-10 E17.2, ``overtaken_records``).
+holds it (UC-10 E17.2, ``overtaken_records``). A record that a coordinator's act blanked leaves
+the history, so a carried answer then counts from its copy (``blankings``, D-953).
 """
 
 # pylint: disable=too-many-lines  # One transaction writes several tables of the exchange, so their statements stay together (D-577).
@@ -38,7 +39,7 @@ import heapq
 import json
 import sqlite3
 import uuid
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, replace
 from enum import StrEnum
@@ -60,7 +61,13 @@ from pacha.shared_kernel.services import RecordOutbox
 from pacha.shared_kernel.values import ArrivalKey, Fingerprint
 from pacha.synchronisation.act_check import ActCheck, ArrivedAct
 from pacha.synchronisation.answer_copies import keep_answer_rows
-from pacha.synchronisation.file_parts import record_lines_of, store_name_matches
+from pacha.synchronisation.blanked_lines import ListedLine, blank_records, listed_lines_of
+from pacha.synchronisation.blanking_rows import keep_blanked_row, keep_blanking_rows
+from pacha.synchronisation.file_parts import (
+    first_line_of,
+    record_lines_of,
+    store_name_matches,
+)
 from pacha.synchronisation.held_files import HeldFile, HeldFiles
 from pacha.synchronisation.records import COMPUTER_KEY_REVOCATION, FILE_STAMPS, WITNESS_RECORD
 
@@ -72,7 +79,8 @@ class FileState(StrEnum):
     place in its series check out (D-581), and a proof fixes its arrival: two notaries' stamps
     (D-371), one stamp until the second comes (UC-10 E11.2), or a coordinator's valid witness
     (D-908). A file without a proof waits for its stamps. A byte-for-byte copy of an accepted
-    file stays marked repeated and adds nothing (D-601). A file in a format of a newer version of
+    file stays marked repeated and adds nothing (D-601). A file with a record that lost its body
+    waits for the act that took it (UC-10 V7.5, D-987). A file in a format of a newer version of
     PACHA has no verdict and stays left unread until the update (UC-10 E6, D-592).
     """
 
@@ -81,6 +89,7 @@ class FileState(StrEnum):
     REPEATED = "repeated"
     WAITING_FOR_STAMPS = "waiting for stamps"
     WAITING_FOR_KEY = "waiting for key"
+    WAITING_FOR_ACT = "waiting for act"
     LEFT_UNREAD = "left unread"
 
 
@@ -101,6 +110,13 @@ class Dating(StrEnum):
     WITNESS_BEFORE_STAMPS = "the file counts from a coordinator's witness made before its stamps"
 
 
+# A file that waits for its stamps or for an act passed its own check, so it holds its place in the
+# series of its key (UC-10 E11.1, E14.2).
+_IN_SERIES: Final = (
+    FileState.ACCEPTED.value,
+    FileState.WAITING_FOR_STAMPS.value,
+    FileState.WAITING_FOR_ACT.value,
+)
 _BY_WITNESS: Final = (Dating.WITNESSED, Dating.WITNESS_BEFORE_STAMPS)
 
 
@@ -219,6 +235,14 @@ class ExchangeEntry:  # pylint: disable=too-many-instance-attributes  # One fiel
 # counted meanwhile, so an act never counts unjudged (D-370).
 UNJUDGED: Final = "the arrival check of acts has not judged it yet"
 """The reason of a record that arrived and waits for the arrival check of acts (D-370)."""
+# The reason of a misplaced copy, which a coordinator's computer removes when the copy lies in a
+# folder with wider readers than its own (UC-10 E22.1, D-970).
+OTHER_FOLDER: Final = "the file's first line names another folder than the one that holds it"
+# The reason of a further copy that kept a text which an act took from its record. A coordinator's
+# computer removes it from any folder (UC-10 E17.3, D-987).
+HOLDS_TAKEN_TEXT: Final = "the copy holds the text of a record that a coordinator's act took away"
+COPY_LEAVES: Final = frozenset({OTHER_FOLDER, HOLDS_TAKEN_TEXT})
+"""The reasons of the rejected copies that a coordinator's computer may remove (UC-10 E17, E22)."""
 _UNJUDGED: Final = UNJUDGED
 _COUNTS: Final = Verdict.COUNTS.value
 _NOT_COUNTED: Final = Verdict.NOT_COUNTED.value
@@ -308,13 +332,14 @@ _NEWER_FORMAT: Final = (
 # judge, so no module handles a verdict that a later judgement changes (D-370, C52 of D-1079).
 _ALL_RECORDS: Final = (
     "SELECT identifier, type, version, author, key, time, superseded_record, body, verdict,"
-    " reason, arrived_at, line FROM record WHERE ?1 IS NULL OR arrived_at < ?1"
-    " ORDER BY arrived_at, identifier"
+    " reason, arrived_at, line FROM record WHERE (?1 IS NULL OR arrived_at < ?1)"
+    " AND line NOT IN (SELECT line FROM blanked_record) ORDER BY arrived_at, identifier"
 )
 _RECORDS_AFTER: Final = (
     "SELECT identifier, type, version, author, key, time, superseded_record, body, verdict,"
     " reason, arrived_at, line FROM record WHERE (arrived_at, identifier) > (?1, ?2)"
-    " AND (?3 IS NULL OR arrived_at < ?3) ORDER BY arrived_at, identifier"
+    " AND (?3 IS NULL OR arrived_at < ?3)"
+    " AND line NOT IN (SELECT line FROM blanked_record) ORDER BY arrived_at, identifier"
 )
 _UNJUDGED_FROM: Final = "SELECT MIN(arrived_at) FROM record WHERE verdict = ? AND reason = ?"
 _RECORDS_BEFORE: Final = (
@@ -383,6 +408,7 @@ _CARRIED_AFTER: Final = (
     " carried.time, carried.superseded_record, carried.body, ?4, NULL, carried.arrived_at,"
     " carried.line, copy.verdict <> ?4"
     " OR EXISTS (SELECT 1 FROM record AS original WHERE original.id = carried.identifier"
+    " AND original.line NOT IN (SELECT line FROM blanked_record)"
     " AND original.id NOT IN (SELECT value FROM json_each(?5)))"
     " OR EXISTS (SELECT 1 FROM carried_answer AS other"
     " JOIN record AS twin ON twin.id = other.copy AND twin.verdict = ?4"
@@ -416,7 +442,8 @@ _OVERTAKEN: Final = (
 _VACATE: Final = "INSERT INTO vacated_place (arrived_at, identifier) VALUES (?, ?)"
 # The count takes a carried answer once its copy is judged, as the list above does.
 _COUNT_THROUGH: Final = (
-    "SELECT (SELECT COUNT(*) FROM record WHERE (arrived_at, identifier) <= (?1, ?2))"
+    "SELECT (SELECT COUNT(*) FROM record WHERE (arrived_at, identifier) <= (?1, ?2)"
+    " AND line NOT IN (SELECT line FROM blanked_record))"
     " + (SELECT COUNT(*) FROM reused_record WHERE (arrived_at, identifier) <= (?1, ?2))"
     " + (SELECT COUNT(*) FROM vacated_place WHERE (arrived_at, identifier) <= (?1, ?2))"
     " + (SELECT COUNT(*) FROM carried_answer AS carried"
@@ -453,6 +480,44 @@ _RECORD_WITH: Final = (
     "SELECT identifier, type, version, author, key, time, superseded_record, body, verdict,"
     " reason FROM record WHERE id = ?"
 )
+_NEWLY_BLANKED: Final = (
+    "SELECT DISTINCT file FROM blanked_record"
+    " WHERE line NOT IN (SELECT line FROM held.taken_line) ORDER BY file"
+)
+_WITH_BODY: Final = (
+    "SELECT record.identifier, record.type, record.version, record.author, record.key, record.time,"
+    " record.superseded_record, record.body, record.verdict, record.reason, record.line,"
+    " received_file.folder FROM record"
+    " JOIN received_file ON received_file.fingerprint = record.file"
+    " WHERE (record.id IN (SELECT value FROM json_each(?1))"
+    " OR record.superseded_record IN (SELECT value FROM json_each(?1)))"
+    " AND record.type IN (SELECT value FROM json_each(?2))"
+    " AND record.line NOT IN (SELECT line FROM blanked_record)"
+)
+# The key alone ties a rejected copy to a blanked file, since an edit may have changed the copy's
+# number or folder and left its texts (UC-10 E13, E21).
+# A copy that does not read as a record file names no key, and the record of a removal must name
+# the file (D-970), so such a copy stays for the coordinators to look at.
+_REJECTED_OF_BLANKED: Final = (
+    "SELECT path, file_key, folder, number, fingerprint, state, reason, arrived_at, seen_at,"
+    " content FROM received_file WHERE state = ?1 AND reason <> ?2 AND file_key IN"
+    " (SELECT kept.file_key FROM received_file AS kept"
+    " JOIN blanked_record AS blanked ON blanked.file = kept.fingerprint) ORDER BY path"
+)
+_FORGET_SIGHT: Final = (
+    "DELETE FROM unvouched_copy WHERE path = ?1 AND NOT EXISTS"
+    " (SELECT 1 FROM received_file WHERE path = ?1 AND state = ?2)"
+)
+# A lift copies a blanked answer back, so the mark that this computer copied it into the folder
+# goes with the copy that the act took away (UC-43 V7.4).
+_FORGET_COPIED: Final = (
+    "DELETE FROM copied_answer WHERE folder = ?2 AND line IN (SELECT carried.line"
+    " FROM carried_answer AS carried JOIN record AS copy ON copy.id = carried.copy"
+    " WHERE copy.line = ?1)"
+)
+_FORGET_CARRIED_OF: Final = (
+    "DELETE FROM carried_answer WHERE copy IN (SELECT id FROM record WHERE line = ?)"
+)
 # The reason that a reused copy carries when the bus hands it on. It says no more than the
 # order, since the first copy may itself fail its arrival check (D-601).
 _REUSED: Final = "another copy of this record, with other content, comes first in arrival order"
@@ -468,11 +533,28 @@ class ReadRecord:
 
     Attributes:
         record: The record; it carries the verdict of its arrival check once judged.
-        fingerprint: The SHA-256 of the record's line as the file holds it.
+        fingerprint: The SHA-256 of the record's line as its author signed it.
+        blanked: Whether the file holds the record without its body (D-953).
     """
 
     record: Record
     fingerprint: Fingerprint
+    blanked: bool = False
+
+    @classmethod
+    def of(cls, listed: ListedLine) -> Self:
+        """Read a record from a file's line, with the fingerprint that the file lists for it.
+
+        Args:
+            listed: The line, which matches its fingerprint or is blanked.
+
+        Returns:
+            The record; a blanked one keeps the fingerprint that its author signed (D-953).
+
+        Raises:
+            ValueError: When the line does not read as a record.
+        """
+        return cls(decode_record(listed.line), listed.fingerprint, listed.is_blanked)
 
     @classmethod
     def read(cls, line: bytes) -> Self:
@@ -645,6 +727,19 @@ class ExchangeStore:
         ).fetchone()
         return None if row is None else _received(row)
 
+    def records_of_file(self, fingerprint: Fingerprint) -> list[Record]:
+        """Read the records of a file that waits for its stamps or that this computer accepted.
+
+        Args:
+            fingerprint: The file's fingerprint.
+
+        Returns:
+            The records in the file's order, none for a file whose bytes this computer lacks.
+        """
+        waiting = [file.content for file in self.waiting_with(fingerprint)]
+        content = next(filter(None, waiting), None) or self.held.content_of(fingerprint)
+        return [] if content is None else [decode_record(line) for line in record_lines_of(content)]
+
     def carried_stamps(self, fingerprint: Fingerprint, key: ComputerKeyId) -> list[list[str]]:
         """Give the stamps that the accepted files of a file's own key carry for that file.
 
@@ -767,29 +862,27 @@ class ExchangeStore:
         row = self._own.connection.execute(
             "SELECT fingerprint FROM received_file"
             " WHERE file_key = ? AND folder = ? AND number = ? AND fingerprint IS NOT NULL"
-            " AND state IN (?, ?) ORDER BY path LIMIT 1",
-            (
-                key,
-                folder,
-                number - 1,
-                to_column(FileState.ACCEPTED),
-                to_column(FileState.WAITING_FOR_STAMPS),
-            ),
+            " AND state IN (?, ?, ?) ORDER BY path LIMIT 1",
+            (key, folder, number - 1, *_IN_SERIES),
         ).fetchone()
         return None if row is None else Fingerprint(str(row[0]))
 
-    def forget_rejected(self, paths: Collection[str], reason: str) -> None:
-        """Delete the rows of files rejected for one reason, in one transaction; others stay.
+    def forget_removable(self, paths: Collection[str]) -> None:
+        """Delete the rows of the copies that ``COPY_LEAVES`` rejects, in one transaction.
 
         Args:
-            paths: The files' paths in the cloud store; an empty collection writes nothing.
-            reason: The reason that each row must hold.
+            paths: The copies' paths in the cloud store; an empty collection writes nothing. A
+                file of these paths that was rejected for another reason keeps its row.
         """
         if paths:
             with self._own.transaction() as connection:
                 connection.executemany(
                     "DELETE FROM received_file WHERE path = ? AND state = ? AND reason = ?",
-                    [(path, to_column(FileState.REJECTED), reason) for path in paths],
+                    [
+                        (path, to_column(FileState.REJECTED), reason)
+                        for path in paths
+                        for reason in COPY_LEAVES
+                    ],
                 )
 
     def forget_unread(self, paths: Collection[str]) -> None:
@@ -804,6 +897,17 @@ class ExchangeStore:
                     "DELETE FROM received_file WHERE path = ? AND state = ?",
                     [(path, to_column(FileState.LEFT_UNREAD)) for path in paths],
                 )
+
+    def reject_copy(self, path: str, reason: str) -> None:
+        """Mark a copy of a counted file rejected; the file goes on counting from its own path.
+
+        Args:
+            path: The copy's path in the cloud store; a path without a row changes nothing.
+            reason: Why the copy must not stay.
+        """
+        copy = self.file_at(path)
+        if copy is not None:
+            self.note_file(replace(copy, state=FileState.REJECTED, reason=reason, content=None))
 
     def note_file(self, file: ReceivedFile) -> None:
         """Write the row of a file, replacing an earlier row of the same path.
@@ -947,28 +1051,22 @@ class ExchangeStore:
         """List the files that follow a file in its key's series and passed their check.
 
         A file that waits for its stamps is listed too, since its witness records may already
-        date other files (D-908).
+        date other files (D-908), and so is one that waits for the act that took a body.
 
         Args:
             file: A file whose first line was read.
 
         Returns:
-            The accepted files and those that wait for their stamps, with the next number of the
-            same key and folder, ordered by path.
+            The accepted files and those that wait for their stamps or for an act, with the next
+            number of the same key and folder, ordered by path.
         """
         if file.key is None or file.folder is None or file.number is None:
             return []
         rows = self._own.connection.execute(
             "SELECT path, file_key, folder, number, fingerprint, state, reason, arrived_at,"
             " seen_at, content FROM received_file WHERE file_key = ? AND folder = ?"
-            " AND number = ? AND state IN (?, ?) ORDER BY path",
-            (
-                file.key,
-                file.folder,
-                file.number + 1,
-                to_column(FileState.ACCEPTED),
-                to_column(FileState.WAITING_FOR_STAMPS),
-            ),
+            " AND number = ? AND state IN (?, ?, ?) ORDER BY path",
+            (file.key, file.folder, file.number + 1, *_IN_SERIES),
         ).fetchall()
         return [_received(row) for row in rows]
 
@@ -1047,6 +1145,13 @@ class ExchangeStore:
                 "DELETE FROM carried_answer WHERE copy IN (SELECT id FROM record WHERE file = ?)",
                 (fingerprint,),
             )
+            connection.execute("DELETE FROM blanked_record WHERE file = ?", (fingerprint,))
+            # Only an act of this computer that still waits to arrive has rows and no record, so
+            # the rows of an act go with its record (``Blankings.write_act``).
+            connection.execute(
+                "DELETE FROM blanking WHERE act IN (SELECT id FROM record WHERE file = ?)",
+                (fingerprint,),
+            )
             connection.execute("DELETE FROM record WHERE file = ?", (fingerprint,))
             connection.execute("DELETE FROM reused_record WHERE file = ?", (fingerprint,))
             connection.execute(
@@ -1060,6 +1165,127 @@ class ExchangeStore:
                 for read in records:
                     _keep_record(connection, read, stamp, fingerprint)
             _judge_again_from(connection, str(to_column(arrived_at)))
+
+    def blank(self, identifiers: AbstractSet[RecordId], goes: Callable[[Record, str], bool]) -> int:
+        """Take the body of some records out of every kept file and out of their rows.
+
+        The count of the arrivals goes first, then the file's bytes, then the rows. A power cut
+        between two of them leaves rows that still hold the body, so the next exchange names the
+        same records again and finishes (D-577). The count makes every module replay, so each one
+        derives what a computer that receives the blanked file derives (C52 of D-1079).
+
+        Args:
+            identifiers: The records to blank.
+            goes: Tells whether a record must lose its body in the folder of a file.
+
+        Returns:
+            The number of record lines that lost their body.
+        """
+        going = frozenset(map(str, identifiers))
+        kept = self.held.connection().execute(_KEPT_ACCEPTED, (to_column(FileState.ACCEPTED), ""))
+        # The list is whole before the first write, since a write would change what the open
+        # reading of the kept files gives next.
+        changed = [
+            (Fingerprint(str(fingerprint)), *_blanked_file(bytes(stored), going, goes))
+            for fingerprint, stored, _ in kept
+        ]
+        for fingerprint, content, lines in changed:
+            if not lines:
+                continue
+            first = first_line_of(content)
+            self.held.note_withdrawn(fingerprint, len(lines))
+            self.held.remember_taken(lines)
+            self.held.hold(fingerprint, (first.key, first.folder, first.number), content)
+            with self._own.transaction() as connection:
+                for line in lines:
+                    _forget_body(connection, line, first.folder)
+                    keep_blanked_row(connection, line, fingerprint)
+        return sum(len(lines) for _, _, lines in changed)
+
+    def newly_blanked_files(self) -> list[tuple[ReceivedFile, list[ReadRecord]]]:
+        """List the accepted files that hold a blanked line which no act that counts took here yet.
+
+        Returns:
+            Each file with every blanked record that it holds.
+        """
+        fingerprints = self.held.connection().execute(_NEWLY_BLANKED).fetchall()
+        found: list[tuple[ReceivedFile, list[ReadRecord]]] = []
+        for (fingerprint,) in fingerprints:
+            file = self.accepted_with(Fingerprint(str(fingerprint)))
+            content = self.held.content_of(Fingerprint(str(fingerprint)))
+            if file is not None and content is not None:
+                found.append((file, blanked_records_of(content)))
+        return found
+
+    def records_with_body(
+        self, identifiers: AbstractSet[RecordId], kinds: Collection[str]
+    ) -> Iterable[tuple[Record, Fingerprint, str]]:
+        """Read the arrived records that are named, or supersede a named one, and hold their body.
+
+        Each record comes with the fingerprint of its line and the folder of its file.
+
+        Args:
+            identifiers: The named records.
+            kinds: The types of record to read.
+        """
+        named = json.dumps(sorted(str(identifier) for identifier in identifiers))
+        rows = self._own.connection.execute(_WITH_BODY, (named, json.dumps(sorted(kinds))))
+        for *columns, line, folder in rows.fetchall():
+            yield _stored_record(columns, checked=False), Fingerprint(str(line)), str(folder)
+
+    def rejected_copies_of_blanked_files(self) -> list[ReceivedFile]:
+        """List the rejected copies that name a key whose files lost a record's body here.
+
+        Returns:
+            The copies, ordered by path, without those that already leave for their text.
+        """
+        rows = self._own.connection.execute(
+            _REJECTED_OF_BLANKED, (to_column(FileState.REJECTED), HOLDS_TAKEN_TEXT)
+        )
+        return [_received(row) for row in rows.fetchall()]
+
+    def blanked_counts(self) -> dict[str, int]:
+        """Count the blanked records of each file that holds one, by the file's fingerprint."""
+        rows = self._own.connection.execute(
+            "SELECT file, COUNT(*) FROM blanked_record GROUP BY file"
+        )
+        return {str(file): int(count) for file, count in rows}
+
+    def first_seen_blanked(self, path: str, now: dt.datetime) -> dt.datetime:
+        """Give when this computer first saw a copy blanked without an act, which is now or before.
+
+        Args:
+            path: The copy's path in the cloud store.
+            now: The trusted time.
+
+        Returns:
+            The instant of the first sight, kept from this call on.
+        """
+        with self._own.transaction() as connection:
+            connection.execute(
+                "INSERT OR IGNORE INTO unvouched_copy (path, seen_at) VALUES (?, ?)",
+                (path, to_column(now)),
+            )
+            (seen,) = connection.execute(
+                "SELECT seen_at FROM unvouched_copy WHERE path = ?", (path,)
+            ).fetchone()
+        return dt.datetime.fromisoformat(str(seen))
+
+    def copies_seen_blanked(self) -> frozenset[str]:
+        """Name the paths whose copy waits, or waited, for the act that took a body."""
+        rows = self._own.connection.execute("SELECT path FROM unvouched_copy")
+        return frozenset(str(path) for (path,) in rows)
+
+    def forget_first_sight(self, paths: Collection[str]) -> None:
+        """Forget when this computer first saw some copies blanked, so a later blanking waits anew.
+
+        Args:
+            paths: The copies' paths. A file that still waits for its act keeps its first sight.
+        """
+        if paths:
+            waits = to_column(FileState.WAITING_FOR_ACT)
+            with self._own.transaction() as connection:
+                connection.executemany(_FORGET_SIGHT, [(path, waits) for path in paths])
 
     def _kept_copies(
         self, identifiers: AbstractSet[str], withdrawn: Fingerprint
@@ -1083,9 +1309,13 @@ class ExchangeStore:
             _KEPT_ACCEPTED, (to_column(FileState.ACCEPTED), withdrawn)
         )
         for fingerprint, content, stamp in kept:
-            for line in record_lines_of(bytes(content)):
+            for place, line in enumerate(record_lines_of(bytes(content))):
                 if _identifier_of(line) in identifiers:
                     read = ReadRecord.read(line)
+                    if not read.record.body:
+                        # Only a blanked line needs the file's list, which gives the fingerprint
+                        # that the author signed for it (D-953).
+                        read = ReadRecord.of(listed_lines_of(bytes(content))[place])
                     copy = _KeptCopy(read, str(stamp), Fingerprint(str(fingerprint)))
                     copies.setdefault(str(read.record.identifier), []).append(copy)
         return copies
@@ -1141,8 +1371,8 @@ class ExchangeStore:
         """
         rows = self._own.connection.execute(
             "SELECT file_key, folder, number FROM received_file WHERE number IS NOT NULL"
-            " AND state IN (?, ?) ORDER BY file_key, folder, number",
-            (to_column(FileState.ACCEPTED), to_column(FileState.WAITING_FOR_STAMPS)),
+            " AND state IN (?, ?, ?) ORDER BY file_key, folder, number",
+            _IN_SERIES,
         ).fetchall()
         held: dict[tuple[ComputerKeyId, str], set[int]] = {}
         for key, folder, number in rows:
@@ -1508,12 +1738,60 @@ def _count_again(
             connection.execute(_ADD_REUSED, _reused_row(copy.read, copy.stamp, copy.file))
 
 
+def blanked_records_of(content: bytes) -> list[ReadRecord]:
+    """List the records of a file that hold no body.
+
+    Args:
+        content: The bytes of a file that passed its check.
+
+    Returns:
+        The blanked records, in the file's order.
+    """
+    read = (ReadRecord.of(line) for line in listed_lines_of(content))
+    return [each for each in read if each.blanked]
+
+
 def _identifier_of(line: bytes) -> str | None:
     # A withdrawal reads every kept line, and parsing the JSON alone skips the checks of a whole
     # record, which only the copies of the withdrawn records then pass (ReadRecord.read).
     fields = json.loads(line)
     value = fields.get("identifier") if isinstance(fields, dict) else None
     return str(uuid.UUID(value)) if isinstance(value, str) else None
+
+
+def _in(identifiers: AbstractSet[RecordId]) -> Callable[[Record], bool]:
+    """Give the test that tells whether a record is one of some records."""
+    return lambda record: record.identifier in identifiers
+
+
+def _blanked_file(
+    content: bytes, identifiers: AbstractSet[str], goes: Callable[[Record, str], bool]
+) -> tuple[bytes, list[Fingerprint]]:
+    """Give a file without the bodies that go, and the fingerprint of each line that lost one.
+
+    A line that lost its body already is listed again, since a power cut may have left its row
+    with the body (D-577). A file that holds none of the records gives no bytes and no line.
+    """
+    folder = first_line_of(content).folder
+    going = [
+        read
+        for listed in listed_lines_of(content)
+        if _identifier_of(listed.line) in identifiers
+        for read in (ReadRecord.of(listed),)
+        if read.blanked or goes(read.record, folder)
+    ]
+    if not going:
+        return b"", []
+    without = blank_records(content, _in({read.record.identifier for read in going}))
+    return without, [read.fingerprint for read in going]
+
+
+def _forget_body(connection: sqlite3.Connection, line: Fingerprint, folder: str) -> None:
+    """Take a record's body out of the rows, and the answer that the record carried."""
+    connection.execute(_FORGET_COPIED, (line, folder))
+    connection.execute(_FORGET_CARRIED_OF, (line,))
+    connection.execute("UPDATE record SET body = '{}' WHERE line = ?", (line,))
+    connection.execute("UPDATE reused_record SET body = '{}' WHERE line = ?", (line,))
 
 
 def _put_record(
@@ -1548,7 +1826,12 @@ def _put_record(
             read.fingerprint,
         ),
     )
+    if read.blanked:
+        # A blanked record says nothing about an answer, so it only leaves the history (D-953).
+        keep_blanked_row(connection, read.fingerprint, file)
+        return
     keep_answer_rows(connection, record)
+    keep_blanking_rows(connection, record)
 
 
 def _reused_row(read: ReadRecord, stamp: str, file: Fingerprint) -> tuple[object, ...]:

@@ -19,7 +19,6 @@ from pacha.annotation.domain import (
     FieldOfASequence,
     HeldField,
     Message,
-    MessageErasure,
 )
 from pacha.shared_kernel.dtos import MediaReference, MessageDraft
 from pacha.shared_kernel.enumerations import (
@@ -341,13 +340,13 @@ def _message(*, erased: bool = False) -> Message:
 @pytest.mark.parametrize("reason", ["", " ", "\n\t "], ids=["empty", "space", "blanks"])
 def test_an_erasure_without_a_word_of_reason_is_refused(reason: str) -> None:
     with pytest.raises(InvalidInputError, match="gives no reason"):
-        _message().erase(_OTHER, reason, _NOW)
+        _message().erase(_OTHER, reason, _NOW, counted=True)
 
 
 def test_an_erasure_keeps_the_reason_the_coordinator_and_the_moment() -> None:
     message = _message()
 
-    erasure = message.erase(_OTHER, "a landowner's phone number", _NOW)
+    erasure = message.erase(_OTHER, "a landowner's phone number", _NOW, counted=True)
 
     assert (erasure.message, erasure.erased_by, erasure.erased_at) == (message.id, _OTHER, _NOW)
     assert erasure.reason == "a landowner's phone number"
@@ -356,13 +355,18 @@ def test_an_erasure_keeps_the_reason_the_coordinator_and_the_moment() -> None:
 
 def test_a_text_already_erased_is_not_erased_again() -> None:
     with pytest.raises(InvalidInputError, match="already erased"):
-        _message(erased=True).erase(_OTHER, "again", _NOW)
+        _message(erased=True).erase(_OTHER, "again", _NOW, counted=True)
 
 
 def test_an_erasure_record_carries_no_text() -> None:
-    erasure = MessageErasure.create(MessageId(uuid.UUID(int=10)), _OTHER, _NOW, "a phone number")
+    message = replace(_message(), text="the owner's phone is 555 0101")
 
-    assert set(erasure.body()) == {"message", "erased_by", "erased_at", "reason"}
+    erasure = message.erase(_OTHER, "a phone number", _NOW, counted=True)
+
+    assert set(erasure.body()) == {"message", "erased_by", "erased_at", "reason", "place"}
+    without_text = {key: value for key, value in message.body().items() if key != "text"}
+    assert erasure.place == {**without_text, "counted": True}
+    assert "555 0101" not in str(erasure.body())
 
 
 # The choice to read a field early --------------------------------------------------------------

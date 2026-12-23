@@ -47,8 +47,8 @@ BUNDLE_FLOWS: Final = frozenset({"V4", "E25"})
 _REQUEST: Final = SynchronisationTrigger.REQUEST
 _SPACING: Final = 11
 """The minutes between two sent files, so that 849 files fit in one week."""
-# Thirteen answers a file give a bundle of about 1.2 MB for 812 files, as the scenario measures.
-_RECORDS_PER_FILE: Final = 13
+# Eleven sealed answers a file give a bundle of about 1.2 MB for 812 files, as in the scenario.
+_RECORDS_PER_FILE: Final = 11
 _LAST_WEEK: Final = dt.datetime(2030, 1, 7, 0, 10, tzinfo=dt.UTC)
 _OCTOBER_WEEK: Final = dt.datetime(2031, 10, 6, 0, 10, tzinfo=dt.UTC)
 _BOTH_FOLDERS: Final = FolderList((SHARED, COORDINATORS))

@@ -4681,9 +4681,24 @@ class SequenceView(ReadOnlyView):
 class StationView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
-    The following modules read StationView: Annotation; Media; Models and datasets. Each method
-    reads the owner's SQLite file, opened read-only, and never writes it (D-1038, D-1057).
+    The following modules read StationView: Annotation; Media; Models and datasets;
+    Synchronisation and membership. Each method reads the owner's SQLite file, opened read-only,
+    and never writes it (D-1038, D-1057).
     """
+
+    def protected(self) -> frozenset[StationId]:
+        """List the stations that a sensitive species protects on this computer (D-949).
+
+        Synchronisation and membership blanks the records that still hold such a station's
+        position at about 1 km (UC-10 V8, D-998).
+
+        Returns:
+            The protected stations, none on a computer that holds no station yet.
+        """
+        rows = self._owner_file.rows(
+            'SELECT "id" FROM "station" WHERE "protected_since" IS NOT NULL', ()
+        )
+        return frozenset(StationId(UUID(str(station))) for (station,) in rows)
 
     def positions_under(self, species: SpeciesId) -> list[StationPositionChange]:
         """Reads data that another module offers through this read-only view.

@@ -33,7 +33,30 @@ _ANSWER_COPIES: Final = (
     "change (UC-43 V7.4, UC-10 V7), and the design leaves the copy's rows to the code"
 )
 
+_BLANKING: Final = (
+    "task S13 under D-1114: a coordinator's act takes the body of a sealed record on every "
+    "computer (D-953, D-957, D-987), and the design leaves the rows of the act to the code"
+)
+
 ADDITIONS: Final[tuple[Addition, ...]] = (
+    Addition(
+        "blanked_record",
+        _BLANKING,
+        (
+            required("line", "TEXT", "Fingerprint: the line as its author signed it"),
+            required("file", "TEXT", "Fingerprint: the file that holds the record blanked"),
+        ),
+        key=("line", "file"),
+    ),
+    Addition(
+        "blanking",
+        _BLANKING,
+        (
+            required("act", "TEXT", "RecordId: the act that takes the body"),
+            required("target", "TEXT", "RecordId: the record that the act names"),
+        ),
+        key=("act", "target"),
+    ),
     # The row outlives the receiving turn, so a turn cut short, or a record judged again, still
     # leaves the next turn to take from the store each file whose record does not count (D-694).
     Addition(
@@ -354,6 +377,16 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
             flag("made", "bool: this computer made the folder while this act named its maker"),
         ),
         key=("record",),
+    ),
+    # A copy whose blanking no act names yet waits a day before it counts as an edited one.
+    Addition(
+        "unvouched_copy",
+        _BLANKING,
+        (
+            required("path", "TEXT", "the copy's path in the cloud store"),
+            required("seen_at", "TEXT", "DateTime (D-371): when this computer first saw it so"),
+        ),
+        key=("path",),
     ),
     # The list of background work keeps each task; this row ties a card to its task, so
     # the next run goes on with the same task and a cancelled card waits for its restart

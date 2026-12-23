@@ -31,13 +31,15 @@ from pacha.shared_kernel.files import OwnFile
 from pacha.shared_kernel.identifiers import ComputerKeyId
 from pacha.shared_kernel.records import decode_record
 from pacha.synchronisation.exchange_store import (
+    HOLDS_TAKEN_TEXT,
+    OTHER_FOLDER,
     ExchangeOutcome,
     ExchangeStore,
     FileState,
     ReceivedFile,
 )
 from pacha.synchronisation.file_parts import record_lines_of
-from pacha.synchronisation.incoming import MISPLACEMENT_REASONS, OTHER_FOLDER
+from pacha.synchronisation.incoming import MISPLACEMENT_REASONS
 from pacha.synchronisation.misplaced_copies import has_wider_readers, misplaced_copies
 from pacha.synchronisation.ports import (
     CloudStoreError,
@@ -122,6 +124,18 @@ def test_a_rejected_copy_is_listed_for_removal_only_in_a_folder_with_wider_reade
     assert listed == ([(found_in, _TEXT[named])] if (found_in, named) in _WIDER else [])
 
 
+@pytest.mark.parametrize("folder", list(FolderKind))
+def test_a_copy_that_holds_a_taken_text_is_listed_for_removal_in_its_own_folder(
+    own: OwnFile, folder: FolderKind
+) -> None:
+    store = ExchangeStore(own)
+    store.note_file(_rejected(folder, folder, reason=HOLDS_TAKEN_TEXT))
+
+    listed = [(copy.found_in, copy.copy.folder) for copy in misplaced_copies(store, KINDS)]
+
+    assert listed == [(folder, _TEXT[folder])]
+
+
 @pytest.mark.parametrize(
     "file",
     [
@@ -160,7 +174,7 @@ def test_forgetting_a_misplaced_copy_keeps_every_other_row_of_its_path(
     store = ExchangeStore(own)
     store.note_file(file)
 
-    store.forget_rejected([file.path], OTHER_FOLDER)
+    store.forget_removable([file.path])
 
     assert store.file_at(file.path) is not None
 

@@ -12,6 +12,10 @@ The same file keeps how many arrivals each file withdrawn from its series took o
 history adds two for each of these arrivals to the count up to every checkpoint, so every module
 replays its records after a withdrawal (``exchange_store.ArrivalHistory``, C52 of D-1079).
 
+The file also keeps the fingerprint of each line that lost its body here while the act that took it
+counted. An act may stop counting later (D-694), and the file's other records must stay all the
+same, also after an update rebuilds the module's rows (UC-10 V7.4, ``blankings``).
+
 The file opens on the module's own connection as the schema ``held``, so one connection writes
 both files and a query joins their tables. A copy is written in its own transaction before the
 transaction that accepts its file. A power cut between the two leaves at most a copy that no row
@@ -19,6 +23,7 @@ names, and every accepted file has its copy (D-577).
 """
 
 import sqlite3
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
@@ -39,6 +44,9 @@ _TABLE: Final = """CREATE TABLE IF NOT EXISTS held.held_file (
 _WITHDRAWN_TABLE: Final = """CREATE TABLE IF NOT EXISTS held.withdrawn_file (
     fingerprint TEXT NOT NULL PRIMARY KEY,
     arrivals INTEGER NOT NULL CHECK (arrivals >= 0)
+) STRICT"""
+_TAKEN_TABLE: Final = """CREATE TABLE IF NOT EXISTS held.taken_line (
+    line TEXT NOT NULL PRIMARY KEY
 ) STRICT"""
 _HOLD: Final = (
     "INSERT OR REPLACE INTO held.held_file (fingerprint, file_key, folder, number, content,"
@@ -112,6 +120,7 @@ class HeldFiles:
             raise OwnFileError(message)
         connection.execute(_TABLE)
         connection.execute(_WITHDRAWN_TABLE)
+        connection.execute(_TAKEN_TABLE)
         return connection
 
     def hold(
@@ -205,6 +214,19 @@ class HeldFiles:
             .fetchone()
         )
         return int(row[0])
+
+    def remember_taken(self, lines: Iterable[Fingerprint]) -> None:
+        """Remember lines that hold no body because an act that counts took it.
+
+        Args:
+            lines: The fingerprint that the author signed for each line.
+        """
+        connection = self.connection()
+        with self._own.transaction():
+            connection.executemany(
+                "INSERT OR IGNORE INTO held.taken_line (line) VALUES (?)",
+                [(line,) for line in lines],
+            )
 
     def forget(self, fingerprint: Fingerprint) -> None:
         """Stop keeping a file that no longer counts on this computer.

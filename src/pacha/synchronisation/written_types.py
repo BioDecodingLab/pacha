@@ -46,6 +46,9 @@ WRITTEN_AS: Final[Mapping[str, tuple[str, ...]]] = MappingProxyType(
         # misplaced copy does, and no contract writes its record. The record therefore keeps the
         # writers of that removal, so it counts only from a coordinator in force (D-190, D-877).
         "FolderAccessRemoval": ("MisplacedCopyRemoval",),
+        # The exchange of a coordinator's computer signs the blanking too, and no contract writes
+        # its record, so it also counts only from a coordinator in force (D-190, D-998).
+        "RecordBlanking": ("MisplacedCopyRemoval",),
         "HabitatForCoordinators": ("Habitat",),
         "KeptAnswerForCoordinators": ("KeptAnswer",),
         # Publication's record of the default licences changes the organisation (UC-11 V4).

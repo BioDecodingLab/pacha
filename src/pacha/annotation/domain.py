@@ -6199,7 +6199,9 @@ class Message:
             "escalation": None if self.escalation is None else str(self.escalation),
         }
 
-    def erase(self, coordinator: PersonId, reason: str, erased_at: dt.datetime) -> "MessageErasure":
+    def erase(
+        self, coordinator: PersonId, reason: str, erased_at: dt.datetime, *, counted: bool
+    ) -> "MessageErasure":
         """Erase the message's text with the coordinator's reason; the mark keeps its place.
 
         The message keeps its record and its fingerprint, so its author's record file still checks
@@ -6211,6 +6213,7 @@ class Message:
             coordinator: The coordinator who erases.
             reason: Her reason, in her words.
             erased_at: The trusted time of the erasure (D-371).
+            counted: Whether the message counts here, which a refused message does not (UC-45 E2.1).
 
         Returns:
             The erasure.
@@ -6223,7 +6226,10 @@ class Message:
         if self.erased:
             message = f"the text of message {self.id} is already erased"
             raise InvalidInputError(_MESSAGE_INPUT, message)
-        return MessageErasure.create(self.id, coordinator, erased_at, reason)
+        place = {key: value for key, value in self.body().items() if key != "text"}
+        # The message's own record leaves the history with its verdict, so the place keeps it.
+        place["counted"] = counted
+        return MessageErasure.create(self.id, coordinator, erased_at, reason, place)
 
     def view(self, member: PersonId) -> MessageView:
         """Basic query: returns stored data and changes nothing.
@@ -7667,6 +7673,9 @@ class MessageErasure:
         erased_by: The coordinator who erased it (A99).
         erased_at: When she erased it; each backup drops the text at its next run.
         reason: Her reason, in her words.
+        place: The message's body without its text, and whether the message counted. The
+            message's own record loses its body on every computer (D-953), so a computer that
+            joins later reads the place from here.
     """
 
     record_type: ClassVar[str] = "MessageErasure"
@@ -7676,6 +7685,7 @@ class MessageErasure:
     erased_by: PersonId
     erased_at: dt.datetime
     reason: str
+    place: Mapping[str, JsonValue]
 
     def __post_init__(self) -> None:
         """Refuse an erasure whose reason holds no word.
@@ -7689,7 +7699,12 @@ class MessageErasure:
 
     @classmethod
     def create(
-        cls, message: MessageId, erased_by: PersonId, erased_at: dt.datetime, reason: str
+        cls,
+        message: MessageId,
+        erased_by: PersonId,
+        erased_at: dt.datetime,
+        reason: str,
+        place: Mapping[str, JsonValue],
     ) -> Self:
         """Create the erasure of one message's text.
 
@@ -7700,6 +7715,8 @@ class MessageErasure:
             erased_by: The coordinator who erases it.
             erased_at: The trusted time of the erasure (D-371).
             reason: Her reason.
+            place: The message's body without its text, which keeps the message's place in the
+                conversation once every computer blanks the message's record (D-953).
 
         Returns:
             The erasure.
@@ -7713,15 +7730,18 @@ class MessageErasure:
             erased_by=erased_by,
             erased_at=erased_at,
             reason=reason,
+            place=dict(place),
         )
 
     def body(self) -> dict[str, JsonValue]:
         """Write the erasure as the body of its record.
 
         Returns:
-            The message, the moment and the reason as JSON values; the text itself never travels.
+            The message, its place, the moment and the reason as JSON values; the text itself
+            never travels.
         """
         return {
+            "place": dict(self.place),
             "message": str(self.message),
             "erased_by": str(self.erased_by),
             "erased_at": _instant(self.erased_at),

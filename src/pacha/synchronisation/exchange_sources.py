@@ -31,6 +31,7 @@ from pacha.synchronisation.access_check import AccessAlert, AccessCheck
 from pacha.synchronisation.act_check import MembershipCheck
 from pacha.synchronisation.answer_moves import AnswerMover, MovedFields
 from pacha.synchronisation.arrival_check import FORMAT_READERS
+from pacha.synchronisation.blankings import Blankings, StationTexts
 from pacha.synchronisation.bundles import (
     BundledArrivals,
     BundleServices,
@@ -554,6 +555,8 @@ class ExchangeParts:  # pylint: disable=too-many-instance-attributes  # One fiel
             alone.
         notices: The Desktop shell's notices about the store and the files that fail the
             arrival check (D-591, UC-10 E13); None lists none.
+        stations: The protected stations, whose fine position a coordinator's computer blanks
+            (D-998); None blanks no position.
     """
 
     own: OwnFile
@@ -567,6 +570,7 @@ class ExchangeParts:  # pylint: disable=too-many-instance-attributes  # One fiel
     fields: MovedFields
     uploads: UploadParts | None = None
     notices: StoreNotices | None = None
+    stations: StationTexts | None = None
 
 
 def clock_reminder(
@@ -646,6 +650,7 @@ class FoundedExchange(ExchangeRun):
             clock=parts.clock,
             outgoing=parts.outgoing,
         )
+        blankings = self._blankings(computer)
         incoming = Incoming(
             store=store,
             cloud=services.cloud,
@@ -660,6 +665,7 @@ class FoundedExchange(ExchangeRun):
             coordinators=RoleRows(parts.own.connection),
             bundles=BundledArrivals(parts.own, services.cloud, parts.clock),
             listing=listing,
+            blankings=blankings,
         )
         Exchange(
             computer=computer,
@@ -704,6 +710,7 @@ class FoundedExchange(ExchangeRun):
             third=self._third_folder(),
             listing=listing,
             mover=self._mover(computer),
+            blankings=blankings,
             reminder=reminder,
         ).run(member, trigger, scope)
         if carries_media(scope, store.last_outcome(computer.key)):
@@ -826,6 +833,26 @@ class FoundedExchange(ExchangeRun):
             held=lambda: folders_held(parts.own, root, parts.fields),
             outbox=parts.outbox,
             maker=RecordMaker(parts.clock, computer.key),
+        )
+
+    def _blankings(self, computer: ThisComputer) -> Blankings:
+        """Give the acts that take a record's body, over the organisation's folders (D-953).
+
+        A computer whose kept folder is unknown names no folder kind, so it blanks no answer.
+        """
+        parts = self._parts
+        root = None if parts.services.kept is None else parts.services.kept.last()
+        folders = {} if root is None else {k: f.folder for k, f in folders_in(root).items()}
+        return Blankings(
+            own=parts.own,
+            roles=RoleRows(parts.own.connection),
+            clock=parts.clock,
+            maker=RecordMaker(parts.clock, computer.key),
+            outbox=parts.outbox,
+            bus=parts.bus,
+            kinds=folder_kinds(folders),
+            fields=parts.fields,
+            stations=parts.stations,
         )
 
     def _access_check(self, computer: ThisComputer) -> AccessCheck | None:

@@ -7,14 +7,16 @@ membership changes this file alone, so ``core.py`` stays under Pylint's limit of
 
 from typing import Final
 
+from pacha.field_register.records import at_protected_position
 from pacha.local_api.composed_module import ComposedModule
 from pacha.local_api.media_parts import media_view
 from pacha.local_api.stand_ins import PersonActivityNotBuilt
 from pacha.media.shared_copies import shared_copy_of
 from pacha.shared_kernel.files import Module
-from pacha.shared_kernel.views import AssignmentView, FieldView, OwnerFile
+from pacha.shared_kernel.views import AssignmentView, FieldView, OwnerFile, StationView
 from pacha.synchronisation.adapters import ADAPTERS as SYNCHRONISATION_ADAPTERS
 from pacha.synchronisation.adapters.disk_lock import OsDiskLock
+from pacha.synchronisation.blankings import StationTexts
 from pacha.synchronisation.domain import LocalSettings
 from pacha.synchronisation.exchange_sources import (
     ExchangeParts,
@@ -55,6 +57,12 @@ def synchronisation_wiring(parts: ComposedModule) -> Synchronisation:
             # Annotation's judgement from its file, opened read-only (D-955, D-1057).
             fields=FieldView(OwnerFile.of(parts.folder, Module.ANNOTATION)),
             notices=parts.notices,
+            # The Field register says which stations are protected and writes the coarser body, so
+            # one rule gives the position at about 11 km (D-998, D-1057, C14 of D-1066).
+            stations=StationTexts(
+                stations=StationView(OwnerFile.of(parts.folder, Module.FIELD_REGISTER)),
+                coarser=at_protected_position,
+            ),
             # The upload reads the card files through Media's view and writes a GPS photo's
             # shared copy with Media's own function, so both modules make the same bytes
             # (D-881, C14 of D-1066). It sends on a thread of its own (D-1059).

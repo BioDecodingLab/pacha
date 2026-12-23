@@ -592,7 +592,7 @@ from pacha.shared_kernel.identifiers import (
     ThreatCategoryProposalId,
     TrackId,
 )
-from pacha.shared_kernel.records import Record, new_record_id
+from pacha.shared_kernel.records import Record, new_record_id, with_random_value
 from pacha.shared_kernel.services import TrustedClock
 from pacha.shared_kernel.values import Interval, MultilingualText, PersonReading, Schedule
 from pacha.shared_kernel.views import HELD_SEQUENCES, identifier_list
@@ -1255,7 +1255,7 @@ class Annotation:
             key=self._key,
             time=made_at,
             superseded_record=None,
-            body=body,
+            body=with_random_value(record_type, body),
         )
 
     def _version_record(self, entity: _Version, author: PersonId, made_at: dt.datetime) -> Record:
@@ -3024,7 +3024,9 @@ class Annotation:
         backups = self._need(self._backups, "backups")
         a_message = self._find_message(message)
         erased_at = self._clock.now()
-        erasure = a_message.erase(coordinator, reason, erased_at)
+        erasure = a_message.erase(
+            coordinator, reason, erased_at, counted=self._message_counts(message)
+        )
         # The record reaches the bus at once, so this computer's rows drop the text with it; the
         # other computers drop it when the record reaches them (UC-45 V7.3, D-957).
         self._outbox.append(self._own_record(erasure, coordinator, erased_at))
@@ -14802,6 +14804,17 @@ class Annotation:
             True when the text holds private data (D-1011).
         """
         return holds_private_data(draft.text)
+
+    def _message_counts(self, message: MessageId) -> bool:
+        """Tell whether the arrival check lets a message count, as far as this computer knows.
+
+        A message that arrived after its author's right to write it ended stays out of the
+        conversation (UC-45 E2.1, D-370), and its erasure must keep it out.
+        """
+        (counted,) = self._own.connection.execute(
+            "SELECT counted FROM message WHERE id = ?", (str(message),)
+        ).fetchone()
+        return bool(counted)
 
     def _find_message(self, message: MessageId) -> Message:
         """Read a message as the module's file holds it, an erased one without its text.

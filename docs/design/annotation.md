@@ -769,7 +769,7 @@ The commands `write_message`, `erase_message_text`, `open_field_messages` and `o
 | Command | Records of the act | Rows derived |
 |---|---|---|
 | `write_message` | One `Message`, signed by the author and dated | `message`, with `counted` at 1 while the record waits |
-| `erase_message_text` | One `MessageErasure` with the coordinator's reason | `message_erasure`; the message's row loses its text and keeps its author, role, date and field ([D-957](../decisions.md#phase-2-requirements-september-to-november-2026)) |
+| `erase_message_text` | One `MessageErasure` with the coordinator's reason | `message_erasure`; the message's row loses its text and keeps its author, role, date and field. The erasure's `place` holds these and whether the message counted, since the message's record loses its body ([D-957](../decisions.md#phase-2-requirements-september-to-november-2026)) |
 | `open_field_messages` | One `ShownField` that closes no answers, which the handler of the shown fields derives ([D-744](../decisions.md#phase-2-requirements-september-to-november-2026)) | `shown_field`; the field's `shown_by`; the not-blind mark of her later answers on the field ([D-782](../decisions.md#phase-2-requirements-september-to-november-2026)); the locks of her answers on the sequence, set again from the rows |
 | `open_reply` | One version of each flagged answer of hers whose reply she has not opened, which holds the whole answer and the moment ([D-265](../decisions.md#records-and-trust)) | `answer_reply_opening`; the answer's `reply_opened_at`; the locks of her answers on the sequence |
 
@@ -1707,7 +1707,7 @@ The code decides the following points that the design leaves open. The planner m
 | Her own acts | Each of the three acts writes the version she wrote into `_fields_read`, so her next update of the field meets no `FieldChangedMeanwhile` for a version that she wrote ([UC-43 E4](../use-cases/UC-43.md)). |
 | Left to other tasks: the judge | The judge does not read `replaced_by` yet, so the answers under a merged value do not agree as answers of the new value, and a field Final under a split value does not stay Final at the rank that the new values share ([UC-43 V3](../use-cases/UC-43.md), [D-932](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | Left to other tasks: the agreeing answers | The judge reads no `field_consensus_setting`, so a restricted field keeps the rule's general number of agreeing answers. A later version of the rule passes the setting on even after a lifting, so the judge must read it only for a field that is restricted now. |
-| Left to other tasks: the folders | Synchronisation moves and blanks the answers (tasks S12 and S13), Models and datasets blanks the dataset versions, and task Q-A9 builds `get_answers_to_move` and `get_restriction_impact`. An answer that was written before the mark and arrives after the blanking is not blanked, since the blanking names the answers that this computer holds. |
+| Left to other tasks: the folders | Synchronisation moves the answers (task S12) and [blanks them](synchronisation-and-membership.md#how-a-blanked-record-leaves-every-computer), Models and datasets blanks the dataset versions, and task Q-A9 builds `get_answers_to_move` and `get_restriction_impact`. An answer that was written before the mark and arrives after the blanking is not blanked, since the blanking names the answers that this computer holds. |
 
 ### How open batches follow their fields
 

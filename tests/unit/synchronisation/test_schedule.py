@@ -123,6 +123,7 @@ URGENT_TYPES = [
     "ConsensusRule",
     "ComputerKeyRevocation",
     "BlankingAct",
+    "RecordBlanking",
     "MessageErasure",
     "MisplacedCopyRemoval",
 ]

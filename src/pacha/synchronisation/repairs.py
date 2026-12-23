@@ -21,18 +21,52 @@ nothing.
 
 The copy at the accepted path is judged again when its size changed, so a holder marks it
 rejected with the reason of its check, as a computer that lacked the file does (E13.1, E16.1).
+
+A coordinator's act may take the body of a record (D-953), and each computer blanks its own copy
+once the act counts (``blankings``). A copy in the store that differs from the held one in blanked
+lines alone is therefore handled apart:
+
+- When the store's copy still holds a text that an act took, a coordinator's computer writes the
+  copy again without the text, at the same path (UC-10 V7, V8). A further copy beside it leaves
+  the store as a misplaced copy does (E17.3, ``misplaced_copies``). Every other computer leaves
+  both where they lie.
+- A rejected copy of a file of the same key that still holds such a text leaves in the same way,
+  whatever made the arrival check reject it (E17.3, D-987).
+- When the store's copy lacks a text that no act took, the copy waits a day for its act, since the
+  act may still wait for a key (D-987). After that day the copy counts as altered. No original goes
+  up while a copy of the file waits, in its own place or under another name (V7.5).
 """
 
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
+from enum import Enum, auto
 
 from pacha.shared_kernel.records import Record, decode_record
 from pacha.shared_kernel.services import TrustedClock
+from pacha.shared_kernel.values import Fingerprint
+from pacha.synchronisation.blanked_lines import blank_records, difference_of
+from pacha.synchronisation.blankings import WAITS_FOR_ACT, Blankings, NamedRecords
 from pacha.synchronisation.exchange_parts import FolderPlan
-from pacha.synchronisation.exchange_store import ExchangeStore
-from pacha.synchronisation.file_parts import first_line_of, record_lines_of, store_path
+from pacha.synchronisation.exchange_store import HOLDS_TAKEN_TEXT, ExchangeStore, FileState
+from pacha.synchronisation.file_parts import (
+    first_line_of,
+    folder_of_path,
+    record_lines_of,
+    store_path,
+)
 from pacha.synchronisation.held_files import HeldFile
 from pacha.synchronisation.ports import CloudStore, StoredFile, StoredFileMissingError
+
+
+class _Copy(Enum):
+    """What the store holds at a path where this computer once found a file whole."""
+
+    WHOLE = auto()
+    """The held bytes, or the held file with other lines blanked by an act."""
+    WAITS = auto()
+    """The held file without a text that no act took yet, for less than a day."""
+    ALTERED = auto()
+    """Other bytes, or no file."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,11 +86,42 @@ class Repaired:
     still_altered: frozenset[str] = frozenset()
 
 
+@dataclass(frozen=True, slots=True)
+class _Turn:  # pylint: disable=too-many-instance-attributes  # One field per fact that one repair reads.
+    """What one repair works from.
+
+    Attributes:
+        listed: Each record file of the readable folders, by path.
+        changed: The listed paths whose content changed since the last repair.
+        sends: The test that a file passes before it goes up, given its records (D-891).
+        written: The folders that this computer writes.
+        rewrites: Whether this computer writes the blanked copies over the store's.
+        named: The records that the counted acts name, or None on a computer that blanks nothing.
+        waiting: The files of which a listed copy waits for its act (UC-10 V7.5).
+        seen_blanked: The paths whose copy this computer once saw blanked without an act.
+    """
+
+    listed: Mapping[str, StoredFile]
+    changed: Collection[str]
+    sends: Callable[[Sequence[Record]], bool]
+    written: frozenset[str]
+    rewrites: bool
+    named: NamedRecords | None
+    waiting: frozenset[Fingerprint | None]
+    seen_blanked: frozenset[str]
+
+
 class StoreRepair:
     """Uploads again each held record file of which the cloud store keeps no whole copy."""
 
     def __init__(
-        self, *, store: ExchangeStore, cloud: CloudStore, folders: FolderPlan, clock: TrustedClock
+        self,
+        *,
+        store: ExchangeStore,
+        cloud: CloudStore,
+        folders: FolderPlan,
+        clock: TrustedClock,
+        blankings: Blankings | None = None,
     ) -> None:
         """Set the repair over the services that the receiving half shares with it.
 
@@ -65,7 +130,10 @@ class StoreRepair:
             cloud: The cloud store's files.
             folders: The folders that this computer reads and writes.
             clock: The trusted clock, which names each upload's day and time (D-371, D-582).
+            blankings: The acts that take a record's body (D-953); None takes every changed copy
+                for an altered one.
         """
+        self._blankings = blankings
         self._store = store
         self._cloud = cloud
         self._folders = folders
@@ -76,6 +144,8 @@ class StoreRepair:
         listed: Mapping[str, StoredFile],
         sends: Callable[[Sequence[Record]], bool],
         changed: Collection[str] = frozenset(),
+        *,
+        rewrites: bool = False,
     ) -> Repaired:
         """Compare the store's listing with the held files, and upload again what the store lost.
 
@@ -87,6 +157,8 @@ class StoreRepair:
                 exchange that it passes, as a waiting file does (D-891).
             changed: The listed paths whose content changed since the last repair, as the
                 store's list of changes names them; a whole listing names none.
+            rewrites: Whether this computer writes the blanked copies over the store's, which only
+                a coordinator's computer does (UC-10 V7, V8).
 
         Returns:
             The number of uploads, the altered copies to judge again, and the changed paths that
@@ -96,88 +168,193 @@ class StoreRepair:
             CloudStoreError: When the store did not answer. A file named missing stays named, and
                 the next exchange uploads it (D-590).
         """
+        turn = _Turn(
+            listed=listed,
+            changed=changed,
+            sends=sends,
+            written=frozenset(folder.folder for folder in self._folders.written()),
+            rewrites=rewrites,
+            named=None if self._blankings is None else self._blankings.named(),
+            waiting=frozenset(
+                file.fingerprint
+                for file in self._store.files_in(FileState.WAITING_FOR_ACT)
+                if file.path in listed
+            ),
+            seen_blanked=self._store.copies_seen_blanked(),
+        )
+        # A folder that this computer no longer reads lists nothing, which tells nothing of its
+        # files, so the computer judges none of them: UC-10 E14.1 names only a file that the
+        # store lost.
         readable = {folder.folder for folder in self._folders.readable()}
-        written = {folder.folder for folder in self._folders.written()}
-        uploaded = 0
-        altered: list[str] = []
-        still_altered: set[str] = set()
-        for held in self._store.held_files():
-            # A folder that this computer no longer reads lists nothing, which tells nothing of
-            # its files, so the computer judges none of them: UC-10 E14.1 names only a file that
-            # the store lost.
-            if held.folder not in readable:
-                continue
-            whole = [
-                path
-                for path in held.paths
-                if _has_size(listed.get(path), held.size)
-                and (path not in changed or self._holds_bytes(path, held))
-            ]
-            altered_here = [path for path in held.accepted if path in listed and path not in whole]
-            if whole and held.missing:
-                self._store.held.mark_missing(held.fingerprint, missing=False)
-            if not whole:
-                if not held.missing:
-                    self._store.held.mark_missing(held.fingerprint, missing=True)
-                # A computer uploads only into a folder that it writes, as its own files go
-                # (UC-10 main.2); in any other folder the file stays named missing (E14.1).
-                upload = self._upload(held, sends) if held.folder in written else None
-                if upload is not None:
-                    whole.append(upload)
-                    uploaded += 1
-            # The altered copy is judged only once a whole copy counts the file's records, since
-            # the judgement takes its accepted row away (E13.1).
-            judged = altered_here if whole else []
-            if judged:
-                if not any(path in held.accepted for path in whole):
-                    self._store.accept_copy(held.fingerprint, whole[0], self._clock.now())
-                altered.extend(judged)
-            # Once its mark of change is gone, an altered copy of the same size would pass for a
-            # whole one, so the mark stays until a judgement takes the copy (UC-10 E13.1, E13.2).
-            still_altered.update(
-                path
-                for path in held.paths
-                if path in changed and path not in whole and path not in judged
-            )
+        mended = [
+            self._mend(held, turn) for held in self._store.held_files() if held.folder in readable
+        ]
+        self._find_taken_texts(turn)
         return Repaired(
-            uploaded=uploaded, altered=tuple(altered), still_altered=frozenset(still_altered)
+            uploaded=sum(one.uploaded for one in mended),
+            altered=tuple(path for one in mended for path in one.altered),
+            still_altered=frozenset(path for one in mended for path in one.still_altered),
         )
 
-    def _holds_bytes(self, path: str, held: HeldFile) -> bool:
-        """Tell whether the copy at a changed path still holds the held bytes.
+    def _mend(self, held: HeldFile, turn: _Turn) -> Repaired:
+        """Compare the store's copies of one held file with it, and upload it when none is whole."""
+        found = {
+            path: self._look_at(path, held, turn) for path in held.paths if path in turn.listed
+        }
+        whole = [path for path, copy in found.items() if copy is _Copy.WHOLE]
+        upload = None
+        if whole:
+            if held.missing:
+                self._store.held.mark_missing(held.fingerprint, missing=False)
+        elif _Copy.WAITS not in found.values() and held.fingerprint not in turn.waiting:
+            # A copy that waits for its act may be the blanked one that every computer will hold,
+            # so an upload now could bring back a text that a coordinator took away (E14).
+            if not held.missing:
+                self._store.held.mark_missing(held.fingerprint, missing=True)
+            # A computer uploads only into a folder that it writes, as its own files go (UC-10
+            # main.2); in any other folder the file stays named missing (E14.1).
+            upload = self._upload(held, turn) if held.folder in turn.written else None
+        if upload is not None:
+            whole.append(upload)
+        # The altered copy is judged only once a whole copy counts the file's records, since the
+        # judgement takes its accepted row away (E13.1).
+        judged = [path for path in held.accepted if whole and found.get(path) is _Copy.ALTERED]
+        if judged and not any(path in held.accepted for path in whole):
+            self._store.accept_copy(held.fingerprint, whole[0], self._clock.now())
+        # Once its mark of change is gone, an altered copy of the same size would pass for a whole
+        # one, so the mark stays until a judgement takes the copy (UC-10 E13.1, E13.2).
+        still_altered = frozenset(
+            path
+            for path in held.paths
+            if path in turn.changed and path not in whole and path not in judged
+        )
+        return Repaired(
+            uploaded=0 if upload is None else 1, altered=tuple(judged), still_altered=still_altered
+        )
+
+    def _look_at(self, path: str, held: HeldFile, turn: _Turn) -> _Copy:
+        """Say what the store holds at a path, and forget the first sight of a copy now whole.
+
+        A text that someone blanks later at the same path waits a day of its own for its act, so
+        this computer never uploads that text while the act may still arrive (UC-10 V7.5).
+        """
+        copy = self._judge_copy(path, held, turn)
+        if copy is _Copy.WHOLE and path in turn.seen_blanked:
+            self._store.forget_first_sight([path])
+        return copy
+
+    def _judge_copy(self, path: str, held: HeldFile, turn: _Turn) -> _Copy:
+        """Compare the store's copy at a path with the held file.
 
         A copy written again with the same bytes changes its time alone, so it stays a whole
         copy, and only a copy with other bytes is altered (UC-10 E13).
         """
+        same_size = turn.listed[path].size == held.size
+        if same_size and path not in turn.changed:
+            return _Copy.WHOLE
         content = self._store.held.content_of(held.fingerprint)
         if content is None:
             # Without the bytes, the size alone decides, as for a path that did not change.
-            return True
+            return _Copy.WHOLE if same_size else _Copy.ALTERED
         try:
-            return self._cloud.read_file(path) == content
+            found = self._cloud.read_file(path) if same_size or turn.named is not None else None
         except StoredFileMissingError:
-            return False
+            found = None
+        if found == content:
+            return _Copy.WHOLE
+        if found is None or turn.named is None:
+            return _Copy.ALTERED
+        copy, without = self._compare(path, content, found, turn.named)
+        return copy if without is None else self._take_out(path, held, without, turn)
 
-    def _upload(self, held: HeldFile, sends: Callable[[Sequence[Record]], bool]) -> str | None:
+    def _take_out(self, path: str, held: HeldFile, without: bytes, turn: _Turn) -> _Copy:
+        """See that a copy which holds a taken text loses it, on a coordinator's computer alone."""
+        if not turn.rewrites or held.folder not in turn.written:
+            return _Copy.WHOLE
+        if path in held.accepted:
+            self._cloud.write_file(path, without)
+            return _Copy.WHOLE
+        # The file counts from its accepted path, so this further copy only shows the text again.
+        # The removal of the misplaced copies takes it out later in this exchange, and its record
+        # tells the coordinators (UC-10 E17.3, remove_misplaced_copy P3).
+        self._store.reject_copy(path, HOLDS_TAKEN_TEXT)
+        return _Copy.ALTERED
+
+    def _compare(
+        self, path: str, content: bytes, found: bytes, named: NamedRecords
+    ) -> tuple[_Copy, bytes | None]:
+        """Say what a copy with other bytes than the held ones is, by the acts that count.
+
+        Returns:
+            What the copy is, and its bytes without the texts that an act took when it holds one.
+        """
+        difference = difference_of(content, found)
+        if difference is None:
+            return _Copy.ALTERED, None
+        if not all(map(named.names, difference.blanked_there)):
+            now = self._clock.now()
+            waited = now - self._store.first_seen_blanked(path, now)
+            return _Copy.ALTERED if waited >= WAITS_FOR_ACT else _Copy.WAITS, None
+        taken = {record.identifier for record in difference.blanked_here if named.names(record)}
+        if not taken:
+            return _Copy.WHOLE, None
+        return _Copy.WHOLE, blank_records(found, lambda record: record.identifier in taken)
+
+    def _find_taken_texts(self, turn: _Turn) -> None:
+        """Mark each rejected copy that holds a text which an act took, so that it leaves (E17.3).
+
+        The arrival check rejected the copy for its stamps, its folder or an edit, and its other
+        texts lie in the store all the same. A computer keeps no line of a rejected copy, so a
+        coordinator's computer reads each one from the store at every exchange. Few copies are
+        rejected, and most of them name a key whose files lost no text.
+        """
+        if turn.named is None or not turn.rewrites:
+            return
+        for copy in self._store.rejected_copies_of_blanked_files():
+            folder = folder_of_path(copy.path)
+            if copy.path not in turn.listed or folder not in turn.written:
+                continue
+            try:
+                content = self._cloud.read_file(copy.path)
+            except StoredFileMissingError:
+                continue
+            if _holds_taken_text(content, folder, turn.named):
+                self._store.reject_copy(copy.path, HOLDS_TAKEN_TEXT)
+
+    def _upload(self, held: HeldFile, turn: _Turn) -> str | None:
         """Upload a held file under the name that D-582 gives an upload now; return its path.
 
-        Returns None, and uploads nothing, when this computer lacks the bytes or ``sends``
+        Returns None, and uploads nothing, when this computer lacks the bytes or ``turn.sends``
         refuses the file's records.
         """
         content = self._store.held.content_of(held.fingerprint)
         if content is None:
             return None
+        named = turn.named
+        if named is not None:
+            # This computer may still keep a text that waits for its copy (``blankings``), and no
+            # upload may bring that text back to the store (UC-10 E14, D-953).
+            content = blank_records(content, lambda record: named.takes(record, held.folder))
         # While only the reserve is left, the store counts as full for every other act, and its
         # room and items stay for removing roles, ending access and revoking keys. A file without
         # such an act therefore stays named missing and goes up at the first exchange with room,
         # as a file that waits to be sent does (D-891, UC-10 E3.1, E14.1).
-        if not sends([decode_record(line) for line in record_lines_of(content)]):
+        if not turn.sends([decode_record(line) for line in record_lines_of(content)]):
             return None
         path = store_path(first_line_of(content), self._clock.now())
         self._cloud.write_file(path, content)
         return path
 
 
-def _has_size(stored: StoredFile | None, size: int) -> bool:
-    """Tell whether a listed copy has a held file's size; a copy of another size was altered."""
-    return stored is not None and stored.size == size
+def _holds_taken_text(content: bytes, folder: str, named: NamedRecords) -> bool:
+    """Tell whether a rejected copy still holds the body of a record that an act took."""
+    for line in content.splitlines():
+        try:
+            record = decode_record(line)
+        except ValueError:
+            # The first and the last line are no records, and an edit may have broken another
+            # one, so every line that reads as a record is still looked at.
+            continue
+        if record.body and named.takes(record, folder):
+            return True
+    return False
