@@ -1,10 +1,10 @@
 """The scenario binding of UC-15, Back up media: the steps of the backup screens' flows.
 
 The world is Media in a folder of its own, with fakes for the backup places and the cloud store
-(C12 of D-1066). Disks and accounts have invented names and locations, and every count is the
-use case's own. The flows V2, V8, E4 and E5 run here, and V5 and E6 in restore_everything.py.
-Every other flow reports pending at its first step, since each reads the deployment's state
-through get_deployment, or the move of media, which no merged task builds yet. The record files
+(C12 of D-1066), and a Field register beside it, which answers V3's read of the deployment's
+state. Disks and accounts have invented names and locations, and every count is the use case's
+own. The flows V2, V3, V8, E4 and E5 run here, and V5 and E6 in restore_everything.py. Every
+other flow reports pending at its first step, since no task has bound its steps. The record files
 of the three folders wait for RecordView, which no task has given a method (MB7 in
 docs/design/media.md), so the steps that show or lock them report pending.
 """
@@ -19,11 +19,12 @@ from typing import Final
 import pytest
 
 from pacha.media.tables import BackupPlaceRow
-from pacha.shared_kernel.dtos import BackupPlan, BackupRequest, NewBackupPlace
+from pacha.shared_kernel.dtos import BackupPlan, BackupRequest, NewBackupPlace, NewStation
 from pacha.shared_kernel.enumerations import (
     BackupPlaceKind,
     BackupPlaceProblemReason,
     DeploymentState,
+    DeploymentWarning,
     PasswordReason,
 )
 from pacha.shared_kernel.identifiers import BackupPlaceId, DeploymentId
@@ -32,10 +33,12 @@ from tests.contract_bindings.media.backups import BackupScene, scene_in
 from tests.scenario_bindings.media.restore_everything import FLOWS as RESTORE_FLOWS
 from tests.scenario_bindings.media.restore_everything import RestoreEverything
 from tests.support.backup_queries import arrange_season
+from tests.support.field_register import COORDINATOR, HERE, RegisterWorld, new_deployment
+from tests.support.field_register_reactions import hand, ingested
 from tests.support.media_world import deployment_view
 
-_MINE: Final = frozenset({"V2", "V8", "E4", "E5"})
-"""The flows that this binding runs; the others wait for the operations that the doc names."""
+_MINE: Final = frozenset({"V2", "V3", "V8", "E4", "E5"})
+"""The flows that this binding runs; the others wait for the task that binds their steps."""
 
 _GB: Final = 10**9
 _DISK_C: Final = "C:\\Respaldos PACHA"
@@ -60,8 +63,9 @@ def _pending(work: str) -> None:
 class BackupScenarioWorld:
     """Media with its backup places, and what the last step of the screens showed."""
 
-    def __init__(self, scene: BackupScene) -> None:
-        """Keep the scene, whose world holds Media and its fakes."""
+    def __init__(self, scene: BackupScene, register: RegisterWorld) -> None:
+        """Keep the scene, whose world holds Media and its fakes, and the Field register."""
+        self.register = register
         self.scene = scene
         self.world = scene.world
         self.restores = RestoreEverything(scene)
@@ -113,7 +117,7 @@ class BackupScenarioWorld:
             self.restores.given(step)
             return
         if step.flow not in _MINE:
-            _pending(f"UC-15 {step.flow} waits for get_deployment, the restore or move_media")
+            _pending(f"UC-15 {step.flow} waits for the task that binds its steps")
         text = step.text
         for pattern, arrange in self._givens():
             if re.search(pattern, text) is not None:
@@ -134,6 +138,11 @@ class BackupScenarioWorld:
             (r"^the organisation has made no backup$", lambda: None),
             (r'^the 2025 deployment at the station "ST03" is Ingested$', self._ingested),
             (r"^PACHA keeps its media on disk C:$", self._disk_c),
+            (
+                r"^the coordination's OneDrive is recorded as a backup place with 716 GB free$",
+                self._cloud,
+            ),
+            (r'^the deployment at the station "ST07" is Ingested with 21,904 photos', self._st07),
             (
                 r"^the coordination's OneDrive is recorded as a backup place$",
                 lambda: self._record_place(
@@ -158,6 +167,31 @@ class BackupScenarioWorld:
         )
         self.world.reads.deployments[self.deployment] = view
 
+    def _st07(self) -> None:
+        """Ingest a deployment at ST07 whose 21,904 photos of 63.5 GB no place verified."""
+        self.scene.import_card()
+        camera = self.register.camera("CAM 205")
+        place = NewStation(code="ST07", location_name="Ridge trail", coordinates=HERE)
+        request = new_deployment(camera, frozenset(), place=place)
+        # The new station has no survey, so PACHA warns and the coordinator confirms (UC-13 E5).
+        warned = frozenset(DeploymentWarning)
+        self.deployment = self.register.place(
+            request.model_copy(update={"acknowledged_warnings": warned})
+        )
+        hand(self.register, ingested(self.register, self.deployment))
+        arrange_season(
+            self.world,
+            None,
+            photos=21_904,
+            size=2_899_000,
+            label="ST07_R1",
+            deployment=self.deployment,
+        )
+        view = deployment_view().model_copy(
+            update={"code": "ST07", "state": DeploymentState.INGESTED}
+        )
+        self.world.reads.deployments[self.deployment] = view
+
     def _disk_c(self) -> None:
         self.world.destination.problems[_DISK_C] = BackupPlaceProblemReason.SAME_DISK_AS_LOCAL_STORE
 
@@ -179,6 +213,12 @@ class BackupScenarioWorld:
         service, me = self.world.service, self.world.coordinator
         return [
             (r"^the coordinator asks for a second copy", lambda: self._plan("DISK-A")),
+            (
+                r"^the coordinator chooses that deployment and the coordination's OneDrive$",
+                lambda: self._plan(_ONEDRIVE),
+            ),
+            # Withdrawing calls no operation, since the screen has asked for nothing yet.
+            (r"^the coordinator withdraws$", lambda: None),
             (r"^the coordinator names the coordination's OneDrive, with 716 GB free", self._cloud),
             (
                 r'^the coordinator backs up that deployment onto "DISK-A" on 12 November 2025$',
@@ -242,6 +282,12 @@ class BackupScenarioWorld:
                 lambda: self._plan("DISK-A").deployments[0].file_count == 0,
             ),
             (r"^PACHA shows the 16,412 photos, 47\.6 GB, and the record files", self._season_plan),
+            (r"^PACHA shows 21,904 photos, 63\.5 GB, against 716 GB free$", self._st07_plan),
+            (
+                r"^(nothing is copied|no backup place is recorded for it)$",
+                self._nothing_copied,
+            ),
+            (r'^the deployment at "ST07" stays Ingested$', self._stays_ingested),
             (
                 r"^PACHA says that the coordinators' part needs a new coordinators' backup",
                 lambda: (
@@ -285,6 +331,22 @@ class BackupScenarioWorld:
         _pending(_RECORD_FILES)
         return held
 
+    def _st07_plan(self) -> bool:
+        plan = self._plan(_ONEDRIVE)
+        row = plan.deployments[0]
+        shown = (row.file_count, round(row.total_size / _GB, 1), plan.place.free_space)
+        assert shown == (21_904, 63.5, 716 * _GB), f"the plan shows {shown}"
+        return True
+
+    def _nothing_copied(self) -> bool:
+        """No place holds a verified copy of ST07's photos, and no run copied any file."""
+        status = self.world.service.get_backup_status(self.world.coordinator, self.deployment)
+        return not status.copies and not self.world.destination.copies
+
+    def _stays_ingested(self) -> bool:
+        shown = self.register.service.get_deployment(COORDINATOR, self.deployment)
+        return shown.state is DeploymentState.INGESTED
+
     def _locked(self) -> bool:
         result = self.world.service.get_backup_result(
             self.world.coordinator, self._request("DISK-A")
@@ -301,12 +363,14 @@ class BackupScenarioWorld:
         return plan.place.name == name and plan.place.connected and not plan.place.lost
 
     def snapshot(self) -> bytes:
-        """Digest the module's file, the waiting records, the list and the places."""
-        return self.scene.snapshot()
+        """Digest Media's file, records, list and places, and the Field register's own."""
+        return self.scene.snapshot() + self.register.snapshot()
 
 
 @contextmanager
 def open_world(folder: Path) -> Iterator[BackupScenarioWorld]:
     """Open a world in the folder."""
-    with scene_in(folder) as scene:
-        yield BackupScenarioWorld(scene)
+    register_folder = folder / "register"
+    register_folder.mkdir()
+    with scene_in(folder) as scene, RegisterWorld.open(register_folder) as register:
+        yield BackupScenarioWorld(scene, register)

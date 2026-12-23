@@ -69,8 +69,6 @@ from tests.support.media_world import MediaWorld
 
 _WAITING: Final = {
     "main-retrieve": "the nights marked «hora no recuperable», which no merged task derives",
-    "V3": "its steps, which a later task binds",
-    "V4": "its steps, which a later task binds",
     "V6": "its steps, which a later task binds",
     "V9": "its steps, which a later task binds",
     "V13": "its steps, which a later task binds",

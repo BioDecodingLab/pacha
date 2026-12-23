@@ -1,11 +1,12 @@
-"""The scenario binding of UC-41, Free space: the main flow and the two cuts of the removal.
+"""The scenario binding of UC-41, Free space: the main flow, the two cuts and the choices.
 
 The world is Media with the 16,412 files of a deployment whose copies are whole in the fake cloud
 store and backed up on a fake disk (C12 of D-1066). The main flow frees them all and reads the
 result. E6 cuts the removal with a power cut, which a store that raises ``PowerCut`` stands for,
-and E7 cuts it with a connection that drops at file 6,000. The other flows belong to the task
-that binds the screen's choices of deployments, whose worlds hold the batches, dataset versions
-and runs that they name; each reports pending at its first step.
+and E7 cuts it with a connection that drops at file 6,000. The flows of the choice of
+deployments, V1, E1, E2, E3, E4 and E8, run in free_space_choices.py. E5 reports pending at its
+first step: the run that it names reads each file from this computer, and no part fetches a freed
+file again (UC-41 E5).
 """
 
 import hashlib
@@ -30,12 +31,19 @@ from pacha.shared_kernel.enumerations import (
 )
 from pacha.shared_kernel.identifiers import ComputerKeyId, DeploymentId, MediaId
 from tests.acceptance.steps.scenario import PENDING, Step
+from tests.scenario_bindings.media.free_space_choices import FLOWS as CHOICE_FLOWS
+from tests.scenario_bindings.media.free_space_choices import FreeSpaceChoices
 from tests.support.freeing_season import FreedSeason, arrange_season_to_free
 from tests.support.media_world import KEY, deployment_view
 from tests.support.restores import RestoreScene, restore_scene_in
 
 _MINE: Final = frozenset({"main", "E6", "E7"})
-"""The flows that this binding runs; the others wait for the task that binds the choices."""
+"""The flows that this module runs itself; CHOICE_FLOWS run in free_space_choices.py."""
+
+_E5_WAITS: Final = (
+    "a run that fetches a freed file again from the cloud store, which no task builds, and "
+    "InferenceRunView.reading_on_this_computer, which has no body"
+)
 
 _FILES: Final = 16_412
 _GPS: Final = 12
@@ -54,6 +62,7 @@ class FreeingWorld:  # pylint: disable=too-many-instance-attributes  # One scene
 
     def __init__(self, scene: RestoreScene) -> None:
         """Keep the scene, and watch the fake cloud store and the fake store."""
+        self.choices: FreeSpaceChoices | None = None
         self.scene = scene
         self.world = scene.world
         self.season: FreedSeason | None = None
@@ -100,8 +109,12 @@ class FreeingWorld:  # pylint: disable=too-many-instance-attributes  # One scene
 
     def given(self, step: Step) -> None:
         """Arrange the deployment, or check that an earlier Given arranged what the step says."""
+        if step.flow in CHOICE_FLOWS:
+            self.choices = self.choices or FreeSpaceChoices(self.scene)
+            self.choices.given(step)
+            return
         if step.flow not in _MINE:
-            pytest.skip(f"{PENDING} UC-41 {step.flow} waits for the task that binds the choices")
+            pytest.skip(f"{PENDING} UC-41 {step.flow} waits for {_E5_WAITS}")
         for pattern, arrange in self._givens():
             if re.search(pattern, step.text) is not None:
                 arrange()
@@ -152,6 +165,9 @@ class FreeingWorld:  # pylint: disable=too-many-instance-attributes  # One scene
 
     def when(self, step: Step) -> None:
         """Act as the step says, through the service."""
+        if self.choices is not None:
+            self.choices.when(step)
+            return
         for pattern, act in self._whens():
             if re.search(pattern, step.text) is not None:
                 act()
@@ -265,6 +281,8 @@ class FreeingWorld:  # pylint: disable=too-many-instance-attributes  # One scene
 
     def then(self, step: Step) -> bool:
         """Tell whether the step's claim holds, reading through the queries."""
+        if self.choices is not None:
+            return self.choices.then(step)
         for pattern, claim in self._thens():
             if re.search(pattern, step.text) is not None:
                 return claim()

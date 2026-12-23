@@ -1,7 +1,7 @@
 """The steps of the UC-13 flows that read deployments, their checks and their restores.
 
-The flows are main-create, main-delete, main-list, main-update, V2, V10, V11, V17, E1, E2, E3, E4,
-E5, E7, E12 and E13. Each runs against the register's own file and the shared fakes of
+The flows are main-create, main-delete, main-list, main-update, V2, V3, V4, V10, V11, V17, E1, E2,
+E3, E4, E5, E7, E12 and E13. Each runs against the register's own file and the shared fakes of
 RegisterWorld, through the service layer (D-1047). The scenarios name invented cameras, stations
 and codes; each step builds what it names and keeps it by its label, so a later step finds it
 again.
@@ -78,6 +78,7 @@ from pacha.shared_kernel.identifiers import (
 from pacha.shared_kernel.values import Interval
 from tests.acceptance.steps.scenario import PENDING, Keyword, Step
 from tests.contract_bindings.field_register.camera_events import event
+from tests.contract_bindings.field_register.cameras import details
 from tests.contract_bindings.field_register.epicollect import confirm_all, visit_entry
 from tests.contract_bindings.field_register.scenes import SECOND_COORDINATOR, change
 from tests.support.field_register import (
@@ -93,8 +94,8 @@ from tests.support.field_register import (
 from tests.support.field_register_reactions import card, failure, hand
 
 FLOWS: Final = frozenset(
-    {"main-create", "main-delete", "main-list", "main-update", "V2", "V10", "V11", "V17", "E1"}
-    | {"E2", "E3", "E4", "E5", "E7", "E12", "E13"}
+    {"main-create", "main-delete", "main-list", "main-update", "V2", "V3", "V4", "V10", "V11"}
+    | {"V17", "E1", "E2", "E3", "E4", "E5", "E7", "E12", "E13"}
 )
 """The flows whose steps this module performs."""
 
@@ -132,12 +133,15 @@ class DeploymentFlows:
         register: The register's world.
         named: Each deployment that a step names, by the name it gives or by «camera@station».
         read: The result that the last When step read, which the Then steps check.
+        before_the_draft: The register's digest and its list of deployments, taken when the
+            coordinator started to record a deployment that no act has saved yet.
         refused: The error of the act that the last When step expected PACHA to refuse.
         last: The deployment that a step placed last.
     """
 
     register: RegisterWorld
     named: dict[str, DeploymentId] = dataclasses.field(default_factory=dict)
+    before_the_draft: tuple[bytes, list[DeploymentSummary]] | None = None
     read: object = None
     refused: Exception | None = None
     last: DeploymentId | None = None
@@ -234,6 +238,69 @@ class DeploymentFlows:
         """The world's coordinator holds the role from the start."""
         del found
         assert self.register.is_coordinator(COORDINATOR)
+
+    # V3 and V4. Starting a deployment is the screen's own act, so nothing reaches the register.
+
+    @_step(
+        Keyword.WHEN,
+        r'the coordinator starts to record a deployment of "[^"]+" at the station "[^"]+"|'
+        r'the coordinator starts a deployment at the station "[^"]+" on 19 October 2026',
+    )
+    def starts_a_deployment(self, found: re.Match[str]) -> None:
+        """Keep what the register held before the screen's draft."""
+        del found
+        listed = list(self.register.service.list_deployments(COORDINATOR, self._filter()))
+        self.before_the_draft = (self.register.snapshot(), listed)
+
+    @_step(Keyword.WHEN, r"the coordinator cancels")
+    def cancels(self, found: re.Match[str]) -> None:
+        """Cancelling a draft calls no operation, so the register receives nothing."""
+        del found
+
+    @_step(Keyword.THEN, r"PACHA discards what the coordinator entered")
+    def discards_the_draft(self, found: re.Match[str]) -> None:
+        """No file or record of the register changed since the draft started."""
+        del found
+        assert self.before_the_draft is not None
+        assert self.register.snapshot() == self.before_the_draft[0]
+
+    @_step(Keyword.THEN, r"PACHA records no deployment and the list stays as it was")
+    def records_no_deployment(self, found: re.Match[str]) -> None:
+        """The list of deployments is the one from before the draft, and still empty."""
+        del found
+        assert self.before_the_draft is not None
+        listed = list(self.register.service.list_deployments(COORDINATOR, self._filter()))
+        assert listed == self.before_the_draft[1] == []
+
+    @_step(Keyword.THEN, r'"(?P<camera>[^"]+)" stays (?P<state>Registered)')
+    def camera_stays(self, found: re.Match[str]) -> None:
+        """The camera's state did not move."""
+        self.camera_state(found)
+
+    @_step(Keyword.GIVEN, r'the camera "(?P<camera>[^"]+)" is not among the cameras')
+    def camera_not_registered(self, found: re.Match[str]) -> None:
+        """No camera carries the label."""
+        assert not self.register.rows(CameraRow, CameraRow.identifier == found["camera"])
+
+    @_step(
+        Keyword.WHEN,
+        r'the coordinator registers "(?P<camera>[^"]+)" first, a "(?P<make>[^"]+)" '
+        r'"(?P<model>[^"]+)"',
+    )
+    def registers_the_camera_first(self, found: re.Match[str]) -> None:
+        """Register the camera from the deployment's form."""
+        request = details(found["camera"], camera_make=found["make"], camera_model=found["model"])
+        self.register.service.create_camera(COORDINATOR, request)
+
+    @_step(
+        Keyword.THEN,
+        r'the coordinator comes back to the deployment with "(?P<camera>[^"]+)" chosen and '
+        r"(?P<state>Registered)",
+    )
+    def comes_back_with_the_camera(self, found: re.Match[str]) -> None:
+        """The new camera is Registered, so the draft can take it, and no deployment is saved."""
+        self.camera_state(found)
+        assert not self.register.rows(DeploymentRow)
 
     # main-create
 
