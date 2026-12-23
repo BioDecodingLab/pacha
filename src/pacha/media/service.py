@@ -32,7 +32,7 @@ from pacha.media import (
     store_marks,
     wait_rows,
 )
-from pacha.media.archive import card_confirmation, select_cards, station_of
+from pacha.media.archive import card_confirmation, mapping_name, select_cards, station_of
 from pacha.media.backup_queries import (
     before_latest_run,
     chosen_deployments,
@@ -204,6 +204,7 @@ from pacha.shared_kernel.dtos import (
     FileTotals,
     FileView,
     FileWithoutCopy,
+    FolderStation,
     FreeSpaceCheck,
     FreeSpacePreview,
     FreeSpaceResult,
@@ -302,6 +303,8 @@ _ONE_MINUTE: Final = dt.timedelta(minutes=1)
 
 _UNREADABLE_FOLDER: Final = "the folder cannot be read; get_card_reading_problem gives the reason"
 """The rule that a refused card folder breaks, without the path, which may name a person."""
+_NAMELESS_FOLDER: Final = "the folder has no name of its own, so it stands for no station"
+"""Why a drive root is refused where only a card folder's name is read."""
 
 # The parameters that a refusal names, as the local API gives them to the window (422).
 _CARD_FOLDER_INPUT: Final = "card_folder"
@@ -540,7 +543,7 @@ def _control_photos(
 
 # pylint: disable-next=too-many-public-methods  # The design gives each method.
 class MediaService:
-    """Runs the 83 operations of the catalog that Media owns.
+    """Runs the 84 operations of the catalog that Media owns.
 
     Each public method is one operation of the operations catalog, with the catalog's signature and
     the design contract in its docstring; the local API gives each operation an address of its own
@@ -1907,6 +1910,43 @@ class MediaService:
         if not connected:
             problem = DestinationProblemKind.NOT_CONNECTED
         return DestinationProblem(problem=problem, needed=self._bytes_needed(request), free=free)
+
+    def get_folder_station(self, coordinator: PersonId, card_folder: str) -> FolderStation:
+        """Returns the station that a card folder's name stands for, and the name for its mapping.
+
+        Use-case steps: UC-14 main.1, UC-14 V4.1.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-14
+                pre, QA-5, D-392).
+            card_folder: The contract states no precondition on this argument.
+
+        Returns:
+            Each field of the result and the data it comes from:
+            station: the station of the saved mapping of the folder's name, else of its code, else
+                the station with that code (C22.code); None when the name matches no station (UC-14
+                main.1, V9.2).
+            folder_name: the name under which save_folder_mapping keeps a mapping of this folder:
+                the code that the pattern reads, which serves the camera's later cards, else the
+                folder's own name without a copy's prefix (UC-14 V9.2, V11.1).
+
+        Raises:
+            shared_kernel.errors.InvalidInputError: The folder has no name of its own, as when she
+                gives a memory card's drive root (MQ22 in docs/design/media.md).
+        """
+        # The local API lets only a coordinator call it, so the query reads no role (QA-5).
+        del coordinator
+        try:
+            label = folder_label(card_folder)
+        except ValueError as nameless:
+            raise InvalidInputError(_CARD_FOLDER_INPUT, _NAMELESS_FOLDER) from nameless
+        with self._own.bound():
+            pattern = records.folder_name_pattern()
+            mappings = records.folder_mappings()
+        return FolderStation(
+            station=station_of(label, pattern, mappings, self._ports.visits.find_station),
+            folder_name=mapping_name(label, pattern),
+        )
 
     def get_free_space_check(self, coordinator: PersonId, card_folder: str) -> FreeSpaceCheck:
         """Returns whether this computer has room for the card's files.

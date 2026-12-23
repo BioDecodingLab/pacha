@@ -12,6 +12,7 @@ from hypothesis import strategies as st
 from pacha.media.archive import (
     card_confirmation,
     first_photo,
+    mapping_name,
     marks_card_folder,
     select_cards,
     station_of,
@@ -203,20 +204,66 @@ class TestStationOf:
         stations = {"ST03": STATION}.get
         assert station_of("ST03_R1", PATTERN, {"ST03_R1": OTHER_STATION}, stations) == OTHER_STATION
 
+    def test_a_mapping_of_the_whole_name_wins_over_one_of_its_code(self) -> None:
+        """She mapped one card apart from the camera's others, so its own mapping decides."""
+        mappings = {"CAM22": STATION, "CAM22_R1": OTHER_STATION}
+        assert station_of("CAM22_R1", PATTERN, mappings, NO_STATIONS.get) == OTHER_STATION
+
     def test_a_mapping_of_the_code_covers_every_revision(self) -> None:
         """Mapping CAM22 once matches CAM22_R1 and CAM22_R2 (UC-14 V11)."""
         mappings = {"CAM22": OTHER_STATION}
         for name in ("CAM22_R1", "CAM22_R2", "Copia de CAM22_R2"):
             assert station_of(name, PATTERN, mappings, NO_STATIONS.get) == OTHER_STATION
 
+    def test_a_mapping_of_the_code_wins_over_the_station_with_that_code(self) -> None:
+        """She mapped CAM22 to another station than the one the register calls CAM22."""
+        stations = {"CAM22": STATION}.get
+        assert station_of("CAM22_R1", PATTERN, {"CAM22": OTHER_STATION}, stations) == OTHER_STATION
+
     def test_a_folder_that_matches_nothing_has_no_station(self) -> None:
         """No mapping, and a code that no station has, give None."""
         assert station_of("ST99_R1", PATTERN, {}, {"ST03": STATION}.get) is None
-        assert station_of("ODD_7", None, {}, {"ST03": STATION}.get) is None
+
+    @pytest.mark.parametrize(
+        "pattern",
+        [
+            pytest.param(PATTERN, id="a name off the pattern"),
+            pytest.param(None, id="no pattern saved yet"),
+        ],
+    )
+    def test_a_name_that_gives_no_code_never_stands_for_a_station(
+        self, pattern: str | None
+    ) -> None:
+        """The folder ST03 gets no station, although the register holds a station ST03.
+
+        Only a code that the pattern reads names a station, so the import page asks the
+        coordinator for this folder's station (UC-14 main.1).
+        """
+        assert station_of("ST03", pattern, {}, {"ST03": STATION}.get) is None
 
     def test_without_a_pattern_only_mappings_match(self) -> None:
         """Before she saves a pattern, a mapped name still finds its station."""
         assert station_of("ODD_7", None, {"ODD_7": STATION}, NO_STATIONS.get) == STATION
+
+
+class TestMappingName:
+    """A mapping takes the code where the name gives one, and else the whole name (MI23)."""
+
+    @pytest.mark.parametrize(
+        ("folder_name", "pattern", "name"),
+        [
+            pytest.param("CAM22_R1", PATTERN, "CAM22", id="the code that the pattern reads"),
+            pytest.param("Copia de CAM22_R1", PATTERN, "CAM22", id="the code in a copy's name"),
+            pytest.param("ODD_7", PATTERN, "ODD_7", id="a name off the pattern"),
+            pytest.param("CAM22_R1", None, "CAM22_R1", id="no pattern saved yet"),
+            pytest.param("Copia de ODD_7", None, "ODD_7", id="a copy's prefix left out"),
+        ],
+    )
+    def test_gives_the_code_or_else_the_whole_name(
+        self, folder_name: str, pattern: str | None, name: str
+    ) -> None:
+        """The camera's later cards share the code, so the code comes first (UC-14 V11)."""
+        assert mapping_name(folder_name, pattern) == name
 
 
 class TestFirstVisitOfArchiveCard:

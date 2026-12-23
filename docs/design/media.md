@@ -4,7 +4,7 @@
 
 ## Overview
 
-Media, module BC5, imports the files of a camera card as media, groups them into sequences, brings an assignment's media to its holder's computer, keeps the verified backups and frees local space. The module is an active record behind a service layer: Peewee maps each row of its own SQLite file ([D-1050](../decisions.md#technology-of-the-modules)), and the Field register does the same ([D-1087](../decisions.md#design-points-fixed-before-the-code)). Rust computes the digests of media files, so each rule exists once ([D-1046](../decisions.md#technology-of-the-modules)). Each family of file formats has one reader behind one interface ([D-1048](../decisions.md#technology-of-the-modules)). This page holds the module's 44 design classes, its services and stores, the path of one command and one query, and its 83 operations by use case. [D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) lets only Media write its file. [D-1036](../decisions.md#the-model-and-how-it-is-reviewed) and [D-1094](../decisions.md#design-points-fixed-before-the-code) say how the import reads a camera's clock error, and [D-1088](../decisions.md#design-points-fixed-before-the-code) makes Media apply the reference distance that the Field register records.
+Media, module BC5, imports the files of a camera card as media, groups them into sequences, brings an assignment's media to its holder's computer, keeps the verified backups and frees local space. The module is an active record behind a service layer: Peewee maps each row of its own SQLite file ([D-1050](../decisions.md#technology-of-the-modules)), and the Field register does the same ([D-1087](../decisions.md#design-points-fixed-before-the-code)). Rust computes the digests of media files, so each rule exists once ([D-1046](../decisions.md#technology-of-the-modules)). Each family of file formats has one reader behind one interface ([D-1048](../decisions.md#technology-of-the-modules)). This page holds the module's 44 design classes, its services and stores, the path of one command and one query, and its 84 operations by use case. [D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) lets only Media write its file. [D-1036](../decisions.md#the-model-and-how-it-is-reviewed) and [D-1094](../decisions.md#design-points-fixed-before-the-code) say how the import reads a camera's clock error, and [D-1088](../decisions.md#design-points-fixed-before-the-code) makes Media apply the reference distance that the Field register records.
 
 ## Background
 
@@ -277,7 +277,7 @@ On 26 November 2026, four pinned cores of the node, at load 61, imported the ben
 
 ### What the import screen's queries decide beyond the design
 
-The 14 queries of UC-14 read the card folder through `SourceFolder` and the module's rows, and change nothing. The preview, the arrival photo question, the clock check of a card folder and `list_files_outside_period` read the card with the same `ImportRun` as `import_card`, so they show the times, marks and placements that the import then records. `card_queries.py` holds the rules that shape their results, and `rules.py` the grouping, the suggestion and the clock jumps. The following table gives each point that the design leaves open and how the code decides it:
+The 14 queries of UC-14 read the card folder through `SourceFolder` and the module's rows, and change nothing. The preview, the arrival photo question, the clock check of a card folder and `list_files_outside_period` read the card with the same `ImportRun` as `import_card`, so they show the times, marks and placements that the import then records. `card_queries.py` holds the rules that shape their results, and `rules.py` the grouping, the suggestion and the clock jumps. One more query, `get_folder_station`, reads only the folder's name, Media's saved pattern and mappings, and the Field register's stations through `StationView` ([D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The following table gives each point that the design leaves open and how the code decides it:
 
 | ID | Rule in the code | Reason |
 |---|---|---|
@@ -290,6 +290,8 @@ The 14 queries of UC-14 read the card folder through `SourceFolder` and the modu
 | MQ7 | The camera-setup mark of UC-14 E4.1 and E19.3 lands on a medium only when `import_card` records the card, so the scenarios of E4 and E19 report pending at the step where PACHA marks the photo. | No operation of the catalog reads the marks of a card folder before the import, and `get_clock_check` of a folder receives none of her answers. |
 | MQ17 | `list_files_recorded_by_other_import` lists the card's media whose recording another computer signed, each with who imported it and when, and leaves out every medium that this computer recorded. `media_recorded_by` finds those media in `row_record`, which keeps the computer's key from each record's envelope ([D-580](../decisions.md#records-and-trust)). | The band of UC-14 E16.1 names another computer's files, while the import in hand records its own; without the filter, a card of 2,412 files imported on one computer would show all 2,412 as recorded elsewhere. The planner settled the contract on 26 November 2026 under [D-1114](../decisions.md#how-the-coding-runs), and a discarded import's files leave the list with their rows (MI18). |
 | MQ18 | The result's `classification` is the run of the models that PACHA started here after the card's latest import, or an empty run under the import's task when no run followed, as in an organisation with no current model. That task is the latest import here that names the card, its own or its archive's, and without one `TaskView` raises `UnknownIdentifierError`. | The contract leaves the case without a run open, and the screen then lists no model ([D-833](../decisions.md#phase-2-requirements-september-to-november-2026)). No record carries a task, so Models keeps each run's task and the shell the cards of each import, an archive's import included (UC-14 V9.4; IR13 of [models-and-datasets.md](models-and-datasets.md), [D-1059](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). |
+| MQ21 | `get_folder_station` answers with the station that `station_of` finds for the folder's name, as for an archive's folder (MI23), and with none when nothing matches. The query also gives the name for a mapping: the code that the pattern reads, such as CAM22 from CAM22_R1, or else the whole name without a copy's prefix. | UC-14 main.1 asks the coordinator for a station only when the folder's name matches none, and her mapping of CAM22 then serves CAM22_R2 too (V11). The arbiter added the query on 16 December 2026 under [D-1114](../decisions.md#how-the-coding-runs), because no operation gave this answer for a single card, and the project lead may reopen that decision. |
+| MQ22 | `get_folder_station` answers 422 at `card_folder` for a folder without a name of its own, such as the drive root of a memory card. | A coordinator may give the card's drive as its folder, and only a folder with a name can stand for a station (MR9). The contract states no precondition on the folder, so the planner may reopen the choice ([D-1114](../decisions.md#how-the-coding-runs)). |
 
 The view names no control photo on the card. The times alone cannot place the control photo of MQ4 on the following two kinds of card, so the guess takes a wrong file there:
 
@@ -590,7 +592,7 @@ Three queries serve the annotation screen: `get_medium`, `get_media_wait` and `c
 
 ## Operations by use case
 
-The module has 83 operations: 20 commands and 63 queries. The following table counts them by use case, and an operation that serves two use cases appears under both:
+The module has 84 operations: 20 commands and 64 queries. The following table counts them by use case, and an operation that serves two use cases appears under both:
 
 | Use case | Operations | Commands | Queries | Commands named |
 |---|---|---|---|---|
@@ -599,7 +601,7 @@ The module has 83 operations: 20 commands and 63 queries. The following table co
 | UC-07 Assign batch | 1 | 0 | 1 | none |
 | UC-11 Export the dataset | 1 | 0 | 1 | none |
 | UC-13 Manage deployments | 2 | 1 | 1 | `record_card_problem` |
-| UC-14 Import media | 37 | 9 | 28 | `correct_clock`, `import_archive`, `import_card` and 6 more |
+| UC-14 Import media | 38 | 9 | 29 | `correct_clock`, `import_archive`, `import_card` and 6 more |
 | UC-15 Back up media | 21 | 5 | 16 | `back_up_media`, `create_backup_place`, `record_backup_place_lost` and 2 more |
 | UC-16 Review sequence | 3 | 1 | 2 | `send_sequence_to_repair` |
 | UC-18 Correct a final record | 1 | 0 | 1 | none |
@@ -614,4 +616,4 @@ The module has 83 operations: 20 commands and 63 queries. The following table co
 | UC-50 Follow background work | 1 | 1 | 0 | `restart_photo_transfer` |
 | UC-52 Consult sequences | 2 | 0 | 2 | none |
 
-Use case UC-14 holds 37 of the 83 operations, the most of any use case of the module.
+Use case UC-14 holds 38 of the 84 operations, the most of any use case of the module.

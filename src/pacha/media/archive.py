@@ -2,8 +2,10 @@
 
 The service reads the tree, the saved pattern and mappings, the stations and the visits, then
 asks this module three questions: which station a folder comes from, which cards the coordinator
-confirmed, and what she would have confirmed for each card imported alone. The answers read no
-file and write no row, so a unit test checks each one alone.
+confirmed, and what she would have confirmed for each card imported alone. The import of a single
+card asks the first question too. It also asks for the name under which a mapping of the folder is
+saved (UC-14 main.1). The answers read no file and write no row, so a unit test checks each one
+alone.
 """
 
 import datetime as dt
@@ -79,12 +81,35 @@ def station_of(
     Returns:
         The station, or None when the folder matches nothing.
     """
-    name = without_copy_prefix(folder_name)
-    code = None if pattern is None else station_code_of(name, pattern)
+    name, code = _name_and_code(folder_name, pattern)
     for mapped in (name, code):
         if mapped is not None and mapped in mappings:
             return mappings[mapped]
     return None if code is None else find_station(code)
+
+
+def mapping_name(folder_name: str, pattern: str | None) -> str:
+    """Give the name under which a mapping of a card folder is saved (UC-14 main.1, V11).
+
+    The camera's later cards carry the same code and another revision, so a mapping of the code
+    serves them too: CAM22 covers CAM22_R1 and CAM22_R2 (MI23 in docs/design/media.md). A name
+    that gives no code is mapped whole.
+
+    Args:
+        folder_name: The folder's own name.
+        pattern: The organisation's pattern, or None before she saved one.
+
+    Returns:
+        The station's code that the pattern reads, or else the name without a copy's prefix.
+    """
+    name, code = _name_and_code(folder_name, pattern)
+    return name if code is None else code
+
+
+def _name_and_code(folder_name: str, pattern: str | None) -> tuple[str, str | None]:
+    """Read the two names that a mapping may hold: the folder's own name and its station's code."""
+    name = without_copy_prefix(folder_name)
+    return name, None if pattern is None else station_code_of(name, pattern)
 
 
 def select_cards(

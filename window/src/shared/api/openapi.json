@@ -19329,6 +19329,34 @@
         "title": "FolderState",
         "type": "string"
       },
+      "FolderStation": {
+        "additionalProperties": false,
+        "description": "Holds the folder station that get_folder_station returns.",
+        "properties": {
+          "folder_name": {
+            "title": "Folder Name",
+            "type": "string"
+          },
+          "station": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Station"
+          }
+        },
+        "required": [
+          "station",
+          "folder_name"
+        ],
+        "title": "FolderStation",
+        "type": "object"
+      },
       "FormLists": {
         "additionalProperties": false,
         "description": "Holds the form lists that get_form_lists returns.\n\nIts proposed questions name the answers of a visit that the form does not ask yet.",
@@ -22693,6 +22721,26 @@
           "organisation_name"
         ],
         "title": "GetFolderCheckInput",
+        "type": "object"
+      },
+      "GetFolderStationInput": {
+        "additionalProperties": false,
+        "properties": {
+          "card_folder": {
+            "title": "Card Folder",
+            "type": "string"
+          },
+          "coordinator": {
+            "format": "uuid",
+            "title": "Coordinator",
+            "type": "string"
+          }
+        },
+        "required": [
+          "coordinator",
+          "card_folder"
+        ],
+        "title": "GetFolderStationInput",
         "type": "object"
       },
       "GetFormListsInput": {
@@ -88281,6 +88329,98 @@
           }
         },
         "summary": "Returns why the backup or restore destination cannot be used.",
+        "tags": [
+          "media"
+        ]
+      }
+    },
+    "/media/get_folder_station": {
+      "post": {
+        "description": "Describe the input for the OpenAPI document; the route's own handler answers.",
+        "operationId": "get_folder_station",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GetFolderStationInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FolderStation"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoleRefusal"
+                }
+              }
+            },
+            "description": "The act is outside a role."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnknownIdentifierRefusal"
+                }
+              }
+            },
+            "description": "The input names nothing."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InputRefusal"
+                }
+              }
+            },
+            "description": "The input is not valid."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoreFault"
+                }
+              }
+            },
+            "description": "The result broke its type."
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotBuiltRefusal"
+                }
+              }
+            },
+            "description": "No task built it yet."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableRefusal"
+                }
+              }
+            },
+            "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          }
+        },
+        "summary": "Returns the station that a card folder's name stands for, and the name for its mapping.",
         "tags": [
           "media"
         ]

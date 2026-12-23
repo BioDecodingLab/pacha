@@ -208,6 +208,7 @@
   "get_field_standing": {"roles": ["expert", "specialist"], "any_person": false, "source": "use cases"},
   "get_first_synchronisation_plan": {"roles": ["annotator", "expert", "specialist", "coordinator", "ML practitioner"], "any_person": true, "source": "use cases"},
   "get_folder_check": {"roles": ["annotator", "expert", "specialist", "coordinator", "ML practitioner"], "any_person": true, "source": "no person"},
+  "get_folder_station": {"roles": ["coordinator"], "any_person": false, "source": "contract"},
   "get_form_lists": {"roles": ["coordinator"], "any_person": false, "source": "contract"},
   "get_founding_summary": {"roles": ["annotator", "expert", "specialist", "coordinator", "ML practitioner"], "any_person": true, "source": "no person"},
   "get_free_space_check": {"roles": ["coordinator"], "any_person": false, "source": "contract"},

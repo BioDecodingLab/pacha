@@ -109,7 +109,7 @@ The following table records where the screen departs from its frames ([D-1117](.
 | On a computer with no person, the screen shows the design system's empty state «Falta saber quién eres». | No frame draws a screen without its person. `get_signed_in_person` names none until a founding or a sign-up has happened ([D-1114](../decisions.md#how-the-coding-runs)). |
 | E5, E6, E7, E10 and E11 show cards at step 2 or in the result, where 237:36609 to 237:37694 draw a dialog over the result. | The dialogs belong to the prototype's review layer; the use case shows these files before she confirms (E7.1, E10.1, E11.1). |
 | The E5 card lists the files and holds both answers as pressed buttons, grey; 237:36392 draws «Dejar fuera» amber. | E5.1 lists the files, and amber stays for the one primary action. |
-| E7 offers the deployments of another camera among the card's visits and no list of every deployment. | No operation that this screen may call lists deployments yet. |
+| E7 offers the deployments of another camera among the card's visits and no list of every deployment. | The core lists the deployments through `list_deployments`, which the screen does not call yet. |
 | E16's labels take «Neutros/tinta 2», where 886:117080 paints them «Neutros/tinta 3»; the weights follow the frame, 13 px regular labels over 14 px semibold values. | «Neutros/tinta 3» falls under the 4.5:1 that text needs ([D-1106](../decisions.md#rules-of-the-code)). |
 | E16 names who recorded the files as «Tú» or «Otra persona coordinadora», where the frame gives a name. | No built operation gives a person's name to this screen yet. |
 | E16 draws the stack glyph, and E17 the flag glyph, where the frames draw a fingerprint and a map. | The stand-in glyph set has neither glyph. |
@@ -123,7 +123,7 @@ The following table records where the screen departs from its frames ([D-1117](.
 
 The following points wait for other tasks:
 
-- **Folder mapping.** `save_folder_mapping` needs a list of stations to pick from, which no operation gives yet; a folder whose name matches no station gets the core's refusal.
+- **Folder mapping.** The screen sends no station for the folder and never asks for one, so the preview looks for the card's visit among those of every deployment that no coordinator deleted. The core has what the mapping needs: `get_folder_station` gives the folder's station, or none, and the name to map ([MQ21](../design/media.md#what-the-import-screens-queries-decide-beyond-the-design)), and `list_deployments` gives the stations to pick from. The window still has to call both before `save_folder_mapping`.
 - **Files that no answer can leave out.** `import_card` leaves out the files whose fingerprints `excluded_files` names, while `FileView` carries no fingerprint. E11 works, because the core never records a fingerprint twice. A file of another camera with no deployment to go to blocks the import (E7.2); the fix is a fingerprint in `FileView`.
 - **The arrival photo's image (E19).** No operation that the screen may call gives the image of a card file before the import. Until one does, she opens the file from the card by the name that the question gives.
-- **Another deployment (E2).** The answer «Otro despliegue» needs `list_deployments`, which issue #191 builds. Until then, a card whose files outside the period belong to another deployment imports only once she places them in this one.
+- **Another deployment (E2).** The answer «Otro despliegue» needs `list_deployments`, which the core serves and the window does not call yet. Until the window calls it, a card whose files outside the period belong to another deployment imports only once she places them in this one.

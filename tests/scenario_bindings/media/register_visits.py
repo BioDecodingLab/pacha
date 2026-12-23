@@ -14,9 +14,9 @@ from typing import Final
 import pytest
 
 from pacha.field_register.tables import VisitRow
-from pacha.shared_kernel.dtos import CardVisit, NewStation
+from pacha.shared_kernel.dtos import CardVisit, FolderStation, NewStation
 from pacha.shared_kernel.enumerations import DeploymentState, VisitAction
-from pacha.shared_kernel.identifiers import VisitId
+from pacha.shared_kernel.identifiers import StationId, VisitId
 from pacha.shared_kernel.values import Interval
 from tests.support.card_queries import plain_request
 from tests.support.field_register import COORDINATOR as REGISTER_COORDINATOR
@@ -31,15 +31,16 @@ from tests.support.field_register import (
 )
 from tests.support.media_world import MediaWorld, burst, deployment_view, local
 
-FOLDER_STATION: Final = (
-    "no operation of the catalog tells whether a single card folder's name matches a station by "
-    "the project's pattern or a kept mapping: get_card_import_preview takes the station from its "
-    "request (QFR-6 in docs/design/field-register.md)"
+PROPOSED_DEPLOYMENT: Final = (
+    "the deployment that the register proposes from the card's four entries, and the visits that "
+    "the two cards then find, wait for a task that binds them, and no merged task does (QFR-6 in "
+    "docs/design/field-register.md)"
 )
 DELETED_MEANWHILE: Final = (
     "UC-14 E17 runs since get_deployment_status has a body, and its binding belongs to the task "
     "that drives a deletion from another computer during an import, which no merged task does"
 )
+_SECOND_CARD: Final = "/cards/UNIT22_R2"
 _SERVICE_VISIT: Final = dt.datetime(2026, 9, 8, 15, 0, tzinfo=dt.UTC)
 _PLACED: Final = dt.datetime(2026, 8, 1, 14, 0, tzinfo=dt.UTC)
 _RETRIEVED: Final = dt.datetime(2026, 10, 1, 15, 0, tzinfo=dt.UTC)
@@ -59,6 +60,7 @@ class RegisterVisits:
         self._stack = stack
         self.register: RegisterWorld | None = None
         self.state_before: DeploymentState | None = None
+        self.hollow_creek: StationId | None = None
 
     def opened(self) -> RegisterWorld:
         """Open the register once, beside Media's data folder."""
@@ -142,9 +144,12 @@ class RegisterVisits:
         return status.state is DeploymentState.INGESTED and status.end == _RETRIEVED
 
     def no_visits(self) -> None:
-        """Leave the register without any visit of the station of UNIT 22 (UC-14 V11)."""
+        """Leave the register without any visit of UNIT 22, and save the project's pattern."""
         self.opened()
         self._media.reads.registered = False
+        self._media.service.save_folder_name_pattern(
+            self._media.coordinator, "{station}_R{revision}"
+        )
 
     def unit_22(self, folder: str) -> None:
         """Fill card UNIT22_R1 with a photo a day from 1 to 28 March 2025."""
@@ -155,7 +160,7 @@ class RegisterVisits:
         register = self.opened()
         place = NewStation(code="HC01", location_name="Hollow Creek", coordinates=HERE)
         older = new_deployment(register.camera("UNIT 7"), frozenset({register.survey()}))
-        station = register.station_of(
+        self.hollow_creek = register.station_of(
             register.place(older.model_copy(update={"new_station": place}))
         )
         typed = [
@@ -166,13 +171,13 @@ class RegisterVisits:
         ]
         register.epicollect.add(
             *(entry(n, a, t, camera_label="UNIT 22") for n, (a, t) in enumerate(typed, 1)),
-            station=station,
+            station=self.hollow_creek,
         )
 
     def second_card(self) -> None:
         """Fill card UNIT22_R2 beside the first, a photo a day from 29 March to 6 May 2025."""
         photos = burst(local(2025, 3, 29, 9, 0), [86_400] * 38)
-        self._media.source.add_card("/cards/UNIT22_R2", photos)
+        self._media.source.add_card(_SECOND_CARD, photos)
 
     def no_visit_found(self, folder: str) -> None:
         """Read the card, whose visits are not in PACHA, so no visit took it out (UC-14 V11)."""
@@ -180,6 +185,25 @@ class RegisterVisits:
             self._media.service.get_card_import_preview(
                 self._media.coordinator, plain_request(folder)
             )
+
+    def folder_unmatched(self, folder: str) -> bool:
+        """Tell whether the folder's name matches no station by the project's pattern."""
+        return self._folder_station(folder).station is None
+
+    def map_to_hollow_creek(self, folder: str) -> None:
+        """Map the folder to Hollow Creek, under the name that PACHA gives for a mapping."""
+        assert self.hollow_creek is not None
+        name = self._folder_station(folder).folder_name
+        self._media.service.save_folder_mapping(self._media.coordinator, name, self.hollow_creek)
+
+    def mapping_kept(self, folder: str) -> bool:
+        """Tell whether the one mapping gives Hollow Creek for this card and for the second."""
+        found = {self._folder_station(card).station for card in (folder, _SECOND_CARD)}
+        return found == {self.hollow_creek}
+
+    def _folder_station(self, folder: str) -> FolderStation:
+        """Ask Media which station the folder's name stands for."""
+        return self._media.service.get_folder_station(self._media.coordinator, folder)
 
     def snapshot(self) -> bytes:
         """Digest the register's file and records, or nothing while no flow opened it."""
