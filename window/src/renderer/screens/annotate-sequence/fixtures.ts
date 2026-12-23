@@ -390,6 +390,8 @@ export function sequenceCore(
     .answer('/annotation/list_rule_violations', { outcome: CallOutcome.Done, answer: [] })
     .answer('/annotation/record_sequence_answers', { outcome: CallOutcome.Done, answer: undefined })
     .answer('/annotation/get_current_answer', { outcome: CallOutcome.Done, answer: null })
+    .answer('/desktop_shell/list_background_tasks', { outcome: CallOutcome.Done, answer: [] })
+    .answer('/models/list_recomputed_proposals', { outcome: CallOutcome.Done, answer: [] })
     .answer('/media/get_preparation_progress', NO_STAGE_LEFT);
   for (const view of sequence?.media ?? []) {
     const content = contents[view.medium];
@@ -511,6 +513,8 @@ export function savingCore(
     .answer('/annotation/record_sequence_answers', { outcome: CallOutcome.Done, answer: undefined })
     .answer('/annotation/get_current_answer', { outcome: CallOutcome.Done, answer: null })
     .answer('/media/get_preparation_progress', NO_STAGE_LEFT)
+    .answer('/desktop_shell/list_background_tasks', { outcome: CallOutcome.Done, answer: [] })
+    .answer('/models/list_recomputed_proposals', { outcome: CallOutcome.Done, answer: [] })
     .answer('/annotation/get_next_sequence', { outcome: CallOutcome.Done, answer: SEQUENCE })
     .afterSave('/annotation/get_next_sequence', {
       outcome: CallOutcome.Done,

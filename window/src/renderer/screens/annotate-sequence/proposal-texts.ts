@@ -20,12 +20,22 @@ function percent(probability: number): string {
   return `${String(Math.round(probability * 100))}\u00a0%`;
 }
 
+// A threshold as Spanish writes it, such as «0,10».
+function decimal(value: number): string {
+  return value.toFixed(2).replace('.', ',');
+}
+
 export const PROPOSAL_TEXTS = {
+  decimal,
   title: 'Tu respuesta, campo por campo',
   subtitle: 'Cada campo trae la propuesta de su modelo',
   disagreementTitle: 'Dos modelos, dos opiniones',
   disagreementSubtitle:
     'Ninguna va por defecto y las aceptaciones de varios campos no toman ninguna: decide tú.',
+  // Two values that one model gave, as after a recompute, are no two opinions (UC-02 E6, V16).
+  oneModelTitle: 'Un mismo modelo, resultados distintos',
+  oneModelSubtitle:
+    'Ninguno va por defecto y las aceptaciones de varios campos no toman ninguno: decide tú.',
   cardLabel: 'Propuestas de los modelos',
   method:
     'La cifra es la probabilidad que el modelo da a su propuesta. Un valor aceptado guarda de qué modelo vino.',
@@ -158,4 +168,48 @@ export const GUIDE_TEXTS = {
       line: '«Listo, siguiente» (A) la guarda y abre la próxima. Duda (D) la manda a los expertos; «No hay animal» (B) la deja vacía.',
     },
   } satisfies Readonly<Record<GuidePartName, { readonly title: string; readonly line: string }>>,
+} as const;
+
+/** The texts of the recompute of a sequence's proposals (UC-02 V16; Figma frame 51:2565). */
+export const RECOMPUTE_TEXTS = {
+  tool: 'Recalcular propuestas',
+  toolHint: 'El detector y el seguidor vuelven a mirar esta secuencia.',
+  title: 'Recalcular las propuestas',
+  description:
+    'El detector y el seguidor vuelven a mirar solo esta secuencia. Las propuestas anteriores quedan en el historial.',
+  threshold: 'Umbral del detector',
+  usual: 'el de siempre',
+  brighter: 'Usar una copia con más brillo',
+  help: 'Puedes bajar el umbral, usar la copia con más brillo o las dos cosas. PACHA anota con qué umbral y con qué imagen se hizo cada propuesta. La foto guardada no cambia. Las propuestas nuevas solo las ves tú. Las demás personas y las cifras de PACHA siguen con el resultado hecho con el umbral de siempre.',
+  unchanged: 'Baja el umbral o usa la copia con más brillo para recalcular.',
+  cancel: 'Cancelar',
+  confirm: 'Recalcular',
+  refused: 'No se pudo pedir el recálculo.',
+  missing: 'No hay un detector en uso o esta computadora no tiene las fotos de esta secuencia.',
+  running: 'Recalculando las propuestas…',
+  found: 'El recálculo terminó. Cada propuesta nueva dice con qué umbral e imagen se hizo.',
+  nothing: 'El recálculo terminó sin propuestas nuevas.',
+  failed: 'El recálculo no terminó. Puedes pedirlo otra vez.',
+  listTitle: 'Propuestas del recálculo',
+  typeField: 'Tipo de observación',
+  /**
+   * Writes one result of a recompute, such as «Animal 1 · Especie: Oso andino, 61 %».
+   *
+   * @param animal - The name of the track, such as «Animal 1».
+   * @param field - The field's name.
+   * @param value - The proposed value's name.
+   * @param chance - The probability, such as «61 %».
+   * @returns The line of the list.
+   */
+  made: (animal: string, field: string, value: string, chance: string): string =>
+    `${animal} · ${field}: ${value}, ${chance}`,
+  /**
+   * Names how one recomputed value was made (UC-02 V16; TC-6).
+   *
+   * @param threshold - The detection threshold, such as «0,10».
+   * @param input - Whether the detector read the media as taken or their brighter copy.
+   * @returns The note under the value.
+   */
+  note: (threshold: string, input: Schemas['MediaInput']): string =>
+    `Recalculada: umbral ${threshold}, ${input === 'BrighterCopy' ? 'copia con más brillo' : 'imagen guardada'}`,
 } as const;

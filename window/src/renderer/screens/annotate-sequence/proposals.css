@@ -305,3 +305,20 @@
   color: var(--color-neutros-tinta-2);
   font: var(--text-etiqueta-13-regular);
 }
+
+/* The list of what her recomputes proposed, each result with how it was made (UC-02 V16.2). */
+.proposals__made {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font: var(--text-etiqueta-13-regular);
+}
+
+/* The note of a recomputed value takes its own line under the value (UC-02 V16). */
+.proposals__recomputed {
+  display: block;
+  color: var(--color-neutros-tinta-2);
+  font: var(--text-etiqueta-12-regular);
+}

@@ -40,6 +40,8 @@ import {
   raisedOfSavedAnswers,
   type RaisedCounts,
 } from './raised-counts.ts';
+import type { RecomputedProposal } from './recompute.ts';
+import { RecomputeStatus } from './RecomputeStatus.tsx';
 import { SavedDialog } from './SavedDialog.tsx';
 import { SecondLookDialog } from './SecondLookDialog.tsx';
 import { answerOfDraft, blankAnswer } from './save-answer.ts';
@@ -48,6 +50,7 @@ import type { SequenceToAnswer } from './sequence-view.ts';
 import { type FieldsRead, useFieldsToAnswer } from './use-fields-to-answer.ts';
 import { useCardActs } from './use-card-acts.ts';
 import { useKeys } from './use-keys.ts';
+import type { RecomputeOutcome } from './use-recompute.ts';
 import { useSaveAnswer } from './use-save-answer.ts';
 import { useTimeOnScreen } from './use-time-on-screen.ts';
 import type { PreparationProgress, StagesUnread } from './use-shown-sequence.ts';
@@ -70,6 +73,12 @@ export interface PreparationProps {
   readonly onRemoveAnimal?: ((track: string) => Promise<string | undefined>) | undefined;
   /** Receives what she marked and her fields, from which the stage labels its boxes. */
   readonly onMarked?: ((marked: MarkedSequence) => void) | undefined;
+  /** The results of her recomputes of the sequence (UC-02 V16). */
+  readonly made?: readonly RecomputedProposal[] | undefined;
+  /** Where the recompute that she asked for stands (UC-02 V16). */
+  readonly recompute?: RecomputeOutcome | undefined;
+  /** Why the core refused her last recompute, once its dialog is closed. */
+  readonly refusal?: string | undefined;
 }
 
 /** What she marked on one sequence, with the fields that name it. */
@@ -119,6 +128,9 @@ export function AnswerArea({
   behind,
   onRemoveAnimal,
   onMarked,
+  made,
+  recompute,
+  refusal,
   ...actions
 }: AnswerAreaProps): ReactNode {
   const { read, retry } = useFieldsToAnswer(
@@ -152,6 +164,9 @@ export function AnswerArea({
       behind={behind}
       onRemoveAnimal={onRemoveAnimal}
       onMarked={onMarked}
+      made={made}
+      recompute={recompute}
+      refusal={refusal}
     />
   );
 }
@@ -171,6 +186,9 @@ function SequenceAnswer({
   behind = false,
   onRemoveAnimal,
   onMarked,
+  made,
+  recompute = 'idle',
+  refusal,
 }: PreparationProps & {
   readonly annotator: string;
   readonly assignment: string;
@@ -355,6 +373,7 @@ function SequenceAnswer({
     }
     return (
       <>
+        <RecomputeStatus outcome={recompute} refusal={refusal} />
         {preparation === undefined ? null : <PreparingCard progress={preparation} />}
         {hasProposals && fields !== undefined ? (
           <ProposalsCard
@@ -375,6 +394,7 @@ function SequenceAnswer({
               void remove(track);
             }}
             onChoose={choose}
+            made={made}
           />
         ) : null}
       </>

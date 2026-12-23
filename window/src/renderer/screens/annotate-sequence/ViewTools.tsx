@@ -1,6 +1,7 @@
 /**
- * The tool rail of the annotation canvas with the two tools of this task: the magnifier and the
- * brightness and contrast popover (UC-02 step 2; Figma frames 46:841 and 47:2461).
+ * The tool rail of the annotation canvas: the magnifier, the brightness and contrast popover
+ * (UC-02 step 2; Figma frames 46:841 and 47:2461) and, where the screen gives it, the tool that
+ * asks for the proposals again (UC-02 V16; component 379:78583).
  *
  * The rail's other tools, for boxes, tracks and proposals, come with the flows of UC-02 that use
  * them, so the rail shows only tools that work. The popover is a Radix Primitives popover, which
@@ -16,6 +17,7 @@ import { Glyph } from '../../components/icons.tsx';
 import { IconTile, TileSize, TileTone } from '../../components/IconTile.tsx';
 import { Slider } from '../../components/Slider.tsx';
 import { Switch } from '../../components/Switch.tsx';
+import { RECOMPUTE_TEXTS } from './proposal-texts.ts';
 import { signedLabel, type ViewSettings } from './sequence-view.ts';
 import { TEXTS } from './texts.ts';
 
@@ -24,6 +26,17 @@ export const MAGNIFIER_KEY = 'z';
 
 /** The key that opens and closes the brightness and contrast popover. */
 export const BRIGHTNESS_KEY = 'c';
+
+/** The key that opens the recompute of the proposals, as the frames of the shortcuts give it. */
+export const RECOMPUTE_KEY = 'r';
+
+/** The tool that asks for the proposals again (UC-02 V16). */
+export interface RecomputeTool {
+  /** Opens the dialog of the recompute. */
+  readonly onOpen: () => void;
+  /** Whether a recompute that she asked for still goes, so no second one can start. */
+  readonly busy: boolean;
+}
 
 /** What the rail needs. */
 export interface ViewToolsProps {
@@ -41,6 +54,8 @@ export interface ViewToolsProps {
   readonly view: ViewSettings;
   /** Called with her new settings. */
   readonly onViewChange: (view: ViewSettings) => void;
+  /** The recompute of the proposals; the review screen and a blind batch give none. */
+  readonly recompute?: RecomputeTool | undefined;
 }
 
 /**
@@ -56,6 +71,7 @@ export function ViewTools({
   onBrightnessOpenChange,
   view,
   onViewChange,
+  recompute,
 }: ViewToolsProps): ReactNode {
   return (
     <Tooltip.Provider delayDuration={300}>
@@ -91,6 +107,25 @@ export function ViewTools({
           view={view}
           onViewChange={onViewChange}
         />
+        {recompute === undefined ? null : (
+          <ToolTip text={RECOMPUTE_TEXTS.toolHint}>
+            <button
+              type="button"
+              className="annotate-tools__tool"
+              aria-keyshortcuts={RECOMPUTE_KEY.toUpperCase()}
+              disabled={recompute.busy}
+              onClick={recompute.onOpen}
+            >
+              <span className="annotate-tools__icon">
+                <Glyph name="arrows-clockwise" />
+              </span>
+              <span className="visually-hidden">{RECOMPUTE_TEXTS.tool}</span>
+              <span className="annotate-tools__key" aria-hidden="true">
+                {RECOMPUTE_KEY.toUpperCase()}
+              </span>
+            </button>
+          </ToolTip>
+        )}
       </div>
     </Tooltip.Provider>
   );

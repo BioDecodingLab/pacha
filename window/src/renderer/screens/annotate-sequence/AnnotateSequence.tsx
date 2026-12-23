@@ -7,8 +7,10 @@
  * The screen calls get_next_sequence for the sequence, count_sequences_left for the progress and
  * get_medium for each medium it shows. Every tool changes only her view. «Listo, siguiente» and
  * «No hay animal» save her answer with record_sequence_answers and then show the next sequence
- * (UC-02 steps 3 and 4); the other acts of the footer come from the screen that opens it. When
- * get_next_sequence gives none, the canvas asks whether she ends the batch (UC-02 V12).
+ * (UC-02 steps 3 and 4); the other acts of the footer come from the screen that opens it. The
+ * tool «Recalcular propuestas» asks for the proposals again, which a blind batch never offers
+ * (UC-02 V16 and V17). When get_next_sequence gives none, the canvas asks whether she ends the
+ * batch (UC-02 V12).
  */
 
 import { Tooltip } from 'radix-ui';
@@ -31,15 +33,19 @@ import { failure } from './failure.ts';
 import { Guide } from './Guide.tsx';
 import { NothingLeft } from './NothingLeft.tsx';
 import { PreparingBand, PreparingRing } from './Preparing.tsx';
+import { RecomputeDialog } from './RecomputeDialog.tsx';
+import { withRecomputed } from './recompute.ts';
 import { type LabelledBox, labelledBoxes } from './proposals.ts';
 import type { SequenceActions } from './SequenceFooter.tsx';
-import { ACCEPT_ROW, SHORTCUT_ROWS } from './shortcuts.ts';
+import { ACCEPT_ROW, type ShortcutRow, SHORTCUT_ROWS } from './shortcuts.ts';
 import { ShortcutsDialog } from './ShortcutsDialog.tsx';
 import { leftLabel, type SequenceToAnswer, sequencePosition } from './sequence-view.ts';
 import { SHORTCUT_TEXTS, TEXTS } from './texts.ts';
 import { useGuide } from './use-guide.ts';
 import { useNextSequence } from './use-next-sequence.ts';
+import { useRecompute } from './use-recompute.ts';
 import { useShownSequence } from './use-shown-sequence.ts';
+import { RECOMPUTE_KEY, type RecomputeTool } from './ViewTools.tsx';
 
 import './annotate-sequence.css';
 
@@ -77,6 +83,9 @@ export interface AnnotateSequenceProps extends Omit<
   readonly onHome?: (() => void) | undefined;
 }
 
+// One array for every render without a sequence, so the recompute sees no change of tracks.
+const NO_TRACKS: SequenceToAnswer['tracks'] = [];
+
 /**
  * Draws the canvas of the next sequence of her assignment.
  *
@@ -97,11 +106,29 @@ export function AnnotateSequence(props: AnnotateSequenceProps): ReactNode {
       : { kind: 'failed', message: failure(result) };
   }, `${annotator}/${assignment}/${sequenceKey}`);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
-  const { shown, progress, preparing, unread, behind, removeAnimal } = useShownSequence(
+  const {
+    shown: base,
+    progress,
+    preparing,
+    unread,
+    behind,
+    removeAnimal,
+    readTracks,
+  } = useShownSequence(annotator, assignment, sequence.kind === 'ready' ? sequence.value : null);
+  // A blind batch shows no program's proposal, so it reads and offers no recompute (UC-02 V17).
+  const asks = base !== null && !base.blind;
+  const recompute = useRecompute(
     annotator,
-    assignment,
-    sequence.kind === 'ready' ? sequence.value : null,
+    asks ? base.sequence : undefined,
+    base?.tracks ?? NO_TRACKS,
+    readTracks,
   );
+  const added = useMemo(
+    () => (base === null ? undefined : withRecomputed(base, recompute.listed)),
+    [base, recompute.listed],
+  );
+  const shown = added?.sequence ?? null;
+  const [recomputeOpen, setRecomputeOpen] = useState(false);
   // The answer area reads her fields and holds what she marks, and hands both up, so the stage
   // names each box as she answers it.
   const [marked, setMarked] = useState<MarkedSequence>();
@@ -174,6 +201,16 @@ export function AnnotateSequence(props: AnnotateSequenceProps): ReactNode {
         <SequenceArea
           sequence={sequence.kind === 'ready' ? { kind: 'ready', value: shown } : sequence}
           boxes={boxes}
+          recompute={
+            asks
+              ? {
+                  busy: recompute.outcome === 'running',
+                  onOpen: () => {
+                    setRecomputeOpen(true);
+                  },
+                }
+              : undefined
+          }
           beforeZoom={
             preparing && progress !== undefined ? <PreparingRing progress={progress} /> : undefined
           }
@@ -193,7 +230,12 @@ export function AnnotateSequence(props: AnnotateSequenceProps): ReactNode {
           sequence={shown}
           preparation={preparing ? progress : undefined}
           unread={unread}
-          behind={behind}
+          // The core may not take a recomputed proposal in a wide acceptance, so each value
+          // then travels by itself, also while a run may bring proposals that nobody read.
+          behind={behind || recompute.behind}
+          made={added?.made}
+          recompute={recompute.outcome}
+          refusal={recomputeOpen ? undefined : recompute.refusal}
           onRemoveAnimal={removeAnimal}
           onMarked={setMarked}
           scope={scope}
@@ -210,18 +252,31 @@ export function AnnotateSequence(props: AnnotateSequenceProps): ReactNode {
       <ShortcutsDialog
         open={shortcutsOpen}
         onOpenChange={setShortcutsOpen}
-        rows={
-          shown === null || shown.proposals.length === 0
-            ? SHORTCUT_ROWS
-            : [...SHORTCUT_ROWS, ACCEPT_ROW]
-        }
+        rows={shortcutRows(shown, asks)}
         onReplayGuide={shown === null ? undefined : guide.replay}
       />
+      {recomputeOpen ? (
+        <RecomputeDialog
+          onRecompute={recompute.ask}
+          onClose={() => {
+            setRecomputeOpen(false);
+          }}
+          returnTo={() => scope.current}
+        />
+      ) : null}
       {guide.parts === undefined ? null : (
         <Guide parts={guide.parts} onClose={guide.close} returnTo={() => scope.current} />
       )}
     </section>
   );
+}
+
+// The keys that work on the sequence: «R» only where she can recompute, Enter with proposals.
+function shortcutRows(shown: SequenceToAnswer | null, asks: boolean): readonly ShortcutRow[] {
+  const rows = SHORTCUT_ROWS.filter(
+    (row) => asks || !row.controls.includes(RECOMPUTE_KEY.toUpperCase()),
+  );
+  return shown === null || shown.proposals.length === 0 ? rows : [...rows, ACCEPT_ROW];
 }
 
 /**
@@ -283,7 +338,9 @@ function SequenceArea({
   noticeRef,
   boxes,
   beforeZoom,
+  recompute,
 }: {
+  readonly recompute: RecomputeTool | undefined;
   readonly boxes: readonly LabelledBox[];
   readonly beforeZoom: ReactNode;
   readonly sequence: Loaded<SequenceToAnswer | null>;
@@ -339,6 +396,7 @@ function SequenceArea({
       noticeRef={noticeRef}
       boxes={boxes}
       beforeZoom={beforeZoom}
+      recompute={recompute}
     />
   );
 }

@@ -1,0 +1,25 @@
+/* The recompute of a sequence's proposals (UC-02 V16; Figma frame 51:2565). The tile of the
+   dialog is violet, the colour of the models' proposals. */
+.recompute {
+  --dialog-icon-fill: var(--color-estados-violeta-suave);
+  --dialog-icon-ink: var(--color-estados-violeta-tinta);
+}
+
+.recompute__help {
+  margin: 0;
+  color: var(--color-neutros-tinta-2);
+  font: var(--text-etiqueta-13-regular);
+  line-height: 16px;
+}
+
+.recompute__problem {
+  margin: 0;
+  color: var(--color-estados-error-tinta);
+  font: var(--text-etiqueta-13-regular);
+}
+
+/* The empty live region takes no room and stays in the accessibility tree, so a screen reader
+   hears its first text (WCAG 2.2, 4.1.3); «display: none» would take it out of the tree. */
+.recompute__status:empty {
+  position: absolute;
+}

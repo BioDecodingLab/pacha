@@ -58,6 +58,13 @@ const STATES = [
   'guide-proposals',
   'guide-timeline',
   'guide-answer',
+  'recompute-ready',
+  'recompute',
+  'recomputing',
+  'recomputed',
+  'recompute-nothing',
+  'recompute-failed',
+  'recompute-refused',
 ] as const;
 
 // The states that the Figma draws, with a baseline at each width: frame 46:841 (sequence and
@@ -70,7 +77,9 @@ const STATES = [
 // frames 47:3005 (proposals), 182:16785 (agreed-proposals), 143:14526 (preparing), component
 // 492:961 (blind) and the guide's frames 142:14182, 142:14587, 142:14999, 142:15411 and 520:92511
 // (guide-photos to guide-answer). The frames of an animal and a preparation that cannot be read
-// have no frame of their own, so the baseline of the second records the refinement.
+// have no frame of their own, so the baseline of the second records the refinement. The
+// recompute adds frame 51:2565 (recompute); the list of the new proposals and the line of a run
+// that goes have no frame, so their baselines record the refinements.
 const BASELINES = [
   'sequence',
   'brightness',
@@ -97,6 +106,9 @@ const BASELINES = [
   'guide-proposals',
   'guide-timeline',
   'guide-answer',
+  'recompute',
+  'recomputing',
+  'recomputed',
 ] as const;
 
 // The states whose dialog hides the screen from the accessibility tree and covers it with a veil.
@@ -111,6 +123,8 @@ const DIALOG_STATES: Readonly<Record<string, string>> = {
   'guide-proposals': 'Las propuestas del modelo',
   'guide-timeline': 'La línea de tiempo',
   'guide-answer': 'Tu respuesta',
+  recompute: 'Recalcular las propuestas',
+  'recompute-refused': 'Recalcular las propuestas',
 };
 
 // The states of the end of the batch, which a dialog covers: Radix hides the screen behind the
@@ -177,6 +191,7 @@ async function settled(page: Page, state: string): Promise<void> {
     'blank-saved': 'Respondiste que no hay animal en esta secuencia. Te faltan 105.',
     'moving-on': 'Buscando la próxima secuencia…',
     'animal-frames': 'Cuadro 1 de 2',
+    'recompute-refused': 'No se pudo pedir el recálculo.',
   };
   // The answer panel reads its fields after the first paint, so each state of the panel waits
   // for the text that only that state shows. A story whose play function makes several clicks
@@ -200,6 +215,11 @@ async function settled(page: Page, state: string): Promise<void> {
     preparing: 'Preparando las propuestas de esta secuencia… 2 de 6: pistas',
     'preparation-unreadable': 'Sin pistas todavía: PACHA aún no sabe',
     blind: 'Lote a ciegas',
+    'recompute-ready': 'Esta secuencia no tiene pistas.',
+    recomputing: 'Recalculando las propuestas…',
+    recomputed: 'Recalculada: umbral 0,10, copia con más brillo',
+    'recompute-nothing': 'El recálculo terminó sin propuestas nuevas.',
+    'recompute-failed': 'El recálculo no terminó. Puedes pedirlo otra vez.',
   };
   const text = ready[state];
   const dialog = DIALOG_STATES[state];
@@ -309,6 +329,8 @@ for (const state of [
   'proposals',
   'preparing',
   'guide-proposals',
+  'recompute',
+  'recomputed',
 ] as const) {
   test(`the state «${state}» has no violation in the dark mode`, async ({
     page,
@@ -745,6 +767,51 @@ test('an annotator ends her batch with the keyboard alone (UC-02 V12)', async ({
   await expect(ended).toBeVisible();
   await page.keyboard.press('Shift+Tab');
   await expect(ended.getByRole('button', { name: 'Volver al inicio' })).toBeFocused();
+  expect(await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze()).toHaveProperty(
+    'violations',
+    [],
+  );
+});
+
+test('an annotator asks for the proposals again and goes on to the new animal with the keyboard alone (UC-02 V16)', async ({
+  page,
+  origin,
+  storyIds,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await openStory(page, origin, storyIds, `${STORY}recompute-ready`);
+  await settled(page, 'recompute-ready');
+  await startAtTheTop(page);
+  // A screen reader hears the first text of a live region only if the region is there before it.
+  await expect(page.getByRole('status').and(page.locator('.recompute__status'))).toHaveCount(1);
+
+  const tool = page.getByRole('button', { name: 'Recalcular propuestas' });
+  await tabTo(page, tool);
+  await page.keyboard.press('Enter');
+  const dialog = page.getByRole('dialog', { name: 'Recalcular las propuestas' });
+  await expect(dialog).toBeVisible();
+  expect(await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze()).toHaveProperty(
+    'violations',
+    [],
+  );
+  const brighter = dialog.getByRole('switch', { name: 'Usar una copia con más brillo' });
+  await tabTo(page, brighter);
+  await page.keyboard.press('Space');
+  const confirm = dialog.getByRole('button', { name: 'Recalcular' });
+  await tabTo(page, confirm);
+  await page.keyboard.press('Enter');
+
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByText('Recalculando las propuestas…')).toBeVisible();
+  const made = page.getByRole('list', { name: 'Propuestas del recálculo' });
+  await expect(made.getByText('Recalculada: umbral 0,10, copia con más brillo')).toBeVisible();
+  // She goes on to name the species of the animal that the recompute found.
+  const choose = page.getByRole('button', { name: 'Elegir Especie de Animal 1' });
+  await tabTo(page, choose);
+  await page.keyboard.press('Enter');
+
+  const species = page.getByRole('region', { name: 'Especie' });
+  await expect(species.locator(':focus')).toHaveCount(1);
   expect(await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze()).toHaveProperty(
     'violations',
     [],

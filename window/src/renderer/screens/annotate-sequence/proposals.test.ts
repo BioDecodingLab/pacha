@@ -14,6 +14,7 @@ import {
   labelledBoxes,
   modelNumbers,
   keepingHers,
+  opposesModels,
   type ProposalAcceptance,
   proposalCells,
   type ProposalView,
@@ -337,6 +338,21 @@ describe('what the card says of a disagreement (UC-02 step 2 and E6.1)', () => {
   it('counts no disagreement on a Done field', () => {
     expect(hasDisagreement(CELLS, FIELDS, FIELD_STATUSES)).toBe(true);
     expect(hasDisagreement(CELLS, FIELDS, done(FIELD_IDS.species))).toBe(false);
+  });
+
+  it('opposes two models only where two values name no model in common', () => {
+    const opposed = (...values: readonly [string, string][]) =>
+      opposesModels(
+        proposalCells(
+          values.map(([value, model]) => proposal(ONE, FIELD_IDS.species, value, 0.5, model)),
+        ),
+        FIELDS,
+        FIELD_STATUSES,
+      );
+
+    expect(opposed([GUAN, FIRST_MODEL], [FOX, SECOND_MODEL])).toBe(true);
+    expect(opposed([GUAN, FIRST_MODEL], [FOX, FIRST_MODEL])).toBe(false);
+    expect(opposed([GUAN, FIRST_MODEL], [GUAN, SECOND_MODEL], [FOX, FIRST_MODEL])).toBe(false);
   });
 
   it('names the fields that wait on some animal, and no Done field', () => {
