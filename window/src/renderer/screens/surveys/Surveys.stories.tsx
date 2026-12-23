@@ -121,6 +121,55 @@ export const Reader: Story = {
 /** The form of a new survey (UC-35 Create). */
 export const Create: Story = { args: { dialog: { kind: 'create' } } };
 
+// The new survey's form and its name field, which the dialog draws at the end of the page.
+async function nameField(
+  canvasElement: HTMLElement,
+): Promise<{ readonly dialog: HTMLElement; readonly name: HTMLElement }> {
+  const page = within(canvasElement.ownerDocument.body);
+  const dialog = await page.findByRole('dialog', { name: 'Nueva campaña' });
+  const name = await within(dialog).findByRole('combobox', { name: 'Persona o institución' });
+  return { dialog, name };
+}
+
+/** The members that the form offers while she types (UC-35 Create). */
+export const CreateSuggestions: Story = {
+  args: { dialog: { kind: 'create' } },
+  play: async ({ canvasElement }) => {
+    const { dialog, name } = await nameField(canvasElement);
+    await userEvent.type(name, 'nor');
+    await expect(await within(dialog).findByRole('option', { name: 'Nora Salcedo' })).toBeVisible();
+  },
+};
+
+/** A member's account added beside a typed name (UC-35 Create). */
+export const CreateContributors: Story = {
+  args: { dialog: { kind: 'create' } },
+  play: async ({ canvasElement }) => {
+    const { dialog, name } = await nameField(canvasElement);
+    const form = within(dialog);
+    const role = form.getByRole('textbox', { name: 'Rol' });
+    await userEvent.type(name, 'nora');
+    await userEvent.click(await form.findByRole('option', { name: 'Nora Salcedo' }));
+    await userEvent.type(role, 'Investigadora principal');
+    await userEvent.click(form.getByRole('button', { name: 'Añadir' }));
+    await userEvent.type(name, 'Instituto Bosque Alto');
+    await userEvent.click(form.getByRole('radio', { name: 'Institución' }));
+    await userEvent.type(role, 'Socio');
+    await userEvent.click(form.getByRole('button', { name: 'Añadir' }));
+    await expect(form.getAllByRole('listitem')).toHaveLength(2);
+  },
+};
+
+/** The members could not be read, and the form offers to read them again. */
+export const CreateMembersFailed: Story = {
+  args: {
+    api: surveysApi().answer('/synchronisation/get_people_listing', {
+      outcome: 'core-unavailable',
+    }),
+    dialog: { kind: 'create' },
+  },
+};
+
 /** Deployments added by the survey's own period (UC-35 V3). */
 export const AddByDates: Story = {
   args: { openSurvey: SURVEY.survey, dialog: { kind: 'add', survey: SURVEY } },

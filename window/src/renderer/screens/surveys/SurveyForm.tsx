@@ -5,7 +5,7 @@
  * expert changes only the design (D-606). Cancel discards what was typed (UC-35 V1).
  */
 
-import { type ReactNode, type SyntheticEvent, useState } from 'react';
+import { type ReactNode, type SyntheticEvent, useRef, useState } from 'react';
 
 import type { PersonId } from '../../api/current-person.tsx';
 import { useLocalApi } from '../../api/LocalApiContext.tsx';
@@ -17,6 +17,7 @@ import { SelectField } from '../../components/SelectField.tsx';
 import { type FieldCheck, TextField } from '../../components/TextField.tsx';
 import type { components } from '../../../shared/api/schema.ts';
 import { failureText } from './loading.ts';
+import { MemberNameField } from './MemberNameField.tsx';
 import { SurveyDialog } from './SurveyDialog.tsx';
 import {
   DialogActions,
@@ -24,15 +25,28 @@ import {
   FailureBanner,
   MeanwhileBanner,
   noChanges,
+  ReadFailure,
   type SurveyChanges,
   type SurveyDetail,
   TrapNightsWarning,
 } from './SurveyDialogs.tsx';
-import { needsTrapNightsWarning, periodsDiffer, type TrapNightsChange } from './survey-view.ts';
+import {
+  needsTrapNightsWarning,
+  periodsDiffer,
+  suggestedMembers,
+  type TrapNightsChange,
+} from './survey-view.ts';
 import { DESIGN_LABELS, formatPeriod, type SamplingDesign, TEXTS } from './texts.ts';
+import { type PersonListItem, useMembers } from './use-members.ts';
 
 type ContributorEntry = components['schemas']['ContributorEntry'];
 type ContributorKind = components['schemas']['ContributorKind'];
+
+/** One contributor as the form holds her: what the core receives and the name her chip shows. */
+interface ChosenContributor {
+  readonly name: string;
+  readonly entry: ContributorEntry;
+}
 
 /** Which form opens: a new survey, a change by a coordinator or a change of the design alone. */
 export type SurveyFormDialog =
@@ -84,7 +98,7 @@ export function SurveyForm({
   const [start, setStart] = useState(shown?.period.start ?? '');
   const [end, setEnd] = useState(shown?.period.end ?? '');
   const [design, setDesign] = useState<SamplingDesign | undefined>(shown?.design);
-  const [contributors, setContributors] = useState<readonly ContributorEntry[]>([]);
+  const [contributors, setContributors] = useState<readonly ChosenContributor[]>([]);
   const [checks, setChecks] = useState<FormChecks>({});
   const [warning, setWarning] = useState<TrapNightsChange | undefined>(undefined);
   const [meanwhile, setMeanwhile] = useState<string | undefined>(undefined);
@@ -112,7 +126,12 @@ export function SurveyForm({
   const create = async (chosen: SamplingDesign): Promise<void> => {
     const created = await api.call('/field_register/create_survey', {
       coordinator: member,
-      survey: { name, period: { start, end }, design: chosen, contributors: [...contributors] },
+      survey: {
+        name,
+        period: { start, end },
+        design: chosen,
+        contributors: contributors.map((chosenContributor) => chosenContributor.entry),
+      },
     });
     if (created.outcome === CallOutcome.Refused && created.refusal.status === 409) {
       if (created.refusal.body.exception === 'SurveyNameInUse') {
@@ -338,22 +357,22 @@ export function SurveyForm({
 
 /** What the editor of contributors shows. */
 interface ContributorsEditorProps {
-  /** The person who creates the survey, whose account she may add. */
+  /** The coordinator who creates the survey, on whose behalf the members are read. */
   readonly member: PersonId;
   /** The contributors added so far. */
-  readonly contributors: readonly ContributorEntry[];
+  readonly contributors: readonly ChosenContributor[];
   /** Receives the new list. */
-  readonly onChange: (contributors: readonly ContributorEntry[]) => void;
+  readonly onChange: (contributors: readonly ChosenContributor[]) => void;
 }
 
 /**
  * Draws the contributors of a new survey, each with a role, and the fields that add one.
  *
- * A contributor is the person's own account or a name typed by hand and marked as a person or
- * an institution; a name left as «Persona» counts as a person's, as UC-35 step 1 says (D-607,
- * D-762, D-928).
+ * A contributor is a member, picked from the suggestions while she types, or a name typed by
+ * hand and marked as a person or an institution, never both (I-83). A name left as «Persona»
+ * counts as a person's, as UC-35 step 1 says (D-607, D-762, D-928).
  *
- * @param props - The person, the list and its handler.
+ * @param props - The coordinator, the list and its handler.
  * @returns The group of fields.
  */
 function ContributorsEditor({
@@ -361,102 +380,188 @@ function ContributorsEditor({
   contributors,
   onChange,
 }: ContributorsEditorProps): ReactNode {
+  const { listing, retry } = useMembers(member);
   const [typedName, setTypedName] = useState('');
+  const [picked, setPicked] = useState<PersonListItem | undefined>(undefined);
   const [kind, setKind] = useState<ContributorKind>('person');
   const [role, setRole] = useState('');
-  const mine = contributors.some((entry) => entry.member === member);
-  const add = (entry: ContributorEntry): void => {
-    onChange([...contributors, entry]);
+  const nameBox = useRef<HTMLDivElement>(null);
+  const suggestions = suggestedMembers(
+    listing.kind === 'ready' ? listing.value : [],
+    typedName,
+    contributors.map((chosen) => chosen.entry.member),
+  );
+  // A button that adds or removes a contributor goes off or away, so the focus returns to
+  // the name, where the next contributor starts (WCAG 2.2, criterion 2.4.3).
+  const focusName = (): void => {
+    nameBox.current?.querySelector('input')?.focus();
+  };
+  const complete = typedName.trim() !== '' && role.trim() !== '';
+  const add = (): void => {
+    const trimmed = role.trim();
+    const chosen: ChosenContributor =
+      picked === undefined
+        ? {
+            name: typedName.trim(),
+            entry: { member: null, typed_name: typedName.trim(), typed_kind: kind, role: trimmed },
+          }
+        : {
+            name: picked.full_name,
+            entry: { member: picked.person, typed_name: null, typed_kind: null, role: trimmed },
+          };
+    onChange([...contributors, chosen]);
     setTypedName('');
+    setPicked(undefined);
+    setKind('person');
     setRole('');
+    focusName();
   };
   return (
     <fieldset className="survey-contributors">
       <legend className="survey-contributors__legend">{TEXTS.contributorsLegend}</legend>
-      <p className="survey-dialog__hint">{TEXTS.contributorsHint}</p>
       {contributors.length === 0 ? null : (
-        <ul className="survey-contributors__list">
-          {contributors.map((entry, index) => {
-            const label = entry.typed_name ?? TEXTS.myAccount;
-            return (
-              <li key={`${label}/${String(index)}`} className="survey-contributors__item">
-                <span>
-                  <strong>{label}</strong> · {entry.role} ·{' '}
-                  {entry.member === null
-                    ? entry.typed_kind === 'institution'
-                      ? TEXTS.kindInstitution
-                      : TEXTS.kindPerson
-                    : TEXTS.accountMark}
-                </span>
-                <Button
-                  variant={ButtonVariant.Text}
-                  aria-label={TEXTS.removeContributorNamed(label)}
-                  onClick={() => {
-                    onChange(contributors.filter((_, other) => other !== index));
-                  }}
-                >
-                  {TEXTS.removeContributor}
-                </Button>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-      <div className="survey-fields survey-fields--contributor">
-        <TextField
-          label={TEXTS.contributorName}
-          value={typedName}
-          optional
-          onChange={(event) => {
-            setTypedName(event.target.value);
+        <ContributorChips
+          contributors={contributors}
+          onRemove={(removed) => {
+            onChange(contributors.filter((chosen) => chosen !== removed));
+            focusName();
           }}
         />
-        <SegmentedControl<ContributorKind>
-          label={TEXTS.contributorKind}
-          options={[
-            { value: 'person', label: TEXTS.kindPerson },
-            { value: 'institution', label: TEXTS.kindInstitution },
-          ]}
-          value={kind}
-          onValueChange={setKind}
-          size={SegmentSize.Compact}
+      )}
+      <div className="survey-fields survey-fields--contributor">
+        <MemberNameField
+          ref={nameBox}
+          value={typedName}
+          suggestions={suggestions}
+          picked={picked !== undefined}
+          onType={(text) => {
+            setTypedName(text);
+            setPicked(undefined);
+          }}
+          onPick={(chosen) => {
+            setTypedName(chosen.full_name);
+            setPicked(chosen);
+          }}
         />
+        {picked === undefined ? (
+          <SegmentedControl<ContributorKind>
+            label={TEXTS.contributorKind}
+            options={[
+              { value: 'person', label: TEXTS.kindPerson },
+              { value: 'institution', label: TEXTS.kindInstitution },
+            ]}
+            value={kind}
+            onValueChange={setKind}
+            size={SegmentSize.Compact}
+          />
+        ) : (
+          <p className="survey-contributors__picked">
+            <span className="surveys__chip-icon" aria-hidden="true">
+              <Glyph name="user" />
+            </span>
+            {TEXTS.accountMark}
+          </p>
+        )}
         <TextField
           label={TEXTS.contributorRole}
           value={role}
-          optional
+          // A contributor has a role (D-762), so the field never reads «opcional», and its hint
+          // says why «Añadir» waits for one. The input is not required, because the browser
+          // refuses to create a survey over an empty required input.
+          required={false}
+          hint={TEXTS.contributorRoleHint}
           onChange={(event) => {
             setRole(event.target.value);
           }}
-        />
-      </div>
-      <div className="survey-contributors__actions">
-        <Button
-          variant={ButtonVariant.Secondary}
-          icon={<Glyph name="plus" />}
-          disabled={typedName.trim() === '' || role.trim() === ''}
-          onClick={() => {
-            add({
-              member: null,
-              typed_name: typedName.trim(),
-              typed_kind: kind,
-              role: role.trim(),
-            });
+          // Enter would create the survey without the contributor that these fields still hold,
+          // and the window does not yet change contributors, so Enter here adds it instead.
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              event.preventDefault();
+              if (complete) {
+                add();
+              }
+            }
           }}
-        >
-          {TEXTS.addContributor}
-        </Button>
+        />
         <Button
           variant={ButtonVariant.Soft}
           icon={<Glyph name="plus" />}
-          disabled={mine || role.trim() === ''}
-          onClick={() => {
-            add({ member, typed_name: null, typed_kind: null, role: role.trim() });
-          }}
+          disabled={!complete}
+          onClick={add}
         >
-          {TEXTS.addMyAccount}
+          {TEXTS.addContributor}
         </Button>
       </div>
+      <p className="surveys__legend">
+        <span className="surveys__chip-icon" aria-hidden="true">
+          <Glyph name="user" />
+        </span>
+        {TEXTS.contributorsLegendNote}
+      </p>
+      {listing.kind === 'failed' ? (
+        <ReadFailure
+          message={TEXTS.membersUnread(listing.message)}
+          onRetry={() => {
+            retry();
+            // The button leaves the page once the read succeeds, and would take the focus
+            // with it (WCAG 2.2, criterion 2.4.3).
+            focusName();
+          }}
+        />
+      ) : null}
     </fieldset>
+  );
+}
+
+/** What the chips of the contributors show. */
+interface ContributorChipsProps {
+  /** The contributors added so far. */
+  readonly contributors: readonly ChosenContributor[];
+  /** Receives the contributor that she takes off. */
+  readonly onRemove: (contributor: ChosenContributor) => void;
+}
+
+/**
+ * Draws one chip per contributor, as the card «Colaboradores» of frame 699:96285 does.
+ *
+ * The icon marks a member's account and hidden words say the same, so the mark never rests on
+ * the picture alone (D-1106). A typed name says whether it is a person's or an institution's,
+ * because that mark decides who may see the name (D-928).
+ *
+ * @param props - The contributors and the handler that takes one off.
+ * @returns The list of chips.
+ */
+function ContributorChips({ contributors, onRemove }: ContributorChipsProps): ReactNode {
+  return (
+    <ul className="surveys__chips">
+      {contributors.map((chosen, index) => (
+        <li key={`${chosen.name}/${String(index)}`} className="surveys__chip">
+          {chosen.entry.member === null ? null : (
+            <span className="surveys__chip-icon" aria-hidden="true">
+              <Glyph name="user" />
+            </span>
+          )}
+          <span>
+            {chosen.name} · {chosen.entry.role}
+            {chosen.entry.typed_kind === null ? (
+              <span className="surveys__hidden"> ({TEXTS.accountMark})</span>
+            ) : (
+              ` · ${chosen.entry.typed_kind === 'institution' ? TEXTS.kindInstitution : TEXTS.kindPerson}`
+            )}
+          </span>
+          <button
+            type="button"
+            className="survey-contributors__remove"
+            aria-label={TEXTS.removeContributorNamed(chosen.name)}
+            onClick={() => {
+              onRemove(chosen);
+            }}
+          >
+            <Glyph name="close" />
+          </button>
+        </li>
+      ))}
+    </ul>
   );
 }

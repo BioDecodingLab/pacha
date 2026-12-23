@@ -271,6 +271,31 @@ export function FailureBanner({ message }: { readonly message: string | undefine
 }
 
 /**
+ * Draws a failed read with a button that reads again.
+ *
+ * @param props - The failure's text and the handler of the button.
+ * @returns The banner and the button.
+ */
+export function ReadFailure({
+  message,
+  onRetry,
+}: {
+  readonly message: string;
+  readonly onRetry: () => void;
+}): ReactNode {
+  return (
+    <div className="surveys__failure">
+      <Banner tone={BannerTone.Error} icon={<Glyph name="warning-circle" />} role="alert">
+        {message}
+      </Banner>
+      <Button variant={ButtonVariant.Secondary} icon={<Glyph name="spinner" />} onClick={onRetry}>
+        {TEXTS.retry}
+      </Button>
+    </div>
+  );
+}
+
+/**
  * Draws the news that someone changed the survey after the dialog read it, so the act did not
  * happen and the dialog now shows what holds.
  *

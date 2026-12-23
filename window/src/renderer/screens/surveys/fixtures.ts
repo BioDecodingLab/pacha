@@ -70,6 +70,32 @@ const DEPLOYMENT_NIGHTS: readonly [string, Schemas['DeploymentState'], number][]
   ['RIV20-2001', 'Archived', 12],
 ];
 
+/** The members of the organisation that the form offers as contributors (UC-35 Create). */
+export const PEOPLE: readonly Schemas['PersonListItem'][] = [
+  {
+    person: MEMBER,
+    full_name: 'Nora Salcedo',
+    roles: ['coordinator'],
+    status: 'Active',
+    open_load: 0,
+  },
+  {
+    person: '0b6f1c52-5d7e-4d43-9a51-6a0d5c1f2e02',
+    full_name: 'Norberto Quiroga',
+    roles: ['annotator'],
+    status: 'Active',
+    open_load: 2,
+  },
+  {
+    person: '0b6f1c52-5d7e-4d43-9a51-6a0d5c1f2e03',
+    full_name: 'Clara Benítez',
+    roles: ['expert'],
+    // An inactive member is still a member, whom a survey may credit.
+    status: 'Inactive',
+    open_load: 0,
+  },
+];
+
 /** Monitoreo 2025 as a coordinator sees it: exact area and every contributor (UC-35 Retrieve). */
 export const SURVEY: Schemas['SurveyDetail'] = {
   survey: SURVEY_IDS.last,
@@ -188,6 +214,10 @@ export function surveysApi(survey: Schemas['SurveyDetail'] = SURVEY): FakeLocalA
     .answer('/field_register/get_survey', done(survey))
     .answer('/field_register/get_survey_by_name', done(SURVEY))
     .answer('/field_register/create_survey', done(undefined))
+    .answer(
+      '/synchronisation/get_people_listing',
+      done({ people: [...PEOPLE], coordinators_folder_holders: 1, only_active_coordinator: true }),
+    )
     .answer('/field_register/update_survey', done(undefined))
     .answer('/field_register/delete_survey', done(undefined))
     .answer('/field_register/get_survey_state', done('Deleted'))

@@ -1,6 +1,6 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { CurrentPersonProvider } from '../../api/current-person.tsx';
 import type { FakeLocalApi } from '../../api/fake-local-api.ts';
@@ -13,6 +13,7 @@ import {
   done,
   EXPERT_SURVEY,
   MEMBER,
+  PEOPLE,
   READER_SURVEY,
   REMOVAL_CHANGE,
   SURVEY,
@@ -269,9 +270,11 @@ describe('creating a survey', { timeout: 20_000 }, () => {
     const api = surveysApi();
     const { user } = show(api, { dialog: { kind: 'create' } });
     const dialog = await fillForm(user);
+    await user.type(nameField(dialog), 'nora');
+    await user.keyboard('{ArrowDown}{Enter}');
     await user.type(within(dialog).getByLabelText('Rol'), 'Investigadora principal');
-    await user.click(within(dialog).getByRole('button', { name: 'Añadir mi cuenta' }));
-    await user.type(within(dialog).getByLabelText(/Persona o institución/), 'Instituto Andino');
+    await user.click(within(dialog).getByRole('button', { name: 'Añadir' }));
+    await user.type(nameField(dialog), ' Instituto Andino ');
     await user.click(within(dialog).getByRole('radio', { name: 'Institución' }));
     await user.type(within(dialog).getByLabelText(/Rol/), 'Socio');
     await user.click(within(dialog).getByRole('button', { name: 'Añadir' }));
@@ -299,6 +302,364 @@ describe('creating a survey', { timeout: 20_000 }, () => {
       },
     ]);
     expect(await screen.findByRole('heading', { name: 'Monitoreo 2025' })).toBeInTheDocument();
+  });
+
+  function nameField(dialog: HTMLElement): HTMLElement {
+    return within(dialog).getByRole('combobox', { name: 'Persona o institución' });
+  }
+
+  function offered(): readonly string[] {
+    return screen.queryAllByRole('option').map((option) => option.textContent);
+  }
+
+  async function openForm(api = surveysApi()) {
+    const { user } = show(api, { dialog: { kind: 'create' } });
+    const dialog = await screen.findByRole('dialog', { name: 'Nueva campaña' });
+    return { api, user, dialog };
+  }
+
+  function chips(dialog: HTMLElement): readonly string[] {
+    return within(dialog)
+      .getAllByRole('listitem')
+      .map((chip) => chip.textContent);
+  }
+
+  // Adds what the name field holds, with a role, and gives what the chips read then.
+  async function addWithRole(user: User, dialog: HTMLElement): Promise<readonly string[]> {
+    await user.type(within(dialog).getByLabelText('Rol'), ' Socia ');
+    await user.click(within(dialog).getByRole('button', { name: 'Añadir' }));
+    return chips(dialog);
+  }
+
+  it('asks for the members once, with no role and no status', async () => {
+    const { api, user, dialog } = await openForm();
+
+    await user.type(nameField(dialog), 'nor');
+
+    expect(offered()).toEqual(['Nora Salcedo', 'Norberto Quiroga']);
+    expect(calls(api, '/synchronisation/get_people_listing')).toEqual([
+      { coordinator: MEMBER, role: null, status: null },
+    ]);
+  });
+
+  it('offers an inactive member too', async () => {
+    const { user, dialog } = await openForm();
+
+    await user.type(nameField(dialog), 'clara');
+
+    expect(offered()).toEqual(['Clara Benítez']);
+  });
+
+  it('names the list and tells how many members match to a screen reader', async () => {
+    const { user, dialog } = await openForm();
+
+    await user.type(nameField(dialog), 'nor');
+
+    const list = screen.getByRole('listbox', { name: 'Miembros de la organización' });
+    expect(list).toBeVisible();
+    expect(nameField(dialog)).toHaveAttribute('aria-expanded', 'true');
+    expect(nameField(dialog)).toHaveAttribute('aria-controls', list.id);
+    expect(nameField(dialog)).toHaveAttribute('aria-autocomplete', 'list');
+    // The browser's own list of past entries would cover the members.
+    expect(nameField(dialog)).toHaveAttribute('autocomplete', 'off');
+    expect(
+      within(dialog).getByText('2 miembros coinciden. Elige uno con las flechas e Intro.'),
+    ).toHaveAttribute('role', 'status');
+  });
+
+  it('shows no list for a name that matches nobody', async () => {
+    const { user, dialog } = await openForm();
+
+    await user.type(nameField(dialog), 'Ramiro');
+
+    expect(screen.queryByRole('listbox')).toBeNull();
+    expect(nameField(dialog)).toHaveAttribute('aria-expanded', 'false');
+    expect(nameField(dialog)).not.toHaveAttribute('aria-controls');
+  });
+
+  it('moves over the suggestions with the arrows, past one end to the other', async () => {
+    const { user, dialog } = await openForm();
+    await user.type(nameField(dialog), 'nor');
+    const highlighted = (): string | null | undefined =>
+      document.getElementById(nameField(dialog).getAttribute('aria-activedescendant') ?? '')
+        ?.textContent;
+
+    expect(highlighted()).toBeUndefined();
+    await user.keyboard('{ArrowUp}');
+    expect(highlighted()).toBe('Norberto Quiroga');
+    await user.keyboard('{ArrowDown}');
+    expect(highlighted()).toBe('Nora Salcedo');
+    await user.keyboard('{ArrowUp}');
+    expect(highlighted()).toBe('Norberto Quiroga');
+    // A screen reader hears the selection, and the eye sees the fill of the highlight.
+    const reached = screen.getByRole('option', { name: 'Norberto Quiroga' });
+    expect(reached).toHaveAttribute('aria-selected', 'true');
+    expect(reached).toHaveAttribute('data-highlighted');
+    const other = screen.getByRole('option', { name: 'Nora Salcedo' });
+    expect(other).toHaveAttribute('aria-selected', 'false');
+    expect(other).not.toHaveAttribute('data-highlighted');
+    // The arrows belong to the list, so they leave the caret of the text where it is.
+    expect(fireEvent.keyDown(nameField(dialog), { key: 'ArrowDown' })).toBe(false);
+  });
+
+  it('brings the highlighted suggestion into view', async () => {
+    const scroll = vi.spyOn(Element.prototype, 'scrollIntoView');
+    const { user, dialog } = await openForm();
+    await user.type(nameField(dialog), 'nor');
+
+    await user.keyboard('{ArrowUp}');
+
+    expect(scroll).toHaveBeenLastCalledWith({ block: 'nearest' });
+    expect(scroll.mock.contexts.at(-1)).toBe(
+      screen.getByRole('option', { name: 'Norberto Quiroga' }),
+    );
+    scroll.mockRestore();
+  });
+
+  it('drops the highlight when she types on, so Enter picks nobody', async () => {
+    const { user, dialog } = await openForm();
+    await user.type(nameField(dialog), 'nor');
+    await user.keyboard('{ArrowDown}');
+
+    await user.type(nameField(dialog), 'b');
+    await user.keyboard('{Enter}');
+
+    expect(nameField(dialog)).toHaveValue('norb');
+  });
+
+  it('picks a member with a press and gives her chip the mark of an account', async () => {
+    const { user, dialog } = await openForm();
+    await user.type(nameField(dialog), 'clara');
+
+    await user.click(screen.getByRole('option', { name: 'Clara Benítez' }));
+
+    expect(nameField(dialog)).toHaveValue('Clara Benítez');
+    // The press leaves the focus in the text, where she goes on by the keyboard.
+    expect(nameField(dialog)).toHaveFocus();
+    expect(screen.queryByRole('listbox')).toBeNull();
+    expect(within(dialog).queryByRole('radiogroup', { name: 'Es' })).toBeNull();
+    expect(within(dialog).getByText('Clara Benítez: cuenta de PACHA elegida.')).toBeInTheDocument();
+    expect(within(dialog).getByText('cuenta de PACHA')).toBeVisible();
+    expect(await addWithRole(user, dialog)).toEqual(['Clara Benítez · Socia (cuenta de PACHA)']);
+    // The icon that the legend explains marks the chip, and «Es» is back for the next name.
+    expect(
+      within(dialog).getByRole('listitem').querySelector('.surveys__chip-icon'),
+    ).not.toBeNull();
+    expect(within(dialog).getByRole('radiogroup', { name: 'Es' })).toBeInTheDocument();
+  });
+
+  it.each<[string, (user: User) => Promise<void>]>([
+    ['a press', (user) => user.click(screen.getByRole('option', { name: 'Norberto Quiroga' }))],
+    ['the arrows and Enter', (user) => user.keyboard('{ArrowDown}{ArrowDown}{Enter}')],
+  ])('picks the member of the second row with %s', async (_, pick) => {
+    const { user, dialog } = await openForm();
+    await user.type(nameField(dialog), 'nor');
+
+    await pick(user);
+
+    expect(await addWithRole(user, dialog)).toEqual(['Norberto Quiroga · Socia (cuenta de PACHA)']);
+  });
+
+  it('keeps a name that she types without picking an account as a typed name', async () => {
+    const { user, dialog } = await openForm();
+
+    await user.type(nameField(dialog), 'Clara Benítez');
+
+    expect(await addWithRole(user, dialog)).toEqual(['Clara Benítez · Socia · Persona']);
+    expect(within(dialog).getByRole('listitem').querySelector('.surveys__chip-icon')).toBeNull();
+  });
+
+  it('drops the pick once she changes the name', async () => {
+    const { user, dialog } = await openForm();
+    await user.type(nameField(dialog), 'clara');
+    await user.keyboard('{ArrowDown}{Enter}');
+
+    await user.type(nameField(dialog), ' de Paz');
+
+    expect(await addWithRole(user, dialog)).toEqual(['Clara Benítez de Paz · Socia · Persona']);
+  });
+
+  it('marks the next typed name as a person’s again after an institution', async () => {
+    const { user, dialog } = await openForm();
+    await user.type(nameField(dialog), 'Instituto Andino');
+    await user.click(within(dialog).getByRole('radio', { name: 'Institución' }));
+    await addWithRole(user, dialog);
+
+    await user.type(nameField(dialog), 'Ramiro Paz');
+
+    expect(await addWithRole(user, dialog)).toEqual([
+      'Instituto Andino · Socia · Institución',
+      'Ramiro Paz · Socia · Persona',
+    ]);
+  });
+
+  it('offers no member twice, and offers her again once she is taken off', async () => {
+    const { user, dialog } = await openForm();
+    await user.type(nameField(dialog), 'nora');
+    await user.keyboard('{ArrowDown}{Enter}');
+    await addWithRole(user, dialog);
+    expect(nameField(dialog)).toHaveFocus();
+    await user.type(nameField(dialog), 'nor');
+    expect(offered()).toEqual(['Norberto Quiroga']);
+
+    await user.click(within(dialog).getByRole('button', { name: 'Quitar a Nora Salcedo' }));
+
+    expect(nameField(dialog)).toHaveFocus();
+    expect(within(dialog).queryByRole('listitem')).toBeNull();
+    await user.keyboard('{ArrowDown}');
+    expect(offered()).toEqual(['Nora Salcedo', 'Norberto Quiroga']);
+  });
+
+  it('takes off the contributor that she presses, and keeps the others', async () => {
+    const { user, dialog } = await openForm();
+    const add = async (name: string, role: string): Promise<void> => {
+      await user.type(nameField(dialog), name);
+      await user.type(within(dialog).getByLabelText('Rol'), `${role}{Enter}`);
+    };
+    await add('Instituto Andino', 'Socio');
+    await add('Ramiro Paz', 'Guía');
+    await add('Ramiro Paz', 'Cocinero');
+
+    // The middle chip, which shares its name with the last one.
+    const sameName = within(dialog).getAllByRole('button', { name: 'Quitar a Ramiro Paz' });
+    await user.click(sameName[0] ?? dialog);
+
+    expect(chips(dialog)).toEqual([
+      'Instituto Andino · Socio · Persona',
+      'Ramiro Paz · Cocinero · Persona',
+    ]);
+  });
+
+  it('closes the suggestions alone with Escape, and the form stays', async () => {
+    const { user, dialog } = await openForm();
+    await user.type(nameField(dialog), 'nor');
+
+    await user.keyboard('{ArrowDown}{Escape}');
+
+    expect(screen.queryByRole('listbox')).toBeNull();
+    expect(nameField(dialog)).not.toHaveAttribute('aria-activedescendant');
+    expect(screen.getByRole('dialog', { name: 'Nueva campaña' })).toBeInTheDocument();
+    expect(nameField(dialog)).toHaveValue('nor');
+    // An arrow then opens the list again and starts at its first member.
+    await user.keyboard('{ArrowDown}');
+    expect(screen.getByRole('option', { name: 'Nora Salcedo' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+  });
+
+  it('closes the suggestions when the focus leaves the name', async () => {
+    const { user, dialog } = await openForm();
+    await user.type(nameField(dialog), 'nor');
+
+    await user.tab();
+
+    expect(screen.queryByRole('listbox')).toBeNull();
+  });
+
+  it('never creates the survey with Enter in the name field', async () => {
+    const api = surveysApi();
+    const { user } = show(api, { dialog: { kind: 'create' } });
+    const dialog = await fillForm(user);
+    await user.type(nameField(dialog), 'nor');
+
+    // The first Enter closes the list, and the second finds it closed.
+    await user.keyboard('{Enter}{Enter}');
+
+    expect(screen.queryByRole('listbox')).toBeNull();
+    expect(calls(api, '/field_register/create_survey')).toHaveLength(0);
+  });
+
+  it('never creates the survey with a press on a suggestion', async () => {
+    const api = surveysApi();
+    const { user } = show(api, { dialog: { kind: 'create' } });
+    const dialog = await fillForm(user);
+    await user.type(nameField(dialog), 'nor');
+
+    await user.click(screen.getByRole('option', { name: 'Nora Salcedo' }));
+
+    expect(nameField(dialog)).toHaveValue('Nora Salcedo');
+    expect(calls(api, '/field_register/create_survey')).toHaveLength(0);
+  });
+
+  it('says that «Añadir» needs a role, and never that the role is optional', async () => {
+    const { dialog } = await openForm();
+
+    const role = within(dialog).getByRole('textbox', { name: 'Rol' });
+
+    expect(role).toHaveAccessibleDescription('necesario para añadir');
+    expect(role.closest('.field')).not.toHaveTextContent('opcional');
+    // The browser would refuse to create a survey over an empty required input.
+    expect(role).not.toBeRequired();
+  });
+
+  it('takes a typed name while the members are still being read', async () => {
+    const api = surveysApi();
+    const answered = api.call.bind(api);
+    // The core never answers the listing, so the read stays under way.
+    api.call = (path, input) =>
+      path === '/synchronisation/get_people_listing'
+        ? new Promise<never>(() => undefined)
+        : answered(path, input);
+    const { user, dialog } = await openForm(api);
+
+    await user.type(nameField(dialog), 'Ramiro Paz');
+
+    expect(await addWithRole(user, dialog)).toEqual(['Ramiro Paz · Socia · Persona']);
+  });
+
+  it('adds the contributor with Enter in «Rol», and never creates the survey there', async () => {
+    const api = surveysApi();
+    const { user } = show(api, { dialog: { kind: 'create' } });
+    const dialog = await fillForm(user);
+    const role = within(dialog).getByRole('textbox', { name: 'Rol' });
+    await user.type(nameField(dialog), 'nora');
+    await user.keyboard('{ArrowDown}{Enter}');
+
+    // A role of spaces alone is no role, so «Añadir» stays off and Enter adds nobody.
+    await user.type(role, '   {Enter}');
+    expect(within(dialog).getByRole('button', { name: 'Añadir' })).toBeDisabled();
+    expect(within(dialog).queryByRole('listitem')).toBeNull();
+    await user.type(role, 'Socia{Enter}');
+
+    expect(within(dialog).getByRole('listitem')).toHaveTextContent('Nora Salcedo · Socia');
+    expect(nameField(dialog)).toHaveFocus();
+    // A name of spaces alone is no name either.
+    await user.type(nameField(dialog), '   ');
+    await user.type(role, 'Socio{Enter}');
+    expect(within(dialog).getByRole('button', { name: 'Añadir' })).toBeDisabled();
+    expect(within(dialog).getAllByRole('listitem')).toHaveLength(1);
+    expect(calls(api, '/field_register/create_survey')).toHaveLength(0);
+  });
+
+  it('says why the members were not read and reads them again', async () => {
+    const api = surveysApi().answer('/synchronisation/get_people_listing', {
+      outcome: 'core-unavailable',
+    });
+    const { user, dialog } = await openForm(api);
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      `No se pudo leer la lista de miembros. ${FAILURE_TEXTS.noCore}`,
+    );
+    // The members are not read, and a typed name still becomes a contributor.
+    await user.type(nameField(dialog), 'Ramiro Paz');
+    expect(await addWithRole(user, dialog)).toEqual(['Ramiro Paz · Socia · Persona']);
+    api.answer(
+      '/synchronisation/get_people_listing',
+      done({ people: [...PEOPLE], coordinators_folder_holders: 1, only_active_coordinator: true }),
+    );
+
+    await user.click(within(dialog).getByRole('button', { name: 'Volver a intentarlo' }));
+
+    await waitFor(() => {
+      expect(within(dialog).queryByRole('alert')).toBeNull();
+    });
+    // The button left the page, so the focus stands in the name field.
+    expect(nameField(dialog)).toHaveFocus();
+    await user.type(nameField(dialog), 'clara');
+    expect(offered()).toEqual(['Clara Benítez']);
+    expect(
+      within(dialog).getByText('1 miembro coincide. Elígelo con las flechas e Intro.'),
+    ).toHaveAttribute('role', 'status');
   });
 
   it('says which survey holds the name already (UC-35 E1)', async () => {

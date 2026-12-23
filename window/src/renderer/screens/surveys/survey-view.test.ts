@@ -8,6 +8,7 @@ import {
   needsTrapNightsWarning,
   periodsDiffer,
   readKeyed,
+  suggestedMembers,
   sumNights,
   SurveyStatus,
   surveyStatus,
@@ -179,5 +180,46 @@ describe('failureText', () => {
   it('words a missing core and a call that the window did not send', () => {
     expect(failureText({ outcome: CallOutcome.CoreUnavailable })).toBe(FAILURE_TEXTS.noCore);
     expect(failureText({ outcome: CallOutcome.NotSent })).toBe(FAILURE_TEXTS.notSent);
+  });
+});
+
+describe('suggestedMembers', () => {
+  const members = [
+    { person: 'c', full_name: 'Norberto Quiroga' },
+    { person: 'a', full_name: 'Raúl Peñaranda' },
+    { person: 'b', full_name: 'Nora Salcedo' },
+    { person: 'd', full_name: '' },
+  ];
+  const names = (typed: string, added: readonly (string | null)[] = []): readonly string[] =>
+    suggestedMembers(members, typed, added).map((found) => found.full_name);
+
+  it('offers, in alphabetical order, the members whose full name holds what she typed', () => {
+    expect(names('nor')).toEqual(['Nora Salcedo', 'Norberto Quiroga']);
+    expect(names('ALCE')).toEqual(['Nora Salcedo']);
+  });
+
+  it('orders the names as Spanish does, an accented initial beside its letter', () => {
+    const others = [
+      { person: 'e', full_name: 'Zoe Bravo' },
+      { person: 'f', full_name: 'Álvaro Bravo' },
+    ];
+
+    const found = suggestedMembers(others, 'bravo', []).map((member) => member.full_name);
+
+    expect(found).toEqual(['Álvaro Bravo', 'Zoe Bravo']);
+  });
+
+  it('ignores accents and the spaces around what she typed', () => {
+    expect(names('  raul pena ')).toEqual(['Raúl Peñaranda']);
+    expect(names('Raúl')).toEqual(['Raúl Peñaranda']);
+  });
+
+  it('offers nobody while the field holds no letter', () => {
+    expect(names('')).toEqual([]);
+    expect(names('   ')).toEqual([]);
+  });
+
+  it('leaves out a member who is already a contributor', () => {
+    expect(names('nor', ['b', null])).toEqual(['Norberto Quiroga']);
   });
 });

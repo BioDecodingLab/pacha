@@ -25,6 +25,9 @@ const STATES = [
   'expert',
   'reader',
   'create',
+  'create-suggestions',
+  'create-contributors',
+  'create-members-failed',
   'add-by-dates',
   'add-from-list',
   'remove',
@@ -37,6 +40,9 @@ const STATES = [
 // dialog has read what it needs.
 const DIALOGS: ReadonlyMap<string, string> = new Map([
   ['create', 'Crear la campaña'],
+  ['create-suggestions', 'Crear la campaña'],
+  ['create-contributors', 'Crear la campaña'],
+  ['create-members-failed', 'Crear la campaña'],
   ['add-by-dates', 'Añadir los 3 despliegues'],
   ['add-from-list', 'Añadir los elegidos (0)'],
   ['remove', 'Quitar de todos modos'],
@@ -47,8 +53,10 @@ const DIALOGS: ReadonlyMap<string, string> = new Map([
 
 // The states that the Figma draws, which carry a visual baseline at each width: frames 699:95893
 // (list), 699:96285 (survey), 701:96265 (add by dates), 701:96832 (add from the list), 704:96643
-// (remove), 704:97303 (delete) and 704:97954 (expert).
+// (remove), 704:97303 (delete) and 704:97954 (expert). The card «Colaboradores» of 699:96285
+// draws the chips, the field and the legend of the new survey's form.
 const BASELINES = [
+  'create-contributors',
   'list',
   'survey',
   'add-by-dates',
@@ -100,6 +108,18 @@ async function settled(page: Page, state: string): Promise<void> {
   const decision = DIALOGS.get(state);
   if (decision !== undefined) {
     await expect(page.getByRole('dialog').getByRole('button', { name: decision })).toBeVisible();
+    // A story that types or presses ends when its play function has run, and a failed read
+    // shows after the dialog, so each of these waits for what it shows last.
+    const dialog = page.getByRole('dialog');
+    if (state === 'create-suggestions') {
+      await expect(dialog.getByRole('option', { name: 'Nora Salcedo' })).toBeVisible();
+    }
+    if (state === 'create-contributors') {
+      await expect(dialog.getByRole('listitem')).toHaveCount(2);
+    }
+    if (state === 'create-members-failed') {
+      await expect(dialog.getByRole('button', { name: 'Volver a intentarlo' })).toBeVisible();
+    }
     // The story of the list's period ends when its play function has shown the date fields.
     if (state === 'add-from-list') {
       await expect(page.getByRole('dialog').getByLabel('Hasta')).toBeVisible();
@@ -229,4 +249,73 @@ test('a coordinator adds deployments to a survey with the keyboard alone (UC-35 
   ).toBeVisible();
   // The focus returns to the control that opened the dialog (WCAG 2.2, criterion 2.4.3).
   await expect(page.getByRole('button', { name: 'Añadir despliegues' })).toBeFocused();
+});
+
+test('a coordinator creates a survey with a member’s account by the keyboard alone (UC-35 Create)', async ({
+  page,
+  origin,
+  storyIds,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openStory(page, origin, storyIds, `${STORY}list`);
+  await settled(page, 'list');
+  await startAtTheTop(page);
+  const axe = async (): Promise<void> => {
+    const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+    expect(results.violations).toEqual([]);
+  };
+  await axe();
+
+  await tabTo(page, page.getByRole('button', { name: 'Nueva campaña' }));
+  await page.keyboard.press('Enter');
+  const dialog = page.getByRole('dialog', { name: 'Nueva campaña' });
+  await tabTo(page, dialog.getByLabel('Nombre'));
+  await page.keyboard.type('Monitoreo 2027');
+  // Chromium's date field takes the month, the day and the year in the order of its language.
+  await tabTo(page, dialog.getByLabel('Desde'));
+  await page.keyboard.type('02012027');
+  await expect(dialog.getByLabel('Desde')).toHaveValue('2027-02-01');
+  await tabTo(page, dialog.getByLabel('Hasta'));
+  await page.keyboard.type('12152027');
+  await expect(dialog.getByLabel('Hasta')).toHaveValue('2027-12-15');
+  const design = dialog.getByRole('combobox', { name: 'Diseño' });
+  await tabTo(page, design);
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('option').first()).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(design).toBeFocused();
+
+  const name = dialog.getByRole('combobox', { name: 'Persona o institución' });
+  await tabTo(page, name);
+  await page.keyboard.type('nor');
+  await expect(dialog.getByRole('option', { name: 'Nora Salcedo' })).toBeVisible();
+  await axe();
+  // Escape closes the suggestions alone, and an arrow opens them again.
+  await page.keyboard.press('Escape');
+  await expect(dialog.getByRole('listbox')).toHaveCount(0);
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press('ArrowDown');
+  await expect(dialog.getByRole('option', { name: 'Nora Salcedo' })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await page.keyboard.press('Enter');
+  await expect(name).toHaveValue('Nora Salcedo');
+  await tabTo(page, dialog.getByRole('textbox', { name: 'Rol' }));
+  await page.keyboard.type('Investigadora principal');
+  await tabTo(page, dialog.getByRole('button', { name: 'Añadir', exact: true }));
+  await page.keyboard.press('Enter');
+  await expect(dialog.getByRole('listitem')).toHaveText(
+    'Nora Salcedo · Investigadora principal (cuenta de PACHA)',
+  );
+  await expect(name).toBeFocused();
+  await axe();
+  await tabTo(page, dialog.getByRole('button', { name: 'Crear la campaña' }));
+  await page.keyboard.press('Enter');
+
+  await expect(dialog).toHaveCount(0);
+  await expect(
+    page.getByRole('region', { name: /Avisos breves/ }).getByText(/quedó creada como/),
+  ).toBeVisible();
+  await axe();
 });
