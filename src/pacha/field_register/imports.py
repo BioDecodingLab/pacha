@@ -16,7 +16,12 @@ from typing import Final
 from pacha.field_register.domain import Entry
 from pacha.field_register.entries import EntryDeployment, build_deployment, entry_order
 from pacha.shared_kernel.enumerations import DoubtKind, VisitAction, VisitAnswerKind
-from pacha.shared_kernel.identifiers import DeploymentId, ImportDoubtId
+from pacha.shared_kernel.identifiers import (
+    CameraId,
+    DeploymentId,
+    ImportDoubtId,
+    VisitId,
+)
 from pacha.shared_kernel.values import Interval
 
 PLAN_NAMESPACE: Final = uuid.UUID("9b0f3c2e-5d41-4c8a-a7e6-1f2d3c4b5a69")
@@ -145,6 +150,21 @@ def _runs(ordered: Sequence[Entry]) -> Iterator[tuple[list[Entry], bool]]:
                 run = []
     if run:
         yield run, False
+
+
+def visit_doubt_id(kind: DoubtKind, visit: VisitId, camera: CameraId) -> ImportDoubtId:
+    """Give the identifier of a doubt about a recorded visit that moves to another camera.
+
+    Args:
+        kind: The case of the doubt.
+        visit: The visit that the doubt concerns.
+        camera: The camera that the visit moves to, so her resolution of one camera's doubt
+            never accepts another's.
+
+    Returns:
+        A UUID named by the case, the visit and the camera.
+    """
+    return ImportDoubtId(uuid.uuid5(PLAN_NAMESPACE, f"{kind.value}|{visit}|{camera}"))
 
 
 def rebuilt_period(

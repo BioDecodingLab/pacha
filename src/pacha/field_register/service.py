@@ -16,7 +16,7 @@ import hashlib
 import itertools
 import json
 import uuid
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 from types import MappingProxyType
 from typing import Final
@@ -134,6 +134,7 @@ from pacha.field_register.imports import (
     PlannedDeployment,
     doubt_id,
     rebuilt_period,
+    visit_doubt_id,
 )
 from pacha.field_register.ports import RegisterPorts
 from pacha.field_register.reactions import worked_without_data
@@ -217,6 +218,7 @@ from pacha.field_register.tables import (
     VisitRow,
 )
 from pacha.field_register.tables import CameraRow as CameraTable
+from pacha.field_register.visit_answers import COMPARED_ANSWERS, VisitAnswers, compare_answers
 from pacha.shared_kernel.dtos import (
     AllowedDates,
     AnalysisFiles,
@@ -314,6 +316,7 @@ from pacha.shared_kernel.dtos import (
     UndoRefusal,
     VisitAnswerChange,
     VisitChanges,
+    VisitCorrection,
     VisitDeletion,
     VisitView,
 )
@@ -352,7 +355,7 @@ from pacha.shared_kernel.enumerations import (
     VisitAnswerKind,
 )
 from pacha.shared_kernel.errors import InvalidInputError, UnknownIdentifierError
-from pacha.shared_kernel.files import OwnRows, to_column
+from pacha.shared_kernel.files import OwnRows, from_column, to_column
 from pacha.shared_kernel.identifiers import (
     CameraEventId,
     CameraId,
@@ -873,12 +876,17 @@ class FieldRegister:
     def confirm_visit_changes(self, coordinator: PersonId, visit_changes: VisitChanges) -> None:
         """Applies the confirmed visit changes and rebuilds the deployments they touch.
 
-        The changes come from a later import or from the daily check: the answers the coordinator
-        accepted and the visits she deleted. Use-case steps: UC-13 V14.4, UC-13 V16.4.
+        The changes come from a later import, from the daily check or from the coordinator's own
+        correction: the answers she accepted, the visits she deleted and the answers she
+        corrected. Use-case steps: UC-13 V14.4, UC-13 V16.4.
 
         Preconditions:
             P3: She chooses one source for every answer that both Epicollect and she changed (UC-13
                 V14.2).
+            P4: Every correction names an existing visit and no deleted camera, and corrects no
+                answer that a choice of the same changes names (UC-13 V14.1, D-656). The changes
+                leave no camera in two deployments at once, except a deployment that stays open
+                beside one that started after it (I-06, D-652).
 
         Postconditions:
             Q1: If the answer is the date and time: the visit takes the time she chose.
@@ -900,6 +908,15 @@ class FieldRegister:
             Q10: If she keeps a visit whose entry no longer exists: a visit she keeps is marked as
                 no longer in Epicollect, and the daily check does not offer it again.
             Q11: Each rebuilt deployment takes the dates she confirmed.
+            Q12: If she corrected an answer of a visit: the visit takes the value she gave.
+            Q13: If a choice names a visit with an Epicollect entry: the entry keeps Epicollect's
+                present answers as its imported answers, whether she accepted or refused each
+                (D-647).
+            Q14: If the visit's camera changes: the visit moves to the deployment of that camera at
+                the same station whose period holds the visit's moment, or, with the doubt's fix
+                accepted, to the camera's open deployment (A42, D-652).
+            Q15: If the visit's answers change: the visit keeps who confirmed the change and when
+                (UC-13 V14.5).
 
         Arrival:
             The record is an act judged on arrival like every other (D-370).
@@ -915,20 +932,29 @@ class FieldRegister:
                 pre, QA-5).
             visit_changes: Every visit that a choice, a deletion or a card move names exists, and
                 every doubt has its resolution (UC-13 V14.4, UC-13 V16.4).
+
+        Raises:
+            LookupError: A correction names a visit or a camera that the register does not hold.
+            ValueError: She accepted an answer of the form that no visit can take, a correction
+                names a deleted camera or an answer that a choice names too, a visit moves
+                where no deployment holds it and she did not accept the doubt's fix, or new
+                dates would leave one camera in two deployments at once (I-06).
         """
         with self._own.bound():
-            changes = _VisitChangeAct()
-            self._take_chosen_answers(changes, visit_changes.answer_choices)
-            self._take_deletions(changes, visit_changes.visit_deletions)
+            changes = self._visit_change_act(visit_changes)
+            _refuse_unaccepted_moves(changes, visit_changes)
             ends = {r.doubt: r.end_date for r in visit_changes.doubt_resolutions if r.end_date}
-            rebuilt: list[Deployment] = []
-            for touched in sorted(changes.touched):
-                current = self._find_deployment(touched)
-                after = self._rebuilt(current, changes, ends)
-                if after != current:
-                    rebuilt.append(after)
-        self._append_seen(coordinator, *changes.removals, *changes.visits.values())
-        self._append_seen(coordinator, *changes.others, *rebuilt)
+            touched = [self._find_deployment(deployment) for deployment in changes.touched]
+            rebuilt = [
+                after
+                for current, after in self._rebuild_each(touched, changes, ends)
+                if after != current
+            ]
+            confirmed = self._changed_visits(changes)
+        self._append_seen(
+            coordinator, *changes.removals, *changes.visits.values(), confirmed=confirmed
+        )
+        self._append_seen(coordinator, *changes.others, *changes.imported.values(), *rebuilt)
 
     def connect_epicollect_project(
         self, coordinator: PersonId, project_name: str, client_id: str, client_secret: str
@@ -3380,33 +3406,39 @@ class FieldRegister:
 
         Returns:
             Each field of the result and the data it comes from:
-            deployment: x.id, a deployment that one of the changed visits belongs to (A42).
+            deployment: x.id, a deployment that one of the changed visits belongs to, that one
+                moves to (A42), or that a visit with a new time started (D-649).
             before: its start, end, cards and trap-nights now (C2.period, C2.trapNights).
             after: the same, built again from the visits that remain, by the five rules (D-652).
             doubts: the doubts of the rebuilt deployment, each with its proposed fix (UC-13 V14.3,
                 V16.3).
 
         Raises:
-            ValueError: She accepted the form's answer for a visit's camera, station or card,
-                which confirm_visit_changes cannot record yet, or for a visit without an entry
-                (point QFR4-11).
+            LookupError: A correction names a visit or a camera that the register does not hold.
+            ValueError: She accepted the form's answer for a visit's station or card, which
+                confirm_visit_changes cannot record, or for a visit without an entry, or a
+                camera label that names no camera. A correction that names a deleted camera or
+                an answer that a choice names too is refused as well, and so are new dates that
+                would leave one camera in two deployments at once (I-06).
         """
         del coordinator  # The local API offers the screen only to a coordinator (P1, D-190).
         with self._own.bound():
-            changes = _VisitChangeAct()
-            self._take_chosen_answers(changes, visit_changes.answer_choices)
-            self._take_deletions(changes, visit_changes.visit_deletions)
+            changes = self._visit_change_act(visit_changes)
             ends = {r.doubt: r.end_date for r in visit_changes.doubt_resolutions if r.end_date}
             rebuilds: list[DeploymentRebuild] = []
-            touched = self._affected_deployments(visit_changes)
-            for current in sorted(touched, key=lambda deployment: str(deployment.id)):
-                after = self._rebuilt(current, changes, ends)
+            touched = self._affected_deployments(visit_changes) | {
+                self._find_deployment(deployment) for deployment in changes.touched
+            }
+            for current, after in self._rebuild_each(touched, changes, ends):
                 rebuilds.append(
                     DeploymentRebuild(
                         deployment=current.id,
                         before=self._snapshot(current, changes, after=False),
                         after=self._snapshot(after, changes, after=True),
-                        doubts=self._rebuild_doubts(after, ends),
+                        doubts=(
+                            *changes.doubts.get(current.id, ()),
+                            *self._rebuild_doubts(after, ends),
+                        ),
                     )
                 )
         return rebuilds
@@ -5787,6 +5819,29 @@ class FieldRegister:
             if g.kind is GroupingKind.CAMERA and g.camera is not None and g.typed_label not in spelt
         ]
 
+    def _visit_change_act(self, visit_changes: VisitChanges) -> "_VisitChangeAct":
+        """Give the objects that one set of visit changes gives, as preview and command share it.
+
+        The moves come last, because a visit moves by the moment that every other change gives
+        it.
+        """
+        changes = _VisitChangeAct()
+        self._take_chosen_answers(changes, visit_changes.answer_choices)
+        self._take_corrections(changes, visit_changes)
+        self._take_deletions(changes, visit_changes.visit_deletions)
+        for visit, camera in changes.cameras.items():
+            self._move_visit(changes, visit, camera)
+        self._move_starts(changes)
+        return changes
+
+    def _meanings(self) -> dict[str, VisitAnswerKind]:
+        """Give the meaning of each question, by the form's wording and by the meaning's name.
+
+        list_visit_answer_changes names an answer that no line maps by its meaning.
+        """
+        named = {meaning.value: meaning for meaning in COMPARED_ANSWERS}
+        return named | {line.question: line.meaning for line in self._find_mapping()}
+
     def _take_chosen_answers(
         self,
         changes: "_VisitChangeAct",
@@ -5794,40 +5849,187 @@ class FieldRegister:
     ) -> None:
         """Apply each answer she chose from the form; her own answers are those PACHA holds.
 
+        Each visit that a choice names keeps Epicollect's present answers as its imported
+        answers, whichever source she chose, so that a later import brings only what changed
+        since (D-647).
+
         Raises:
-            ValueError: She took the form's answer to a mapped question that is none of the
-                visit's five answers, such as its camera, or a visit that has no entry.
+            InvalidInputError: She took the form's answer to a mapped question that no visit
+                keeps, such as its station, or for a visit that has no entry, or a camera label
+                that names no camera.
         """
-        meanings = {line.question: line.meaning for line in self._find_mapping()}
+        meanings = self._meanings()
+        read = self._take_imported(changes, {choice.visit for choice in choices})
         for choice in choices:
             if choice.chosen_source is AnswerSource.COORDINATOR:
                 continue
             meaning = meanings.get(choice.question)
-            if meaning is not None and meaning not in _VISIT_ANSWERS:
-                # A new camera, station or card moves the visit to other objects, and the
-                # contract records no such move. Without this refusal, PACHA would ignore an
-                # answer she accepted and not tell her (UC-13 V14, D-656). The planner decides
-                # the move.
+            if not (
+                meaning is None or meaning is VisitAnswerKind.CAMERA or meaning in _VISIT_ANSWERS
+            ):
+                # A new station or card moves the visit to other objects, and the contract
+                # records no such move. Without this refusal, PACHA would ignore an answer she
+                # accepted and not tell her (UC-13 V14, D-656).
                 message = (
                     f"the form's answer to {choice.question} changes the visit's "
-                    f"{meaning.value}, which confirm_visit_changes cannot record yet"
+                    f"{meaning.value}, which confirm_visit_changes cannot record"
                 )
-                raise ValueError(message)
+                raise InvalidInputError(_CHANGES_INPUT, message)
             visit = changes.visit(choice.visit, self._find_visit_by_id)
             changes.touched.add(visit.deployment)
-            entry = self._find_entry_of(visit.id)
-            if entry is None:
+            answer = read.get(visit.id)
+            if answer is None:
                 message = f"the visit {visit.id} has no Epicollect entry to take an answer from"
-                raise ValueError(message)
-            (answer,) = self._ports.epicollect.read_chosen_entries({entry.id})
+                raise InvalidInputError(_CHANGES_INPUT, message)
+            if meaning is VisitAnswerKind.CAMERA:
+                changes.cameras[visit.id] = self._camera_named_by(answer)
+                continue
             if meaning is not None:
-                offset = self._find_deployment(visit.deployment).utc_offset
+                offset = self._typed_offset(changes.imported[visit.id], visit)
                 changes.visits[visit.id] = _VISIT_ANSWERS[meaning](visit, answer, offset)
                 continue
             kept = self._find_kept_answer(visit.id, choice.question)
             if kept is not None:
                 text = {a.question: a.text for a in answer.kept_answers}.get(choice.question)
-                changes.others.append(kept.change_text(text))
+                changed = kept.change_text(text)
+                changes.others.append(changed)
+                if changed.text != kept.text:
+                    # The visit's own record carries who confirmed the change, so it is written
+                    # even when only a kept answer changes.
+                    changes.visits[visit.id] = visit
+                    changes.reworded.add(visit.id)
+
+    def _take_imported(
+        self, changes: "_VisitChangeAct", visits: set[VisitId]
+    ) -> dict[VisitId, Entry]:
+        """Keep Epicollect's present answers as the imported ones of each visit a choice names.
+
+        Returns:
+            The entry of each of those visits as Epicollect holds it now, without the visits
+            added by hand and those whose entry left Epicollect.
+        """
+        entries = {
+            visit: entry for visit in visits if (entry := self._find_entry_of(visit)) is not None
+        }
+        # Without a choice there is nothing to read, so a correction alone works offline.
+        if not entries:
+            return {}
+        found = self._ports.epicollect.read_chosen_entries({entry.id for entry in entries.values()})
+        by_entry = {answer.id: answer for answer in found}
+        read: dict[VisitId, Entry] = {}
+        for visit_id, entry in entries.items():
+            if (answer := by_entry.get(entry.id)) is None:
+                continue
+            offset = self._typed_offset(entry, self._find_visit_by_id(visit_id))
+            read[visit_id] = answer
+            changes.imported[visit_id] = entry.take_imported(
+                _epicollect_answers(answer, offset), offset
+            )
+        return read
+
+    def _typed_offset(self, entry: EpicollectEntry, visit: Visit) -> dt.timedelta:
+        """Give the offset from UTC that places the times typed in a visit's entry.
+
+        The entry keeps the offset that placed them when it was registered. A move to a deployment
+        with another offset would otherwise read as a change of the typed time (D-647). An entry
+        without it takes the offset of the deployment that holds the visit.
+        """
+        if entry.imported_utc_offset is not None:
+            return entry.imported_utc_offset
+        return self._find_deployment(visit.deployment).utc_offset
+
+    def _camera_named_by(self, entry: Entry) -> Camera:
+        """Give the camera that an entry's label names (D-620, D-647).
+
+        Raises:
+            InvalidInputError: No camera carries the label, so she records it first.
+        """
+        camera = self._camera_for_label(entry.camera_label)
+        if camera is None:
+            message = f"no camera carries the label {entry.camera_label}; record it first"
+            raise InvalidInputError(_CHANGES_INPUT, message)
+        return camera
+
+    def _take_corrections(self, changes: "_VisitChangeAct", visit_changes: VisitChanges) -> None:
+        """Apply the answers that the coordinator corrected herself (UC-13 V14.1, D-656).
+
+        Raises:
+            UnknownIdentifierError: A correction names a visit or a camera that is not there.
+            InvalidInputError: A correction names a deleted camera, or an answer that a choice
+                of the same changes names too.
+        """
+        meanings = self._meanings()
+        chosen = {(c.visit, meanings.get(c.question)) for c in visit_changes.answer_choices}
+        for correction in visit_changes.visit_corrections:
+            row = VisitRow.get_or_none(VisitRow.id == str(correction.visit))
+            if row is None:
+                message = f"no visit {correction.visit} exists in this register"
+                raise UnknownIdentifierError(message)
+            visit = changes.visit(correction.visit, self._find_visit_by_id)
+            twice = [
+                meaning.value
+                for meaning, value in _corrected_answers(correction)
+                if value is not None and (visit.id, meaning) in chosen
+            ]
+            if twice:
+                message = f"a choice and a correction both name the {', '.join(twice)}"
+                raise InvalidInputError(_CHANGES_INPUT, message)
+            if correction.camera is not None:
+                camera = self._find_camera(correction.camera)
+                if camera.deleted_at is not None:
+                    message = "a correction names a deleted camera"
+                    raise InvalidInputError(_CHANGES_INPUT, message)
+                changes.cameras[visit.id] = camera
+            changes.touched.add(visit.deployment)
+            changes.visits[visit.id] = visit.revise(
+                moment=correction.moment,
+                action=correction.action,
+                camera_on=correction.camera_on,
+                clock_found_wrong=correction.clock_found_wrong,
+                camera_time_before_correction=correction.camera_time_before_correction,
+            )
+
+    def _move_visit(self, changes: "_VisitChangeAct", visit_id: VisitId, camera: Camera) -> None:
+        """Move a visit whose camera changes to that camera's deployment at its station.
+
+        Without a deployment there that holds its moment, the visit gets the doubt
+        VisitWithoutDeployment, whose fix joins it to the camera's open deployment (UC-13 E14.1,
+        D-652). PACHA records that fix only when she accepts it.
+        """
+        if visit_id in changes.deleted:
+            return
+        visit = changes.visit(visit_id, self._find_visit_by_id)
+        left = self._find_deployment(visit.deployment)
+        if camera.id == left.camera:
+            return
+        rows = DeploymentRow.select().where(
+            (DeploymentRow.camera == str(camera.id)) & DeploymentRow.deleted_at.is_null()
+        )
+        # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+        theirs = sorted((entity_of(Deployment, row) for row in rows), key=_by_start)
+        moment = visit.moment
+        holding = [d for d in theirs if d.station == left.station and _holds(d.period, moment)]
+        target = holding[-1] if holding else None
+        if target is None:
+            # A visit made before the open deployment began cannot belong to it.
+            target = next(
+                (d for d in reversed(theirs) if d.period.end is None and _holds(d.period, moment)),
+                None,
+            )
+            doubt = _visit_without_deployment(visit_id, camera.id, target)
+            changes.doubts.setdefault(left.id, []).append(doubt)
+        if target is not None:
+            changes.visits[visit_id] = dataclasses.replace(visit, deployment=target.id)
+            changes.touched.add(target.id)
+
+    def _changed_visits(self, changes: "_VisitChangeAct") -> set[VisitId]:
+        """Name the visits whose answers the act changes, a kept answer included (D-650)."""
+        changed = {
+            visit.id
+            for visit in changes.visits.values()
+            if visit != self._find_visit_by_id(visit.id)
+        }
+        return changed | (changes.reworded - changes.deleted)
 
     def _take_deletions(
         self, changes: "_VisitChangeAct", deletions: tuple[VisitDeletion, ...]
@@ -5852,6 +6054,42 @@ class FieldRegister:
                     card_taken_out=gone.card_taken_out, card_put_in=gone.card_put_in
                 )
 
+    def _move_starts(self, changes: "_VisitChangeAct") -> None:
+        """Start each deployment that a visit started at that visit's new time (D-649, D-613).
+
+        A move typed by hand keeps its visit in the deployment that it ends. Without this, a
+        new time would move only that end, and one camera could stand in two places (I-06).
+        """
+        for visit in changes.visits.values():
+            if visit.moment == self._find_visit_by_id(visit.id).moment:
+                continue
+            rows = DeploymentRow.select().where(
+                (DeploymentRow.starting_visit == str(visit.id)) & DeploymentRow.deleted_at.is_null()
+            )
+            # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+            for started in [entity_of(Deployment, row) for row in rows]:
+                changes.starts[started.id] = visit.moment
+                changes.touched.add(started.id)
+
+    def _rebuild_each(
+        self,
+        deployments: Iterable[Deployment],
+        changes: "_VisitChangeAct",
+        ends: Mapping[ImportDoubtId, dt.datetime],
+    ) -> list[tuple[Deployment, Deployment]]:
+        """Pair each deployment with how the changes leave it, for the preview and the command.
+
+        Raises:
+            InvalidInputError: The new dates would leave one camera in two deployments at once
+                (I-06).
+        """
+        pairs = [
+            (current, self._rebuilt(current, changes, ends))
+            for current in sorted(deployments, key=lambda deployment: str(deployment.id))
+        ]
+        _refuse_new_overlaps(pairs)
+        return pairs
+
     def _rebuilt(
         self,
         deployment: Deployment,
@@ -5861,23 +6099,26 @@ class FieldRegister:
         """Give a deployment with the end that its remaining visits and her end date give.
 
         The contract derives the state from the visits, and only a visit that takes the camera
-        out, or her date, ends a deployment (D-649, D-652). An end that no visit gave, such as a
-        theft's, stays.
+        out, or her date, ends a deployment (D-649, D-652). An end that no visit of its own
+        gave, such as a theft's or an imported move's, stays. A deployment whose starting visit
+        took a new time starts at that time.
         """
+        if (start := changes.starts.get(deployment.id)) is not None:
+            deployment = dataclasses.replace(
+                deployment, period=Interval(start, deployment.period.end)
+            )
         rows = VisitRow.select().where(VisitRow.deployment == str(deployment.id))
         # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
         stored = [entity_of(Visit, row) for row in rows]
         visits = [
-            changes.visits.get(visit.id, visit)
-            for visit in stored
-            if visit.id not in changes.deleted
+            v for v in changes.visits_of(deployment.id, stored) if not _moved_in(v, deployment)
         ]
         end = ends.get(doubt_id(DoubtKind.MISSING_RETRIEVAL, deployment.id))
         period = rebuilt_period(
             deployment.period,
             [(v.action, v.moment) for v in visits],
             end,
-            visit_gave_end=self._visit_gave_end(deployment, {v.id for v in stored}),
+            visit_gave_end=self._visit_gave_end(deployment, stored),
         )
         ending = max(
             (v for v in visits if v.action in ENDING_ACTIONS),
@@ -5885,7 +6126,12 @@ class FieldRegister:
             default=None,
         )
         if ending is not None:
-            return _ended_at(deployment, period, ending, self._find_visit_event(ending.id))
+            event = self._find_visit_event(ending.id)
+            # A visit that moved here keeps the event of the camera it named before, which this
+            # deployment's camera never gave (point FR7-11).
+            if event is not None and event.camera != deployment.camera:
+                event = None
+            return _ended_at(deployment, period, ending, event)
         if period.end is None:
             return dataclasses.replace(
                 deployment,
@@ -5898,13 +6144,14 @@ class FieldRegister:
             return _ended_on(dataclasses.replace(deployment, period=period), end)
         return dataclasses.replace(deployment, period=period)
 
-    def _visit_gave_end(self, deployment: Deployment, visits: set[VisitId]) -> bool:
+    def _visit_gave_end(self, deployment: Deployment, stored: Sequence[Visit]) -> bool:
         """Tell whether one of the deployment's own visits gave its end, so losing it reopens it."""
         if deployment.ending_event is not None:
             row = CameraEventRow.get_by_id(str(deployment.ending_event))
-            return row.visit is not None and VisitId(uuid.UUID(row.visit)) in visits
-        # A swap or a relocation typed by hand may end a deployment without an event.
-        return deployment.end_cause in {EndCause.SWAPPED, EndCause.RELOCATED}
+            return row.visit is not None and VisitId(uuid.UUID(row.visit)) in {v.id for v in stored}
+        # A move typed by hand, or a visit that she retyped, ends a deployment without an event and
+        # stays in it. The end that an imported move gave came from a visit of the next deployment.
+        return any(v.action in ENDING_ACTIONS and not _moved_in(v, deployment) for v in stored)
 
     def _find_visit_event(self, visit: VisitId) -> CameraEvent | None:
         """Give the retrieval event that a visit gave its camera, if it gave one (D-649)."""
@@ -6610,6 +6857,7 @@ class FieldRegister:
             deployment.camera,
             no_longer_in_epicollect=entry is not None and entry.no_longer_in_epicollect,
         )
+        shown = _with_last_change(shown, coordinator=coordinator)
         if not coordinator:
             return shown
         rows = KeptAnswerRow.select().where(KeptAnswerRow.visit == str(visit.id))
@@ -6802,11 +7050,9 @@ class FieldRegister:
 
         Epicollect stamps an entry's upload anew when the field team edits it, so an entry whose
         upload comes after the one PACHA registered changed in Epicollect (D-656). Each answer
-        that builds the visit then shows where the two disagree. The register keeps no imported
-        answer, so this query cannot tell the coordinator's own correction from Epicollect's
-        change: coordinator_answer stays empty, and a corrected answer shows beside the form's
-        as a change until the planner decides where imported answers live (points QFR4-5 and
-        QFR4-11 of docs/design/field-register.md).
+        that builds the visit then compares three ways: as the last confirmed import read it,
+        as PACHA holds it and as Epicollect holds it now. An entry without imported answers, which
+        an earlier version registered before its visit arrived, takes the held ones.
 
         Steps that call it: list_visit_answer_changes 4.
         """
@@ -6816,28 +7062,56 @@ class FieldRegister:
             stored = registered[read.id]
             if read.uploaded_at <= stored.uploaded_at:
                 continue
-            visit = self._find_visit_by_id(stored.visit)
+            row = VisitRow.get_or_none(VisitRow.id == str(stored.visit))
+            # An entry keeps its row after she deletes its visit (UC-13 V16.5).
+            if row is None:
+                continue
+            visit = entity_of(Visit, row)
             deployment = self._find_deployment(visit.deployment)
-            held = _held_answers(visit, self._find_camera(deployment.camera).identifier)
-            now = _entry_answers(read, deployment.utc_offset)
-            # The register reaches a camera through its identifier or through a spelling that a
-            # coordinator corrected once, which serves every later import (D-647), so a label
-            # that names the visit's own camera is no change of camera.
-            named = self._camera_for_label(read.camera_label)
-            if named is not None and named.id == deployment.camera:
-                now[VisitAnswerKind.CAMERA] = held[VisitAnswerKind.CAMERA]
+            held = VisitAnswers(
+                moment=visit.moment,
+                action=visit.action,
+                camera_on=visit.camera_on,
+                clock_found_wrong=visit.clock_found_wrong,
+                camera_time_before_correction=visit.camera_time_before_correction,
+                camera=self._find_camera(deployment.camera).identifier,
+            )
             changes += [
                 VisitAnswerChange(
                     visit=visit.id,
-                    question=mapped.get(meaning, meaning.value),
-                    held_answer=held[meaning],
-                    epicollect_answer=now[meaning],
-                    coordinator_answer=None,
+                    question=mapped.get(difference.meaning, difference.meaning.value),
+                    held_answer=difference.held,
+                    epicollect_answer=difference.epicollect,
+                    coordinator_answer=difference.coordinator,
                 )
-                for meaning in _COMPARED_ANSWERS
-                if held[meaning] != now[meaning]
+                for difference in compare_answers(
+                    self._answer_texts(stored.imported_answers() or held),
+                    self._answer_texts(held),
+                    self._answer_texts(
+                        _epicollect_answers(read, self._typed_offset(stored, visit))
+                    ),
+                )
             ]
         return changes
+
+    def _answer_texts(self, answers: VisitAnswers) -> dict[VisitAnswerKind, str]:
+        """Write each compared answer as the screen shows it, so that equal answers match.
+
+        The register reaches a camera through its identifier or through a spelling that a
+        coordinator corrected once, which serves every later import (D-647), so two labels of one
+        camera are no change of camera.
+        """
+        camera = self._camera_for_label(answers.camera)
+        return {
+            VisitAnswerKind.DATE_AND_TIME: answer_text(answers.moment),
+            VisitAnswerKind.ACTION: answer_text(answers.action),
+            VisitAnswerKind.CAMERA_ON: answer_text(answers.camera_on),
+            VisitAnswerKind.CLOCK_FOUND_WRONG: answer_text(answers.clock_found_wrong),
+            VisitAnswerKind.CAMERA_TIME_BEFORE_CORRECTION: answer_text(
+                answers.camera_time_before_correction
+            ),
+            VisitAnswerKind.CAMERA: answers.camera if camera is None else camera.identifier,
+        }
 
     def _find_visits_with_entries(self) -> set[Visit]:
         """Basic query: returns stored data and changes nothing.
@@ -7012,7 +7286,7 @@ class FieldRegister:
         # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
         visits = [entity_of(Visit, row) for row in rows]
         if after:
-            visits = [changes.visits.get(v.id, v) for v in visits if v.id not in changes.deleted]
+            visits = changes.visits_of(deployment.id, visits)
         end = deployment.period.end or self._ports.clock.now()
         days = _local_days(Interval(deployment.period.start, end), deployment.utc_offset)
         return DeploymentSnapshot(
@@ -7058,7 +7332,7 @@ class FieldRegister:
         )
         card = visit.card_taken_out or visit.card_put_in
         return DeletedEntrySuggestion(
-            visit=_visit_view(visit, deployment.camera),
+            visit=_with_last_change(_visit_view(visit, deployment.camera), coordinator=True),
             suggestion=(
                 DeletedEntryAction.KEEP_VISIT
                 if repeating is None
@@ -7380,7 +7654,9 @@ class FieldRegister:
             moments.append(confirmed)
         return max(moments)
 
-    def _append_seen(self, coordinator: PersonId, *entities: Entity) -> None:
+    def _append_seen(
+        self, coordinator: PersonId, *entities: Entity, confirmed: Collection[VisitId] = ()
+    ) -> None:
         """Append one act's records and note each deployment's record as what she last saw.
 
         Every command of the service appends through here, so any act of hers that writes a
@@ -7388,7 +7664,7 @@ class FieldRegister:
         change of that deployment therefore raises no DeploymentEditedMeanwhile unless someone
         else writes the deployment between the two (UC-13 E7, CE-5).
         """
-        for record in self._writer.append(coordinator, *entities):
+        for record in self._writer.append(coordinator, *entities, confirmed=confirmed):
             if record.type == "Deployment":
                 deployment = DeploymentId(uuid.UUID(str(record.body["id"])))
                 self._reads.note(coordinator, deployment, RecordId(record.identifier))
@@ -8124,7 +8400,7 @@ def _entry_records(
             camera_on=entry.camera_on,
             clock_found_wrong=entry.clock_found_wrong,
             camera_time_before_correction=_placed(
-                entry.camera_time_before_correction, deployment.utc_offset
+                entry.camera_time_before_correction, visit.utc_offset
             ),
         ),
         added_by_hand=False,
@@ -8142,7 +8418,7 @@ def _entry_records(
     # coordinators keeps (UC-13 V9.4, D-874).
     registered = dataclasses.replace(
         registered, gps_reading=entry.gps_reading, altitude_metres=entry.altitude_metres
-    )
+    ).take_imported(_epicollect_answers(entry, visit.utc_offset), visit.utc_offset)
     found: list[Entity] = [new_visit, registered]
     # An entry that leaves «Encendida» empty shows no failure, so only a camera found off starts
     # a period without work and fails its retrieval (D-648, D-666).
@@ -8833,23 +9109,67 @@ def _refuse_overlaps(recorded: Mapping[CameraId, list[Deployment]], created: lis
     Raises:
         ValueError: Two deployments of one camera overlap.
     """
+    if (overlapping := next(_overlapping_pairs(recorded, created), None)) is not None:
+        first, second = overlapping
+        message = (
+            f"the deployments {first.code} and {second.code} of one camera would overlap "
+            "in time: end the earlier one before the later one starts, or group the "
+            "typed label to another camera"
+        )
+        raise ValueError(message)
+
+
+def _refuse_new_overlaps(pairs: Sequence[tuple[Deployment, Deployment]]) -> None:
+    """Refuse new dates that would leave one camera in two deployments at once (I-06).
+
+    A deployment may stay open beside one that started after it, because its missing-retrieval
+    doubt asks her for its end date (D-652). Dates that reverse the order of two starts cannot
+    be right, so such a pair is refused even when the one now ahead stays open.
+
+    Args:
+        pairs: Each rebuilt deployment as the register holds it and as the act leaves it.
+
+    Raises:
+        InvalidInputError: Two deployments of one camera would overlap.
+    """
+    # Only new dates can put a camera in two places, and I-06 skips the deleted deployments.
+    redated: list[Entity] = [
+        after
+        for current, after in pairs
+        if after.period != current.period and after.deleted_at is None
+    ]
+    recorded = _live_deployments({after.camera for _, after in pairs})
+    starts_now = {d.id: d.period.start for theirs in recorded.values() for d in theirs}
+    for first, second in _overlapping_pairs(recorded, redated):
+        if first.period.end is None and starts_now[first.id] <= starts_now[second.id]:
+            continue
+        message = (
+            f"the new dates would leave the deployments {first.code} and {second.code} of one "
+            "camera overlapping: end the earlier one before the later one starts, or change "
+            "the start of the later one"
+        )
+        raise InvalidInputError(_CHANGES_INPUT, message)
+
+
+def _overlapping_pairs(
+    recorded: Mapping[CameraId, list[Deployment]], created: list[Entity]
+) -> Iterator[tuple[Deployment, Deployment]]:
+    """Give each pair of one camera's deployments that an act would leave overlapping (I-06).
+
+    The deployment that starts first comes first in its pair.
+    """
     made = {e.id: e for e in created if isinstance(e, Deployment)}
     latest = {d.id: d for deployments in recorded.values() for d in deployments} | made
     by_camera: dict[CameraId, list[Deployment]] = {}
     for deployment in latest.values():
         by_camera.setdefault(deployment.camera, []).append(deployment)
     for deployments in by_camera.values():
-        for first, second in itertools.combinations(deployments, 2):
+        for first, second in itertools.combinations(sorted(deployments, key=_by_start), 2):
             # Two recorded deployments are the register's own state, which this act leaves as it
             # found it; only a pair that the act writes can break I-06 here.
             touched = first.id in made or second.id in made
             if touched and overlaps(first.period, second.period):
-                message = (
-                    f"the deployments {first.code} and {second.code} of one camera would overlap "
-                    "in time: end the earlier one before the later one starts, or group the "
-                    "typed label to another camera"
-                )
-                raise ValueError(message)
+                yield first, second
 
 
 def _relocated(deployment: Deployment, end: dt.datetime) -> Deployment:
@@ -9073,6 +9393,8 @@ def _entry_view(visit: EntryVisit, camera: CameraId, utc_offset: dt.timedelta) -
             EntryAnswer(question=answer.question, answer=answer.text, kept_as_written=True)
             for answer in entry.kept_answers
         ),
+        changed_by=None,
+        changed_at=None,
     )
 
 
@@ -9094,6 +9416,24 @@ def _visit_view(
         added_by_hand=visit.added_by_hand,
         no_longer_in_epicollect=no_longer_in_epicollect,
         answers=(),
+        changed_by=None,
+        changed_at=None,
+    )
+
+
+def _with_last_change(view: VisitView, *, coordinator: bool) -> VisitView:
+    """Add when a visit's last change was confirmed, and for a coordinator who confirmed it.
+
+    The visit's row keeps both from the record of that change, empty for a visit never changed
+    (UC-13 V14.5). Who confirmed it goes to a coordinator only, as the field team does (D-354).
+    """
+    row = VisitRow.get(VisitRow.id == str(view.visit))
+    changed_by = from_column(PersonId | None, row.changed_by) if coordinator else None
+    return view.model_copy(
+        update={
+            "changed_by": changed_by,
+            "changed_at": from_column(dt.datetime | None, row.changed_at),
+        }
     )
 
 
@@ -9165,44 +9505,91 @@ def _far_station_doubt(planned: PlannedDeployment, place: StationJoin) -> Import
     )
 
 
-def _held_answers(visit: Visit, camera: str) -> dict[VisitAnswerKind, str]:
-    """Write each answer that builds a visit as PACHA holds it (D-650)."""
-    return {
-        VisitAnswerKind.DATE_AND_TIME: answer_text(visit.moment),
-        VisitAnswerKind.ACTION: answer_text(visit.action),
-        VisitAnswerKind.CAMERA_ON: answer_text(visit.camera_on),
-        VisitAnswerKind.CLOCK_FOUND_WRONG: answer_text(visit.clock_found_wrong),
-        VisitAnswerKind.CAMERA_TIME_BEFORE_CORRECTION: answer_text(
-            visit.camera_time_before_correction
+def _epicollect_answers(entry: Entry, utc_offset: dt.timedelta) -> VisitAnswers:
+    """Give the compared answers of an entry as Epicollect holds it now (D-650, D-656)."""
+    return VisitAnswers(
+        moment=visit_moment(entry, utc_offset),
+        action=entry.action,
+        camera_on=entry.camera_on,
+        clock_found_wrong=entry.clock_found_wrong,
+        camera_time_before_correction=_placed(entry.camera_time_before_correction, utc_offset),
+        camera=entry.camera_label,
+    )
+
+
+def _corrected_answers(correction: VisitCorrection) -> tuple[tuple[VisitAnswerKind, object], ...]:
+    """Pair each answer of a correction with the value she gave, None for one she left."""
+    return (
+        (VisitAnswerKind.DATE_AND_TIME, correction.moment),
+        (VisitAnswerKind.ACTION, correction.action),
+        (VisitAnswerKind.CAMERA_ON, correction.camera_on),
+        (VisitAnswerKind.CLOCK_FOUND_WRONG, correction.clock_found_wrong),
+        (
+            VisitAnswerKind.CAMERA_TIME_BEFORE_CORRECTION,
+            correction.camera_time_before_correction,
         ),
-        VisitAnswerKind.CAMERA: camera,
-    }
+        (VisitAnswerKind.CAMERA, correction.camera),
+    )
 
 
-def _entry_answers(entry: Entry, utc_offset: dt.timedelta) -> dict[VisitAnswerKind, str]:
-    """Write each answer that builds a visit as Epicollect holds it now (D-650, D-656)."""
-    return {
-        VisitAnswerKind.DATE_AND_TIME: answer_text(visit_moment(entry, utc_offset)),
-        VisitAnswerKind.ACTION: answer_text(entry.action),
-        VisitAnswerKind.CAMERA_ON: answer_text(entry.camera_on),
-        VisitAnswerKind.CLOCK_FOUND_WRONG: answer_text(entry.clock_found_wrong),
-        VisitAnswerKind.CAMERA_TIME_BEFORE_CORRECTION: answer_text(
-            _placed(entry.camera_time_before_correction, utc_offset)
-        ),
-        VisitAnswerKind.CAMERA: entry.camera_label,
-    }
+def _moved_in(visit: Visit, deployment: Deployment) -> bool:
+    """Tell whether the visit is the relocation that started the deployment (row FRC-1).
+
+    Such a visit takes no camera out of it. A starting visit retyped as a retrieval or a swap
+    does end it (D-649).
+    """
+    return visit.id == deployment.starting_visit and visit.action is VisitAction.RELOCATION
 
 
-# The answers of a visit that a later import compares, the order in which it lists them; the
-# other kept answers stay as written and follow their own question (D-650, D-656).
-_COMPARED_ANSWERS: Final = (
-    VisitAnswerKind.DATE_AND_TIME,
-    VisitAnswerKind.ACTION,
-    VisitAnswerKind.CAMERA_ON,
-    VisitAnswerKind.CLOCK_FOUND_WRONG,
-    VisitAnswerKind.CAMERA_TIME_BEFORE_CORRECTION,
-    VisitAnswerKind.CAMERA,
-)
+def _holds(period: Interval[dt.datetime], moment: dt.datetime) -> bool:
+    """Tell whether a deployment's period holds a moment, its ends included."""
+    return period.start <= moment and (period.end is None or moment <= period.end)
+
+
+def _visit_without_deployment(
+    visit: VisitId, camera: CameraId, target: Deployment | None
+) -> ImportDoubt:
+    """Give the doubt of a visit whose camera has no deployment at its station then (UC-13 E14.1).
+
+    The reason and the fix are the import's, so one case reads alike on both screens.
+    """
+    reason, fix = _ENTRY_DOUBT_TEXTS[DoubtKind.VISIT_WITHOUT_DEPLOYMENT]
+    return ImportDoubt(
+        doubt=visit_doubt_id(DoubtKind.VISIT_WITHOUT_DEPLOYMENT, visit, camera),
+        kind=DoubtKind.VISIT_WITHOUT_DEPLOYMENT,
+        reason=reason,
+        proposed_fix=fix,
+        built_deployment=None if target is None else target.id,
+        visit=visit,
+    )
+
+
+def _refuse_unaccepted_moves(changes: "_VisitChangeAct", visit_changes: VisitChanges) -> None:
+    """Refuse a move without a deployment unless she accepted the doubt's fix (D-652).
+
+    A resolution that names a camera asks for another move, which a correction of the visit's
+    camera makes, so it accepts nothing here.
+
+    Raises:
+        InvalidInputError: She did not accept the fix, or the camera has no open deployment to
+            join.
+    """
+    resolutions = {r.doubt: r for r in visit_changes.doubt_resolutions}
+    for doubt in itertools.chain.from_iterable(changes.doubts.values()):
+        resolution = resolutions.get(doubt.doubt)
+        if resolution is None or not resolution.accepted_fix or resolution.camera is not None:
+            message = f"the visit {doubt.visit} moves only with the fix of its doubt accepted"
+            raise InvalidInputError(_CHANGES_INPUT, message)
+        if doubt.built_deployment is None:
+            message = (
+                f"the new camera of the visit {doubt.visit} has no open deployment to join that "
+                "began before the visit"
+            )
+            raise InvalidInputError(_CHANGES_INPUT, message)
+
+
+# The field that names the input of a refused set of visit changes.
+_CHANGES_INPUT: Final = "visit_changes"
 
 # The two optional questions on the clock that PACHA proposes for the form, so that a visit
 # can measure the camera's clock without its arrival photo (D-1036).
@@ -9213,6 +9600,7 @@ _CLOCK_QUESTIONS: Final = (
 
 
 @dataclasses.dataclass
+# pylint: disable-next=too-many-instance-attributes  # One field per kind of thing an act changes.
 class _VisitChangeAct:
     """The visits, removals and other objects that one confirmation of visit changes gives.
 
@@ -9221,7 +9609,13 @@ class _VisitChangeAct:
         deleted: The visits she deleted.
         removals: The records of removal of the deleted visits (D-228).
         others: The kept answers and entries that the act changes.
-        touched: The deployments whose visits the act changes, which it rebuilds.
+        touched: The deployments that the act rebuilds: those whose visits it changes, and those
+            that a visit with a new time started.
+        imported: The entry of each visit that a choice names, with Epicollect's present answers.
+        cameras: The camera that each visit takes, which moves it once every other answer is set.
+        doubts: The doubts of the moves, by the deployment that each visit leaves.
+        reworded: The visits whose kept answers take a new text.
+        starts: The new start of each deployment whose starting visit takes a new time.
     """
 
     visits: dict[VisitId, Visit] = dataclasses.field(default_factory=dict)
@@ -9229,6 +9623,20 @@ class _VisitChangeAct:
     removals: list[Entity] = dataclasses.field(default_factory=list)
     others: list[Entity] = dataclasses.field(default_factory=list)
     touched: set[DeploymentId] = dataclasses.field(default_factory=set)
+    imported: dict[VisitId, EpicollectEntry] = dataclasses.field(default_factory=dict)
+    cameras: dict[VisitId, Camera] = dataclasses.field(default_factory=dict)
+    doubts: dict[DeploymentId, list[ImportDoubt]] = dataclasses.field(default_factory=dict)
+    reworded: set[VisitId] = dataclasses.field(default_factory=set)
+    starts: dict[DeploymentId, dt.datetime] = dataclasses.field(default_factory=dict)
+
+    def visits_of(self, deployment: DeploymentId, stored: Sequence[Visit]) -> list[Visit]:
+        """Give a deployment's visits as the act leaves them: those it holds, and those moved in."""
+        current = {visit.id: visit for visit in stored} | self.visits
+        return [
+            visit
+            for visit in current.values()
+            if visit.deployment == deployment and visit.id not in self.deleted
+        ]
 
     def visit(self, visit: VisitId, find: Callable[[VisitId], Visit]) -> Visit:
         """Give a visit as the act has changed it so far, or as the register holds it."""

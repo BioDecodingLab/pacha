@@ -182,7 +182,17 @@ TABLES: Final = Tables(
             '  "gps_reading" TEXT, -- Optional[Position]\n'
             '  "altitude_metres" REAL, -- Optional[float]\n'
             '  "imported_by" TEXT NOT NULL, -- PersonId\n'
-            '  "visit" TEXT NOT NULL -- A192: Visit\n'
+            '  "imported_moment" TEXT, -- Optional[DateTime]\n'
+            '  "imported_action" TEXT, -- Optional[VisitAction]\n'
+            '  "imported_camera_on" INTEGER\n'
+            '    CHECK ("imported_camera_on" IN (0, 1)), -- Optional[bool]\n'
+            '  "imported_clock_found_wrong" INTEGER\n'
+            '    CHECK ("imported_clock_found_wrong" IN (0, 1)), -- Optional[bool]\n'
+            '  "imported_camera_time_before_correction" TEXT, -- Optional[DateTime]\n'
+            '  "imported_camera" TEXT, -- Optional[str]\n'
+            '  "visit" TEXT NOT NULL, -- A192: Visit\n'
+            "  -- Optional[Duration]: the offset that placed the imported times\n"
+            '  "imported_utc_offset" INTEGER\n'
             ") STRICT"
         ),
         (
@@ -364,7 +374,9 @@ TABLES: Final = Tables(
             '  "clock_offset_on_arrival" INTEGER, -- Optional[Duration]\n'
             '  "card_taken_out" TEXT, -- Optional[CardId]\n'
             '  "card_put_in" TEXT, -- Optional[CardId]\n'
-            '  "deployment" TEXT NOT NULL -- A42: Deployment\n'
+            '  "deployment" TEXT NOT NULL, -- A42: Deployment\n'
+            '  "changed_by" TEXT, -- Optional[PersonId]: who confirmed the last change\n'
+            '  "changed_at" TEXT -- Optional[DateTime]: when she confirmed it\n'
             ") STRICT"
         ),
         ('CREATE INDEX "camera_by_camera_make"\n  ON "camera" ("camera_make")'),
@@ -642,7 +654,14 @@ class EpicollectEntryRow(peewee.Model):
     gps_reading = peewee.TextField(null=True)
     altitude_metres = peewee.FloatField(null=True)
     imported_by = peewee.TextField()
+    imported_moment = peewee.TextField(null=True)
+    imported_action = peewee.TextField(null=True)
+    imported_camera_on = peewee.BooleanField(null=True)
+    imported_clock_found_wrong = peewee.BooleanField(null=True)
+    imported_camera_time_before_correction = peewee.TextField(null=True)
+    imported_camera = peewee.TextField(null=True)
     visit = peewee.TextField()
+    imported_utc_offset = peewee.IntegerField(null=True)
 
     class Meta:
         """The table that the model maps."""
@@ -924,6 +943,8 @@ class VisitRow(peewee.Model):
     card_taken_out = peewee.TextField(null=True)
     card_put_in = peewee.TextField(null=True)
     deployment = peewee.TextField()
+    changed_by = peewee.TextField(null=True)
+    changed_at = peewee.TextField(null=True)
 
     class Meta:
         """The table that the model maps."""

@@ -35,6 +35,8 @@ const revision = (moment: string, cards: string[]): VisitView => ({
   no_longer_in_epicollect: false,
   clock_found_wrong: null,
   camera_time_before_correction: null,
+  changed_by: null,
+  changed_at: null,
 });
 
 const page = (

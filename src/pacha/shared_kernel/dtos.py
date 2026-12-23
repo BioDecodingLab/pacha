@@ -2098,6 +2098,8 @@ class VisitView(FrozenModel):
     added_by_hand: bool
     no_longer_in_epicollect: bool
     answers: tuple[EntryAnswer, ...]
+    changed_by: PersonId | None
+    changed_at: dt.datetime | None
 
 
 class BuiltDeployment(FrozenModel):
@@ -7831,6 +7833,18 @@ class VisitAnswerChange(FrozenModel):
     coordinator_answer: str | None
 
 
+class VisitCorrection(FrozenModel):
+    """Holds the visit correction, a part of the visit changes."""
+
+    visit: VisitId
+    moment: dt.datetime | None
+    action: VisitAction | None
+    camera_on: bool | None
+    clock_found_wrong: bool | None
+    camera_time_before_correction: dt.datetime | None
+    camera: CameraId | None
+
+
 class VisitDeletion(FrozenModel):
     """Holds the visit deletion, a part of the visit changes."""
 
@@ -7845,6 +7859,7 @@ class VisitChanges(FrozenModel):
     answer_choices: tuple[AnswerChoice, ...]
     visit_deletions: tuple[VisitDeletion, ...]
     doubt_resolutions: tuple[DoubtResolution, ...]
+    visit_corrections: tuple[VisitCorrection, ...] = ()
 
 
 class WaitingSequence(FrozenModel):

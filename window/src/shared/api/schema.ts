@@ -37033,8 +37033,35 @@ export interface components {
             answer_choices: components["schemas"]["AnswerChoice"][];
             /** Doubt Resolutions */
             doubt_resolutions: components["schemas"]["DoubtResolution"][];
+            /**
+             * Visit Corrections
+             * @default []
+             */
+            visit_corrections: components["schemas"]["VisitCorrection"][];
             /** Visit Deletions */
             visit_deletions: components["schemas"]["VisitDeletion"][];
+        };
+        /**
+         * VisitCorrection
+         * @description Holds the visit correction, a part of the visit changes.
+         */
+        VisitCorrection: {
+            action: components["schemas"]["VisitAction"] | null;
+            /** Camera */
+            camera: string | null;
+            /** Camera On */
+            camera_on: boolean | null;
+            /** Camera Time Before Correction */
+            camera_time_before_correction: string | null;
+            /** Clock Found Wrong */
+            clock_found_wrong: boolean | null;
+            /** Moment */
+            moment: string | null;
+            /**
+             * Visit
+             * Format: uuid
+             */
+            visit: string;
         };
         /**
          * VisitDeletion
@@ -37076,6 +37103,10 @@ export interface components {
             cards_in: string[];
             /** Cards Out */
             cards_out: string[];
+            /** Changed At */
+            changed_at: string | null;
+            /** Changed By */
+            changed_by: string | null;
             /** Clock Found Wrong */
             clock_found_wrong: boolean | null;
             /**

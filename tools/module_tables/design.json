@@ -5774,6 +5774,30 @@
      {
       "name": "imported_by",
       "type": "PersonId"
+     },
+     {
+      "name": "imported_moment",
+      "type": "Optional[DateTime]"
+     },
+     {
+      "name": "imported_action",
+      "type": "Optional[VisitAction]"
+     },
+     {
+      "name": "imported_camera_on",
+      "type": "Optional[bool]"
+     },
+     {
+      "name": "imported_clock_found_wrong",
+      "type": "Optional[bool]"
+     },
+     {
+      "name": "imported_camera_time_before_correction",
+      "type": "Optional[DateTime]"
+     },
+     {
+      "name": "imported_camera",
+      "type": "Optional[str]"
      }
     ]
    },

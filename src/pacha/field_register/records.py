@@ -11,8 +11,9 @@ the columns that the row takes from the record's envelope (ENVELOPE_COLUMNS). Th
 association A2, between surveys and deployments, change one by one: a deployment's record whose
 act changes its surveys carries «added_surveys» and «removed_surveys», and a survey's record that
 changes its deployments carries «added_deployments» and «removed_deployments». A record therefore
-never undoes a link that another computer's act made meanwhile (D-609). Version 1 is the only
-version of each type so far, so each type has one reader (D-1093).
+never undoes a link that another computer's act made meanwhile (D-609).
+
+Two types have a second version, and record_versions describes each and reads the first (D-1093).
 
 Two acts record no row of their own. A reference distance is a value that Media writes into its own
 file (D-1088), and the yearly answer on the register's notes has no class in the conceptual model
@@ -31,7 +32,7 @@ import sqlite3
 import types
 import typing
 import uuid
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from typing import Final
 
 import peewee
@@ -39,6 +40,7 @@ from pydantic import JsonValue
 
 from pacha.field_register import domain, rules
 from pacha.field_register.ports import Outbox
+from pacha.field_register.record_versions import CHANGE_CONFIRMED, latest_version, read_version
 from pacha.field_register.tables import (
     CameraEventRow,
     CameraMakeRow,
@@ -81,9 +83,6 @@ from pacha.shared_kernel.identifiers import (
 from pacha.shared_kernel.records import RANDOM_VALUE, Record, Verdict, make_record
 from pacha.shared_kernel.services import TrustedClock
 from pacha.shared_kernel.values import ArrivalKey
-
-RECORD_VERSION: Final = 1
-"""The version of every record type that this module writes."""
 
 SURVEYS: Final = "surveys"
 """The attribute of a deployment that names its surveys, the links of association A2."""
@@ -175,7 +174,8 @@ RECORD: Final = "record"
 # first as the record it supersedes, and the undo of a restore reads the second (D-580, D-674).
 # A table that keeps them gains the columns, and the handler fills them (the planner's ruling of
 # 18 November 2026 under D-1114).
-ENVELOPE_COLUMNS: Final = frozenset({RECORD, "superseded_record"})
+# A visit's last confirmed change takes its author and its time from the envelope too (D-371).
+ENVELOPE_COLUMNS: Final = frozenset({RECORD, "superseded_record", "changed_by", "changed_at"})
 
 FOR_COORDINATORS: Final = "ForCoordinators"
 """The end of the name of a record type that carries a whole row for the coordinators' folder."""
@@ -412,7 +412,9 @@ class RecordWriter:
     clock: TrustedClock
     key: ComputerKeyId
 
-    def append(self, author: PersonId, *entities: Entity) -> list[Record]:
+    def append(
+        self, author: PersonId, *entities: Entity, confirmed: Collection[uuid.UUID] = ()
+    ) -> list[Record]:
         """Append the records of one act, in the order of its objects.
 
         An object's links point only to objects earlier in the order or already recorded, so a
@@ -423,6 +425,8 @@ class RecordWriter:
         Args:
             author: The person who made the act.
             *entities: The objects that the act creates or changes.
+            confirmed: The visits whose answers the act changes after they were recorded, which
+                each of their records marks.
 
         Returns:
             The records appended, in their order.
@@ -434,7 +438,10 @@ class RecordWriter:
                 continue
             kind, whole = type_of(entity), whole_body_of(entity)
             if kind not in ONLY_FOR_COORDINATORS:
-                bodies.append((kind, body_of(entity), superseded_by(entity)))
+                body = body_of(entity)
+                if isinstance(entity, domain.Visit) and entity.id in confirmed:
+                    body[CHANGE_CONFIRMED] = True
+                bodies.append((kind, body, superseded_by(entity)))
             if hidden_columns(kind, whole):
                 bodies.append((f"{kind}{FOR_COORDINATORS}", whole, None))
         return self._append_all(author, bodies)
@@ -465,7 +472,7 @@ class RecordWriter:
             make_record(
                 self.clock,
                 record_type=kind,
-                version=RECORD_VERSION,
+                version=latest_version(kind.removesuffix(FOR_COORDINATORS)),
                 author=author,
                 key=self.key,
                 body=body,
@@ -557,9 +564,7 @@ class RowHandler:
         del arrival  # The row follows from the body alone, so the position changes nothing.
         if record.verdict is Verdict.NOT_COUNTED:
             return
-        if record.version != RECORD_VERSION:
-            message = f"the Field register reads version 1 of {record.type}, not {record.version}"
-            raise ValueError(message)
+        _refuse_newer(record)
         if record.type in REMOVAL_RECORD_TYPES:
             _remove(record)
             return
@@ -569,6 +574,7 @@ class RowHandler:
         body = dict(record.body)
         # The random value only keeps anyone from guessing the body, so no column keeps it.
         body.pop(RANDOM_VALUE, None)
+        read = read_version(kind, record.version, body)
         hidden = hidden_columns(kind, body)
         # RecordWriter writes a record for coordinators only for a row with hidden columns, such
         # as a typed person's, so one for an institution does not fit its type.
@@ -584,12 +590,8 @@ class RowHandler:
         keys = set(fields) - ENVELOPE_COLUMNS
         _check_columns(record, fields, keys if whole else keys - hidden, body)
         if not whole:
-            body.update(_envelope_columns(record, fields))
-        # A type whose only record is the whole one has no shared record to write its other
-        # columns, so its record writes every column, as a change of an entry needs (Q10 of
-        # confirm_visit_changes).
-        sole = whole and kind in ONLY_FOR_COORDINATORS
-        over = hidden if whole and not sole else set(body) - {"id"}
+            body.update(_envelope_columns(record, fields, confirmed=read.confirmed))
+        over = _columns_written(record, body, hidden) - read.unwritten
         # update_deployment may correct a deployment's station or camera (its Q2 and Q1). The
         # station loses the deployment's sightings (D-949), and the camera is free again, which
         # it must show to take a new placement (D-612). Both are derived again below, so the
@@ -600,7 +602,61 @@ class RowHandler:
         ).execute()
         if change is not None:
             _change_links(kind, str(body["id"]), *change)
+        if read.registered_visit is not None:
+            _take_registered_answers(read.registered_visit)
         _derive_again(self._own.database, kind, body, before)
+
+
+def _columns_written(
+    record: Record, body: Mapping[str, JsonValue], hidden: Collection[str]
+) -> set[str]:
+    """Name the columns that a record writes over an existing row."""
+    kind = record.type.removesuffix(FOR_COORDINATORS)
+    whole = kind != record.type
+    # A type whose only record is the whole one has no shared record to write its other
+    # columns, so its record writes every column, as a change of an entry needs (Q10 of
+    # confirm_visit_changes).
+    sole = whole and kind in ONLY_FOR_COORDINATORS
+    return set(hidden) if whole and not sole else set(body) - {"id"}
+
+
+def _refuse_newer(record: Record) -> None:
+    """Refuse a record of a version that this PACHA does not know, which it could not read."""
+    latest = latest_version(record.type.removesuffix(FOR_COORDINATORS))
+    if record.version > latest:
+        message = (
+            f"the Field register reads {record.type} up to version {latest}, not {record.version}"
+        )
+        raise ValueError(message)
+
+
+def _take_registered_answers(visit: str) -> None:
+    """Give an entry of the first version the answers that its registering act gave the visit.
+
+    The entry and its visit travel in two folders, so either record may arrive first, and the
+    one that arrives second finds both rows (D-1093). A later change finds the answers kept.
+    """
+    entry = EpicollectEntryRow.get_or_none(
+        (EpicollectEntryRow.visit == visit) & EpicollectEntryRow.imported_action.is_null()
+    )
+    row = VisitRow.get_or_none(VisitRow.id == visit)
+    if entry is None or row is None:
+        return
+    deployment = DeploymentRow.get_or_none(DeploymentRow.id == row.deployment)
+    camera = (
+        None if deployment is None else CameraRow.get_or_none(CameraRow.id == deployment.camera)
+    )
+    if deployment is None or camera is None:
+        return
+    EpicollectEntryRow.update(
+        imported_moment=row.moment,
+        imported_action=row.action,
+        imported_camera_on=row.camera_on,
+        imported_clock_found_wrong=row.clock_found_wrong,
+        imported_camera_time_before_correction=row.camera_time_before_correction,
+        imported_camera=camera.identifier,
+        imported_utc_offset=deployment.utc_offset,
+    ).where(EpicollectEntryRow.id == entry.id).execute()
 
 
 def _derive_again(
@@ -650,7 +706,9 @@ def _remove(record: Record) -> None:
     peewee.ModelDelete(model).where(key == identifier).execute()
 
 
-def _envelope_columns(record: Record, fields: Mapping[str, peewee.Field]) -> dict[str, JsonValue]:
+def _envelope_columns(
+    record: Record, fields: Mapping[str, peewee.Field], *, confirmed: bool
+) -> dict[str, JsonValue]:
     """Give the envelope's columns of a row that keeps them, from its shared record."""
     links: dict[str, JsonValue] = {
         RECORD: str(record.identifier),
@@ -658,6 +716,9 @@ def _envelope_columns(record: Record, fields: Mapping[str, peewee.Field]) -> dic
         if record.superseded_record is None
         else str(record.superseded_record),
     }
+    # Only a confirmed change names its author and time, so any other record keeps the last ones.
+    if confirmed:
+        links |= {"changed_by": str(record.author), "changed_at": str(to_column(record.time))}
     return {name: value for name, value in links.items() if name in fields}
 
 

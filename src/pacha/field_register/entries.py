@@ -37,11 +37,14 @@ class EntryVisit:
         last_working: The last moment the camera is known to have worked before the visit: the
             latest of the deployment's start, the earlier visits that found it working (D-666)
             and the earlier revisions that found it off and restarted it (D-648).
+        utc_offset: The offset from UTC that placed the moment, which places the entry's other
+            typed times too (D-647). A deployment that the visit continues may hold another one.
     """
 
     entry: Entry
     moment: dt.datetime
     last_working: dt.datetime
+    utc_offset: dt.timedelta
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
@@ -124,7 +127,12 @@ def build_deployment(entries: Collection[Entry], utc_offset: dt.timedelta) -> En
         raise ValueError(message)
     start = ordered[0][0]
     visits = tuple(
-        EntryVisit(entry=entry, moment=moment, last_working=_last_working(start, ordered[:n]))
+        EntryVisit(
+            entry=entry,
+            moment=moment,
+            last_working=_last_working(start, ordered[:n]),
+            utc_offset=utc_offset,
+        )
         for n, (moment, entry) in enumerate(ordered)
     )
     end = ordered[-1][0] if actions[-1] is VisitAction.RETRIEVAL else None
@@ -169,7 +177,12 @@ def shown_deployment(
     begun = pairs[0][0] if start is None else start
     since = begun if worked is None else max(begun, worked)
     visits = tuple(
-        EntryVisit(entry=entry, moment=moment, last_working=_last_working(since, pairs[:n]))
+        EntryVisit(
+            entry=entry,
+            moment=moment,
+            last_working=_last_working(since, pairs[:n]),
+            utc_offset=utc_offset,
+        )
         for n, (moment, entry) in enumerate(pairs)
     )
     return EntryDeployment(

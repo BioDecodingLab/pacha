@@ -33,6 +33,7 @@ from pacha.shared_kernel.files import Module, own_file_path
 from pacha.shared_kernel.record_files import FirstLine, write_record_file
 from pacha.shared_kernel.records import Record, Verdict, decode_record, encode_record
 from pacha.shared_kernel.views import OwnerFile
+from tests.contract_bindings.field_register.epicollect import confirm_all, connected, season
 from tests.support.bus import arrival
 from tests.support.field_register import COORDINATOR, KEY, ORGANISATION, RegisterWorld, new_visit
 from tests.support.records import signer_for_test
@@ -318,3 +319,22 @@ def test_the_records_for_coordinators_leave_the_same_rows_in_any_order(
         coordinator.outbox.bus.catch_up()
 
         assert _rows(coordinator) == written
+
+
+@pytest.mark.parametrize(("kind", "column"), [("Visit", "id"), ("EpicollectEntry", "visit")])
+def test_a_first_version_record_without_a_column_is_refused_by_its_name(
+    tmp_path: Path, kind: str, column: str
+) -> None:
+    # The adapter of a first version reads the column before the handler checks the columns.
+    with RegisterWorld.open(tmp_path) as world:
+        connected(world)
+        world.epicollect.add(*season(world))
+        world.service.confirm_import(COORDINATOR, confirm_all(world, frozenset()))
+        record = next(r for r in world.outbox.waiting.made if r.type.startswith(kind))
+        body = {name: value for name, value in record.body.items() if name != column}
+        cut = record.model_copy(update={"version": 1, "body": body})
+
+        with pytest.raises(ExceptionGroup) as refused:
+            world.outbox.bus.hand_on_waiting([cut])
+
+        assert refused.group_contains(ValueError, match=rf"{kind}\w* record .* has other keys")
