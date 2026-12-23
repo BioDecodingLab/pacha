@@ -48,3 +48,13 @@
   font: var(--text-etiqueta-13-seminegrita);
   color: var(--color-estados-error-tinta);
 }
+
+/*
+ * The frame [58:4906] leaves 2 px between the figure and its detail, under the card's 10 px. Two
+ * classes outrank a screen's rule that clears the margins of its paragraphs.
+ */
+.stat-card .stat-card__detail {
+  margin: -8px 0 0;
+  font: var(--text-etiqueta-12-regular);
+  color: var(--color-neutros-tinta-2);
+}

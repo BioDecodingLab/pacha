@@ -274,6 +274,19 @@ export const All: Story = {
 /** The same gallery in the dark mode. */
 export const AllDark: Story = { render: () => <Gallery />, globals: { mode: 'oscuro' } };
 
+/** A figure with a neutral fact under it, as a saved dataset version counts its categories. */
+export const FigureWithDetail: Story = {
+  render: () => (
+    <StatCard
+      label="Fotos"
+      icon={<Glyph name="stack" />}
+      tone={TileTone.Info}
+      value="30 000"
+      detail="10 categorías"
+    />
+  ),
+};
+
 /** The row of page buttons alone; the first page has no previous page. */
 export const Pages: Story = {
   play: async ({ canvasElement, args }) => {

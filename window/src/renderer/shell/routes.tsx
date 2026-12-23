@@ -18,6 +18,7 @@ import { ConsensusRuleScreen } from '../screens/consensus-rule/ConsensusRule.tsx
 import { CampaignsScreen } from '../screens/deployments/CampaignsScreen.tsx';
 import { ExportPackageScreen } from '../screens/export-package/ExportPackage.tsx';
 import { ImportCardScreen } from '../screens/import-card/ImportCardScreen.tsx';
+import { DatasetVersionsScreen } from '../screens/dataset-versions/DatasetVersions.tsx';
 import { ModelsScreen } from '../screens/models/Models.tsx';
 import { ReviewScreen } from '../screens/review-field/ReviewScreen.tsx';
 import { ROUTE_TEXTS as REVIEW_ROUTE } from '../screens/review-field/review-texts.ts';
@@ -106,6 +107,13 @@ export const ROUTES: readonly ScreenRoute[] = [
     label: 'Tarjetas y medios',
     icon: <Glyph name="stack" />,
     Screen: ImportCardScreen,
+  },
+  {
+    id: screenId('conjuntos'),
+    group: ScreenGroup.Analyse,
+    label: 'Conjuntos de datos',
+    icon: <Glyph name="database" />,
+    Screen: DatasetVersionsScreen,
   },
   {
     id: screenId('exportar'),
