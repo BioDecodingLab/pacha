@@ -9,7 +9,7 @@ import uuid
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, cast
 
-from pacha.annotation.adapters import CoordinatorsInForceView
+from pacha.shared_kernel.coordinators import CoordinatorsInForceView
 from pacha.shared_kernel.enumerations import Role
 from pacha.shared_kernel.errors import UnknownIdentifierError
 from pacha.shared_kernel.identifiers import OrganisationId, PersonId, RecordId

@@ -582,21 +582,19 @@ def test_a_version_whose_parent_record_has_not_arrived_names_no_parent_and_no_ch
         assert (extension.parent, extension.changes_from_parent) == (None, None)
 
 
-def test_a_report_shows_the_labels_changed_and_the_values_blanked_since_the_save(
+def test_a_report_shows_the_labels_changed_since_the_save(
     tmp_path: Path,
 ) -> None:
     with ModelsWorld.open(tmp_path, accepting=True) as world:
         generate(world, content=scope(), line_name=LINE)
         with world.own.transaction() as connection:
-            connection.execute(
-                "UPDATE dataset_version SET labels_changed_today = 7, blanked_values = 3"
-            )
+            connection.execute("UPDATE dataset_version SET labels_changed_today = 7")
 
         (report,) = world.service.get_dataset_version_listing(
             COORDINATOR, None, None, None
         ).versions
 
-        assert (report.labels_changed, report.blanked_values) == (7, 3)
+        assert report.labels_changed == 7
 
 
 def test_a_report_lists_each_training_run_with_its_model_and_the_state_of_the_model(

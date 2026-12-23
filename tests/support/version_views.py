@@ -8,12 +8,15 @@ invented).
 
 import dataclasses
 import datetime as dt
+import enum
 import uuid
+from collections import Counter
 from collections.abc import Collection, Mapping
 
 from pacha.models.ports import HeldMediaReading, SequenceFacts, StationTexts, VersionAuthor
 from pacha.shared_kernel.dtos import (
     AbsentMedia,
+    BinnedMedia,
     CategoryCount,
     CategoryRef,
     MovedMedia,
@@ -35,6 +38,16 @@ from pacha.shared_kernel.identifiers import (
 )
 
 
+class Absence(enum.Enum):
+    """Why the cloud store or the shared folder no longer gives a held medium (UC-38 V2)."""
+
+    AWAITING_RESTORE = enum.auto()
+    LOST = enum.auto()
+    IN_BIN = enum.auto()
+    ERASED = enum.auto()
+    RETAINED = enum.auto()
+
+
 @dataclasses.dataclass
 # pylint: disable-next=too-many-instance-attributes  # One table for each answer a test sets.
 class FakeVersionViews:
@@ -48,6 +61,9 @@ class FakeVersionViews:
         values: The category that each answer carries: its field and its value.
         now: The station that each moved medium stands at today, by its text.
         absent: How many held media are absent, or None for none.
+        absences: Why each medium is absent; the counts of a version's held media then stand in
+            place of ``absent``.
+        erase_on: When the recycle bin erases the media that wait in it.
         people_media: The held media that show people.
         asked_by: The readers that the stations were asked for, in order.
     """
@@ -61,6 +77,8 @@ class FakeVersionViews:
     )
     now: dict[MediaId, str] = dataclasses.field(default_factory=dict)
     absent: AbsentMedia | None = None
+    absences: dict[MediaId, Absence] = dataclasses.field(default_factory=dict)
+    erase_on: dt.date = dt.date(2026, 12, 2)
     people_media: set[MediaId] = dataclasses.field(default_factory=set)
     asked_by: list[PersonId] = dataclasses.field(default_factory=list)
 
@@ -117,8 +135,22 @@ class FakeVersionViews:
                 for medium, now in sorted(self.now.items(), key=lambda item: str(item[0]))
                 if medium in held
             ),
-            absent=self.absent,
+            absent=self._absent_of(held) if self.absences else self.absent,
             showing_people=sum(1 for medium in held if medium in self.people_media),
+        )
+
+    def _absent_of(self, held: Mapping[MediaId, StationId]) -> AbsentMedia | None:
+        """Count each kind of absence among the held media, as a view of Media's rows does."""
+        counts = Counter(kind for medium, kind in self.absences.items() if medium in held)
+        if not counts:
+            return None
+        binned = counts[Absence.IN_BIN]
+        return AbsentMedia(
+            awaiting_restore=counts[Absence.AWAITING_RESTORE],
+            lost=counts[Absence.LOST],
+            in_bin=(BinnedMedia(count=binned, erase_on=self.erase_on),) if binned else (),
+            erased=counts[Absence.ERASED],
+            retained=counts[Absence.RETAINED],
         )
 
 

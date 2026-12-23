@@ -50,7 +50,7 @@ from functools import partial
 from types import MappingProxyType
 from typing import Final, Self
 
-from pacha.annotation.adapters import CoordinatorsInForceView, ExpertsInForceView
+from pacha.annotation.adapters import ExpertsInForceView
 from pacha.annotation.answer_records import (
     ANSWER,
     ANSWER_TABLES,
@@ -199,7 +199,7 @@ from pacha.annotation.media_records import (
     withdraw_from_batches,
 )
 from pacha.annotation.merges import merged_fields
-from pacha.annotation.ports import BatchLimits, CoordinatorsInForce, RolesOnArrival
+from pacha.annotation.ports import BatchLimits, RolesOnArrival
 from pacha.annotation.queue_records import (
     PRIORITISED_SET,
     REVIEW_QUEUE_ENTRY,
@@ -210,6 +210,7 @@ from pacha.annotation.rule_records import RULE_SETTING_TABLES, ConsensusRuleHand
 from pacha.annotation.shown_records import SHOWN_FIELD, SHOWN_TABLES, ShownFieldHandler
 from pacha.annotation.value_records import TaxonomicGroupHandler, ThreatCategoryProposalHandler
 from pacha.shared_kernel.bus import EVERY_ROW, DerivedRows, HandlerFactory, Subscriber
+from pacha.shared_kernel.coordinators import CoordinatorsInForce, CoordinatorsInForceView
 from pacha.shared_kernel.enumerations import (
     AssignmentKind,
     AssignmentState,

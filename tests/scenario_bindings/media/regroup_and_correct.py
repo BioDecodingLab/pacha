@@ -6,8 +6,10 @@ sequences; at 60 seconds each visit joins, and 418 + 45 = 463 remain. Card CAM03
 holds 2,412 photos in 702 bursts, 306 of four photos and 396 of three, 400 seconds apart.
 """
 
+import contextlib
 import dataclasses
 import datetime as dt
+import json
 import uuid
 from typing import Final
 
@@ -15,6 +17,9 @@ import pytest
 
 from pacha.media.domain import Card
 from pacha.media.errors import SequencesBlockRegroup
+from pacha.models.classification import CardClassifications
+from pacha.models.run_bodies import InferenceRunBody
+from pacha.models.worker_messages import Detected
 from pacha.shared_kernel.dtos import (
     ClockCheck,
     ControlPhotoTime,
@@ -22,6 +27,7 @@ from pacha.shared_kernel.dtos import (
     ModelInUse,
     SequenceSummary,
 )
+from pacha.shared_kernel.enumerations import StopReason
 from pacha.shared_kernel.identifiers import (
     BatchId,
     MediaId,
@@ -39,6 +45,8 @@ from tests.support.media_world import (
     jpeg,
     local,
 )
+from tests.support.models_on_media import hold_copies, models_on
+from tests.support.worker import FakeWorker
 
 REGROUPED: Final = "/cards/CAM06_R5"
 CORRECTED: Final = "/cards/CAM03_R4"
@@ -87,11 +95,15 @@ class RegroupAndCorrect:
         world: The office computer's world.
         check: The clock check that she opens before the correction (UC-14 V14.1).
         selected: The media that she selects to move (UC-14 V12).
+        stack: Closes Models and datasets at the scenario's end.
+        models: The line of runs and its worker, once a run works on the card (UC-14 V8).
     """
 
     world: MediaWorld
     check: ClockCheck | None = None
     selected: set[MediaId] = dataclasses.field(default_factory=set)
+    stack: contextlib.ExitStack = dataclasses.field(default_factory=contextlib.ExitStack)
+    models: tuple[CardClassifications, FakeWorker] | None = None
 
     def import_split_visits(self) -> None:
         """Import CAM06_R5 at 30 seconds, which splits each deer visit in two (UC-14 V8)."""
@@ -200,21 +212,64 @@ class RegroupAndCorrect:
         """Move the selected media to the other deployment (UC-14 V12.2)."""
         self.world.service.move_media(self.world.coordinator, self.selected, TARGET)
 
-    def run_in_progress(self) -> None:
-        """Give the card's models' run an invented detector, as Models and datasets lists it.
+    def run_in_progress(self, scored: int) -> None:
+        """Start the models' run over the card and let the worker score some of its media.
 
-        The run's position lives in the task of Models and datasets, which no Media query reads,
-        so the restart's step stays pending.
+        Models and datasets listens on this computer's bus, as PACHA's start wires it (D-1056).
+        Media's warning of the move reads the run's detector from a fake of the card's work.
+
+        Args:
+            scored: The media that the worker finished, one for each sequence of the card.
         """
         work = self.world.ports.card_work
         assert isinstance(work, FakeCardWork), "MediaWorld.open gives the fake"
         work.models = (_DETECTOR,)
+        folder = self.world.folder / "models"
+        line, worker, _ = self.stack.enter_context(models_on(self.world, folder))
+        self.world.outbox.bus.catch_up()
+        hold_copies(folder, self.world)
+        line.start_owed()
+        (sheet,) = worker.submitted
+        for medium in sheet.media_paths[:scored]:
+            line.receive(Detected(subject=sheet.subject, medium=medium, boxes=()))
+        line.deliver()
+        self.models = (line, worker)
+
+    def run_restarted(self, count: int) -> bool:
+        """Check that the run stopped and that a new one covers the card's sequences (UC-14 V8.2).
+
+        Args:
+            count: The sequences of the new grouping that the step names.
+
+        Returns:
+            Whether the old run ended as continued and the new one was sent exactly those.
+        """
+        assert self.models is not None, "a Given starts the run first"
+        _, worker = self.models
+        bodies = [
+            InferenceRunBody.model_validate_json(json.dumps(record.body))
+            for record in self.world.outbox.waiting.made
+            if record.type == "InferenceRun"
+        ]
+        old, new = {body.id: body for body in bodies}.values()
+        held = {uuid.UUID(row.id) for row in self.world.sequences()}
+        return (
+            old.stop_reason is StopReason.CONTINUED_BY_NEW_RUN
+            and worker.stopped == [old.id]
+            and len(new.sent_sequences) == count
+            and set(new.sent_sequences) == held
+        )
 
     def regroup(self, seconds: int) -> None:
-        """Regroup the card with another grouping interval (UC-14 V8.1)."""
+        """Regroup the card with another grouping interval (UC-14 V8.1).
+
+        PACHA's start calls ``start_owed`` once the act returns, so this step does too.
+        """
         self.world.service.regroup_sequences(
             self.world.coordinator, Card.id_of("CAM06_R5"), dt.timedelta(seconds=seconds)
         )
+        if self.models is not None:
+            self.models[0].start_owed()
 
     def regrouped(self, count: int) -> bool:
         """Check through list_card_sequences that the card now holds the count (UC-14 V8.2)."""

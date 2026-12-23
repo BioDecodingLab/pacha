@@ -23,7 +23,6 @@ from pacha.annotation.domain import LocalWork, PartitionLock, SequenceFacts
 from pacha.annotation.ports import (
     BackupPort,
     BatchLimits,
-    CoordinatorsInForce,
     LocalStore,
     LocalWorkStore,
     MediaReads,
@@ -32,6 +31,7 @@ from pacha.annotation.service import Annotation
 from pacha.annotation.subscriber import AnnotationSubscriber
 from pacha.annotation.tables import open_own_file
 from pacha.shared_kernel.bus import RecordBus
+from pacha.shared_kernel.coordinators import CoordinatorsInForce
 from pacha.shared_kernel.dtos import (
     AgreementScope,
     DoubtfulFieldView,

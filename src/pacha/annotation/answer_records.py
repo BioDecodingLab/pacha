@@ -29,10 +29,10 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, ValidationError
 
 from pacha.annotation.domain import Answer, BehaviourSpan, Message, NotPublicMark
 from pacha.annotation.escalation_records import settle_escalation_of_answer
-from pacha.annotation.ports import CoordinatorsInForce
 from pacha.annotation.sequence_fields import let_answer_bring_refused_field
 from pacha.annotation.shown_records import answer_is_not_blind, answers_are_closed, set_locks
 from pacha.shared_kernel.bus import RecordHandler
+from pacha.shared_kernel.coordinators import CoordinatorsInForce, blanking_counts
 from pacha.shared_kernel.enumerations import (
     AnswerKind,
     AnswerState,
@@ -284,10 +284,7 @@ class AnswerHandler:
         blanking = _read(_BlankingBody, record)
         if blanking is None or record.superseded_record is None:
             return
-        signed = arrival is None or (
-            self._coordinators is not None and self._coordinators.held_by(record.author, arrival)
-        )
-        counts = record.verdict is not Verdict.NOT_COUNTED and signed
+        counts = blanking_counts(record, arrival, self._coordinators)
         self._connection.execute(
             "INSERT INTO answer_blanking (id, answer, author, counts) VALUES (?, ?, ?, ?)"
             " ON CONFLICT (id) DO UPDATE SET counts = MIN(counts, excluded.counts)",

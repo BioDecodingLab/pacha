@@ -839,27 +839,6 @@ class ModelReads(Protocol):
         """
 
 
-class CoordinatorsInForce(Protocol):
-    """Tells whether a person held the coordinator role when a record arrived.
-
-    The arrival check admits a record of the type ``NotPublicMark`` from any role that writes the
-    type, an annotator's answer included, so the handler of a lift asks this port whether the
-    author was a coordinator (UC-11 V5, QA-5, D-190). The people view serves it.
-    """
-
-    def held_by(self, person: PersonId, arrival: ArrivalKey) -> bool:
-        """Tell whether the person was a coordinator at the arrival.
-
-        Args:
-            person: The author of the record.
-            arrival: The record's arrival key; a grant counts once its own record arrived before
-                the key (D-1091).
-
-        Returns:
-            True when her coordinator grant counted then.
-        """
-
-
 class BatchLimits(Protocol):
     """Tells how many people may hold a batch at once.
 

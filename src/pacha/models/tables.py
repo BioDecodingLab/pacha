@@ -60,6 +60,17 @@ TABLES: Final = Tables(
             ") STRICT"
         ),
         (
+            'CREATE TABLE "accepted_proposal" (\n'
+            '  "answer" TEXT NOT NULL, -- ObservationId: the answer that accepts, its record\n'
+            '  "model" TEXT NOT NULL, -- ModelId: a model whose proposal she accepted\n'
+            '  "sequence" TEXT NOT NULL, -- SequenceId\n'
+            '  "field_of_a_sequence" TEXT NOT NULL, -- FieldOfASequenceId\n'
+            '  "accepted_by" TEXT NOT NULL, -- PersonId\n'
+            '  "accepted_at" TEXT NOT NULL, -- DateTime (D-371)\n'
+            '  PRIMARY KEY ("answer", "model")\n'
+            ") STRICT"
+        ),
+        (
             'CREATE TABLE "automation_withdrawal" (\n'
             '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the AutomationWithdrawal\n'
             '  "withdrawn_at" TEXT NOT NULL, -- DateTime\n'
@@ -83,6 +94,15 @@ TABLES: Final = Tables(
             '  "retraining_request" TEXT, -- Optional[RetrainingRequestId]\n'
             '  "version_name" TEXT, -- Optional[str]\n'
             '  "record" TEXT NOT NULL -- RecordId: the record that began the version\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "blanked_answer" (\n'
+            "  -- RecordId: the version of the answer that blanks it\n"
+            '  "record" TEXT NOT NULL PRIMARY KEY,\n'
+            '  "answer" TEXT NOT NULL, -- ObservationId\n'
+            '  "counts" INTEGER NOT NULL\n'
+            '    CHECK ("counts" IN (0, 1)) -- bool: no arrival check or role refused it\n'
             ") STRICT"
         ),
         (
@@ -195,6 +215,14 @@ TABLES: Final = Tables(
             '  "expert" TEXT NOT NULL, -- PersonId\n'
             '  "model" TEXT NOT NULL, -- ModelId\n'
             '  "since" TEXT NOT NULL -- DateTime\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "deployment_station" (\n'
+            '  "record" TEXT NOT NULL PRIMARY KEY, -- RecordId: the Deployment record\n'
+            '  "deployment" TEXT NOT NULL, -- DeploymentId\n'
+            '  "station" TEXT NOT NULL, -- StationId\n'
+            '  "recorded_at" TEXT NOT NULL -- DateTime (D-371)\n'
             ") STRICT"
         ),
         (
@@ -427,6 +455,14 @@ TABLES: Final = Tables(
             ") STRICT"
         ),
         (
+            'CREATE TABLE "moved_medium" (\n'
+            '  "record" TEXT NOT NULL PRIMARY KEY, -- RecordId: the CardMedium record\n'
+            '  "medium" TEXT NOT NULL, -- MediaId\n'
+            '  "deployment" TEXT NOT NULL, -- DeploymentId: the deployment that holds it then\n'
+            '  "recorded_at" TEXT NOT NULL -- DateTime (D-371)\n'
+            ") STRICT"
+        ),
+        (
             'CREATE TABLE "photo_owed" (\n'
             "  -- RecordId: the reference photo's first record\n"
             '  "record" TEXT NOT NULL PRIMARY KEY,\n'
@@ -466,6 +502,12 @@ TABLES: Final = Tables(
             "  -- RecordId: the removal or the move that hides the box\n"
             '  "record" TEXT NOT NULL PRIMARY KEY,\n'
             '  "box" TEXT NOT NULL -- RecordId: the hidden box\n'
+            ") STRICT"
+        ),
+        (
+            'CREATE TABLE "removed_sequence" (\n'
+            '  "record" TEXT NOT NULL PRIMARY KEY, -- RecordId: the SequenceRemoval record\n'
+            '  "sequence" TEXT NOT NULL -- SequenceId\n'
             ") STRICT"
         ),
         (
@@ -643,6 +685,7 @@ TABLES: Final = Tables(
             'CREATE INDEX "acceptance_targets_in_force_by_acceptance_target"\n'
             '  ON "acceptance_targets_in_force" ("acceptance_target")'
         ),
+        ('CREATE INDEX "accepted_proposal_by_model"\n  ON "accepted_proposal" ("model")'),
         (
             'CREATE INDEX "automation_withdrawal_by_accepted_category"\n'
             '  ON "automation_withdrawal" ("accepted_category")'
@@ -652,6 +695,7 @@ TABLES: Final = Tables(
             'CREATE INDEX "begun_version_by_author_parent_version"\n'
             '  ON "begun_version" ("author", "parent_version")'
         ),
+        ('CREATE INDEX "blanked_answer_by_answer"\n  ON "blanked_answer" ("answer")'),
         (
             'CREATE INDEX "carried_field_by_dataset_version"\n'
             '  ON "carried_field" ("dataset_version")'
@@ -671,6 +715,10 @@ TABLES: Final = Tables(
             '  ON "dataset_version" ("retraining_request")'
         ),
         ('CREATE INDEX "decision_notice_by_model"\n  ON "decision_notice" ("model")'),
+        (
+            'CREATE INDEX "deployment_station_by_deployment"\n'
+            '  ON "deployment_station" ("deployment")'
+        ),
         ('CREATE INDEX "detector_use_by_dataset_version"\n  ON "detector_use" ("dataset_version")'),
         ('CREATE INDEX "detector_use_by_detector"\n  ON "detector_use" ("detector")'),
         ('CREATE INDEX "epoch_by_training_run"\n  ON "epoch" ("training_run")'),
@@ -697,12 +745,14 @@ TABLES: Final = Tables(
         ('CREATE INDEX "model_removal_by_model"\n  ON "model_removal" ("model")'),
         ('CREATE INDEX "model_use_by_inference_run"\n  ON "model_use" ("inference_run")'),
         ('CREATE INDEX "model_use_by_model"\n  ON "model_use" ("model")'),
+        ('CREATE INDEX "moved_medium_by_medium"\n  ON "moved_medium" ("medium")'),
         (
             'CREATE INDEX "predicted_category_by_prediction"\n'
             '  ON "predicted_category" ("prediction")'
         ),
         ('CREATE INDEX "prediction_by_evaluation"\n  ON "prediction" ("evaluation")'),
         ('CREATE INDEX "removed_box_by_box"\n  ON "removed_box" ("box")'),
+        ('CREATE INDEX "removed_sequence_by_sequence"\n  ON "removed_sequence" ("sequence")'),
         ('CREATE INDEX "request_withdrawal_by_request"\n  ON "request_withdrawal" ("request")'),
         ('CREATE INDEX "retraining_request_by_concerns"\n  ON "retraining_request" ("concerns")'),
         ('CREATE INDEX "retraining_scope_by_request"\n  ON "retraining_scope" ("request")'),

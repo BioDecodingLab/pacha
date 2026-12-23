@@ -111,16 +111,12 @@ _MOVE_RESULT: Final = (
     "marks through ChangeViews, whose adapter in pacha.media.change_views raises "
     "NotImplementedError"
 )
-_MODELS_RESTART: Final = (
-    "the models' run that restarts on regrouped sequences belongs to Models and datasets "
-    "(issue 228), which no merged task builds"
-)
 _CARD_RESULT: Final = (
-    "the first Then step needs the run that the models start at the end of an import (D-833), "
-    "which issue 228 builds for each card of an archive, and the estimate of its time on this "
-    "computer, which waits for the adapter of HardwareFit (MD-HARDWARE); the evidence level "
-    "«Solo modelos» of Analyse observations needs the files of Publication beside them; "
-    "get_card_model_result itself has its body and its contract binding (issue 213)"
+    "the first Then step needs the run of a species model at the end of an import (D-833), and "
+    "the worker runs no classifier yet; the estimate of its time on this computer waits for the "
+    "adapter of HardwareFit (MD-HARDWARE); the evidence level «Solo modelos» of Analyse "
+    "observations needs the files of Publication beside them; get_card_model_result itself has "
+    "its body and its contract binding (issue 213)"
 )
 _PROVIDER_COPY: Final = (
     "the copy inside the storage provider and Drive's daily limit wait for a later task "
@@ -200,7 +196,7 @@ class ImportScenarioWorld:
         world.reads.cameras[DEPLOYMENT] = CameraTags(MAKE, MODEL, SERIAL_NUMBER)
         self.visits = RegisterVisits(world, self._stack)
         self.again = CopyAgain(world)
-        self.later = RegroupAndCorrect(world)
+        self.later = RegroupAndCorrect(world, stack=self._stack)
         self.restores = RestoreFlows(world)
 
     @property
@@ -304,8 +300,8 @@ class ImportScenarioWorld:
                 lambda _s, m: self.later.no_answers(int(m[1])),
             ),
             (
-                r"models' run on the card is at sequence 300",
-                lambda _s, _m: self.later.run_in_progress(),
+                r"models' run on the card is at sequence (\d+)",
+                lambda _s, m: self.later.run_in_progress(int(m[1])),
             ),
             (r"shared Drive holds the folder", lambda _s, _m: _pending(_PROVIDER_COPY)),
             (r"is importing the 40 cards", lambda _s, _m: _pending(_PROVIDER_COPY)),
@@ -860,8 +856,8 @@ class ImportScenarioWorld:
                 lambda m: self.later.regrouped(int(m[1])),
             ),
             (
-                r"models' run restarts on the 463 new sequences",
-                lambda _: _pending_claim(_MODELS_RESTART),
+                r"models' run restarts on the (\d+) new sequences",
+                lambda m: self.later.run_restarted(int(m[1])),
             ),
             (
                 r"moves the card's ([\d,]+) files back one hour and keeps the camera's times",
