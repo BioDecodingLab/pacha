@@ -24,7 +24,13 @@ import {
 } from './sequence-view.ts';
 import { TEXTS } from './texts.ts';
 import { useKeys } from './use-keys.ts';
-import { BRIGHTNESS_KEY, MAGNIFIER_KEY, ViewTools } from './ViewTools.tsx';
+import {
+  BRIGHTNESS_KEY,
+  MAGNIFIER_KEY,
+  RECOMPUTE_KEY,
+  type RecomputeTool,
+  ViewTools,
+} from './ViewTools.tsx';
 
 import '../../components/menu.css';
 import './annotate-sequence.css';
@@ -54,6 +60,8 @@ export interface SequenceCanvasProps {
   readonly beforeZoom?: ReactNode;
   /** The animals whose boxes the stage draws on each photo, with their labels. */
   readonly boxes?: readonly StageBox[];
+  /** The tool that asks for the proposals again (UC-02 V16), where the screen offers it. */
+  readonly recompute?: RecomputeTool | undefined;
 }
 
 /**
@@ -70,6 +78,7 @@ export function SequenceCanvas({
   headerEnd,
   beforeZoom,
   boxes = [],
+  recompute,
 }: SequenceCanvasProps): ReactNode {
   const [index, setIndex] = useState(0);
   const [zoom, setZoom] = useState<Zoom>(100);
@@ -104,6 +113,7 @@ export function SequenceCanvas({
     [BRIGHTNESS_KEY]: () => {
       setLightOpen((open) => !open);
     },
+    [RECOMPUTE_KEY]: recompute === undefined || recompute.busy ? undefined : recompute.onOpen,
   });
   const show = (next: number): void => {
     setIndex(next);
@@ -167,6 +177,7 @@ export function SequenceCanvas({
           onBrightnessOpenChange={setLightOpen}
           view={view}
           onViewChange={setView}
+          recompute={recompute}
         />
         <div
           className="annotate-stage"

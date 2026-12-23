@@ -459,7 +459,37 @@ export function hasDisagreement(
   fields: readonly FieldToAnswer[],
   statuses: readonly FieldStatus[],
 ): boolean {
-  return cells.some((cell) => {
+  return disagreeing(cells, fields, statuses).length > 0;
+}
+
+/**
+ * Says whether a disagreement lies between two models. A recompute can bring a second value from
+ * the model that made the first one, which the card must not call two opinions (UC-02 E6, V16).
+ *
+ * @param cells - The proposals of the sequence.
+ * @param fields - The fields that she answers.
+ * @param statuses - The progress of each field on the sequence.
+ * @returns True when two values of an open field of one value name no model in common.
+ */
+export function opposesModels(
+  cells: readonly ProposalCell[],
+  fields: readonly FieldToAnswer[],
+  statuses: readonly FieldStatus[],
+): boolean {
+  return disagreeing(cells, fields, statuses).some(({ values }) =>
+    values.some((one) =>
+      values.some((other) => !one.models.some((model) => other.models.includes(model))),
+    ),
+  );
+}
+
+// The cells of the fields that she may still answer and on which two values stand.
+function disagreeing(
+  cells: readonly ProposalCell[],
+  fields: readonly FieldToAnswer[],
+  statuses: readonly FieldStatus[],
+): readonly ProposalCell[] {
+  return cells.filter((cell) => {
     const field = fields.find((candidate) => candidate.field === cell.field);
     return field !== undefined && !isDone(statuses, field) && !isAgreed(cell, field);
   });

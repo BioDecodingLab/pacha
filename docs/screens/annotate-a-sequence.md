@@ -250,7 +250,7 @@ The following refinements keep the design system, and Claude reconciles the Figm
 | «Secuencia 15 de 120» stands beside «106 por responder»; frame 46:841 writes «Secuencia 14 de 120». | The contract of `count_sequences_left` counts the sequence on the canvas among those left, so the frame's two numbers disagree by one. |
 | The sidebar keeps its full width at 1440 px; frame 46:841 folds it to a rail. | [D-403](../decisions.md#phase-2-requirements-september-to-november-2026) shows the full sidebar from 1440 px. |
 | The line names the height band, «3 000 a 3 500 m», in place of the habitat and the exact height. | Step 2 of UC-02 shows the height in a band of 500 m, and `get_next_sequence` carries no habitat. |
-| The rail holds the magnifier and the brightness card only; the zoom slider and the box and track tools stay out. | Each other tool comes with the flow that uses it, and the header's zoom is the one control of the zoom. |
+| The rail holds the magnifier, the brightness card and the [recompute tool](annotate-with-proposals.md#asking-for-the-proposals-again) only; the zoom slider and the box and track tools stay out. | Each other tool comes with the flow that uses it, and the header's zoom is the one control of the zoom. |
 | «unos 45 min», «UC-02 · 35 casos» and «Guía · 2 min» stay out. | No operation gives a time estimate; the other two belong to the first-time guide and to the prototype's notes. |
 | Zoom chips and controls carry a line of «Lienzo de anotación/marca». | A control's edge needs 3:1 against the canvas ([D-1106](../decisions.md#rules-of-the-code)). |
 | A paragraph under «Igualar las fotos de noche» states its method. | The frame lacks it, and step 2 of UC-02 asks each tool to say what it is for and when to use it. |

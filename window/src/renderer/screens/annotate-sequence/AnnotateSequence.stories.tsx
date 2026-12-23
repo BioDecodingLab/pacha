@@ -8,7 +8,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite';
 import { type ReactNode, useState } from 'react';
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test';
 
-import { CallOutcome } from '../../api/local-api.ts';
+import { CallOutcome, type LocalApi } from '../../api/local-api.ts';
 import { AvatarTone } from '../../components/Avatar.tsx';
 import { Glyph } from '../../components/icons.tsx';
 import { ApplicationFrame } from '../../shell/ApplicationFrame.tsx';
@@ -44,7 +44,9 @@ import {
   type GuidePartName,
   PREVIEW_TEXTS,
   PROPOSAL_TEXTS,
+  RECOMPUTE_TEXTS,
 } from './proposal-texts.ts';
+import { RecomputeCore, type RecomputeScript } from './recompute-fixtures.ts';
 import clipAddress from './fixtures/clip.webm?inline';
 import dayAddress from './fixtures/day.png?inline';
 import nightAddress from './fixtures/night.png?inline';
@@ -60,7 +62,7 @@ const CONTENTS: Readonly<Record<string, string>> = Object.fromEntries(
 
 interface StoryProps extends Omit<AnnotateSequenceProps, 'annotator' | 'assignment'> {
   /** The fake core of the story. */
-  readonly api: AnnotationCore;
+  readonly api: LocalApi;
 }
 
 // The window's row «Anotar» opens the take-a-batch screen first and the canvas after a take, so
@@ -827,3 +829,74 @@ export const GuideTimeline: Story = { args: { api: guideCore() }, play: guideAt(
 
 /** The last step of the guide, over the answer, as frame 520:92511 draws it. */
 export const GuideAnswer: Story = { args: { api: guideCore() }, play: guideAt('Answer') };
+
+const recomputeCore = (script: RecomputeScript = {}): RecomputeCore =>
+  new RecomputeCore({ contents: CONTENTS, ...script });
+
+// Opens the dialog, asks for the brighter copy and lowers the threshold to 0,10, as frame
+// 51:2565 draws it; with `ask`, it presses «Recalcular» too.
+const recomputing =
+  (ask: boolean, until?: RegExp | string): NonNullable<Story['play']> =>
+  async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await userEvent.click(await canvas.findByRole('button', { name: RECOMPUTE_TEXTS.tool }));
+    const dialog = await within(document.body).findByRole('dialog', {
+      name: RECOMPUTE_TEXTS.title,
+    });
+    await userEvent.click(within(dialog).getByRole('switch', { name: RECOMPUTE_TEXTS.brighter }));
+    within(dialog).getByRole('slider').focus();
+    await userEvent.keyboard('{ArrowLeft>10}');
+    if (!ask) {
+      return;
+    }
+    await userEvent.click(within(dialog).getByRole('button', { name: RECOMPUTE_TEXTS.confirm }));
+    if (until !== undefined) {
+      await canvas.findByText(until, {}, { timeout: 10_000 });
+    }
+  };
+
+/** The dialog that asks for the proposals again, as frame 51:2565 draws it (UC-02 V16). */
+export const Recompute: Story = { args: { api: recomputeCore() }, play: recomputing(false) };
+
+/** A night sequence before she recomputes, whose usual run proposed nothing (UC-02 V16). */
+export const RecomputeReady: Story = { args: { api: recomputeCore() } };
+
+/** The run that she asked for while it goes (UC-02 V16). */
+export const Recomputing: Story = {
+  args: { api: recomputeCore({ runningReads: Infinity }) },
+  play: recomputing(true, RECOMPUTE_TEXTS.running),
+};
+
+/** The new proposal with the threshold and the input that produced it (UC-02 V16). */
+export const Recomputed: Story = {
+  args: { api: recomputeCore({ runningReads: 0 }) },
+  play: recomputing(true, /^Recalculada: umbral 0,10/),
+};
+
+/** A run that ends without a new proposal (UC-02 V16). */
+export const RecomputeNothing: Story = {
+  args: { api: recomputeCore({ runningReads: 0, found: [] }) },
+  play: recomputing(true, RECOMPUTE_TEXTS.nothing),
+};
+
+/** A run that does not end well (UC-02 V16). */
+export const RecomputeFailed: Story = {
+  args: { api: recomputeCore({ runningReads: 0, end: 'Failed' }) },
+  play: recomputing(true, RECOMPUTE_TEXTS.failed),
+};
+
+const refusingCore = (): RecomputeCore => {
+  const api = recomputeCore();
+  api.core.answer('/models/recompute_proposals', { outcome: CallOutcome.CoreUnavailable });
+  return api;
+};
+
+/** A request that PACHA's core does not take, which the dialog says (UC-02 V16). */
+export const RecomputeRefused: Story = {
+  args: { api: refusingCore() },
+  // The dialog stands in a portal outside the canvas, so its words are found on the page.
+  play: async (context) => {
+    await recomputing(true)(context);
+    await within(document.body).findByText(/^No se pudo pedir el recálculo/);
+  },
+};

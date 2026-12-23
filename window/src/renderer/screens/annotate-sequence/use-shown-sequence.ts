@@ -1,7 +1,7 @@
 /**
  * The sequence that the canvas and the panel show: the one that get_next_sequence gave, filled
  * stage by stage while this computer still prepares it, and without the animals she removed
- * (UC-02 E7 and V5).
+ * (UC-02 E7 and V5). The recompute reads the tracks again through it (UC-02 V16).
  *
  * The preparation is read with get_preparation_progress. A stage that ends brings new tracks and
  * proposals, so the hook reads the sequence again, and it counts the stage as ended only once
@@ -73,6 +73,12 @@ export interface ShownSequence {
    * @returns Why the core refused, or undefined once the animal is gone.
    */
   readonly removeAnimal: (track: string) => Promise<string | undefined>;
+  /**
+   * Reads the sequence's tracks again, since a recompute can find new animals (UC-02 V16).
+   *
+   * @returns Whether the core gave the tracks.
+   */
+  readonly readTracks: () => Promise<boolean>;
 }
 
 /**
@@ -102,6 +108,11 @@ export function useShownSequence(
     undefined,
   );
   const kept: Kept = state.id === id ? state : { id, removed: NONE_REMOVED };
+  // The sequence on the canvas, for an answer that arrives after she moved on.
+  const onCanvas = useRef(id);
+  useEffect(() => {
+    onCanvas.current = id;
+  }, [id]);
 
   useEffect(() => {
     if (id === undefined || sequence === null) {
@@ -211,6 +222,25 @@ export function useShownSequence(
     };
   }, [sequence, kept.updated, kept.removed]);
 
+  const readTracks = useCallback(async (): Promise<boolean> => {
+    if (id === undefined || sequence === null) {
+      return false;
+    }
+    const tracks = await api.call('/annotation/list_tracks', { annotator, sequence: id });
+    if (tracks.outcome !== CallOutcome.Done) {
+      return false;
+    }
+    // A late answer about a sequence that she left would replace what the hook keeps of the
+    // next one, its preparation included.
+    if (onCanvas.current === id) {
+      setState((earlier) => {
+        const mine: Kept = earlier.id === id ? earlier : { id, removed: NONE_REMOVED };
+        return { ...mine, updated: { ...(mine.updated ?? sequence), tracks: tracks.answer } };
+      });
+    }
+    return true;
+  }, [api, annotator, id, sequence]);
+
   const removeAnimal = async (track: string): Promise<string | undefined> => {
     if (id === undefined) {
       return undefined;
@@ -260,5 +290,6 @@ export function useShownSequence(
     // Until the core has said how far the stages are, it may hold proposals that nobody read.
     behind: preparing || kept.progress === undefined || kept.tracksOnly === true,
     removeAnimal,
+    readTracks,
   };
 }

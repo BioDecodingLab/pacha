@@ -7,10 +7,11 @@
  * Nothing here is chosen for her: two models that disagree show both values, neither as the
  * default (UC-02 E6). A field that is Done shows as done and takes no proposal (UC-02 step 2).
  * The screen records an acceptance through accept_proposals and then writes the values into her
- * draft, which the saved answer carries with the model that made each one.
+ * draft, which the saved answer carries with the model that made each one. A list on the card
+ * says of each result of a recompute how it was made (UC-02 V16.2).
  */
 
-import type { ReactNode } from 'react';
+import { type ReactNode, useId } from 'react';
 
 import { Button, ButtonVariant } from '../../components/Button.tsx';
 import { CardHeader } from '../../components/CardHeader.tsx';
@@ -40,6 +41,7 @@ import {
   modelNumbers,
   keepingHers,
   openCells,
+  opposesModels,
   type ProposalAcceptance,
   type ProposalCell,
   proposalCells,
@@ -50,8 +52,9 @@ import {
   waitingFields,
   waitsForSpecies,
 } from './proposals.ts';
-import { PROPOSAL_TEXTS } from './proposal-texts.ts';
+import { PROPOSAL_TEXTS, RECOMPUTE_TEXTS } from './proposal-texts.ts';
 import { countOfSpecies, type RaisedCounts } from './raised-counts.ts';
+import { lineKey, noteOf, type RecomputedProposal } from './recompute.ts';
 import { SAVE_TEXTS } from './texts.ts';
 
 import './proposals.css';
@@ -84,6 +87,8 @@ export interface ProposalsCardProps {
   readonly onRemove: (track: string) => void;
   /** Takes her to the control that answers a field of an animal. */
   readonly onChoose: (track: string, field: string) => void;
+  /** The results of her recomputes, each listed with how it was made (UC-02 V16). */
+  readonly made?: readonly RecomputedProposal[] | undefined;
 }
 
 /**
@@ -93,13 +98,25 @@ export interface ProposalsCardProps {
  * @returns The card.
  */
 export function ProposalsCard(props: ProposalsCardProps): ReactNode {
-  const { tracks, proposals, fields, statuses, draft, busy, problem, onAccept } = props;
+  const { tracks, proposals, fields, statuses, draft, busy, problem, onAccept, made = [] } = props;
   const cells = proposalCells(proposals);
   // What she may take now; the card still shows every cell, with its reason where it is closed.
   const open = openCells(cells, fields, statuses, draft);
   const rows = proposalFields(fields);
-  const disagrees = hasDisagreement(cells, fields, statuses);
   const animals = tracks.filter(isAnimal).map((track) => track.track);
+  let heading: { readonly title: string; readonly subtitle: string } = PROPOSAL_TEXTS;
+  if (hasDisagreement(cells, fields, statuses)) {
+    const words = opposesModels(cells, fields, statuses)
+      ? {
+          title: PROPOSAL_TEXTS.disagreementTitle,
+          subtitle: PROPOSAL_TEXTS.disagreementSubtitle,
+        }
+      : { title: PROPOSAL_TEXTS.oneModelTitle, subtitle: PROPOSAL_TEXTS.oneModelSubtitle };
+    heading = {
+      title: words.title,
+      subtitle: withWaiting(words.subtitle, waitingFields(fields, statuses, draft, cells, animals)),
+    };
+  }
   const numbers = modelNumbers(proposals);
   const count = (acceptance: ProposalAcceptance): number =>
     fieldsFilled(keepingHers(takenBy(acceptance, open, fields), draft, fields));
@@ -129,12 +146,8 @@ export function ProposalsCard(props: ProposalsCardProps): ReactNode {
       data-guide="proposals"
     >
       <CardHeader
-        title={disagrees ? PROPOSAL_TEXTS.disagreementTitle : PROPOSAL_TEXTS.title}
-        subtitle={
-          disagrees
-            ? disagreementSubtitle(waitingFields(fields, statuses, draft, cells, animals))
-            : PROPOSAL_TEXTS.subtitle
-        }
+        title={heading.title}
+        subtitle={heading.subtitle}
         icon={<Glyph name="sparkle" />}
         iconTone={TileTone.Violet}
       />
@@ -182,6 +195,7 @@ export function ProposalsCard(props: ProposalsCardProps): ReactNode {
           {problem}
         </p>
       )}
+      {made.length === 0 ? null : <RecomputedList tracks={tracks} fields={fields} made={made} />}
       {tracks.map((track, at) =>
         isAnimal(track) ? (
           <AnimalBlock
@@ -210,10 +224,10 @@ export function ProposalsCard(props: ProposalsCardProps): ReactNode {
 }
 
 // Frame 47:3005 says under its title which fields wait for her species.
-function disagreementSubtitle(waiting: readonly FieldToAnswer[]): string {
+function withWaiting(subtitle: string, waiting: readonly FieldToAnswer[]): string {
   return waiting.length === 0
-    ? PROPOSAL_TEXTS.disagreementSubtitle
-    : `${PROPOSAL_TEXTS.disagreementSubtitle} ${PROPOSAL_TEXTS.waitFor(waiting.map(fieldName))}`;
+    ? subtitle
+    : `${subtitle} ${PROPOSAL_TEXTS.waitFor(waiting.map(fieldName))}`;
 }
 
 // The note of frame 182:16785: how many of each species her tracks give, or the count she raised.
@@ -334,6 +348,59 @@ function AnimalBlock({
         ))}
       </dl>
     </div>
+  );
+}
+
+// Each result of her recomputes says here how it was made, also where no row offers its value:
+// the batch may not ask its field, the usual run may name the value, the field may be Done, or
+// the track may follow a person or a vehicle (UC-02 V16.2).
+function RecomputedList({
+  tracks,
+  fields,
+  made,
+}: {
+  readonly tracks: readonly TrackView[];
+  readonly fields: readonly FieldToAnswer[];
+  readonly made: readonly RecomputedProposal[];
+}): ReactNode {
+  const title = useId();
+  return (
+    <div className="proposals__animal">
+      <h3 className="proposals__name" id={title}>
+        {RECOMPUTE_TEXTS.listTitle}
+      </h3>
+      <ul className="proposals__made" aria-labelledby={title}>
+        {tracks.flatMap((track, at) =>
+          made
+            .filter((one) => one.proposal.track === track.track)
+            .map((one) => (
+              <li key={lineKey(one)}>
+                <span>{resultOf(one, track, at, fields)}</span>
+                <span className="proposals__recomputed">{noteOf(one)}</span>
+              </li>
+            )),
+        )}
+      </ul>
+    </div>
+  );
+}
+
+// A recompute runs the detector alone (recompute_proposals Q3), so a field that the batch does
+// not ask is the detector's «Tipo de observación», whose value is what the track follows.
+function resultOf(
+  { proposal }: RecomputedProposal,
+  track: TrackView,
+  at: number,
+  fields: readonly FieldToAnswer[],
+): string {
+  const field = fields.find((candidate) => candidate.field === proposal.field);
+  return RECOMPUTE_TEXTS.made(
+    trackName(track, at),
+    field === undefined ? RECOMPUTE_TEXTS.typeField : fieldName(field),
+    field === undefined
+      ? ANSWER_TEXTS.kindName(track.observation_type).toLocaleLowerCase('es')
+      : nameOfValue(field, proposal.value),
+    PROPOSAL_TEXTS.percent(proposal.probability),
   );
 }
 

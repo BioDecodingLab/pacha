@@ -817,7 +817,18 @@ describe('the dialog «Atajos de teclado» lists the keys of the screen (UC-02, 
 
       const dialog = await screen.findByRole('dialog', { name: SHORTCUT_TEXTS.title });
       const keys = [...dialog.querySelectorAll('dt')].map((one) => one.textContent);
-      expect(keys).toEqual(['+ y −', SHORTCUT_TEXTS.space, 'Z', 'C', '1 … 9', '/', 'D', 'B', 'A']);
+      expect(keys).toEqual([
+        '+ y −',
+        SHORTCUT_TEXTS.space,
+        'Z',
+        'C',
+        'R',
+        '1 … 9',
+        '/',
+        'D',
+        'B',
+        'A',
+      ]);
       expect(dialog).toHaveAccessibleDescription(SHORTCUT_TEXTS.subtitle);
       expect(within(dialog).getByText(SHORTCUT_TEXTS.keys.done)).toBeVisible();
       await userEvent.click(
@@ -845,6 +856,7 @@ describe('the dialog «Atajos de teclado» lists the keys of the screen (UC-02, 
         SHORTCUT_TEXTS.space,
         'Z',
         'C',
+        'R',
         '1 … 9',
         '/',
         'D',

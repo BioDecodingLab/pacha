@@ -9,7 +9,7 @@
 
 import { FOOTER_KEYS } from './SequenceFooter.tsx';
 import { SHORTCUT_TEXTS } from './texts.ts';
-import { BRIGHTNESS_KEY, MAGNIFIER_KEY } from './ViewTools.tsx';
+import { BRIGHTNESS_KEY, MAGNIFIER_KEY, RECOMPUTE_KEY } from './ViewTools.tsx';
 
 /** One row of the dialog: the keys as the frame writes them, and what they do. */
 export interface ShortcutRow {
@@ -40,6 +40,11 @@ export const SHORTCUT_ROWS: readonly ShortcutRow[] = [
     keys: BRIGHTNESS_KEY.toUpperCase(),
     text: SHORTCUT_TEXTS.keys.brightness,
     controls: [BRIGHTNESS_KEY.toUpperCase()],
+  },
+  {
+    keys: RECOMPUTE_KEY.toUpperCase(),
+    text: SHORTCUT_TEXTS.keys.recompute,
+    controls: [RECOMPUTE_KEY.toUpperCase()],
   },
   { keys: '1 … 9', text: SHORTCUT_TEXTS.keys.species, controls: ['1', '9'] },
   { keys: '/', text: SHORTCUT_TEXTS.keys.search, controls: ['/'] },
