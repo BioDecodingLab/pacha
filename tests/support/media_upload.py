@@ -31,6 +31,7 @@ from pacha.shared_kernel.work import (
     WorkApart,
 )
 from pacha.synchronisation.card_changes import ChangedCards
+from pacha.synchronisation.failed_uploads import FailedUploads, FailureReports
 from pacha.synchronisation.media_upload import (
     CardUploads,
     FileDigests,
@@ -39,7 +40,7 @@ from pacha.synchronisation.media_upload import (
     UploadParts,
     UploadTasks,
 )
-from pacha.synchronisation.ports import CloudStore, HashKind, ProviderHashes
+from pacha.synchronisation.ports import CloudStore, CloudStoreError, HashKind, ProviderHashes
 from pacha.synchronisation.transfer_restarts import PHOTO_TRANSFER
 from tests.support.clock import START, FakeClock
 from tests.support.synchronisation import FakeCloudStore
@@ -139,12 +140,19 @@ class StoreHashes(ProviderHashes):
         store: The fake store whose files it hashes.
         kinds: The hashes the storage computes, such as QuickXorHash alone for OneDrive.
         wrong: The paths whose hash the storage reports wrong, as for a file damaged on the way.
+        wrong_times: How many more checks right after an upload report each path's hash wrong.
+        checked: Each path whose hash was asked for right after its upload, in order.
+        checks_before_cut: How many such checks the storage still answers before the connection
+            drops; None for a connection that holds.
     """
 
     store: FakeCloudStore
     kinds: frozenset[HashKind] = frozenset(HashKind)
     wrong: set[str] = field(default_factory=set)
     listed: list[str] = field(default_factory=list)
+    wrong_times: dict[str, int] = field(default_factory=dict)
+    checked: list[str] = field(default_factory=list)
+    checks_before_cut: int | None = None
 
     def offered(self, folder: str) -> frozenset[HashKind]:
         """Name the hashes the storage computes."""
@@ -155,14 +163,26 @@ class StoreHashes(ProviderHashes):
         """Give one hash of every file under a folder, and note the folder listed."""
         self.listed.append(folder)
         found = (path for path in self.store.files if path.startswith(f"{folder}/"))
-        return {path: hashed for path in found if (hashed := self.hash_of(path, kind))}
+        return {path: hashed for path in found if (hashed := self._reported(path, kind))}
 
     def hash_of(self, path: str, kind: HashKind) -> str | None:
-        """Give one hash of a file, wrong for the paths in ``wrong``."""
+        """Give one hash of a file, as the check right after its upload asks for it."""
+        self.checked.append(path)
+        if self.checks_before_cut is not None:
+            if self.checks_before_cut == 0:
+                message = "the connection dropped before the storage gave the hash"
+                raise CloudStoreError(message)
+            self.checks_before_cut -= 1
+        reported = self._reported(path, kind)
+        if self.wrong_times.get(path):
+            self.wrong_times[path] -= 1
+        return reported
+
+    def _reported(self, path: str, kind: HashKind) -> str | None:
         content = self.store.files.get(path)
         if content is None:
             return None
-        if path in self.wrong:
+        if path in self.wrong or self.wrong_times.get(path):
             content += b"damaged"
         return FileDigests.of(content).hex_of(kind)
 
@@ -270,6 +290,14 @@ class UploadWork(BackgroundWork):
         """Tell whether a task stopped after a cancel or was dismissed, as the shell lists it."""
         found = next((kept for kept in self.tasks if kept.task == task), None)
         return found is not None and (found.dismissed or found.state == "stopped")
+
+    def is_failed(self, task: TaskId) -> bool:
+        """Tell whether a task failed, which it no longer shows once a test retried it."""
+        return any(kept.task == task and kept.state == "failed" for kept in self.tasks)
+
+    def retry(self, task: UploadTask) -> None:
+        """Run a failed task again, as the shell's list does when its person retries it."""
+        task.state = "running"
 
     def _report(self, task: UploadTask) -> _Report:
         first = task is self.tasks[0]
@@ -408,6 +436,21 @@ class CardRecords(CardUploads):
             self.held.append(card in tasks.cancelled())
 
 
+@dataclass
+class KeptFailureReports(FailureReports):
+    """Keeps each file that the upload reported as failed, in the order reported.
+
+    Attributes:
+        written: Each file's author, path and medium.
+    """
+
+    written: list[tuple[PersonId, str, MediaId | None]] = field(default_factory=list)
+
+    def write(self, author: PersonId, path: str, medium: MediaId | None) -> None:
+        """Keep the file, its author and its medium."""
+        self.written.append((author, path, medium))
+
+
 def note_cards(own: OwnFile, media: FakeMediaFiles) -> None:
     """Note each card of the fake's files, as Media's record of a card file would.
 
@@ -430,6 +473,7 @@ def upload_over(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # A tes
     shared_copy_of: Callable[[bytes], bytes | None] = lambda _content: None,
     apart: WorkApart | None = None,
     records: CardUploads | None = None,
+    reports: FailureReports | None = None,
 ) -> MediaUpload:
     """Make the upload over fakes and the module's own file, with every card of the fake noted.
 
@@ -442,6 +486,7 @@ def upload_over(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # A tes
         shared_copy_of: The writer of a GPS photo's copy without tags.
         apart: Where the files go up; on the test's thread, step by step, by default.
         records: Writes each card's ``CardUpload`` record; a fake that keeps them by default.
+        reports: Writes the record of each file that PACHA stops sending; a fake by default.
 
     Returns:
         The upload.
@@ -460,6 +505,7 @@ def upload_over(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # A tes
         work=work,
         clock=FakeClock(),
         records=CardRecords() if records is None else records,
+        failures=FailedUploads(own, KeptFailureReports() if reports is None else reports),
     )
 
 

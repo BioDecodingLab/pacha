@@ -38,7 +38,9 @@ from pacha.synchronisation.bundles import (
     Bundling,
 )
 from pacha.synchronisation.clock_rule import ClockErrorCheck, ClockReminder
+from pacha.synchronisation.coordinator_days import CoordinatorDays
 from pacha.synchronisation.domain import COORDINATORS_FOLDER, SHARED_FOLDER, THIRD_FOLDER
+from pacha.synchronisation.erased_person_files import ErasedPersonFiles
 from pacha.synchronisation.exchange import Exchange
 from pacha.synchronisation.exchange_parts import FolderPlan, SigningKeys, ThisComputer
 from pacha.synchronisation.exchange_store import (
@@ -46,6 +48,7 @@ from pacha.synchronisation.exchange_store import (
     ExchangeStore,
     OwnWaitingRecords,
 )
+from pacha.synchronisation.failed_uploads import FailedUploads, OutboxFailureReports
 from pacha.synchronisation.file_findings import FileFindings
 from pacha.synchronisation.incoming import Incoming
 from pacha.synchronisation.key_trust import ChainHolders, TrustedKeys
@@ -716,6 +719,16 @@ class FoundedExchange(ExchangeRun):
             shared=SharedFolderWatch(
                 parts.own, cloud=services.cloud, folders=services.folders, clock=parts.clock
             ),
+            days=CoordinatorDays(
+                own=parts.own,
+                folders=services.folders,
+                outbox=parts.outbox,
+                bus=parts.bus,
+                maker=RecordMaker(parts.clock, computer.key),
+                clock=parts.clock,
+                notices=parts.notices,
+            ),
+            erased=self._erased_person_files(),
         ).run(member, trigger, scope)
         if carries_media(scope, store.last_outcome(computer.key)):
             self._upload_media(member, computer)
@@ -775,9 +788,16 @@ class FoundedExchange(ExchangeRun):
                 bus=parts.bus,
                 maker=RecordMaker(parts.clock, computer.key),
                 clock=parts.clock,
+                failures=self._failed_uploads(computer),
                 notices=parts.notices,
             )
         )
+
+    def _failed_uploads(self, computer: ThisComputer) -> FailedUploads:
+        """Give the counts of failed checks, which the media and the bundles share (E29)."""
+        parts = self._parts
+        maker = RecordMaker(parts.clock, computer.key)
+        return FailedUploads(parts.own, OutboxFailureReports(maker, parts.outbox, parts.bus))
 
     def _this_computer(self) -> ThisComputer:
         """Give this computer's key in its organisation, which every act on the store needs.
@@ -810,6 +830,15 @@ class FoundedExchange(ExchangeRun):
             maker=RecordMaker(parts.clock, computer.key),
             clock=parts.clock,
         )
+
+    def _erased_person_files(self) -> ErasedPersonFiles | None:
+        """Give the removal of erased person files, or None while the kept root is unknown."""
+        parts = self._parts
+        root = None if parts.services.kept is None else parts.services.kept.last()
+        if root is None:
+            return None
+        folders = {kind: folder.folder for kind, folder in folders_in(root).items()}
+        return ErasedPersonFiles(parts.own, parts.services.cloud, folders, parts.clock)
 
     def _third_folder(self) -> ThirdFolderMaker | None:
         """Give the making of the third folder in the kept root, or None while the root is unknown.
@@ -913,6 +942,7 @@ class FoundedExchange(ExchangeRun):
             records=OutboxCardUploads(
                 RecordMaker(parts.clock, computer.key), parts.outbox, parts.bus
             ),
+            failures=self._failed_uploads(computer),
         ).upload_waiting(member)
 
 

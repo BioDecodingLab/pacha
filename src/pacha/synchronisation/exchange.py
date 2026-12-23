@@ -67,6 +67,8 @@ from pacha.synchronisation.arrival_check import FormatReaders
 from pacha.synchronisation.blankings import Blankings
 from pacha.synchronisation.bundles import Bundling
 from pacha.synchronisation.clock_rule import ClockReminder
+from pacha.synchronisation.coordinator_days import CoordinatorDays
+from pacha.synchronisation.erased_person_files import ErasedPersonFiles
 from pacha.synchronisation.errors import KeyFilesNotRemembered
 from pacha.synchronisation.exchange_parts import FolderPlan, SignerSource, ThisComputer
 from pacha.synchronisation.exchange_store import (
@@ -145,6 +147,8 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         blankings: Blankings | None = None,
         reminder: ClockReminder | None = None,
         shared: SharedFolderWatch | None = None,
+        days: CoordinatorDays | None = None,
+        erased: ErasedPersonFiles | None = None,
     ) -> None:
         """Set the exchange over its two halves and the services it shares with them.
 
@@ -183,6 +187,9 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
                 is off after it (UC-10 E19.2); None checks no time here and reminds nobody.
             shared: The watch over the storage's refusal of the shared folder; None asks for no
                 refusal (D-769).
+            days: The daily sign of life of the coordinators' computers; None signs no day and
+                tells of no silence (UC-10 E28).
+            erased: The removal of erased person files; None removes none (UC-36 E7).
         """
         self._computer = computer
         self._store = store
@@ -212,6 +219,8 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         self._mover = mover
         self._reminder = reminder
         self._shared = shared
+        self._days = days
+        self._erased = erased
 
     def run(
         self, member: PersonId, trigger: SynchronisationTrigger, scope: SynchronisationScope
@@ -269,6 +278,8 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
             # the folder that holds it (UC-43 V5.2, D-955).
             if self._third is not None:
                 _make_third_folder(self._third)
+            if self._days is not None:
+                self._days.sign(member)
             # What the drop received reaches the modules only after this send, so no act may trust
             # yet that this computer knows every restriction (QA-0).
             self._send(trigger, started, tally, None if tally.received.files else before)
@@ -310,7 +321,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         if self._room is not None:
             self._room.settle(outcome, member)
             outcome, reason = self._room.ended(outcome, reason)
-        self._tell_what_it_found(member)
+        self._tell_what_it_found(member, outcome)
         # The check follows the records too, for the same reason, and it runs after a failed
         # exchange as well, since an extra access must leave at once (D-877).
         if self._access is not None:
@@ -326,7 +337,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
             ended=(outcome, reason),
         )
 
-    def _tell_what_it_found(self, member: PersonId) -> None:
+    def _tell_what_it_found(self, member: PersonId, outcome: ExchangeOutcome) -> None:
         # The findings follow the records of this exchange, since a role granted or removed in
         # them decides who is a coordinator in force and hears of the files (D-591). The reminder
         # of the clock goes to every person, whatever her role (UC-10 E19.2). It follows the
@@ -337,6 +348,12 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
             self._witnessing.tell(member)
         if self._reminder is not None:
             self._reminder.tell(member)
+        # Only a completed exchange tells of three silent days (UC-10 E28). A computer that was
+        # offline itself cannot tell whether a coordinator's was. Nor can a computer whose store
+        # counts as full: the daily record of a coordinator's computer waits until the store has
+        # room again, since the reserve takes security and privacy acts alone (E3.1).
+        if self._days is not None and outcome is ExchangeOutcome.COMPLETED:
+            self._days.tell(member)
 
     def remove_misplaced_copy(
         self, coordinator: PersonId, misplaced_copy: RecordFileRef, found_in: FolderKind
@@ -556,7 +573,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         tally: _Tally,
         ended: tuple[ExchangeOutcome, str | None],
     ) -> tuple[ExchangeOutcome, str | None]:
-        """Remove the misplaced copies found, then send their records in this same exchange.
+        """Remove the erased person files and the misplaced copies found, then send the records.
 
         The removal is an urgent act, so its record leaves at once, whatever started the
         exchange. While only the reserve is left, the record still goes up into it (UC-10 E3.1,
@@ -564,7 +581,15 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         in the outbox for the next exchange. A deletion that fails leaves the outcome as the
         exchange's writes left it, since the outcome sets the store's state of writes, which
         the enforcement point reads (UC-10 E3.1, D-594).
+
+        A person file leaves in the same step, once the note of its erasure counts. The note
+        already travelled, so the removal sends no record (UC-36 E7, D-884).
         """
+        # The removal lists two folders, and rclone may try a listing of an unreachable store for
+        # minutes while the window waits. An exchange that found no connection therefore leaves
+        # the person files to the next one that reaches the store (UC-10 V1.2, D-379).
+        if self._erased is not None and ended[0] is not ExchangeOutcome.UNREACHABLE:
+            self._erased.remove(member)
         if self._copies is None or not self._copies.remove_found(member):
             return ended
         return self._send_again(started, tally, ended)

@@ -35,6 +35,10 @@ WRITTEN_AS: Final[Mapping[str, tuple[str, ...]]] = MappingProxyType(
         "BroughtPhoto": ("ReferencePhoto",),
         "CameraForCoordinators": ("Camera",),
         "ContributorForCoordinators": ("Contributor",),
+        # A coordinator's computer signs its day at an exchange, and no contract writes the record.
+        # It keeps the writers of the copy removal, so it counts only from a coordinator in force:
+        # a member's record must not end the notice that none synchronised (D-190, D-908).
+        "CoordinatorDay": ("MisplacedCopyRemoval",),
         "DatasetVersionRemoval": ("DatasetVersion removal",),
         "DeploymentForCoordinators": ("Deployment",),
         "DiscardedCard": ("Card",),
@@ -78,6 +82,9 @@ WRITTEN_AS: Final[Mapping[str, tuple[str, ...]]] = MappingProxyType(
         "StationForCoordinators": ("Station",),
         "SurveyForCoordinators": ("Survey",),
         "TrainingRunRemoval": ("TrainingRun removal",),
+        # The computer of any member may stop sending a file that failed its check, and no contract
+        # writes that record. It keeps the writers of the upload's own record (D-190, D-971).
+        "UploadFailure": ("CardUpload",),
         "VisitRemoval": ("Visit",),
     }
 )

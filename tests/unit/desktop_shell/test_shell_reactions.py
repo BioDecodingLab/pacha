@@ -688,3 +688,24 @@ def test_an_access_removal_tells_each_coordinator_but_its_author_what_left(
             '"removed":true}],"sharing_turned_off":["SharedFolder"]}'
         )
         assert _told(shell) == {_to(COORDINATOR_TWO, NoticeKind.FOLDER_ACCESS, text=text)}
+
+
+def test_a_stopped_upload_tells_its_author_and_every_coordinator_once_which_file_failed(
+    tmp_path: Path,
+) -> None:
+    body = {"path": "CAM03_R1/DCIM/05150001.JPG", "medium": str(MEDIUM)}
+    failure = act("UploadFailure", ANNOTATOR, 1, **body)
+    refused = tmp_path / "refused"
+    refused.mkdir()
+    with shell_in(refused) as shell:
+        _arrive(shell, FakeAudience(), failure, verdict=Verdict.NOT_COUNTED)
+        told_when_refused = {kind for _, kind, *_ in _told(shell)}
+    with shell_in(tmp_path) as shell:
+        _arrive(shell, FakeAudience(), failure, failure)
+
+        text = f'{{"medium":"{MEDIUM}","path":"CAM03_R1/DCIM/05150001.JPG"}}'
+        assert NoticeKind.UPLOAD_FAILED.value not in told_when_refused
+        assert _told(shell) == {
+            _to(person, NoticeKind.UPLOAD_FAILED, text=text)
+            for person in (ANNOTATOR, COORDINATOR_ONE, COORDINATOR_TWO)
+        }

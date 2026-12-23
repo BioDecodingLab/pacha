@@ -456,7 +456,7 @@ At the end, each member's computer must give the same digest as the founder's fo
 | --- | --- | --- |
 | Every module | `arrived` of `subscriber_checkpoint` | The column counts the records that arrived. Only a coordinator's computer receives those of the coordinators' folder ([D-354](decisions.md#privacy-and-storage)). |
 | Annotation | `last_batch_size` | A coordinator's computer keeps the size that the coordinator used last ([D-498](decisions.md#phase-2-requirements-september-to-november-2026)). |
-| Synchronisation and membership | `clock_error`, `exchange_log`, `listing_mark`, `received_file`, `store_room`, `uploaded_medium` | Each computer measures its own clock and notes its own exchanges, listings, downloads, store counts and uploads. |
+| Synchronisation and membership | `clock_error`, `exchange_log`, `listing_mark`, `received_file`, `store_room`, `uploaded_medium`, `failed_upload` | Each computer measures its own clock and notes its own exchanges, listings, downloads, store counts, uploads and failed checks. |
 | Synchronisation and membership | The rows of `listed_item`, `record` and `refused_act` that came through the coordinators' folder | Only a coordinator's computer reads that folder ([D-354](decisions.md#privacy-and-storage)). |
 | Synchronisation and membership | `organisation_folder` | A computer that signs up keeps the founder's first key there ([UC-44](use-cases/UC-44.md)). |
 | Synchronisation and membership | `full_name` and `contact` of `person` | No record carries them, so they stay where a person typed them ([D-770](decisions.md#phase-2-requirements-september-to-november-2026)). |

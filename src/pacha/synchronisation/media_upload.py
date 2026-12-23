@@ -21,7 +21,9 @@ After each write, PACHA compares the file's digest with the hash that the storag
 SHA-256, SHA-1 or MD5 on Google Drive, QuickXorHash on OneDrive (D-584). Only a file whose
 every copy matches is noted as uploaded, in the module's own file. An upload that stops halfway
 therefore resumes at the next exchange, and a file that already lies in the store with the
-right hash is noted without a second write.
+right hash is noted without a second write. A file that fails its check three times goes up no
+more until the card's upload starts again (``failed_uploads``; UC-10 E29). The person's retry or
+restart starts it again, and so does an update of PACHA that emptied the list.
 
 Once every medium that the person imported of a card is noted, the upload writes a
 ``CardUpload`` record, which the next record file carries (UC-10 V3.2). A coordinator's computer
@@ -36,7 +38,7 @@ import threading
 from collections.abc import Callable, Collection, Iterable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass, field
-from enum import StrEnum
+from enum import Enum, StrEnum, auto
 from functools import partial
 from typing import Final, Protocol, Self
 from uuid import UUID
@@ -53,6 +55,7 @@ from pacha.shared_kernel.views import CardFiles, MediumFile
 from pacha.shared_kernel.work import BackgroundWork, TaskProgress, ThreadApart, WorkApart
 from pacha.synchronisation.card_changes import ChangedCards
 from pacha.synchronisation.domain import CardUpload
+from pacha.synchronisation.failed_uploads import FailedUploads
 from pacha.synchronisation.ports import (
     CloudStore,
     CloudStoreError,
@@ -245,7 +248,7 @@ class UploadTaskState(StrEnum):
     """Its files go up, or PACHA stopped first; the next run goes on with the same task."""
 
     FAILED = "Failed"
-    """The store stopped answering or a file failed its check; the next run goes on with it."""
+    """The store stopped answering or a file failed; the next run sends the files that may go up."""
 
     CANCELLED = "Cancelled"
     """The person cancelled it, so its files wait for her restart (UC-50 V1.2, V5; D-575)."""
@@ -366,6 +369,17 @@ class UploadTasks:
         ).fetchall()
         return {CardId(UUID(str(card))) for (card,) in rows}
 
+    def failed(self) -> dict[CardId, TaskId]:
+        """Give the cards whose upload ended as failed, each with its task.
+
+        Returns:
+            The cards. The list shows such a task as failed until its person retries it.
+        """
+        rows = self._own.connection.execute(
+            "SELECT card, task FROM upload_task WHERE state = ?", (UploadTaskState.FAILED.value,)
+        ).fetchall()
+        return {CardId(UUID(str(card))): TaskId(UUID(str(task))) for card, task in rows}
+
     def restarted(self) -> set[CardId]:
         """Give the cards whose person started their cancelled or dismissed upload again.
 
@@ -478,19 +492,21 @@ class _Card:  # pylint: disable=too-many-instance-attributes  # One field per co
     field changes only on the core's thread. ``read_with`` is the record that named the card
     when the run read it, so a later record keeps the card for the next run. ``media`` holds
     every medium of the card that the person imported, so a file that this computer lacks
-    still holds the card's record back.
+    still holds the card's record back. ``files`` gives each file the tries it has left, and
+    ``stopped`` holds the files that PACHA sends no more (UC-10 E29).
     """
 
     card: CardId
-    files: tuple[MediumFile, ...]
+    files: Mapping[MediumFile, int]
     read_with: RecordId
     media: tuple[MediaId, ...]
+    stopped: list[MediumFile]
     restarted: bool = False
     cancelled: threading.Event = field(default_factory=threading.Event)
     progress: TaskProgress | None = None
     done_before: int = 0
     matched: int = 0
-    unmatched: int = 0
+    kept_back: int = 0
 
 
 class MediaUpload:  # pylint: disable=too-many-instance-attributes  # One field per service it uses.
@@ -507,6 +523,7 @@ class MediaUpload:  # pylint: disable=too-many-instance-attributes  # One field 
         work: BackgroundWork,
         clock: TrustedClock,
         records: CardUploads,
+        failures: FailedUploads,
     ) -> None:
         """Set the upload over its services.
 
@@ -521,6 +538,7 @@ class MediaUpload:  # pylint: disable=too-many-instance-attributes  # One field 
             clock: The trusted clock (D-371).
             records: Writes the record of each card whose imported media all lie in the store
                 (UC-10 V3.2).
+            failures: Counts each file's failed checks and stops a file at the third (E29).
         """
         self._parts = parts
         self._cloud = cloud
@@ -532,6 +550,7 @@ class MediaUpload:  # pylint: disable=too-many-instance-attributes  # One field 
         self._work = work
         self._clock = clock
         self._records = records
+        self._failures = failures
 
     def upload_waiting(self, person: PersonId) -> bool:
         """Start uploading each card's waiting files, one card after the other, apart.
@@ -570,6 +589,7 @@ class MediaUpload:  # pylint: disable=too-many-instance-attributes  # One field 
         to_read = noted.keys() - held
         if not to_read:
             return []
+        started_again = restarted | self._retried()
         cards: list[_Card] = []
         for finished in self._parts.media.finished_cards(person, to_read):
             media = tuple(medium.medium for medium in finished.files)
@@ -580,12 +600,27 @@ class MediaUpload:  # pylint: disable=too-many-instance-attributes  # One field 
                 if self._uploaded.all_uploaded(media):
                     self._records.write(finished.card, person)
                 continue
-            files = self._waiting_files(finished.files)
+            if finished.card in started_again or self._tasks.task_of(finished.card) is None:
+                # Each stopped file of a card whose upload starts again gets three new tries
+                # (UC-50 E1.2, V2, V5). A card without a task never sent a file: any count under
+                # its paths comes from a discarded card of the same name.
+                self._failures.forget(medium.store_path for medium in finished.files)
+            files, stopped = self._waiting_files(finished.files)
             if files:
-                again = finished.card in restarted
                 cards.append(
-                    _Card(finished.card, files, noted[finished.card], media, restarted=again)
+                    _Card(
+                        finished.card,
+                        files,
+                        noted[finished.card],
+                        media,
+                        stopped,
+                        restarted=finished.card in restarted,
+                    )
                 )
+                continue
+            if stopped:
+                # The card stays noted, so a later run finds her retry or her restart.
+                self._end_as_failed(finished.card, len(stopped))
                 continue
             self._end_if_up(person, finished.card, media)
             # Nothing of the card waits here, so the next exchange reads the card again only
@@ -607,6 +642,26 @@ class MediaUpload:  # pylint: disable=too-many-instance-attributes  # One field 
                 tasks[card] = kept
         return tasks
 
+    def _retried(self) -> set[CardId]:
+        # A retry writes no record and calls no module, so the upload learns of it from the list: a
+        # task that the upload ended as failed shows failed no more (UC-50 V2). A task that the
+        # list lost counts as retried too. An update of PACHA may empty the list, and nobody can
+        # retry the lost task, so its photos would stay on this computer for good (S2 of D-1061,
+        # QA-9). A dismissed task shows cancelled, and both callers hold its card before they ask.
+        failed = self._tasks.failed()
+        return {card for card, task in failed.items() if not self._work.is_failed(task)}
+
+    def _end_as_failed(self, card: CardId, stopped: int) -> None:
+        # PACHA's closing dropped the end of the run whose last file stopped, so the list still
+        # shows the task running. Without this end, the task would run for good and offer no
+        # retry (UC-50 E1.2). A task that already ended as failed needs nothing.
+        kept = self._tasks.task_of(card)
+        if kept is None or card in self._tasks.failed():
+            return
+        with suppress(LookupError):
+            self._work.resume(kept).fail(_failed_files(0, stopped))
+        self._tasks.keep(card, kept, UploadTaskState.FAILED)
+
     def _end_if_up(self, person: PersonId, card: CardId, media: tuple[MediaId, ...]) -> None:
         # A card that keeps its task while all its media lie in the store comes here in one of
         # two ways. PACHA's closing dropped the steps that its run handed back last, which the
@@ -624,15 +679,32 @@ class MediaUpload:  # pylint: disable=too-many-instance-attributes  # One field 
             self._work.resume(kept).finish()
         self._tasks.drop(card)
 
-    def _waiting_files(self, files: tuple[MediumFile, ...]) -> tuple[MediumFile, ...]:
+    def _waiting_files(
+        self, files: tuple[MediumFile, ...]
+    ) -> tuple[dict[MediumFile, int], list[MediumFile]]:
+        """Give a card's files not yet in the store.
+
+        Args:
+            files: The card's files.
+
+        Returns:
+            Each file that goes up, with the tries it has left, and the files that their third
+            failed check stopped (UC-10 E29).
+        """
         media = self._parts.media
         done = self._uploaded.uploaded_among(medium.medium for medium in files)
         waiting = [medium for medium in files if medium.medium not in done]
         # A computer that did not import the card has no folder for it, so one look at the
         # folder spares a look at each of the card's files.
         if not waiting or not media.holds_card_folder(waiting[0]):
-            return ()
-        return tuple(medium for medium in waiting if media.holds_file(medium))
+            return {}, []
+        tries = {
+            medium: self._failures.tries_left(medium.store_path)
+            for medium in waiting
+            if media.holds_file(medium)
+        }
+        to_send = {medium: left for medium, left in tries.items() if left}
+        return to_send, [medium for medium, left in tries.items() if not left]
 
     # The following methods run on the upload's own thread: they read files and call the store.
 
@@ -640,20 +712,12 @@ class MediaUpload:  # pylint: disable=too-many-instance-attributes  # One field 
         card_in_hand: _Card | None = None
         try:
             kind = strongest_hash(self._hashes.offered(self._folders[FolderKind.SHARED_FOLDER]))
-            # PACHA's closing stops the run at the next file, in ``_stops``; the later cards'
+            # PACHA's closing stops the run at the next try, in ``_stops``; the later cards'
             # steps that it hands back meanwhile never run, since the closing drops them.
             for card in cards:
                 card_in_hand = card
                 apart.hand_back(partial(self._begin, person, card))
-                listed = _Listing(self._hashes, kind)
-                for medium in card.files:
-                    # A cancel or PACHA's closing takes effect between two files, so each file
-                    # is whole in the store and checked, or waits (UC-50 E2).
-                    if _stops(apart, card):
-                        break
-                    matched = self._upload_file(medium, kind, listed)
-                    apart.hand_back(partial(self._sent, card, medium, matched=matched))
-                else:
+                if self._send_files(person, card, kind, apart):
                     apart.hand_back(partial(self._ended, person, card))
         except CloudStoreError as error:
             if card_in_hand is None:
@@ -661,18 +725,42 @@ class MediaUpload:  # pylint: disable=too-many-instance-attributes  # One field 
             else:
                 apart.hand_back(partial(self._failed, card_in_hand, str(error)))
 
-    def _upload_file(self, medium: MediumFile, kind: HashKind | None, listed: "_Listing") -> bool:
-        """Place every copy of one medium in the store; True when each matches its hash."""
+    def _send_files(
+        self, person: PersonId, card: _Card, kind: HashKind | None, apart: ThreadApart
+    ) -> bool:
+        """Send each file of a card while it has a try left; False when the run stops before."""
+        listed = _Listing(self._hashes, kind)
+        for medium, tries in card.files.items():
+            for _ in range(tries):
+                # A cancel or PACHA's closing takes effect before a file or its next try, so each
+                # file is whole in the store and checked, or waits (UC-50 E2).
+                if _stops(apart, card):
+                    return False
+                result = self._upload_file(medium, kind, listed)
+                # Each result goes back at once, so a connection lost at the next try leaves
+                # this failure counted (UC-10 E29).
+                apart.hand_back(partial(self._sent, person, card, medium, result))
+                if result is not _Result.FAILED_CHECK:
+                    break
+        return True
+
+    def _upload_file(
+        self, medium: MediumFile, kind: HashKind | None, listed: "_Listing"
+    ) -> "_Result":
+        """Place every copy of one medium in the store, and tell whether each matches its hash."""
         content = self._parts.media.local_content(medium)
         if content is None:
-            return False
+            return _Result.KEPT_BACK
         digests = FileDigests.of(content)
         # A local copy that no longer has the import's fingerprint never goes up, since every
         # computer would then receive a damaged file (D-584).
         if digests.sha256.hex() != medium.fingerprint:
-            return False
+            return _Result.KEPT_BACK
         copies = self._copies_of(medium, content, digests)
-        return copies is not None and all(self._place(copy, kind, listed) for copy in copies)
+        if copies is None:
+            return _Result.KEPT_BACK
+        whole = all(self._place(copy, kind, listed) for copy in copies)
+        return _Result.MATCHED if whole else _Result.FAILED_CHECK
 
     def _copies_of(
         self, medium: MediumFile, content: bytes, digests: FileDigests
@@ -710,6 +798,7 @@ class MediaUpload:  # pylint: disable=too-many-instance-attributes  # One field 
         self._cloud.write_file(copy.path, copy.content)
         reported = None if kind is None else self._hashes.hash_of(copy.path, kind)
         if self._holds(copy, kind, reported):
+            listed.note(copy, reported)
             return True
         _LOG.warning("the store's hash of %s does not match the file sent", copy.path)
         return False
@@ -737,6 +826,16 @@ class MediaUpload:  # pylint: disable=too-many-instance-attributes  # One field 
             self._hold(card.card, kept)
             card.cancelled.set()
             return
+        # The stopped files belong to the card's upload too, so the list shows «5 of 6» for a card
+        # whose sixth photo waits for a retry (UC-10 E29, QA-9).
+        units = len(card.files) + len(card.stopped)
+        if card.stopped and card.card in self._retried():
+            # The person retried the task after this run read the card, and the run can no longer
+            # take the stopped files. They get their new tries now, so the next run sends them
+            # without a second retry (UC-50 V2).
+            self._failures.forget(medium.store_path for medium in card.stopped)
+            card.kept_back += len(card.stopped)
+            card.stopped.clear()
         progress: TaskProgress | None = None
         if kept is not None:
             # A task that the list no longer holds gives the card a task of its own again.
@@ -748,10 +847,10 @@ class MediaUpload:  # pylint: disable=too-many-instance-attributes  # One field 
                     self._work.resume(kept).stopped()
                 progress = self._work.resume(kept)
         if progress is None:
-            progress = self._work.start(TaskKind.UPLOAD, person, len(card.files))
+            progress = self._work.start(TaskKind.UPLOAD, person, units)
         else:
             card.done_before = progress.progress.units_done
-            progress.set_total(card.done_before + len(card.files))
+            progress.set_total(card.done_before + units)
         card.progress = progress
         self._tasks.keep(card.card, progress.task, UploadTaskState.RUNNING)
 
@@ -763,12 +862,17 @@ class MediaUpload:  # pylint: disable=too-many-instance-attributes  # One field 
         self._work.resume(task).stopped()
         self._tasks.keep(card, task, UploadTaskState.CANCELLED)
 
-    def _sent(self, card: _Card, medium: MediumFile, *, matched: bool) -> None:
-        if matched:
-            self._uploaded.note(medium.medium, self._clock.now())
-            card.matched += 1
-        else:
-            card.unmatched += 1
+    def _sent(self, person: PersonId, card: _Card, medium: MediumFile, result: "_Result") -> None:
+        match result:
+            case _Result.MATCHED:
+                self._uploaded.note(medium.medium, self._clock.now())
+                card.matched += 1
+            case _Result.KEPT_BACK:
+                card.kept_back += 1
+            case _Result.FAILED_CHECK:
+                self._failures.count(person, medium.store_path, medium.medium)
+                if not self._failures.tries_left(medium.store_path):
+                    card.stopped.append(medium)
         progress = card.progress
         # A file sent after a cancel is whole and checked, so its note stays, while the
         # stopped task counts nothing more.
@@ -784,13 +888,13 @@ class MediaUpload:  # pylint: disable=too-many-instance-attributes  # One field 
 
     def _ended(self, person: PersonId, card: _Card) -> None:
         progress = card.progress
-        if card.unmatched:
-            # UC-10 E29's three tries and the coordinators' notice belong to a later task; until
-            # then the card's task fails and the next exchange goes on with it. The card's
-            # record waits for the file, as it waits after E29's third try (D-971). A task that
-            # the person cancelled meanwhile stays cancelled.
+        if card.kept_back or card.stopped:
+            # The card's record waits for the file, so no coordinator's computer looks for a
+            # medium that never came (UC-10 E29, E20.1; D-971). The next exchange tries a file
+            # whose local copy was damaged again, since the person may restore the copy. A task
+            # that the person cancelled meanwhile stays cancelled.
             if progress is not None:
-                progress.fail(_failed_check(card.unmatched))
+                progress.fail(_failed_files(card.kept_back, len(card.stopped)))
                 self._tasks.keep(card.card, progress.task, UploadTaskState.FAILED)
             return
         # A medium that this computer's local store lacks never went up, so it holds the record
@@ -816,15 +920,31 @@ class MediaUpload:  # pylint: disable=too-many-instance-attributes  # One field 
         self._tasks.keep(card.card, progress.task, UploadTaskState.FAILED)
 
 
-def _failed_check(count: int) -> str:
+class _Result(Enum):
+    """What became of one try to send a medium."""
+
+    MATCHED = auto()
+    FAILED_CHECK = auto()
+    # The local copy no longer has the fingerprint of the import, so it never went up (D-584).
+    KEPT_BACK = auto()
+
+
+def _failed_files(kept_back: int, stopped: int) -> str:
     """Write why a card's task failed, as the list of background work shows it (UC-50 V2)."""
-    if count == 1:
-        return "1 file failed its check and goes up again later"
-    return f"{count} files failed their check and go up again later"
+    reasons: list[str] = []
+    if kept_back == 1:
+        reasons.append("1 file failed its check and goes up again later")
+    elif kept_back:
+        reasons.append(f"{kept_back} files failed their check and go up again later")
+    if stopped == 1:
+        reasons.append("1 file failed its check three times and goes up no more")
+    elif stopped:
+        reasons.append(f"{stopped} files failed their check three times and go up no more")
+    return "; ".join(reasons)
 
 
 def _stops(apart: ThreadApart, card: _Card) -> bool:
-    """Tell whether the run stops before a card's next file: PACHA closes or she cancelled."""
+    """Tell whether the run stops before a card's next try: PACHA closes or she cancelled."""
     return apart.stopping or card.cancelled.is_set()
 
 
@@ -849,3 +969,11 @@ class _Listing:
                 copy.card_folder, self._kind
             )
         return self._folders[copy.card_folder].get(copy.path)
+
+    def note(self, copy: _Copy, reported: str | None) -> None:
+        """Keep the hash of a copy that passed its check, so the file's next try skips the copy.
+
+        A photo that carries GPS has two copies, and only the one that failed goes up again.
+        """
+        if reported is not None:
+            self._folders[copy.card_folder][copy.path] = reported

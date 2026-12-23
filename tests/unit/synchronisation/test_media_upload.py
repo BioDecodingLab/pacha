@@ -16,8 +16,10 @@ from pacha.local_api.core_thread import ThreadsApart
 from pacha.shared_kernel.enumerations import FolderKind, TaskKind, TaskState
 from pacha.shared_kernel.files import OwnFile
 from pacha.shared_kernel.identifiers import CardId, PersonId, RecordId, TaskId
+from pacha.shared_kernel.views import MediumFile
 from pacha.shared_kernel.work import BackgroundWork
 from pacha.synchronisation.card_changes import ChangedCards
+from pacha.synchronisation.failed_uploads import FailedUploads
 from pacha.synchronisation.media_upload import (
     UPLOAD_WORK,
     MediaUpload,
@@ -35,6 +37,7 @@ from tests.support.media_upload import (
     DeferredApart,
     FakeMediaFiles,
     InlineApart,
+    KeptFailureReports,
     StoreHashes,
     UploadWork,
     cloud_path,
@@ -48,12 +51,19 @@ from tests.support.synchronisation import FakeCloudStore
 SHARED = FolderKind.SHARED_FOLDER
 COORDINATORS = FolderKind.COORDINATORS_FOLDER
 PERSON = PersonId(uuid.UUID(int=7))
+_PHOTO = b"a photo whose tags hold the camera's place"
+_COPY = b"the photo without tags"
 
 
 @pytest.fixture
 def own(tmp_path: Path) -> Iterator[OwnFile]:
     with open_own_file(tmp_path) as opened:
         yield opened
+
+
+def _photo_with_gps() -> MediumFile:
+    card = CardId(uuid.uuid4())
+    return medium_file(card, "CAM03_R1/DCIM/05150001.JPG", _PHOTO, gps=True, shared=_COPY)
 
 
 def _card(media: FakeMediaFiles, label: str, count: int) -> list[bytes]:
@@ -117,31 +127,280 @@ def test_a_file_already_in_the_store_with_its_hash_is_noted_without_a_write(own:
 
 
 @pytest.mark.parametrize("kind", list(HashKind))
-def test_a_file_whose_reported_hash_differs_is_not_noted_and_goes_up_again(
+def test_a_file_that_fails_its_check_goes_up_again_in_the_same_run(
     own: OwnFile, kind: HashKind
+) -> None:
+    media, cloud, reports = FakeMediaFiles(), FakeCloudStore(), KeptFailureReports()
+    _card(media, "CAM03_R1", 2)
+    damaged = cloud_path(SHARED, media.files[1])
+    hashes = StoreHashes(cloud, frozenset({kind}), wrong_times={damaged: 2})
+
+    upload_over(own, media, cloud, hashes, UploadWork(), reports=reports).upload_waiting(PERSON)
+
+    assert hashes.checked.count(damaged) == 3
+    assert UploadedMedia(own).uploaded() == {medium.medium for medium in media.files}
+    assert not reports.written
+
+
+def test_a_file_that_fails_its_check_three_times_goes_up_no_more_and_is_reported_once(
+    own: OwnFile,
+) -> None:
+    media, cloud, reports = FakeMediaFiles(), FakeCloudStore(), KeptFailureReports()
+    _card(media, "CAM03_R1", 2)
+    failing = media.files[1]
+    hashes, work = StoreHashes(cloud, wrong={cloud_path(SHARED, failing)}), UploadWork()
+
+    for _ in range(2):
+        upload_over(own, media, cloud, hashes, work, reports=reports).upload_waiting(PERSON)
+
+    assert hashes.checked.count(cloud_path(SHARED, failing)) == 3
+    assert reports.written == [(PERSON, failing.store_path, failing.medium)]
+    assert UploadedMedia(own).uploaded() == {media.files[0].medium}
+    assert [task.failure for task in work.tasks] == [
+        "1 file failed its check three times and goes up no more"
+    ]
+
+
+def test_a_connection_lost_between_two_tries_keeps_the_failures_counted(own: OwnFile) -> None:
+    media, cloud, reports = FakeMediaFiles(), FakeCloudStore(), KeptFailureReports()
+    _card(media, "CAM03_R1", 1)
+    path = cloud_path(SHARED, media.files[0])
+    hashes, work = StoreHashes(cloud, wrong={path}, checks_before_cut=2), UploadWork()
+
+    upload_over(own, media, cloud, hashes, work, reports=reports).upload_waiting(PERSON)
+    before = list(reports.written)
+    hashes.checks_before_cut = None
+    upload_over(own, media, cloud, hashes, work, reports=reports).upload_waiting(PERSON)
+
+    # Two failures and a check without an answer come first, so one more failure stops the file.
+    assert not before
+    assert hashes.checked.count(path) == 4
+    assert len(reports.written) == 1
+
+
+def _with_its_first_file_stopped(
+    own: OwnFile, media: FakeMediaFiles, cloud: FakeCloudStore, work: UploadWork
+) -> StoreHashes:
+    """Run the upload of a card whose first file stops, then lose and mend the connection."""
+    hashes = StoreHashes(cloud, wrong={cloud_path(SHARED, media.files[0])}, checks_before_cut=3)
+    upload_over(own, media, cloud, hashes, work).upload_waiting(PERSON)
+    hashes.checks_before_cut = None
+    return hashes
+
+
+def test_a_card_whose_file_stopped_in_an_earlier_run_ends_as_failed(own: OwnFile) -> None:
+    media, cloud, work = FakeMediaFiles(), FakeCloudStore(), UploadWork()
+    _card(media, "CAM03_R1", 2)
+    hashes = _with_its_first_file_stopped(own, media, cloud, work)
+
+    upload_over(own, media, cloud, hashes, work).upload_waiting(PERSON)
+
+    assert UploadedMedia(own).uploaded() == {media.files[1].medium}
+    # The list shows 1 of 2 files, since the stopped file still waits for a retry (QA-9).
+    assert [(task.total, task.done[-1], task.failure) for task in work.tasks] == [
+        (2, 1, "1 file failed its check three times and goes up no more")
+    ]
+
+
+def test_a_retry_made_after_the_run_read_its_card_sends_the_stopped_photo_at_the_next_run(
+    own: OwnFile,
+) -> None:
+    media, cloud, work = FakeMediaFiles(), FakeCloudStore(), UploadWork()
+    _card(media, "CAM03_R1", 2)
+    hashes = _with_its_first_file_stopped(own, media, cloud, work)
+    # The run reads the card, and the person retries its task before the run begins it.
+    apart = _FirstStepAfter(lambda: work.retry(work.tasks[0]))
+    upload = upload_over(own, media, cloud, hashes, work, apart=apart)
+    upload.upload_waiting(PERSON)
+    after_her_retry = [(task.total, task.failure) for task in work.tasks]
+    hashes.wrong.clear()
+
+    upload.upload_waiting(PERSON)
+
+    assert after_her_retry == [(2, "1 file failed its check and goes up again later")]
+    assert UploadedMedia(own).uploaded() == {medium.medium for medium in media.files}
+    assert [task.state for task in work.tasks] == ["finished"]
+
+
+def test_a_stopped_photo_whose_task_an_update_dropped_from_the_list_goes_up_with_a_new_task(
+    own: OwnFile, tmp_path: Path
 ) -> None:
     media, cloud = FakeMediaFiles(), FakeCloudStore()
     _card(media, "CAM03_R1", 2)
-    damaged = cloud_path(SHARED, media.files[1])
-    hashes = StoreHashes(cloud, frozenset({kind}), wrong={damaged})
-
-    upload_over(own, media, cloud, hashes, UploadWork()).upload_waiting(PERSON)
-    hashes.wrong.clear()
-    del cloud.files[damaged]
-    upload_over(own, media, cloud, hashes, UploadWork()).upload_waiting(PERSON)
-
-    assert damaged in cloud.files
-    assert UploadedMedia(own).uploaded() == {medium.medium for medium in media.files}
-
-
-def test_a_file_whose_reported_hash_differs_waits_for_the_next_upload(own: OwnFile) -> None:
-    media, cloud = FakeMediaFiles(), FakeCloudStore()
-    _card(media, "CAM03_R1", 2)
     hashes = StoreHashes(cloud, wrong={cloud_path(SHARED, media.files[1])})
+    before, after = tmp_path / "before", tmp_path / "after"
+    before.mkdir()
+    after.mkdir()
+    with shell_in(before) as shell:
+        upload_over(own, media, cloud, hashes, shell.work).upload_waiting(PERSON)
+    hashes.wrong.clear()
+
+    # An update that changes the shell's tables makes its file again, so the list starts empty
+    # and offers no retry of the task (S2 of D-1061).
+    with shell_in(after) as shell:
+        upload_over(own, media, cloud, hashes, shell.work).upload_waiting(PERSON)
+        [listed] = shell.service.list_background_tasks(PERSON)
+
+    assert UploadedMedia(own).uploaded() == {medium.medium for medium in media.files}
+    assert (listed.kind, listed.state) == (TaskKind.UPLOAD, TaskState.FINISHED)
+
+
+def test_a_new_task_after_an_update_counts_the_file_that_stopped_before_it(own: OwnFile) -> None:
+    media, cloud, work, apart = FakeMediaFiles(), FakeCloudStore(), UploadWork(), DeferredApart()
+    _card(media, "CAM03_R1", 2)
+    hashes = StoreHashes(cloud, wrong={cloud_path(SHARED, media.files[0])})
+    upload = upload_over(own, media, cloud, hashes, work, apart=apart)
+    upload.upload_waiting(PERSON)
+    # PACHA closes after the start of the task and the three failures of the first file, and the
+    # update that follows empties the list.
+    apart.steps = apart.steps[:4]
+    apart.run_waiting()
+    work.tasks.clear()
+
+    upload.upload_waiting(PERSON)
+    apart.run_waiting()
+
+    assert [(task.total, task.done, task.state) for task in work.tasks] == [(2, [1], "failed")]
+
+
+def test_a_retry_gives_the_stopped_photo_of_its_card_alone_three_new_tries_and_a_new_report(
+    own: OwnFile,
+) -> None:
+    media, cloud, reports, work = (
+        FakeMediaFiles(),
+        FakeCloudStore(),
+        KeptFailureReports(),
+        UploadWork(),
+    )
+    _card(media, "CAM03_R1", 1)
+    _card(media, "CAM09_R2", 1)
+    retried, left_alone = (cloud_path(SHARED, medium) for medium in media.files)
+    hashes = StoreHashes(cloud, wrong={retried, left_alone})
+    upload = upload_over(own, media, cloud, hashes, work, reports=reports)
+    upload.upload_waiting(PERSON)
+    upload.upload_waiting(PERSON)
+    before_her_retry = hashes.checked.count(retried)
+    work.retry(work.tasks[0])
+
+    upload.upload_waiting(PERSON)
+    upload.upload_waiting(PERSON)
+
+    assert before_her_retry == 3
+    assert (hashes.checked.count(retried), hashes.checked.count(left_alone)) == (6, 3)
+    assert [path for _, path, _ in reports.written].count(media.files[0].store_path) == 2
+    assert [task.state for task in work.tasks] == ["failed", "failed"]
+
+
+def test_a_card_whose_last_run_lost_its_end_at_a_closing_ends_as_failed(own: OwnFile) -> None:
+    media, cloud, work, apart = FakeMediaFiles(), FakeCloudStore(), UploadWork(), DeferredApart()
+    _card(media, "CAM03_R1", 1)
+    hashes = StoreHashes(cloud, wrong={cloud_path(SHARED, media.files[0])})
+    upload = upload_over(own, media, cloud, hashes, work, apart=apart)
+    upload.upload_waiting(PERSON)
+    # PACHA's closing drops the run's last step, which would have ended the task (D-1059).
+    apart.steps.pop()
+    apart.run_waiting()
+    after_the_closing = work.tasks[0].state
+
+    upload.upload_waiting(PERSON)
+    upload.upload_waiting(PERSON)
+
+    assert after_the_closing == "running"
+    # Only the first exchange after the closing ends the task; the next one leaves it alone.
+    assert [(task.state, task.resumed, task.failure) for task in work.tasks] == [
+        ("failed", 1, "1 file failed its check three times and goes up no more")
+    ]
+
+
+def test_a_cancel_between_two_tries_of_a_photo_sends_it_no_more(own: OwnFile) -> None:
+    media, cloud, work = FakeMediaFiles(), FakeCloudStore(), UploadWork(cancel_at=0)
+    _card(media, "CAM03_R1", 1)
+    path = cloud_path(SHARED, media.files[0])
+    hashes = StoreHashes(cloud, wrong={path})
+
+    upload_over(own, media, cloud, hashes, work).upload_waiting(PERSON)
+
+    assert hashes.checked.count(path) == 1
+    assert [task.state for task in work.tasks] == ["stopped"]
+
+
+def test_a_photo_of_a_card_imported_again_starts_with_its_three_tries(own: OwnFile) -> None:
+    media, cloud = FakeMediaFiles(), FakeCloudStore()
+    _card(media, "CAM03_R1", 1)
+    hashes = StoreHashes(cloud, wrong={cloud_path(SHARED, media.files[0])})
+    upload_over(own, media, cloud, hashes, UploadWork()).upload_waiting(PERSON)
+    # The person discards the card and imports it again under the same name.
+    media.files.clear()
+    _card(media, "CAM03_R1", 1)
+    hashes.wrong.clear()
 
     upload_over(own, media, cloud, hashes, UploadWork()).upload_waiting(PERSON)
 
     assert UploadedMedia(own).uploaded() == {media.files[0].medium}
+
+
+def test_a_failed_task_counts_the_damaged_copies_and_the_stopped_files_apart(own: OwnFile) -> None:
+    media, cloud, work = FakeMediaFiles(), FakeCloudStore(), UploadWork()
+    _card(media, "CAM03_R1", 4)
+    for damaged in media.files[:2]:
+        media.contents[damaged.medium] = b"damaged on the disk"
+    hashes = StoreHashes(cloud, wrong=paths_of(media.files[2:], SHARED))
+
+    upload_over(own, media, cloud, hashes, work).upload_waiting(PERSON)
+
+    again = "2 files failed their check and go up again later"
+    no_more = "2 files failed their check three times and go up no more"
+    assert [task.failure for task in work.tasks] == [f"{again}; {no_more}"]
+
+
+def test_a_photo_with_gps_whose_shared_copy_failed_sends_only_that_copy_again(
+    own: OwnFile,
+) -> None:
+    media, cloud = FakeMediaFiles(), FakeCloudStore()
+    photo = media.add(_photo_with_gps(), _PHOTO)
+    original, shared = cloud_path(COORDINATORS, photo), cloud_path(SHARED, photo)
+    hashes = StoreHashes(cloud, wrong_times={shared: 1})
+
+    upload_over(
+        own, media, cloud, hashes, UploadWork(), shared_copy_of=lambda _: _COPY
+    ).upload_waiting(PERSON)
+
+    assert (hashes.checked.count(original), hashes.checked.count(shared)) == (1, 2)
+
+
+@pytest.mark.parametrize(
+    ("content", "copy"),
+    [(b"damaged on the disk", _COPY), (None, _COPY), (_PHOTO, b"another copy")],
+    ids=["damaged", "unreadable", "its shared copy differs"],
+)
+def test_a_photo_that_this_computer_cannot_send_counts_no_failure_and_goes_up_once_restored(
+    own: OwnFile, monkeypatch: pytest.MonkeyPatch, content: bytes | None, copy: bytes
+) -> None:
+    media, cloud, reports = FakeMediaFiles(), FakeCloudStore(), KeptFailureReports()
+    photo, work = media.add(_photo_with_gps(), _PHOTO), UploadWork()
+
+    def upload(shared: bytes) -> None:
+        upload_over(
+            own,
+            media,
+            cloud,
+            StoreHashes(cloud),
+            work,
+            shared_copy_of=lambda _: shared,
+            reports=reports,
+        ).upload_waiting(PERSON)
+
+    with monkeypatch.context() as faulty:
+        faulty.setattr(media, "local_content", lambda _: content)
+        for _ in range(3):
+            upload(copy)
+    uploaded_before = UploadedMedia(own).uploaded()
+
+    upload(_COPY)
+
+    assert not uploaded_before
+    assert not reports.written
+    assert UploadedMedia(own).uploaded() == {photo.medium}
 
 
 def test_a_storage_without_hashes_is_read_back(own: OwnFile) -> None:
@@ -488,6 +747,7 @@ def test_a_folder_path_that_holds_a_folder_named_media_lists_only_the_card_folde
         work=UploadWork(),
         clock=FakeClock(),
         records=CardRecords(),
+        failures=FailedUploads(own, KeptFailureReports()),
     ).upload_waiting(PERSON)
 
     assert hashes.listed == [f"mnt/media/fotos/{FOLDERS[SHARED]}/media/CAM03_R1"]

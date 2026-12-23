@@ -54,12 +54,24 @@ class ReadingStore(HalfWritingStore):
 
     Attributes:
         reads: Each path read, in order.
+        writes: Each path written, in order.
     """
 
     def __init__(self) -> None:
         """Start with no file and no read."""
         super().__init__()
         self.reads: list[str] = []
+        self.writes: list[str] = []
+
+    def write_file(self, path: str, content: bytes) -> None:
+        """Note the write, then keep the file.
+
+        Args:
+            path: The file's path.
+            content: Its bytes.
+        """
+        self.writes.append(path)
+        super().write_file(path, content)
 
     def read_file(self, path: str) -> bytes:
         """Note the read, then give the file's bytes.

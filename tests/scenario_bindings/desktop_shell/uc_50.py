@@ -25,9 +25,10 @@ pending at them:
   reaction that runs the missed synchronisation first, which no merged code makes. That step
   notes its reason, and the scenario's last step skips with «pending:» and the reason, so the
   steps between them run and none of their claims goes unread.
-- E1: the retries of a download after 1, 2 and 4 minutes and the photo uploaded again from the
-  local copy (the modules that run photo transfers, UC-50 E1.1; D-571, D-971), and the notice to
-  the coordinators of a failed upload (the subscriber that raises it, D-971).
+- E1: the retries of a download after 1, 2 and 4 minutes, which the module that runs photo
+  downloads owns (UC-50 E1.1, D-571). The steps of the failed upload come after that one, and
+  this world holds the shell alone, so they wait for a binding over Synchronisation's upload.
+  The scenario of UC-10 E29 plays the same upload and its notice for real (D-971).
 
 The reason a task waits for the daily limit has no call in the kernel's way to report a task, so
 the world arranges that state as a row (UC-50 main.2; D-936).
@@ -1461,12 +1462,11 @@ class FollowWorkWorld:  # pylint: disable=too-many-instance-attributes  # The st
         r"PACHA uploads the photo again from the local copy of Valeria Montes after each failure",
     )
     def the_photo_goes_up_again(self, found: re.Match[str]) -> None:
-        """Skip the scenario: no merged code uploads a photo again from the local copy."""
+        """Skip the scenario: this world holds the shell alone, so no upload runs in it."""
         del found
         pytest.skip(
-            "pending: UC-50 E1 waits for the upload again from the local copy after a failed"
-            " fingerprint check, which the module that runs photo uploads owns (D-971) and no"
-            " merged task builds"
+            "pending: UC-50 E1 waits for a binding over Synchronisation's upload, which sends a"
+            " photo again after a failed fingerprint check, as UC-10 E29 shows (D-971)"
         )
 
     @_step(
@@ -1484,11 +1484,11 @@ class FollowWorkWorld:  # pylint: disable=too-many-instance-attributes  # The st
 
     @_step(Keyword.THEN, r"PACHA tells Valeria Montes and every other coordinator")
     def the_coordinators_are_told(self, found: re.Match[str]) -> None:
-        """Skip the scenario: no merged code raises the notice of a failed upload."""
+        """Skip the scenario: no upload of this world writes the record behind the notice."""
         del found
         pytest.skip(
-            "pending: UC-50 E1 waits for the subscriber that raises the notice UploadFailed for"
-            " every coordinator (D-971), which no merged task builds"
+            "pending: UC-50 E1 waits for a binding over Synchronisation's upload, whose record"
+            " UploadFailure raises the notice for every coordinator, as UC-10 E29 shows (D-971)"
         )
 
     # UC-50 E2 -------------------------------------------------------------------------------

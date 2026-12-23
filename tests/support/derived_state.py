@@ -84,6 +84,7 @@ OWN_PARTS: Final = (
     OwnPart(Module.SYNCHRONISATION, "received_file", (), "the files this computer downloaded"),
     OwnPart(Module.SYNCHRONISATION, "store_room", (), "this computer's count of the store"),
     OwnPart(Module.SYNCHRONISATION, "uploaded_medium", (), "the media this computer uploaded"),
+    OwnPart(Module.SYNCHRONISATION, "failed_upload", (), "the failed checks of its uploads"),
     OwnPart(
         Module.SYNCHRONISATION,
         "person",

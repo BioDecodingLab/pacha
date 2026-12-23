@@ -9,6 +9,7 @@ the lines as written, because a fingerprint hashes the bytes and never a seriali
 """
 
 import datetime as dt
+import re
 from collections.abc import Sequence
 from typing import Final
 
@@ -23,6 +24,10 @@ RECORDS_FOLDER: Final = "records"
 FILE_SUFFIX: Final = ".jsonl"
 _KEY_PREFIX: Final = 16
 _MINIMUM_LINES: Final = 3
+# The upload's time, the start of the key and the file's number, as ``store_path`` writes them.
+_FILE_NAME: Final = re.compile(
+    rf"\d{{6}}-(?P<key>[^/]{{{_KEY_PREFIX}}})-\d{{4,}}{re.escape(FILE_SUFFIX)}"
+)
 
 
 class HalfSentFileError(ValueError):
@@ -204,6 +209,31 @@ def store_name_matches(path: str, folder: str, key: str, number: int) -> bool:
     head, _, name = path.rpartition("/")
     expected_end = f"-{key[:_KEY_PREFIX]}-{number:04d}{FILE_SUFFIX}"
     return head.startswith(f"{folder}/{RECORDS_FOLDER}/") and name.endswith(expected_end)
+
+
+def key_start(key: str) -> str:
+    """Give the start of a key's fingerprint, which names the key in its files' names (D-582).
+
+    Args:
+        key: The key's fingerprint.
+
+    Returns:
+        Its first 16 characters.
+    """
+    return key[:_KEY_PREFIX]
+
+
+def key_start_in_name(path: str) -> str | None:
+    """Read from a record file's name the start of the key that sent the file (D-582).
+
+    Args:
+        path: The file's path in the cloud store.
+
+    Returns:
+        The first 16 characters of the key's fingerprint, or None for a name of another form.
+    """
+    named = _FILE_NAME.fullmatch(path.rpartition("/")[2])
+    return None if named is None else named.group("key")
 
 
 def folder_of_path(path: str) -> str:

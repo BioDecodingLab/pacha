@@ -78,7 +78,7 @@ from pacha.shared_kernel.enumerations import (
     SynchronisationTrigger,
 )
 from pacha.shared_kernel.enumerations import ExchangeOutcome as ShownOutcome
-from pacha.shared_kernel.errors import UnknownIdentifierError
+from pacha.shared_kernel.errors import InvalidInputError, UnknownIdentifierError
 from pacha.shared_kernel.files import OwnFile
 from pacha.shared_kernel.identifiers import (
     ComputerId,
@@ -546,8 +546,20 @@ class Synchronisation:
         Raises:
             ContactAlreadyRegistered: A person with the same storage account already exists,
                 whatever her name (UC-36 E1).
+            shared_kernel.errors.InvalidInputError: The full name or the address of the storage
+                account is missing. The local API answers 422 with a message that names it
+                (UC-36 E5).
         """
         collaborators = self._collaborators
+        # An invitation without an address reaches nobody, so the refusal names what is missing
+        # and PACHA records no one (UC-36 E5).
+        parameter = "person"
+        if not person.full_name.strip():
+            message = "the full name of the person to invite is missing"
+            raise InvalidInputError(parameter, message)
+        if not person.contact.strip():
+            message = f"the address of {person.full_name}'s storage account is missing"
+            raise InvalidInputError(parameter, message)
         # The contract refuses a contact whatever the person's name, also when another computer
         # recorded her or she signed up herself, and only her shared file then holds her account
         # (UC-36 E1, D-770). The lookup therefore reads the shared files when the rows hold none.
@@ -673,8 +685,22 @@ class Synchronisation:
             computer: A computer with this identifier is connected to the person (UC-36 V6.3).
             this_computer: A computer key with this identifier is registered for the person on this
                 computer (UC-36 V6.3).
+
+        Raises:
+            shared_kernel.errors.InvalidInputError: The computer is the one she is using. The
+                local API answers 422 with a message that says how else to disconnect it
+                (UC-36 E11).
         """
         a_key = self._find_key(person, computer)
+        # A computer that revoked its own key could send nothing more, the revocation included
+        # (UC-36 E11).
+        if a_key.computer_key == this_computer:
+            parameter = "computer"
+            message = (
+                "PACHA never disconnects the computer in use; disconnect it from another of your"
+                " computers, or ask a coordinator to revoke its key"
+            )
+            raise InvalidInputError(parameter, message)
         revocation = a_key.revoke()
         # The key of the computer she uses signs her act, so the record file proves that she made
         # it on a computer of hers that still counts (D-600, D-885).
@@ -2254,9 +2280,9 @@ class Synchronisation:
             coordinator: A person with this identifier exists in the organisation (UC-10 pre).
         """
         # A store that does not answer stops the act, as for every act on the store (B1). A
-        # bundle that fails its check after upload goes up again, three times at most (B2,
-        # D-971). After the third failure the next exchange packs the week again, until the task
-        # of UC-10 E29 (issue #252) builds the stop and the notice.
+        # bundle that fails its check after upload goes up again, three times at most (B2). After
+        # the third failure this computer sends the bundle no more, and every coordinator hears
+        # of it (UC-10 E29, D-971).
         # The exchange holds the cloud store and the folders, and each exchange of a
         # coordinator's computer packs the same way, so the act lives in one place (D-596).
         self._collaborators.exchange.pack_bundles(coordinator)

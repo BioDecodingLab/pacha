@@ -266,6 +266,8 @@ _BASE32_PADDED_LENGTH: Final = 56
 FOLDER_PREFIX: Final = "PACHA · "
 SHARED_FOLDER: Final = "shared"
 COORDINATORS_FOLDER: Final = "coordinators"
+PEOPLE_FOLDER: Final = "people"
+"""The folder beside «records» in both of those folders, with one file per person (D-770)."""
 THIRD_FOLDER: Final = "third"
 
 

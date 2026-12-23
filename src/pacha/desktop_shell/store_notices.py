@@ -1,4 +1,4 @@
-"""The notices about the cloud store and the computer's clock, which two modules hand to the shell.
+"""The notices that no record carries, which two modules hand to the shell.
 
 A full store, a store whose room runs out and a shared drive near its item limit concern every
 coordinator, and each coordinator's computer finds the state at her own exchange (UC-10 E3.2,
@@ -6,9 +6,11 @@ E27.1; D-591). So does a record file that fails the arrival check (UC-10 E13 to 
 and so does a medium that is missing or altered, a file that no import names and a deleted file
 that came back, which the check of Media finds (UC-10 E20.1, E24.1). A computer's clock that is
 more than two minutes off concerns its own person, whom PACHA reminds at each check of the time
-(UC-10 E19.2, D-371). No record carries these findings, so the exchange, the core's start and the
-check of Media hand each notice here, and only the shell's code writes the shell's file (D-1057,
-D-1059).
+(UC-10 E19.2, D-371). Three days without a file from any coordinator's computer concern every
+member, and her own computer's exchange finds the silence and ends its notice once such a file
+arrives (UC-10 E28, D-908). No record carries these findings, so the exchange, the core's start
+and the check of Media hand each notice here, and only the shell's code writes the shell's file
+(D-1057, D-1059).
 """
 
 import uuid
@@ -20,14 +22,14 @@ from pacha.shared_kernel.identifiers import PersonId
 from pacha.shared_kernel.services import TrustedClock
 
 # The notice's identifier comes from its kind, its person and its occasion: the episode of the
-# store's state or of the clock, the file that failed the check, or the episode of a finding on a
-# medium. Each exchange of one occasion therefore lists the notice once, and a rebuilt file lists it
-# again unread.
+# store's state or of the clock, the file that failed the check, the episode of a finding on a
+# medium, or the time of the coordinators' last file. Each exchange of one occasion therefore lists
+# the notice once, and a rebuilt file lists it again unread.
 _STORE_NOTICES: Final = uuid.UUID("5d0c9f6e-2a41-4b8e-9c37-81e4a6f2b0d3")
 
 
 class ShellStoreNotices:
-    """Lists the notices about the store and the clock in the shell's own file.
+    """Lists the notices that no record carries in the shell's own file, and ends one kind.
 
     It serves the port ``StoreNotices`` of Synchronisation and membership and the port
     ``FindingNotices`` of Media, whose ``tell`` takes the same arguments.
@@ -47,20 +49,20 @@ class ShellStoreNotices:
         """List a notice for this computer's person, unless this occasion already listed it.
 
         Args:
-            person: The coordinator whose computer found the state or the file, or the person
-                whose computer's clock is off, whatever her role.
+            person: The person of this computer: a coordinator for the room and the files, and
+                any member for the clock and the coordinators' silence.
             kind: StoreFull, RoomRunningOut or ItemsRemaining for the room; RecordFileRejected,
                 RecordFileMissing, FileNameMismatch or MisplacedFile for a record file;
                 MediumMissingOrAltered, UnimportedFile or CopyRemoved for a medium file;
-                ClockOff for the clock.
+                ClockOff for the clock; NoCoordinatorSynchronised for the coordinators' silence.
             text: What the notice names, such as the items that remain or the clock's error in
                 whole seconds; None for nothing.
             occasion: Names what the notice is about, such as the time the store became full, the
                 time of the first check that found the clock off, the key, folder and number of a
-                record file, or the problem, the finding and the time of the run that first found
-                it.
+                record file, the problem, the finding and the time of the run that first found
+                it, or the time of the coordinators' last file.
         """
-        notice = str(uuid.uuid5(_STORE_NOTICES, f"{kind.value}|{person}|{occasion}"))
+        notice = _notice_of(person, kind, occasion)
         raised_at = to_column(self._clock.now())
         with self._own.transaction() as connection:
             connection.execute(
@@ -68,3 +70,22 @@ class ShellStoreNotices:
                 " VALUES (?, ?, ?, 0, ?, ?, ?)",
                 (notice, notice, str(person), kind.value, text, raised_at),
             )
+
+    def end(self, person: PersonId, kind: NoticeKind, *, spared: str) -> None:
+        """Take a person's notices of one kind off her list, once what they name is over.
+
+        Args:
+            person: The person of this computer.
+            kind: NoCoordinatorSynchronised, which ends when a coordinator's file arrives.
+            spared: The latest occasion, whose notice stays when it has one.
+        """
+        with self._own.transaction() as connection:
+            connection.execute(
+                "DELETE FROM notice WHERE person = ? AND kind = ? AND id <> ?",
+                (str(person), kind.value, _notice_of(person, kind, spared)),
+            )
+
+
+def _notice_of(person: PersonId, kind: NoticeKind, occasion: str) -> str:
+    """Name a notice by its person, kind and occasion, so one occasion lists it once."""
+    return str(uuid.uuid5(_STORE_NOTICES, f"{kind.value}|{person}|{occasion}"))

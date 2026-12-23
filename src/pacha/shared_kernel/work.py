@@ -231,6 +231,23 @@ class BackgroundWork(Protocol):
             a task that the list no longer holds.
         """
 
+    def is_failed(self, task: TaskId) -> bool:
+        """Tell whether the list shows a task failed, so that its person may still retry it.
+
+        A module that ended its task as failed learns two things here. The task runs again once
+        its person retried it, since a retry writes no record and calls no module (UC-50 V2). The
+        list holds the task no more once an update of PACHA changed the shell's tables, which
+        empties the list (S2 of D-1061). Nobody can retry such a task, so its module starts the
+        work again by itself.
+
+        Args:
+            task: The task.
+
+        Returns:
+            True when the list shows the task failed; False otherwise, also for a task that the
+            list no longer holds.
+        """
+
 
 class ThreadApart(Protocol):
     """What work that runs on a thread of its own uses to reach the core's thread.

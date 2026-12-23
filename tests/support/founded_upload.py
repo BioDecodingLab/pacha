@@ -63,7 +63,7 @@ ROOT: Final = "Shared drive/PACHA · Ridge Trust"
 
 
 @dataclass(frozen=True)
-class FoundedUploader[S: FakeCloudStore]:
+class FoundedUploader[S: FakeCloudStore]:  # pylint: disable=too-many-instance-attributes  # A test reaches each part.
     """The founder's computer: its file, its service, its store, its list of work and its outbox.
 
     Attributes:
@@ -74,6 +74,9 @@ class FoundedUploader[S: FakeCloudStore]:
         outbox: Its outbox.
         world: The world whose clock and notaries the computer uses.
         clock: The trusted clock, which a test advances to the next Monday.
+        hashes: The storage's hashes, which a test makes wrong for a path.
+        bus: The event bus, to which a test may subscribe another module.
+        secrets: The keys that the computer keeps.
     """
 
     own: OwnFile
@@ -83,6 +86,9 @@ class FoundedUploader[S: FakeCloudStore]:
     outbox: RecordOutbox
     world: World
     clock: FakeClock
+    hashes: StoreHashes
+    bus: RecordBus
+    secrets: FakeComputerKeyStore
 
     def person(self) -> PersonId:
         """Give the founder, the one person of the organisation."""
@@ -127,6 +133,7 @@ def founded_uploader[S: FakeCloudStore](  # noqa: PLR0913  # pylint: disable=too
     secrets = FakeComputerKeyStore()
     folders = FolderList((SHARED,))
     work = RecordingWork()
+    hashes = StoreHashes(store)
     with (
         world_in(folder / "world", store) as world,
         open_own_file(folder) as own,
@@ -146,7 +153,7 @@ def founded_uploader[S: FakeCloudStore](  # noqa: PLR0913  # pylint: disable=too
             # files. The world holds no computer until a test adds one.
             extra_keys=world.registry,
             time=world.clock,
-            hashes=StoreHashes(store),
+            hashes=hashes,
             kept=FakeOrganisationFolders(ROOT),
             room=room,
             clock_error=clock_error,
@@ -180,4 +187,6 @@ def founded_uploader[S: FakeCloudStore](  # noqa: PLR0913  # pylint: disable=too
             ),
         )
         service.found_organisation(access(), PLACE, DETAILS)
-        yield FoundedUploader(own, service, store, work, outbox, world, world.clock)
+        yield FoundedUploader(
+            own, service, store, work, outbox, world, world.clock, hashes, bus, secrets
+        )

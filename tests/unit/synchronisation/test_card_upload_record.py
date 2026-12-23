@@ -108,23 +108,22 @@ def test_a_medium_that_this_computer_lacks_holds_the_record_back(own_folder: Pat
     assert not records.written
 
 
-def test_a_medium_that_fails_its_check_three_times_holds_the_record_back_until_it_goes_up(
+def test_a_medium_that_fails_its_check_three_times_holds_the_record_back_until_her_retry(
     own_folder: Path,
 ) -> None:
-    media, cloud, records = FakeMediaFiles(), FakeCloudStore(), CardRecords()
+    media, cloud, records, work = FakeMediaFiles(), FakeCloudStore(), CardRecords(), UploadWork()
     card = _card(media, "CAM03_R1", 2)
     hashes = StoreHashes(cloud, wrong={cloud_path(SHARED_KIND, media.files[1])})
     with open_own_file(own_folder) as own:
-        works = [UploadWork() for _ in range(3)]
-        for work in works:
-            upload_over(own, media, cloud, hashes, work, records=records).upload_waiting(PERSON)
-        after_three_tries = list(records.written)
+        upload = upload_over(own, media, cloud, hashes, work, records=records)
+        upload.upload_waiting(PERSON)
         hashes.wrong.clear()
+        upload.upload_waiting(PERSON)
+        before_her_retry = list(records.written)
+        work.retry(work.tasks[0])
+        upload.upload_waiting(PERSON)
 
-        upload_over(own, media, cloud, hashes, UploadWork(), records=records).upload_waiting(PERSON)
-
-    assert [work.tasks[0].state for work in works] == ["failed"] * 3
-    assert not after_three_tries
+    assert not before_her_retry
     assert records.written == [(card, PERSON)]
 
 

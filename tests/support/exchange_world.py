@@ -61,7 +61,9 @@ from pacha.synchronisation.clock_rule import (
     ClockErrorCheck,
     ClockReminder,
 )
+from pacha.synchronisation.coordinator_days import CoordinatorDays
 from pacha.synchronisation.domain import LocalSettings, StampAnswer
+from pacha.synchronisation.erased_person_files import ErasedPersonFiles
 from pacha.synchronisation.exchange import Exchange
 from pacha.synchronisation.exchange_parts import FolderPlan, ThisComputer
 from pacha.synchronisation.exchange_sources import signing_keys
@@ -72,6 +74,7 @@ from pacha.synchronisation.exchange_store import (
     OwnWaitingRecords,
     ReceivedFile,
 )
+from pacha.synchronisation.failed_uploads import FailedUploads, OutboxFailureReports
 from pacha.synchronisation.file_findings import FileFindings
 from pacha.synchronisation.incoming import Incoming
 from pacha.synchronisation.key_trust import ChainHolders
@@ -239,22 +242,23 @@ class ListedTask:
         person: The person who started it.
         state: ``running``, ``finished`` or ``failed``.
         failure: Why the task failed.
+        task: The identifier of the task.
     """
 
     kind: TaskKind
     person: PersonId
     state: str = "running"
     failure: str | None = None
+    task: TaskId = field(default_factory=lambda: TaskId(uuid.uuid4()))
 
 
 class _Progress(TaskProgress):
     def __init__(self, task: ListedTask) -> None:
         self._task = task
-        self._id = TaskId(uuid.uuid4())
 
     @property
     def task(self) -> TaskId:
-        return self._id
+        return self._task.task
 
     @property
     def progress(self) -> Progress:
@@ -317,18 +321,25 @@ class RecordingWork(BackgroundWork):
         return _Progress(task)
 
     def resume(self, task: TaskId) -> TaskProgress:
-        """Refuse, since the exchange never resumes a task.
+        """Run a listed task again, as the upload of a card does after a failure.
 
         Args:
             task: The task.
 
+        Returns:
+            The task's progress report.
+
         Raises:
-            LookupError: Always.
+            LookupError: When the list holds no such task.
         """
-        raise LookupError(task)
+        found = next((listed for listed in self.tasks if listed.task == task), None)
+        if found is None:
+            raise LookupError(task)
+        found.state = "running"
+        return _Progress(found)
 
     def is_cancelled(self, task: TaskId) -> bool:
-        """Answer no, since the exchange lists no task that a person could cancel.
+        """Answer no, since no test of this list cancels a task.
 
         Args:
             task: The task.
@@ -336,8 +347,19 @@ class RecordingWork(BackgroundWork):
         Returns:
             False.
         """
-        del task  # The exchange never resumes a task, so it never asks.
+        del task  # The upload asks before it goes on with a card's task.
         return False
+
+    def is_failed(self, task: TaskId) -> bool:
+        """Tell whether a listed task failed, which the upload of a card asks at each run.
+
+        Args:
+            task: The task.
+
+        Returns:
+            True when the list holds the task and its last run failed.
+        """
+        return any(listed.task == task and listed.state == "failed" for listed in self.tasks)
 
 
 class Collector:
@@ -613,6 +635,7 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
         readers: FormatReaders = FORMAT_READERS,
         blanks: bool = False,
         stations: StationTexts | None = None,
+        days: bool = False,
     ) -> Computer:
         """Add a computer with its own folder, key, files and exchange.
 
@@ -661,6 +684,8 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
                 running core does (D-953); ``coordinators`` then says who is one.
             stations: The protected stations whose fine position a coordinator's computer blanks;
                 None blanks no position (UC-10 V8).
+            days: Whether a coordinator's computer signs its day, and whether ``notices`` tell of
+                three days without one, as the running core does (UC-10 E28).
 
         Returns:
             The computer.
@@ -794,6 +819,9 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
                     bus=bus,
                     maker=RecordMaker(clock, key),
                     clock=clock,
+                    failures=FailedUploads(
+                        own, OutboxFailureReports(RecordMaker(clock, key), outbox, bus)
+                    ),
                     notices=notices,
                 )
             ),
@@ -828,6 +856,22 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
             reminder=None
             if clock_error is None or notices is None
             else ClockReminder(clock_error, notices),
+            days=None
+            if not days
+            else CoordinatorDays(
+                own=own,
+                folders=plan,
+                outbox=outbox,
+                bus=bus,
+                maker=RecordMaker(clock, key),
+                clock=clock,
+                notices=notices,
+            ),
+            erased=None
+            if kinds is None
+            else ErasedPersonFiles(
+                own, self.cloud, {kind: text for text, kind in kinds.items()}, clock
+            ),
         )
         made = Computer(
             name=name,

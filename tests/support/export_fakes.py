@@ -255,6 +255,17 @@ class ScriptedWork(BackgroundWork):
         """
         raise LookupError(task)
 
+    def is_failed(self, task: TaskId) -> bool:
+        """Refuse, since only the upload of a card looks for the retry of a task.
+
+        Args:
+            task: The task.
+
+        Raises:
+            AssertionError: Always, so a test fails if an export starts to ask.
+        """
+        raise AssertionError(task)
+
     def is_cancelled(self, task: TaskId) -> bool:
         """Answer no.
 
