@@ -61,10 +61,10 @@ from pacha.annotation.calibration_records import CalibrationReads, computed_at
 from pacha.annotation.catalogue import CatalogueRows
 from pacha.annotation.checked_answers import CheckedAnswers, LearnedCalibration
 from pacha.annotation.closing_records import REASSIGNED_KEY, ReassignmentMark
-from pacha.annotation.consensus.field_states import FieldStates
+from pacha.annotation.consensus.field_states import FieldReading, FieldStates
 from pacha.annotation.consensus.finality import finality_requirements
 from pacha.annotation.consensus.ranges import describe, dropped_sensitive, range_violations
-from pacha.annotation.consensus.rule import Points
+from pacha.annotation.consensus.taxa import shared_group
 from pacha.annotation.consult_reads import ConsultRows, QueueRow, by_sequence
 from pacha.annotation.consulting import (
     Listed,
@@ -103,6 +103,7 @@ from pacha.annotation.domain import (
     ANSWER_FLOOR_BYTES,
     MERGE_INPUT,
     PEOPLE_TERMS,
+    READY_DOUBT,
     SET_BY_COORDINATOR,
     AnnotationBatch,
     AnswerPoint,
@@ -165,7 +166,6 @@ from pacha.annotation.domain import (
     refuse_unbuilt_filters,
     refuse_unfit_merge,
     room_check,
-    shared_group,
 )
 from pacha.annotation.doubt_reads import DoubtKey, DoubtRows, FieldRows
 from pacha.annotation.errors import (
@@ -979,7 +979,9 @@ def _final_name(field: FieldRow, names: Mapping[FieldValueId, str]) -> str | Non
         return f"{field.final_number:g}"
     if field.final_values:
         return ", ".join(names.get(value, str(value)) for value in field.final_values)
-    return None if field.final_kind is None else field.final_kind.value
+    # A species field may be Final at a genus that the list holds no value of, which has no name
+    # to show here (D-293).
+    return None if field.final_kind in {None, FinalKind.VALUE} else field.final_kind.value
 
 
 @dataclass(frozen=True)
@@ -3744,9 +3746,8 @@ class Annotation:
         people = self._need(self._people, "the people view")
         facts = reads.field_facts(field_of_a_sequence)
         reading = FieldStates(self._own.connection).reading(field_of_a_sequence)
-        votes = {} if reading is None else reading.votes
         earlier = tuple(
-            self._answer_view(reads, row, people.display_name_of(row.author), votes)
+            self._answer_view(reads, row, people.display_name_of(row.author), reading)
             for row in reads.answers_on(field_of_a_sequence)
             if row.author != member
         )
@@ -7015,9 +7016,8 @@ class Annotation:
         reads = ReviewReads(self._own.connection)
         people = self._need(self._people, "the people view")
         reading = FieldStates(self._own.connection).reading(field_of_a_sequence)
-        votes: Mapping[ObservationId, Points] = {} if reading is None else reading.votes
         return [
-            self._answer_view(reads, row, people.display_name_of(row.author), votes)
+            self._answer_view(reads, row, people.display_name_of(row.author), reading)
             for row in reads.answers_on(field_of_a_sequence)
         ]
 
@@ -14342,7 +14342,7 @@ class Annotation:
         final_before = FieldStates(self._own.connection).final_before(field, hers.answer)
         return FieldOutcome(
             field=field,
-            answer=self._answer_view(reads, hers, people.display_name_of(member), reading.votes),
+            answer=self._answer_view(reads, hers, people.display_name_of(member), reading),
             state=facts.state,
             standing=reviewing.rule_standing(reading),
             answers_needed=reviewing.answer_mixes(reading.judgement.mixes),
@@ -14356,15 +14356,20 @@ class Annotation:
         reads: ReviewReads,
         row: AnswerRow,
         author: str,
-        votes: Mapping[ObservationId, Points],
+        reading: FieldReading | None,
     ) -> AnswerView:
         """Give one answer as the screen shows it once she has answered (UC-16 main.4)."""
+        doubt = reads.doubt_text_of(row.answer) if row.flagged else None
+        if reading is not None and row.answer in reading.left_open:
+            # She named a coarser rank than PACHA asks and flagged nothing. PACHA sent the finer
+            # ranks to the experts by itself with the ready doubt, which no record holds (UC-02 V3).
+            doubt = READY_DOUBT
         return reviewing.answer_view(
             row,
             author=author,
             tracks=reads.tracks_answered(row.answer),
-            doubt_text=reads.doubt_text_of(row.answer) if row.flagged else None,
-            points=votes.get(row.answer),
+            doubt_text=doubt,
+            points=None if reading is None else reading.votes.get(row.answer),
             count=None if row.number is None else int(row.number),
             rank=reads.rank_of(row.values),
         )

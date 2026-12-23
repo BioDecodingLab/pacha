@@ -10,6 +10,7 @@ tests of its own.
 import datetime as dt
 import json
 import uuid
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Self
 
@@ -393,27 +394,8 @@ class FoundedBatch:
         )
         offer = Scene(world).annotation_batch(sequences=1, founded=(kinds[0], behaviours[0]))
         world.media.sizes[offer.batch] = 1_000
-        made = cls(world, offer, TrackId(uuid.uuid4()), kinds, behaviours)
-        with world.own.transaction() as connection:
-            connection.execute(
-                "INSERT INTO track (id, number, kind, origin, sequence, individual)"
-                " VALUES (?, 1, 'animal', 'drawn', ?, NULL)",
-                (str(made.track), str(made.sequence)),
-            )
-            for observation_field in (kinds[0], behaviours[0]):
-                connection.execute(
-                    "INSERT INTO field_of_a_sequence (id, state, lead, answers_still_needed,"
-                    " needs_another_expert, final_under_waiver, names_sensitive_species,"
-                    " disputed_blank, sequence, shown_by, field, track)"
-                    " VALUES (?, 'Unannotated', 0.0, 3, 0, 0, 0, 0, ?, '[]', ?, ?)",
-                    (
-                        str(uuid.uuid4()),
-                        str(made.sequence),
-                        str(observation_field),
-                        str(made.track),
-                    ),
-                )
-        return made
+        track = open_track(world, offer.sequences[0], (kinds[0], behaviours[0]))
+        return cls(world, offer, track, kinds, behaviours)
 
     @property
     def sequence(self) -> SequenceId:
@@ -426,11 +408,7 @@ class FoundedBatch:
         Returns:
             Her and her assignment.
         """
-        person = PersonId(uuid.uuid4())
-        self.world.people.give(person, Role.ANNOTATOR)
-        self.world.service.take_batch(person, self.offer.batch)
-        written = [record for batch in self.world.outbox.appended for record in batch]
-        return Voter(person, AssignmentId(written[-1].identifier))
+        return take_batch(self.world, self.offer)
 
     def answer(self, voter: Voter, kind: str, *behaviours: str) -> None:
         """Record her observation type and her behaviours, without landing them.
@@ -469,25 +447,11 @@ class FoundedBatch:
         )
 
     def _record(self, voter: Voter, *given: FieldAnswer) -> None:
-        answer = SequenceAnswer(
-            sequence=self.sequence,
-            track_answers=(TrackAnswer(track=self.track, field_answers=given, behaviour_spans=()),),
-            blank=False,
-            marked_camera_setup=False,
-            raised_counts=(),
-            comment=None,
-            time_on_screen=dt.timedelta(seconds=5),
-            second_look_confirmed=False,
-        )
-        self.world.service.record_sequence_answers(
-            voter.person, voter.assignment, self.sequence, answer
-        )
+        record_track(self.world, voter, self.sequence, self.track, *given)
 
     def arrive_waiting(self) -> None:
         """Land every record that this computer wrote and that has not arrived yet."""
-        landed = {arrival.record.identifier for arrival in self.world.history.arrivals.values()}
-        written = [record for act in self.world.outbox.appended for record in act]
-        self.world.arrive(*[record for record in written if record.identifier not in landed])
+        land_waiting(self.world)
 
     def states(self) -> list[tuple[object, ...]]:
         """Read the state and the lead of the observation type, then of the behaviour."""
@@ -499,6 +463,95 @@ class FoundedBatch:
             )[0]
             for observation_field in (self.kinds[0], self.behaviours[0])
         ]
+
+
+def open_track(
+    world: PartitionWorld, sequence: SequenceId, fields: Iterable[ObservationFieldId]
+) -> TrackId:
+    """Seed one track of a sequence and an unannotated row for each field asked of it.
+
+    Args:
+        world: The wired module.
+        sequence: The sequence.
+        fields: The fields that its batch asks of the track.
+
+    Returns:
+        The track.
+    """
+    track = TrackId(uuid.uuid4())
+    with world.own.transaction() as connection:
+        connection.execute(
+            "INSERT INTO track (id, number, kind, origin, sequence, individual)"
+            " VALUES (?, 1, 'animal', 'drawn', ?, NULL)",
+            (str(track), str(sequence)),
+        )
+        for observation_field in fields:
+            connection.execute(
+                "INSERT INTO field_of_a_sequence (id, state, lead, answers_still_needed,"
+                " needs_another_expert, final_under_waiver, names_sensitive_species,"
+                " disputed_blank, sequence, shown_by, field, track)"
+                " VALUES (?, 'Unannotated', 0.0, 3, 0, 0, 0, 0, ?, '[]', ?, ?)",
+                (str(uuid.uuid4()), str(sequence), str(observation_field), str(track)),
+            )
+    return track
+
+
+def take_batch(world: PartitionWorld, offer: Offer, person: PersonId | None = None) -> Voter:
+    """Let an annotator take a batch, without landing her take.
+
+    Args:
+        world: The wired module.
+        offer: The batch on offer.
+        person: Who takes it, whose roles the world already knows; None makes a new annotator.
+
+    Returns:
+        Her and her assignment.
+    """
+    if person is None:
+        person = world.people.give(PersonId(uuid.uuid4()), Role.ANNOTATOR)
+    world.service.take_batch(person, offer.batch)
+    written = [record for batch in world.outbox.appended for record in batch]
+    return Voter(person, AssignmentId(written[-1].identifier))
+
+
+def record_track(
+    world: PartitionWorld,
+    voter: Voter,
+    sequence: SequenceId,
+    track: TrackId,
+    *given: FieldAnswer,
+) -> None:
+    """Record a voter's answers on the one track of a sequence, without landing them.
+
+    Args:
+        world: The wired module.
+        voter: Who answers.
+        sequence: The sequence.
+        track: Its track.
+        *given: Her answer to each field.
+    """
+    answer = SequenceAnswer(
+        sequence=sequence,
+        track_answers=(TrackAnswer(track=track, field_answers=given, behaviour_spans=()),),
+        blank=False,
+        marked_camera_setup=False,
+        raised_counts=(),
+        comment=None,
+        time_on_screen=dt.timedelta(seconds=5),
+        second_look_confirmed=False,
+    )
+    world.service.record_sequence_answers(voter.person, voter.assignment, sequence, answer)
+
+
+def land_waiting(world: PartitionWorld) -> None:
+    """Land every record that this computer wrote and that has not arrived yet.
+
+    Args:
+        world: The wired module.
+    """
+    landed = {arrival.record.identifier for arrival in world.history.arrivals.values()}
+    written = [record for act in world.outbox.appended for record in act]
+    world.arrive(*[record for record in written if record.identifier not in landed])
 
 
 def _founded(

@@ -168,6 +168,53 @@ def test_a_class_an_order_and_a_family_that_the_list_lacks_become_one_group_each
         assert [each.type for each in written[:4]] == ["TaxonomicGroup"] * 4
 
 
+def test_a_species_joins_the_group_of_every_rank_that_its_row_names(tmp_path: Path) -> None:
+    # Its answers count at each of these ranks, so the vote reads them all (D-293, A196).
+    with FieldScene.open(tmp_path) as scene:
+        _add(
+            scene,
+            _SPECIES,
+            species_table(
+                species_row(
+                    "Zorro",
+                    "Lycalopex culpaeus",
+                    taxon_class="Mammalia",
+                    order="Carnivora",
+                    family="Canidae",
+                ),
+                species_row("Cóndor", "Vultur gryphus", taxon_class="Aves"),
+            ),
+        )
+
+        rows = scene.world.rows(
+            "SELECT s.scientific_name, t.rank, g.name FROM species_taxonomic_group t"
+            " JOIN species s ON s.id = t.species JOIN taxonomic_group g ON g.id = t.taxonomic_group"
+            " ORDER BY s.scientific_name, g.name"
+        )
+        assert rows == [
+            ("Lycalopex culpaeus", "family", "Canidae"),
+            ("Lycalopex culpaeus", "order", "Carnivora"),
+            ("Lycalopex culpaeus", "class", "Mammalia"),
+            ("Vultur gryphus", "class", "Aves"),
+        ]
+
+
+def test_a_row_that_names_its_own_family_adds_a_value_of_the_rank_family(tmp_path: Path) -> None:
+    # Read as a genus, Felidae would vote against every genus of its own family (D-293).
+    with FieldScene.open(tmp_path) as scene:
+        _add(
+            scene,
+            _SPECIES,
+            species_table(
+                species_row("Felino", "Felidae", family="Felidae"),
+                species_row("Tigrillo", "Leopardus", family="Felidae"),
+            ),
+        )
+
+        rows = scene.world.rows("SELECT scientific_name, rank FROM species ORDER BY rank")
+        assert rows == [("Felidae", "family"), ("Leopardus", "genus")]
+
+
 def test_a_group_that_the_list_holds_is_not_written_again_and_the_new_species_joins_it(
     tmp_path: Path,
 ) -> None:

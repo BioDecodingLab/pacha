@@ -4,9 +4,6 @@ An expert answers a field, and PACHA shows how the vote stands: each option's po
 that the rule asks and the answers still needed (UC-16 main.4). The other people's answers are
 seeded as their computers would send them (tests/support/review_votes.py); the expert's own
 answer goes through ``record_answer`` and arrives as every record does.
-
-Each flow of this module reports a step pending when the operation that the step needs has no
-body on main, with the task that builds it (see ``_WAITING``).
 """
 
 import uuid
@@ -15,6 +12,7 @@ from typing import TYPE_CHECKING, Final
 
 import pytest
 
+from pacha.annotation.consensus.field_states import FieldStates
 from pacha.annotation.errors import AnswerLocked
 from pacha.shared_kernel.dtos import (
     AnsweredFieldView,
@@ -27,9 +25,10 @@ from pacha.shared_kernel.dtos import (
 )
 from pacha.shared_kernel.enumerations import AnswerKind, FieldState, ReviewReason, Role, TaxonRank
 from pacha.shared_kernel.identifiers import ModelId, PersonId
-from tests.acceptance.steps.scenario import PENDING, Step
+from tests.acceptance.steps.scenario import Step
+from tests.support.copied_world import copied_world, final_ranks_of
 from tests.support.review_queries import ReviewQueue
-from tests.support.review_votes import ReviewVotes
+from tests.support.review_votes import ReviewVotes, seed_vote
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -49,10 +48,6 @@ _COMMENT: Final = "the spots look small"
 
 
 _REMARK: Final = "perhaps tigrillo after all"
-_RANKS_WAIT: Final = (
-    f"{PENDING} UC-16 flow V3: a genus counts at every rank above it only once the consensus rule"
-    " has ranks (task A4-RANKS, #538)"
-)
 
 
 def points(each: int) -> float:
@@ -230,8 +225,7 @@ class VoteSteps:
         self.lock = self._world.world.service.get_answer_lock(scene.expert, scene.field)
 
     def _answer_the_genus(self, step: Step) -> None:
-        # The genus is a value of the species list that a coarser rank names; the rank itself
-        # counts at the genus and above only once task A4-RANKS builds it (UC-16 V3.1).
+        # The genus is a value of the species list, and the tigrillo and the margay belong to it.
         del step
         queue = self._queue
         scene = queue.scene
@@ -295,6 +289,8 @@ class VoteSteps:
             "PACHA offers to add a comment or to escalate the field to another expert or a"
             " specialist": self._offers_comment_or_escalation,
             "PACHA counts Olga's answer at the genus and at every rank above it": self._ranks,
+            "the field stays Open for another expert or a specialist": self._waits_for_an_expert,
+            "PACHA shows Olga the earlier answers": self._shows_the_doubt_and_the_tigrillo,
             "Greta's answer stays margay with her comment": self._stays_with_her_comment,
         }
         read = reads.get(step.text) if step.flow in FLOWS else None
@@ -431,8 +427,41 @@ class VoteSteps:
         return shown.outcome.answer.value == str(scene.values[0]) and comments == ["Greta"]
 
     def _ranks(self, step: Step) -> bool:
+        # A sensitive species needs an expert and two annotators (D-741). Beside Oskar V.'s
+        # tigrillo, one more annotator's margay therefore makes the genus and every rank above it
+        # Final only if Olga's answer counts there.
         del step
-        pytest.skip(_RANKS_WAIT)
+        scene = self._queue.scene
+        with copied_world(self._world.world) as later:
+            before = final_ranks_of(later, scene.field)
+            seed_vote(
+                later,
+                PersonId(uuid.uuid4()),
+                scene.values[0],
+                role=Role.ANNOTATOR,
+                row=scene.field,
+            )
+            with later.own.transaction() as connection:
+                FieldStates(connection).derive(scene.field)
+            after = final_ranks_of(later, scene.field)
+        return (before, after) == (set(), {"genus", "family", "order", "class"})
+
+    def _waits_for_an_expert(self, step: Step) -> bool:
+        # Olga said nothing about the species, so Nadia's flag still waits for an expert there.
+        outcome = self._outcome()
+        return self._stays_in_the_queue(step) and all(
+            mix.experts_or_specialists >= 1 for mix in outcome.answers_needed
+        )
+
+    def _shows_the_doubt_and_the_tigrillo(self, step: Step) -> bool:
+        # The screen asks for the field again to show the answers, so the step reads it anew.
+        del step
+        self.answered = None
+        doubt = self._earlier("Nadia").doubt
+        oskar = self._earlier("Oskar V.")
+        return (doubt is not None and doubt.text == _DOUBT) and (
+            (oskar.value, oskar.comment) == (str(self._queue.scene.values[1]), _COMMENT)
+        )
 
     def _others_stay(self, step: Step) -> bool:
         del step

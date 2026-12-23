@@ -1,8 +1,8 @@
 """The scenario binding of UC-16, Review sequence, for the flows whose steps it can perform.
 
-The flows main, V2, V4, V5, V6, V7, V8, V11, V12, V13, E2 and E5 run now. V3, V10, E6 and E9 run
+The flows main, V2, V3, V4, V5, V6, V7, V8, V11, V12, V13, E2 and E5 run now. V10, E6 and E9 run
 up to the step whose operation has no body on main and report pending there, with the task that
-builds it (uc_16_votes.py and uc_16_counts.py). Each flow builds an expert's review batch with
+builds it (uc_16_counts.py). Each flow builds an expert's review batch with
 the queue entries of tests/support/review_queries.py and performs its steps through the service.
 Every other flow reports pending with its reason from ``_WAITING``, and the task that binds a
 flow's steps adds the flow to ``_MINE``.

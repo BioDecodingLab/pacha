@@ -32,6 +32,7 @@ from pacha.annotation.consensus.proposed import ProposedVersion
 from pacha.annotation.consensus.rule import EXPERT_ROLES, Rule
 from pacha.annotation.domain import BatchAssignment
 from pacha.annotation.rule_reading import values_of
+from pacha.annotation.rule_records import RuleReads
 from pacha.shared_kernel.dtos import (
     AssignmentEffect,
     BatchEffect,
@@ -295,7 +296,7 @@ class RuleEffects:
             Complete. Sequences done by an accepted rank, boxes, number fields ended by a
             narrowed range and stations stay empty (docs/design/annotation.md, UC-37).
         """
-        proposed = self._proposed(parameters, now)
+        proposed = self._proposed(organisation, parameters, now)
         judged = {each.row: each for each in self._judge(organisation, proposed)}
         held = list(self._held_batches(organisation))
         changes = [
@@ -362,7 +363,7 @@ class RuleEffects:
             return None
         waiting = [
             each
-            for each in self._judge(organisation, self._proposed(parameters, now))
+            for each in self._judge(organisation, self._proposed(organisation, parameters, now))
             if each.after.state is not FieldState.FINAL
         ]
         stuck = 0 if sensitive else sum(1 for each in waiting if each.sensitive_species_field)
@@ -379,13 +380,21 @@ class RuleEffects:
             fields_waiting_on_coordinators_list=stuck if experts else 0,
         )
 
-    def _proposed(self, parameters: RuleParameters, now: dt.datetime) -> FieldStates:
+    def _proposed(
+        self, organisation: OrganisationId, parameters: RuleParameters, now: dt.datetime
+    ) -> FieldStates:
         # The species of the parameters are values of the species field, whose identifiers they
         # share, so they mark the field's values as a signed version marks them (D-696, D-948).
         values = values_of(parameters)
+        # A signed version keeps the accepted rank of each group that it leaves out, such as a
+        # group added after she read the rule (rule_records.ConsensusRuleHandler). The preview
+        # keeps those ranks too, so it lists what her signature will change (UC-37 main.2).
+        in_force = RuleReads(self._connection).in_force(organisation)
+        kept = () if in_force is None else in_force.settings.accepted_ranks
         version = RuleVersion(
             Rule.of(values),
             frozenset(FieldValueId(species) for species in parameters.sensitive_species),
+            {each.species_group: each.rank for each in (*kept, *parameters.accepted_ranks)},
         )
         weights = Weights(values.animal_answer_weight, values.blank_answer_weight)
         proposed = ProposedVersion(version, weights, ArrivalKey(now, _LAST_RECORD))

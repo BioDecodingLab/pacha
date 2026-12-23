@@ -934,6 +934,9 @@ class FieldRows:
                 self._connection.execute(
                     "DELETE FROM threat_category_proposal WHERE species = ?", (str(value),)
                 )
+                self._connection.execute(
+                    "DELETE FROM species_taxonomic_group WHERE species = ?", (str(value),)
+                )
                 self._connection.execute("DELETE FROM species WHERE id = ?", (str(value),))
                 self._connection.execute(
                     "DELETE FROM species_consensus_setting WHERE species = ? AND id IN"
@@ -1018,6 +1021,16 @@ class FieldRows:
                 None if first["feeding_guild"] is None else _text(first, "feeding_guild"),
                 None if group is None else str(group),
             ),
+        )
+        # Its answers count at every rank above its own (D-293), so the vote reads the group of
+        # each rank. A record that names none leaves the species without a rank above its genus.
+        self._connection.executemany(
+            "INSERT INTO species_taxonomic_group (species, rank, taxonomic_group) VALUES (?, ?, ?)"
+            " ON CONFLICT (species, rank) DO NOTHING",
+            [
+                (str(value), TaxonRank(rank).value, str(each))
+                for rank, each in _groups_by_rank(first).items()
+            ],
         )
 
     def _show_values(self, field: uuid.UUID) -> None:
@@ -1148,6 +1161,12 @@ class FieldRows:
 
 def _text(body: Mapping[str, object], name: str) -> str:
     return str(body[name])
+
+
+def _groups_by_rank(body: Mapping[str, object]) -> dict[str, object]:
+    # A species record written before the groups of every rank entered its body has no such key.
+    groups = body.get("taxonomic_groups")
+    return groups if isinstance(groups, dict) else {}
 
 
 class ObservationFieldHandler:
@@ -1328,6 +1347,7 @@ FIELD_TABLES: Final = (
     "field_version",
     "number_field_setting",
     "species",
+    "species_taxonomic_group",
     "taxonomic_group",
     "threat_category_proposal",
 )

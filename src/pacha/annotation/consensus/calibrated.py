@@ -155,7 +155,7 @@ class Calibrations:
         if key not in self._points:
             self._points[key] = self._learned(calibration, version.weights, observation_field, kind)
         rule = replace(version.version.rule, learned=self._points[key])
-        return RuleVersion(rule, version.version.sensitive_values)
+        return replace(version.version, rule=rule)
 
     def _learned(
         self,

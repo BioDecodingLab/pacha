@@ -1,0 +1,160 @@
+"""When a field became Final and when it waited for an expert, which the review queue reads.
+
+The judge follows a field through its arrivals, and each arrival may send the field to the experts
+or end its wait. This module keeps the latest stretch of arrivals for each reason of the queue, a
+spell, with the arrival at which it began.
+
+Example: an annotator flags her answer at 10:00, a second one agrees at 10:05, and an expert's
+answer makes the field Final at 11:00. The spell of the flag began at 10:00 and holds no more.
+
+The finer rank of a species field goes to the experts while only a coarser rank is Final. Its wait
+outlasts that moment, so the module also keeps which answers caused it (`FinerRankWait`).
+"""
+
+from collections.abc import Iterable
+from dataclasses import dataclass
+from typing import Final
+
+from pacha.shared_kernel.values import ArrivalKey
+
+
+@dataclass(frozen=True)
+class Spell:
+    """The latest stretch of a field's arrivals during which it waited for an expert for one reason.
+
+    Attributes:
+        since: The arrival at which the stretch began.
+        holds: Whether the field still waits after the last arrival.
+    """
+
+    since: ArrivalKey
+    holds: bool
+
+
+@dataclass(frozen=True)
+class FieldHistory:
+    """What the review queue reads of a field's arrivals, in the order every computer shares.
+
+    Attributes:
+        final_since: The arrival at which the field last became Final, or None while it is
+            not Final. The draw of the random check reads it (D-1085).
+        flag: The latest spell in which a flag, or an answer coarser than PACHA asks, made the
+            field wait for an expert, or None. The field waits while either stands and the field
+            is not Final, even after an expert answered it (UC-06 V5). While the rule waives that
+            expert, an Open field waits only from the arrival at which a coarser rank than PACHA
+            asks is Final, since the finer rank then goes to the experts (UC-37 main.1). A field
+            that stays Final under the waiver waits until an expert's or a specialist's answer
+            arrives (D-251, D-273).
+        sensitive: The latest spell in which a sensitive species' species made the field wait
+            for the experts, or None. The field waits once the annotators who agree on it sent
+            it to them (D-944), and while it stays Final under the waiver of the experts
+            (D-273, UC-16 pre).
+        disagreement: The latest spell in which the answers to a species field disagreed
+            (`ranks.answers_disagree`), or None. It begins when only a coarser rank is Final, such
+            as the genus of two species, since the finer rank then goes to the experts (D-293,
+            D-702). It ends when the field becomes Final or the answers disagree no more. It ends
+            too when a flag, an answer coarser than its own group accepts or a sensitive species
+            gives the reason instead, since one reason is enough.
+    """
+
+    final_since: ArrivalKey | None = None
+    flag: Spell | None = None
+    sensitive: Spell | None = None
+    disagreement: Spell | None = None
+
+
+NO_HISTORY: Final = FieldHistory()
+"""The history of a field with no arrival."""
+
+
+@dataclass(frozen=True)
+class Waits:
+    """For which reasons a field waits for an expert after one arrival (UC-06 V5, UC-16 pre).
+
+    Attributes:
+        flag: For a flag, or for a rank finer than the answers name.
+        sensitive: For a sensitive species' species.
+        disagreement: For answers that disagree on the animal, from the arrival at which only a
+            coarser rank than PACHA asks is Final.
+    """
+
+    flag: bool
+    sensitive: bool
+    disagreement: bool
+
+
+@dataclass(frozen=True)
+class FinerRankWait:
+    """Which answers keep the finer rank of an Open species field with the experts.
+
+    The finer rank goes to the experts while only a coarser rank than PACHA asks is Final (D-293,
+    UC-37 main.1). One more answer may then leave no rank Final. The finer rank stays with the
+    experts all the same while the answers that made it doubtful stand (UC-06 V5). Three causes
+    make it doubtful, and each keeps a wait of its own, so the wait of a corrected answer never
+    passes to another cause.
+
+    Example: no expert is active, and the genus is enough for a big cat. One annotator answers
+    the genus Puma and two answer Leopardus tigrinus, so only their family is Final and the
+    answers disagree. The first annotator then corrects her genus to a flagged tigrinus. No rank
+    is Final any more, so the flag begins no wait, and the field leaves the experts.
+
+    Attributes:
+        disagreement: The finer rank waits because the answers disagree on the animal
+            (`ranks.answers_disagree`). Not visible and unknown name none.
+        flag: The finer rank waits because an answer carries a flag, or is coarser than PACHA
+            asks of the animal it names (UC-02 V3).
+        coarser_answer: The finer rank waits because a complete answer, whose own species group
+            accepts its rank, stands beside another answer for its taxon, and no single group
+            holds the two. PACHA then asks the species, which the complete answer does not name.
+    """
+
+    disagreement: bool = False
+    flag: bool = False
+    coarser_answer: bool = False
+
+    def after(
+        self, *, coarser_rank_final: bool, several_taxa: bool, flagged: bool, coarser_answer: bool
+    ) -> "FinerRankWait":
+        """Follow the three waits through one more arrival that leaves the field Open.
+
+        Args:
+            coarser_rank_final: Whether a coarser rank than PACHA asks is Final, without which
+                no wait begins.
+            several_taxa: Whether the current answers disagree on the animal
+                (`ranks.answers_disagree`).
+            flagged: Whether a current answer carries a flag, or is coarser than PACHA asks of
+                the animal it names.
+            coarser_answer: Whether a complete answer leaves the species open beside another
+                answer for its taxon (`ranks.complete_answer_leaves_species_open`).
+
+        Returns:
+            The waits after the arrival; each ends once its own cause stands no more.
+        """
+        # A complete answer sends the species only where nobody disagrees (UC-02 V3). A wait begun
+        # beside a disagreement would stay hidden until a later correction ended the disagreement.
+        sends_species = coarser_rank_final and not several_taxa
+        return FinerRankWait(
+            disagreement=several_taxa and (coarser_rank_final or self.disagreement),
+            flag=flagged and (coarser_rank_final or self.flag),
+            coarser_answer=coarser_answer and (sends_species or self.coarser_answer),
+        )
+
+
+def latest_spell(arrivals: Iterable[tuple[ArrivalKey, bool]]) -> Spell | None:
+    """Find the last run of arrivals after each of which a field waited.
+
+    Args:
+        arrivals: Each arrival of the field, in the order every computer shares (D-1091), with
+            whether the field waited after it.
+
+    Returns:
+        The spell that began at the first arrival of that run and holds when the run reaches the
+        last arrival; None when the field never waited.
+    """
+    since: ArrivalKey | None = None
+    waited = False
+    for key, waits in arrivals:
+        if waits and not waited:
+            since = key
+        waited = waits
+    return None if since is None else Spell(since, holds=waited)

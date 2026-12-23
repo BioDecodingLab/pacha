@@ -33,6 +33,7 @@ from pacha.annotation.consensus.audit_models import (
     mace,
 )
 from pacha.annotation.consensus.judgement import FieldJudgement
+from pacha.annotation.consensus.ranks import agrees_with
 from pacha.annotation.consensus.rule import (
     EXPERT_ROLES,
     CountedAnswer,
@@ -185,7 +186,8 @@ def audit(
     Returns:
         One disagreement for each Final field where a model is surer of another value than
         the line, in the order of the fields' identifiers. A field of a number, or of several
-        values per answer, gives none.
+        values per answer, gives none. Nor does a species field Final at a genus or a higher
+        taxon that the list holds no value of, since a disagreement names the value decided.
     """
     if shape.kind not in AUDITED_KINDS or shape.several_values:
         return ()
@@ -197,12 +199,14 @@ def audit(
         if field.judgement.state is not FieldState.FINAL:
             continue
         decided = _decided(field.judgement)
+        if decided is None:
+            continue
         findings = tuple(
             ModelFinding(model, estimate.label, estimate.probability)
             for model, fit in fits.items()
             if (estimate := fit.estimates.get(field.field_of_a_sequence)) is not None
             and not isinstance(estimate.label, AnswerKind)
-            and estimate.label != decided
+            and not _says(shape, estimate.label, decided, field.judgement)
             and estimate.probability > line
         )
         if findings:
@@ -234,8 +238,17 @@ def _label(given: CountedAnswer) -> Label:
     return given.kind
 
 
-def _decided(judgement: FieldJudgement) -> Label:
+def _decided(judgement: FieldJudgement) -> Label | None:
     if judgement.final_kind is FinalKind.VALUE:
-        (value,) = judgement.final_values
-        return value
+        return next(iter(judgement.final_values), None)
     return AnswerKind(str(judgement.final_kind))
+
+
+def _says(
+    shape: FieldShape, found: FieldValueId, decided: Label, judgement: FieldJudgement
+) -> bool:
+    # A model that finds Leopardus tigrinus agrees with a field Final at the genus Leopardus, so
+    # two species values are compared at the coarser of their ranks (D-293).
+    if shape.species is None or not judgement.final_ranks:
+        return found == decided
+    return agrees_with(shape.species.lineage_of([found]), judgement.final_ranks)

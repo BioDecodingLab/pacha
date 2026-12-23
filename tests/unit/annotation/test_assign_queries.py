@@ -24,6 +24,7 @@ from pacha.shared_kernel.enumerations import (
     DiscardSuggestion,
     ExclusionReason,
     FieldReaders,
+    FinalKind,
     HandBackReason,
     PersonStatus,
     RefusalReason,
@@ -181,6 +182,27 @@ def test_a_final_field_names_its_value_beside_each_answer(scene: AssignScene) ->
     found = scene.world.service.list_person_answers(scene.coordinator, scene.wanda, None)
 
     assert {each.final_value for each in found} == {"deer", None}
+
+
+@pytest.mark.parametrize(
+    ("kind", "shown"),
+    [(FinalKind.VALUE, None), (FinalKind.NOT_VISIBLE, FinalKind.NOT_VISIBLE.value)],
+)
+def test_a_field_final_without_a_value_of_the_list_shows_only_the_kind_that_closed_it(
+    scene: AssignScene, kind: FinalKind, shown: str | None
+) -> None:
+    # Three annotators may agree on the genus with two species of it (D-293), and the list then
+    # holds no value that the coordinator could read. A field Final as not visible says so.
+    row = scene.row_of(scene.answered.sequences[0])
+    scene.make_final(row, waits_on_coordinators=False)
+    with scene.world.own.transaction() as connection:
+        connection.execute(
+            "UPDATE field_of_a_sequence SET final_kind = ? WHERE id = ?", (kind.value, row)
+        )
+
+    found = scene.world.service.list_person_answers(scene.coordinator, scene.wanda, None)
+
+    assert {each.final_value for each in found} == {None, shown}
 
 
 def test_the_answers_of_one_assignment_leave_out_the_others_of_the_person(

@@ -26,6 +26,7 @@ from typing import Final, NewType, Protocol
 import pacha_loops
 
 from pacha.annotation.consensus.experts import ExpertsOnHand
+from pacha.annotation.consensus.taxa import NO_ACCEPTED_RANKS, AcceptedRanks, SpeciesList
 from pacha.annotation.defaults import RuleValues
 from pacha.shared_kernel.enumerations import AnswerKind, FieldKind, Role
 from pacha.shared_kernel.identifiers import FieldValueId, ObservationId, PersonId, SpeciesGroupId
@@ -372,7 +373,7 @@ class ListedValue:
 
 
 @dataclass(frozen=True)
-class FieldShape:
+class FieldShape:  # pylint: disable=too-many-instance-attributes  # One per fact of the field.
     """What the rule needs to know of the observation field behind a field of a sequence.
 
     Attributes:
@@ -388,6 +389,9 @@ class FieldShape:
             an animal and so disputes a blank (D-978), or None when the list has none.
         animal_species: The species that the animal's species field is Final on, which only an
             individual field reads (D-727).
+        species: The species list, by which a species field of one value per answer votes at
+            every rank (D-293), or None for a field that votes on its values alone.
+        accepted_ranks: The accepted rank of each species group in the rule in force (D-294).
     """
 
     kind: FieldKind
@@ -397,6 +401,8 @@ class FieldShape:
     blank_value: FieldValueId | None = None
     animal_value: FieldValueId | None = None
     animal_species: frozenset[FieldValueId] = frozenset()
+    species: SpeciesList | None = None
+    accepted_ranks: AcceptedRanks = NO_ACCEPTED_RANKS
 
     @property
     def animal_is_sensitive(self) -> bool:
@@ -422,7 +428,8 @@ class OptionVote:
     Attributes:
         option: The option's text, as ``option_of`` and ``value_option`` name it. An option of a
             number field is named by its count, such as «3», and the group of counts that agree
-            by the count they agreed on (D-693).
+            by the count they agreed on (D-693). An option of a coarser rank is named by the
+            list's value of that taxon, or by the values of the answers that gave it.
         points: The points that the answers for this option add, in millionths.
         people: The people who agree on it, an expert counting as two (D-691).
     """
@@ -437,8 +444,11 @@ class Standing:
     """How one contest stands after the votes: the leader, its lead and its people.
 
     Attributes:
-        option: The leading option: a value's text, a kind of answer, or present or absent.
-        lead: How far the leading option leads the next one.
+        option: The leading option: a value's text, a kind of answer, present or absent, or a
+            taxon at one rank of a species field.
+        lead: How far the leading option leads the next one. The lead falls below zero only at
+            a rank of a species field, where coarser answers for another taxon outweigh the
+            leader or stand against the first answer there (pacha.annotation.consensus.ranks).
         people: The people who agree on the leading option, an expert counting as two.
         experts: The experts and specialists among them, which the strict rule of a sensitive
             species counts (D-741, D-786).
@@ -469,7 +479,7 @@ _PRESENT: Final = "present"
 _ABSENT: Final = "absent"
 
 
-def tally(ballots: Sequence[_Ballot]) -> Standing:
+def tally(ballots: Sequence[_Ballot], leading: str | None = None) -> Standing:
     """Add the ballots of one contest with the Rust vote and find its leader.
 
     The Rust loop adds the points, the people and the experts of each option, so the sums exist
@@ -478,9 +488,12 @@ def tally(ballots: Sequence[_Ballot]) -> Standing:
 
     Args:
         ballots: The ballots, one per answer.
+        leading: The option whose standing is asked, which a ballot names; None asks for the
+            option with the most points.
 
     Returns:
-        The standing of the contest, with the options the vote ranked.
+        The standing of the contest, with the leader first among its options and then the others
+        as the vote ranked them.
     """
     options = sorted({ballot.option for ballot in ballots})
     if not options:
@@ -492,8 +505,9 @@ def tally(ballots: Sequence[_Ballot]) -> Standing:
     people = pacha_loops.add_vote_points(places, [b.people for b in ballots], count)[:count]
     experts = pacha_loops.add_vote_points(places, [b.experts for b in ballots], count)[:count]
     ranked = sorted(range(count), key=lambda place: (-points[place], -people[place], place))
-    leader = ranked[0]
-    runner_up = points[ranked[1]] if count > 1 else 0
+    leader = ranked[0] if leading is None else position[leading]
+    others = [place for place in ranked if place != leader]
+    runner_up = points[others[0]] if others else 0
     numbers = [b.number for b in ballots if b.option == options[leader] and b.number is not None]
     # The screen names a count by its number. The vote keeps the options' own texts as its keys,
     # since two counts must stay two options, and only the options it hands on take the count's
@@ -509,9 +523,25 @@ def tally(ballots: Sequence[_Ballot]) -> Standing:
             OptionVote(
                 named.get(options[place], options[place]), Points(points[place]), people[place]
             )
-            for place in ranked
+            for place in (leader, *others)
         ),
     )
+
+
+def tally_choices(
+    choices: Sequence[tuple[CountedAnswer, str]], rule: Rule, leading: str | None = None
+) -> Standing:
+    """Tally answers on options that the caller names, as the vote of one taxonomic rank does.
+
+    Args:
+        choices: Each voting answer with the option it chooses.
+        rule: The rule in force, which gives each answer its points.
+        leading: The option whose standing is asked, as ``tally`` reads it.
+
+    Returns:
+        The standing of the options.
+    """
+    return tally([_ballot(vote, rule, option) for vote, option in choices], leading)
 
 
 def _count_text(number: float) -> str:

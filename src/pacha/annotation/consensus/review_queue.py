@@ -2,11 +2,16 @@
 
 A field enters the queue for one of the following reasons, each a case of the rule (C56):
 
-- «flag»: a flag stands among the field's current answers (D-246), or the field became Final
-  because the flag's expert was waived (D-251, D-273);
+- «flag»: a flag stands among the field's current answers (D-246), or an answer names a coarser
+  rank than PACHA asks of its species group (UC-02 V3), or the field became Final because the
+  expert of either was waived (D-251, D-273). While that expert is waived, an Open field enters
+  once a coarser rank than PACHA asks is Final, so that its species still reaches an expert;
 - «sensitive species»: as many annotators as the rule asks beside one expert agree on a
   sensitive species' species, so the field goes to the experts (D-944, D-741), or the species
   became Final because its experts were waived (D-273);
+- «answers disagree»: the answers to a species field agree on a coarser rank than PACHA asks,
+  such as the genus, and name several species of it, so the species goes to the experts (D-293,
+  D-702);
 - «random check»: the draw takes the field's sequence once every field of it is Final, and an
   expert answers every Final field of it blind (D-721, D-734);
 - «blank drawn for the audit»: the same draw takes a field Final as blank for the blank sweep
@@ -16,8 +21,12 @@ Queues stay derived, so no record carries an entry (D-265). Every computer deriv
 from the arrival order that every computer shares (D-1091), and a replay rebuilds the same rows
 (C52 of D-1079). A flag's entry keeps waiting after an expert answers a field that stays Open.
 It stops when the field becomes Final or when the flagged answer no longer stands, because its
-author replaced it or a coordinator discarded it (UC-06 V5, D-731). A sensitive species' entry
-stops waiting when its field becomes Final (D-731). A field made Final under the waiver is the
+author replaced it or a coordinator discarded it (UC-06 V5, D-731). The entry of a coarser answer
+follows the same rule, whatever the other answers name, and it stops too once a version of the
+rule accepts the answer's rank (D-294). A sensitive species' entry stops waiting when its field
+becomes Final (D-731), when an expert or a specialist agrees on the leader (D-741) or when too few
+annotators still agree (UC-06 V5). The entry of answers that disagree stops when the field becomes
+Final or once they disagree no more (UC-06 V5). A field made Final under the waiver is the
 exception: its entry waits, still Final, until an expert's or a specialist's answer arrives
 (D-251, D-273).
 
@@ -57,7 +66,11 @@ from pacha.shared_kernel.identifiers import (
 )
 from pacha.shared_kernel.values import ArrivalKey
 
-FIELD_REASONS: Final = (ReviewReason.FLAG, ReviewReason.SENSITIVE_SPECIES)
+FIELD_REASONS: Final = (
+    ReviewReason.FLAG,
+    ReviewReason.SENSITIVE_SPECIES,
+    ReviewReason.ANSWERS_DISAGREE,
+)
 """The reasons that a field's own answers give."""
 
 DRAWN_REASONS: Final = (ReviewReason.RANDOM_CHECK, ReviewReason.BLANK_DRAWN_FOR_THE_AUDIT)
@@ -182,9 +195,10 @@ def field_entries(judgement: FieldJudgement) -> tuple[QueueEntry, ...]:
         spell; the judge decides when a Final field still waits (D-731, D-273).
     """
     history = judgement.history
+    spells = (history.flag, history.sensitive, history.disagreement)
     return tuple(
         QueueEntry(reason, spell.since.stamp, spell.since.record, waiting=spell.holds)
-        for reason, spell in zip(FIELD_REASONS, (history.flag, history.sensitive), strict=True)
+        for reason, spell in zip(FIELD_REASONS, spells, strict=True)
         if spell is not None
     )
 

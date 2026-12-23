@@ -179,13 +179,39 @@ class _Checks:
     def species(self, name: str, group: SpeciesGroupId | None) -> FieldValueId:
         """Add an invented species in a group, or in none."""
         species = SpeciesId(uuid.uuid4())
-        self.rules.add_species_row(species, name)
+        self.rules.add_species(species, name)
         with self.rules.world.own.transaction() as connection:
             connection.execute(
                 'UPDATE species SET "group" = ? WHERE id = ?',
                 (None if group is None else str(group), str(species)),
             )
         return FieldValueId(species)
+
+    def genus(self, name: str) -> FieldValueId:
+        """Add an invented genus in the scene's species group."""
+        genus = self.species(name, self.rules.group)
+        with self.rules.world.own.transaction() as connection:
+            connection.execute("UPDATE species SET rank = 'genus' WHERE id = ?", (str(genus),))
+        return genus
+
+    def final_as(self, *ranks: tuple[str, FieldValueId | None]) -> FieldOfASequenceId:
+        """Write a species field Final at Leopardus inventus or its genus, the finest rank first."""
+        settled = ranks[0][1]
+        field = self.field(FieldRole.SPECIES, *([] if settled is None else [settled]))
+        with self.rules.world.own.transaction() as connection:
+            connection.executemany(
+                "INSERT INTO field_of_a_sequence_final_ranks VALUES (?, ?, ?, ?)",
+                [
+                    (
+                        str(field),
+                        rank,
+                        "genus leopardus" if rank == "genus" else str(value),
+                        None if value is None else str(value),
+                    )
+                    for rank, value in ranks
+                ],
+            )
+        return field
 
     def learn(self) -> LearnedCalibration:
         """Learn from every checked answer under the version in force."""
@@ -293,6 +319,62 @@ def test_a_species_answer_counts_in_the_group_she_named_and_a_blank_in_the_final
         records = checks.learn().records
 
         assert set(records) == {(named_puma, felines), (named_none, checks.rules.group)}
+
+
+def test_an_answer_is_right_when_it_agrees_at_the_coarser_of_the_two_ranks(tmp_path: Path) -> None:
+    """D-293: on a field Final as Leopardus inventus, whoever answered the genus was right."""
+    with _checks(tmp_path) as checks:
+        expert, named_genus, named_other = _people(3)
+        cat = checks.species("Leopardus inventus", checks.rules.group)
+        sister = checks.species("Leopardus fictus", checks.rules.group)
+        genus = checks.genus("Leopardus")
+        field = checks.final_as(("species", cat), ("genus", genus))
+        checks.answer(field, expert, Role.EXPERT, cat)
+        checks.answer(field, named_genus, Role.ANNOTATOR, genus)
+        checks.answer(field, named_other, Role.ANNOTATOR, sister)
+
+        records = checks.learn().records
+
+        assert {person: record.easy for (person, _), record in records.items()} == {
+            named_genus: Tally(1, 1),
+            named_other: Tally(0, 1),
+        }
+
+
+@pytest.mark.parametrize("listed", [True, False], ids=["the list has the genus", "it has none"])
+def test_a_field_final_at_the_genus_finds_every_species_of_it_right(
+    tmp_path: Path, *, listed: bool
+) -> None:
+    """D-293: the expert's species confirms the genus, which the list may hold no value of."""
+    with _checks(tmp_path) as checks:
+        expert, named_sister, named_puma = _people(3)
+        cat = checks.species("Leopardus inventus", checks.rules.group)
+        sister = checks.species("Leopardus fictus", checks.rules.group)
+        puma = checks.species("Puma inventus", checks.rules.group)
+        field = checks.final_as(("genus", checks.genus("Leopardus") if listed else None))
+        checks.answer(field, expert, Role.EXPERT, cat)
+        checks.answer(field, named_sister, Role.ANNOTATOR, sister)
+        checks.answer(field, named_puma, Role.ANNOTATOR, puma)
+
+        records = checks.learn().records
+
+        assert {person: record.easy for (person, _), record in records.items()} == {
+            named_sister: Tally(1, 1),
+            named_puma: Tally(0, 1),
+        }
+
+
+def test_an_expert_who_names_only_the_genus_confirms_no_species(tmp_path: Path) -> None:
+    """UC-47 pre and D-744: nobody blind and expert has said which Leopardus it is."""
+    with _checks(tmp_path) as checks:
+        expert, annotator = _people(2)
+        cat = checks.species("Leopardus inventus", checks.rules.group)
+        genus = checks.genus("Leopardus")
+        field = checks.final_as(("species", cat), ("genus", genus))
+        checks.answer(field, expert, Role.EXPERT, genus)
+        checks.answer(field, annotator, Role.ANNOTATOR, cat)
+
+        assert checks.learn().nothing_to_learn
 
 
 def test_a_count_agrees_only_when_it_equals_the_final_count(tmp_path: Path) -> None:
