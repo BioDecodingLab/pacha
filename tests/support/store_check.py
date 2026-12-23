@@ -305,3 +305,16 @@ class StoreScene:
 
     def _sequence_of(self, medium: MediaId) -> str:
         return next(row.sequence for row in self.world.card_media() if row.id == str(medium))
+
+
+def name_in_store(scene: StoreScene, name: str) -> str:
+    """Give the name that the store's listing gives a card file: its recorded path (D-227).
+
+    Args:
+        scene: The scene whose card holds the file.
+        name: The file's name on the card.
+
+    Returns:
+        The path of the file under the store's media folder.
+    """
+    return str(scene.world.cloud.paths(scene.medium(name)))

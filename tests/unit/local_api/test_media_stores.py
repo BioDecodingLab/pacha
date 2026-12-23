@@ -30,6 +30,7 @@ from pacha.shared_kernel.identifiers import BackupPlaceId, MediaId, Organisation
 from pacha.synchronisation.adapters.rclone import RcloneControl
 from pacha.synchronisation.adapters.signed_in_store import SignedInStore
 from pacha.synchronisation.ports import CloudStoreError
+from tests.support.backup_places import no_recorded_path
 from tests.support.network_drive import FakeNetworkDrives
 
 if TYPE_CHECKING:
@@ -161,7 +162,7 @@ def _run(act: str, names: RcloneNames | None, folders: FakeFolders, data: Path) 
     """Make the store that an act of EVERY_ACT names, then run the act on it."""
     store, _, name = act.partition(" ")
     if store == "cloud":
-        return CLOUD_ACTS[name](SignedInMediaCloud(names, folders))
+        return CLOUD_ACTS[name](SignedInMediaCloud(names, folders, no_recorded_path))
     return PLACE_ACTS[name](SignedInBackupPlaces(names, folders, data))
 
 
@@ -218,7 +219,7 @@ def test_a_drive_that_is_not_mounted_refuses_through_the_running_core_s_store(
 
 def test_the_cloud_store_reaches_the_shared_folder_by_rclone_s_name() -> None:
     names = FakeNames()
-    cloud = SignedInMediaCloud(names, FakeFolders([SHARED]))
+    cloud = SignedInMediaCloud(names, FakeFolders([SHARED]), no_recorded_path)
 
     free = cloud.free_space()
 
@@ -228,7 +229,7 @@ def test_the_cloud_store_reaches_the_shared_folder_by_rclone_s_name() -> None:
 
 def test_a_computer_that_may_not_read_the_coordinators_folder_fetches_from_the_shared_one() -> None:
     names = FakeNames()
-    cloud = SignedInMediaCloud(names, FakeFolders([SHARED]))
+    cloud = SignedInMediaCloud(names, FakeFolders([SHARED]), no_recorded_path)
 
     # The fetch finds no copy, and it looked only in the shared folder (D-354).
     with pytest.raises(FileNotFoundError):
@@ -246,7 +247,7 @@ def test_a_computer_that_may_not_read_the_coordinators_folder_fetches_from_the_s
 
 def test_a_coordinator_s_computer_fetches_from_the_coordinators_folder_first() -> None:
     names = FakeNames()
-    cloud = SignedInMediaCloud(names, FakeFolders([SHARED, COORDINATORS]))
+    cloud = SignedInMediaCloud(names, FakeFolders([SHARED, COORDINATORS]), no_recorded_path)
 
     with pytest.raises(FileNotFoundError):
         cloud.fetch(MEDIUM)
@@ -257,7 +258,7 @@ def test_a_coordinator_s_computer_fetches_from_the_coordinators_folder_first() -
 
 def test_each_call_reads_the_folders_again_so_a_founding_while_the_core_runs_counts() -> None:
     folders = FakeFolders()
-    cloud = SignedInMediaCloud(FakeNames(), folders)
+    cloud = SignedInMediaCloud(FakeNames(), folders, no_recorded_path)
     with pytest.raises(StoreOutOfReachError):
         cloud.free_space()
 
@@ -330,7 +331,7 @@ def test_the_destination_learns_the_organisation_s_folder_from_the_store() -> No
 def test_the_organisation_s_folder_is_the_one_that_holds_the_shared_folder() -> None:
     names = FakeNames()
     elsewhere = SharedFolder(folder="Elsewhere/records", shared_by="")
-    cloud = SignedInMediaCloud(names, FakeFolders([elsewhere, SHARED]))
+    cloud = SignedInMediaCloud(names, FakeFolders([elsewhere, SHARED]), no_recorded_path)
 
     cloud.free_space()
 

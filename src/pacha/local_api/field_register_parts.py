@@ -6,7 +6,7 @@ this file alone, so ``core.py`` stays under Pylint's limit of 1,000 lines.
 """
 
 from pacha.field_register.adapters import ADAPTERS as REGISTER_ADAPTERS
-from pacha.field_register.adapters import AnnotationWork, EpicollectParts
+from pacha.field_register.adapters import AnnotationWork, EpicollectParts, SurveySpecies
 from pacha.field_register.ports import RegisterPorts
 from pacha.field_register.service import FieldRegister
 from pacha.local_api.composed_module import ComposedModule
@@ -55,7 +55,7 @@ def field_register_wiring(parts: ComposedModule) -> FieldRegister:
             BatchView(annotation),
         ),
         people=parts.people,
-        answers=AnswerView(annotation),
+        answers=SurveySpecies(parts.own, media_view(parts.folder), AnswerView(annotation)),
         photo_names=media_view(parts.folder),
         epicollect=adapters.epicollect(EpicollectParts(parts.own, store, folder), adapters.address),
         secrets=store,

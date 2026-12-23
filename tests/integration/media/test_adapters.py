@@ -11,7 +11,8 @@ from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 
 import pytest
 
-from pacha.media.adapters import ADAPTERS, CardFolder, LocalMediaStore, store_path
+from pacha.media.adapters import ADAPTERS, CardFolder, LocalMediaStore
+from pacha.media.store_paths import store_path
 from pacha.shared_kernel.dtos import ArchiveSource
 from pacha.shared_kernel.identifiers import MediaId
 from tests.support.media_samples import SERIAL_NUMBER, photo

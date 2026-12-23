@@ -435,7 +435,7 @@ The following points are the code's own:
 | PACHA's closing | The closing stops the run after the file in hand, begins no later card, and keeps the card's task for the next start. | Each file is whole and checked, or waits (UC-50 E2), and the next start goes on with the upload by itself (UC-50 V3, [D-571](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | A store error | A store that stops answering fails the card in hand and ends the run; the other cards wait for the next exchange. | Each file is whole and checked, or waits ([D-584](../decisions.md#phase-2-requirements-september-to-november-2026), UC-50 E2). |
 | Folder «media» | The card folders sit inside a folder «media» of each folder. | A card named like a folder of PACHA's own, such as «records», never mixes with the record files. |
-| Media's reading layout | Media's `RcloneCloudStore` still reads `media/<medium>` (MA5 of [media.md](media.md)). | The task that wires Media's cloud store must read the layout of [D-227](../decisions.md#phase-2-requirements-september-to-november-2026). |
+| Media's reading layout | Media's `RcloneCloudStore` reads a card's file at the path that this upload writes (MA5 of [media.md](media.md)). | A computer without the file downloads it from the place where the upload put it ([D-227](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 
 ## How a new computer key comes to be trusted
 

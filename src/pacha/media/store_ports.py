@@ -23,12 +23,10 @@ class StoredFile:
     Attributes:
         name: The file's name from the media folder, which the store gives and which the check
             shows to the coordinators for a file that no import names.
-        medium: The medium that the file's name identifies, or None when the name identifies none.
         sha256: The file's SHA-256 in lower-case hexadecimal (D-584).
     """
 
     name: str
-    medium: MediaId | None
     sha256: str
 
 

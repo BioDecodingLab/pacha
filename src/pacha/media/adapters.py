@@ -16,7 +16,7 @@ from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
-from pathlib import Path, PurePath, PurePosixPath
+from pathlib import Path, PurePosixPath
 from typing import Final
 
 from pacha.media.archive import first_photo, marks_card_folder
@@ -39,6 +39,7 @@ from pacha.media.ports import (
 )
 from pacha.media.readers import reader_for
 from pacha.media.shared_copies import shared_copy_fingerprint
+from pacha.media.store_paths import MediumPaths, store_path
 from pacha.media.store_ports import MediaInStore, StoreListing
 from pacha.media.tables import CardMediumRow
 from pacha.shared_kernel.dtos import (
@@ -70,7 +71,6 @@ from pacha.shared_kernel.identifiers import (
     VisitId,
 )
 from pacha.shared_kernel.paths import inside, joined
-from pacha.shared_kernel.records import folder_label
 from pacha.shared_kernel.views import (
     AssignmentView,
     BatchView,
@@ -86,9 +86,6 @@ from pacha.shared_kernel.views import (
     Visit,
     VisitView,
 )
-
-type MediumPaths = Callable[[MediaId], PurePosixPath | None]
-"""Gives the path of a medium's file inside the local store, or None for a medium it lacks."""
 
 MEDIA_STORE_FOLDER: Final = "media"
 """The folder of Media's local store inside the data folder, with one folder per card (TC-11).
@@ -202,30 +199,6 @@ def _archive_folder(folder: Path, parents: tuple[str, ...]) -> ArchiveFolder:
         first_photo_time=None if reading is None else reading.time,
         first_photo_serial=None if reading is None else reading.camera.serial_number,
     )
-
-
-def store_path(
-    card_folder: str, file: CardFile, system_path: type[PurePath] = PurePath
-) -> PurePosixPath:
-    """Gives the path of a card file's copy inside the local store: one folder per card (TC-11).
-
-    The import records this path with the medium, so the store finds the medium's file again.
-    A folder without a name would put its card's files beside another card's, where a second
-    IMG_0001.JPG would replace the first, so such a folder is refused.
-
-    Args:
-        card_folder: The card folder on this computer; its own name names the card.
-        file: The file of the card folder.
-        system_path: The pure path class of the system that names the card folder, such as
-            PureWindowsPath; this computer's by default.
-
-    Returns:
-        The path, such as ``CAM03_R4/DCIM/100MEDIA/IMG_0042.JPG``.
-
-    Raises:
-        ValueError: When the card folder has no name of its own, such as a drive root.
-    """
-    return PurePosixPath(folder_label(card_folder, system_path)) / file.file
 
 
 class CardFolder:
@@ -610,13 +583,14 @@ class AnnotationAssignments:
 
 
 def recorded_paths(own: OwnRows) -> MediumPaths:
-    """Gives the store's lookup of each medium's path, from the path that its import recorded.
+    """Gives both stores' lookup of each medium's path, from the path that its import recorded.
 
     Args:
         own: Media's own file, whose ``card_medium`` rows keep each path that store_path gave.
 
     Returns:
         The lookup, which reads the file at each call, so it knows every medium imported since.
+        It gives None for a medium of no card, such as a photo that an expert brought.
     """
 
     def path_of(medium: MediaId) -> PurePosixPath | None:
@@ -924,8 +898,9 @@ class PortsAndAdapters:  # pylint: disable=too-many-instance-attributes  # One f
         source_folder: The adapter of SourceFolder.
         media_store: The adapter of MediaStore, made from the store's folder and the lookup of
             each medium's path.
-        cloud_store: The adapter of CloudStore, made from the remote control of rclone's daemon
-            and rclone's name of each folder that this computer reaches.
+        cloud_store: The adapter of CloudStore, made from the remote control of rclone's
+            daemon, rclone's name of each folder that this computer reaches and the lookup of
+            each medium's path.
         assignments: The adapter of Assignments, made from Annotation's views of its
             assignments and batches.
         card_visits: The adapter of CardVisits, made from the Field register's views and the
@@ -941,12 +916,12 @@ class PortsAndAdapters:  # pylint: disable=too-many-instance-attributes  # One f
 
     source_folder: Callable[[], SourceFolder]
     media_store: Callable[[Path, MediumPaths], MediaStore]
-    cloud_store: Callable[[RemoteControl, Mapping[FolderKind, str]], CloudStore]
+    cloud_store: Callable[[RemoteControl, Mapping[FolderKind, str], MediumPaths], CloudStore]
     assignments: Callable[[AssignmentView, BatchView], Assignments]
     card_visits: Callable[[RegisterViews, OrganisationView], CardVisits]
     card_work: Callable[[Path], CardWork]
     changes: Callable[[Path], ChangeViews]
-    store_listing: Callable[[RemoteControl, Mapping[FolderKind, str]], StoreListing]
+    store_listing: Callable[[RemoteControl, Mapping[FolderKind, str], MediumPaths], StoreListing]
     in_store: Callable[[OwnRows], MediaInStore]
 
 

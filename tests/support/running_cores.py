@@ -33,7 +33,7 @@ import requests
 from pacha.local_api.__main__ import DATA_FOLDER_VARIABLE
 from pacha.local_api.operations import Operation, catalog_operations
 from pacha.shared_kernel.dtos import BackgroundTask
-from pacha.shared_kernel.enumerations import TaskState
+from pacha.shared_kernel.enumerations import TaskKind, TaskState
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import PersonId
 from pacha.shared_kernel.values import Fingerprint
@@ -130,7 +130,9 @@ class Computer:
             )
         return found.result.validate_json(response.content)
 
-    def finished_work(self, member: PersonId) -> list[BackgroundTask]:
+    def finished_work(
+        self, member: PersonId, *, awaited: TaskKind | None = None
+    ) -> list[BackgroundTask]:
         """Wait until every task of the computer's background work ended (D-1059).
 
         A long operation, such as an export, returns once its thread starts, so a journey reads
@@ -138,6 +140,9 @@ class Computer:
 
         Args:
             member: The person signed in on the computer.
+            awaited: A kind of task that the list must hold before the wait ends, for work whose
+                own thread lists it a moment after the call that started it, as the upload of a
+                card does; None waits for the tasks listed already.
 
         Returns:
             The tasks, each finished, failed or cancelled.
@@ -150,7 +155,8 @@ class Computer:
         while time.monotonic() < deadline:
             tasks = self.call("list_background_tasks", member=member)
             assert isinstance(tasks, list)
-            if all(task.state in _ENDED for task in tasks):
+            listed = awaited is None or any(task.kind is awaited for task in tasks)
+            if listed and all(task.state in _ENDED for task in tasks):
                 return tasks
             pause.wait(_BETWEEN_LOOKS)
         message = f"a task of {self.name} still runs after {_WAIT} s"

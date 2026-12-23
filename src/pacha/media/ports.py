@@ -213,8 +213,9 @@ class CloudStore(Protocol):
         """Copy a file of a card folder into a folder of the cloud store, then check the copy.
 
         The class diagram passes a FileView; the port takes the whole CardFile, because its
-        fingerprint names the medium and checks the copy (D-584). The folder is the caller's,
-        since an original with GPS may reach only the coordinators' folder (D-354).
+        path in the card names the copy and its fingerprint checks it (D-227, D-584). The folder
+        is the caller's, since an original with GPS may reach only the coordinators' folder
+        (D-354).
 
         Steps that call it: import_archive 13.
 
@@ -246,7 +247,8 @@ class CloudStore(Protocol):
         photo that an expert brought (UC-49 main-create.2).
 
         Args:
-            medium: The medium, whose identifier names the file.
+            medium: The medium, whose file lies at the path that its import recorded, or under
+                its identifier for a photo that an expert brought (D-227).
             content: The file's bytes, whose fingerprint the caller checked (D-584).
             folder: The coordinators' folder for an original with GPS or a file marked
                 «retener», and the shared folder for every other file (D-354, D-864).
@@ -266,7 +268,7 @@ class CloudStore(Protocol):
         before it reads a file, so a retry leaves out each file restored and verified (B3).
 
         Args:
-            medium: The medium, whose identifier names the file.
+            medium: The medium, whose place in the folder restore_file gives.
             folder: The folder that holds the file, as restore_file takes it (D-354, D-864).
 
         Returns:

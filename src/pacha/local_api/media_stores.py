@@ -9,10 +9,11 @@ therefore asks the store of the sign-in for the names again, as ``SignedInStore`
 call which remote holds a path.
 
 Before a sign-in, each call raises ``StoreOutOfReachError``, which the local API answers with
-503, so an act writes nothing outside PACHA's files (D-591). Media reaches only the folders that
-this computer may read, so a call that names another folder raises the same error (D-354). Each
-computer keeps the locations of the backup places that it reaches in a file of its own in the
-data folder (UC-15 V2.1).
+503, so an act writes nothing outside PACHA's files (D-591). ``get_medium`` alone answers, and says
+that the medium does not open, because the screen marks such a photo (UC-02 E1.1). Media reaches
+only the folders that this computer may read, so a call that names another folder raises the same
+error (D-354). Each computer keeps the locations of the backup places that it reaches in a file of
+its own in the data folder (UC-15 V2.1).
 """
 
 from collections.abc import Mapping, Sequence
@@ -27,6 +28,7 @@ from pacha.media.backup_destination import RcloneBackupDestination, RemoteContro
 from pacha.media.card_files import CardFile
 from pacha.media.domain import BackupPlace, ProtectedPassword
 from pacha.media.ports import BackupDestination, CloudStore
+from pacha.media.store_paths import MediumPaths
 from pacha.media.store_ports import StoreListing
 from pacha.shared_kernel.enumerations import BackupPlaceProblemReason, FolderKind
 from pacha.shared_kernel.identifiers import BackupPlaceId, MediaId
@@ -120,16 +122,19 @@ class SignedInMediaCloud:
     the coordinators' folder for a coordinator (``role_folders.RoleFolders``).
     """
 
-    def __init__(self, names: RcloneNames | None, folders: FolderPlan) -> None:
-        """Keep where each call reads the sign-in.
+    def __init__(self, names: RcloneNames | None, folders: FolderPlan, paths: MediumPaths) -> None:
+        """Keep where each call reads the sign-in, and the path of each card's file.
 
         Args:
             names: rclone's name of each path of the store of the sign-in, or None when the core
                 runs no rclone.
             folders: The folders that this computer exchanges, which follow its founding.
+            paths: Gives the path that the import of each card's medium recorded, where the
+                upload put the file (D-227).
         """
         self._names = names
         self._folders = folders
+        self._paths = paths
 
     def copy_file(self, file: CardFile, card_folder: str, folder: FolderKind) -> bool:
         """Copy a card file into a folder of the cloud store, then check the copy.
@@ -162,7 +167,7 @@ class SignedInMediaCloud:
         """Write a medium's file into a folder of the cloud store, then check it there.
 
         Args:
-            medium: The medium, whose identifier names the file.
+            medium: The medium.
             content: The file's bytes.
             folder: The folder that takes the file.
 
@@ -230,7 +235,7 @@ class SignedInMediaCloud:
             StoreOutOfReachError: Before a sign-in.
         """
         reached = _reached(self._names, self._folders)
-        return MEDIA_ADAPTERS.store_listing(reached.control, reached.folders)
+        return MEDIA_ADAPTERS.store_listing(reached.control, reached.folders, self._paths)
 
     def _store(self, folder: FolderKind = FolderKind.SHARED_FOLDER) -> CloudStore:
         """Make the adapter over the folders of this call, once it reaches the folder named.
@@ -243,7 +248,7 @@ class SignedInMediaCloud:
         if folder not in reached.folders:
             message = f"this computer may not read the organisation's {folder}"
             raise StoreOutOfReachError(message)
-        return MEDIA_ADAPTERS.cloud_store(reached.control, reached.folders)
+        return MEDIA_ADAPTERS.cloud_store(reached.control, reached.folders, self._paths)
 
 
 class SignedInBackupPlaces:

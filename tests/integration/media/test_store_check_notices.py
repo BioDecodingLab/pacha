@@ -17,7 +17,7 @@ from pacha.media import store_check
 from pacha.media.store_check import StoreCheck
 from pacha.shared_kernel.enumerations import FileState, NoticeKind, Role
 from tests.support.restores import GPS_PHOTO, RestoreScene, restore_scene_in
-from tests.support.store_check import COORDINATORS, SHARED, StoreScene
+from tests.support.store_check import COORDINATORS, SHARED, StoreScene, name_in_store
 
 PLAIN = "IMG_0002.JPG"
 
@@ -57,7 +57,7 @@ def test_an_altered_file_tells_the_coordinator_which_photo_changed(scene: StoreS
         {
             "problem": "Altered",
             "folder": "SharedFolder",
-            "name": str(scene.medium(PLAIN)),
+            "name": name_in_store(scene, PLAIN),
             "file": PLAIN,
             "card": _card(scene),
         }

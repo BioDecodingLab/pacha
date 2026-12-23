@@ -30,7 +30,7 @@ from pacha.shared_kernel.work import ThreadApart
 from tests.support.bus import arrival
 from tests.support.media_world import FakeOutbox
 from tests.support.restores import GPS_PHOTO, RestoreScene, restore_scene_in
-from tests.support.store_check import COORDINATORS, SHARED, StoreScene
+from tests.support.store_check import COORDINATORS, SHARED, StoreScene, name_in_store
 
 PLAIN = "IMG_0002.JPG"
 AVAILABLE = FileState.AVAILABLE
@@ -80,7 +80,7 @@ def test_an_altered_file_marks_its_medium_unverified_and_no_other(scene: StoreSc
     assert scene.state(PLAIN) is UNVERIFIED
     assert scene.reason(PLAIN) == StoreProblem.ALTERED.value
     assert {scene.state(name) for name in scene.files if name != PLAIN} == {AVAILABLE}
-    assert scene.findings() == [("Altered", str(scene.medium(PLAIN)))]
+    assert scene.findings() == [("Altered", name_in_store(scene, PLAIN))]
 
 
 def test_a_missing_file_marks_its_medium_unverified(scene: StoreScene) -> None:
@@ -287,8 +287,8 @@ def test_an_erased_medium_that_returns_is_deleted_at_once_and_reported(
     assert report is not None
     assert [(f.problem, f.medium) for f in report.removed] == [(StoreProblem.ERASED_AGAIN, medium)]
     assert (medium, SHARED) not in scene.world.cloud.restored
-    assert scene.world.cloud.deleted == [(SHARED, str(medium))]
-    assert scene.findings() == [("ErasedAgain", str(medium))]
+    assert scene.world.cloud.deleted == [(SHARED, name_in_store(scene, PLAIN))]
+    assert scene.findings() == [("ErasedAgain", name_in_store(scene, PLAIN))]
     assert _records_made(scene) == before
 
 
@@ -300,7 +300,7 @@ def test_the_report_of_a_deleted_file_stays_for_the_coordinators(
 
     scene.run()
 
-    assert scene.findings() == [("ErasedAgain", str(scene.medium(PLAIN)))]
+    assert scene.findings() == [("ErasedAgain", name_in_store(scene, PLAIN))]
 
 
 def test_a_store_that_refuses_the_deletion_keeps_the_file_for_the_next_run(
@@ -337,7 +337,7 @@ def test_a_store_that_does_not_answer_ends_the_check_apart_with_no_log_line_and_
     scene.run()
     kept = (scene.findings(), scene.state(PLAIN))
     assert kept == (
-        [("Altered", str(scene.medium(PLAIN))), ("Planted", "puma.jpg")],
+        [("Altered", name_in_store(scene, PLAIN)), ("Planted", "puma.jpg")],
         UNVERIFIED,
     )
     scene.world.cloud.answers = False
@@ -598,7 +598,7 @@ def test_a_coordinators_folder_that_this_computer_does_not_reach_is_left_unread(
     assert report is not None
     assert scene.state(PLAIN) is UNVERIFIED
     assert scene.state(GPS_PHOTO) is AVAILABLE
-    assert scene.findings() == [("Altered", str(scene.medium(PLAIN)))]
+    assert scene.findings() == [("Altered", name_in_store(scene, PLAIN))]
 
 
 def test_a_listing_that_fails_while_the_store_answers_marks_nothing(scene: StoreScene) -> None:
@@ -868,7 +868,7 @@ def _replay_every_record(scene: StoreScene) -> None:
 
 def _erased_key(scene: StoreScene) -> str:
     """Name the row of the finding «ErasedAgain» for the file of the plain photo."""
-    return f"{SHARED.value}|{scene.medium(PLAIN)}"
+    return f"{SHARED.value}|{name_in_store(scene, PLAIN)}"
 
 
 def _body_with(

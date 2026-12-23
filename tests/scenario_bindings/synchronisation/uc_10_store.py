@@ -28,7 +28,7 @@ from tests.support.clock import START
 from tests.support.desktop_shell import ShellSetup, shell_in
 from tests.support.media_world import MediaWorld, burst, deployment_view, local
 from tests.support.restores import SECOND_DEPLOYMENT, RestoreScene
-from tests.support.store_check import COORDINATORS, SHARED, StoreScene
+from tests.support.store_check import COORDINATORS, SHARED, StoreScene, name_in_store
 
 if TYPE_CHECKING:
     from tests.scenario_bindings.synchronisation.uc_10 import Uc10World
@@ -64,9 +64,9 @@ class StoreEpisode:
 
     @property
     def altered(self) -> str:
-        """Give the identifier of the replaced photo's medium."""
+        """Give the name of the replaced photo's file in the store, its recorded path (D-227)."""
         assert self.replaced is not None  # nosec B101 # The When step sets it first.
-        return str(self.scene.medium(self.replaced))
+        return name_in_store(self.scene, self.replaced)
 
 
 def _open(world: "Uc10World") -> StoreEpisode:
@@ -236,7 +236,7 @@ def _greta_deletes_it_from_drive(world: "Uc10World", _step: Step) -> bool:
     scene = _open(world).scene
     medium = scene.medium(_ERASED[0])
     return (medium, SHARED) not in scene.world.cloud.restored and scene.world.cloud.deleted == [
-        (SHARED, str(medium))
+        (SHARED, name_in_store(scene, _ERASED[0]))
     ]
 
 

@@ -20,7 +20,7 @@ from typing import Final, cast
 import pytest
 from PIL import ExifTags, Image
 
-from pacha.media.adapters import LocalMediaStore
+from pacha.media.adapters import LocalMediaStore, recorded_paths
 from pacha.media.backup_destination import MEDIA_FOLDER, RemoteControl
 from pacha.media.cloud_store import RcloneCloudStore
 from pacha.media.local_copy import LocalCopy, stored_paths
@@ -121,7 +121,9 @@ class Laptop:
     def cloud(self, control: RemoteControl | None = None) -> RcloneCloudStore:
         """Give the cloud store over both folders, through the counted control or another one."""
         return RcloneCloudStore(
-            control or self.control, {kind: str(root) for kind, root in self.folders.items()}
+            control or self.control,
+            {kind: str(root) for kind, root in self.folders.items()},
+            recorded_paths(self.world.own),
         )
 
     def run(self, control: RemoteControl | None = None) -> int:
@@ -276,7 +278,8 @@ def test_a_second_computer_that_replays_the_records_fetches_the_photo_by_its_fin
         with desk.own.bound():
             assert BroughtPhotoRow.get_or_none(BroughtPhotoRow.id == str(MEDIUM)) is not None
         # A member's computer reaches only the shared folder (D-354).
-        member = RcloneCloudStore(daemon, {SHARED: str(jpeg_laptop.folders[SHARED])})
+        shared = {SHARED: str(jpeg_laptop.folders[SHARED])}
+        member = RcloneCloudStore(daemon, shared, recorded_paths(desk.own))
         fetched = member.fetch(MEDIUM)
 
     assert hashlib.sha256(fetched).hexdigest() == row["fingerprint"]

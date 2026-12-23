@@ -811,7 +811,7 @@ class MediaWorld:
             store = WatchedStore(source, recorded_paths(own))
             reads = invented_visits()
             destination = FakeBackupDestination()
-            cloud = FakeMediaCloud()
+            cloud = FakeMediaCloud(paths=recorded_paths(own))
             people = FakePeople()
             holdings = FakeCloudHoldings()
             queries = FakeQueryViews()

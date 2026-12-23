@@ -87,6 +87,7 @@ from pacha.shared_kernel.enumerations import (
     EvaluationLevel,
     EvidenceLevel,
     FeatureType,
+    FieldKind,
     FieldReaders,
     FieldState,
     FileState,
@@ -913,6 +914,24 @@ class Visit(FrozenModel):
     card_put_in: CardId | None
 
 
+FINAL_SPECIES: Final = (
+    'SELECT DISTINCT sp."scientific_name", sp."sensitive" FROM "field_of_a_sequence" f'
+    ' JOIN "observation_field" fld ON fld."id" = f."field"'
+    ' JOIN "field_of_a_sequence_final_values" v ON v."field_of_a_sequence" = f."id"'
+    ' JOIN "species" sp ON sp."id" = v."field_value"'
+    ' WHERE fld."kind" = ? AND f."state" = ?'
+    ' AND f."sequence" IN (SELECT "value" FROM json_each(?))'
+    ' ORDER BY sp."scientific_name", sp."sensitive"'
+)
+"""The statement that lists the species that Final fields name, over Annotation's file.
+
+A species field gives its species only once it is Final, and the species row keeps the mark that
+the organisation's list gives it (UC-11 V1.1, D-949). The statement takes the kind of a species
+field, the state Final and the sequences as one JSON list. Annotation's list of an export's
+species and ``AnswerView.species_at_final`` both run it, so the two never disagree.
+"""
+
+
 class AnswerView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
@@ -964,12 +983,29 @@ class AnswerView(ReadOnlyView):
         """
         raise NotImplementedError
 
-    def species_at_final(self, survey: SurveyId) -> list[str]:
-        """Reads data that another module offers through this read-only view.
+    def species_at_final(self, sequences: collections.abc.Collection[SequenceId]) -> list[str]:
+        """List the species that the Final fields of some sequences name.
+
+        The class diagram passes the survey. Annotation's file holds neither the survey's
+        deployments nor the media taken in its period, and a view reads its own module's file
+        alone (D-1057), so the Field register's adapter finds the sequences and passes them
+        (D-1114).
 
         Steps that call it: get_survey 4.1 and get_survey_by_name 3.1.
+
+        Args:
+            sequences: The sequences of the survey.
+
+        Returns:
+            The scientific name of each species, once, in alphabetical order.
         """
-        raise NotImplementedError
+        rows = self._owner_file.rows(
+            FINAL_SPECIES,
+            (FieldKind.SPECIES.value, FieldState.FINAL.value, identifier_list(sequences)),
+        )
+        # A species that a coordinator deleted and added again has two rows with one name, whose
+        # marks may differ (UC-43 Delete), so the statement gives that name twice.
+        return list(dict.fromkeys(str(name) for name, _ in rows))
 
 
 class AssignmentView(ReadOnlyView):
@@ -2786,7 +2822,8 @@ class MediaView(ReadOnlyView):
         sequence in the scope (D-956, D-968).
 
         Steps that call it: count_media_showing_people 2, list_scope_species 2,
-        get_agreement_figures 2, get_field_disagreements 2 and get_sequence_listing 2.
+        get_agreement_figures 2, get_field_disagreements 2 and get_sequence_listing 2. The Field
+        register calls it too, for the species of a survey (get_survey, get_survey_by_name).
 
         Args:
             scope: The surveys, deployments and period that the coordinator chose.
@@ -2794,7 +2831,10 @@ class MediaView(ReadOnlyView):
         Returns:
             The sequences of the media in the scope.
         """
-        return {sequence for _, sequence in self._media_in_scope(scope)}
+        # Each sequence becomes an identifier once, however many media it holds, since a season
+        # brings up to 390,000 files and a survey's screen waits for this read (QA-6).
+        held = {sequence for _, sequence in self._media_in_scope(scope)}
+        return {SequenceId(UUID(sequence)) for sequence in held}
 
     def count_in_scope(self, media: frozenset[MediaId], scope: ExportScope) -> int:
         """Count how many of the media lie in an export's scope.
@@ -2808,10 +2848,10 @@ class MediaView(ReadOnlyView):
         Returns:
             How many of the media the scope holds; a medium that Media does not hold counts none.
         """
-        return len(media & {medium for medium, _ in self._media_in_scope(scope)})
+        return len({str(medium) for medium in media} & {m for m, _ in self._media_in_scope(scope)})
 
-    def _media_in_scope(self, scope: ExportScope) -> list[tuple[MediaId, SequenceId]]:
-        """List the media of the scope, each with its sequence.
+    def _media_in_scope(self, scope: ExportScope) -> list[tuple[str, str]]:
+        """List the media of the scope, each with its sequence, as the file writes their UUIDs.
 
         The period cuts each deployment at its own clock's midnights, and the media of a
         deployment taken inside it stay (D-764).
@@ -2830,15 +2870,17 @@ class MediaView(ReadOnlyView):
                 identifier_list(offsets),
             ),
         )
+        if scope.period is None:
+            return [(str(medium), str(sequence)) for medium, sequence, _, _ in rows]
+        windows = {
+            str(deployment): period_window(scope.period, offset)
+            for deployment, offset in offsets.items()
+        }
         found = []
         for medium, sequence, moment, deployment in rows:
-            if scope.period is not None:
-                first, last = period_window(
-                    scope.period, offsets[DeploymentId(UUID(str(deployment)))]
-                )
-                if not first <= dt.datetime.fromisoformat(str(moment)) <= last:
-                    continue
-            found.append((MediaId(UUID(str(medium))), SequenceId(UUID(str(sequence)))))
+            first, last = windows[str(deployment)]
+            if first <= dt.datetime.fromisoformat(str(moment)) <= last:
+                found.append((str(medium), str(sequence)))
         return found
 
     def describe(self, sequence: SequenceId) -> SequenceFacts:

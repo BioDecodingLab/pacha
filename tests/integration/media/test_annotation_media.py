@@ -7,10 +7,11 @@ reads the result through the query.
 
 import uuid
 from collections.abc import Iterator
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pytest
 
+from pacha.media.card_files import MediaDigests
 from pacha.media.tables import MediaRow
 from pacha.shared_kernel.dtos import MediaFile
 from pacha.shared_kernel.enumerations import FileState, MediaKind, Role
@@ -50,6 +51,12 @@ def _assignments(world: MediaWorld) -> FakeAssignments:
 
 def _first_photo(world: MediaWorld) -> MediaId:
     return MediaId(uuid.UUID(min(world.card_media(), key=lambda r: r.file_name).id))
+
+
+def _damage_copy_here(world: MediaWorld, medium: MediaId) -> None:
+    """Make the photo's copy on this computer fail to decode."""
+    (row,) = [found for found in world.card_media() if found.id == str(medium)]
+    world.store.copies[PurePosixPath(row.store_path)] = b"not a photo"
 
 
 def _put_in_state(world: MediaWorld, medium: MediaId, state: FileState) -> None:
@@ -100,6 +107,70 @@ def test_a_file_in_the_recycle_bin_shows_to_a_coordinator_who_may_restore_it(
 
     assert (shown.kind, shown.opens) == (MediaKind.STILL, True)
     assert shown.content
+
+
+@pytest.mark.parametrize("store_answers", [True, False])
+def test_a_photo_that_no_store_gives_does_not_open_and_carries_no_content(
+    world: MediaWorld, *, store_answers: bool
+) -> None:
+    annotator = _people(world).give(PersonId(uuid.uuid4()), Role.ANNOTATOR)
+    medium = _first_photo(world)
+    world.store.remove_file(medium)
+    # The cloud store lacks the file while it answers, and gives nothing while it is out of reach.
+    world.cloud.answers = store_answers
+
+    shown = world.service.get_medium(annotator, medium)
+
+    # The window marks a photo that does not open, whatever kept its file away (UC-02 E1.1).
+    assert shown == MediaFile(medium=medium, kind=MediaKind.STILL, content=None, opens=False)
+
+
+def test_a_damaged_copy_here_comes_again_from_the_cloud_store_and_shows(world: MediaWorld) -> None:
+    annotator = _people(world).give(PersonId(uuid.uuid4()), Role.ANNOTATOR)
+    medium = _first_photo(world)
+    whole = world.store.read(medium)
+    world.cloud.files[medium] = whole
+    _damage_copy_here(world, medium)
+
+    shown = world.service.get_medium(annotator, medium)
+
+    assert shown == MediaFile(medium=medium, kind=MediaKind.STILL, content=whole, opens=True)
+
+
+@pytest.mark.parametrize("store_answers", [True, False])
+def test_a_damaged_copy_that_no_store_replaces_does_not_open(
+    world: MediaWorld, *, store_answers: bool
+) -> None:
+    annotator = _people(world).give(PersonId(uuid.uuid4()), Role.ANNOTATOR)
+    medium = _first_photo(world)
+    _damage_copy_here(world, medium)
+    world.cloud.answers = store_answers
+
+    shown = world.service.get_medium(annotator, medium)
+
+    # The contract of get_medium gives the file read from this computer, whether or not it opens.
+    assert shown == MediaFile(
+        medium=medium, kind=MediaKind.STILL, content=b"not a photo", opens=False
+    )
+
+
+def test_a_photo_that_its_card_already_held_broken_does_not_open_from_the_cloud_store(
+    world: MediaWorld,
+) -> None:
+    annotator = _people(world).give(PersonId(uuid.uuid4()), Role.ANNOTATOR)
+    medium, broken = _first_photo(world), b"cut short on the card"
+    with world.own.transaction():
+        # pylint: disable-next=no-value-for-parameter  # Peewee's update reads as a function.
+        MediaRow.update(fingerprint=str(MediaDigests.of(broken).fingerprint)).where(
+            MediaRow.id == str(medium)
+        ).execute()
+    world.store.remove_file(medium)
+    world.cloud.files[medium] = broken
+
+    shown = world.service.get_medium(annotator, medium)
+
+    # The file is the one imported, so its fingerprint fits, and only a reader finds the fault.
+    assert shown == MediaFile(medium=medium, kind=MediaKind.STILL, content=broken, opens=False)
 
 
 def test_the_room_needed_adds_up_every_medium_that_has_not_arrived(world: MediaWorld) -> None:

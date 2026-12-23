@@ -434,7 +434,7 @@ class People(Protocol):
 
 
 class FinalSpecies(Protocol):
-    """The species of a survey's fields at Final, which AnswerView reads from Annotation."""
+    """The species of a survey's fields at Final, which Annotation's file names (D-1057)."""
 
     def species_at_final(self, survey: SurveyId) -> list[str]:
         """Give the species that a field at Final names in the survey's sequences, to date (D-607).
@@ -443,7 +443,8 @@ class FinalSpecies(Protocol):
             survey: The survey.
 
         Returns:
-            The species' names; a field still Open never adds one (UC-35 main-retrieve.2).
+            Each species' scientific name; a field still Open never adds one (UC-35
+            main-retrieve.2).
         """
 
 

@@ -9,6 +9,7 @@ import hashlib
 import uuid
 from collections.abc import Sequence
 
+import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
@@ -50,8 +51,9 @@ def _held(items: Sequence[Checked]) -> set[MediaId]:
 
 
 def _file(item: Checked, text: str | None = None) -> StoredFile:
+    """Make the file that lies under a medium's identifier, as a brought photo's does (MA15)."""
     sha = item.medium.fingerprint if text is None else _sha(text)
-    return StoredFile(str(item.medium.id), item.medium.id, str(sha))
+    return StoredFile(str(item.medium.id), str(sha))
 
 
 def test_a_store_that_matches_every_fingerprint_gives_no_finding() -> None:
@@ -86,7 +88,7 @@ def test_a_file_that_the_store_does_not_list_is_missing() -> None:
 
 def test_the_store_may_write_the_hash_in_capitals() -> None:
     item = _medium(1)
-    shouted = StoredFile(str(item.medium.id), item.medium.id, str(item.medium.fingerprint).upper())
+    shouted = StoredFile(str(item.medium.id), str(item.medium.fingerprint).upper())
 
     assert not judge([item], {SHARED: [shouted]}, _held([item])).findings
 
@@ -142,8 +144,8 @@ def test_a_retained_file_that_lies_in_no_folder_is_missing() -> None:
 
 def test_a_photo_with_gps_has_its_original_and_its_members_copy_checked() -> None:
     item = _medium(1, gps=True)
-    original = StoredFile(str(item.medium.id), item.medium.id, str(item.medium.fingerprint))
-    members = StoredFile(str(item.medium.id), item.medium.id, _sha("copy 1"))
+    original = StoredFile(str(item.medium.id), str(item.medium.fingerprint))
+    members = StoredFile(str(item.medium.id), _sha("copy 1"))
 
     assert not judge([item], {SHARED: [members], COORDINATORS: [original]}, _held([item])).findings
     altered = judge(
@@ -158,7 +160,7 @@ def test_a_photo_with_gps_has_its_original_and_its_members_copy_checked() -> Non
 
 def test_a_folder_that_this_computer_did_not_list_is_not_read() -> None:
     item = _medium(1, gps=True)
-    members = StoredFile(str(item.medium.id), item.medium.id, _sha("copy 1"))
+    members = StoredFile(str(item.medium.id), _sha("copy 1"))
 
     assert not judge([item], {SHARED: [members]}, _held([item])).findings
 
@@ -184,22 +186,22 @@ def test_an_erased_file_that_returns_is_found_even_before_its_card_is_recorded()
 
 def test_a_file_that_names_no_import_is_planted_in_any_folder() -> None:
     item = _medium(1)
-    nameless = StoredFile("puma.jpg", None, _sha("puma"))
-    unknown = StoredFile(str(uuid.UUID(int=999)), MediaId(uuid.UUID(int=999)), _sha("puma"))
+    nameless = StoredFile("puma.jpg", _sha("puma"))
+    unknown = StoredFile(str(uuid.UUID(int=999)), _sha("puma"))
 
     judgement = judge(
         [item], {SHARED: [_file(item), nameless], COORDINATORS: [unknown]}, _held([item])
     )
 
     assert judgement.findings == (
-        Finding(StoreProblem.PLANTED, COORDINATORS, str(unknown.medium), None),
+        Finding(StoreProblem.PLANTED, COORDINATORS, unknown.name, None),
         Finding(StoreProblem.PLANTED, SHARED, "puma.jpg", None),
     )
     assert judgement.marked == frozenset()
 
 
 def test_a_planted_file_needs_no_record_of_a_whole_card() -> None:
-    judgement = judge([], {SHARED: [StoredFile("puma.jpg", None, _sha("puma"))]}, set())
+    judgement = judge([], {SHARED: [StoredFile("puma.jpg", _sha("puma"))]}, set())
 
     assert [f.problem for f in judgement.findings] == [StoreProblem.PLANTED]
 
@@ -243,7 +245,7 @@ UPLOADED_AT = "CAM03_R1/DCIM/100MEDIA/IMG_0001.JPG"
 
 def _uploaded(item: Checked, text: str | None = None) -> StoredFile:
     """Make the file that the upload of D-227 leaves at the medium's path in its card folder."""
-    return dataclasses.replace(_file(item, text), name=UPLOADED_AT, medium=None)
+    return dataclasses.replace(_file(item, text), name=UPLOADED_AT)
 
 
 def test_a_file_at_the_path_of_the_upload_is_the_file_of_its_medium() -> None:
@@ -266,16 +268,71 @@ def test_a_file_at_a_path_that_no_medium_has_is_planted() -> None:
     ]
 
 
-def test_the_file_at_the_medium_s_own_name_counts_when_the_path_holds_another() -> None:
+def test_a_card_s_photo_moved_from_its_recorded_path_to_its_identifier_is_missing() -> None:
     item = _medium(1, path=UPLOADED_AT)
-    restored, spoiled = _file(item), _uploaded(item, "a puma from elsewhere")
 
-    assert not judge([item], {SHARED: [spoiled, restored]}, _held([item])).findings
-    assert not judge([item], {SHARED: [restored, spoiled]}, _held([item])).findings
-    altered = judge([item], {SHARED: [_uploaded(item), _file(item, "another")]}, _held([item]))
-    assert [(f.problem, f.name) for f in altered.findings] == [
-        (StoreProblem.ALTERED, str(item.medium.id))
-    ]
+    judgement = judge([item], {SHARED: [_file(item)]}, _held([item]))
+
+    # The copy there is whole, yet no computer would download it, so the coordinator must restore
+    # the photo (UC-10 E20.1) and learn of the file that lies out of place (UC-10 E24.1).
+    assert judgement.findings == (
+        Finding(StoreProblem.MISSING, SHARED, str(item.medium.id), item.medium.id),
+        Finding(StoreProblem.PLANTED, SHARED, str(item.medium.id), None),
+    )
+
+
+def test_a_file_under_a_card_medium_s_identifier_beside_the_right_one_is_planted() -> None:
+    item = _medium(1, path=UPLOADED_AT)
+    beside = _file(item, "a puma from elsewhere")
+
+    judgement = judge([item], {SHARED: [_uploaded(item), beside]}, _held([item]))
+
+    assert judgement.findings == (Finding(StoreProblem.PLANTED, SHARED, beside.name, None),)
+    assert judgement.marked == frozenset()
+
+
+def test_of_two_photos_with_one_recorded_path_only_the_one_overwritten_there_is_altered() -> None:
+    # A second import of the card brought another IMG_0001.JPG, and its upload replaced the first.
+    first, second = _medium(1, path=UPLOADED_AT), _medium(2, path=UPLOADED_AT)
+    altered = Finding(StoreProblem.ALTERED, SHARED, UPLOADED_AT, first.medium.id)
+
+    for items in ([first, second], [second, first]):
+        judgement = judge(items, {SHARED: [_uploaded(second)]}, _held(items))
+
+        assert judgement.findings == (altered,)
+
+
+def test_an_erased_photo_is_found_again_under_both_its_names_in_each_folder() -> None:
+    erased = _medium(1, FileState.ERASED, path=UPLOADED_AT)
+    medium = erased.medium.id
+    folders = (COORDINATORS, SHARED)
+
+    judgement = judge(
+        [erased], {folder: [_file(erased), _uploaded(erased)] for folder in folders}, set()
+    )
+
+    # Someone may copy the media folder of a backup into a folder of the store, and a backup
+    # names each file by its medium's identifier (UC-10 E20.1).
+    assert judgement.findings == tuple(
+        Finding(StoreProblem.ERASED_AGAIN, folder, name, medium)
+        for folder in folders
+        for name in (str(medium), UPLOADED_AT)
+    )
+
+
+@pytest.mark.parametrize("state", [state for state in FileState if state is not FileState.ERASED])
+def test_an_erased_photo_never_deletes_the_file_of_another_photo_with_its_recorded_path(
+    state: FileState,
+) -> None:
+    erased = _medium(1, FileState.ERASED, path=UPLOADED_AT)
+    kept = _medium(2, state, path=UPLOADED_AT)
+    listed = {SHARED: [_uploaded(kept), _file(erased)]}
+    returned = Finding(StoreProblem.ERASED_AGAIN, SHARED, str(erased.medium.id), erased.medium.id)
+
+    # The file belongs to the other photo before a CardUpload covers it, too.
+    for held in (_held([erased, kept]), set()):
+        for items in ([erased, kept], [kept, erased]):
+            assert judge(items, listed, held).findings == (returned,)
 
 
 _OUTCOMES = st.sampled_from(["ok", "altered", "missing"])
@@ -294,7 +351,7 @@ def test_exactly_the_altered_and_missing_media_are_marked_and_every_planted_file
         for item, outcome in zip(items, outcomes, strict=True)
         if outcome != "missing"
     ]
-    listed.extend(StoredFile(f"x-{name}", None, _sha(name)) for name in planted)
+    listed.extend(StoredFile(f"x-{name}", _sha(name)) for name in planted)
 
     judgement = judge(items, {SHARED: listed}, _held(items))
 
