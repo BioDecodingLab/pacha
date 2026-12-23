@@ -14,8 +14,16 @@ more flows adds its part's import and its table to ``_PARTS``. The following par
   no shared folder with a founding record matches her join code.
 - uc_44_names binds E13, two members took the same display name, and orders the clash by the
   record series (D-933).
+- uc_44_access binds V3, she has no join code; E4, no organisation's folder is shared with her
+  account; E10, the storage refuses the access; E11, the code is missing or not valid; and E14,
+  the client is full.
+- uc_44_form binds V2, she withdraws or declines the commitment; and E6, the full name is empty or
+  the display name is in use.
+- uc_44_logins binds E7, the computer login belongs to another person or to another account.
+- uc_44_coordinator binds V8, she is invited as a coordinator.
 
-Every other flow reports pending and names SW2, the task that binds it.
+uc_44_checks.py holds the readings and checks that several parts share. E1, a store written by a
+newer PACHA, is the one flow that no part binds, and it reports pending.
 """
 
 from collections.abc import Iterator
@@ -24,9 +32,13 @@ from pathlib import Path
 from typing import Final
 
 from tests.scenario_bindings.synchronisation import (
+    uc_44_access,
+    uc_44_coordinator,
     uc_44_folders,
+    uc_44_form,
     uc_44_invited,
     uc_44_join,
+    uc_44_logins,
     uc_44_names,
     uc_44_refusals,
 )
@@ -38,26 +50,18 @@ _PARTS: Final[tuple[Steps, ...]] = (
     uc_44_refusals.REFUSALS,
     uc_44_folders.FOLDERS,
     uc_44_names.NAMES,
+    uc_44_access.ACCESS,
+    uc_44_form.FORM,
+    uc_44_logins.LOGINS,
+    uc_44_coordinator.COORDINATOR,
 )
 """The tables of the parts of the binding."""
 
-# The task that binds each flow that no part binds yet, as the planner split UC-44 (D-1114). A
-# flow absent from the table waits for SW2, so a flow that the QA agent adds later still names a
-# task.
-_TASK_OF_FLOW: Final[dict[str, str]] = {}
-_OTHER_FLOWS_TASK: Final = "SW2"
-
-
-def _task_of_flow(flow: str) -> str:
-    """Name the task that binds a flow of UC-44.
-
-    Args:
-        flow: The flow of the scenario's tag, such as V4 or E13.
-
-    Returns:
-        The task's key on the board, such as SW2.
-    """
-    return _TASK_OF_FLOW.get(flow, _OTHER_FLOWS_TASK)
+_UNBOUND: Final = (
+    "a binding on the world of uc_44_world.py, which needs the download of a newer version and its"
+    " install at the next start; no task on the board writes it"
+)
+"""What E1 waits for, the one flow that no part binds."""
 
 
 @contextmanager
@@ -70,5 +74,5 @@ def open_world(folder: Path) -> Iterator[SignUpWorld]:
     Yields:
         The world, which opens each computer at its first use.
     """
-    with SignUpWorld.open(folder, _PARTS, _task_of_flow) as world:
+    with SignUpWorld.open(folder, _PARTS, _UNBOUND) as world:
         yield world

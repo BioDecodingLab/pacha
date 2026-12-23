@@ -2502,9 +2502,15 @@ class Synchronisation:
                 (UC-44 E6, I-01).
             ComputerLoginInUse: Another person, or another storage account, already uses PACHA under
                 this computer login (UC-44 E7).
+            shared_kernel.errors.InvalidInputError: She declined the commitment, or a name is empty
+                or holds only spaces, which P3 leaves to the form (UC-44 V2, E6); the local API
+                answers 422.
         """
+        # The form is judged before any read or write, since a person who declined the commitment
+        # leaves nothing of herself and takes no copy of the organisation (UC-44 V2, D-959).
+        domain.refuse_unfinished_form(request)
         collaborators = self._collaborators
-        # The folder comes first, since the person files and every later write lie in it.
+        # The folder precedes every write, since the person files and the records lie in it.
         organisation = self._join_organisation(storage_account, request.organisation)
         a_person = self._find_person_by_account(storage_account, organisation)
         taken = self._find_person_with_display_name(request.display_name)

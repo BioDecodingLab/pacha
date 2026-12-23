@@ -2,14 +2,16 @@
 
 Flow V2 runs against the shell's own file: the notices, the read mark and the filter. Flow V4 also
 opens Annotation's file beside it, since the shell tells a person that nothing awaits her and
-Annotation tells her which batch to take (D-414). The flows that read the pending work of the roles
-and the matches by name need the views of the modules that own those items, which no merged task
-fills yet. Their scenarios report pending with the view they wait for (D-1038); the task that fills
-a view writes their steps here.
+Annotation tells her which batch to take (D-414). Flow V1 opens a review batch of Annotation, where
+Review sequence starts, and flow E1 opens Synchronisation's file, which tells when the computer
+last synchronised. In V4 and E1 a fake view gives the pending items, since tasks #438 to #440 fill
+the real one. The flows that read those items and the matches by name report pending with the task
+they wait for (D-1038); the task that fills a view writes their steps here.
 """
 
 # pylint: disable=duplicate-code  # Every binding reads its steps in the same shape.
 
+import datetime as dt
 import re
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
@@ -21,14 +23,37 @@ import pytest
 
 from pacha.annotation.service import Annotation
 from pacha.desktop_shell import store
-from pacha.shared_kernel.dtos import Notice, PendingWork
-from pacha.shared_kernel.enumerations import NoticeFilter, NoticeKind, Role
+from pacha.shared_kernel.dtos import (
+    BatchPosition,
+    Notice,
+    PendingItem,
+    PendingWork,
+    SequenceUnderReview,
+    SynchronisationState,
+)
+from pacha.shared_kernel.enumerations import NoticeFilter, NoticeKind, PendingItemKind, Role
 from pacha.shared_kernel.identifiers import BatchId, NoticeId, PersonId
+from pacha.synchronisation.exchange_store import ExchangeOutcome
 from tests.acceptance.steps.scenario import Keyword, Step
 from tests.support.annotation import PartitionWorld
 from tests.support.annotation_founding import founding_record
-from tests.support.desktop_shell import FakePeople, ShellSetup, person_named, shell_in
+from tests.support.desktop_shell import (
+    FakePeople,
+    ShellSetup,
+    person_named,
+    shell_in,
+)
+from tests.support.exchange_queries import log
+from tests.support.founding import (
+    DETAILS,
+    PLACE,
+    FoundingWorld,
+    access,
+    founder_id,
+    founding_world,
+)
 from tests.support.offer_scene import OfferScene
+from tests.support.review_queries import ReviewQueue
 from tests.support.take import Scene
 
 _LORENA: Final = person_named("Lorena Castillo")
@@ -38,13 +63,27 @@ _REOPENED: Final = "the count of EST03_R1-0398 was reopened and needs more answe
 _NOTHING: Final = PendingWork(roles=(), week_figures=(), recent_activity=(), notices=())
 _REGISTRY: Final[list[tuple[Keyword, re.Pattern[str], Callable[..., None]]]] = []
 
-# The flows that wait, each with the views that its steps read and no merged task fills.
+_DOUBTS: Final = 62
+"""How many doubtful fields the review batch EST25-0930-rev1 holds."""
+_TWO_HOURS: Final = dt.timedelta(hours=2)
+_HELD_ITEM: Final = PendingItem(
+    kind=PendingItemKind.IDLE_ASSIGNMENT,
+    count=2,
+    waited_days=19,
+    time_limit=None,
+    subject="batch EST26-0601-b2d4",
+    warning=None,
+)
+"""A coordinator's item that depends on other people's answers, as E1 warns."""
+
+# The flows that wait, each with the tasks of the board that build what its steps read.
 _WAITING: Final = {
-    "main": "PeopleView, PendingWorkView and the views that count the week's work",
-    "V1": "a review batch of 62 doubtful fields in the shell's world, which no task arranges yet",
-    "V3": "PeopleView and SearchView",
-    "E1": "the steps of a computer that works offline, which no binding holds yet",
-    "V5": "PeopleView, whose awaiting_role no handler writes yet",
+    "main": (
+        "the pending items of get_pending_work, which tasks #438, #439 and #440 build, and a view"
+        " that counts the week's figures and the recent activity, which the design does not name"
+    ),
+    "V3": "list_matches over the modules' names, which task #437 builds",
+    "V5": "the item MemberAwaitingRole of get_pending_work, which task #440 builds",
     "V6": (
         "a Field register beside the shell's file, the erasure of the bin after 30 days and "
         "the yearly line in PendingWorkView"
@@ -63,7 +102,7 @@ def _step(keyword: Keyword, pattern: str) -> Callable[[Callable[..., None]], Cal
 
 
 @dataclass
-class ConsultWorkWorld:  # pylint: disable=too-many-instance-attributes  # One scene of the flows.
+class ConsultWorkWorld:  # pylint: disable=too-many-instance-attributes,too-many-public-methods  # One scene, and one method for each step.
     """One computer's shell with the notices of two people.
 
     Attributes:
@@ -76,6 +115,10 @@ class ConsultWorkWorld:  # pylint: disable=too-many-instance-attributes  # One s
         annotation: Annotation's scene, once a Given step of V4 opened it.
         offered: The batches on offer in V4, by the code that the scenario gives them.
         alicia: The annotator of V4.
+        review: Annotation's file with the review batch of V1, once its Given step made it.
+        opened: The doubtful field that V1 opened.
+        station: Synchronisation's file of E1, on the computer at the field station.
+        valeria: The coordinator of E1, who founded the organisation on that computer.
     """
 
     shell: ShellSetup
@@ -87,6 +130,10 @@ class ConsultWorkWorld:  # pylint: disable=too-many-instance-attributes  # One s
     annotation: Scene | None = None
     offered: dict[str, BatchId] = field(default_factory=dict)
     alicia: PersonId | None = None
+    review: ReviewQueue | None = None
+    opened: SequenceUnderReview | None = None
+    station: FoundingWorld | None = None
+    valeria: PersonId | None = None
 
     def given(self, step: Step) -> None:
         """Arrange the state that a Given step states."""
@@ -102,8 +149,9 @@ class ConsultWorkWorld:  # pylint: disable=too-many-instance-attributes  # One s
         return True
 
     def snapshot(self) -> bytes:
-        """Digest the shell's file and the fakes."""
-        return self.shell.snapshot()
+        """Digest the shell's file, the fakes and the file of Synchronisation in E1."""
+        station = b"" if self.station is None else self.station.snapshot()
+        return self.shell.snapshot() + station
 
     def _run(self, keyword: Keyword, step: Step) -> None:
         if step.flow in _WAITING:
@@ -240,6 +288,110 @@ class ConsultWorkWorld:  # pylint: disable=too-many-instance-attributes  # One s
         assert self.alicia is not None
         start = self._annotation_service.get_what_to_start(self.alicia)
         assert start.recommended == self.offered["EST26-0625-a71f"]
+
+    @_step(Keyword.GIVEN, r"the review batch EST25-0930-rev1 of Valeria Montes, .* 62 doubts")
+    def valeria_holds_a_review_batch(self, found: re.Match[str]) -> None:
+        """Cut her review batch of 62 doubtful fields, one in each sequence."""
+        del found
+        annotation = self.stack.enter_context(PartitionWorld.open(self.folder / "annotation"))
+        self.review = ReviewQueue.take(annotation, doubts=_DOUBTS)
+
+    @_step(
+        Keyword.WHEN,
+        r"Valeria Montes, as an expert, opens the 62 doubts of review batch EST25-0930-rev1",
+    )
+    def valeria_opens_the_doubts(self, found: re.Match[str]) -> None:
+        """Ask for the first field, as the review screen does when a pending item opens it."""
+        del found
+        self.opened = self._next_doubt()
+
+    @_step(Keyword.THEN, r"PACHA starts Review sequence \(UC-16\) on that batch")
+    def review_starts_on_the_batch(self, found: re.Match[str]) -> None:
+        """Read that the field shown is the first of her batch, and that opening it kept it."""
+        del found
+        assert self.review is not None
+        assert self.opened is not None
+        assert self.opened.assignment == self.review.scene.assignment
+        assert self.opened.position == BatchPosition(position=1, total=_DOUBTS)
+        assert self._next_doubt() == self.opened
+
+    def _next_doubt(self) -> SequenceUnderReview | None:
+        """Ask Annotation for the next doubtful field of her review batch."""
+        assert self.review is not None
+        scene = self.review.scene
+        return scene.world.service.get_next_doubtful_field(
+            scene.expert, scene.assignment, local_media_only=False
+        )
+
+    @_step(
+        Keyword.GIVEN,
+        r"the computer of Valeria Montes, a coordinator, last synchronised two hours ago",
+    )
+    def the_computer_synchronised(self, found: re.Match[str]) -> None:
+        """Log an exchange that completed two hours ago, and give the computer an item to hold."""
+        del found
+        folder = self.folder / "station"
+        folder.mkdir()
+        self.station = self.stack.enter_context(founding_world(folder, clock=self.shell.clock))
+        self.station.service.found_organisation(access(), PLACE, DETAILS)
+        self.valeria = founder_id(self.station)
+        ended = self.shell.clock.now() - _TWO_HOURS
+        window = (ended - dt.timedelta(minutes=1), ended)
+        log(self.station, window, ExchangeOutcome.COMPLETED)
+        # The shell read its views when it opened, so the step fills them and replaces none.
+        self.shell.views.people.roles = {Role.COORDINATOR}
+        self.shell.views.pending_work.items = {Role.COORDINATOR: [_HELD_ITEM]}
+
+    @_step(Keyword.GIVEN, r"the field station has no internet")
+    def the_station_is_offline(self, found: re.Match[str]) -> None:
+        """Log the exchange that PACHA tried at the field station, which reached no store."""
+        del found
+        assert self.station is not None
+        now = self.shell.clock.now()
+        log(self.station, (now, now), ExchangeOutcome.UNREACHABLE)
+
+    @_step(Keyword.WHEN, r"Valeria Montes opens PACHA at the field station")
+    def valeria_opens_pacha(self, found: re.Match[str]) -> None:
+        """Ask the shell for the work that awaits her."""
+        del found
+        self.pending = self._valerias_work()
+
+    @_step(Keyword.THEN, r"PACHA shows what the computer holds")
+    def what_the_computer_holds(self, found: re.Match[str]) -> None:
+        """Read the item that the computer held before it lost the connection."""
+        del found
+        (coordinator,) = self.pending.roles
+        assert coordinator.role is Role.COORDINATOR
+        assert coordinator.items == (_HELD_ITEM,)
+        assert self._valerias_work() == self.pending
+
+    @_step(Keyword.THEN, r"PACHA says that the computer last synchronised two hours ago")
+    def the_last_synchronisation(self, found: re.Match[str]) -> None:
+        """Read the exchange that completed, and not the one that reached no store."""
+        del found
+        last = self._last_synchronisation().last_synchronised_at
+        assert self.shell.clock.now() - last == _TWO_HOURS
+
+    @_step(
+        Keyword.THEN,
+        r"PACHA warns that the figures that depend on other people may be out of date",
+    )
+    def the_figures_may_be_out_of_date(self, found: re.Match[str]) -> None:
+        """Read the warning beside the figures that it speaks of."""
+        del found
+        assert self._valerias_work().roles[0].items
+        assert self._last_synchronisation().figures_may_be_out_of_date
+
+    def _valerias_work(self) -> PendingWork:
+        """Ask the shell for the work that awaits Valeria."""
+        assert self.valeria is not None
+        return self.shell.service.get_pending_work(self.valeria)
+
+    def _last_synchronisation(self) -> SynchronisationState:
+        """Ask Synchronisation when Valeria's computer last synchronised."""
+        assert self.station is not None
+        assert self.valeria is not None
+        return self.station.service.get_last_synchronisation(self.valeria)
 
 
 @contextmanager

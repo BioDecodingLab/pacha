@@ -58,6 +58,7 @@ from pacha.shared_kernel.enumerations import (
     Role,
     RoleGrantState,
 )
+from pacha.shared_kernel.errors import InvalidInputError
 from pacha.shared_kernel.files import to_column
 from pacha.shared_kernel.frozen import FrozenModel
 from pacha.shared_kernel.identifiers import (
@@ -793,6 +794,38 @@ def _refuse_blank_full_name(full_name: str) -> None:
     if not full_name.strip():
         message = "a person needs a full name (D-811)"
         raise ValueError(message)
+
+
+_SIGN_UP_INPUT: Final = "request"
+"""The parameter of ``sign_up`` that carries the form, which the local API names in its refusal."""
+
+
+def refuse_unfinished_form(form: dtos.SignUpRequest) -> None:
+    """Refuse a sign-up whose commitment the person declined, or whose form lacks a name.
+
+    Declining the commitment is withdrawing, so PACHA may keep nothing of her (UC-44 V2, D-959).
+    She gives two names. A first name and a surname are enough for the full name, and she writes
+    the display name herself (UC-44 E6, D-810, D-811). The function checks only that neither name
+    is blank. A person whom a coordinator recorded gives both names too: the other computers read
+    them in her person file, and a blank full name there would hide the one that the coordinator
+    typed (D-770).
+
+    Args:
+        form: What she wrote in the sign-up form.
+
+    Raises:
+        InvalidInputError: When she declined the commitment, or when a name is empty or holds
+            only spaces.
+    """
+    if not form.commitment_accepted:
+        problem = "a person joins only once she accepts the organisation's commitment"
+    elif not form.full_name.strip():
+        problem = "the full name is missing; a first name and a surname are enough"
+    elif not form.display_name.strip():
+        problem = "the display name is missing; each person writes her own"
+    else:
+        return
+    raise InvalidInputError(_SIGN_UP_INPUT, problem)
 
 
 # pylint: disable-next=too-many-instance-attributes,too-many-public-methods  # The conceptual model gives the class its attributes and its steps.

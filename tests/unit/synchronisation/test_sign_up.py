@@ -15,6 +15,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from pacha.shared_kernel.enumerations import InterfaceLanguage
+from pacha.shared_kernel.errors import InvalidInputError
 from pacha.shared_kernel.identifiers import OrganisationId, PersonId, StorageAccountId
 from pacha.synchronisation import errors, records
 from pacha.synchronisation.adapters.rclone import _person_matching, _person_shown_as
@@ -26,7 +27,7 @@ from pacha.synchronisation.ports import (
     SecretStoreError,
 )
 from pacha.synchronisation.store import MembershipRows
-from tests.support.founding import DETAILS, SHARED, FoundingWorld
+from tests.support.founding import DETAILS, SHARED, FoundingWorld, founding_world
 from tests.support.people import (
     IRIS,
     IRIS_ACCOUNT,
@@ -39,6 +40,7 @@ from tests.support.people import (
     sign_up_request,
     storage_of,
 )
+from tests.support.storage_console import ConsoleScript
 
 _LENA = StorageAccountId("lena.arce@example.org")
 
@@ -355,6 +357,51 @@ def test_a_recorded_guest_who_writes_the_display_name_she_already_has_is_not_ref
         guest.service.sign_up(IRIS_ACCOUNT, sign_up_request(_organisation(guest)))
 
         assert _has_display_name(guest, "Iris C.")
+
+
+@pytest.mark.parametrize("recorded", [False, True], ids=["a new person", "a recorded one"])
+@pytest.mark.parametrize(
+    ("unfinished", "missing"),
+    [
+        ({"full_name": ""}, "full name"),
+        ({"full_name": "  "}, "full name"),
+        ({"display_name": ""}, "display name"),
+        ({"display_name": "  "}, "display name"),
+        ({"commitment_accepted": False}, "commitment"),
+    ],
+    ids=["no full name", "blank full name", "no display name", "blank display name", "declined"],
+)
+def test_an_unfinished_form_is_refused_before_anything_is_kept(
+    tmp_path: Path, unfinished: dict[str, object], missing: str, *, recorded: bool
+) -> None:
+    founder_folder, guest_folder = _guest(tmp_path)
+    with (
+        founded_world(founder_folder) as (founder, coordinator),
+        joining_world(guest_folder, founder) as guest,
+    ):
+        if recorded:
+            add_person(founder, coordinator, IRIS)
+            deliver(founder, guest)
+        form = sign_up_request(_organisation(guest)).model_copy(update=unfinished)
+        before = guest.snapshot()
+
+        with pytest.raises(InvalidInputError, match=missing) as refused:
+            guest.service.sign_up(IRIS_ACCOUNT, form)
+
+        assert refused.value.location == "request"
+        assert guest.snapshot() == before
+
+
+def test_a_declined_form_is_refused_before_a_silent_storage_is_asked(tmp_path: Path) -> None:
+    # The laptop holds no organisation, so every read of a sign-up starts at the storage. A form
+    # judged after such a read would meet the storage's error in place of the refusal.
+    silent = ConsoleScript(storage_answers=False)
+    with founding_world(tmp_path, console=silent) as laptop:
+        form = sign_up_request(OrganisationId(uuid.uuid4()))
+        declined = form.model_copy(update={"commitment_accepted": False})
+
+        with pytest.raises(InvalidInputError, match="commitment"):
+            laptop.service.sign_up(IRIS_ACCOUNT, declined)
 
 
 def test_a_computer_that_holds_the_key_of_another_person_refuses_another_account(

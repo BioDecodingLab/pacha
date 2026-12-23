@@ -6,8 +6,9 @@ computer opens over the same fake cloud store, through a scripted storage that s
 organisation's shared folder with the person's account (C12 of D-1066). Records travel between
 computers through each computer's bus, as the exchange hands them on (D-1056). For V5 and V6,
 Iván Rueda founds «Red Bosque Seco» over the same store, and a person's computer runs one core
-for each organisation that she joins. For E3, Rut Campos founds «Asociación Llano Alto» on a
-network drive without accounts, whose computers share a fake store of their own.
+for each organisation that she joins; in E7 he founds it on OneDrive. For E3, Rut Campos founds
+«Asociación Llano Alto» on a network drive without accounts, whose computers share a fake store of
+their own.
 
 Each part of the binding, a module ``uc_44_<part>.py``, fills a ``Steps`` table with the handlers
 of its flows, and ``uc_44.py`` hands every table to the world. A When step acts through the
@@ -45,6 +46,7 @@ from pacha.shared_kernel.enumerations import (
     StorageKind,
 )
 from pacha.shared_kernel.identifiers import (
+    ClientId,
     ComputerKeyId,
     OrganisationId,
     PersonId,
@@ -127,6 +129,10 @@ INVITEES: Final[Mapping[str, Invitee]] = {
     "Teo": Invitee("Teo Salgado", StorageAccountId("teo.salgado@example.org"), "Teo"),
     "Hugo": Invitee("Hugo Lara", StorageAccountId("hugo.lara@example.org"), "Hugo L."),
     "Irene": Invitee("Irene Moll", StorageAccountId("irene.moll@example.org"), "Irene M."),
+    "Leo": Invitee("Leo Navas", StorageAccountId("leo.navas@example.org"), "Leo N."),
+    "Sara": Invitee("Sara Quiles", StorageAccountId("sara.quiles@example.org"), "Sara Quiles"),
+    "Eva": Invitee("Eva Montes", StorageAccountId("eva.montes@example.org"), "Eva M."),
+    "Mía": Invitee("Mía Carrasco", StorageAccountId("mia.carrasco@example.org"), "Mía C."),
     # Two annotators of E13 share a first name, so the steps name each by her full name.
     "Laia Soler": Invitee("Laia Soler", StorageAccountId("laia.soler@example.org"), "Laia"),
     "Laia Mir": Invitee("Laia Mir", StorageAccountId("laia.mir@example.org"), "Laia"),
@@ -144,6 +150,8 @@ OTHER_COMMITMENT: Final = (
     "No comparto fuera de Red Bosque Seco las fotos y los videos en los que aparecen personas."
 )
 """The commitment that Iván writes for «Red Bosque Seco», a text of its own (D-959)."""
+MICROSOFT_CLIENT: Final = CLIENT.model_copy(update={"client_id": ClientId("0f1e-invented-azure")})
+"""The client that Iván registers with Microsoft when «Red Bosque Seco» lies on OneDrive (E7)."""
 _NEW_LAPTOP: Final = "new laptop"
 """The name that the world gives a person's second computer (UC-44 V4)."""
 
@@ -156,13 +164,14 @@ WRITER: Final = (
     "P3 of countersign_key_registration, the check that the registration's writer is the contact"
     " in the coordinators' folder, which no merged code makes and no task on the board builds"
 )
-THIRD_FOLDER: Final = (
-    "task SW2 (#253), which keeps the folders of V8 under PACHA's own lock (D-880), as V4 and V7"
-    " need for the third folder"
+OWN_LOCK: Final = (
+    "PACHA's own lock on this computer's copy of a restricted folder (D-880), which no merged code"
+    " keeps: the lock covers the SQLite files, which no dependency of PACHA encrypts, so the"
+    " coordinator or the project lead chooses how"
 )
 RESTRICTED_FIELD: Final = (
-    "restrict_observation_field of task A16 (#196), still a skeleton, which opens a field to some"
-    " roles alone"
+    "a binding over restrict_observation_field, which opens a restricted field to experts and"
+    " specialists (UC-43 V5.1)"
 )
 
 _MEMBER: Final = "member"
@@ -187,7 +196,8 @@ class OtherOrganisation:
         people: Each person of the organisation by her first name, Iván's included. A person of
             both organisations has an identifier in each.
         cores: The core that each person's computer runs for this organisation, by her first
-            name, beside the core of «Fundación Monte Sol» (task SH-ORGS, #545).
+            name, beside the core of «Fundación Monte Sol» (task SH-ORGS, #545). E7 names a core by
+            the computer login that Alba tries.
     """
 
     office: FoundingWorld
@@ -251,20 +261,21 @@ class SignUpWorld:  # pylint: disable=too-many-instance-attributes,too-many-publ
         state_before_stamp: The state that the member's computer gave each new key before
             Celia's countersignature arrived there.
         signing: The first name of the person who signed up last.
+        refused: The refusal that each person met last, by her first name.
         notices: The notices that the exchanges of Celia's computer hand to the shell.
     """
 
-    def __init__(self, folder: Path, parts: Sequence[Steps], waiting: Callable[[str], str]) -> None:
+    def __init__(self, folder: Path, parts: Sequence[Steps], unbound: str) -> None:
         """Start with no computer; the first Given step founds the organisation.
 
         Args:
             folder: The scenario's own folder.
             parts: The tables of the parts of the binding.
-            waiting: Names the task that binds a flow that no part binds.
+            unbound: What a flow that no part binds waits for.
         """
         self._folder = folder
         self._parts = tuple(parts)
-        self._waiting = waiting
+        self._unbound = unbound
         self._stack = ExitStack()
         self._computers: dict[str, FoundingWorld] = {}
         self._shared: dict[str, list[SharedFolder]] = {}
@@ -280,24 +291,23 @@ class SignUpWorld:  # pylint: disable=too-many-instance-attributes,too-many-publ
         self.rows: dict[str, dict[str, object] | None] = {}
         self.state_before_stamp: dict[str, KeyState] = {}
         self.signing = ""
+        self.refused: dict[str, Exception] = {}
         self.notices = KeptNotices()
 
     @classmethod
     @contextmanager
-    def open(
-        cls, folder: Path, parts: Sequence[Steps], waiting: Callable[[str], str]
-    ) -> Iterator[Self]:
+    def open(cls, folder: Path, parts: Sequence[Steps], unbound: str) -> Iterator[Self]:
         """Open a world for one scenario, and close every computer's files at its end.
 
         Args:
             folder: The scenario's own folder.
             parts: The tables of the parts of the binding.
-            waiting: Names the task that binds a flow that no part binds.
+            unbound: What a flow that no part binds waits for.
 
         Yields:
             The world.
         """
-        world = cls(folder, parts, waiting)
+        world = cls(folder, parts, unbound)
         with world._stack:
             yield world
 
@@ -327,10 +337,7 @@ class SignUpWorld:  # pylint: disable=too-many-instance-attributes,too-many-publ
     def _run(self, keyword: Keyword, step: Step) -> None:
         bound = [part for part in self._parts if step.flow in part.flows]
         if not bound:
-            pytest.skip(
-                f"{PENDING} UC-44 flow {step.flow} waits for task {self._waiting(step.flow)},"
-                " which binds it on the world of uc_44_world.py"
-            )
+            pytest.skip(f"{PENDING} UC-44 flow {step.flow} waits for {self._unbound}")
         for part in bound:
             for registered, pattern, handler in part.handlers:
                 found = pattern.fullmatch(step.text)
@@ -381,26 +388,44 @@ class SignUpWorld:  # pylint: disable=too-many-instance-attributes,too-many-publ
         if name in self._computers:
             self._computers[name].console.shared = self._shares_of(name)
 
+    def before_the_founding(self) -> FoundingWorld:
+        """Give Celia's computer, which opens at its first use and holds no organisation (V3)."""
+        if CELIA not in self._computers:
+            console = ConsoleScript(accounts={CLIENT.client_id: CELIA_ACCOUNT})
+            self._open(CELIA, console, root=None)
+        return self._computers[CELIA]
+
     def _found(self) -> None:
         """Found the organisation on Celia's computer and write its commitment (D-992)."""
-        office = self._open(
-            CELIA, ConsoleScript(accounts={CLIENT.client_id: CELIA_ACCOUNT}), root=None
-        )
+        office = self.before_the_founding()
         details = FoundingDetails(
             organisation_name=ORGANISATION,
             full_name=CELIA,
             display_name="Celia I.",
             contact=str(CELIA_ACCOUNT),
         )
-        self.people[CELIA], self.join_code = _found_on(office, details, CELIA_ACCOUNT, COMMITMENT)
+        access = StorageAccess(
+            storage=StorageKind.GOOGLE_DRIVE, client=CLIENT, account=CELIA_ACCOUNT, login=None
+        )
+        self.people[CELIA], self.join_code = _found_on(office, details, access, COMMITMENT)
 
     # The second organisation, which Iván founds over the same cloud store ------------------
 
-    def other(self) -> OtherOrganisation:
-        """Give «Red Bosque Seco», which Iván founds at the first call, after Celia founded hers."""
+    def other(self, storage: StorageKind = StorageKind.GOOGLE_DRIVE) -> OtherOrganisation:
+        """Give «Red Bosque Seco», which Iván founds at the first call, after Celia founded hers.
+
+        Args:
+            storage: Where Iván founds it at the first call: on Google Drive, or on OneDrive for
+                E7, through ``MICROSOFT_CLIENT``. A later call changes nothing.
+
+        Returns:
+            The organisation.
+        """
         if self._other is None:
+            client = CLIENT if storage is StorageKind.GOOGLE_DRIVE else MICROSOFT_CLIENT
+            access = StorageAccess(storage=storage, client=client, account=IVAN_ACCOUNT, login=None)
             office = self._open(
-                IVAN, ConsoleScript(accounts={CLIENT.client_id: IVAN_ACCOUNT}), root=None
+                IVAN, ConsoleScript(accounts={client.client_id: IVAN_ACCOUNT}), root=None
             )
             details = FoundingDetails(
                 organisation_name=OTHER_ORGANISATION,
@@ -408,7 +433,7 @@ class SignUpWorld:  # pylint: disable=too-many-instance-attributes,too-many-publ
                 display_name="Iván R.",
                 contact=str(IVAN_ACCOUNT),
             )
-            ivan, code = _found_on(office, details, IVAN_ACCOUNT, OTHER_COMMITMENT)
+            ivan, code = _found_on(office, details, access, OTHER_COMMITMENT)
             self._other = OtherOrganisation(office, code, people={IVAN: ivan})
         return self._other
 
@@ -439,17 +464,39 @@ class SignUpWorld:  # pylint: disable=too-many-instance-attributes,too-many-publ
             display_name: The display name that she writes in «Red Bosque Seco».
         """
         other, laptop = self.other(), self.computer(name)
-        core = self._open(
-            f"{name} · {OTHER_ORGANISATION}",
-            laptop.console,
-            locale=self._locales.get(name, "en_US"),
-            root=OTHER_ROOT,
-            beside=laptop,
-        )
+        label = f"{name} · {OTHER_ORGANISATION}"
+        core = self.other_core(name, laptop.console, label=label, beside=laptop)
         other.cores[name] = core
-        arrive(core, *other.office.outbox.records_for(SHARED))
         organisation = organisation_of(other.office)
         _sign_up_on(core, INVITEES[name].account, organisation, OTHER_COMMITMENT, display_name)
+
+    def other_core(
+        self,
+        name: str,
+        console: ConsoleScript,
+        *,
+        label: str,
+        beside: FoundingWorld | None = None,
+    ) -> FoundingWorld:
+        """Open a core that may join «Red Bosque Seco», with Iván's records landed for its form.
+
+        The core reports the locale of the person's computer, since every core of one computer
+        runs under one system.
+
+        Args:
+            name: The first name of the person whose computer it is.
+            console: What the storage answers the core.
+            label: The name under which the world keeps the core.
+            beside: The core of «Fundación Monte Sol» under the same computer login; None for a
+                login that holds no other core, such as the second login of E7.
+
+        Returns:
+            The core, where nobody signed up yet.
+        """
+        locale = self._locale_of(name)
+        core = self._open(label, console, locale=locale, root=OTHER_ROOT, beside=beside)
+        arrive(core, *self.other().office.outbox.records_for(SHARED))
+        return core
 
     # The network drive without accounts, where Rut founds an organisation of her own ---------
 
@@ -533,7 +580,7 @@ class SignUpWorld:  # pylint: disable=too-many-instance-attributes,too-many-publ
             console = ConsoleScript(
                 accounts={CLIENT.client_id: account}, shared=self._shares_of(name)
             )
-            self._open(name, console, locale=self._locales.get(name, "en_US"), cloud=cloud)
+            self._open(name, console, locale=self._locale_of(name), cloud=cloud)
         return self._computers[name]
 
     def new_laptop(self, name: str) -> FoundingWorld:
@@ -553,7 +600,7 @@ class SignUpWorld:  # pylint: disable=too-many-instance-attributes,too-many-publ
             console = ConsoleScript(
                 accounts={CLIENT.client_id: INVITEES[name].account}, shared=self._shares_of(name)
             )
-            self._open(label, console, locale=self._locales.get(name, "en_US"))
+            self._open(label, console, locale=self._locale_of(name))
         return self._computers[label]
 
     def member_computer(self) -> FoundingWorld:
@@ -771,6 +818,10 @@ class SignUpWorld:  # pylint: disable=too-many-instance-attributes,too-many-publ
         """Give the key of a coordinator's own computer, which signs her countersignatures."""
         return key_of(self._computers[name], self.people[name]).computer_key
 
+    def _locale_of(self, name: str) -> str:
+        """Give the locale of a person's computers, which ``open_laptop`` may have set."""
+        return self._locales.get(name, "en_US")
+
     def _shares_of(self, name: str) -> dict[StorageAccountId, list[SharedFolder]]:
         if name not in self._shared:
             return {}
@@ -843,28 +894,25 @@ def _person_data(invitee: Invitee, role: Role) -> PersonData:
 
 
 def _found_on(
-    office: FoundingWorld, details: FoundingDetails, account: StorageAccountId, commitment: str
+    office: FoundingWorld, details: FoundingDetails, access: StorageAccess, commitment: str
 ) -> tuple[PersonId, str]:
     """Found an organisation on its founder's computer and write its commitment (D-992).
 
     Args:
         office: The founder's computer.
         details: The organisation's name and the founder's names and contact.
-        account: The Google account that the founder signs in with.
+        access: The storage that holds the organisation, with the client and the founder's account.
         commitment: The commitment that the founder writes before she invites anyone.
 
     Returns:
         The founder and the organisation's join code.
     """
-    access = StorageAccess(
-        storage=StorageKind.GOOGLE_DRIVE, client=CLIENT, account=account, login=None
-    )
     office.service.found_organisation(access, PLACE, details)
-    founder = _person_with_contact(office, account)
+    founder = _person_with_contact(office, StorageAccountId(details.contact))
     _send_first_file(office, founder, f"{PLACE}/{folder_name_of(details.organisation_name)}")
     office.service.write_confidentiality_commitment(founder, commitment)
     summary = office.service.get_founding_summary(access, PLACE, details.organisation_name)
-    assert summary.join_code is not None, "a Google Drive founding gives a join code"
+    assert summary.join_code is not None, "a founding on a storage with accounts gives a join code"
     return founder, summary.join_code
 
 
