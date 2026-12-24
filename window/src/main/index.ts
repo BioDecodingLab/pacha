@@ -132,6 +132,7 @@ async function coreLaunch(): Promise<{
     // The installer stamps the tag's version into the window's package, and Electron reports it.
     version: app.getVersion(),
     rclone: parts.rclone,
+    duckdbExtensions: parts.duckdbExtensions,
     releasePublicHalf: await readPublicHalf(parts.releaseKey),
   });
   return { parts, environment, updates: join(dataFolder, UPDATES_FOLDER) };

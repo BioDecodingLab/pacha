@@ -50,11 +50,54 @@ _KEY_ROW: Final = {
 }
 
 
-def _run(command: list[str], *, check: bool = True, timeout: int | None = None) -> None:
+def _run(
+    command: list[str], *, check: bool = True, timeout: int | None = None
+) -> subprocess.CompletedProcess[bytes]:
     """Run a program of the system or of the installer that the script built, with no shell."""
-    subprocess.run(  # noqa: S603  # The arguments are the test's own paths and programs.
+    return subprocess.run(  # noqa: S603  # The arguments are the test's own paths and programs.
         command, check=check, timeout=timeout, capture_output=True
     )
+
+
+def _powershell(script: str, *, check: bool = True) -> subprocess.CompletedProcess[bytes]:
+    """Run a script of Windows PowerShell, without the profile of the account."""
+    return _run(["powershell", "-NoProfile", "-Command", script], check=check)
+
+
+def _quoted(text: str) -> str:
+    """Write a text as a PowerShell string that expands nothing inside it."""
+    return "'" + text.replace("'", "''") + "'"
+
+
+def _set_for_the_account(name: str, value: str) -> None:
+    """Set a variable of the Windows account; an empty value removes the variable."""
+    _powershell(f"[Environment]::SetEnvironmentVariable({_quoted(name)}, {_quoted(value)}, 'User')")
+
+
+@contextmanager
+def _in_the_account_s_environment(name: str, value: str) -> Iterator[None]:
+    """Hold a variable in the Windows account's environment for the block, then its earlier value.
+
+    The NSIS installer asks Explorer to start the new version, so that version gets Explorer's
+    environment instead of the test's. .NET's documentation says that File Explorer receives a
+    variable of the account, and that the programs which Explorer starts inherit it. On Linux and
+    macOS the old PACHA starts the new one and hands on its environment, so the block changes
+    nothing there. PACHA needs no change: an installed PACHA has no such variable, so both of its
+    versions find the same data folder (D-1114).
+    """
+    # The body sits inside the check, because mypy reports the lines after an early return as
+    # unreachable on Linux and macOS.
+    if sys.platform == "win32":
+        read = _powershell(f"[Environment]::GetEnvironmentVariable({_quoted(name)}, 'User')")
+        # PowerShell writes its output in the OEM code page of the system.
+        earlier = read.stdout.decode("oem").rstrip("\r\n")
+        _set_for_the_account(name, value)
+        try:
+            yield
+        finally:
+            _set_for_the_account(name, earlier)
+    else:
+        yield
 
 
 @dataclass(frozen=True, slots=True)
@@ -170,7 +213,7 @@ def _stop_everything_under(root: Path) -> None:
             + str(root)
             + "\\*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"
         )
-        _run(["powershell", "-NoProfile", "-Command", script], check=False)
+        _powershell(script, check=False)
     else:
         _run(["pkill", "-f", "--", str(root)], check=False)
 
@@ -184,26 +227,33 @@ def installed(installers: _Installers) -> Iterator[_Installed]:
     # single-instance socket in the temporary folder, so the folder sits directly under /tmp.
     parent = None if sys.platform == "win32" else "/tmp"  # noqa: S108  # a short path, as the comment says.
     root = Path(tempfile.mkdtemp(prefix="pacha-update-", dir=parent))
+    if sys.platform == "win32":
+        # The temporary folder of a GitHub runner is a short 8.3 path, such as
+        # C:\Users\RUNNER~1, while Explorer may start the new version under the long one.
+        # _stop_everything_under compares paths as text, so it needs the long path. macOS keeps
+        # the short one, since resolve() lengthens its socket path.
+        root = root.resolve()
     folder = root / "app"
     folder.mkdir()
     data = root / "data"
     temporary = root / "tmp"
     temporary.mkdir()
-    launch = _INSTALLERS[installers.system](installers, folder)
-    environment = {
-        **os.environ,
-        "PACHA_DATA_DIR": str(data),
-        # Without FUSE, as on the node, an AppImage unpacks itself and runs from there.
-        "APPIMAGE_EXTRACT_AND_RUN": "1",
-        "TMPDIR": str(temporary),
-        "XDG_CACHE_HOME": str(root / "cache"),
-        # Ubuntu 24.04 and the node's container refuse Chromium's sandbox to a program that runs
-        # from a folder of the person's own. The new PACHA starts without arguments, so the
-        # setting travels in the environment.
-        "ELECTRON_DISABLE_SANDBOX": "1",
-    }
     try:
-        yield _Installed(folder, data, temporary, launch, environment)
+        with _in_the_account_s_environment("PACHA_DATA_DIR", str(data)):
+            launch = _INSTALLERS[installers.system](installers, folder)
+            environment = {
+                **os.environ,
+                "PACHA_DATA_DIR": str(data),
+                # Without FUSE, as on the node, an AppImage unpacks itself and runs from there.
+                "APPIMAGE_EXTRACT_AND_RUN": "1",
+                "TMPDIR": str(temporary),
+                "XDG_CACHE_HOME": str(root / "cache"),
+                # Ubuntu 24.04 and the node's container refuse Chromium's sandbox to a program
+                # that runs from a folder of the person's own. The new PACHA starts without
+                # arguments, so the setting travels in the environment.
+                "ELECTRON_DISABLE_SANDBOX": "1",
+            }
+            yield _Installed(folder, data, temporary, launch, environment)
     finally:
         _stop_everything_under(root)
         # Windows may hold a file of a program that just ended for a moment.

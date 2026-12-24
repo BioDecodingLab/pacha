@@ -400,24 +400,39 @@ flowchart LR
   C --> X
 ```
 
-Each installer carries the window, the packed core and rclone, and PACHA starts its core by itself ([D-1050](decisions.md#technology-of-the-modules), [D-263](decisions.md#privacy-and-storage)). The following table gives what each installer holds, as `window/electron-builder.yml` packs it:
+Each installer carries the window, the packed core, rclone and DuckDB's sqlite extension, and PACHA starts its core by itself ([D-1050](decisions.md#technology-of-the-modules), [D-263](decisions.md#privacy-and-storage)). The following table gives what each installer holds, as `window/electron-builder.yml` packs it:
 
 | Part | Where it sits in the installer | What it is | Decisions |
 |---|---|---|---|
 | Window | `resources/app.asar` | The built main process, preload script and page, with the window's production packages. | [D-1049](decisions.md#technology-of-the-modules) |
 | Core | `resources/core/pacha-core` | `python -m pacha.local_api`, packed by PyInstaller from `installer/core.spec`, with no tool and no training pack. FFmpeg 9.0.2 under the LGPL and pi-heif, the decoder-only build of pillow-heif, read the media, since the wheels of PyAV and pillow-heif link the GPL encoders x264 and x265. | C49 of [D-1075](decisions.md#repository-release-and-documents), TC-2 |
 | rclone | `resources/rclone/rclone` | rclone v1.76.0 with its licence notice. The window names the program in `PACHA_RCLONE`, and the core runs rclone from its own start to its own end. | [D-263](decisions.md#privacy-and-storage) |
-| Licences | `resources/licences/FFmpeg.txt`, `resources/licences/pi-heif/` | The licences that the LGPL asks to travel with its libraries: FFmpeg's, and pi-heif's notices of libheif and libde265, which the core loads as libraries of their own. | TC-2 |
+| DuckDB's sqlite extension | `resources/duckdb-extensions` | The extension of the locked DuckDB for the installer's own system, with which the export reads the modules' files. The window names its folder in `PACHA_DUCKDB_EXTENSIONS`, and PACHA never downloads it while it runs. | [D-1050](decisions.md#technology-of-the-modules), C17 of [D-1066](decisions.md#rules-of-the-code) |
+| Licences | `resources/licences/FFmpeg.txt`, `resources/licences/pi-heif/`, `resources/licences/DuckDB.txt` | The licences that the LGPL asks to travel with its libraries: FFmpeg's, and pi-heif's notices of libheif and libde265, which the core loads as libraries of their own. `DuckDB.txt` is the MIT notice that travels with DuckDB's sqlite extension. | TC-2 |
 
 Windows gets an NSIS installer for one person, which needs no administrator right, macOS a disk image with an ad hoc signature, and Linux an AppImage (C46 to C48 of [D-1075](decisions.md#repository-release-and-documents)). C47 asks for disk images for Apple silicon and Intel; only Apple silicon has one, for macOS 14 or later, since Intel Macs wait for an ONNX Runtime wheel ([contributing](contributing.md#a-version-tag-builds-the-three-installers-on-githubs-machines)). The models worker joins the core with its own task. An installed PACHA starts in the following order (S9 of [D-1061](decisions.md#phase-4-architecture-and-tactical-design-10-november-2026), [D-1060](decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)):
 
 1. The window takes the single-instance lock of its data folder; a second launch shows the first one's window and ends, because only one core may write the modules' files ([D-1057](decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)).
-2. The main process makes a new launch key and starts `pacha-core` with `PACHA_DATA_DIR` set to `<data folder>/core`, `PACHA_VERSION` set to the version that Electron reports for the window's package, `PACHA_RCLONE` set to the bundled rclone, and the key on the core's standard input. The version tag gives the installer its version, and the window's package carries it, so the core learns it here (S9 of [D-1061](decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)).
+2. The main process makes a new launch key and starts `pacha-core`. The version tag gives the installer its version, and the window's package carries that version, so the core learns it from `PACHA_VERSION` (S9 of [D-1061](decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The core receives the following:
+   - `PACHA_DATA_DIR`, set to `<data folder>/core`;
+   - `PACHA_VERSION`, set to the version that Electron reports for the window's package;
+   - `PACHA_RCLONE`, set to the bundled rclone;
+   - `PACHA_DUCKDB_EXTENSIONS`, set to the installer's folder of the extension;
+   - `PACHA_RELEASE_PUBLIC_HALF`, set to the public half of the release key, or empty when the installer carries none;
+   - the launch key, on the core's standard input.
 3. The core reports its port, and the main process connects the bridge to the local API and relays the socket `/changes` to every page. Until then, and after a failed start, each call answers `core-unavailable`.
 4. Closing the window keeps the core running, and the tray icon's «Abrir PACHA» opens the window again, a [refinement](screens/application-frame.md#refinements-depart-from-the-figma-where-it-lacks-a-state-or-conflicts-with-a-decision) of the Figma.
 5. «Salir de PACHA» closes the core's input, waits up to 10 s for the core to close its files, then ends PACHA.
 
-A development window from `npm run dev` or the journeys starts no core. `bash scripts/installer.sh` builds the installer of the system that runs it and installs it into a folder of its own. It then tests what the installer carries: pip-licenses on every package of the core's build environment, license-checker-rseidelsohn on the window's packages, the packed core with and without the launch key, and the smoke journey `window/e2e/installed-app.spec.ts` on the installed PACHA. The script then runs the update test `tests/integration/installer/test_update.py`, which installs version 0.1.1 over 0.1.0 at the next start with a throwaway release key ([desktop shell](design/desktop-shell.md#what-the-code-keeps-beyond-the-design)). Only pi-heif may carry the LGPL, because each library that it bundles is a file of its own under the LGPL; the core leaves setuptools out, whose inner copies of other packages no check reads. The nightly run calls the script on the node, and a version tag calls it on GitHub's machines for the three installers ([D-1104](decisions.md#repository-release-and-documents), [contributing](contributing.md#a-version-tag-builds-the-three-installers-on-githubs-machines)). The warning about running work before «Salir de PACHA» quits waits for the list of background work ([D-592](decisions.md#phase-2-requirements-september-to-november-2026)).
+A development window from `npm run dev` or the journeys starts no core. `bash scripts/installer.sh` builds the installer of the system that runs it and installs it into a folder of its own. It then tests what the installer carries with the following checks:
+
+- pip-licenses on every package of the core's build environment;
+- license-checker-rseidelsohn on the window's packages;
+- the packed core with and without the launch key;
+- an export's preview through the installed extension;
+- the smoke journey `window/e2e/installed-app.spec.ts` on the installed PACHA.
+
+The script then runs the update test `tests/integration/installer/test_update.py`, which installs version 0.1.1 over 0.1.0 at the next start with a throwaway release key ([desktop shell](design/desktop-shell.md#what-the-code-keeps-beyond-the-design)). Only pi-heif may carry the LGPL, because each library that it bundles is a file of its own under the LGPL; the core leaves setuptools out, whose inner copies of other packages no check reads. The nightly run calls the script on the node, and a version tag calls it on GitHub's machines for the three installers ([D-1104](decisions.md#repository-release-and-documents), [contributing](contributing.md#a-version-tag-builds-the-three-installers-on-githubs-machines)). The warning about running work before «Salir de PACHA» quits waits for the list of background work ([D-592](decisions.md#phase-2-requirements-september-to-november-2026)).
 
 ## Boundaries between parts, pair by pair
 

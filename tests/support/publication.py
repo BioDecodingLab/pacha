@@ -50,6 +50,7 @@ from pacha.shared_kernel.views import (
 from pacha.shared_kernel.work import BackgroundWork, WorkApart
 from pacha.synchronisation import records
 from tests.support.bus import arrival
+from tests.support.clock import START
 from tests.support.export_fakes import export_ports, plain_request
 from tests.support.fixtures import extensions_folder
 from tests.support.founding import SHARED, FoundingWorld, waiting_records
@@ -59,6 +60,8 @@ from tests.support.publication_season import ORGANISATION, SEASON, Season, arran
 
 RULE_VERSION = 7
 """The version of the consensus rule that the world's Annotation file holds in force."""
+SEASON_COORDINATOR = PersonId(uuid.UUID("0190f2a4-7c3e-7d1a-9b2c-3d4e5f6071b1"))
+"""The coordinator of the data folder that ``arrange_season_folder`` fills."""
 TITLE = "Highland survey 2025"
 """The title that a request of the world gives."""
 
@@ -149,6 +152,24 @@ def arrange_earlier_package(files: ModuleFiles, identifier: uuid.UUID) -> None:
             "observation_tags": [],
         },
     )
+
+
+def arrange_season_folder(folder: Path) -> ModuleFiles:
+    """Make a data folder that holds all that a core reads to export a season.
+
+    Args:
+        folder: The data folder, which the call creates.
+
+    Returns:
+        The folder's module files: an organisation, its coordinator, the season of
+        publication_season.py, a consensus rule in force and some accepted record files.
+    """
+    folder.mkdir()
+    files = ModuleFiles(folder)
+    files.arrange_coordinator(str(ORGANISATION), SEASON_COORDINATOR, START)
+    arrange_season(files)
+    arrange_export_reads(files)
+    return files
 
 
 def arrange_export_reads(files: ModuleFiles, *, record_files: int = 3) -> None:

@@ -257,7 +257,7 @@ export function sha512Of(file: string): Promise<string> {
 
 /** What the macOS installer needs from the main process. */
 export interface DiskImageInstallerParts {
-  /** Runs `hdiutil` and `ditto`. */
+  /** Runs `hdiutil`, `ditto` and `rm`. */
   readonly run: RunProgram;
   /** The installed app, the folder `PACHA.app` that holds this process's program. */
   readonly bundle: string;
@@ -285,9 +285,9 @@ export class DiskImageInstaller implements PackageInstaller {
   /**
    * Mounts the disk image, swaps the app for the one in it and starts the new app.
    *
-   * The detach of the disk image is cleanup. After the swap the new app is in place, so a detach
-   * that fails changes nothing about the result, and after a failed copy it never hides the
-   * copy's error.
+   * The remove of the old app after the swap, the remove of a half-made copy and the detach of the
+   * disk image are cleanup. After the swap the new app is in place, so a cleanup that fails changes
+   * nothing about the result, and after a failed copy it never hides the copy's error.
    *
    * @param update - The disk image that the core checked.
    */
@@ -313,10 +313,12 @@ export class DiskImageInstaller implements PackageInstaller {
     const fresh = `${bundle}.new`;
     const previous = `${bundle}.previous`;
     try {
-      await rm(fresh, { recursive: true, force: true });
+      // A copy that an earlier attempt left and rm refuses fails this install, since ditto would
+      // write the new app into it.
+      await this.#removeApp(fresh, env);
       // ditto keeps the app's signature, links and permissions, which a plain copy may not.
       await run('ditto', [join(mount, APP_IN_IMAGE), fresh], env);
-      await rm(previous, { recursive: true, force: true });
+      await this.#removeApp(previous, env);
       await rename(bundle, previous);
       try {
         await rename(fresh, bundle);
@@ -325,12 +327,43 @@ export class DiskImageInstaller implements PackageInstaller {
         await rename(previous, bundle);
         throw error;
       }
-      await rm(previous, { recursive: true, force: true });
+      await this.#discardApp(previous, env);
     } finally {
-      await rm(fresh, { recursive: true, force: true });
+      await this.#discardApp(fresh, env);
       await this.#cleanUp(mount, env);
     }
     relaunch();
+  }
+
+  /**
+   * Removes an app and everything in it; a path that does not exist is no error.
+   *
+   * The system's rm does the work, as ditto does the copy. Electron's fs reads the archive
+   * app.asar inside an app as a folder, so its recursive remove fails with ENOTEMPTY on every
+   * installed PACHA (D-592).
+   *
+   * @param app - The app's folder, such as `PACHA.app`.
+   * @param env - The environment of the programs.
+   */
+  async #removeApp(app: string, env: NodeJS.ProcessEnv): Promise<void> {
+    await this.#parts.run('rm', ['-rf', app], env);
+  }
+
+  /**
+   * Removes an app as cleanup, and never throws.
+   *
+   * A thrown error here would report a failed install although the new app is in place, or would
+   * hide the copy's own error and skip the detach of the disk image (C10 of D-1066, D-592).
+   *
+   * @param app - The old app after the swap, or a half-made copy.
+   * @param env - The environment of the programs.
+   */
+  async #discardApp(app: string, env: NodeJS.ProcessEnv): Promise<void> {
+    try {
+      await this.#removeApp(app, env);
+    } catch (error: unknown) {
+      process.stderr.write(`PACHA could not remove ${app}: ${String(error)}\n`);
+    }
   }
 
   /**

@@ -4,7 +4,8 @@ The core refuses every call without the launch key and answers the right key fro
 shell's file (S9 of D-1061). Its folder carries FFmpeg under the LGPL, no GPL encoder and no
 training pack (C49 of D-1075, TC-2), and leaves out the module of Pillow that holds a flaw
 (D-1114). The licences of the LGPL libraries travel beside it, and rclone runs beside it
-(D-263). The script sets PACHA_PACKED_CORE; the other test runs leave these tests out by their
+(D-263), as does DuckDB's sqlite extension, which the core loads to read the modules' files
+(D-1050). The script sets PACHA_PACKED_CORE; the other test runs leave these tests out by their
 marker. The same tests run on Linux, Windows and macOS, wherever a version tag builds an
 installer (D-1104).
 """
@@ -15,14 +16,17 @@ import secrets
 import subprocess
 import sys
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 import requests
 
+from tests.support.export_fakes import plain_request
 from tests.support.packed_core import names_gpl_library
+from tests.support.publication import SEASON_COORDINATOR, arrange_season_folder
 
 pytestmark = pytest.mark.installer
 
@@ -58,12 +62,13 @@ def packed_core() -> Path:
     return program
 
 
-@pytest.fixture
-def started_core(packed_core: Path, tmp_path: Path) -> Iterator[_StartedCore]:
+@contextmanager
+def _running(program: Path, variables: Mapping[str, str]) -> Iterator[_StartedCore]:
+    """Start the packed core with the window's variables, and stop it at the end of the block."""
     key = secrets.token_urlsafe(32)
-    environment = {**os.environ, "PACHA_DATA_DIR": str(tmp_path / "core")}
+    environment = {**os.environ, **variables}
     with subprocess.Popen(  # noqa: S603  # the packed core that the script built, no shell.
-        [str(packed_core)],
+        [str(program)],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         text=True,
@@ -74,9 +79,19 @@ def started_core(packed_core: Path, tmp_path: Path) -> Iterator[_StartedCore]:
         core.stdin.write(f"{key}\n")
         core.stdin.flush()
         port = int(json.loads(core.stdout.readline())["port"])
-        yield _StartedCore(port, key)
-        core.stdin.close()
-        assert core.wait(timeout=_START_SECONDS) == 0
+        try:
+            yield _StartedCore(port, key)
+        finally:
+            # A failed check inside the block must not leave the core running (D-1057).
+            core.stdin.close()
+            status = core.wait(timeout=_START_SECONDS)
+        assert status == 0
+
+
+@pytest.fixture
+def started_core(packed_core: Path, tmp_path: Path) -> Iterator[_StartedCore]:
+    with _running(packed_core, {"PACHA_DATA_DIR": str(tmp_path / "core")}) as core:
+        yield core
 
 
 def _call(core: _StartedCore, headers: dict[str, str]) -> requests.Response:
@@ -139,15 +154,48 @@ def test_the_ffmpeg_that_the_core_carries_is_built_under_the_lgpl(packed_core: P
             assert option not in library
 
 
-def test_the_licences_of_the_lgpl_libraries_travel_with_the_core(packed_core: Path) -> None:
+def test_the_licences_of_the_libraries_travel_with_the_core(packed_core: Path) -> None:
     licences = packed_core.parents[1] / "licences"
 
     ffmpeg = (licences / "FFmpeg.txt").read_text(encoding="utf-8")
     heif = (licences / "pi-heif" / "LICENSES_bundled.txt").read_text(encoding="utf-8")
+    duckdb = (licences / "DuckDB.txt").read_text(encoding="utf-8")
 
     assert "GNU Lesser General Public" in ffmpeg
     assert "Name: libheif" in heif
     assert "Name: libde265" in heif
+    assert "Stichting DuckDB Foundation" in duckdb
+
+
+def test_the_packed_core_loads_duckdb_s_sqlite_extension_from_the_installer_s_folder(
+    packed_core: Path, tmp_path: Path
+) -> None:
+    """Show that the installed core can export: DuckDB reads the files only with the extension.
+
+    The data folder holds no extension, and PACHA never downloads one (C17 of D-1066). The preview
+    of an export therefore answers only when the packed DuckDB loads the extension from the
+    installer's folder, which the test names as the window does (D-1050).
+    """
+    files = arrange_season_folder(tmp_path / "core")
+    variables = {
+        "PACHA_DATA_DIR": str(files.folder),
+        "PACHA_DUCKDB_EXTENSIONS": str(packed_core.parents[1] / "duckdb-extensions"),
+    }
+    body = {
+        "coordinator": str(SEASON_COORDINATOR),
+        "request": plain_request(tmp_path / "destination").model_dump(mode="json"),
+    }
+
+    with _running(packed_core, variables) as core:
+        preview = requests.post(
+            f"http://127.0.0.1:{core.port}/publication/get_export_preview",
+            json=body,
+            headers={"Authorization": f"Bearer {core.key}"},
+            timeout=_START_SECONDS,
+        )
+
+    assert preview.status_code == 200
+    assert preview.json()["packages"]
 
 
 def test_the_bundled_rclone_runs_beside_the_core(packed_core: Path) -> None:
