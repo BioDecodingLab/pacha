@@ -53,13 +53,8 @@ from pacha.shared_kernel.identifiers import (
     PersonId,
     StorageAccountId,
 )
-from pacha.shared_kernel.record_files import (
-    FORMAT_VERSION,
-    Ed25519Signer,
-    FirstLine,
-    write_record_file,
-)
-from pacha.shared_kernel.records import Record, encode_record
+from pacha.shared_kernel.record_files import Ed25519Signer
+from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.values import ArrivalKey
 from pacha.synchronisation.domain import SHARED_FOLDER, folder_name_of
 from pacha.synchronisation.records import (
@@ -79,9 +74,10 @@ from tests.scenario_bindings.synchronisation.uc_44_exchange import (
     notices_of_waiting_keys,
 )
 from tests.support.computers import arrive
+from tests.support.founder_files import FounderFiles
 from tests.support.founding import CLIENT, PLACE, SHARED, FoundingWorld, founding_world
 from tests.support.key_registrations import keep_arrived_in_file, keep_waiting_records
-from tests.support.network_drive import PASSWORD, record_path
+from tests.support.network_drive import PASSWORD
 from tests.support.people import deliver, key_of, organisation_of, person_row
 from tests.support.storage_console import NETWORK_FOLDER, ConsoleScript
 from tests.support.store_room import KeptNotices
@@ -464,8 +460,7 @@ class SignUpWorld:  # pylint: disable=too-many-instance-attributes,too-many-publ
         """Sign a person up with «Red Bosque Seco» on her own computer, through a core of its own.
 
         Her computer runs one core for each organisation, over its one secure store, login and
-        clock (task SH-ORGS, #545). The world hands Iván's records to the new core before the form
-        opens, as ``copy_records`` does for «Fundación Monte Sol».
+        clock (task SH-ORGS, #545).
 
         Args:
             name: The person's first name; her computer has joined «Fundación Monte Sol».
@@ -486,7 +481,10 @@ class SignUpWorld:  # pylint: disable=too-many-instance-attributes,too-many-publ
         label: str,
         beside: FoundingWorld | None = None,
     ) -> FoundingWorld:
-        """Open a core that may join «Red Bosque Seco», with Iván's records landed for its form.
+        """Open a core that may join «Red Bosque Seco», which holds none of its records yet.
+
+        Iván's exchange sends his records to the shared folder first, so the exchange that ends a
+        sign-up on the core receives them.
 
         The core reports the locale of the person's computer, since every core of one computer
         runs under one system.
@@ -501,10 +499,9 @@ class SignUpWorld:  # pylint: disable=too-many-instance-attributes,too-many-publ
         Returns:
             The core, where nobody signed up yet.
         """
+        self._send_records_of(IVAN, OTHER_ROOT)
         locale = self._locale_of(name)
-        core = self._open(label, console, locale=locale, root=OTHER_ROOT, beside=beside)
-        arrive(core, *self.other().office.outbox.records_for(SHARED))
-        return core
+        return self._open(label, console, locale=locale, root=OTHER_ROOT, beside=beside)
 
     # The network drive without accounts, where Rut founds an organisation of her own ---------
 
@@ -518,7 +515,9 @@ class SignUpWorld:  # pylint: disable=too-many-instance-attributes,too-many-publ
     def drive_computer(self, name: str) -> FoundingWorld:
         """Give a computer that opens the drive's folder, which opens at its first use.
 
-        The drive has no accounts, so the computer signs in with no storage account (D-812).
+        The drive has no accounts, so the computer signs in with no storage account (D-812). Rut's
+        exchange sends her records to the drive first, so the exchange that ends a sign-up on the
+        computer receives them.
 
         Args:
             name: The full name of the person who uses the computer, or of its place.
@@ -527,7 +526,9 @@ class SignUpWorld:  # pylint: disable=too-many-instance-attributes,too-many-publ
             The computer.
         """
         if name not in self._computers:
-            self._open(name, ConsoleScript(), root=DRIVE_ROOT, cloud=self.drive_office.cloud)
+            drive = self.drive_office.cloud
+            self._send_records_of(RUT, DRIVE_ROOT)
+            self._open(name, ConsoleScript(), root=DRIVE_ROOT, cloud=drive)
         return self._computers[name]
 
     def _found_on_drive(self) -> None:
@@ -544,8 +545,7 @@ class SignUpWorld:  # pylint: disable=too-many-instance-attributes,too-many-publ
         )
         office.service.found_organisation(access, NETWORK_FOLDER.place, details)
         self.people[RUT] = _person_with_contact(office, StorageAccountId(RUT_CONTACT))
-        _send_first_file(office, self.people[RUT], DRIVE_ROOT)
-        office.service.write_confidentiality_commitment(self.people[RUT], COMMITMENT)
+        _send_founding_and_commitment(office, self.people[RUT], DRIVE_ROOT, COMMITMENT)
 
     # The computers that join ----------------------------------------------------------------
 
@@ -625,23 +625,20 @@ class SignUpWorld:  # pylint: disable=too-many-instance-attributes,too-many-publ
                     keep_arrived_in_file(member.own, record, self.celia_key)
         return self._computers[_MEMBER]
 
-    def copy_records(self, name: str, *, laptop: FoundingWorld | None = None) -> None:
-        """Land Celia's records on a person's computer, arrived and counted.
+    def copy_records(self, computer: FoundingWorld, *, of: str | None = None) -> None:
+        """Land Celia's records on a computer where nobody signs up, arrived and counted.
 
-        The sign-up's form reads the organisation and its commitment from this computer's rows,
-        and the first exchange of the shared folder ends the sign-up, so the world hands Celia's
-        records over before the form opens. Her second computer registers its key without an
-        exchange, so it also receives the records of her sign-up on the first (UC-44 V4.1).
+        A sign-up needs no such help: its form reads the shared folder, and the exchange that ends
+        it brings the records. A second computer registers its key without an exchange, so it also
+        receives the records of its person's sign-up on the first (UC-44 V4.1).
 
         Args:
-            name: The person's first name.
-            laptop: Her second computer; None for the computer where she signs up.
+            computer: The computer that receives the records.
+            of: The first name of the person whose second computer it is; None for a first one.
         """
-        if laptop is None:
-            arrive(self.computer(name), *self.waiting(CELIA))
-            return
-        arrive(laptop, *self.waiting(CELIA))
-        arrive(laptop, *self.made_on(self.computer(name)))
+        arrive(computer, *self.waiting(CELIA))
+        if of is not None:
+            arrive(computer, *self.made_on(self.computer(of)))
 
     def sign_up(self, name: str, display_name: str, *, full_name: str | None = None) -> None:
         """Sign a person up, accepting the commitment, with the full name a coordinator recorded.
@@ -657,7 +654,7 @@ class SignUpWorld:  # pylint: disable=too-many-instance-attributes,too-many-publ
         """
         laptop = self.computer(name)
         account = INVITEES[name].account
-        self._send_celias_records()
+        self._send_records_of(CELIA, ROOT)
         _sign_up_on(
             laptop, account, self.organisation, COMMITMENT, display_name, full_name=full_name
         )
@@ -779,8 +776,8 @@ class SignUpWorld:  # pylint: disable=too-many-instance-attributes,too-many-publ
     def holds_the_shared_folder(self, name: str) -> bool:
         """Tell whether a person's computer received every file of the shared folder.
 
-        ``copy_records`` lands Celia's records under stamps of its own, so a record under the
-        stamp of its file came through the exchange.
+        Only the exchange lands a record under the stamp of its file, since ``copy_records`` gives
+        its records stamps of their own.
 
         Args:
             name: The person's first name.
@@ -796,16 +793,20 @@ class SignUpWorld:  # pylint: disable=too-many-instance-attributes,too-many-publ
             for record in carried
         )
 
-    def _send_celias_records(self) -> None:
-        """Put the file of Celia's new records into the shared folder, as her exchange does.
+    def _send_records_of(self, founder: str, root: str) -> None:
+        """Put the file of a founder's new records into her shared folder, as her exchange does.
 
         Her records also stay in her outbox, where the steps of other flows read them.
+
+        Args:
+            founder: The coordinator who founded the organisation.
+            root: The organisation's folder, whose files every computer that joins receives.
         """
-        folder = self._files[ROOT]
+        folder = self._files[root]
         sent = {record.identifier for _, carried in folder.files for record in carried}
-        new = tuple(r for r in self.waiting(CELIA) if r.identifier not in sent)
+        new = tuple(r for r in self.waiting(founder) if r.identifier not in sent)
         if new:
-            folder.files.append((self.office.clock.now(), new))
+            folder.files.append((self._computers[founder].clock.now(), new))
 
     def signed_up_person(self, name: str) -> PersonId:
         """Give the person whom a computer's own sign-up created, from her waiting Person record.
@@ -918,37 +919,35 @@ def _found_on(
     """
     office.service.found_organisation(access, PLACE, details)
     founder = _person_with_contact(office, StorageAccountId(details.contact))
-    _send_first_file(office, founder, f"{PLACE}/{folder_name_of(details.organisation_name)}")
-    office.service.write_confidentiality_commitment(founder, commitment)
+    root = f"{PLACE}/{folder_name_of(details.organisation_name)}"
+    _send_founding_and_commitment(office, founder, root, commitment)
     summary = office.service.get_founding_summary(access, PLACE, details.organisation_name)
     assert summary.join_code is not None, "a founding on a storage with accounts gives a join code"
     return founder, summary.join_code
 
 
-def _send_first_file(office: FoundingWorld, founder: PersonId, root: str) -> None:
-    """Write the founding's records into the store as the first file of the founder's key.
+def _send_founding_and_commitment(
+    office: FoundingWorld, founder: PersonId, root: str, commitment: str
+) -> None:
+    """Write the founding, then the commitment, into the store as two files of the founder's key.
 
-    The exchange would send them; the world writes the file, so a joining computer reads the
-    founding record that the join code's fingerprint names through the real reading of a shared
-    folder (D-772, D-1092).
+    The exchange would send them; the world writes the files. A joining computer therefore reads
+    the founding record that the join code's fingerprint names, and the text of its form, through
+    the real reading of a shared folder (D-772, D-959, D-1092). The founder writes the text after
+    her founding went up, so it lies in her second file.
 
     Args:
         office: The founder's computer, which has just founded the organisation.
-        founder: The founder.
+        founder: The founder, who writes the commitment.
         root: The organisation's folder «PACHA · name».
+        commitment: The text that she writes (D-992).
     """
-    key = key_of(office, founder)
-    signer = Ed25519Signer(key.private)
-    first = FirstLine(
-        format=FORMAT_VERSION,
-        organisation=organisation_of(office),
-        folder=f"{root}/{SHARED_FOLDER}",
-        key=signer.key,
-        number=1,
-        previous=None,
-    )
-    lines = [encode_record(record) for record in office.outbox.records_for(SHARED)]
-    office.cloud.write_file(record_path(root), write_record_file(first, lines, signer).content)
+    signer = Ed25519Signer(key_of(office, founder).private)
+    files = FounderFiles(office.cloud, root, organisation_of(office), signer)
+    founding = office.outbox.records_for(SHARED)
+    files.send(founding)
+    office.service.write_confidentiality_commitment(founder, commitment)
+    files.send(office.outbox.records_for(SHARED)[len(founding) :])
 
 
 def _sign_up_on(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One per answer of the form.

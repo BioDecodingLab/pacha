@@ -15,6 +15,7 @@ from typing import Final
 
 from pacha.shared_kernel.dtos import (
     DriveCredentials,
+    OrganisationFound,
     PersonChanges,
     PersonData,
     SharedFolder,
@@ -80,7 +81,6 @@ from tests.scenario_bindings.synchronisation.uc_44_world import (
     Steps,
     wait,
 )
-from tests.support.computers import arrive
 from tests.support.exchange_world import FakeStampChecker
 from tests.support.founding import FoundingWorld
 from tests.support.key_registrations import keep_arrived_in_file, keep_waiting_records
@@ -195,8 +195,6 @@ def _teo_signs_in(world: SignUpWorld, found: re.Match[str]) -> None:
         INVITEES["Teo"].account, {world.join_code}
     )
     assert [each.name for each in world.found["Teo"]] == [ORGANISATION]
-    # He confirms the one organisation that his code opens, and its records reach his computer.
-    world.copy_records("Teo")
 
 
 @REFUSALS.step(Keyword.THEN, r"PACHA tells him that he is a member awaiting a role")
@@ -326,6 +324,15 @@ def _awaiting_now(world: SignUpWorld) -> str:
 # E3: a network drive without accounts --------------------------------------------------------
 
 
+def _open_the_drives_folder(computer: FoundingWorld) -> list[OrganisationFound]:
+    """Open the organisation's folder on the drive, as each person does before her form (E3).
+
+    The window hands the folder in its «/» form, as the drive lists it (UC-44 E3.2).
+    """
+    opened = computer.service.get_organisation_in_folder(f"/{DRIVE_ROOT}")
+    return [] if opened is None else [opened]
+
+
 @REFUSALS.step(
     Keyword.GIVEN,
     r'"(.+)" keeps its folder "(.+)" on a network drive at its office, which has no accounts',
@@ -355,7 +362,7 @@ def _rut_recorded_lidia(world: SignUpWorld, found: re.Match[str]) -> None:
 )
 def _bruno_signed_up_as_lidia(world: SignUpWorld, found: re.Match[str]) -> None:
     bruno = world.drive_computer(_BRUNO)
-    arrive(bruno, *world.waiting(RUT))
+    _open_the_drives_folder(bruno)
     login = DriveCredentials(user_name=found[1], password=_BRUNOS_PASSWORD)
     bruno.service.sign_up(None, _drive_request(world, found[1], login))
 
@@ -418,12 +425,7 @@ def _pacha_keeps_its_own_login(world: SignUpWorld, found: re.Match[str]) -> None
 def _lidia_opens_the_folder(world: SignUpWorld, found: re.Match[str]) -> None:
     assert found[1] == _LIDIA_LOGIN.user_name
     office = world.drive_computer(_OFFICE)
-    # The window hands the folder in its «/» form, as the drive lists it (UC-44 E3.2).
-    world.found[_LIDIA] = (
-        []
-        if (opened := office.service.get_organisation_in_folder(f"/{DRIVE_ROOT}")) is None
-        else [opened]
-    )
+    world.found[_LIDIA] = _open_the_drives_folder(office)
 
 
 @REFUSALS.step(
@@ -444,7 +446,6 @@ def _pacha_shows_the_drive_organisation(world: SignUpWorld, found: re.Match[str]
 )
 def _lidia_signs_up(world: SignUpWorld, found: re.Match[str]) -> None:
     office = world.drive_computer(_OFFICE)
-    arrive(office, *world.waiting(RUT))
     prefill = office.service.get_sign_up_prefill(None, _drive_organisation(world))
     assert prefill.commitment_text == COMMITMENT, "she accepts the text that Rut wrote"
     office.service.sign_up(None, _drive_request(world, found[1], _LIDIA_LOGIN))
@@ -595,7 +596,6 @@ def _nuria_is_recorded(world: SignUpWorld, found: re.Match[str]) -> None:
     world.share_with("Nuria")
     # Nuria signed up on her own laptop, whose key Celia's computer countersigned, so the
     # rejection has a key of hers to leave as it is (UC-44 E15).
-    world.copy_records("Nuria")
     world.sign_up("Nuria", INVITEES["Nuria"].display_name)
     world.countersign("Nuria")
     # Celia's computer received its own founding record and its countersignature of Nuria's key
@@ -614,7 +614,9 @@ def _nuria_is_recorded(world: SignUpWorld, found: re.Match[str]) -> None:
 def _hugo_writes_a_registration(world: SignUpWorld, found: re.Match[str]) -> None:
     del found
     hugo, office, member = world.computer("Hugo"), world.office, world.member_computer()
-    world.copy_records("Hugo")
+    # Hugo signs up through no form here, so no exchange of a sign-up brings Celia's records, which
+    # the Then steps read on his computer.
+    world.copy_records(hugo)
     # A changed PACHA on Hugo's computer makes a key under Nuria's identifier and signs its
     # registration with it, as a new computer of hers would (UC-44 V4.1).
     forged = ComputerKey.create(world.people["Nuria"], clock=hugo.clock)

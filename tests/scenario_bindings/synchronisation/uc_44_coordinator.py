@@ -128,7 +128,6 @@ def _evas_laptop_is_locked(world: SignUpWorld, found: re.Match[str]) -> None:
 @COORDINATOR.step(Keyword.WHEN, r"Eva signs up and PACHA checks the disk of her laptop")
 def _eva_signs_up(world: SignUpWorld, found: re.Match[str]) -> None:
     del found
-    world.copy_records("Eva")
     world.sign_up("Eva", INVITEES["Eva"].display_name)
     # Celia's computer receives the registration, stamps it and checks who opens the folders, as
     # its next exchange does, since the Then steps only read (D-1047).

@@ -152,8 +152,8 @@ def _pacha_shows_the_organisation(world: SignUpWorld, found: re.Match[str]) -> N
 
 @INVITED.step(Keyword.WHEN, r"Adrián confirms the organisation")
 def _adrian_confirms(world: SignUpWorld, found: re.Match[str]) -> None:
-    del found
-    world.copy_records("Adrián")
+    del world, found
+    # His choice stays in the window, which then asks the core for the form of the next step.
 
 
 @INVITED.step(Keyword.THEN, r"PACHA fills in his full name, (.+), from Celia's record")
@@ -295,7 +295,6 @@ def _her_disk_is_not_locked(world: SignUpWorld, found: re.Match[str]) -> None:
 
 @INVITED.step(Keyword.WHEN, r"(Noa|Ainhoa) signs up and PACHA checks the disk of her laptop")
 def _she_signs_up(world: SignUpWorld, found: re.Match[str]) -> None:
-    world.copy_records(found[1])
     world.sign_up(found[1], INVITEES[found[1]].display_name)
 
 

@@ -3,15 +3,14 @@
 Each handler acts on the world of uc_44_world.py. Until the form passes, PACHA records nothing,
 creates no key and copies nothing of the organisation (V2, E6). The window keeps what the person
 typed after a refusal, since the core stores nothing of it, and the component tests of the sign-up
-screens check the sentences (D-1047). V2 pends where Leo reads the commitment, which PACHA cannot
-show on a computer that holds no record of the organisation (D-959).
+screens check the sentences (D-1047).
 """
 
 import re
 from typing import Final
 
 from pacha.shared_kernel.enumerations import Role
-from pacha.shared_kernel.errors import InvalidInputError, UnknownIdentifierError
+from pacha.shared_kernel.errors import InvalidInputError
 from pacha.synchronisation.errors import DisplayNameInUse
 from tests.acceptance.steps.scenario import Keyword
 from tests.scenario_bindings.synchronisation.uc_44_checks import (
@@ -26,17 +25,11 @@ from tests.scenario_bindings.synchronisation.uc_44_world import (
     ORGANISATION,
     SignUpWorld,
     Steps,
-    wait,
 )
-from tests.support.people import person_row, sign_up_request
+from tests.support.people import sign_up_request
 
 FORM: Final = Steps(frozenset({"V2", "E6"}))
 """The handlers of UC-44 V2 and E6."""
-
-_COMMITMENT_BEFORE_RECORDS: Final = (
-    "a read of the commitment from the folder that was found: get_sign_up_prefill answers 404 on a"
-    " computer that holds no record of the organisation, and no task on the board builds the read"
-)
 
 
 # V2: she withdraws before the record is saved, or declines the commitment -------------------
@@ -94,16 +87,12 @@ def _adrian_starts_afresh(world: SignUpWorld, found: re.Match[str]) -> None:
     r" commitment and declines it",
 )
 def _leo_declines_the_commitment(world: SignUpWorld, found: re.Match[str]) -> None:
+    del found
     world.invite("Leo", Role.ANNOTATOR)
     world.share_with("Leo")
     leo, laptop = INVITEES["Leo"], world.computer("Leo")
     assert organisations_found(world, "Leo", world.join_code) == [monte_sol(world)]
-    # Landing Celia's records first, as the other flows do, would hide the gap: the last step says
-    # that nothing of the organisation reaches his laptop.
-    try:
-        form = laptop.service.get_sign_up_prefill(leo.account, world.organisation)
-    except UnknownIdentifierError:
-        wait(found, _COMMITMENT_BEFORE_RECORDS)
+    form = laptop.service.get_sign_up_prefill(leo.account, world.organisation)
     assert form.commitment_text == COMMITMENT, "he declines the text that his organisation wrote"
     answers = sign_up_request(
         world.organisation, full_name=leo.full_name, display_name=leo.display_name
@@ -144,7 +133,6 @@ def _nuria_uses_a_name(world: SignUpWorld, found: re.Match[str]) -> None:
     assert found[2] == ORGANISATION
     world.invite("Nuria", Role.EXPERT)
     world.share_with("Nuria")
-    world.copy_records("Nuria")
     world.sign_up("Nuria", found[1])
 
 
@@ -152,7 +140,6 @@ def _nuria_uses_a_name(world: SignUpWorld, found: re.Match[str]) -> None:
 def _sara_gives_a_used_name(world: SignUpWorld, found: re.Match[str]) -> None:
     world.invite("Sara", Role.ANNOTATOR)
     world.share_with("Sara")
-    world.copy_records("Sara")
     _refuse_display_name(world, "Sara", found[1])
 
 
@@ -178,9 +165,8 @@ def _refuse_display_name(world: SignUpWorld, name: str, display_name: str) -> No
 def _the_name_is_taken(world: SignUpWorld, found: re.Match[str]) -> None:
     del found
     assert isinstance(world.refused["Sara"], DisplayNameInUse)
-    row = person_row(world.computer("Sara"), world.people["Sara"])
-    assert row is not None, "her computer holds the record that Celia made"
-    assert row["display_name"] is None, "the refused name stays in the form alone"
+    # The refused name stays in the form alone.
+    assert_nothing_recorded(world.computer("Sara"))
 
 
 @FORM.step(Keyword.WHEN, r'Sara gives the display name "(.+)"')
@@ -206,7 +192,6 @@ def _teo_leaves_his_name_empty(world: SignUpWorld, found: re.Match[str]) -> None
     del found
     # Celia shared the folder from the storage itself, so no record of Teo's exists (UC-44 E2).
     world.share_with("Teo")
-    world.copy_records("Teo")
     laptop, teo = world.computer("Teo"), INVITEES["Teo"]
     request = sign_up_request(world.organisation, full_name="", display_name=teo.display_name)
     meet_refusal(

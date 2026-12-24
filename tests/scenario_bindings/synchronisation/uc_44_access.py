@@ -88,12 +88,11 @@ def _sign_in_refused(world: SignUpWorld, name: str) -> None:
 
 
 def _sign_in_and_find(world: SignUpWorld, name: str) -> None:
-    """Sign a person in with the account that Celia invited, and land the records of her form."""
+    """Sign a person in with the account that Celia invited, and list what her code opens."""
     laptop = world.computer(name)
     laptop.console.refused.clear()
     laptop.console.accounts[CLIENT.client_id] = INVITEES[name].account
     world.found[name] = organisations_found(world, name, world.join_code)
-    world.copy_records(name)
 
 
 def _assert_start_screen(computer: FoundingWorld) -> None:
@@ -453,7 +452,6 @@ def _mia_uses_the_new_code(world: SignUpWorld, found: re.Match[str]) -> None:
     laptop.console.accounts[client] = INVITEES["Mía"].account
     account = laptop.service.get_storage_account(StorageKind.GOOGLE_DRIVE, NEW_CLIENT)
     world.found["Mía"] = laptop.service.list_organisations_found(account, {world.join_code})
-    world.copy_records("Mía")
 
 
 @ACCESS.step(Keyword.THEN, r"Google admits her, and her sign-up goes on")
