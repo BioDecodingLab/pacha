@@ -19,6 +19,7 @@ from uuid import UUID
 from pacha.shared_kernel.dtos import HeightBand
 from pacha.shared_kernel.enumerations import (
     CalibrationFrequency,
+    FieldReaders,
     FileState,
     InterfaceLanguage,
     PersonStatus,
@@ -27,11 +28,14 @@ from pacha.shared_kernel.enumerations import (
 )
 from pacha.shared_kernel.frozen import FrozenModel
 from pacha.shared_kernel.identifiers import (
+    BatchCode,
+    BatchId,
     CameraId,
     CardId,
     ComputerKeyId,
     DeploymentId,
     MediaId,
+    ObservationFieldId,
     PersonId,
     RecordId,
     SequenceId,
@@ -433,6 +437,43 @@ class CorrectionRow(FrozenModel):
     The kernel holds it because a view or two modules use it. The task that first needs its fields
     gives them.
     """
+
+
+class AnnotationBatchReading(FrozenModel):
+    """An annotation batch as the choice of what an inference run covers reads it (UC-33 V2.1).
+
+    The class diagrams name no type for these facts, so the task that lists the batches added it
+    (D-1114).
+
+    Attributes:
+        batch: The batch.
+        code: Its code, such as ``S26-1002-7f3a``.
+        coordinators_only: Whether it asks a field kept to coordinators, so only they see it
+            (D-1021).
+        sequences: Every sequence that it ever held, since a complete batch holds none any more.
+    """
+
+    batch: BatchId
+    code: BatchCode
+    coordinators_only: bool
+    sequences: frozenset[SequenceId]
+
+
+class FieldNameReading(FrozenModel):
+    """The name of an observation field and who may read it, for the jobs that models serve.
+
+    The class diagrams name no type for these facts, so the task that lists the jobs of the
+    models added it (D-1114).
+
+    Attributes:
+        field: The field.
+        name: Its name in the language that its author wrote.
+        readers: Who may read its answers (D-360, D-955).
+    """
+
+    field: ObservationFieldId
+    name: str
+    readers: FieldReaders
 
 
 class DatasetVersionReading(FrozenModel):

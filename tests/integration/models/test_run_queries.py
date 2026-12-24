@@ -133,13 +133,27 @@ def test_a_run_of_another_computer_names_it_and_offers_no_retry(world: ModelsWor
     card = world.import_card([1]).card
     world.run_views.cards[card] = "ZZZ01_R1"
     run = record_run(world, state=InferenceRunState.INTERRUPTED, cards=(card,))
-    _shell(world, run, _ELSEWHERE, timed=False)
+    _shell(world, run, _ELSEWHERE)
 
     (row,) = world.service.list_inference_runs(
         PRACTITIONER, KEY, None, None, None, failed_included=False
     )
 
-    assert (row.retry_offered, row.ran_on, row.progress) == (False, "Field laptop", None)
+    assert (row.retry_offered, row.ran_on) == (False, "Field laptop")
+
+
+def test_an_interrupted_run_shows_how_far_it_came_without_an_estimated_end(
+    world: ModelsWorld,
+) -> None:
+    card = world.import_card([1]).card
+    world.run_views.cards[card] = "ZZZ01_R1"
+    sent = new_sequences(3)
+    run = record_run(world, state=InferenceRunState.INTERRUPTED, cards=(card,), sent_sequences=sent)
+    _shell(world, run, timed=False)
+
+    (row,) = _rows(world)
+
+    assert row.progress == RunProgress(sequences_done=1, sequences_to_run=3, estimated_end=None)
 
 
 def test_a_row_names_its_survey_and_batch_and_asks_no_other_view(world: ModelsWorld) -> None:
@@ -325,10 +339,30 @@ def test_the_plan_leaves_out_the_media_that_no_run_reads(world: ModelsWorld) -> 
         2,
         dt.timedelta(seconds=2),
     )
-    assert [(left.medium, left.reason) for left in run.left_out_media] == [
-        (binned.medium, binned.left_out)
+    assert [(left.medium, left.sequence, left.reason) for left in run.left_out_media] == [
+        (binned.medium, lost, binned.left_out)
     ]
     assert room.media_needed == 5.0
+
+
+def test_the_plan_counts_once_each_sequence_chosen_classified_and_left_out_ones_too(
+    world: ModelsWorld,
+) -> None:
+    detector = current_detector(world)
+    imported = world.import_card([1, 1, 1])
+    done, lost, _ = imported.sequences
+    record_run(world, covered_sequences=(done,), model_uses=(use_of(detector),))
+    binned = LeftOutReason.EVERY_MEDIUM_IN_PAPELERA_OR_ERASED
+    world.run_views.media[lost] = [ScopeMedium(one_medium(lost).medium, lost, 1.0, binned)]
+    # The scope reaches the first sequence twice, through its card and through another card.
+    world.scopes.cards[again := CardId(uuid.uuid4())] = (done,)
+    scope = EMPTY_SCOPE.model_copy(update={"cards": frozenset({imported.card, again})})
+
+    plan = world.service.get_inference_plan(
+        PRACTITIONER, InferenceRequest(scope=scope, named_model=None)
+    )
+
+    assert [(run.sequences_chosen, run.sequences_to_classify) for run in plan.runs] == [(3, 1)]
 
 
 def test_the_plan_counts_the_media_that_this_computer_lacks(world: ModelsWorld) -> None:

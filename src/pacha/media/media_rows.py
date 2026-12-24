@@ -35,6 +35,8 @@ from pacha.shared_kernel.identifiers import (
     PersonId,
     SequenceId,
 )
+from pacha.shared_kernel.periods import card_days
+from pacha.shared_kernel.values import Interval
 
 _CHUNK: Final = 500
 """How many identifiers one statement binds, under SQLite's cap on the parameters of a statement."""
@@ -272,12 +274,13 @@ def _facts_of_card(card: CardRow) -> ImportedCardFacts | None:
         return None
     last = max(media, key=lambda medium: (dt.datetime.fromisoformat(medium[4]), medium[0]))
     stored = json.loads(card.period)
-    opened = dt.datetime.fromisoformat(stored["start"])
-    # A card whose period is still open ends with its last file (UC-52 V1.1).
-    ended = (
-        dt.datetime.fromisoformat(stored["end"])
-        if stored["end"] is not None
-        else max(dt.datetime.fromisoformat(medium[2]) for medium in media)
+    ended = stored["end"]
+    days = card_days(
+        Interval(
+            dt.datetime.fromisoformat(stored["start"]),
+            None if ended is None else dt.datetime.fromisoformat(ended),
+        ),
+        last_file=max(dt.datetime.fromisoformat(medium[2]) for medium in media),
     )
     recorded = RowRecordRow.select(RowRecordRow.computer).where(
         (RowRecordRow.row == last[0]) & RowRecordRow.keeps_row
@@ -287,8 +290,8 @@ def _facts_of_card(card: CardRow) -> ImportedCardFacts | None:
     return ImportedCardFacts(
         card=CardId(uuid.UUID(card.id)),
         deployment=DeploymentId(uuid.UUID(card.deployment)),
-        period_start=opened.date(),
-        period_end=ended.date(),
+        period_start=days.start,
+        period_end=days.end,
         imported_by=PersonId(uuid.UUID(last[3])),
         imported_at=dt.datetime.fromisoformat(last[4]),
         computer=min(computers, default=None),

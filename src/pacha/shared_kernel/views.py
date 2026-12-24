@@ -158,7 +158,7 @@ from pacha.shared_kernel.identifiers import (
 from pacha.shared_kernel.model_results import RunSettings
 from pacha.shared_kernel.package_lines import FIRST_VERSION, PublishedFacts, next_number
 from pacha.shared_kernel.paths import inside
-from pacha.shared_kernel.periods import period_window
+from pacha.shared_kernel.periods import card_days, period_window
 from pacha.shared_kernel.records import (
     ArchiveId,
     Verdict,
@@ -171,12 +171,14 @@ from pacha.shared_kernel.services import TrustedClock
 from pacha.shared_kernel.setting_chains import Change, SettingKind, standing_changes
 from pacha.shared_kernel.values import (
     ActivePerson,
+    AnnotationBatchReading,
     ArrivalKey,
     CameraNames,
     CorrectionRow,
     DatasetVersionReading,
     DeploymentReading,
     DeploymentScope,
+    FieldNameReading,
     Fingerprint,
     FreeingProgress,
     GroupingSurvey,
@@ -1271,6 +1273,43 @@ class BatchView(ReadOnlyView):
         )
         return {SequenceId(UUID(str(sequence))) for (sequence,) in rows}
 
+    def annotation_batches(self) -> list[AnnotationBatchReading]:
+        """List every annotation batch that nobody deleted, with all it ever held.
+
+        A person may run the models again on a complete or a cancelled batch (UC-33 V2.1), and
+        its memberships have ended by then, so the reading keeps the ended ones, as
+        ``sequences_ever_in`` does. A review batch holds doubtful fields and no whole sequences,
+        so it stays out. The class diagrams lack the method; the task that lists what an
+        inference run may cover added it (D-1114).
+
+        Steps that call it: get_inference_options 5.
+
+        Returns:
+            The batches, in no set order.
+        """
+        rows = self._owner_file.rows(
+            "SELECT b.id, b.code, b.coordinators_only, m.sequence FROM annotation_batch a"
+            " JOIN batch b ON b.id = a.id LEFT JOIN batch_membership m ON m.batch = b.id"
+            " WHERE b.deleted_at IS NULL"
+        )
+        facts: dict[str, tuple[ColumnValue, ColumnValue]] = {}
+        held: dict[str, set[SequenceId]] = {}
+        for batch, code, coordinators_only, sequence in rows:
+            facts[str(batch)] = (code, coordinators_only)
+            sequences = held.setdefault(str(batch), set())
+            # The outer join gives a batch without memberships one row that names no sequence.
+            if sequence is not None:
+                sequences.add(SequenceId(UUID(str(sequence))))
+        return [
+            AnnotationBatchReading(
+                batch=BatchId(UUID(batch)),
+                code=BatchCode(str(code)),
+                coordinators_only=bool(coordinators_only),
+                sequences=frozenset(held[batch]),
+            )
+            for batch, (code, coordinators_only) in facts.items()
+        ]
+
 
 class BlankingView(ReadOnlyView):
     """A read-only view of the data that another module owns.
@@ -1420,6 +1459,32 @@ class CardView(ReadOnlyView):
         """
         rows = self._owner_file.rows('SELECT 1 FROM "card" WHERE "id" = ?', (to_column(card),))
         return bool(rows)
+
+    def imported_cards(self) -> list[dtos.CardOption]:
+        """List every imported card with its deployment and the days that it covers.
+
+        A card without a medium was never imported, as in the list of imports (UC-52 V1.1), so
+        it stays out. The class diagrams lack the method; the task that lists what an inference
+        run may cover added it (D-1114).
+
+        Steps that call it: get_inference_options 3.
+
+        Returns:
+            The cards, in no set order.
+        """
+        rows = self._owner_file.rows(
+            'SELECT c."id", c."label", c."deployment", c."period", MAX(m."timestamp")'
+            ' FROM "card" c JOIN "card_medium" m ON m."card" = c."id" GROUP BY c."id"'
+        )
+        return [
+            dtos.CardOption(
+                card=CardId(UUID(str(card))),
+                label=str(label),
+                deployment=DeploymentId(UUID(str(deployment))),
+                period=card_days(_instants_of(str(period)), _instant_of(last_file)),
+            )
+            for card, label, deployment, period, last_file in rows
+        ]
 
 
 class CloudFileView(ReadOnlyView):
@@ -1793,6 +1858,44 @@ class DeploymentView(ReadOnlyView):
             (identifier_list(deployments),),
         )
         return {DeploymentId(UUID(str(deployment))) for (deployment,) in rows}
+
+    def live_deployments(self) -> list[dtos.DeploymentOption]:
+        """List every deployment that nobody deleted, with its station's code and its surveys.
+
+        An ML practitioner sees a deployment only by its code (D-675), so the row names no place
+        and no field team. A deleted survey stays out of the row, since no list offers it. The
+        class diagrams lack the method; the task that lists what an inference run may cover added
+        it (D-1114).
+
+        Steps that call it: get_inference_options 4.
+
+        Returns:
+            The deployments, in no set order.
+        """
+        rows = self._owner_file.rows(
+            'SELECT d."id", d."code", st."code", s."id" FROM "deployment" d'
+            ' JOIN "station" st ON st."id" = d."station"'
+            ' LEFT JOIN "survey_deployments" sd ON sd."deployment" = d."id"'
+            ' LEFT JOIN "survey" s ON s."id" = sd."survey" AND s."deleted_at" IS NULL'
+            ' WHERE d."deleted_at" IS NULL'
+        )
+        codes: dict[str, tuple[str, str]] = {}
+        surveys: dict[str, set[SurveyId]] = {}
+        for deployment, code, station, survey in rows:
+            codes[str(deployment)] = (str(code), str(station))
+            grouping = surveys.setdefault(str(deployment), set())
+            # A coordinator may leave a deployment out of every survey (D-611, D-785).
+            if survey is not None:
+                grouping.add(SurveyId(UUID(str(survey))))
+        return [
+            dtos.DeploymentOption(
+                deployment=DeploymentId(UUID(deployment)),
+                code=code,
+                station=station,
+                surveys=frozenset(surveys[deployment]),
+            )
+            for deployment, (code, station) in codes.items()
+        ]
 
     def deployments_of_camera(self, camera: CameraId) -> set[DeploymentId]:
         """List the deployments of a camera that no coordinator deleted.
@@ -2181,6 +2284,37 @@ class FieldView(ReadOnlyView):
             'SELECT "readers" FROM "observation_field" WHERE "id" = ?', (to_column(field),)
         )
         return FieldReaders(str(rows[0][0])) if rows else None
+
+    def names_and_readers_of(
+        self, fields: collections.abc.Set[ObservationFieldId]
+    ) -> list[FieldNameReading]:
+        """Name the fields that models serve, with who may read each.
+
+        A field that a coordinator retired keeps its name, since a model may still serve it. The
+        class diagrams lack the method; the task that lists the jobs of the models added it
+        (D-1114).
+
+        Steps that call it: get_inference_options 8.
+
+        Args:
+            fields: The fields.
+
+        Returns:
+            One reading for each field that this computer holds, in no set order.
+        """
+        rows = self._owner_file.rows(
+            'SELECT "id", json_extract("name", \'$.original\'), "readers" FROM "observation_field"'
+            ' WHERE "id" IN (SELECT "value" FROM json_each(?))',
+            (identifier_list(fields),),
+        )
+        return [
+            FieldNameReading(
+                field=ObservationFieldId(UUID(str(field))),
+                name=str(name),
+                readers=FieldReaders(str(readers)),
+            )
+            for field, name, readers in rows
+        ]
 
     def field_of(self, answer: ObservationId) -> ObservationFieldId | None:
         """Name the observation field that an answer answers.
@@ -4944,6 +5078,29 @@ class SequenceView(ReadOnlyView):
             (identifier_list(cards),),
         )
         return {SequenceId(UUID(str(sequence))) for (sequence,) in rows}
+
+    def cards_of(self, sequences: collections.abc.Set[SequenceId]) -> dict[SequenceId, CardId]:
+        """Name the card that the media of each sequence came from.
+
+        The media of a sequence all come from one card, since each card is grouped apart. The
+        class diagrams lack the method; the task that lists what an inference run may cover added
+        it (D-1114).
+
+        Steps that call it: get_inference_options 6.
+
+        Args:
+            sequences: The sequences.
+
+        Returns:
+            The card of each; no entry for a sequence without media, which a regrouping replaced
+            or whose card this computer has not received.
+        """
+        rows = self._owner_file.rows(
+            'SELECT DISTINCT "sequence", "card" FROM "card_medium"'
+            ' WHERE "sequence" IN (SELECT "value" FROM json_each(?))',
+            (identifier_list(sequences),),
+        )
+        return {SequenceId(UUID(str(sequence))): CardId(UUID(str(card))) for sequence, card in rows}
 
     def rows_of(self, sequences: set[SequenceId]) -> dict[SequenceId, SequenceRow]:
         """Read what Consult sequences shows of each sequence: its code, media and import.

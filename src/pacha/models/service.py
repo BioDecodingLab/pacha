@@ -101,6 +101,7 @@ from pacha.models.rules import (
     unmapped_categories,
     validation_failures,
 )
+from pacha.models.run_options import RunOptions
 from pacha.models.run_plans import RunPlans
 from pacha.models.run_reads import RunReads
 from pacha.models.run_reports import RunReports
@@ -172,6 +173,7 @@ from pacha.shared_kernel.dtos import (
     HardwareHolder,
     HardwareNeed,
     InferenceJobKitOffer,
+    InferenceOptions,
     InferencePlan,
     InferenceRequest,
     InferenceRunRow,
@@ -332,7 +334,7 @@ def _every_sequence(sequences: list[SequenceId]) -> list[SequenceId]:
 
 # pylint: disable-next=too-many-public-methods,too-many-instance-attributes  # The design gives each method, and each group of reads is one attribute.
 class Models:
-    """Runs the 157 operations of the catalog that Models and datasets owns.
+    """Runs the 158 operations of the catalog that Models and datasets owns.
 
     Each public method is one operation of the operations catalog, with the catalog's signature and
     the design contract in its docstring; the local API gives each operation an address of its own
@@ -357,6 +359,7 @@ class Models:
         runs = RunReads(own)
         self._run_reports = RunReports(runs, ports.run_views, ports.scopes, ports.job_kits)
         self._run_plans = RunPlans(runs, ports.plan_views, ports.scopes, ports.room)
+        self._run_options = RunOptions(ports.option_views)
         self._settings = SettingReads(own)
         # What each expert was last shown, so a change that another one made is refused (CE-5).
         self._shown = ShownSettings()
@@ -399,6 +402,14 @@ class Models:
         self._ports.cloud.remove_file(model)
         body = FileGoneBody(id=uuid.uuid4(), model=model, space_freed=size).model_dump(mode="json")
         self._ports.outbox.append(self._record(member, RecordType.FILE_DELETED_FOR_GOOD, body))
+
+    def _listed_models(self) -> list[RegisteredModelRow]:
+        """List every model in the one order that all its readers share (D-818).
+
+        ``list_registered_models`` stays closed to a coordinator, who still picks a model for a
+        run (UC-33 pre), so ``get_inference_options`` reads the same rows here.
+        """
+        return sorted(self._store.listing(), key=listing_order)
 
     def _require_job(self, job: ObservationFieldId) -> None:
         """Refuse a field that the organisation does not hold (P2 of the queries on a job).
@@ -2180,6 +2191,36 @@ class Models:
         del request  # The kit is that of the run the person sent last (UC-33 V6.2).
         return self._run_reports.job_kit_offer(member)
 
+    def get_inference_options(self, member: PersonId) -> InferenceOptions:
+        """Lists what an inference run may cover, which models it may use and which jobs they serve.
+
+        Use-case steps: UC-33 main.1, UC-33 V1.1, UC-33 V2.1, UC-40 main.1.
+
+        Args:
+            member: A person with this identifier exists and holds the ML practitioner or the
+                coordinator role (UC-33 pre, UC-40 pre).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            cards: every imported card: its label, its deployment (A54) and the days of its period
+                (C36.period), an open period ending on the day of the card's last file; a card
+                without a medium was never imported (CardView of BC5; UC-33 main.1, UC-40 main.1).
+            deployments: every deployment that nobody deleted: its code, the code of its station and
+                the surveys that group it, without a place or a field team (DeploymentView of BC4;
+                UC-33 main.1, UC-40 main.1; D-354, D-672, D-675).
+            batches: every annotation batch that nobody deleted, complete and cancelled ones
+                included, with the cards of every sequence that it ever held (A231; BatchView of
+                BC1, SequenceView of BC5; UC-33 V2.1, UC-40 main.1); a batch for coordinators only
+                reaches only a coordinator (C7.coordinatorsOnly; D-1021).
+            models: the rows of list_registered_models, in its order (UC-33 V1.1, UC-40 main.1).
+            jobs: every observation field that a listed model serves or that has a model in use,
+                with its current and its comparison model (A132, A210, A211; FieldView of BC1; UC-33
+                V1.1); without the coordinator role, only the fields that every member may read
+                (D-360).
+        """
+        roles = self._ports.people.roles_in_force(member)
+        return self._run_options.offered_to(roles, self._listed_models(), self._store.job_choices())
+
     def get_inference_plan(self, member: PersonId, request: InferenceRequest) -> InferencePlan:
         """Returns what the inference run would cover and which models it would use.
 
@@ -2199,8 +2240,9 @@ class Models:
         Returns:
             Each field of the result and the data it comes from:
             runs: one planned run per batch plus one for the rest of the scope: models with their
-                roles (A210, A211, A18), sequences and media to classify, left-out media, frame
-                stride and estimated time (UC-33 V2.2).
+                roles (A210, A211, A18), every sequence chosen, sequences and media to classify,
+                left-out media, each with its sequence, frame stride and estimated time (UC-33
+                main.2, UC-33 V2.2).
             hardware: the hardware this computer gives the run (BC7 view).
             total_estimated_time: the sum of the estimated times of the runs.
             time_limit: the organisation's time limit for a run (BC2 view).
@@ -3190,8 +3232,8 @@ class Models:
                 refused, retired or deleted for good (UC-27 main.4, UC-27 E3.1, UC-27 E4, UC-27 E5).
 
         Args:
-            member: A person with this identifier exists and holds the expert or the ML practitioner
-                role (UC-27 pre).
+            member: A person with this identifier exists and holds the expert, the ML practitioner
+                or the coordinator role (UC-27 pre, UC-33 E12.1).
             model: A model with this identifier exists (UC-27 main.4, UC-33 E12.1).
 
         Returns:
@@ -3849,9 +3891,12 @@ class Models:
 
         Returns:
             Each field of the result and the data it comes from:
+            inference_run: r.id, which retry_inference_run takes (UC-40 main.2).
             name: the card for a run PACHA made after an import, otherwise the deployments, the
                 survey or the batches the person chose (A139, A137, A138, A10; CardView,
                 DeploymentView, SurveyView and BatchView; UC-40 main.2, D-856).
+            covers: the cards, the deployments, the survey and the batch that the run covers (A139,
+                A137, A138, A10; UC-40 main.2).
             started_by: the display name of r.startedBy (A141; PeopleView of BC1), empty for the run
                 PACHA made after an import, which the screen shows as started by PACHA (UC-40
                 main.2, D-856).
@@ -3862,7 +3907,8 @@ class Models:
             made_on: the date of the start of r.period (C18.period).
             duration: the end of r.period minus its start, for a Finished run only (C18.period;
                 UC-40 main.2).
-            progress: the progress and the estimated end of a run still going (TaskView of BC7,
+            progress: the progress of a run still going, an Interrupted one included, whenever the
+                Desktop shell knows it, with its estimated end when there is one (TaskView of BC7,
                 D-1059; UC-40 main.2), empty otherwise.
             sequences_with_proposals: the count of distinct sequences that hold a proposal this run
                 wrote (A17).
@@ -4111,7 +4157,7 @@ class Models:
             local_use_only: m.localUseOnly (C13.localUseOnly; D-849).
         """
         del member  # The local API offers the screen to an expert or a practitioner (D-190).
-        return sorted(self._store.listing(), key=listing_order)
+        return self._listed_models()
 
     def list_retired_values_proposed(self, expert: PersonId, model: ModelId) -> set[FieldValueId]:
         """Lists the retired field values that the model's categories still propose.

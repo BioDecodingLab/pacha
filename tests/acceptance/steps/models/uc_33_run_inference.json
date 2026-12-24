@@ -7,7 +7,7 @@
       "keyword": "when",
       "text": "Beatriz selects card LOM03_R1",
       "realises": [
-        "main.1"
+        "main.1:get_inference_plan"
       ],
       "operations": [
         {
@@ -55,7 +55,7 @@
       "keyword": "when",
       "text": "Beatriz runs PACHA-Sierra v4 over card LOM03_R1",
       "realises": [
-        "main.1",
+        "main.1:get_inference_plan",
         "main.3"
       ],
       "operations": [
@@ -78,7 +78,7 @@
       "keyword": "when",
       "text": "Nadia selects card LOM09_R2 and names SpeciesNet v4",
       "realises": [
-        "V1.1"
+        "V1.1:get_inference_plan"
       ],
       "operations": [
         {
@@ -126,7 +126,7 @@
       "keyword": "when",
       "text": "Nadia selects the 2024 cards of station LOM07 and names PACHA-Sierra v2, to compare the retraining rounds",
       "realises": [
-        "V1.1"
+        "V1.1:get_inference_plan"
       ],
       "operations": [
         {
@@ -174,7 +174,7 @@
       "keyword": "when",
       "text": "Beatriz selects the three batches",
       "realises": [
-        "V2.1"
+        "V2.1:get_inference_plan"
       ],
       "operations": [
         {
@@ -254,7 +254,7 @@
       "keyword": "when",
       "text": "Beatriz selects the whole 2025 survey",
       "realises": [
-        "main.1"
+        "main.1:get_inference_plan"
       ],
       "operations": [
         {
@@ -437,7 +437,7 @@
       "keyword": "when",
       "text": "Beatriz selects the cards of station LOM16",
       "realises": [
-        "main.1"
+        "main.1:get_inference_plan"
       ],
       "operations": [
         {
@@ -501,7 +501,7 @@
       "keyword": "then",
       "text": "Report on inference runs shows why run inf-36 failed",
       "realises": [
-        "UC-40 main.1"
+        "UC-40 main.1:list_inference_runs"
       ],
       "operations": [
         {
@@ -517,7 +517,7 @@
       "keyword": "when",
       "text": "Beatriz selects card LOM03_R1",
       "realises": [
-        "main.1"
+        "main.1:get_inference_plan"
       ],
       "operations": [
         {
@@ -549,7 +549,7 @@
       "keyword": "when",
       "text": "Nadia selects batch LOM26-0625-a71f",
       "realises": [
-        "main.1"
+        "main.1:get_inference_plan"
       ],
       "operations": [
         {
@@ -613,7 +613,7 @@
       "keyword": "when",
       "text": "Nadia names PACHA-Sierra v4 and runs it over card LOM09_R2",
       "realises": [
-        "V1.1",
+        "V1.1:get_inference_plan",
         "main.3"
       ],
       "operations": [
@@ -684,7 +684,7 @@
       "keyword": "when",
       "text": "Nadia asks for a run over card LOM07_R2",
       "realises": [
-        "main.1"
+        "main.1:get_inference_plan"
       ],
       "operations": [
         {
@@ -748,7 +748,7 @@
       "keyword": "when",
       "text": "Beatriz selects card LOM12_R1",
       "realises": [
-        "main.1"
+        "main.1:get_inference_plan"
       ],
       "operations": [
         {
@@ -892,7 +892,7 @@
       "keyword": "then",
       "text": "Report on inference runs shows run inf-34 failed, with the reason that its results failed their checksums",
       "realises": [
-        "UC-40 main.1"
+        "UC-40 main.1:list_inference_runs"
       ],
       "operations": [
         {
@@ -904,5 +904,24 @@
       ]
     }
   ],
-  "unrealised": []
+  "unrealised": [
+    {
+      "flow": "main",
+      "step": "main.1",
+      "operation": "get_inference_options",
+      "reason": "Each step names what to run, and no step asks for the lists to pick from; the tests of the operation do."
+    },
+    {
+      "flow": "V1",
+      "step": "V1.1",
+      "operation": "get_inference_options",
+      "reason": "Each step names the model and the cards, and no step asks for the lists to pick from; the tests of the operation do."
+    },
+    {
+      "flow": "V2",
+      "step": "V2.1",
+      "operation": "get_inference_options",
+      "reason": "The step names the three batches, and no step asks for the lists to pick from; the tests of the operation do."
+    }
+  ]
 }

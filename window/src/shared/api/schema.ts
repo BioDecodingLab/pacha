@@ -9484,6 +9484,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/models/get_inference_options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Lists what an inference run may cover, which models it may use and which jobs they serve.
+         * @description Describe the input for the OpenAPI document; the route's own handler answers.
+         */
+        post: operations["get_inference_options"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/models/get_inference_plan": {
         parameters: {
             query?: never;
@@ -15347,6 +15367,21 @@ export interface components {
             survey: string;
         };
         /**
+         * BatchOption
+         * @description Holds one batch option, a part of the inference options.
+         */
+        BatchOption: {
+            /**
+             * Batch
+             * Format: uuid
+             */
+            batch: string;
+            /** Cards */
+            cards: string[];
+            /** Code */
+            code: string;
+        };
+        /**
          * BatchPart
          * @description Holds the batch part, a part of the batch change.
          */
@@ -16532,6 +16567,25 @@ export interface components {
             listed_apart: components["schemas"]["SequenceLabel"][];
             /** Without Result */
             without_result: string[];
+        };
+        /**
+         * CardOption
+         * @description Holds one card option, a part of the inference options.
+         */
+        CardOption: {
+            /**
+             * Card
+             * Format: uuid
+             */
+            card: string;
+            /**
+             * Deployment
+             * Format: uuid
+             */
+            deployment: string;
+            /** Label */
+            label: string;
+            period: components["schemas"]["Period"];
         };
         /**
          * CardProblem
@@ -19151,6 +19205,23 @@ export interface components {
          * @enum {string}
          */
         DeploymentMark: "Detected" | "OperatedWithNoDetection" | "WithoutEffort";
+        /**
+         * DeploymentOption
+         * @description Holds one deployment option, a part of the inference options.
+         */
+        DeploymentOption: {
+            /** Code */
+            code: string;
+            /**
+             * Deployment
+             * Format: uuid
+             */
+            deployment: string;
+            /** Station */
+            station: string;
+            /** Surveys */
+            surveys: string[];
+        };
         /**
          * DeploymentRebuild
          * @description Holds one deployment rebuild, an item of what list_deployment_rebuilds returns.
@@ -23745,6 +23816,14 @@ export interface components {
             member: string;
             request: components["schemas"]["InferenceRequest"];
         };
+        /** GetInferenceOptionsInput */
+        GetInferenceOptionsInput: {
+            /**
+             * Member
+             * Format: uuid
+             */
+            member: string;
+        };
         /** GetInferencePlanInput */
         GetInferencePlanInput: {
             /**
@@ -26357,6 +26436,22 @@ export interface components {
             job_kit: components["schemas"]["JobKit"];
         };
         /**
+         * InferenceOptions
+         * @description Holds the inference options that get_inference_options returns.
+         */
+        InferenceOptions: {
+            /** Batches */
+            batches: components["schemas"]["BatchOption"][];
+            /** Cards */
+            cards: components["schemas"]["CardOption"][];
+            /** Deployments */
+            deployments: components["schemas"]["DeploymentOption"][];
+            /** Jobs */
+            jobs: components["schemas"]["JobOption"][];
+            /** Models */
+            models: components["schemas"]["RegisteredModelRow"][];
+        };
+        /**
          * InferencePlan
          * @description Holds the inference plan that get_inference_plan returns.
          */
@@ -26393,10 +26488,16 @@ export interface components {
          * @description Holds one inference run row, an item of what list_inference_runs returns.
          */
         InferenceRunRow: {
+            covers: components["schemas"]["InferenceScope"];
             /** Duration */
             duration: string | null;
             /** Failure Reason */
             failure_reason: string | null;
+            /**
+             * Inference Run
+             * Format: uuid
+             */
+            inference_run: string;
             /**
              * Made On
              * Format: date
@@ -26584,6 +26685,23 @@ export interface components {
             check: components["schemas"]["TrainingRunCheck"];
             job_kit: components["schemas"]["JobKit"];
             training_run: components["schemas"]["TrainingRunSummary"];
+        };
+        /**
+         * JobOption
+         * @description Holds one job option, a part of the inference options.
+         */
+        JobOption: {
+            /** Comparison Model */
+            comparison_model: string | null;
+            /** Current Model */
+            current_model: string | null;
+            /**
+             * Job
+             * Format: uuid
+             */
+            job: string;
+            /** Name */
+            name: string;
         };
         /**
          * JobValue
@@ -26784,6 +26902,11 @@ export interface components {
              */
             medium: string;
             reason: components["schemas"]["LeftOutReason"];
+            /**
+             * Sequence
+             * Format: uuid
+             */
+            sequence: string;
         };
         /**
          * LeftOutReason
@@ -31228,6 +31351,8 @@ export interface components {
             models: components["schemas"]["PlannedModel"][];
             /** Queued Behind */
             queued_behind: string | null;
+            /** Sequences Chosen */
+            sequences_chosen: number;
             /** Sequences To Classify */
             sequences_to_classify: number;
         };
@@ -33683,11 +33808,8 @@ export interface components {
          * @description Holds the run progress, a part of the inference run row.
          */
         RunProgress: {
-            /**
-             * Estimated End
-             * Format: date-time
-             */
-            estimated_end: string;
+            /** Estimated End */
+            estimated_end: string | null;
             /** Sequences Done */
             sequences_done: number;
             /** Sequences To Run */
@@ -76321,6 +76443,84 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["InferenceJobKitOffer"];
+                };
+            };
+            /** @description The act is outside a role. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoleRefusal"];
+                };
+            };
+            /** @description The input names nothing. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnknownIdentifierRefusal"];
+                };
+            };
+            /** @description The input is not valid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InputRefusal"];
+                };
+            };
+            /** @description The result broke its type. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoreFault"];
+                };
+            };
+            /** @description No task built it yet. */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotBuiltRefusal"];
+                };
+            };
+            /** @description The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnavailableRefusal"];
+                };
+            };
+        };
+    };
+    get_inference_options: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GetInferenceOptionsInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InferenceOptions"];
                 };
             };
             /** @description The act is outside a role. */

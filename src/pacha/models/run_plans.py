@@ -157,10 +157,12 @@ class RunPlans:
         timed = sum(1 for found in usable if found.sequence in detected)
         return PlannedRun(
             models=tuple(PlannedModel(model=use.model, role=use.role) for use in given),
+            # A card and a deployment of one scope may name a sequence twice.
+            sequences_chosen=len(set(part.sequences)),
             sequences_to_classify=len({found.sequence for found in usable}),
             media_to_classify=len(usable),
             left_out_media=tuple(
-                LeftOutMedium(medium=found.medium, reason=found.left_out)
+                LeftOutMedium(medium=found.medium, sequence=found.sequence, reason=found.left_out)
                 for found in media
                 if found.left_out is not None
             ),

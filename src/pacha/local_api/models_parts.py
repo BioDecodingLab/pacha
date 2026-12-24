@@ -12,6 +12,7 @@ from pacha.local_api.models_stand_ins import ModelsViewsNotBuilt, RunViewsNotBui
 from pacha.local_api.stand_ins import ModelsPartsNotBuilt
 from pacha.models.adapters import ADAPTERS as MODELS_ADAPTERS
 from pacha.models.local_models import MODELS_FOLDER
+from pacha.models.option_views import RunOptionViews
 from pacha.models.ports import ModelsPorts
 from pacha.models.service import Models
 from pacha.shared_kernel.files import Module
@@ -49,6 +50,7 @@ def models_wiring(parts: ComposedModule) -> Models:
         sequences=views,
         run_views=run_views,
         plan_views=run_views,
+        option_views=RunOptionViews.in_folder(parts.folder),
         job_kits=run_views,
         timings=unbuilt,
     )

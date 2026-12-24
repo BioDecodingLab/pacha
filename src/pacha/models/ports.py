@@ -11,6 +11,7 @@ from typing import Protocol
 
 from pacha.models.datasets import DatasetSettings, ScopeContent
 from pacha.models.domain import Evaluation, InferenceRun, JobSheet, RunSettings, TrainingRun
+from pacha.models.run_options import OptionViews
 from pacha.models.runs import RunOrder
 from pacha.shared_kernel.dtos import (
     AbsentMedia,
@@ -717,7 +718,8 @@ class ShellRun:
         computer: The computer that runs or ran the run.
         computer_name: That computer's name.
         sequences_done: The sequences that the run has finished.
-        estimated_end: When the run should end, or None before an estimate.
+        estimated_end: When the run should end, or None before an estimate and while it stands
+            interrupted.
         queued_behind: The run ahead of it in the queue of heavy tasks, or None.
     """
 
@@ -957,6 +959,7 @@ class ModelsPorts:
         sequences: The sequences, cards and batches that the queries on results read.
         run_views: The tasks, names and proposals that the reports on inference runs read.
         plan_views: The media, settings and estimates that a plan of inference runs reads.
+        option_views: The cards, deployments, batches and fields that a person picks from.
         job_kits: The job kits of the runs sent to an HPC.
         timings: The timings of models on this computer (time_models).
     """
@@ -979,5 +982,6 @@ class ModelsPorts:
     sequences: SequenceViews
     run_views: RunViews
     plan_views: PlanViews
+    option_views: OptionViews
     job_kits: JobKitReader
     timings: TimingLine

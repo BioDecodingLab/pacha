@@ -27,6 +27,9 @@ _COORDINATOR: Final = frozenset({Role.COORDINATOR})
 _COORDINATOR_OR_ML_PRACTITIONER: Final = frozenset({Role.COORDINATOR, Role.ML_PRACTITIONER})
 _EXPERT: Final = frozenset({Role.EXPERT})
 _EXPERT_OR_COORDINATOR: Final = frozenset({Role.EXPERT, Role.COORDINATOR})
+_EXPERT_OR_COORDINATOR_OR_ML_PRACTITIONER: Final = frozenset(
+    {Role.EXPERT, Role.COORDINATOR, Role.ML_PRACTITIONER}
+)
 _EXPERT_OR_ML_PRACTITIONER: Final = frozenset({Role.EXPERT, Role.ML_PRACTITIONER})
 _EXPERT_OR_SPECIALIST: Final = frozenset({Role.EXPERT, Role.SPECIALIST})
 _EXPERT_OR_SPECIALIST_OR_COORDINATOR: Final = frozenset(
@@ -248,6 +251,7 @@ ROLE_MATRIX: Final = RoleMatrix(
             "get_individual_status": (_EXPERT_OR_SPECIALIST,),
             "get_individual_use": (_EXPERT,),
             "get_inference_job_kit_offer": (_COORDINATOR_OR_ML_PRACTITIONER,),
+            "get_inference_options": (_COORDINATOR_OR_ML_PRACTITIONER,),
             "get_inference_plan": (_COORDINATOR_OR_ML_PRACTITIONER,),
             "get_inference_run": (_COORDINATOR_OR_ML_PRACTITIONER,),
             "get_interrupted_run_view": (_ML_PRACTITIONER,),
@@ -377,7 +381,7 @@ ROLE_MATRIX: Final = RoleMatrix(
             "get_value_import_result": (_EXPERT_OR_COORDINATOR,),
             "get_verified_copy_status": (_COORDINATOR,),
             "get_view": (_EXPERT,),
-            "get_weights_deletion": (_EXPERT_OR_ML_PRACTITIONER,),
+            "get_weights_deletion": (_EXPERT_OR_COORDINATOR_OR_ML_PRACTITIONER,),
             "get_weights_deletion_preview": (_EXPERT_OR_ML_PRACTITIONER,),
             "get_weights_room": (_ML_PRACTITIONER,),
             "give_back_field": (_SPECIALIST,),
