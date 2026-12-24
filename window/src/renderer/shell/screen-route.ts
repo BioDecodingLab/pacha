@@ -11,6 +11,9 @@ import { type ScreenId, screenId } from './navigation.ts';
 
 const PREFIX = '#/';
 
+/** A record's identifier, a canonical lower-case UUID. */
+export const RECORD_IDENTIFIER = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
+
 /**
  * Reads the screen that a hash names.
  *
@@ -22,7 +25,11 @@ export function screenIdOfHash(hash: string): ScreenId | undefined {
     return undefined;
   }
   try {
-    return screenId(hash.slice(PREFIX.length));
+    // An address may name one record after its screen, as `#/conversaciones/<sequence>` does.
+    // Anything else after the screen makes it no address of PACHA's.
+    const [first = '', record, ...rest] = hash.slice(PREFIX.length).split('/');
+    const named = record === undefined || RECORD_IDENTIFIER.test(record);
+    return named && rest.length === 0 ? screenId(first) : undefined;
   } catch {
     // An address typed by hand may hold any text. The window then opens its first screen, as it
     // does for an empty hash.

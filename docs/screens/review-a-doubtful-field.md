@@ -72,7 +72,7 @@ The offers call the operations of [take a batch](take-a-batch.md). The screen ha
 | Saving | The footer button busy; the second click of a double click is ignored. |
 | Blocked or failed | A band at the foot of the stage when a rule at the level Error breaks, or a line above the footer when a call failed. Nothing saved. |
 | Second look | The dialog «Mira otra vez la cuenta», or «Mira otra vez tu respuesta» for a warning that names no count. |
-| Revealed | Her saved answer, the reasons with the doubt, the earlier answers, «Qué hizo tu respuesta» and her locked answer. The tab «Conversación» turns on beside «Etiquetar». |
+| Revealed | Her saved answer, the reasons with the doubt, the earlier answers, «Qué hizo tu respuesta» and her locked answer. The tab «Conversación» turns on beside «Etiquetar», and it links to [the conversation of the sequence](conversation.md). |
 | Nothing left in the batch | The question «¿Quieres terminar el lote de revisión?» with her two counts, then «Tu asignación de revisión quedó Completada» with a button «Cerrar». After it closes, the row starts again. |
 | No field and no batch | For an expert, the review batches on offer; for another role, «No tienes dudas por responder.». |
 

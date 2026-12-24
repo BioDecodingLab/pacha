@@ -259,13 +259,16 @@ export function LockedAnswer({
 /**
  * Draws the messages of the field's conversation, which show once she answered.
  *
- * @param props - The messages.
- * @returns The list, or the line that says nobody wrote.
+ * @param props - The messages and the address of the sequence's conversation.
+ * @returns The list, or the line that says nobody wrote, and the link to the conversation.
  */
 export function ConversationList({
   messages,
+  href,
 }: {
   readonly messages: readonly MessageView[];
+  /** Opens the screen where she reads and writes the whole conversation (UC-45). */
+  readonly href: string;
 }): ReactNode {
   return (
     <section className="answer-card answer-card--lifted" aria-label={CARD_TEXTS.conversationTitle}>
@@ -298,6 +301,9 @@ export function ConversationList({
           ))}
         </ul>
       )}
+      <a className="review-conversation-link" href={href}>
+        {CARD_TEXTS.conversationOpen}
+      </a>
     </section>
   );
 }
