@@ -226,19 +226,24 @@ def next_thing_of(items: Iterable[dtos.PendingItem]) -> dtos.NextThing | None:
 
     The next thing is the next sequence or doubt of the batch the person holds in that role.
     Otherwise it is the item with the nearest time limit, then the one that waited longest
-    (UC-51 main.2). An item that names no subject, such as a count by stage, cannot be the next
-    thing, since the person has nothing to open. For example, a coordinator whose items are two
-    idle assignments of 14 and 19 days and a group of late acts with no time limit sees the
-    assignment of 19 days.
+    (UC-51 main.2). An item that names no subject cannot be the next thing, since the person has
+    nothing to open. A count by stage cannot either: its subject names the stage, and the count
+    asks nothing of her. For example, a coordinator whose items are two idle assignments of 14 and
+    19 days and a group of late acts with no time limit sees the assignment of 19 days.
 
     Args:
         items: The role's pending items, in any order.
 
     Returns:
         The next thing, with no time estimate since an item holds none, or None when no item
-        names a subject.
+        names something to open.
     """
-    chosen = min((item for item in items if item.subject is not None), key=_rank, default=None)
+    to_open = (
+        item
+        for item in items
+        if item.subject is not None and item.kind is not PendingItemKind.WORK_BY_STAGE
+    )
+    chosen = min(to_open, key=_rank, default=None)
     if chosen is None or chosen.subject is None:
         return None
     return dtos.NextThing(

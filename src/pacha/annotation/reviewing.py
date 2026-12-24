@@ -482,16 +482,28 @@ def answer_view(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # Each 
     )
 
 
-def deadline_of(issued_at: dt.datetime, limit_microseconds: int | None) -> dt.date | None:
-    """Give the date on which a time limit ends.
+def end_of_limit(issued_at: dt.datetime, limit: dt.timedelta | None) -> dt.datetime | None:
+    """Give the instant at which an assignment's time limit ends.
 
     Args:
         issued_at: When the assignment was issued.
-        limit_microseconds: The limit that the issuer gave, in microseconds, or None for none.
+        limit: The time that the issuer gave its holder, or None for no limit (D-270).
 
     Returns:
-        The date of the instant that the limit ends, or None when no limit was given.
+        The instant, or None when no limit was given.
     """
-    if limit_microseconds is None:
-        return None
-    return (issued_at + dt.timedelta(microseconds=limit_microseconds)).date()
+    return None if limit is None else issued_at + limit
+
+
+def deadline_of(issued_at: dt.datetime, limit: dt.timedelta | None) -> dt.date | None:
+    """Give the date on which an assignment's time limit ends.
+
+    Args:
+        issued_at: When the assignment was issued.
+        limit: The time that the issuer gave its holder, or None for no limit (D-270).
+
+    Returns:
+        The date of the instant at which the limit ends, or None when no limit was given.
+    """
+    end = end_of_limit(issued_at, limit)
+    return None if end is None else end.date()

@@ -327,6 +327,7 @@ from pacha.annotation.rule_effect import RuleEffects
 from pacha.annotation.rule_reading import values_of
 from pacha.annotation.rule_records import RuleReads
 from pacha.annotation.shown_boxes import HiddenBoxes, hidden_boxes
+from pacha.annotation.standing_reads import StandingReads
 from pacha.annotation.subscriber import find_field_of_a_sequence
 from pacha.annotation.validation_report import ValidationReports
 from pacha.annotation.value_replacements import refuse_replacing
@@ -12991,64 +12992,18 @@ class Annotation:
         """
         held = sorted(a_assignment.still_held, key=str)
         facts = self._reads.facts_of(held)
-        asked = json.dumps(sorted(str(field) for field in a_assignment.asked_fields))
-        connection = self._own.connection
-        standings: list[SequenceStanding] = []
-        for sequence in held:
-            (flag,) = connection.execute(
-                "SELECT MAX(a.flagged) FROM answer a JOIN observation o ON o.id = a.id"
-                " JOIN field_of_a_sequence s ON s.id = o.field_of_a_sequence"
-                " WHERE a.classified_by = ? AND s.sequence = ? AND a.state = ?"
-                " AND COALESCE(a.not_counted_reason, '') != ?",
-                (
-                    str(annotator),
-                    str(sequence),
-                    AnswerState.CURRENT.value,
-                    NotCountedReason.DISCARDED_BY_A_COORDINATOR.value,
-                ),
-            ).fetchone()
-            # An ended track is no animal any more, and nobody answers its rows, so its rows and
-            # the track itself stay out of the sequence's state (UC-02 V7.4, Q1 of
-            # clear_proposals). A row of a field answered once per sequence names no track, so no
-            # removal matches it and it stays.
-            states = [
-                FieldState(str(row[0]))
-                for row in connection.execute(
-                    "SELECT state FROM field_of_a_sequence WHERE sequence = ?"
-                    " AND field IN (SELECT value FROM json_each(?))"
-                    " AND NOT EXISTS (SELECT 1 FROM removal_record r"
-                    "  WHERE r.removed = field_of_a_sequence.track)",
-                    (str(sequence), asked),
-                )
-            ]
-            (tracks,) = connection.execute(
-                "SELECT COUNT(*) FROM track WHERE sequence = ?"
-                " AND id NOT IN (SELECT removed FROM removal_record)",
-                (str(sequence),),
-            ).fetchone()
-            repair = connection.execute(
-                "SELECT in_repair, returned_at FROM sequence_repair WHERE sequence = ?",
-                (str(sequence),),
-            ).fetchone()
-            returned = None if repair is None or repair[1] is None else repair[1]
-            returned_at = returned_during(
-                None if returned is None else dt.datetime.fromisoformat(str(returned)),
-                a_assignment.issued_at,
+        reads = StandingReads(self._own.connection, annotator, a_assignment.asked_fields)
+        return [
+            SequenceStanding(
+                sequence,
+                facts[sequence].confidence,
+                facts[sequence].captured_at,
+                own,
+                returned_at=returned_during(own.last_returned_at, a_assignment.issued_at),
             )
-            standings.append(
-                SequenceStanding(
-                    sequence,
-                    facts[sequence].confidence,
-                    facts[sequence].captured_at,
-                    answered=flag is not None,
-                    complete=field_state(states) is FieldState.FINAL,
-                    flagged=flag == 1,
-                    tracks=int(tracks),
-                    in_repair=repair is not None and bool(repair[0]),
-                    returned_at=returned_at,
-                )
-            )
-        return standings
+            for sequence in held
+            for own in [reads.of(sequence)]
+        ]
 
     def _left_for(
         self, a_assignment: BatchAssignment, annotator: PersonId
@@ -13603,16 +13558,7 @@ class Annotation:
         found.opened_at = None if row[5] is None else dt.datetime.fromisoformat(str(row[5]))
         found.completed_at = None if row[6] is None else dt.datetime.fromisoformat(str(row[6]))
         found.state = AssignmentState(str(row[7]))
-        # A membership that a coordinator freed, or that left the batch with its sequence, no
-        # longer holds the sequence (UC-02 E10, UC-06 V8).
-        found.still_held = frozenset(
-            SequenceId(UUID(str(held[0])))
-            for held in connection.execute(
-                "SELECT sequence FROM batch_membership"
-                " WHERE batch = ? AND held = 1 AND freed_because IS NULL",
-                (str(batch),),
-            )
-        )
+        found.still_held = BatchActReads(connection).held_sequences(batch)
         found.asked_fields = MappingProxyType(
             {
                 ObservationFieldId(UUID(str(asked))): FieldReaders(str(readers))

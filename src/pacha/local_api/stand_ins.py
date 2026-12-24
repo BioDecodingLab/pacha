@@ -20,7 +20,6 @@ from pacha.shared_kernel.dtos import (
     HardwareNeed,
     InferenceScope,
     ModelToImport,
-    PendingItem,
     SearchMatch,
 )
 from pacha.shared_kernel.enumerations import Role
@@ -32,7 +31,7 @@ from pacha.shared_kernel.identifiers import (
     PersonId,
     SequenceId,
 )
-from pacha.shared_kernel.views import OwnerFile, PendingWorkView, SearchView
+from pacha.shared_kernel.views import OwnerFile, SearchView
 
 
 def not_built(part: str) -> NoReturn:
@@ -46,36 +45,6 @@ def not_built(part: str) -> NoReturn:
     """
     message = f"no adapter serves {part} yet, so the operation that needs it cannot run"
     raise NotImplementedError(message)
-
-
-class PendingWorkNotBuilt(PendingWorkView):
-    """The view of the work that waits for each role, which no module serves yet.
-
-    UC-51 main.2 reads each kind of pending item through the view of the module that owns it, and
-    no task builds those views yet. Until then a read raises NotImplementedError, so
-    get_pending_work answers 501.
-    """
-
-    def __init__(self, folder: Path) -> None:
-        """Name the data folder as the view's file, since no single module owns the waiting work.
-
-        Args:
-            folder: PACHA's data folder, which the stand-in never reads.
-        """
-        super().__init__(OwnerFile(folder))
-
-    def pending_of(self, member: PersonId, role: Role) -> list[PendingItem]:
-        """Refuse to list a role's waiting work, since no view serves the read.
-
-        Args:
-            member: The person.
-            role: One of her roles in force.
-
-        Raises:
-            NotImplementedError: Always.
-        """
-        del member, role  # No view reads the waiting work.
-        not_built("the waiting work of a role")
 
 
 class SearchNotBuilt(SearchView):

@@ -9,7 +9,7 @@ import json
 import sqlite3
 import uuid
 from collections import defaultdict
-from collections.abc import Collection, Iterable
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
 
 from pacha.annotation.distribution import AnswerKey
@@ -52,6 +52,7 @@ class AssignmentReading:  # pylint: disable=too-many-instance-attributes  # One 
         last_answer_at: When its holder last answered through it, or None.
         covered: The sequences it covers.
         counted: Whether its record arrived and counts, since a waiting take counts for nothing.
+        time_limit: How long its issuer gave its holder, or None for no limit (D-270).
     """
 
     assignment: AssignmentId
@@ -63,6 +64,32 @@ class AssignmentReading:  # pylint: disable=too-many-instance-attributes  # One 
     last_answer_at: dt.datetime | None
     covered: frozenset[SequenceId]
     counted: bool
+    time_limit: dt.timedelta | None
+
+    @classmethod
+    def read(cls, values: Sequence[object]) -> "AssignmentReading":
+        """Read one row of the statement that selects assignments.
+
+        Args:
+            values: The row's values, in the order of the statement.
+
+        Returns:
+            The assignment.
+        """
+        identifier, batch, holder, kind, state, issued, last, column, limit = values
+        covered, arrival = BatchAssignment.read_column(str(column))
+        return cls(
+            assignment=AssignmentId(_uuid(identifier)),
+            batch=BatchId(_uuid(batch)),
+            holder=PersonId(_uuid(holder)),
+            kind=AssignmentKind(str(kind)),
+            state=AssignmentState(str(state)),
+            issued_at=dt.datetime.fromisoformat(str(issued)),
+            last_answer_at=None if last is None else dt.datetime.fromisoformat(str(last)),
+            covered=covered,
+            counted=arrival is not None,
+            time_limit=None if limit is None else dt.timedelta(microseconds=int(str(limit))),
+        )
 
 
 @dataclass(frozen=True)
@@ -174,27 +201,12 @@ class DistributionReads:
         text = None if assignment is None else str(assignment)
         rows = self._connection.execute(
             "SELECT a.id, b.batch, a.holder, a.kind, a.state, a.issued_at, a.last_answer_at,"
-            " b.covered_sequences FROM assignment a JOIN batch_assignment b ON b.id = a.id"
+            " b.covered_sequences, a.time_limit"
+            " FROM assignment a JOIN batch_assignment b ON b.id = a.id"
             " WHERE (? IS NULL OR a.id = ?) ORDER BY a.issued_at, a.id",
             (text, text),
         ).fetchall()
-        found = []
-        for identifier, batch, holder, kind, state, issued, last, column in rows:
-            covered, arrival = BatchAssignment.read_column(str(column))
-            found.append(
-                AssignmentReading(
-                    assignment=AssignmentId(_uuid(identifier)),
-                    batch=BatchId(_uuid(batch)),
-                    holder=PersonId(_uuid(holder)),
-                    kind=AssignmentKind(str(kind)),
-                    state=AssignmentState(str(state)),
-                    issued_at=dt.datetime.fromisoformat(str(issued)),
-                    last_answer_at=None if last is None else dt.datetime.fromisoformat(str(last)),
-                    covered=covered,
-                    counted=arrival is not None,
-                )
-            )
-        return found
+        return [AssignmentReading.read(row) for row in rows]
 
     def standing_answers(
         self, person: PersonId, assignment: AssignmentId | None

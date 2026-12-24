@@ -1214,7 +1214,7 @@ Annotation reacts to two of Media's record types, because nobody answers from da
 
 | Media's record | Written by | Reaction | Rows |
 |---|---|---|---|
-| `CardMedium` with the file unreadable | `send_sequence_to_repair`, `send_track_to_repair` ([UC-02](../use-cases/UC-02.md) E1.2, [UC-48](../use-cases/UC-48.md) E7.2) | The sequence enters repair, and `_open_fields` leaves it out of each batch's work, so a take skips it. `get_next_sequence` and `count_sequences_left` leave it out through `SequenceStanding.in_repair`, and `get_next_doubtful_field` through `HeldRow.in_repair`. | `medium_file_state`, `sequence_repair` |
+| `CardMedium` with the file unreadable | `send_sequence_to_repair`, `send_track_to_repair` ([UC-02](../use-cases/UC-02.md) E1.2, [UC-48](../use-cases/UC-48.md) E7.2) | The sequence enters repair, and `_open_fields` leaves it out of each batch's work, so a take skips it. `get_next_sequence` and `count_sequences_left` leave it out through `OwnStanding.is_left`, and `get_next_doubtful_field` through `HeldRow.in_repair`. | `medium_file_state`, `sequence_repair` |
 | `CardMedium` with the file available or lost | `restore_from_backup`, `mark_medium_lost` ([UC-14](../use-cases/UC-14.md) V5.2, E13.2) | Once no medium of it is unreadable, the sequence returns, and `returned_at` keeps the time of the record that ended the repair. | `medium_file_state`, `sequence_repair` |
 | `Sequence` with `withdrawn` 1 | `mark_medium_lost`, `remove_sequence_from_batch` ([UC-02](../use-cases/UC-02.md) E14.2) | Each membership of the sequence closes at the withdrawal and keeps the reason «withdrawn from annotation». Each held field of the sequence closes at the withdrawal too. | `sequence_withdrawal`, `batch_membership`, `held_field` |
 
@@ -1512,8 +1512,8 @@ The scenarios of [UC-48](../use-cases/UC-48.md) main, V4, V5, V6, E1, E4, E5 and
 | Flows | What they wait for |
 |---|---|
 | V1, V2, V3 | Their step definitions, which no task wrote. |
-| V7 | The view behind the Desktop shell's `get_pending_work`, which shows the coordinators' list. |
-| E3 | A way for an annotator to name an individual in her batch, since `record_sequence_answers` names none. Then a Desktop shell reaction that sends the notice of a reopened field, and the view behind `get_pending_work`, which shows the coordinators' list. |
+| V7 | The task that binds the coordinators' list to the item `FieldNeedingAnotherExpert` of the Desktop shell's `get_pending_work`. |
+| E3 | A way for an annotator to name an individual in her batch, since `record_sequence_answers` names none. Then a Desktop shell reaction that sends the notice of a reopened field, and the task that binds the coordinators' list. |
 | E2, E9, E10 | A reaction of the Desktop shell that sends the notice of an answer that stops counting, or of a time limit that passed. |
 | E8 | The coordinator's choice to have an animal answered from its remaining views, which has no operation. |
 
@@ -2069,6 +2069,19 @@ Fourteen queries of UC-05, UC-06, UC-09, UC-20 and UC-42 read Annotation's own f
 | Scenarios | UC-05 main, V2, E2 and E3, UC-06 V2, V8, V9 and V10, UC-09 E2, UC-20 E6 and UC-42 main and E1 pass. In UC-06 V2 Media imports the card again in a world of its own, and the fake reads then report the sequences that it made. |
 | Scenarios that wait | UC-06 V6 waits for the notice's audience of a reopened field and for the command that counts discarded answers again. UC-09 main, V1 to V3 wait for the figure recorded on a dataset version, the keep-or-fix alpha and the record of a reveal. |
 | More scenarios that wait | UC-20 main, V1 and E4 wait for task #666 and for a world that makes a model current, and UC-42 V2 for a step of the Assign batch window. UC-42 E2 waits for the stand-in of Synchronisation in this world, which gives no last synchronisation time; the other flows of UC-05, UC-06 and UC-20 have no world yet. |
+
+## How a person's home reads what waits for her
+
+`PendingReads` in `annotation/pending_reads.py` gives a person's home the work that Annotation's file holds for each of her roles ([UC-51](../use-cases/UC-51.md) main.2). The local API asks it over the file opened read-only ([D-1038](../decisions.md#technology-of-the-modules)), and [the Desktop shell's page](desktop-shell.md#what-waits-for-a-person-in-annotations-file) gives each item with its count.
+
+For a batch and for a review batch, the home and the screen that the item opens agree on what is left, because both ask the same reads and rules. `StandingReads` in `annotation/standing_reads.py` reads where a sequence stands for its annotator, and `OwnStanding.is_left` tells whether it still waits for her. `left_for_her` does the same for a doubt of a review batch or of an escalation, and `ConversationRows` reads the doubts and the messages. An escalation may arrive before the record of its field ([D-1091](../decisions.md#design-points-fixed-before-the-code)). `ReviewReads.held_rows` then leaves the field out, so the rest of her work still shows.
+
+The coordinators' count of fields that need another expert reads the mark `needs_another_expert` that the consensus rule leaves on a row ([D-941](../decisions.md#phase-2-requirements-september-to-november-2026)). The count differs from the review queue in the following two cases:
+
+- **No entry in the queue.** A blank that is disputed while the organisation has no expert carries the mark without an entry, so the home counts the blank and the queue does not list it.
+- **Held by an open review batch.** The queue shows the field as held by its batch. The home still counts it, because the field stays on the coordinators' list until another expert or a specialist answers it ([UC-19](../use-cases/UC-19.md) V4).
+
+A message carries no mark of who read it. `ConversationRows.naming` therefore counts a message that names a person until she writes a later one about the same field of the sequence. The planner may reopen the rule ([D-1114](../decisions.md#how-the-coding-runs)).
 
 ## How the export screen reads who shows and which species
 

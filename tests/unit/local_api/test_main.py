@@ -34,7 +34,6 @@ from pacha.local_api.no_trusted_time import NoTrustedTime
 from pacha.local_api.outside import REPLACED_SERVICES_VARIABLE, OutsideServices
 from pacha.local_api.stand_ins import (
     ModelsPartsNotBuilt,
-    PendingWorkNotBuilt,
     SearchNotBuilt,
 )
 from pacha.shared_kernel.enumerations import (
@@ -369,9 +368,8 @@ def test_a_reading_of_the_table_names_the_act_for_its_kind_of_task(
     assert erased == {task: stopped}
 
 
-# The reads that no view serves yet: one of each of the shell's two views.
+# The reads that no view serves yet, by name.
 UNREAD: Final[dict[str, Callable[[Path], object]]] = {
-    "pending_of": lambda folder: PendingWorkNotBuilt(folder).pending_of(PERSON, Role.ANNOTATOR),
     "names_containing": lambda folder: SearchNotBuilt(folder).names_containing(
         "río", {Role.COORDINATOR}
     ),

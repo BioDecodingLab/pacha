@@ -245,6 +245,25 @@ class BatchActReads:
             found.append(membership)
         return tuple(found)
 
+    def held_sequences(self, batch: BatchId) -> frozenset[SequenceId]:
+        """List the sequences that an annotation batch holds now.
+
+        A membership that a coordinator freed, or that left the batch with its sequence, no longer
+        holds the sequence (UC-02 E10, UC-06 V8).
+
+        Args:
+            batch: The batch.
+
+        Returns:
+            The sequences' identifiers.
+        """
+        rows = self._connection.execute(
+            "SELECT sequence FROM batch_membership"
+            " WHERE batch = ? AND held = 1 AND freed_because IS NULL",
+            (str(batch),),
+        ).fetchall()
+        return frozenset(SequenceId(uuid.UUID(str(sequence))) for (sequence,) in rows)
+
     def held_doubts(self, batch: BatchId) -> tuple[tuple[SequenceId, ObservationFieldId], ...]:
         """List the doubtful fields that a review batch holds now, by sequence and field.
 

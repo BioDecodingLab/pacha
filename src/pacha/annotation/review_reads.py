@@ -164,7 +164,8 @@ class ReviewReads:
 
         A review batch holds a field until its holder escalates the field on, and an escalation
         holds it until its holder does the same (UC-19 main.2). A row whose queue entry ended, as
-        a flag's does once an expert answers, stays held and keeps its place in the batch.
+        a flag's does once an expert answers, stays held and keeps its place in the batch. An
+        escalated field whose row this computer does not hold yet is left out.
 
         Args:
             member: The expert or specialist.
@@ -194,6 +195,10 @@ class ReviewReads:
             found = self._connection.execute(
                 _ESCALATED_ROW, {"member": str(member), "row": field, "escalation": escalation}
             ).fetchone()
+            if found is None:
+                # The escalation arrived before the record that creates its field's row. She has
+                # nothing to answer there yet, and her other work must still show (D-1091).
+                continue
             rows.append(self._row(member, found, assignment=escalation, batch=None, escalated=True))
         return rows
 
@@ -395,14 +400,14 @@ class ReviewReads:
 
     def review_assignments(
         self, holder: PersonId
-    ) -> list[tuple[AssignmentId, PersonId, dt.datetime, int | None]]:
+    ) -> list[tuple[AssignmentId, PersonId, dt.datetime, dt.timedelta | None]]:
         """List the open review batches and escalations that a person holds, oldest first.
 
         Args:
             holder: The person.
 
         Returns:
-            Each assignment with who issued it, when, and its time limit in microseconds.
+            Each assignment with who issued it, when, and its time limit, or None for no limit.
         """
         rows = self._connection.execute(
             "SELECT a.id, a.assigned_by, a.issued_at, a.time_limit FROM assignment a"
@@ -415,7 +420,7 @@ class ReviewReads:
                 AssignmentId(uuid.UUID(str(identifier))),
                 PersonId(uuid.UUID(str(issuer))),
                 dt.datetime.fromisoformat(str(issued)),
-                None if limit is None else int(str(limit)),
+                None if limit is None else dt.timedelta(microseconds=int(str(limit))),
             )
             for identifier, issuer, issued, limit in rows
         ]
