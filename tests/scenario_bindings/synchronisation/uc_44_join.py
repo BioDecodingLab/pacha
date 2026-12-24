@@ -7,11 +7,18 @@ A step whose claim no merged code makes reports pending and names what it waits 
 """
 
 import datetime as dt
+import json
 import re
 from typing import Final
 
 from pacha.shared_kernel.dtos import OrganisationFound
-from pacha.shared_kernel.enumerations import DiskLockAdvice, DiskLockState, KeyState, Role
+from pacha.shared_kernel.enumerations import (
+    DiskLockAdvice,
+    DiskLockState,
+    KeyState,
+    NoticeKind,
+    Role,
+)
 from pacha.synchronisation.records import (
     COMPUTER_KEY_REGISTRATION,
     ComputerKeyRegistrationBody,
@@ -47,10 +54,6 @@ _SWITCH: Final = (
 _NETWORK_DRIVE: Final = (
     "register_computer_key on a network drive, which finds nobody while no record keeps a"
     " person's PACHA user name (D-1003); no task on the board builds it yet"
-)
-_KEY_NOTICE: Final = (
-    "task S-KEY-NOTICE (#863), which makes a coordinator's computer tell its coordinator of a new"
-    " key that waits, before any stamp"
 )
 _OTHER_ROLE: Final = Role.EXPERT
 """The role that Iván gives a member of «Red Bosque Seco», unlike her annotator role in «Fundación
@@ -158,10 +161,15 @@ def _the_new_key_is_listed(world: SignUpWorld, found: re.Match[str]) -> None:
 
 @JOIN.step(Keyword.THEN, r"PACHA tells the coordinators that Nuria added a computer")
 def _the_coordinators_are_told(world: SignUpWorld, found: re.Match[str]) -> None:
-    del world
-    # The shell lists ComputerAdded only once a stamp makes the registration count, and this
-    # step comes before Óscar's computer stamps the key (UC-44 V4.1).
-    wait(found, _KEY_NOTICE)
+    del found
+    # The world listed Óscar's notices after his computer received the registration and before it
+    # stamped the key, since this step comes before the stamp (UC-44 V4.1).
+    told = [
+        json.loads(notice.text or "{}")
+        for notice in world.told_before_stamp["Nuria"]
+        if notice.kind is NoticeKind.COMPUTER_ADDED
+    ]
+    assert told == [{"act": "register_computer_key", "person": str(world.people["Nuria"])}]
 
 
 @JOIN.step(

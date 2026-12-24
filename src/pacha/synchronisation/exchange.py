@@ -34,13 +34,14 @@ wait in the outbox (D-891). An exchange that ends while only the reserve is left
 Once the records apply, a coordinator's computer removes each misplaced copy that the arrival
 check found and sends the removal at once, as an urgent act (UC-10 E22.1, D-970). At its end,
 ``FileFindings`` tells a coordinator of each record file that failed the arrival check (UC-10 E13
-to E16, E21, E22). On a coordinator's computer, ``AccessCheck`` then reads who can open each folder,
-removes what the rule removes and alerts every coordinator (UC-10 E10). A coordinator's computer
-also witnesses each received file that waits for its stamps while no notary answers, and tells its
-coordinator of the files still without their two stamps a day after it first saw them
-(``witnesses``, UC-10 E11, D-908). Last, a coordinator's computer hears of each weekly bundle that
-no longer matches its record (``bundles``, UC-10 E25). The service then packs every past week not
-yet bundled, once ``packs_for`` allows it (UC-10 V4, D-596).
+to E16, E21, E22), and ``WaitingKeyNotices`` of each new computer key that waits for a
+countersignature (UC-10 E12.3, UC-44 V4.1). On a coordinator's computer, ``AccessCheck`` then reads
+who can open each folder, removes what the rule removes and alerts every coordinator (UC-10 E10). A
+coordinator's computer also witnesses each received file that waits for its stamps while no notary
+answers, and tells its coordinator of the files still without their two stamps a day after it first
+saw them (``witnesses``, UC-10 E11, D-908). Last, a coordinator's computer hears of each weekly
+bundle that no longer matches its record (``bundles``, UC-10 E25). The service then packs every past
+week not yet bundled, once ``packs_for`` allows it (UC-10 V4, D-596).
 """
 
 import datetime as dt
@@ -97,6 +98,7 @@ from pacha.synchronisation.room_watch import RoomWatch
 from pacha.synchronisation.schedule import ExchangePolicy
 from pacha.synchronisation.shared_folder_watch import SharedFolderWatch
 from pacha.synchronisation.store_silence import StoreSilence, is_silence
+from pacha.synchronisation.waiting_keys import WaitingKeyNotices
 from pacha.synchronisation.witnesses import Witnessing
 
 _KEY_PREFIX = 16
@@ -142,6 +144,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         policy: ExchangePolicy | None = None,
         room: RoomWatch | None = None,
         findings: FileFindings | None = None,
+        new_keys: WaitingKeyNotices | None = None,
         copies: CopyRemoval | None = None,
         bundles: Bundling | None = None,
         access: AccessCheck | None = None,
@@ -176,6 +179,8 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
             policy: The intervals of the exchange; the intervals of D-583 when None.
             room: The watch over the store's room; None sends every record and keeps no state.
             findings: The notices of the files that failed the arrival check; None tells no one.
+            new_keys: The notices of the new computer keys that wait for a countersignature; None
+                tells no one (UC-10 E12.3).
             copies: The removal of the misplaced copies; None removes none.
             bundles: The weekly bundles of a coordinator's computer; None packs none.
             access: The access check of the organisation's folders; None checks none.
@@ -213,6 +218,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         self._policy = ExchangePolicy() if policy is None else policy
         self._room = room
         self._findings = findings
+        self._new_keys = new_keys
         self._blankings = blankings
         self._repair = StoreRepair(
             store=store, cloud=cloud, folders=folders, clock=clock, blankings=blankings
@@ -351,6 +357,12 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         # records too, since a late one makes the shell clear its notices (C52 of D-1079).
         if self._findings is not None:
             self._findings.tell(member)
+        # A key that this exchange's records countersigned waits no more, and the shell's reaction
+        # has listed its notice (UC-10 V6.1). A computer's first exchange is the exception. Its
+        # rows name the coordinators only once the records apply, which follows the check of the
+        # countersignature, so the key waits until the next exchange and its notice comes from here.
+        if self._new_keys is not None:
+            self._new_keys.tell(member)
         if self._witnessing is not None:
             self._witnessing.tell(member)
         if self._reminder is not None:

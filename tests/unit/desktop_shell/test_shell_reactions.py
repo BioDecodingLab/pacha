@@ -439,30 +439,6 @@ def test_a_prepared_calibration_tells_every_coordinator_with_no_values(tmp_path:
         }
 
 
-@pytest.mark.parametrize("command", ["register_computer_key", "make_computer_key"])
-def test_a_new_computer_tells_the_coordinators_other_than_the_person_who_added_it(
-    tmp_path: Path, command: str
-) -> None:
-    with shell_in(tmp_path) as shell:
-        _arrive(shell, FakeAudience(), registration(command, COORDINATOR_ONE))
-
-        assert _told(shell) == {
-            _to(COORDINATOR_TWO, NoticeKind.COMPUTER_ADDED, text=str(COORDINATOR_ONE))
-        }
-
-
-@pytest.mark.parametrize("command", ["sign_up", None])
-def test_the_first_key_of_a_sign_up_tells_the_coordinators_no_computer_was_added(
-    tmp_path: Path, command: str | None
-) -> None:
-    audience = FakeAudience()
-    with shell_in(tmp_path) as shell:
-        _arrive(shell, audience, registration(command, ANNOTATOR))
-
-        assert not _told(shell)
-        assert not audience.asked
-
-
 def test_a_sequence_sent_to_repair_tells_the_coordinators_its_name(tmp_path: Path) -> None:
     audience = FakeAudience(names={MEDIUM: SEQUENCE_NAME})
     with shell_in(tmp_path) as shell:

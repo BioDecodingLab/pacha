@@ -556,6 +556,7 @@ A key counts only once a coordinator's key countersigns its registration, never 
 | The spare signs a fingerprint | The spare key signs a fixed prefix and the new key's full fingerprint. A computer reads it even inside a file that still waits, and checks it against the spare key of the organisation's founding record, whose coordinator must be the person that the countersignature names. | The coordinator's new computer is not trusted yet, so its file proves nothing ([D-1004](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | One key signs on a restored computer | `make_computer_key` forgets the old private key, and `this_computer` falls back to the newest registered key whose private part the store holds. | Another computer may hold the old key, and two writers of one series would clash ([D-601](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | A restored computer receives first | When the outbox holds records of another key, the exchange receives before it sends and removes each of those records that already arrived. The new key then sends only the rest. | UC-10 E12.3 sends under the new key only what the cloud store lacks. A copy that still goes up twice keeps the earliest stamp ([D-601](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| The coordinators hear while the key waits | At the end of each exchange, `WaitingKeyNotices` in `waiting_keys.py` hands a coordinator's shell one `ComputerAdded` notice for each key that waits, with the person and the command in its text. The part leaves out the computers that she adds herself, the first key of a sign-up and a refused key. | UC-10 E12.3 and UC-44 V4.1 tell the coordinators before any countersignature ([D-361](../decisions.md#records-and-trust)), and the shell's reactions hear only of applied records. The notice trusts no key, so the check of a countersignature still decides whose key it is ([D-954](../decisions.md#records-and-trust), [D-1114](../decisions.md#how-the-coding-runs)). |
 
 The following parts wait for other tasks:
 
@@ -588,7 +589,7 @@ The following point stays open for the planner ([D-1114](../decisions.md#how-the
 The following parts belong to other tasks:
 
 - The arrival check that refuses a later file of a revoked key reads this body (task S3, UC-10 E18).
-- The shell tells the coordinators about an added computer, since `ComputerAddedNotice` reads the registration's `act`. A revoked computer has no notice yet: the planner decides its notice kind ([D-1114](../decisions.md#how-the-coding-runs)).
+- A revoked computer has no notice yet: the planner decides its notice kind ([D-1114](../decisions.md#how-the-coding-runs)). The coordinators do hear of an added one, as [How a new computer key comes to be trusted](#how-a-new-computer-key-comes-to-be-trusted) shows.
 
 ## How a witness and the stamps decide a file's arrival
 
@@ -723,7 +724,7 @@ Each coordinator learns of every file that the check finds wrong through a notic
 | A renamed or moved file (E21) | `FileNameMismatch` | `path`, `computer_key`, `folder` and `number`. A computer that held the file under its old name names the new path too, from its repeated copy. |
 | A file of another folder or organisation (E22) | `MisplacedFile` | `path`, `computer_key`, `folder`, `number` and `reason`. Here `folder` is the folder that the first line names, where the file belongs, and a copy that this computer removed lists none. |
 
-Each exchange hands every finding again, and the identifier makes the shell list it once (C52 of [D-1079](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The identifier comes from the kind, the person and the file's key, folder and number, since a key numbers one series in each folder ([D-581](../decisions.md#records-and-trust)). A file whose first line does not read takes its identifier from its path. Two misplaced copies of one file share one identifier, so the coordinators hear only of the copy told first. A file of a key registered but not yet countersigned keeps waiting without a notice (UC-10 E15.2). UC-10 E5.1 tells the coordinators of a record that still waits after a day; no task builds that notice yet, and the pull request of S3-FILES lists it for the planner.
+Each exchange hands every finding again, and the identifier makes the shell list it once (C52 of [D-1079](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The identifier comes from the kind, the person and the file's key, folder and number, since a key numbers one series in each folder ([D-581](../decisions.md#records-and-trust)). A file whose first line does not read takes its identifier from its path. Two misplaced copies of one file share one identifier, so the coordinators hear only of the copy told first. A file of a key registered but not yet countersigned is no finding (UC-10 E15.2), and `WaitingKeyNotices` tells of its key instead. UC-10 E5.1 tells the coordinators of a record that still waits after a day; no task builds that notice yet, and the pull request of S3-FILES lists it for the planner.
 
 ## How founding an organisation works
 
@@ -979,7 +980,6 @@ The following table names what each pending step waits for:
 | The two sentences on the log of record files, and the sentence on what other members read (main) | A step that reads the window. The component test of the [sign-up screens](../screens/sign-up.md) proves them, and no operation of the core carries these texts. |
 | Google's warning for a client that Google has not verified (main) | A Google test account (choice 6 of the test strategy). No fake plays Google's consent screen. |
 | Her review batch arrives at the first synchronisation (V4) | The first exchange of a computer that a member adds, which `register_computer_key` does not run; no task on the board builds it. |
-| PACHA tells the coordinators that Nuria added a computer (V4) | Task S-KEY-NOTICE (#863), which makes a coordinator's computer tell its coordinator of a new key that waits. On main, the shell lists `ComputerAdded` only once a stamp makes the registration count, after this step. |
 | Celia's computer checks who wrote a registration (main, V8, E2, E15), and Óscar's computer checks who wrote Nuria's (V4) | P3 of `countersign_key_registration`: the writer must be the contact in the coordinators' folder. No merged code checks it, and no task on the board builds it. |
 | Celia's computer writes the account of a sign-up into the person file of the one who signs up, in the coordinators' folder (E2) | A coordinator's computer that writes that file on receiving a sign-up (UC-44 main.3). Only `create_person` writes it, and no task on the board builds the rest. |
 | No computer stamps a key while its sign-up on a network drive waits (E3) | The rule of [D-1003](../decisions.md#phase-2-requirements-september-to-november-2026): a coordinator's computer stamps a first sign-up there only once a coordinator confirms her. No merged code makes the rule. |
@@ -1156,7 +1156,7 @@ The following points are decided beyond the design:
 | Stopped halfway | An exchange whose connection breaks after the store listed this computer's files logs «stopped», which the status shows as `StoppedHalfway`. The next clock exchange then sends what waits at once, as after «unreachable». | UC-10 E2.1 says that the exchange stopped, and the store was reached. |
 | Modules told of a judged file | An exchange catches the modules up after it judged a file, even one that adds no record. | A reused identifier or an earlier copy changes the arrival order without a new record, and the coordinators must hear of it (UC-10 E17.2, C52 of [D-1079](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). |
 
-The scenarios of UC-10 E1, E2, E9, E10, E13, E14, E17, E18, E19, E21, E23, E27 and E29 pass. The following flows of the queries' issue run until a step that reports pending, with what it waits for:
+The scenarios of UC-10 E1, E2, E9, E10, E12, E13, E14, E17, E18, E19, E21, E23, E27 and E29 pass. The following flows of the queries' issue run until a step that reports pending, with what it waits for:
 
 | Flow | Step that pends | What it waits for |
 |---|---|---|
@@ -1165,7 +1165,6 @@ The scenarios of UC-10 E1, E2, E9, E10, E13, E14, E17, E18, E19, E21, E23, E27 a
 | E3 | «Greta erases with «Borrar el archivo» a photo …» | An operation that erases a medium with «Borrar el archivo», which the catalog does not hold and no issue builds. |
 | E7 | The first step | The record by which Media tells that a batch's photos did not fit, whose writer [the design of Media](media.md) leaves open (QR8). |
 | E8 | «Bruno's computer receives nothing more» | Task S-ENDED-FOLDERS (#859), which withdraws the folders of a person whose access ended. |
-| E12 | «PACHA makes the new key, registered under Iker's record, and tells the coordinators» | A notice to the coordinators of a new key whose registration waits for a countersignature, which no task builds. The shell lists `ComputerAdded` only once a countersignature makes the registration count (UC-10 V6.1, [D-954](../decisions.md#records-and-trust)). |
 | E16 | «in 2027 Certum ends its free service …» | Task S24 (#559), which dates each row of the notary list ([D-599](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | E22 | «the coordinators opened a restricted field …» | A binding over `restrict_observation_field`, which opens a restricted field to experts and specialists (UC-43 V5.1). |
 | E26 | The first step | An operation that corrects a person's full name, which the catalog does not hold, and a record of the current number of her person file. |

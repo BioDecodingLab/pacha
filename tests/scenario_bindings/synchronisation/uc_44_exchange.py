@@ -8,8 +8,10 @@ import datetime as dt
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from pacha.desktop_shell.store_notices import ShellStoreNotices
 from pacha.shared_kernel.bus import Arrival
 from pacha.shared_kernel.dtos import (
+    Notice,
     RecordFileRef,
 )
 from pacha.shared_kernel.enumerations import (
@@ -22,6 +24,8 @@ from pacha.shared_kernel.identifiers import (
 )
 from pacha.shared_kernel.records import Record, Verdict, encode_record, fingerprint_of
 from pacha.shared_kernel.values import ArrivalKey
+from pacha.synchronisation.waiting_keys import WaitingKeyNotices
+from tests.support.desktop_shell import shell_in
 from tests.support.founding import SHARED, FoundingWorld
 
 
@@ -114,6 +118,26 @@ class WorldExchange:
         """
         del member  # No computer of the world packs.
         return False
+
+
+def notices_of_waiting_keys(coordinator: FoundingWorld, person: PersonId) -> list[Notice]:
+    """Tell a coordinator of the new keys that wait on her computer, and list her notices.
+
+    The real exchange runs the same part after it received (UC-44 V4.1). The shell keeps its own
+    file in the computer's data folder, beside the module's (D-1057).
+
+    Args:
+        coordinator: The coordinator's computer, which holds the files that wait.
+        person: The coordinator.
+
+    Returns:
+        Her notices, as the shell's ``list_notices`` gives them.
+    """
+    with shell_in(coordinator.folder, clock=coordinator.clock) as shell:
+        shell.readings.allowed.add(person)
+        told = ShellStoreNotices(shell.own, coordinator.clock)
+        WaitingKeyNotices(coordinator.own, clock=coordinator.clock, notices=told).tell(person)
+        return list(shell.service.list_notices(person, None))
 
 
 def _counted_at(record: Record, stamp: dt.datetime) -> Arrival:

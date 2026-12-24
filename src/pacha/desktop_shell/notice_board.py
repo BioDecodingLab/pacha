@@ -11,6 +11,7 @@ from typing import Final
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
+from pacha.desktop_shell.store_notices import notice_of_occasion
 from pacha.shared_kernel.enumerations import NoticeKind
 from pacha.shared_kernel.files import OwnFile, to_column
 from pacha.shared_kernel.identifiers import (
@@ -140,8 +141,9 @@ class NoticeBoard:
         field: FieldOfASequenceId | None = None,
         assignment: AssignmentId | None = None,
         subject: str | None = None,
+        occasion: str | None = None,
     ) -> None:
-        """List a notice for a person, once for each record or for each subject.
+        """List a notice for a person, once for each record, each subject or each occasion.
 
         A later record of the same subject only gives the listed notice its text, so a count
         that grows with each record stays true.
@@ -157,8 +159,16 @@ class NoticeBoard:
             assignment: The assignment it names, or None.
             subject: What several records of one command share, when one notice serves them all
                 (``notice_for``); None names the notice by the record.
+            occasion: What this computer's exchange may have listed the notice for before the
+                record counted, such as a new computer key. The notice then keeps the name that
+                the exchange gave it (``notice_of_occasion``); None names it by the record or
+                the subject.
         """
-        notice = notice_for(record, person, kind, field, subject=subject)
+        notice = (
+            notice_for(record, person, kind, field, subject=subject)
+            if occasion is None
+            else notice_of_occasion(person, kind, occasion)
+        )
         self._own.connection.execute(
             "INSERT INTO notice"
             " (id, notice, person, read, kind, text, raised_at, record, field, assignment)"

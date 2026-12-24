@@ -69,3 +69,12 @@ def test_a_reaction_added_to_a_type_changes_the_shells_declaration(
     assert {kind for kind in after.handlers if after.handlers[kind] != before.handlers[kind]} == {
         "GiveBack"
     }
+
+
+def test_the_notice_of_a_new_computer_declares_that_the_new_key_names_it(tmp_path: Path) -> None:
+    with shell_in(tmp_path) as setup:
+        declared = DesktopShellSubscriber(setup.own).subscriber.reactions
+
+    # The class alone named the notice by its record, so a file of that time must replay.
+    heard = declared.handlers["ComputerKeyRegistration"]
+    assert "ComputerAddedNotice named by the new key" in heard

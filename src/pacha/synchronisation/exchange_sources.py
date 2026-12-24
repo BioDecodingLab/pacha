@@ -80,6 +80,7 @@ from pacha.synchronisation.room_ports import StoreNotices, StoreRoom
 from pacha.synchronisation.room_watch import RoomWatch
 from pacha.synchronisation.shared_folder_watch import SharedFolderWatch
 from pacha.synchronisation.store_silence import StoreSilence
+from pacha.synchronisation.waiting_keys import WaitingKeyNotices
 from pacha.synchronisation.witnesses import NotaryWatch, RoleRows, Witnessing
 
 
@@ -696,6 +697,9 @@ class FoundedExchange(ExchangeRun):
             findings=None
             if parts.notices is None
             else FileFindings(parts.own, clock=parts.clock, notices=parts.notices),
+            new_keys=None
+            if parts.notices is None
+            else WaitingKeyNotices(parts.own, clock=parts.clock, notices=parts.notices),
             copies=self._copy_removal(computer),
             bundles=self._bundling(computer),
             access=self._access_check(computer),

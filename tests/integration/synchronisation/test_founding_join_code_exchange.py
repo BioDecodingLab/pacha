@@ -8,6 +8,8 @@ both give the join code that a member pastes (D-772, D-1092, UC-46 main.4). A la
 that changes a handler makes the second computer replay its rows, and its join code stays. A
 founding line that an earlier version stored with another order of keys keeps the SHA-256 of
 those bytes on the second computer, whether its file arrives stamped or waits for its stamps.
+The founder's exchange, composed as the running core composes it, also tells her of an edited
+copy of a file and of a new key that waits (UC-10 E13, UC-44 V4.1).
 """
 
 # pylint: disable=duplicate-code  # The founder's computer wires the module's parts as tests/support/exchange_world.py does.
@@ -30,6 +32,7 @@ from pacha.shared_kernel.enumerations import (
 )
 from pacha.shared_kernel.files import Module, OwnFile
 from pacha.shared_kernel.identifiers import (
+    ComputerId,
     ComputerKeyId,
     OrganisationId,
     PersonId,
@@ -40,7 +43,7 @@ from pacha.shared_kernel.services import OUTBOX_FILE, OneFolder, RecordOutbox
 from pacha.synchronisation import records
 from pacha.synchronisation.adapters.notaries import NotaryList
 from pacha.synchronisation.adapters.rclone import RcloneControl, RcloneStorageProvider, RcloneStore
-from pacha.synchronisation.domain import LocalSettings, read_join_code
+from pacha.synchronisation.domain import ComputerKey, LocalSettings, read_join_code
 from pacha.synchronisation.exchange_sources import (
     ExchangeParts,
     ExchangeServices,
@@ -51,6 +54,7 @@ from pacha.synchronisation.exchange_sources import (
 )
 from pacha.synchronisation.exchange_store import ArrivalHistory, FileState
 from pacha.synchronisation.file_parts import last_line_of, lines_of, record_lines_of
+from pacha.synchronisation.records import RecordMaker
 from pacha.synchronisation.service import Collaborators, Synchronisation
 from pacha.synchronisation.store import MembershipRows
 from pacha.synchronisation.subscriber import SynchronisationSubscriber
@@ -80,6 +84,7 @@ RECORDS_ONLY: Final = SynchronisationScope.RECORDS_ONLY
 # a computer updated from it still keeps that name, which makes the subscriber replay its rows.
 EARLIER_HANDLER: Final = "pacha.synchronisation.subscriber._RecordHandler"
 ACCOUNT: Final = StorageAccountId("ana@example.org")
+IKER: Final = PersonId(uuid.UUID("5c2e1d3f-8a4b-4c7d-9e0f-2a3b4c5d6e7f"))
 
 
 @dataclass(frozen=True)
@@ -380,3 +385,26 @@ def test_the_founders_exchange_tells_her_of_an_edited_copy_of_her_founding_file(
     assert len(notices.told) == 1
     assert (told_to, kind) == (person, NoticeKind.RECORD_FILE_REJECTED)
     assert json.loads(text or "{}")["path"] == edited
+
+
+def test_the_founders_exchange_tells_her_of_a_new_key_that_waits(tmp_path: Path) -> None:
+    notices = KeptNotices()
+    with (
+        world_in(tmp_path / "world") as world,
+        _founder_computer(world, tmp_path / "founder", notices) as founder,
+    ):
+        founder.service.found_organisation(access(), PLACE, DETAILS)
+        person = founder.person()
+        founder.service.synchronise(person, REQUEST, RECORDS_ONLY)
+        laptop = world.computer("laptop", register=False, organisation=founder.organisation())
+        computer = ComputerId(uuid.uuid4())
+        key = ComputerKey.registered(IKER, computer, laptop.signer.public_key())
+        maker = RecordMaker(world.clock, laptop.key)
+        laptop.outbox.append(key.record_of(maker, act="register_computer_key"))
+        laptop.synchronise(REQUEST, RECORDS_ONLY)
+        world.advance()
+
+        founder.service.synchronise(person, REQUEST, RECORDS_ONLY)
+
+    # The core composes the notices of the waiting keys over the shell's list (UC-44 V4.1).
+    assert set(notices.told) == {(person, NoticeKind.COMPUTER_ADDED, laptop.key)}

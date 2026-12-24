@@ -172,10 +172,28 @@ def discard(command: str | None, author: PersonId = COORDINATOR_ONE, number: int
 
 
 def registration(
-    command: str | None, author: PersonId = COORDINATOR_ONE, number: int = 0
+    command: str | None,
+    author: PersonId = COORDINATOR_ONE,
+    number: int = 0,
+    *,
+    person: PersonId | None = None,
 ) -> Record:
-    """Make a ComputerKeyRegistration of a command; three commands write one."""
-    body: dict[str, JsonValue] = {} if command is None else {"act": command}
+    """Make the ComputerKeyRegistration of a new key, which one of three commands wrote.
+
+    Args:
+        command: The command that wrote it, or None for a body that names no command.
+        author: The person who wrote the registration.
+        number: The number that gives the key, so two numbers register two keys.
+        person: The person whose key the registration names; the author by default. The two differ
+            when a member registers a key under another person's record (UC-10 E15).
+
+    Returns:
+        The record.
+    """
+    named = author if person is None else person
+    body: dict[str, JsonValue] = {"person": str(named), "computer_key": f"{number:064x}"}
+    if command is not None:
+        body["act"] = command
     return act("ComputerKeyRegistration", author, number, **body)
 
 
