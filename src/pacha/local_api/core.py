@@ -1,11 +1,12 @@
 """The core's composition: each module's file, subscriber and service, with the outbox and the bus.
 
 The start-up opens every module's own file in the data folder (D-1057), subscribes each module's
-subscriber to the bus (D-1056), lets every subscriber catch up from its checkpoint (C52 of D-1079)
-and makes each service. ``WIRING`` holds one row per module: its file, its subscriber, the function
-that composes its service and its table of ports and adapters. Each module's service is composed in
-its own file ``<module>_parts.py`` beside this one, so a service that gains a store or an adapter
-changes that file alone (C13 of D-1066; the arbiter's ruling of 17 December 2026 under D-1114).
+subscriber to the bus (D-1056), judges the records that a power cut left without a verdict (D-577),
+lets every subscriber catch up from its checkpoint (C52 of D-1079) and makes each service.
+``WIRING`` holds one row per module: its file, its subscriber, the function that composes its
+service and its table of ports and adapters. Each module's service is composed in its own file
+``<module>_parts.py`` beside this one, so a service that gains a store or an adapter changes that
+file alone (C13 of D-1066; the arbiter's ruling of 17 December 2026 under D-1114).
 One thread opens the files and runs every call, because the bus and Python's SQLite connections
 refuse any other thread.
 """
@@ -109,6 +110,7 @@ from pacha.synchronisation.exchange_sources import (
     clock_reminder,
 )
 from pacha.synchronisation.exchange_store import ArrivalHistory
+from pacha.synchronisation.incoming import ActJudgement
 from pacha.synchronisation.ports import (
     SecretStore,
     SecretStoreError,
@@ -641,6 +643,11 @@ class Core:  # pylint: disable=too-many-instance-attributes  # One per part that
             # The worker stops before those threads do, because a timing waits on one of them for
             # the worker's answer and would hold the close until its model has run (UC-26 E4).
             closing.callback(shared.lines.close)
+            # An exchange keeps every new file before it judges any act, so a power cut between
+            # the two leaves records without a verdict. The modules read the history only up to the
+            # first of them, and a replay would lose what the later ones give until another file
+            # arrived. The judgement therefore comes before the catch-up (D-370, D-577).
+            ActJudgement.of_membership(files[Module.SYNCHRONISATION]).judge()
             bus.catch_up()
             # The reminder follows the catch-up, whose replay would clear it, since no record
             # carries it (C52 of D-1079).

@@ -39,6 +39,7 @@ from pacha.shared_kernel.identifiers import (
 )
 from pacha.shared_kernel.records import new_record_id
 from tests.support.annotation import SEEDED_ARRIVAL, PartitionWorld, wording_of
+from tests.support.by_hand import RowsByHand
 from tests.support.take import Offer, Scene
 
 START: Final = dt.datetime(2030, 1, 7, 9, 30, tzinfo=dt.UTC)
@@ -118,36 +119,21 @@ class AnswerScene:  # pylint: disable=too-many-instance-attributes  # One scene 
 
     def seed(self) -> None:
         """Seed the track, its boxes, its fields of the sequence, the values and the facts."""
-        with self.world.own.transaction() as connection:
-            connection.execute(
+        with self.world.by_hand() as rows:
+            rows.execute(
                 "UPDATE observation_field SET several_values = 1 WHERE id = ?", (str(self.listed),)
             )
-            connection.execute(
+            rows.execute(
                 "UPDATE observation_field SET kind = 'number' WHERE id = ?", (str(self.number),)
             )
-            connection.execute(
+            rows.execute(
                 "INSERT INTO track (id, number, kind, origin, sequence, individual)"
                 " VALUES (?, 1, 'person', 'drawn', ?, NULL)",
                 (str(self.track), str(self.sequence)),
             )
-            for position, (value, term) in enumerate(
-                ((self.values[0], None), (self.values[1], None), (self.person, "human"))
-            ):
-                connection.execute(
-                    "INSERT INTO field_value (id, name, definition, shown_first, camtrap_term,"
-                    " added_at, retired, field, position)"
-                    " VALUES (?, ?, NULL, 0, ?, ?, 0, ?, ?)",
-                    (
-                        str(value),
-                        to_column(wording_of("an invented value")),
-                        term,
-                        START.isoformat(),
-                        str(self.listed),
-                        position,
-                    ),
-                )
+            write_value_list(rows, self.listed, self.values, self.person)
             for medium in self.media:
-                connection.execute(
+                rows.execute(
                     "INSERT INTO bounding_box (id, box, kind, score, instant, medium, observation,"
                     " track) VALUES (?, '[0.1,0.1,0.2,0.2]', 'drawn', NULL, NULL, ?, ?, ?)",
                     (str(uuid.uuid4()), str(medium), str(uuid.uuid4()), str(self.track)),
@@ -176,8 +162,8 @@ class AnswerScene:  # pylint: disable=too-many-instance-attributes  # One scene 
         on = sequence or self.sequence
         track = TrackId(uuid.uuid4())
         (count,) = self.world.rows("SELECT COUNT(*) FROM track WHERE sequence = ?", str(on))
-        with self.world.own.transaction() as connection:
-            connection.execute(
+        with self.world.by_hand() as rows:
+            rows.execute(
                 "INSERT INTO track (id, number, kind, origin, sequence, individual)"
                 " VALUES (?, ?, ?, 'drawn', ?, NULL)",
                 (str(track), int(str(count[0])) + 1, kind, str(on)),
@@ -361,6 +347,38 @@ class AnswerScene:  # pylint: disable=too-many-instance-attributes  # One scene 
         )
 
 
+def write_value_list(
+    rows: RowsByHand,
+    field: ObservationFieldId,
+    values: tuple[FieldValueId, FieldValueId],
+    person: FieldValueId,
+) -> None:
+    """Write the values of a list field: two plain ones and one that shows a person.
+
+    Args:
+        rows: The rows of the scene, inside their transaction.
+        field: The list field.
+        values: The two plain values.
+        person: The value that shows a person, which carries the export's term for people.
+    """
+    for position, (value, term) in enumerate(
+        ((values[0], None), (values[1], None), (person, "human"))
+    ):
+        rows.execute(
+            "INSERT INTO field_value (id, name, definition, shown_first, camtrap_term,"
+            " added_at, retired, field, position)"
+            " VALUES (?, ?, NULL, 0, ?, ?, 0, ?, ?)",
+            (
+                str(value),
+                to_column(wording_of("an invented value")),
+                term,
+                START.isoformat(),
+                str(field),
+                position,
+            ),
+        )
+
+
 def insert_row(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # A row has these parts.
     world: PartitionWorld,
     sequence: SequenceId,
@@ -384,8 +402,8 @@ def insert_row(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # A row 
         The new row.
     """
     row = field_identifier(sequence, observation_field, track)
-    with world.own.transaction() as connection:
-        connection.execute(
+    with world.by_hand() as rows:
+        rows.execute(
             "INSERT INTO field_of_a_sequence (id, state, lead, answers_still_needed,"
             " needs_another_expert, final_under_waiver, names_sensitive_species,"
             " disputed_blank, refused, arrived_at, sequence, shown_by, field, track)"
@@ -527,10 +545,10 @@ def give_field_record(world: PartitionWorld, field: ObservationFieldId) -> None:
         world: The wired module, which holds the seeded field.
         field: The field.
     """
-    with world.own.transaction() as connection:
-        seeded = FieldReads(connection).find(field)
+    with world.by_hand() as rows:
+        seeded = FieldReads(world.own.connection).find(field)
         assert seeded is not None, "the field is seeded before its record"
-        connection.execute(
+        rows.execute(
             "INSERT INTO field_version (id, entity, record_type, number, supersedes, body,"
             " arrived_stamp, counts) VALUES (?, ?, 'ObservationField', 1, NULL, ?, ?, 1)",
             (str(new_record_id(START)), str(field), json.dumps(seeded.body()), SEEDED_ARRIVAL),
@@ -582,19 +600,19 @@ def insert_proposal(
     """
     value, probability, model = proposed
     proposal = str(uuid.uuid4())
-    with world.own.transaction() as connection:
-        connection.execute(
+    with world.by_hand() as rows:
+        rows.execute(
             "INSERT INTO observation (id, classification_method, classification_timestamp,"
             " arrived_at, number_value, sequence, field_of_a_sequence, named_individual)"
             " VALUES (?, 'machine', ?, NULL, NULL, ?, ?, NULL)",
             (proposal, START.isoformat(), str(sequence), row),
         )
-        connection.execute(
+        rows.execute(
             "INSERT INTO proposal (id, classification_probability, model_category,"
             " proposed_by, inference_run) VALUES (?, ?, NULL, ?, ?)",
             (proposal, probability, str(model), str(uuid.uuid4())),
         )
-        connection.execute(
+        rows.execute(
             "INSERT INTO observation_values (observation, field_value) VALUES (?, ?)",
             (proposal, str(value)),
         )

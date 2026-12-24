@@ -93,6 +93,10 @@ class CountedHistory:
         self.read_waiting += 1
         return ()
 
+    def completes_history(self) -> bool:
+        """Tell that no record is missing from an empty history."""
+        return True
+
 
 def _grant(files: ModuleFiles, person: PersonId, role: Role, state: RoleGrantState) -> None:
     files.arrange(Module.SYNCHRONISATION, "role_grant", grant_row(person, role, state))

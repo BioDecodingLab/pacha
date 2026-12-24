@@ -58,6 +58,10 @@ class NoRecordFileRead:
         """
         return ()
 
+    def completes_history(self) -> bool:
+        """Tell that no record is missing, since this computer sent none and received none."""
+        return True
+
     def folder_of(self, record: Record) -> SharedFolder:
         """Refuse to file a record, since no organisation gives this computer a folder.
 

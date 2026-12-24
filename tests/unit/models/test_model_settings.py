@@ -19,7 +19,7 @@ from pacha.models.errors import (
     DetectorBoxesNeverEvaluated,
     ModelNotUsable,
 )
-from pacha.models.job_settings import CurrentModelBody
+from pacha.models.job_settings import CURRENT_MODELS, CurrentModelBody, SettingRecorded
 from pacha.models.records import RECORD_VERSION, RecordType
 from pacha.shared_kernel.dtos import CategoryMapping
 from pacha.shared_kernel.enumerations import EvaluationState, ModelState
@@ -552,7 +552,16 @@ def test_a_refused_choice_gives_a_model_back_the_state_that_its_review_gave(
         world.set_state(detector, ModelState.ACCEPTED)
         world.arrive()
         world.service.set_current_model(EXPERT, OBSERVATION_TYPE, detector, warning_confirmed=False)
-        world.arrive(Verdict.NOT_COUNTED)
+        (choice,) = (
+            record
+            for record in world.outbox.waiting.records()
+            if record.type == RecordType.CURRENT_MODEL
+        )
+        # The handler alone hears the refusal: no record of the test gives the model's state, so
+        # a replay would leave the model Registered (C52 of D-1079).
+        refused = arrival(choice, 9, Verdict.NOT_COUNTED)
+        with world.own.transaction():
+            SettingRecorded(world.own, CURRENT_MODELS).handle(refused.record, refused.key)
         assert world.column(detector, "state") == state.value
 
 

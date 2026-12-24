@@ -76,7 +76,7 @@ from pacha.synchronisation.exchange_store import (
 )
 from pacha.synchronisation.failed_uploads import FailedUploads, OutboxFailureReports
 from pacha.synchronisation.file_findings import FileFindings
-from pacha.synchronisation.incoming import Incoming
+from pacha.synchronisation.incoming import ActJudgement, Incoming
 from pacha.synchronisation.key_trust import ChainHolders
 from pacha.synchronisation.listings import KeptListings
 from pacha.synchronisation.misplaced_copies import CopyRemoval
@@ -456,6 +456,8 @@ class Computer:  # pylint: disable=too-many-instance-attributes  # A test reache
         work: Its list of background work.
         exchange: Its exchange.
         incoming: Its exchange's receiving half, which a benchmark times alone.
+        judgement: The judgement of the acts that arrived, which its exchange runs and a test of
+            PACHA's start runs again.
         bus: Its event bus.
         service: Its service of Synchronisation.
         collector: What its bus handed to the module's subscriber, by arrival.
@@ -473,6 +475,7 @@ class Computer:  # pylint: disable=too-many-instance-attributes  # A test reache
     work: RecordingWork
     exchange: Exchange
     incoming: Incoming
+    judgement: ActJudgement
     bus: RecordBus
     service: Synchronisation
     collector: Collector
@@ -729,8 +732,7 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
             folders = {kinds[f.folder]: f for f in plan.written() if f.folder in kinds}
             kind = FolderKind.COORDINATORS_FOLDER
             types = COORDINATOR_RECORD_TYPES | REGISTER_COORDINATOR_TYPES
-            table = dict.fromkeys(types, kind) if kind in folders else {}
-            rule = TypeFolderRule(folders, table)
+            rule = TypeFolderRule(folders, dict.fromkeys(types, kind) if kind in folders else {})
         if moves is not None:
             rule = moves.rule(rule)
         outbox = self.stack.enter_context(RecordOutbox(folder / OUTBOX_FILE, rule))
@@ -779,6 +781,7 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
                 fields=None if moves is None else moves.fields,
                 stations=stations,
             )
+        judgement = ActJudgement(store, self.acts, chain)
         incoming = Incoming(
             store=store,
             cloud=cloud,
@@ -793,8 +796,7 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
             stamps=FakeStampChecker(),
             clock=clock,
             organisation=organisation,
-            acts=self.acts,
-            holders=chain,
+            judgement=judgement,
             coordinators=coordinators,
             bundles=BundledArrivals(own, cloud, clock) if bundles else None,
             blankings=blankings,
@@ -905,6 +907,7 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
             work=work,
             exchange=exchange,
             incoming=incoming,
+            judgement=judgement,
             bus=bus,
             service=Synchronisation(
                 own,

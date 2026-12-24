@@ -226,8 +226,18 @@ def test_a_late_record_clears_and_replays_the_derived_rows_and_keeps_the_names(
     assert tuple(names) == ("Ana Quispe", "a@b.c")
 
 
-def test_the_derived_tables_are_the_ones_the_handlers_write_and_never_the_person_table() -> None:
-    assert "person" not in REBUILT
+def test_the_derived_tables_are_the_ones_the_handlers_write_and_the_person_keeps_her_names() -> (
+    None
+):
+    # Her full name and contact come from her person files, so no replay may clear them (D-770).
+    assert {column for column, _ in REBUILT["person"].reset} == {
+        "display_name",
+        "status",
+        "anonymised",
+        "language",
+        "specialties",
+        "organisation",
+    }
     # The listing of the weights files comes from the cloud store, never from a record.
     assert "weights_file" not in REBUILT
     assert set(REBUILT) == {
@@ -241,6 +251,7 @@ def test_the_derived_tables_are_the_ones_the_handlers_write_and_never_the_person
         "join_code",
         "storage_client",
         "client_record",
+        "person",
         "person_removal",
         "blanking_act",
         "model_weights",

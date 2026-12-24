@@ -31,6 +31,7 @@ from pacha.synchronisation import (
     weights,
 )
 from pacha.synchronisation.display_names import PersonHandler
+from pacha.synchronisation.person_columns import ALWAYS_GIVEN, PERSON_DEFAULTS
 from pacha.synchronisation.store import MembershipRows
 
 
@@ -170,6 +171,41 @@ class KeyRevocationHandler:
             rows.mark_key_revoked(body.computer_key)
 
 
+class BlankingActHandler:
+    """Keeps each blanking act, and blanks the person's display name once the act arrived.
+
+    An act counts from its arrival (D-370). The table of the record series is no derived table,
+    so no replay gives back a text that a waiting act took, and the text stays until the act
+    arrives and counts. Her row shows no display name from the moment of the act, since her
+    removal or her anonymised Person record travels beside it (UC-36).
+    """
+
+    def __init__(self, own: OwnFile) -> None:
+        """Make the handler over the module's file.
+
+        Args:
+            own: The module's own file, open for writing.
+        """
+        self._own = own
+
+    def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
+        """Keep an act that counts, and blank the kept records once the act arrived.
+
+        A record that failed the arrival check, or whose body does not read, gives no row.
+
+        Args:
+            record: The BlankingAct record; its verdict is None while it waits.
+            arrival: The record's arrival key, or None while it waits.
+        """
+        body = _counted_body(records.BlankingActBody, record)
+        if body is None:
+            return
+        rows = MembershipRows(self._own.connection)
+        rows.put_blanking_act(record.identifier, body)
+        if arrival is not None:
+            rows.blank_display_name(body.person)
+
+
 # The map from record type to the maker of its handler. A new reaction is one handler class,
 # one line here and its rows in REBUILT (C13 of D-1066). A version that changes what a handler
 # derives writes a new handler class and names it on its line here, because the module's file
@@ -204,10 +240,7 @@ HANDLERS: Final[Mapping[str, AnyHandlerFactory[OwnFile]]] = MappingProxyType(
             records.PersonRemovalBody, lambda rows, _record, body: rows.put_person_removal(body)
         ),
         records.COMPUTER_KEY_REVOCATION: KeyRevocationHandler,
-        records.BLANKING_ACT: _handler(
-            records.BlankingActBody,
-            lambda rows, record, body: rows.put_blanking_act(record.identifier, body),
-        ),
+        records.BLANKING_ACT: BlankingActHandler,
         # The records of Models and datasets that tell which weights each computer holds (S6 of
         # D-1061); pacha.synchronisation.weights judges each deletion on arrival (D-370).
         **weights.HANDLERS,
@@ -233,12 +266,14 @@ HANDLERS: Final[Mapping[str, AnyHandlerFactory[OwnFile]]] = MappingProxyType(
 # The rows that the handlers derive from records, by table. A table that only the handlers
 # write maps to EVERY_ROW; a table that also holds rows that no record gives maps to
 # DerivedRows.where, with the column and the values that mark the derived rows. When a record
-# lands before the checkpoint, the subscriber clears these rows and replays every arrived
-# record, and every other row stays (pacha.shared_kernel.bus).
-# The person table stays out: her full name and contact come from her person files, never from a
-# record (D-770), so a clear would erase them. Its handler only upserts the columns that records
-# give. A replay hands a deleted person's Person records before her removal, which arrived after
-# them, so her row comes back and goes again.
+# lands before the checkpoint, or arrives not counted after this computer applied it while it
+# waited, the subscriber clears these rows and replays every arrived record, and every other row
+# stays (pacha.shared_kernel.bus).
+# The person table keeps its rows and resets the columns that records give: her full name and
+# contact come from her person files, never from a record (D-770), so a deletion would erase them.
+# Once every record was handed, the subscriber deletes the row of a person whom none of them gives.
+# A replay hands a deleted person's Person records before her removal, which arrived after them,
+# so her row comes back and goes again.
 # The table changed_card stays out too: the upload clears a card once it read the card, which no
 # replay could rebuild. A replay notes every card again, which costs one read of each card.
 # The table upload_task stays out as well: the upload writes its rows, and each row keeps the
@@ -266,7 +301,10 @@ _DERIVED_TABLES: Final = (
     "field_readers",
 )
 REBUILT: Final[Mapping[str, DerivedRows]] = MappingProxyType(
-    dict.fromkeys(_DERIVED_TABLES, EVERY_ROW)
+    {
+        **dict.fromkeys(_DERIVED_TABLES, EVERY_ROW),
+        "person": DerivedRows.resetting(PERSON_DEFAULTS, always_given=ALWAYS_GIVEN),
+    }
 )
 
 

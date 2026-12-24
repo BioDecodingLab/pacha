@@ -48,20 +48,22 @@ HANDLERS: Final[Mapping[str, HandlerFactory[OwnRows]]] = MappingProxyType(
 # The rows that the handlers derive from records, by table. A table that only the handlers
 # write maps to EVERY_ROW; a table that also holds rows that no record gives maps to
 # DerivedRows.where, with the column and the values that mark the derived rows. When a record
-# lands before the checkpoint, the subscriber clears these rows and replays every arrived
-# record, and every other row stays (pacha.shared_kernel.bus).
+# lands before the checkpoint, or arrives not counted after this computer applied it while it
+# waited, the subscriber clears these rows and replays every arrived record, and every other row
+# stays (pacha.shared_kernel.bus).
 _RECORD_TABLES: Final = tuple(
     # pylint: disable-next=protected-access  # Peewee keeps a model's table name in _meta.
     model._meta.table_name  # noqa: SLF001  # Peewee keeps a model's table name in _meta.
     for model in ROW_OF.values()
 )
 # Only the handlers write these tables, so every row of them is derived; the deployments' links
-# to their surveys come with the deployments' records, and the reactions' tables with the records
-# of Media and Annotation.
+# to their surveys come with the deployments' records, the visits' links to their purposes with
+# the visits' records, and the reactions' tables with the records of Media and Annotation.
 REBUILT: Final[Mapping[str, DerivedRows]] = MappingProxyType(
     {
         **dict.fromkeys(_RECORD_TABLES, EVERY_ROW),
         "survey_deployments": EVERY_ROW,
+        "purpose_visits": EVERY_ROW,
         **dict.fromkeys(REACTION_TABLES, EVERY_ROW),
     }
 )

@@ -6,15 +6,16 @@ from UC-10 V7 and from D-955.
 """
 
 # pylint: disable=no-member  # World.store narrows the store's type by an isinstance check that Pylint does not follow.
+# pylint: disable=too-many-lines  # Every test moves the answers of one group through the helpers here.
 
 import datetime as dt
 import sqlite3
 import uuid
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Final
+from typing import Final, NoReturn
 
 import pytest
 
@@ -31,7 +32,7 @@ from pacha.shared_kernel.values import ArrivalKey
 from pacha.synchronisation.act_check import ActRefusal, ArrivedAct
 from pacha.synchronisation.answer_copies import ANSWER_COPY, AnswerCopyBody
 from pacha.synchronisation.answer_moves import FieldVersionHandler
-from pacha.synchronisation.exchange_store import ExchangeOutcome
+from pacha.synchronisation.exchange_store import ExchangeOutcome, ReceivedFile
 from pacha.synchronisation.file_parts import record_lines_of
 from pacha.synchronisation.incoming import Received
 from pacha.synchronisation.ports import (
@@ -44,6 +45,7 @@ from pacha.synchronisation.ports import (
 from pacha.synchronisation.records import FILE_STAMPS, read_body
 from pacha.synchronisation.restricted_fields import ANSWER, OBSERVATION_FIELD
 from pacha.synchronisation.subscriber import SynchronisationSubscriber
+from tests.support.bus import PowerCutError
 from tests.support.clock import FakeClock
 from tests.support.exchange_world import (
     PERSON,
@@ -230,6 +232,43 @@ def _restrict_and_blank(
     group.fields.readers[_FIELD] = readers
     greta.bus.hand_on_waiting(act)
     return act
+
+
+def _cut_the_power_in(
+    patch: pytest.MonkeyPatch, world: World, computer: Computer
+) -> type[Exception]:
+    """Cut the power before a download reads the shared folder; no judgement follows a cut."""
+    read_file = world.store.read_file
+
+    def cut_the_power(*_judged: object) -> NoReturn:
+        message = "the power went out"
+        raise PowerCutError(message)
+
+    def read_until_the_cut(path: str) -> bytes:
+        if path.startswith(f"{FOLDERS[_SHARED].folder}/"):
+            cut_the_power()
+        return read_file(path)
+
+    patch.setattr(world.store, "read_file", read_until_the_cut)
+    patch.setattr(computer.store, "judge_acts", cut_the_power)
+    return PowerCutError
+
+
+def _fail_the_database_in(
+    patch: pytest.MonkeyPatch, world: World, computer: Computer
+) -> type[Exception]:
+    """Fail the database at the first file of the shared folder; PACHA judges what came before."""
+    del world  # The store answers, and only the computer's own file fails.
+    successors_of = computer.store.successors_of
+
+    def answer_until_the_error(file: ReceivedFile) -> list[ReceivedFile]:
+        if file.path.startswith(f"{FOLDERS[_SHARED].folder}/"):
+            message = "disk I/O error"
+            raise sqlite3.OperationalError(message)
+        return successors_of(file)
+
+    patch.setattr(computer.store, "successors_of", answer_until_the_error)
+    return sqlite3.OperationalError
 
 
 @pytest.fixture(name="group")
@@ -846,6 +885,30 @@ def test_a_download_that_drops_before_the_restriction_lets_no_earlier_act_copy_t
     group.exchange(greta, greta, greta)
 
     assert (len(received), outcome) == (1, ended)
+    assert group.copies_in(_SHARED) == []
+
+
+@pytest.mark.parametrize("end_the_download", [_cut_the_power_in, _fail_the_database_in])
+def test_a_download_that_never_logs_its_end_lets_no_earlier_act_copy_the_answer(
+    group: _Organisation,
+    monkeypatch: pytest.MonkeyPatch,
+    end_the_download: Callable[[pytest.MonkeyPatch, World, Computer], type[Exception]],
+) -> None:
+    greta, nadia = _nadia_restricts_a_field_that_greta_lifted(group)
+    group.exchange(nadia)
+
+    with monkeypatch.context() as patch:
+        error = end_the_download(patch, group.world, greta)
+        with pytest.raises(error):
+            group.exchange(greta)
+    ended = greta.store.last_outcome(greta.key)
+    # PACHA starts again: it judges what arrived and hands the answer on without its restriction.
+    greta.judgement.judge()
+    greta.bus.catch_up()
+    heard = _answers_heard(greta)
+    group.exchange(greta, greta, greta)
+
+    assert (ended, len(heard)) == (ExchangeOutcome.STOPPED, 1)
     assert group.copies_in(_SHARED) == []
 
 

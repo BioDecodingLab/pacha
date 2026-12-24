@@ -150,18 +150,19 @@ class RefusalNotices:
             )
 
 
-# The rows that the handlers derive from records, by table. A table that only the handlers
-# write maps to EVERY_ROW; a table that also holds rows that no record gives maps to
-# DerivedRows.where, with the column and the values that mark the derived rows. When a record
-# lands before the checkpoint, the subscriber clears these rows and replays every arrived
-# record, and every other row stays (pacha.shared_kernel.bus). The shell's own operations set a
-# task's state and a notice's read mark without a record, so those changes live in task_change
-# and notice_read, which this map never names (D-1059). The tasks that modules start here, and
-# the training pack's download that the shell starts itself, are no record's, so only the runs
-# that records list leave background_task; their progress rows stay, so a replay keeps the epochs
-# that Models and datasets reported. The replay asks the audience again with each record's own
-# arrival key, and the audience answers as of that key, so the replay lists the same notices as
-# the first handling (C52 of D-1079).
+# The rows that the handlers derive from records, by table. A table that only the handlers write
+# maps to EVERY_ROW; a table that also holds rows that no record gives maps to DerivedRows.where,
+# with the column and the values that mark the derived rows. When a record lands before the
+# checkpoint, or arrives not counted after this computer applied it while it waited, the
+# subscriber clears these rows and replays every arrived record, and every other row stays
+# (pacha.shared_kernel.bus). The shell's own operations set a task's state and a notice's read
+# mark without a record, so those changes live in task_change and notice_read, which this map
+# never names (D-1059). The tasks that modules start here, and the training pack's download that
+# the shell starts itself, are no record's, so only the runs that records list leave
+# background_task; their progress rows stay, so a replay keeps the epochs that Models and datasets
+# reported. The replay asks the audience again with each record's own arrival key, and the
+# audience answers as of that key, so the replay lists the same notices as the first handling (C52
+# of D-1079).
 REBUILT: Final[Mapping[str, DerivedRows]] = MappingProxyType(
     {
         "notice": EVERY_ROW,

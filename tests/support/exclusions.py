@@ -55,9 +55,9 @@ class Exclusions:
             "annotator": (scene.scene.seed_answer(person, first, field), Role.ANNOTATOR),
             "other": (scene.scene.seed_answer(other, second, field), Role.EXPERT),
         }
-        with world.own.transaction() as connection:
+        with world.by_hand() as rows:
             for identifier, role in made.values():
-                connection.execute(
+                rows.execute(
                     "UPDATE answer SET author_role = ? WHERE id = ?", (role.value, identifier)
                 )
         return cls(

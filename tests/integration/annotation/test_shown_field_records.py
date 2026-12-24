@@ -17,7 +17,7 @@ from pacha.annotation.box_records import FieldOfASequenceHandler, handle_track_r
 from pacha.annotation.domain import RemovalRecord
 from pacha.annotation.shown_records import ShownFieldHandler, set_locks
 from pacha.shared_kernel.enumerations import AssignmentKind
-from pacha.shared_kernel.files import database_digest
+from pacha.shared_kernel.files import database_digest, to_column
 from pacha.shared_kernel.identifiers import (
     FieldOfASequenceId,
     PersonId,
@@ -315,12 +315,21 @@ def test_a_refused_shown_sequence_leaves_the_lock_that_an_opened_reply_gave(
     answering: ShownScene,
 ) -> None:
     answering.answer_as_herself(answering.votes.answers.values[0])
-    with answering.world.own.transaction() as connection:
-        connection.execute(
-            "UPDATE answer SET reply_opened_at = '2030-01-07T09:30:00.000000+00:00', locked = 1"
-            " WHERE classified_by = ?",
-            (str(answering.coordinator),),
-        )
+    (first, *_) = (
+        record
+        for batch in answering.world.outbox.appended
+        for record in batch
+        if record.type == "Answer" and record.author == answering.coordinator
+    )
+    answering.world.clock.advance(_MINUTE)
+    opened_at = answering.world.clock.now()
+    opening = {
+        "identifier": new_record_id(opened_at),
+        "time": opened_at,
+        "superseded_record": first.identifier,
+        "body": {**first.body, "reply_opened_at": to_column(opened_at)},
+    }
+    answering.world.arrive(first.model_copy(update=opening))
     answering.world.service.open_sequence_answers(answering.coordinator, answering.sequence)
 
     answering.votes.arrive(answering.written_shown(), Verdict.NOT_COUNTED)

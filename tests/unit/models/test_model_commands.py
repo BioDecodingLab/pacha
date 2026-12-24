@@ -380,6 +380,8 @@ def test_a_waiting_deletion_refuses_a_second_and_a_refused_one_allows_it(tmp_pat
         with pytest.raises(WeightsAlreadyDeleted):
             world.service.delete_model_weights(PRACTITIONER, model)
         world.arrive(Verdict.NOT_COUNTED)
+        # No record of this test rejects the model, so the replay leaves the rejection out.
+        world.set_state(model, ModelState.REJECTED)
         world.service.delete_model_weights(PRACTITIONER, model)
         world.arrive()
         retired = world.column(model, "weights_retired")

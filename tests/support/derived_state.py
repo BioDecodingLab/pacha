@@ -45,6 +45,10 @@ OWN_PARTS: Final = (
         OwnPart(module, "subscriber_checkpoint", ("arrived",), f"a count: {_COORDINATORS_ONLY}")
         for module in Module
     ),
+    *(
+        OwnPart(module, "subscriber_waiting", (), "what this computer applied while it waited")
+        for module in Module
+    ),
     OwnPart(Module.ANNOTATION, "last_batch_size", (), "the size a coordinator typed here (D-498)"),
     OwnPart(Module.SYNCHRONISATION, "clock_error", (), "the error of this computer's clock"),
     OwnPart(Module.SYNCHRONISATION, "exchange_log", (), "the exchanges this computer ran"),
@@ -139,6 +143,29 @@ def derived_digest(file: OwnerFile, module: Module) -> Fingerprint:
         return database_digest(copy)
     finally:
         copy.close()
+
+
+def rows_digest(connection: sqlite3.Connection) -> Fingerprint:
+    """Digest a module's file without the lines of the records that it applied while they waited.
+
+    The subscriber keeps such a line beside the rows of the module (D-370), so a test that asks
+    whether a waiting record changed those rows leaves the lines out.
+
+    Args:
+        connection: The connection of the module's own file, inside a transaction or not.
+
+    Returns:
+        The digest of every other table.
+    """
+    # SQLite copies no file while its own connection holds a write, so the lines go inside a
+    # savepoint and come back with it.
+    connection.execute("SAVEPOINT without_lines")
+    try:
+        connection.execute("DELETE FROM subscriber_waiting")
+        return database_digest(connection)
+    finally:
+        connection.execute("ROLLBACK TO without_lines")
+        connection.execute("RELEASE without_lines")
 
 
 def _leave_out(copy: sqlite3.Connection, part: OwnPart) -> None:

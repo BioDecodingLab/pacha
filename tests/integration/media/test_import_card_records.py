@@ -24,6 +24,7 @@ from pacha.shared_kernel.records import (
     encode_record,
     make_record,
 )
+from tests.support.derived_state import rows_digest
 from tests.support.media_world import FIRST_PHOTO, KEY, SHARED_FOLDER, MediaWorld, burst
 
 CARD = "/cards/CAM03_R4"
@@ -56,7 +57,7 @@ def test_the_records_of_an_import_rebuild_the_rows_it_made(tmp_path: Path) -> No
         world.source.add_card(CARD, burst(FIRST_PHOTO, [10, 60, 10]))
         world.import_card(CARD)
         with world.own.transaction() as connection:
-            live = str(database_digest(connection))
+            live = str(rows_digest(connection))
         records = _lines(world)
 
     # The card first and each medium as it is copied. After the last file come the two

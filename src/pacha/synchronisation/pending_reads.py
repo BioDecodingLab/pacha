@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Final, Protocol, cast
 
-from pacha.shared_kernel.bus import WaitingRecord, WaitingRecords
+from pacha.shared_kernel.bus import WaitingRecord
 from pacha.shared_kernel.dtos import PendingItem
 from pacha.shared_kernel.enumerations import ItemWarning, PendingItemKind, Role
 from pacha.shared_kernel.files import from_column, to_column
@@ -72,7 +72,7 @@ class OtherModules(Protocol):
 
 
 @dataclass(frozen=True, slots=True)
-class MembershipFiles(WaitingRecords):
+class MembershipFiles:
     """The two files of the module, open for reading: its own and its outbox.
 
     Attributes:
@@ -103,7 +103,7 @@ class MembershipFiles(WaitingRecords):
             if key in keys:
                 lines += record_lines_of(str(content).encode())
         lines += (bytes(line) for (line,) in self.outbox.execute("SELECT line FROM outbox_records"))
-        return waiting_records_of(lines)
+        return waiting_records_of(lines, self.own)
 
     def last_made(self, record_type: str) -> dt.datetime | None:
         """Give the time of the latest act of one type that counts or still waits.

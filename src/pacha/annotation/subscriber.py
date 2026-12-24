@@ -1796,8 +1796,9 @@ HANDLERS: Final[Mapping[str, HandlerFactory[OwnFile]]] = MappingProxyType(
 # The rows that the handlers derive from records, by table. A table that only the handlers
 # write maps to EVERY_ROW; a table that also holds rows that no record gives maps to
 # DerivedRows.where, with the column and the values that mark the derived rows. When a record
-# lands before the checkpoint, the subscriber clears these rows and replays every arrived
-# record, and every other row stays (pacha.shared_kernel.bus).
+# lands before the checkpoint, or arrives not counted after this computer applied it while it
+# waited, the subscriber clears these rows and replays every arrived record, and every other row
+# stays (pacha.shared_kernel.bus).
 REBUILT: Final[Mapping[str, DerivedRows]] = MappingProxyType(
     {
         **dict.fromkeys(
@@ -1816,6 +1817,9 @@ REBUILT: Final[Mapping[str, DerivedRows]] = MappingProxyType(
                 "observation_field_dependents",
                 "number_field",
                 "field_value",
+                # A replay writes the links again with the values. It finds no row of a value that
+                # lost its name, so no handler would delete the links that name that value.
+                "field_value_replacing_values",
                 "assignment",
                 "batch_assignment",
                 "escalation",

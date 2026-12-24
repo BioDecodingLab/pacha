@@ -384,8 +384,9 @@ class RepeatedBundleCheck(ActCheck):
     counts, and each later record of the same folder and week stays, not counted, with a reason
     that names the earlier record (D-601). Every computer judges in arrival order, so every
     computer marks the same record (D-694). A Bundle record that the wrapped check refuses, such
-    as one whose author is no coordinator (D-190), takes no week. ``incoming.Incoming`` wraps the
-    check that it receives, so every exchange applies this rule, and no composition can omit it.
+    as one whose author is no coordinator (D-190), takes no week. ``incoming.ActJudgement`` wraps
+    the check that it receives, and every exchange and PACHA's start judge through it, so no
+    composition can omit this rule.
     """
 
     def __init__(self, acts: ActCheck) -> None:

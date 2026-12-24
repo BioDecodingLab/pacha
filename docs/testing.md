@@ -474,6 +474,7 @@ At the end, each member's computer must give the same digest as the founder's fo
 | Module's file | Left out | Why the record files give it to some computers only |
 | --- | --- | --- |
 | Every module | `arrived` of `subscriber_checkpoint` | The column counts the records that arrived. Only a coordinator's computer receives those of the coordinators' folder ([D-354](decisions.md#privacy-and-storage)). |
+| Every module | `subscriber_waiting` | Each computer keeps the lines of its own records that it applied while they waited ([D-370](decisions.md#records-and-trust)). |
 | Annotation | `last_batch_size` | A coordinator's computer keeps the size that the coordinator used last ([D-498](decisions.md#phase-2-requirements-september-to-november-2026)). |
 | Synchronisation and membership | `clock_error`, `exchange_log`, `listing_mark`, `received_file`, `store_room`, `store_silence`, `uploaded_medium`, `failed_upload` | Each computer measures its own clock and notes its own exchanges, listings, downloads, store counts, silent stores, uploads and failed checks. |
 | Synchronisation and membership | The rows of `listed_item`, `record` and `refused_act` that came through the coordinators' folder | Only a coordinator's computer reads that folder ([D-354](decisions.md#privacy-and-storage)). |

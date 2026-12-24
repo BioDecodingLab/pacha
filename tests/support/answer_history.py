@@ -103,6 +103,10 @@ class _NothingWaits(WaitingRecords):
         """List nothing."""
         return ()
 
+    def completes_history(self) -> bool:
+        """Tell that no record is missing, since this computer made none."""
+        return True
+
 
 @dataclasses.dataclass
 class OneComputer:

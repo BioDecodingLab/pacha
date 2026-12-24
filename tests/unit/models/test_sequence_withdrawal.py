@@ -7,6 +7,7 @@ in docs/design/models-and-datasets.md). Each test arranges the records in its ow
 the real SQLite file of Models and datasets, and acts through the bus and ``start_owed``.
 """
 
+import functools
 import json
 import logging
 from collections.abc import Callable
@@ -41,6 +42,12 @@ def _withdraw_here(world: ModelsWorld, sequence: SequenceId) -> None:
 
 def _withdraw_elsewhere(world: ModelsWorld, sequence: SequenceId) -> None:
     world.land([_sequence_record(world, sequence, 1, OTHER_KEY)], minute=2)
+
+
+def _keep_a_detector(world: ModelsWorld) -> None:
+    # No record of the test gives the detector, so it comes back at every replay (C52 of D-1079).
+    add_current_detector(world.own)
+    world.history.at_replay = functools.partial(add_current_detector, world.own)
 
 
 _WITHDRAWALS = pytest.mark.parametrize(
@@ -185,7 +192,7 @@ def test_a_refused_withdrawal_leaves_its_sequence_owed(
     tmp_path_factory: pytest.TempPathFactory,
 ) -> None:
     with ModelsWorld.open(tmp_path_factory.mktemp("world")) as world:
-        add_current_detector(world.own)
+        _keep_a_detector(world)
         imported = world.import_here([1, 1])
         withdrawal = _sequence_record(world, imported.sequences[0], 1)
         world.outbox.append(withdrawal)
@@ -205,7 +212,7 @@ def test_a_refused_withdrawal_keeps_another_computers_withdrawal_of_its_sequence
     tmp_path_factory: pytest.TempPathFactory,
 ) -> None:
     with ModelsWorld.open(tmp_path_factory.mktemp("world")) as world:
-        add_current_detector(world.own)
+        _keep_a_detector(world)
         imported = world.import_here([1, 1])
         withdrawal = _sequence_record(world, imported.sequences[0], 1)
         world.outbox.append(withdrawal)

@@ -355,6 +355,12 @@ TABLES: Final = Tables(
             '  "declaration" TEXT NOT NULL -- JSON: the handler of each type, and REBUILT\n'
             ") STRICT"
         ),
+        (
+            'CREATE TABLE "subscriber_waiting" (\n'
+            "  -- Fingerprint: the line of a waiting record that a handler applied\n"
+            '  "line" TEXT NOT NULL PRIMARY KEY\n'
+            ") STRICT"
+        ),
     ),
 )
 

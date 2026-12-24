@@ -46,7 +46,7 @@ import sqlite3
 import uuid
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from typing import Final, Self
 
@@ -222,6 +222,7 @@ class ExchangeEntry:  # pylint: disable=too-many-instance-attributes  # One fiel
         received_records: The records of those files that arrived.
         outcome: How it ended.
         reason: Why it stopped, or None when it completed.
+        identifier: The row's identifier, which the row keeps when the exchange writes it again.
     """
 
     key: ComputerKeyId
@@ -235,6 +236,43 @@ class ExchangeEntry:  # pylint: disable=too-many-instance-attributes  # One fiel
     received_records: int
     outcome: ExchangeOutcome
     reason: str | None
+    identifier: uuid.UUID = field(default_factory=uuid.uuid4)
+
+    @classmethod
+    def begun(
+        cls,
+        key: ComputerKeyId,
+        started_at: dt.datetime,
+        trigger: SynchronisationTrigger,
+        scope: SynchronisationScope,
+    ) -> Self:
+        """Give the row of an exchange that has not ended, which reads as stopped.
+
+        A power cut or an error of the database lets an exchange write no end. This row then tells
+        the next exchange that some files may not have arrived here (D-577, QA-0).
+
+        Args:
+            key: This computer's key.
+            started_at: When the exchange began, by the trusted clock.
+            trigger: What started it.
+            scope: Whether it carries media too.
+
+        Returns:
+            The row, which counts no file and no record yet.
+        """
+        return cls(
+            key=key,
+            started_at=started_at,
+            finished_at=started_at,
+            trigger=trigger,
+            scope=scope,
+            sent_files=0,
+            sent_records=0,
+            received_files=0,
+            received_records=0,
+            outcome=ExchangeOutcome.STOPPED,
+            reason=_NO_END,
+        )
 
 
 # The reason of a kept record until the arrival check of acts judges it. Its verdict reads not
@@ -249,6 +287,8 @@ OTHER_FOLDER: Final = "the file's first line names another folder than the one t
 HOLDS_TAKEN_TEXT: Final = "the copy holds the text of a record that a coordinator's act took away"
 COPY_LEAVES: Final = frozenset({OTHER_FOLDER, HOLDS_TAKEN_TEXT})
 """The reasons of the rejected copies that a coordinator's computer may remove (UC-10 E17, E22)."""
+# The reason that the log keeps of an exchange that wrote no end (``ExchangeEntry.begun``).
+_NO_END: Final = "a power cut or an error ended the exchange before it logged its end"
 _UNJUDGED: Final = UNJUDGED
 _COUNTS: Final = Verdict.COUNTS.value
 _NOT_COUNTED: Final = Verdict.NOT_COUNTED.value
@@ -348,6 +388,12 @@ _RECORDS_AFTER: Final = (
     " AND line NOT IN (SELECT line FROM blanked_record) ORDER BY arrived_at, identifier"
 )
 _UNJUDGED_FROM: Final = "SELECT MIN(arrived_at) FROM record WHERE verdict = ? AND reason = ?"
+# A row without a fingerprint never matches a sent file, and a file that waits for the act on a
+# blanked record gives its records to neither list (``ExchangeStore.read_back``, UC-10 V7.5).
+_NOT_READ_BACK: Final = (
+    "SELECT 1 FROM json_each(?) WHERE value NOT IN (SELECT fingerprint FROM received_file"
+    " WHERE fingerprint IS NOT NULL AND state <> ?) LIMIT 1"
+)
 # The versions of a field that arrived before an instant and before the version that each one
 # replaces, with the arrival of both, the latest first.
 _OVERTAKING_VERSIONS: Final = (
@@ -496,6 +542,10 @@ _MOVE_TO_RECORD: Final = (
 _RECORD_WITH: Final = (
     "SELECT identifier, type, version, author, key, time, superseded_record, body, verdict,"
     " reason FROM record WHERE id = ?"
+)
+_HOLDS_LINE: Final = (
+    "SELECT EXISTS (SELECT 1 FROM record WHERE id = ?1 AND line = ?2)"
+    " OR EXISTS (SELECT 1 FROM reused_record WHERE line = ?2)"
 )
 _NEWLY_BLANKED: Final = (
     "SELECT DISTINCT file FROM blanked_record"
@@ -1356,6 +1406,17 @@ class ExchangeStore:
             is not None
         }
 
+    def still_waiting(self, lines: Iterable[bytes]) -> list[WaitingRecord]:
+        """Read this computer's records that wait, as ``waiting_records_of`` does.
+
+        Args:
+            lines: The records' lines as stored, in the order that ``waiting_records_of`` asks.
+
+        Returns:
+            Each record whose line has not arrived, once, in the order this computer made them.
+        """
+        return waiting_records_of(lines, self._own.connection)
+
     def judge_acts(self, acts: ActCheck, holders: Mapping[ComputerKeyId, PersonId]) -> int:
         """Judge every act from the earliest record that waits for its judgement, in one pass.
 
@@ -1378,6 +1439,41 @@ class ExchangeStore:
             if since is None:
                 return 0
             return _judge_acts(connection, acts, _first_decided(connection, str(since)), holders)
+
+    def every_act_judged(self) -> bool:
+        """Tell whether the arrival check of acts judged every record that arrived.
+
+        Returns:
+            False while a record waits for ``judge_acts``. The history then ends before it
+            (``ArrivalHistory.after``).
+        """
+        (since,) = self._own.connection.execute(
+            _UNJUDGED_FROM, (_NOT_COUNTED, _UNJUDGED)
+        ).fetchone()
+        return since is None
+
+    def read_back(self, sent: Collection[Fingerprint]) -> bool:
+        """Tell whether this computer read back each of the files that it sent.
+
+        Args:
+            sent: The files' own fingerprints, as ``RecordOutbox.sent_files`` lists them.
+
+        Returns:
+            True when the row of each file holds the file's fingerprint and waits for no act. A
+            file in one of the following states is not back, although the store lists it:
+
+            - The file waits for an act. None of its records counts before the act arrives
+              (UC-10 V7.5).
+            - The file waits for its key. The check reads it, and its row gets the fingerprint,
+              only once the key arrived (UC-10 V6).
+            - Someone edited the file in the store before this computer read it, so the check
+              rejected it (UC-10 E13). Its row never gets the fingerprint, and the answer stays no.
+              The rows that no record gives then stay too. That side is the safe one, because no
+              record could give a person's full name back (D-770).
+        """
+        waits = to_column(FileState.WAITING_FOR_ACT)
+        found = self._own.connection.execute(_NOT_READ_BACK, (json.dumps(list(sent)), waits))
+        return found.fetchone() is None
 
     def missing_files(self) -> list[tuple[ComputerKeyId, str, int]]:
         """Name each file missing from a series: a number below the last one that no file holds.
@@ -1430,18 +1526,21 @@ class ExchangeStore:
         ]
 
     def log(self, entry: ExchangeEntry) -> None:
-        """Add one row to the exchange log.
+        """Write the row of one exchange in the exchange log.
+
+        An exchange writes its row before it receives a file and again at its end. The second row
+        takes the place of the first, so the log holds one row for each exchange.
 
         Args:
-            entry: The exchange that ended.
+            entry: The exchange, as it stands now.
         """
         with self._own.transaction() as connection:
             connection.execute(
-                "INSERT INTO exchange_log (id, computer_key, started_at, finished_at, trigger,"
-                " scope, sent_files, sent_records, received_files, received_records, outcome,"
-                " reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT OR REPLACE INTO exchange_log (id, computer_key, started_at, finished_at,"
+                " trigger, scope, sent_files, sent_records, received_files, received_records,"
+                " outcome, reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
-                    str(uuid.uuid4()),
+                    str(entry.identifier),
                     entry.key,
                     to_column(entry.started_at),
                     to_column(entry.finished_at),
@@ -1482,7 +1581,8 @@ class ExchangeStore:
             key: This computer's key.
 
         Returns:
-            The outcome of the exchange that started last, or None before the first.
+            The outcome of the exchange that started last, or None before the first. An exchange
+            that never logged its end gives ``STOPPED`` (``ExchangeEntry.begun``).
         """
         row = self._own.connection.execute(
             "SELECT outcome FROM exchange_log WHERE computer_key = ?"
@@ -1634,28 +1734,59 @@ class OwnWaitingRecords(WaitingRecords):
                 lines += record_lines_of(file.content)
         for folder in self._folders:
             lines += self._outbox.lines_for(folder)
-        return waiting_records_of(lines)
+        return self._store.still_waiting(lines)
+
+    def completes_history(self) -> bool:
+        """Tell whether the waiting list and the history together hold every record.
+
+        The answer leaves out a record that waits for a folder which this computer no longer
+        writes. Only a person's row depends on the answer, and her records go to the shared
+        folder, which every member writes (D-354).
+
+        Returns:
+            False while a file that this computer sent has not come back, or while a record that
+            arrived waits for the arrival check of acts.
+        """
+        return self._store.every_act_judged() and self._store.read_back(self._outbox.sent_files())
 
 
-def waiting_records_of(lines: Iterable[bytes]) -> list[WaitingRecord]:
+def waiting_records_of(lines: Iterable[bytes], own: sqlite3.Connection) -> list[WaitingRecord]:
     """Read the records of this computer that wait, in the order it made them.
 
     The exchange finds the lines through its open stores, and a person's home through files opened
     read-only (D-1057). Both read them here, so both hold the same records in the same order.
 
+    The outbox lets a record go only once its upload has ended. PACHA can stop right after the
+    cloud store took the file, and a store that is full by the next start holds the file back
+    (D-891), while the exchange reads that same file from the store. Its records arrived although
+    the outbox still holds them, so the list leaves them out. An act that arrived not counted would
+    otherwise take effect here once more (D-370).
+
     Args:
         lines: The records' lines as stored, those of the files that wait before those of the
             outbox. The last line of a record counts, so the outbox's own copy does.
+        own: A connection to the module's own file, which holds the lines that arrived.
 
     Returns:
-        Each record once, without a verdict. Its fingerprint is that of its line as stored, never
-        of a line written again (D-1092).
+        Each record whose line has not arrived, once and without a verdict. Its fingerprint is that
+        of its line as stored, never of a line written again (D-1092).
     """
     found = {read.record.identifier: read for read in map(ReadRecord.read, lines)}
     return sorted(
-        (WaitingRecord(read.record, read.fingerprint) for read in found.values()),
+        (
+            WaitingRecord(read.record, read.fingerprint)
+            for read in found.values()
+            if not _line_arrived(own, read)
+        ),
         key=lambda item: (item.record.time, item.record.identifier),
     )
+
+
+def _line_arrived(own: sqlite3.Connection, read: ReadRecord) -> bool:
+    # Another copy may have arrived under the same identifier with other content, and this line may
+    # be the copy that does not count, so the line answers and the identifier does not (UC-10 E17).
+    (held,) = own.execute(_HOLDS_LINE, (str(read.record.identifier), read.fingerprint)).fetchone()
+    return bool(held)
 
 
 def _counted(file: ReceivedFile) -> tuple[Fingerprint, dt.datetime]:

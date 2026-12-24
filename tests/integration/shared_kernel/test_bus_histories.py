@@ -6,10 +6,14 @@ records made here and on other computers, files sent with or without their stamp
 files that land late, twice or out of order, a record sent in two files, power cuts inside a
 handler, and restarts, some under a later version whose handlers differ (C13 of D-1066). After
 each step, the rows of every subscriber equal one replay of the arrived records in arrival
-order under the current handlers, followed by the records that still wait (D-694). A row that
-no handler writes survives every replay. Each catch-up hands each arrived record at most once,
-and only the records after its checkpoint, unless a record landed before that checkpoint or
-the handlers changed.
+order under the current handlers, followed by the records that still wait (D-694). The status
+keeper leaves what a waiting record that arrives not counted gave, so its rows equal that replay
+only when the subscriber took the record back (D-370). A row that no handler writes survives
+every replay, and so does the typed name of a member whom a record that counts gives. A member
+whom no record gives has no row. Each catch-up hands each arrived record at most once, and only the
+records after its checkpoint, unless a record landed before that checkpoint, a record made here
+arrived not counted or the handlers changed. A record made here that arrived not counted comes
+twice, before the clearing and in the replay.
 
 The subscribers write real module files in a folder of the test's own.
 """
@@ -17,6 +21,7 @@ The subscribers write real module files in a folder of the test's own.
 import shutil
 import sqlite3
 import tempfile
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -26,24 +31,36 @@ from hypothesis import settings
 from hypothesis import strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, invariant, precondition, rule
 
-from pacha.shared_kernel.bus import RecordBus, RecordHandler, Subscriber
-from pacha.shared_kernel.files import Module, OwnFile, own_file_path
+from pacha.shared_kernel.bus import (
+    SUBSCRIBER_STATEMENTS,
+    RecordBus,
+    RecordHandler,
+    Subscriber,
+)
+from pacha.shared_kernel.files import Module, OwnFile, Tables, own_file_path
 from pacha.shared_kernel.identifiers import ComputerKeyId, PersonId
 from pacha.shared_kernel.records import Record, Verdict
 from pacha.shared_kernel.values import ArrivalKey
 from tests.support.bus import (
+    MEMBER,
+    MEMBER_REBUILT,
+    MEMBER_STATEMENT,
     REBUILT,
     CutSwitch,
     History,
     Ledger,
     PowerCutError,
+    StatusKeeper,
     UnrankedLedger,
     Waiting,
+    add_member,
     arrival,
     keep,
     kept,
     ledger_tables,
+    member_rows,
     replay,
+    replayed_members,
 )
 from tests.support.clock import START
 from tests.support.records import uuid7
@@ -55,6 +72,12 @@ SUBSCRIBED: Final = {
     Module.MEDIA: frozenset({"Note"}),
 }
 KINDS: Final = ("Answer", "Flag", "Note", "Visit")
+# A third module keeps the status that each type gives its own member, in rows whose name no record
+# gives. Every second record also carries a note.
+_MEMBER_OF: Final = {"Answer": MEMBER, "Note": "nuno"}
+_MEMBER_TABLES: Final = Tables(
+    module=Module.SYNCHRONISATION, statements=(MEMBER_STATEMENT, *SUBSCRIBER_STATEMENTS)
+)
 _AUTHOR: Final = PersonId(uuid7(1, 0, 1))
 _MINUTES: Final = st.integers(min_value=0, max_value=30)
 _KEPT: Final = "an exchange that no record gives"
@@ -86,13 +109,16 @@ class Histories(RuleBasedStateMachine):
         """Open the module files in a new folder and catch up, as PACHA's start does."""
         super().__init__()
         self.folder = Path(tempfile.mkdtemp(prefix="pacha-bus-"))
+        self.made = 0
         self.history = History()
+        # This record gives the member whose name an act typed, in every history.
+        self.history.land(arrival(self._record("Answer"), 0))
         self.waiting = Waiting(self.history)
         self.switch = CutSwitch()
         self.unsent: list[Record] = []
         self.files: list[_SentFile] = []
         self.lagging = False
-        self.made = 0
+        self.landed: set[ArrivalKey] = set()
         self.owns: dict[Module, OwnFile] = {}
         self.ledgers: dict[Module, Ledger] = {}
         self.subscribers: dict[Module, Subscriber] = {}
@@ -100,16 +126,20 @@ class Histories(RuleBasedStateMachine):
         self.bus = RecordBus(self.history, self.waiting)
         self._start(first=True)
 
+    def _open(self, tables: Tables) -> OwnFile:
+        connection = sqlite3.connect(own_file_path(self.folder, tables.module))
+        own = OwnFile.prepare(connection, tables)
+        # The test checks the order of the handings, not their durability, so each commit
+        # skips the wait for the disk, which keeps the many examples fast.
+        connection.execute("PRAGMA synchronous = OFF")
+        return own
+
     def _start(self, *, first: bool = False, changed: frozenset[Module] = frozenset()) -> None:
         self.bus = RecordBus(self.history, self.waiting)
         for module, version in self.versions.items():
-            connection = sqlite3.connect(own_file_path(self.folder, module))
-            own = OwnFile.prepare(connection, ledger_tables(module))
-            # The test checks the order of the handings, not their durability, so each commit
-            # skips the wait for the disk, which keeps the many examples fast.
-            connection.execute("PRAGMA synchronous = OFF")
+            own = self._open(ledger_tables(module))
             if first:
-                keep(connection, _KEPT)
+                keep(own.connection, _KEPT)
             self.owns[module] = own
             ledger = Ledger(own.connection, self.switch)
             handler: RecordHandler = ledger if version.ranked else UnrankedLedger(ledger)
@@ -118,7 +148,23 @@ class Histories(RuleBasedStateMachine):
                 module, own, dict.fromkeys(version.kinds, handler), rebuilt=REBUILT
             )
             self.bus.subscribe(self.subscribers[module])
+        self._keep_the_status(first=first)
         self._catch_up(frozenset(), changed)
+
+    def _keep_the_status(self, *, first: bool) -> None:
+        own = self._open(_MEMBER_TABLES)
+        if first:
+            add_member(own.connection)
+        self.owns[_MEMBER_TABLES.module] = own
+        keeper = StatusKeeper(own.connection, self.switch)
+        self.bus.subscribe(
+            Subscriber(
+                _MEMBER_TABLES.module,
+                own,
+                dict.fromkeys(_MEMBER_OF, keeper),
+                rebuilt=MEMBER_REBUILT,
+            )
+        )
 
     def _catch_up(
         self, landed: frozenset[ArrivalKey], changed: frozenset[Module] = frozenset()
@@ -127,21 +173,40 @@ class Histories(RuleBasedStateMachine):
             module: (subscriber.checkpoint, len(self.ledgers[module].handings))
             for module, subscriber in self.subscribers.items()
         }
+        # A cut undoes the clearing with the handing that failed, so the records that landed
+        # since the last whole catch-up can still start the replay of this one.
+        self.landed |= landed
         self._call(self.bus.catch_up, catches_up=True)
         for module, (checkpoint, done) in before.items():
-            keys = [key for _, key in self.ledgers[module].handings[done:] if key is not None]
-            assert len(keys) == len(set(keys)), (module, keys)
-            # A record that landed before the checkpoint, or a version whose handlers differ,
-            # makes the subscriber replay from the first record; otherwise it resumes after its
-            # checkpoint (C52 of D-1079). A cut stops the catch-up after one failed handing, so
-            # the rule holds through cuts too.
-            replays = module in changed or (
-                checkpoint is not None and any(key <= checkpoint for key in landed)
-            )
-            assert replays or checkpoint is None or all(key > checkpoint for key in keys), (
+            handings = Counter(key for _, key in self.ledgers[module].handings[done:] if key)
+            refused = {key for key in self.landed if self._refused_here(key, module)}
+            # The handler hears a record that it applied here in vain once before the clearing
+            # and once in the replay, and every other record once (D-370).
+            assert all(times <= (2 if key in refused else 1) for key, times in handings.items()), (
                 module,
-                keys,
+                handings,
             )
+            # A record that landed before the checkpoint, a version whose handlers differ, or a
+            # record that the module applied while it waited and that arrives not counted makes
+            # the subscriber replay from the first record; otherwise it resumes after its
+            # checkpoint (C52 of D-1079, D-370).
+            replays = (
+                module in changed
+                or (checkpoint is not None and any(key <= checkpoint for key in self.landed))
+                or bool(refused)
+            )
+            assert replays or checkpoint is None or all(key > checkpoint for key in handings), (
+                module,
+                handings,
+            )
+        if not self.lagging:
+            self.landed.clear()
+
+    def _refused_here(self, key: ArrivalKey, module: Module) -> bool:
+        record = self.history.arrivals[key].record
+        made_here = any(made.identifier == record.identifier for made in self.waiting.made)
+        handled = record.type in self.versions[module].kinds
+        return record.verdict is Verdict.NOT_COUNTED and made_here and handled
 
     def _call(self, act: Callable[[], None], *, catches_up: bool) -> None:
         try:
@@ -166,11 +231,9 @@ class Histories(RuleBasedStateMachine):
             )
         self._catch_up(frozenset(self.history.arrivals.keys() - known))
 
-    @rule(kind=st.sampled_from(KINDS), here=st.booleans())
-    def make_a_record(self, kind: str, here: bool) -> None:  # noqa: FBT001  # Hypothesis names it.
-        """Make a record here, where it waits and goes to the bus, or on another computer."""
+    def _record(self, kind: str) -> Record:
         self.made += 1
-        record = Record(
+        return Record(
             identifier=uuid7(self.made, 0, self.made),
             type=kind,
             version=1,
@@ -178,8 +241,17 @@ class Histories(RuleBasedStateMachine):
             key=ComputerKeyId("cd" * 32),
             time=START,
             superseded_record=None,
-            body={"number": self.made},
+            body={
+                "number": self.made,
+                "member": _MEMBER_OF.get(kind),
+                "note": None if self.made % 2 else f"note {self.made}",
+            },
         )
+
+    @rule(kind=st.sampled_from(KINDS), here=st.booleans())
+    def make_a_record(self, kind: str, here: bool) -> None:  # noqa: FBT001  # Hypothesis names it.
+        """Make a record here, where it waits and goes to the bus, or on another computer."""
+        record = self._record(kind)
         self.unsent.append(record)
         if here:
             self.waiting.made.append(record)
@@ -278,12 +350,16 @@ class Histories(RuleBasedStateMachine):
             )
             assert self.ledgers[module].rows() == expected
             assert self.subscribers[module].checkpoint == self.history.last()
+        members = self.owns[_MEMBER_TABLES.module]
+        assert member_rows(members.connection) == replayed_members(
+            self.history.arrivals.values(), self.waiting.waiting(), frozenset(_MEMBER_OF)
+        )
 
     @invariant()
     def no_replay_loses_a_row_that_no_handler_writes(self) -> None:
-        """Find the kept row in every module file, whatever replays and cuts came before."""
-        for own in self.owns.values():
-            assert kept(own.connection) == {_KEPT}
+        """Find the kept row in each ledger's file, whatever replays and cuts came before."""
+        for module in self.versions:
+            assert kept(self.owns[module].connection) == {_KEPT}
 
     def teardown(self) -> None:
         """Close the module files and remove the folder."""

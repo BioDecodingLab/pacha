@@ -17,10 +17,11 @@ the same tables from the same diagrams:
    unless an attribute already keeps it.
 6. Each column that keeps a link, and each column that a qualifier of the service names, gets an
    index, so that a lookup by the far end reads only the rows it needs.
-7. Each file ends with the two tables of the shared kernel's bus: ``subscriber_checkpoint``, in
+7. Each file ends with the three tables of the shared kernel's bus: ``subscriber_checkpoint``, in
    which the module's subscriber keeps its checkpoint, as each subscriber class of the diagrams
-   says (C52 of D-1079, D-1091), and ``subscriber_reactions``, in which it keeps the declaration
-   of its reactions (C13 of D-1066).
+   says (C52 of D-1079, D-1091); ``subscriber_reactions``, in which it keeps the declaration of
+   its reactions (C13 of D-1066); and ``subscriber_waiting``, in which it keeps the lines of the
+   waiting records that its handlers applied (D-370).
 8. The columns, tables and indexes that a module's code keeps beyond its diagrams come from
    ``ADDITIONS`` of the additions package, one file per module, each with the decision behind
    it, after the diagrams' own. An addition may name a partial index, which holds only the rows
@@ -320,7 +321,7 @@ def statements(table_plan: Plan) -> tuple[str, ...]:
 
     Returns:
         One CREATE TABLE per table, each a STRICT table, then one CREATE INDEX per index, then
-        the tables of the subscriber's checkpoint and of its reactions.
+        the tables of the subscriber.
     """
     indexes = tuple(map(_create_index, table_plan.indexes))
     tables = tuple(_create_table(table) for table in table_plan.tables)

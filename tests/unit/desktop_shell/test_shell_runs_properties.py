@@ -13,9 +13,9 @@ from hypothesis import strategies as st
 
 from pacha.desktop_shell import store
 from pacha.desktop_shell.runs import RUN_TYPES, task_of_run
-from pacha.shared_kernel.files import database_digest
 from pacha.shared_kernel.records import Record
 from tests.support.bus import arrival
+from tests.support.derived_state import rows_digest
 from tests.support.heavy_runs import RUN, run_record, run_shell
 
 _STATES = ("Queued", "Running", "Interrupted", "Finished", "Failed")
@@ -39,7 +39,7 @@ def test_any_order_of_arrival_shows_the_state_of_the_latest_record(
         with run_shell(Path(folder) / "once", installed=True) as once:
             once.history.land(*(arrival(r, m) for r, m in zip(records, minutes, strict=True)))
             once.bus.catch_up()
-            expected = database_digest(once.shell.own.connection)
+            expected = rows_digest(once.shell.own.connection)
             shown = store.find_task(once.shell.own.connection, task_of_run(RUN))
         with run_shell(Path(folder) / "twice", installed=True) as twice:
             twice.make(*records[:waiting])
@@ -47,7 +47,7 @@ def test_any_order_of_arrival_shows_the_state_of_the_latest_record(
                 twice.land(record, minute)
             twice.bus.hand_on_waiting(records)
             twice.land(records[0], minutes[0])
-            again = database_digest(twice.shell.own.connection)
+            again = rows_digest(twice.shell.own.connection)
 
     assert shown is not None
     assert shown.state is RUN_TYPES["TrainingRun"].states[str(records[-1].body["state"])]

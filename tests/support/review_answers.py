@@ -34,8 +34,8 @@ from pacha.shared_kernel.identifiers import (
     TrackId,
 )
 from pacha.shared_kernel.records import Record, new_record_id
-from tests.support.annotation import KEY, PartitionWorld, wording_of
-from tests.support.answers import START, insert_row
+from tests.support.annotation import KEY, PartitionWorld
+from tests.support.answers import insert_row, write_value_list
 from tests.support.take import Offer, Scene
 
 
@@ -137,36 +137,19 @@ class ReviewScene:  # pylint: disable=too-many-instance-attributes  # One scene 
 
     def seed(self) -> None:
         """Seed the track of the first field, the values of the list and the media order."""
-        with self.world.own.transaction() as connection:
-            connection.execute(
+        with self.world.by_hand() as rows:
+            rows.execute(
                 "INSERT INTO track (id, number, kind, origin, sequence, individual)"
                 " VALUES (?, 1, 'animal', 'drawn', ?, NULL)",
                 (str(self.track), str(self.sequence)),
             )
-            connection.execute(
+            rows.execute(
                 "UPDATE field_of_a_sequence SET track = ? WHERE id = ?",
                 (str(self.track), str(self.field)),
             )
-            connection.executemany(
-                "INSERT INTO field_value (id, name, definition, shown_first, camtrap_term,"
-                " added_at, retired, field, position)"
-                " VALUES (?, ?, NULL, 0, ?, ?, 0, ?, ?)",
-                [
-                    (
-                        str(value),
-                        to_column(wording_of("an invented value")),
-                        term,
-                        START.isoformat(),
-                        str(self.observation_field),
-                        position,
-                    )
-                    for position, (value, term) in enumerate(
-                        ((self.values[0], None), (self.values[1], None), (self.person, "human"))
-                    )
-                ],
-            )
+            write_value_list(rows, self.observation_field, self.values, self.person)
             for medium in self.media:
-                connection.execute(
+                rows.execute(
                     "INSERT INTO bounding_box (id, box, kind, score, instant, medium, observation,"
                     " track) VALUES (?, '[0.1,0.1,0.2,0.2]', 'detected', 0.9, NULL, ?, ?, ?)",
                     (str(uuid.uuid4()), str(medium), str(uuid.uuid4()), str(self.track)),
@@ -183,8 +166,8 @@ class ReviewScene:  # pylint: disable=too-many-instance-attributes  # One scene 
             The new row.
         """
         track = TrackId(uuid.uuid4())
-        with self.world.own.transaction() as connection:
-            connection.execute(
+        with self.world.by_hand() as rows:
+            rows.execute(
                 "INSERT INTO track (id, number, kind, origin, sequence, individual)"
                 " VALUES (?, 2, 'animal', 'drawn', ?, NULL)",
                 (str(track), str(self.sequence)),
@@ -285,10 +268,8 @@ class ReviewScene:  # pylint: disable=too-many-instance-attributes  # One scene 
             assignment: The assignment.
             state: The state that the closing gives it, such as Cancelled.
         """
-        with self.world.own.transaction() as connection:
-            connection.execute(
-                "UPDATE assignment SET state = ? WHERE id = ?", (state, str(assignment))
-            )
+        with self.world.by_hand() as rows:
+            rows.execute("UPDATE assignment SET state = ? WHERE id = ?", (state, str(assignment)))
 
     def value_answer(
         self,

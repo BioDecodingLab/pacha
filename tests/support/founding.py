@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Final
 from uuid import UUID
 
-from pacha.shared_kernel.bus import RecordBus
+from pacha.shared_kernel.bus import RecordBus, WaitingRecord, WaitingRecords
 from pacha.shared_kernel.dtos import (
     AssignmentSummary,
     BackupHeld,
@@ -47,7 +47,7 @@ from pacha.synchronisation.records import FOUNDING_RECORD
 from pacha.synchronisation.service import Collaborators, Synchronisation
 from pacha.synchronisation.subscriber import SynchronisationSubscriber
 from pacha.synchronisation.tables import open_own_file
-from tests.support.bus import History, Waiting
+from tests.support.bus import History
 from tests.support.clock import FakeClock
 from tests.support.secret_stores import FakeComputerKeyStore
 from tests.support.storage_console import ConsoleScript, ScriptedStorage
@@ -232,6 +232,35 @@ def access(*, with_client: bool = True) -> StorageAccess:
     return StorageAccess(storage=StorageKind.NETWORK_DRIVE, client=None, account=None, login=None)
 
 
+@dataclass(frozen=True)
+class _NotLanded(WaitingRecords):
+    """This computer's waiting records, without those that the test landed.
+
+    An exchange takes a sent record out of the outbox and keeps its arrived line in the module's
+    file. A test lands a record in ``arrivals`` without an exchange, so the outbox still holds it.
+
+    Attributes:
+        kept: The records in the outbox and in the files that wait for their stamps.
+        arrivals: The records that the test landed.
+    """
+
+    kept: WaitingRecords
+    arrivals: History
+
+    def waiting(self) -> list[WaitingRecord]:
+        """List the waiting records whose line the test has not landed.
+
+        Returns:
+            The records, in the order this computer made them.
+        """
+        landed = {item.fingerprint for item in self.arrivals.arrivals.values()}
+        return [item for item in self.kept.waiting() if item.fingerprint not in landed]
+
+    def completes_history(self) -> bool:
+        """Tell that no record is missing, since a landed record leaves this list at once."""
+        return True
+
+
 @dataclass
 class FoundingWorld:  # pylint: disable=too-many-instance-attributes  # One handle for each part of a computer.
     """One computer in one test: its files, its fakes and the service composed over them.
@@ -327,7 +356,8 @@ def founding_world(  # noqa: PLR0913  # pylint: disable=too-many-arguments,too-m
     activity = FakeActivity()
     with open_own_file(folder) as own, RecordOutbox(folder / OUTBOX_FILE, OneFolder(SHARED)) as out:
         arrivals = History()
-        bus = RecordBus(arrivals, Waiting(History()))
+        kept = ThisComputersWaiting(own, out, FolderList((SHARED,)))
+        bus = RecordBus(arrivals, _NotLanded(kept, arrivals))
         bus.subscribe(SynchronisationSubscriber(own).subscriber)
         collaborators = Collaborators(
             storage=ScriptedStorage(
@@ -347,7 +377,7 @@ def founding_world(  # noqa: PLR0913  # pylint: disable=too-many-arguments,too-m
             activity=activity,
             # The queries read this computer's records that have not arrived from the outbox
             # and the module's file, as the composed core does (D-1091).
-            waiting=ThisComputersWaiting(own, out, FolderList((SHARED,))),
+            waiting=kept,
         )
         yield FoundingWorld(
             folder,
