@@ -2280,6 +2280,25 @@ class FieldValueView(ReadOnlyView):
         """
         raise NotImplementedError
 
+    def sensitive_among(self, values: set[FieldValueId]) -> set[FieldValueId]:
+        """Give the values that name a species which the rule in force marks as sensitive (D-949).
+
+        A value that is no species of the list is left out. Models and datasets reads it to flag a
+        guess that names a sensitive species (task MD16).
+
+        Args:
+            values: The values to look up.
+
+        Returns:
+            The sensitive species among them.
+        """
+        rows = self._owner_file.rows(
+            'SELECT "id" FROM "species" WHERE "sensitive" = 1'
+            ' AND "id" IN (SELECT "value" FROM json_each(?))',
+            (identifier_list(values),),
+        )
+        return {FieldValueId(UUID(str(row[0]))) for row in rows}
+
 
 class FieldView(ReadOnlyView):
     """A read-only view of the data that another module owns.
@@ -5280,7 +5299,10 @@ PROTECTED_KM: Final = 11
 
 # The stations where the media that carry a species' namings stand now. A medium carries a naming
 # when it sat in the sequence at the naming or came there later, and it stands where its latest
-# placement says. pacha.field_register.station_protection derives the protection by the same rules.
+# placement says. A naming that a replaced mapping gave holds no longer, so a mark that started now
+# would protect nothing with it. Such a naming still counts when it already protected a station,
+# which stays protected (D-949) and which the rule page names (UC-37 E5).
+# pacha.field_register.station_protection derives the protection by the same rules.
 _STATIONS_OF_A_SPECIES: Final = """
 WITH RECURSIVE leading(species) AS (
   SELECT ?
@@ -5295,6 +5317,7 @@ JOIN medium_placement AS stay ON stay.medium = member.medium
 JOIN deployment ON deployment.id = stay.deployment
 JOIN station ON station.id = deployment.station
 WHERE naming.species IN (SELECT species FROM leading)
+  AND (naming.held_until IS NULL OR naming.protects_from IS NOT NULL)
   AND station.generalised_position IS NOT NULL
   AND NOT EXISTS (
     SELECT 1 FROM medium_placement AS later
@@ -5335,9 +5358,10 @@ class StationView(ReadOnlyView):
     def positions_under(self, species: SpeciesId) -> list[StationPositionChange]:
         """List the stations that a species would protect if its mark as sensitive started now.
 
-        The stations are those where a medium stands now whose sequence an answer or a guess gave
-        the species, or a species that a merge turned into it (D-949, UC-43 V3.2). A station
-        without a position shows none to anyone, so it stays out.
+        The stations are those where a medium stands now whose sequence an answer, a guess or a
+        mapping gave the species, or a species that a merge turned into it (D-949, UC-28 V4.2,
+        UC-43 V3.2). A mapping's naming that a later mapping ended counts only when it already
+        protected a station. A station without a position shows none to anyone, so it stays out.
 
         Steps that call it: get_rule_preview 4.
 

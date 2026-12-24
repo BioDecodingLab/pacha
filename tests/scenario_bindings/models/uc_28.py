@@ -2,10 +2,11 @@
 
 The world is Models and datasets over its real file, with fakes for the model source, the cloud
 store, the free room, the fields' values and the hardware. The cloud store accepts each act at
-once, so a removal counts before the call returns. Flows V3 and E3 wait for operations that no
-merged task builds (start_evaluation, get_job_kit_refusal), and the scenario runtime reports them
-pending before this world opens. Flow E10 reports pending from its first step, because no task
-builds the refusal that it states (D-1114).
+once, so a removal counts before the call returns. Flow V4 also needs the Field register of the
+same computer, which holds the stations that a sensitive species protects. Flows V3 and E3 wait
+for operations that no merged task builds (start_evaluation, get_job_kit_refusal), and the
+scenario runtime reports them pending before this world opens. Flow E10 reports pending from its
+first step, because no task builds the refusal that it states (D-1114).
 """
 
 # pylint: disable=duplicate-code  # Every binding reads its steps in the same shape.
@@ -23,6 +24,7 @@ from typing import Final
 
 import pytest
 
+from pacha.field_register.tables import StationRow
 from pacha.models.errors import (
     CategoryUnmapped,
     ModelAlreadyRegistered,
@@ -49,8 +51,28 @@ from pacha.shared_kernel.enumerations import (
     ValidationFailureReason,
 )
 from pacha.shared_kernel.files import to_column
-from pacha.shared_kernel.identifiers import DetectorId, FieldValueId, ModelId, ObservationFieldId
+from pacha.shared_kernel.identifiers import (
+    DetectorId,
+    FieldValueId,
+    ModelId,
+    ObservationFieldId,
+    RecordId,
+    SpeciesId,
+)
+from pacha.shared_kernel.records import Record, decode_record, encode_record
 from tests.acceptance.steps.scenario import PENDING, Keyword, Step
+from tests.support.bus import arrival
+from tests.support.field_register_reactions import (
+    PACA,
+    Placed,
+    Scene,
+    arrive_waiting,
+    guessed_by,
+    hand,
+    listed,
+    medium,
+    rule_version,
+)
 from tests.support.model_reads import LARGE_SIZE, to_import
 from tests.support.models import (
     DETECTOR_CATEGORIES,
@@ -151,12 +173,49 @@ def _step(keyword: Keyword, pattern: str) -> Callable[[Callable[..., None]], Cal
 
 
 @dataclasses.dataclass
+class _FieldRegister:
+    """The Field register on Bruno's computer, which reads the records that protect stations.
+
+    Attributes:
+        scene: Two stations, «ST22» and «ST23», with one photo each, in sequences 40 and 41.
+        carried: The Model records that the register has received.
+        files: The record files that have arrived, whose count gives the next one its stamp.
+    """
+
+    scene: Scene
+    carried: set[RecordId] = dataclasses.field(default_factory=set)
+    files: int = 0
+
+    def arrive(self, *records: Record) -> None:
+        """Land each record as a file that arrives after every earlier one."""
+        for record in records:
+            self.files += 1
+            self.scene.world.outbox.waiting.history.land(arrival(record, self.files))
+        self.scene.world.outbox.bus.catch_up()
+
+    def new_models(self, made: list[Record]) -> list[Record]:
+        """Give the Model records that the register has not received, and count them as read.
+
+        Each crosses to the register as its line, never as the writer's object.
+        """
+        new = [r for r in made if r.type == "Model" and r.identifier not in self.carried]
+        self.carried.update(record.identifier for record in new)
+        return [decode_record(encode_record(record)) for record in new]
+
+    def protected(self) -> set[str]:
+        """Give the codes of the stations that count as protected."""
+        rows = self.scene.world.rows(StationRow)
+        return {row.code for row in rows if row.protected_since is not None}
+
+
+@dataclasses.dataclass
 # pylint: disable-next=too-many-public-methods  # One method for each step of the use case.
-class ImportWorld:
+class ImportWorld:  # pylint: disable=too-many-instance-attributes  # The values that steps share.
     """The practitioner's computer and what the scenario in progress holds on it.
 
     Attributes:
         world: Models and datasets with its fakes.
+        register: The Field register of the same computer.
         labels: The models registered so far, by the name that the scenarios give them.
         spec: The model that the practitioner is importing, as the screen asks about it.
         proposal: The mapping that PACHA proposed for it.
@@ -166,6 +225,7 @@ class ImportWorld:
     """
 
     world: ModelsWorld
+    register: _FieldRegister
     labels: dict[str, ModelId] = dataclasses.field(default_factory=dict)
     spec: _Spec = _SPECS["MegaDetector v6"]
     proposal: list[CategoryMapping] = dataclasses.field(default_factory=list)
@@ -562,32 +622,48 @@ class ImportWorld:
         del step
         if "Lab-Valle 1.2" not in self.labels:
             self._register("Lab-Valle 1.2")
-            return
-        self.world.service.update_category_mappings(
-            PRACTITIONER,
-            self.labels["Lab-Valle 1.2"],
-            {CategoryMapping(model_category=_PUDU, mapped_value=NO_SPECIES)},
-        )
+        else:
+            self.world.service.update_category_mappings(
+                PRACTITIONER,
+                self.labels["Lab-Valle 1.2"],
+                {CategoryMapping(model_category=_PUDU, mapped_value=NO_SPECIES)},
+            )
+        self.register.arrive(*self.register.new_models(self.world.outbox.waiting.made))
 
     @_step(
         Keyword.GIVEN, r"Lab-Valle 1\.2 has already proposed Pudu mephistophiles at some stations"
     )
     def lab_valle_proposed_the_pudu(self, step: Step) -> None:
-        """Arrange nothing: no merged task makes a classifier's proposals.
+        """Let a run's proposals of the category reach the register, one at each station.
 
-        The Then steps check what Models and datasets must keep when the mapping changes: its own
-        record of the earlier mapping, and no record that rewrites a proposal.
+        Models and datasets gets no run here, so the binding makes the Proposal records as a run
+        writes them, with the value that the mapping gave the category then.
         """
         del step
+        register = self.register.scene.world
+        proposals = [
+            guessed_by(
+                register,
+                sequence,
+                0,
+                _PUDU,
+                value=NO_SPECIES,
+                model=self.labels["Lab-Valle 1.2"],
+            ).model_copy(update={"time": self.world.clock.now()})
+            for sequence in (40, 41)
+        ]
+        self.register.arrive(*proposals)
 
     @_step(
         Keyword.GIVEN,
         r"the expert Elisa Montero added the northern pudú to the organisation's species list",
     )
     def the_expert_added_the_pudu(self, step: Step) -> None:
-        """Give the species field the new value."""
+        """Give the species field the new value, and the register its Species record."""
         del step
         self.world.fields.values[SPECIES]["northern pudú"] = _NORTHERN_PUDU
+        species = SpeciesId(_NORTHERN_PUDU)
+        self.register.arrive(listed(self.register.scene.world, species))
 
     @_step(
         Keyword.WHEN,
@@ -613,6 +689,8 @@ class ImportWorld:
             {CategoryMapping(model_category=_PUDU, mapped_value=_NORTHERN_PUDU)},
         )
         self.kept["records"] = list(made[before:])
+        # On Bruno's computer the record counts at once, before it reaches the shared folder.
+        hand(self.register.scene.world, *self.register.new_models(made))
 
     @_step(
         Keyword.THEN,
@@ -663,8 +741,10 @@ class ImportWorld:
 
     @_step(Keyword.GIVEN, r"the northern pudú is a sensitive species")
     def the_pudu_is_sensitive(self, step: Step) -> None:
-        """Arrange nothing: the field's values hold no mark of a sensitive species here."""
+        """Let a version of the consensus rule that marks the northern pudú arrive."""
         del step
+        species = SpeciesId(_NORTHERN_PUDU)
+        self.register.arrive(rule_version(self.register.scene.world, 2, PACA, species))
 
     @_step(
         Keyword.GIVEN,
@@ -672,8 +752,9 @@ class ImportWorld:
         r"counts as protected",
     )
     def no_station_is_protected(self, step: Step) -> None:
-        """Arrange nothing: no merged task counts a station as protected."""
+        """Check that neither the earlier mapping nor the new mark protects a station."""
         del step
+        assert not self.register.protected()
 
     @_step(
         Keyword.THEN,
@@ -681,12 +762,9 @@ class ImportWorld:
         r"protected at once",
     )
     def the_stations_count_as_protected(self, step: Step) -> None:
-        """Wait: no merged task protects a station when a mapping names a sensitive species."""
+        """Read that both stations of the earlier proposals count as protected."""
         del step
-        pytest.skip(
-            "pending: UC-28 flow V4 waits for the reaction that counts a station as protected "
-            "once a model's mapping names a sensitive species (D-949, D-355)"
-        )
+        assert self.register.protected() == {"ST22", "ST23"}
 
     # E1: the file is no model, or a category is unmapped.
 
@@ -1127,6 +1205,19 @@ class ImportWorld:
 
 @contextmanager
 def open_world(folder: Path) -> Iterator[ImportWorld]:
-    """Open the practitioner's computer in the folder; the cloud store accepts each act at once."""
-    with ModelsWorld.open(folder, accepting=True) as world:
-        yield ImportWorld(world)
+    """Open the practitioner's computer in the folder; the cloud store accepts each act at once.
+
+    Its Field register holds two stations with one photo each, which arrived long ago.
+    """
+    with (
+        ModelsWorld.open(folder, accepting=True) as world,
+        Scene.open(folder / "register") as scene,
+    ):
+        register = scene.world
+        hand(
+            register,
+            medium(register, 1, Placed(scene.first, sequence=40), 0),
+            medium(register, 2, Placed(scene.second, sequence=41), 0),
+        )
+        arrive_waiting(register, minute=1)
+        yield ImportWorld(world, _FieldRegister(scene))

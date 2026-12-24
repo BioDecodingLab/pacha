@@ -29,10 +29,10 @@ def _restore_undo(table: str) -> Addition:
 
 # The Field register's reactions keep the few facts of Media's and Annotation's records that its
 # derived columns need, because a reaction reads records and never another module's file (D-1056,
-# D-1057). Eleven tables hold them: card_place, failed_card, known_species, lost_backup_place,
-# medium_copy, medium_placement, rule_version, sensitive_sighting, species_mark, species_naming
-# and species_version. Every row of these follows from records alone, so a replay rebuilds each
-# of them.
+# D-1057). Thirteen tables hold them: card_place, failed_card, known_species, lost_backup_place,
+# medium_copy, medium_placement, model_mapping, rule_version, sensitive_sighting, species_guess,
+# species_mark, species_naming and species_version. Every row of these follows from records alone,
+# so a replay rebuilds each of them.
 ADDITIONS: Final[tuple[Addition, ...]] = (
     Addition(
         "camera",
@@ -147,6 +147,22 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         key=("record",),
         indexes=(("medium",), ("sequence",), ("deployment",)),
     ),
+    # A mapping of a model names the guesses that its categories made before it, so the register
+    # keeps each value that each Model record gave each category (UC-28 V4.2).
+    Addition(
+        "model_mapping",
+        "value of a model's category (D-949)",
+        (
+            required("record", "TEXT", "RecordId: the Model record that gives it"),
+            required("model", "TEXT", "ModelId"),
+            required("category", "TEXT", "the category, as the model names it"),
+            required("value", "TEXT", "FieldValueId: the value it maps to"),
+            required("since", "TEXT", "DateTime (D-371): the record's time"),
+            optional("arrived_at", "TEXT", "Optional[DateTime]: NULL while the record waits"),
+        ),
+        key=("record", "category"),
+        indexes=(("model", "category"), ("value",)),
+    ),
     Addition(
         "rule_version",
         "counted version of the rule (D-698)",
@@ -167,6 +183,17 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         key=("sequence",),
     ),
     Addition(
+        "species_guess",
+        "guess of a model's category (D-949)",
+        (
+            required("model", "TEXT", "ModelId"),
+            required("category", "TEXT", "the category, as the model names it"),
+            required("sequence", "TEXT", "SequenceId"),
+            required("since", "TEXT", "DateTime (D-371): its first such guess"),
+        ),
+        key=("model", "category", "sequence"),
+    ),
+    Addition(
         "species_mark",
         "period of a sensitive species (D-949)",
         (
@@ -184,10 +211,13 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         (
             required("species", "TEXT", "FieldValueId: the species named"),
             required("sequence", "TEXT", "SequenceId"),
-            required("named_at", "TEXT", "DateTime (D-371): its first such answer or guess"),
+            required("mapping", "TEXT", "the Model record and category that give it, or empty"),
+            required("named_at", "TEXT", "DateTime (D-371): its answer or guess, for its photos"),
+            required("held_from", "TEXT", "DateTime: from when it names the species"),
+            optional("held_until", "TEXT", "Optional[DateTime]: when another mapping arrived"),
             optional("protects_from", "TEXT", "Optional[DateTime]: NULL while it protects nothing"),
         ),
-        key=("species", "sequence"),
+        key=("species", "sequence", "mapping"),
         indexes=(("sequence",), ("protects_from",)),
     ),
     Addition(

@@ -5,6 +5,8 @@ the author's computer, then arrived, maybe twice, maybe late, and maybe after a 
 that the reactions derive must end the same in every case (C52 of D-1079, D-1091).
 """
 
+# pylint: disable=duplicate-code  # The test restates the tables of the reactions on purpose.
+
 import contextlib
 import sqlite3
 import tempfile
@@ -29,9 +31,11 @@ from tests.support.field_register_reactions import (
     Scene,
     arrive,
     copy,
+    guessed_by,
     hand,
     ingested,
     land,
+    mapped,
     medium,
     place_lost,
     replaced,
@@ -52,6 +56,8 @@ _TABLES = (
     "rule_version",
     "species_mark",
     "species_version",
+    "model_mapping",
+    "species_guess",
 )
 _DERIVED = (
     "SELECT * FROM medium_placement ORDER BY 1",
@@ -65,13 +71,15 @@ _DERIVED = (
     "SELECT * FROM rule_version ORDER BY 1",
     "SELECT * FROM species_mark ORDER BY 1, 2",
     "SELECT * FROM species_version ORDER BY 1",
+    "SELECT * FROM model_mapping ORDER BY 1, 2, 3",
+    "SELECT * FROM species_guess ORDER BY 1, 2, 3",
     "SELECT id, state FROM deployment ORDER BY id",
     "SELECT id, protected_since FROM station ORDER BY id",
 )
 
 
 def _acts(scene: Scene) -> list[Record]:
-    """Give the records of a backup, a move, a sighting and a lost place, in the acts' order."""
+    """Give the records of a backup, a move, sightings, a guess and a lost place, in order."""
     world, first, second = scene.world, scene.first, scene.second
     return [
         ingested(world, first),
@@ -83,16 +91,18 @@ def _acts(scene: Scene) -> list[Record]:
         sighting(world, 40, 10, kind="Proposal"),
         medium(world, 2, Placed(second, sequence=41), 20),
         sighting(world, 40, 30),
+        guessed_by(world, 40, 31, "Cuniculus"),
         place_lost(world, 7, minute=40),
     ]
 
 
 def _acts_that_count_from_their_arrival(scene: Scene) -> list[Record]:
-    """Give the records of a setting and a merge, whose rows depend on the order of arrival."""
+    """Give the records of a setting, a merge and a mapping, whose rows depend on their arrival."""
     rule = scene.marks[-1].identifier
     return [
         setting(scene.world, rule, DEER, 45),
         replaced(scene.world, DEER, PACA, minute=50),
+        mapped(scene.world, {"Cuniculus": PACA}, 55),
     ]
 
 
@@ -202,7 +212,7 @@ def test_subscriber_resumes_from_its_checkpoint_after_a_restart(tmp_path: Path) 
 
 
 @settings(max_examples=12)  # Each example opens two module files and makes four commands.
-@given(order=st.permutations(range(10)))
+@given(order=st.permutations(range(11)))
 def test_any_order_of_the_acts_leaves_the_same_rows(order: list[int]) -> None:
     with _folder() as folder, Scene.open(folder / "author") as author:
         acts = _acts(author)

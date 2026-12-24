@@ -1,10 +1,11 @@
-"""The Field register's reactions to the records of Media and Annotation (D-1056).
+"""The Field register reacts to records of Media, Annotation and Models and datasets (D-1056).
 
 Four facts of the Field register follow from other modules' acts:
 
 - A station counts as protected from the first answer or model guess that names a species there
   while the consensus rule marks it as sensitive, or from the start of the mark when the mark comes
-  later, and it stays protected (D-949, pacha.field_register.station_protection).
+  later, and it stays protected (D-949, pacha.field_register.station_protection). A mapping of a
+  model names the guesses of its categories too (UC-28 V4.2).
 - An Ingested deployment becomes Archived once verified copies hold every file of it, and it
   returns to Ingested when a file lacks one, for example after a backup place is lost (D-863,
   D-913).
@@ -25,6 +26,7 @@ readers set the keys of the following types:
 A reaction skips a record that the arrival check refused and applies a waiting one, as the
 module's own records do (pacha.field_register.records). A version of the consensus rule, a setting
 and a merge count from their arrival instead, so their reactions skip a waiting one (D-698, D-370).
+A mapping names guesses at once, and ends the namings of the mappings before it from its arrival.
 A record handled twice, or first waiting and then arrived, leaves the same rows (C52 of D-1079).
 """
 
@@ -65,6 +67,7 @@ from pacha.shared_kernel.identifiers import (
     DeploymentId,
     FieldValueId,
     MediaId,
+    ModelId,
     RecordId,
     RuleVersionNumber,
     SequenceId,
@@ -96,6 +99,8 @@ REACTION_TABLES: Final = (
     "rule_version",
     "species_mark",
     "species_version",
+    "model_mapping",
+    "species_guess",
 )
 
 
@@ -157,13 +162,24 @@ class AnswerBody(_Reading):
 class ProposalBody(_Reading):
     """The keys of a Proposal that give a sequence a model's guess (D-949).
 
-    A guess names a species by its value, as an answer does. The flag protects from the guess's own
-    time, for a writer that knows the guess to be sensitive (pacha.models.run_bodies).
+    A guess names a species by its value, as an answer does, or by the model's category, which a
+    mapping of the model gives a species (UC-28 V4.2). The flag protects from the guess's own time,
+    for a writer that knows the guess to be sensitive (pacha.models.run_bodies). A guess without the
+    model or its category is named by its value and flag alone.
     """
 
     sequence: SequenceId
     value: FieldValueId | None = None
+    proposed_by: ModelId | None = None
+    model_category: str | None = None
     names_sensitive_species: Flag = 0
+
+
+class ModelMappingBody(_Reading):
+    """The keys of a Model that map each of its categories to a value of its job (UC-28 V4.1)."""
+
+    id: ModelId
+    mapped_value: dict[str, FieldValueId]
 
 
 class SpeciesOfVersion(_Reading):
@@ -435,7 +451,7 @@ class _ProtectionReaction(_Reaction):
 
 
 class SpeciesListed(_ProtectionReaction):
-    """Keeps a species of the organisation's list, so that a later answer can name it (D-949)."""
+    """Keeps a species of the organisation's list, which answers and mappings name (D-949)."""
 
     def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
         """Keep the species.
@@ -482,8 +498,36 @@ class SpeciesGuessed(_ProtectionReaction):
             return
         if body.value is not None:
             self._rows.keep_namings(body.sequence, (body.value,), _time(record))
+        if body.proposed_by is not None and body.model_category is not None:
+            self._rows.keep_guess(
+                body.proposed_by, body.model_category, body.sequence, _time(record)
+            )
         if body.names_sensitive_species:
             self._rows.keep_marked_guess(body.sequence, _time(record))
+
+
+class ModelMapped(_ProtectionReaction):
+    """Keeps the values that a model's categories map to, then what they name (UC-28 V4.2).
+
+    An import and a change of the mapping write a Model record, which carries the whole mapping.
+    """
+
+    def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
+        """Keep the mapping and name the model's guesses with its species.
+
+        Args:
+            record: A Model record; its verdict is None while it waits.
+            arrival: The record's arrival key, or None while it waits.
+        """
+        body = read_body(ModelMappingBody, record)
+        if body is not None:
+            self._rows.keep_mapping(
+                record.identifier,
+                body.id,
+                body.mapped_value,
+                since=_time(record),
+                arrived_at=None if arrival is None else _stamp(arrival),
+            )
 
 
 class RuleVersionArrived(_ProtectionReaction):
@@ -720,6 +764,9 @@ REACTIONS: Final[Mapping[str, HandlerFactory[OwnRows]]] = MappingProxyType(
         # contract names the record, so listening to it is this module's choice, by which the
         # guesses of D-949 protect stations too.
         "Proposal": SpeciesGuessed,
+        # Models and datasets writes a Model record for each model and each change of its
+        # mapping, which names the guesses made before it too (UC-28 V4.2).
+        "Model": ModelMapped,
         "ConsensusRule": RuleVersionArrived,
         "SpeciesConsensusSetting": NewSpeciesMarked,
         "FieldValue": SpeciesReplaced,
