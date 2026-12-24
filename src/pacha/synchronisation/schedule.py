@@ -291,8 +291,8 @@ would reach no handler. Annotation therefore writes the record under the batch's
 Every configuration change is urgent (UC-10 V1, D-372): a change to the organisation's settings,
 the consensus rule, the observation fields, the threat categories or the sensitive species (CE-6,
 D-946). An expert's proposal of a threat category changes none of them, so
-``ThreatCategoryProposal`` has no row. «Borrar el archivo» on a medium (D-956) is urgent too; the
-task that builds it adds its record type here."""
+``ThreatCategoryProposal`` has no row. «Borrar el archivo» on a medium (D-956) is urgent too, so
+M-ERASE (#1010) adds a row here for the ``CardMedium`` record of an erased file."""
 
 
 class UrgentActs(ActListener):

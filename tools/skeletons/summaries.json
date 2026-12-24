@@ -827,9 +827,9 @@
   "Records that a backup place is lost or has failed.",
   "The place's copies stop counting as verified."
  ],
- "Records that the annotator skipped or finished the guide, so that list_guide_parts returns an empty list for her.": [
+ "Records that the annotator skipped or finished the guide, so that list_guide_parts gives its parts only to a call from the help.": [
   "Records that the annotator skipped or finished the guide.",
-  "The operation list_guide_parts then returns an empty list for her."
+  "The operation list_guide_parts then gives its parts only to a call from the help."
  ],
  "Records that the coordinator chose to read the messages about a field not yet Final, which takes the field out of her review work.": [
   "Records that the coordinator chose to read the messages about a field not yet Final.",

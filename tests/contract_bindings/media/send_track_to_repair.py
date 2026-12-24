@@ -19,6 +19,7 @@ from tests.contract_bindings.media.repair_scene import (
 )
 from tests.contracts.operations.contract import Call, Clause
 from tests.support.restores import RestoreScene
+from tests.support.waiting_clause import WaitingArguments
 
 TRACK = TrackId(uuid.UUID(int=77))
 """The track of the animal that the view shows, an invented one."""
@@ -32,18 +33,24 @@ class ViewWorld:
         self.scene = scene
 
     def arrange(self, clause: Clause) -> Call:
-        """Break the view, then give the call."""
-        del clause
-        spoil(self.scene, SECOND)
+        """Break the view, or erase it for Q3, then give the call."""
+        waits = clause.identifier == "Q3"
+        if waits:
+            self.scene.set_state(SECOND, FileState.ERASED, "foto antigua")
+        else:
+            spoil(self.scene, SECOND)
         world = self.scene.world
+        arguments = {
+            "member": world.shell.member,
+            "track": TRACK,
+            "medium": self.scene.medium(SECOND),
+            "unsaved_choice": None,
+        }
         return Call(
             world.service,
-            {
-                "member": world.shell.member,
-                "track": TRACK,
-                "medium": self.scene.medium(SECOND),
-                "unsaved_choice": None,
-            },
+            WaitingArguments(arguments, "Q3 of send_track_to_repair", "M-ERASE")
+            if waits
+            else arguments,
         )
 
     def meets(self, precondition: Clause, call: Call) -> bool:

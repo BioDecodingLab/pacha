@@ -145,9 +145,9 @@ _WHILE_STORE_REFUSES: Final[Mapping[str, StoreAct]] = MappingProxyType(
 """The commands that do not need the cloud while the store refuses writes, by operation.
 
 Every other command needs the cloud. ``STORE_ACTS`` joins these rows with those of a silent store.
-Erasing a medium with «Borrar el archivo» is an act of the reserve too, and its task adds its row
-here, since the catalog holds no operation for it yet. The exchange signs a ``RecordBlanking`` by
-itself, so that act has no command and no row.
+Erasing a medium with «Borrar el archivo» is an act of the reserve too, and M-ERASE (#1010) adds
+its row here when it writes the body of ``change_file_state``. The exchange signs a
+``RecordBlanking`` by itself, so that act has no command and no row.
 
 ``RESERVE_RECORDS`` already takes ``BlankingAct``, so only «Borrar el archivo» adds a row there
 too.

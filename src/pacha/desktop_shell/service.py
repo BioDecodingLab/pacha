@@ -457,7 +457,8 @@ class DesktopShell:  # pylint: disable=too-many-instance-attributes  # One per v
         UC-10 E15.1, UC-10 E15.2, UC-10 E16.1, UC-10 E17.2, UC-10 E17.3, UC-10 E18.1, UC-10 E19.2,
         UC-10 E20.1, UC-10 E21.2, UC-10 E22.1, UC-10 E23.1, UC-10 E24.1, UC-10 E25.1, UC-10 E27.1,
         UC-10 E28.1, UC-10 E29.2, UC-16 E7.1, UC-16 E8.1, UC-18 E6.1, UC-19 E5.1, UC-19 E7.1, UC-19
-        E8.2, UC-19 E10.1, UC-47 V1.2, UC-48 E2.1, UC-48 E9.1, UC-48 E10.1, UC-51 V2.2.
+        E8.2, UC-19 E10.1, UC-36 V4.2, UC-37 V3.2, UC-37 E3.1, UC-45 V1.1, UC-47 V1.2, UC-47 E2.1,
+        UC-48 E2.1, UC-48 E9.1, UC-48 E10.1, UC-48 E3.1, UC-51 V2.2.
 
         Args:
             member: A person with this identifier exists in the organisation (UC-10 pre).

@@ -155,7 +155,11 @@ class TrackQueryBinding:
             "list_tracks": by_sequence,
             "get_animal_preview": {**by_sequence, "track": scene.track},
             "get_people_in_sequence": by_sequence,
-            "list_guide_parts": {"annotator": scene.holder, "assignment": scene.assignment},
+            "list_guide_parts": {
+                "annotator": scene.holder,
+                "assignment": scene.assignment,
+                "from_help": False,
+            },
             "list_known_individuals": {**by_sequence, "track": scene.track},
             "list_individual_sightings": {"member": scene.holder, "individual": self.individual},
         }

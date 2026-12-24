@@ -1,6 +1,8 @@
 """The contract tests of get_dataset_export, an operation of Models.
 
-The operation returns the folder that holds the exported files of the dataset version. The generator
+The operation returns the folder that holds the exported files of the dataset version. The copy
+meant for publication has a folder of its own, which drops the file of every medium that shows
+people or carries the mark «no público» and keeps its row, marked. The generator
 tools/contract_tests wrote this file from the operation's design contract, so a change of the
 contract reaches the file only through the generator; a coder's pull request never changes it
 (D-1047, D-1119).
@@ -33,7 +35,10 @@ CONTRACT = Contract(
                 "The result holds the fields that its definition gives: folder, parts, "
                 "media_left_out, dropped_fields."
             ),
-            ocl="datasetVersions[dataset_version].exportedFolder()",
+            ocl=(
+                "if for_publication then datasetVersions[dataset_version].publicationFolder() else "
+                "datasetVersions[dataset_version].exportedFolder() endif"
+            ),
         ),
     ),
 )

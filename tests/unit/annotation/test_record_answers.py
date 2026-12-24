@@ -8,6 +8,7 @@ import datetime as dt
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Final
 
 import pytest
 from hypothesis import given
@@ -19,6 +20,7 @@ from pacha.shared_kernel.dtos import (
     BehaviourSpanView,
     BoxDeletion,
     FrameRef,
+    IndividualAnswer,
     SequenceAnswer,
     TrackAnswer,
 )
@@ -26,6 +28,7 @@ from pacha.shared_kernel.enumerations import (
     AssignmentKind,
     DeletionReach,
     FieldReaders,
+    IndividualAnswerKind,
     Role,
 )
 from pacha.shared_kernel.errors import InvalidInputError, UnknownIdentifierError
@@ -40,9 +43,13 @@ from pacha.shared_kernel.identifiers import (
 )
 from pacha.shared_kernel.records import Record, Verdict
 from tests.support.annotation import PartitionWorld
-from tests.support.answers import START, AnswerScene, unseen
+from tests.support.answers import START, AnswerScene, given_value, unseen
 from tests.support.boxes import BoxScene
 from tests.support.records import sample_record
+
+_NOT_IDENTIFIABLE: Final = IndividualAnswer(
+    kind=IndividualAnswerKind.NOT_IDENTIFIABLE, individual=None, views=frozenset()
+)
 
 
 @pytest.fixture
@@ -199,6 +206,45 @@ def test_a_blank_waits_for_its_task(scene: AnswerScene) -> None:
     """A blank answer comes with the task of tracks and boxes, so it is refused, not lost."""
     with pytest.raises(NotImplementedError):
         scene.record(scene.answer().model_copy(update={"blank": True}))
+
+
+def test_an_answer_on_an_individual_waits_for_its_task_and_nothing_is_written(
+    scene: AnswerScene,
+) -> None:
+    """A track that names an individual is refused, so her answer is never lost (UC-02 V15.2).
+
+    The answer leaves the number field blank too, as a screen would that sends the individual
+    apart from the fields. The refusal says what waits, and X5 does not blame the blank field.
+    """
+    (track,) = scene.answer(number=None).track_answers
+    named = track.model_copy(update={"individual": _NOT_IDENTIFIABLE})
+    before = _written(scene)
+
+    with pytest.raises(NotImplementedError, match="individual"):
+        scene.record(scene.answer().model_copy(update={"track_answers": (named,)}))
+
+    assert _written(scene) == before
+
+
+@pytest.mark.parametrize("named", [0, 1], ids=["the first track", "the last track"])
+def test_an_individual_on_one_track_of_two_is_refused_and_nothing_is_written(
+    scene: AnswerScene, named: int
+) -> None:
+    """One track that names an individual refuses the whole save, wherever it stands (UC-02 V15.2).
+
+    Her answers on the other track are complete, so a save that wrote them would lose the
+    individual alone, and nothing on her screen would tell her.
+    """
+    chosen = (scene.chose(scene.values[0]), given_value(scene.number, "1"))
+    answer = scene.answer_tracks({scene.track: chosen, scene.add_track(): chosen})
+    tracks = list(answer.track_answers)
+    tracks[named] = tracks[named].model_copy(update={"individual": _NOT_IDENTIFIABLE})
+    before = _written(scene)
+
+    with pytest.raises(NotImplementedError, match="individual"):
+        scene.record(answer.model_copy(update={"track_answers": tuple(tracks)}))
+
+    assert _written(scene) == before
 
 
 def test_the_assignment_opens_once(scene: AnswerScene) -> None:

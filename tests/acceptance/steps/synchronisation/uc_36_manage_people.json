@@ -407,7 +407,7 @@
       "keyword": "then",
       "text": "PACHA shows the key revoked, signed by Beatriz",
       "realises": [
-        "V4.2"
+        "V4.2:get_connected_device"
       ],
       "operations": [
         {
@@ -415,6 +415,22 @@
           "cqs": "query",
           "module": "synchronisation",
           "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 147,
+      "keyword": "then",
+      "text": "PACHA sends Sara a notice, on the organisation's computer, to disconnect the laptop in «Tu registro»",
+      "realises": [
+        "V4.2:list_notices"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
         }
       ]
     },

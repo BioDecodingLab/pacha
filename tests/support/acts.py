@@ -368,7 +368,7 @@ ACTS: Final[Mapping[str, Act]] = MappingProxyType(
         ),
         "proposes an individual": Act(
             "Individual",
-            ("record_individual_answer", "create_individual"),
+            ("record_individual_answer", "record_sequence_answers", "create_individual"),
             lambda _author: _individual(None).body(),
         ),
         "confirms an individual": Act(

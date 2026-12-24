@@ -46,6 +46,7 @@ export function ExportAction({
     const result = await api.call('/models/get_dataset_export', {
       member: reader.member,
       dataset_version: version,
+      for_publication: false,
     });
     if (result.outcome !== CallOutcome.Done) {
       setExported({ kind: 'failed', message: failureText(result) });

@@ -2,10 +2,10 @@
  * The guide of a first sequence: asked once for her assignment, closed for good with
  * close_guide, and shown again from «Atajos» (UC-02 V18).
  *
- * list_guide_parts gives the parts that apply only until she closes the guide, so a later
- * showing takes every part of the screen, without the proposals in a blind batch. It also gives
- * each part a line and a key, which the screen leaves out: the texts of the Figma frames are the
- * ones she reads.
+ * This screen asks list_guide_parts only for the guide of a first sequence, which gives no part
+ * once she has closed it. A later showing therefore takes every part of the screen, without the
+ * proposals in a blind batch. The operation also gives each part a line and a key, which the
+ * screen leaves out: the texts of the Figma frames are the ones she reads.
  */
 
 import { useEffect, useRef, useState } from 'react';
@@ -58,11 +58,15 @@ export function useGuide(
       return;
     }
     asked.current = assignment;
-    void api.call('/annotation/list_guide_parts', { annotator, assignment }).then((result) => {
-      if (result.outcome === CallOutcome.Done && result.answer.length > 0) {
-        setOpen({ parts: result.answer.map((each) => each.part), first: true });
-      }
-    });
+    // The question of a first sequence, which PACHA asks by itself: once she has closed the guide,
+    // the core gives no part unless she asks for the guide from the help.
+    void api
+      .call('/annotation/list_guide_parts', { annotator, assignment, from_help: false })
+      .then((result) => {
+        if (result.outcome === CallOutcome.Done && result.answer.length > 0) {
+          setOpen({ parts: result.answer.map((each) => each.part), first: true });
+        }
+      });
   }, [api, annotator, assignment, showing]);
   return {
     parts: open?.parts,

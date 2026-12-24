@@ -81,8 +81,8 @@ _BACKGROUND: Final = (
 _PEOPLE: Final = {"Alma": COORDINATOR, "Kofi": PRACTITIONER}
 _WAITS: Final = {
     "V5": (
-        "the files of an export, whose writer no task builds yet, and Media's view of the media "
-        "that show people or carry a mark"
+        "the files of an export, which the task MD-VERSION-FILES writes, and Media's view of the "
+        "media that show people or carry a mark"
     ),
     "E8": (
         "the renumbering of a version on arrival and the exchange of the begun record between two "

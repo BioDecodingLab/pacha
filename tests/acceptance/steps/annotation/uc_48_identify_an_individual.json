@@ -893,7 +893,7 @@
       "keyword": "then",
       "text": "PACHA says that the field is already Final",
       "realises": [
-        "E3.1"
+        "E3.1:get_field_standing"
       ],
       "operations": [
         {
@@ -969,11 +969,27 @@
       ]
     },
     {
+      "line": 143,
+      "keyword": "then",
+      "text": "PACHA tells Beatriz Lozano, Lorena Castillo, Samuel and the coordinators that the field is Open again, so that they check their answers",
+      "realises": [
+        "E3.1:list_notices"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
       "line": 144,
       "keyword": "then",
       "text": "PACHA shows what the field still needs",
       "realises": [
-        "E3.1"
+        "E3.1:get_field_standing"
       ],
       "operations": [
         {
@@ -1399,6 +1415,22 @@
       ]
     },
     {
+      "line": 199,
+      "keyword": "when",
+      "text": "Valeria Montes chooses, while the batch of Irene Vásquez is open, to have the bear answered from its remaining views, marked incomplete",
+      "realises": [
+        "E8.3:mark_medium_lost"
+      ],
+      "operations": [
+        {
+          "name": "mark_medium_lost",
+          "cqs": "command",
+          "module": "media",
+          "service": "MediaService"
+        }
+      ]
+    },
+    {
       "line": 200,
       "keyword": "then",
       "text": "the bear comes back at the end of the batch with the work of Irene Vásquez",
@@ -1580,7 +1612,37 @@
           "service": "Annotation"
         }
       ]
+    },
+    {
+      "line": 226,
+      "keyword": "then",
+      "text": "Valeria Montes, a coordinator, may count the answer",
+      "realises": [
+        "E10.2:list_late_acts",
+        "E10.2:get_late_acts_effect"
+      ],
+      "operations": [
+        {
+          "name": "list_late_acts",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        },
+        {
+          "name": "get_late_acts_effect",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        }
+      ]
     }
   ],
-  "unrealised": []
+  "unrealised": [
+    {
+      "flow": "E10",
+      "step": "E10.2",
+      "operation": "decide_late_acts",
+      "reason": "The scenario says that Valeria Montes may count the answer, and its last step leaves the field as it is until she does; the scenarios of UC-06 V6 and UC-45 E2 make the decision."
+    }
+  ]
 }

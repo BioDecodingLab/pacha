@@ -347,7 +347,7 @@
       "keyword": "then",
       "text": "PACHA removes the proposal from the list",
       "realises": [
-        "V3.2"
+        "V3.2:list_threat_category_proposals"
       ],
       "operations": [
         {
@@ -355,6 +355,22 @@
           "cqs": "query",
           "module": "annotation",
           "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 125,
+      "keyword": "then",
+      "text": "PACHA tells Olga",
+      "realises": [
+        "V3.2:list_notices"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
         }
       ]
     },
@@ -551,11 +567,27 @@
       ]
     },
     {
+      "line": 173,
+      "keyword": "then",
+      "text": "PACHA tells Greta on her desktop that the other change reached the cloud first and counts",
+      "realises": [
+        "E3.1:list_notices"
+      ],
+      "operations": [
+        {
+          "name": "list_notices",
+          "cqs": "query",
+          "module": "desktop_shell",
+          "service": "DesktopShell"
+        }
+      ]
+    },
+    {
       "line": 174,
       "keyword": "then",
       "text": "PACHA shows version 8 on the desktop, over which Greta makes her change again",
       "realises": [
-        "E3.1"
+        "E3.1:get_consensus_rule"
       ],
       "operations": [
         {

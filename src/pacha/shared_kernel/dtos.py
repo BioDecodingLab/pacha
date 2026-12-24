@@ -10,8 +10,9 @@ tools/skeletons writes this file from the operations catalog.
 # pylint: disable=too-many-lines  # The generator writes every item of the design here.
 
 import datetime as dt
+from typing import Self
 
-from pydantic import ConfigDict
+from pydantic import ConfigDict, model_validator
 
 from pacha.shared_kernel import enumerations
 from pacha.shared_kernel.enumerations import (
@@ -150,6 +151,7 @@ from pacha.shared_kernel.enumerations import (
     ModelUseRole,
     NoAlphaReason,
     NoProposalsReason,
+    NotCountedReason,
     NothingToTrainOnReason,
     NoticeKind,
     NotReadableBecause,
@@ -5613,6 +5615,27 @@ class LastAnswer(FrozenModel):
     within_notice_days: bool
 
 
+class LateAct(FrozenModel):
+    """Holds one late act, an item of a group of late acts."""
+
+    record: RecordId
+    record_type: str
+    sequence: SequenceId | None
+    field: ObservationFieldId | None
+    arrived_at: dt.datetime
+
+
+class LateActsSummary(FrozenModel):
+    """Holds one group of late acts, an item of what list_late_acts returns."""
+
+    author: PersonId
+    author_name: str
+    batch: BatchCode | None
+    reason: NotCountedReason
+    left: bool
+    acts: tuple[LateAct, ...]
+
+
 class LearnedFields(FrozenModel):
     """Holds one learned fields, an item of what list_learned_fields returns."""
 
@@ -5736,6 +5759,32 @@ class MediaMoveWarning(FrozenModel):
 
     sequences_with_answers: int
     sequences_in_open_batches: int
+
+
+class MediaSelection(FrozenModel):
+    """Names the media of one act by exactly one of a set of media, one card or one deployment.
+
+    A coordinator sends a file, a card or a deployment's media to the recycle bin in one act
+    (UC-10 V7.1). The constructor refuses a selection that names two of the three or none, so no
+    operation has to guess which one she meant (C9 of D-1066). The operation itself refuses an
+    empty set, because only its module knows which media exist.
+    """
+
+    media: frozenset[MediaId] | None
+    card: CardId | None
+    deployment: DeploymentId | None
+
+    @model_validator(mode="after")
+    def _names_exactly_one(self) -> Self:
+        """Refuse a selection that names more than one of its three parts, or none.
+
+        Raises:
+            ValueError: When the selection breaks that rule.
+        """
+        if sum(part is not None for part in (self.media, self.card, self.deployment)) != 1:
+            message = "a selection names a set of media, one card or one deployment, and only one"
+            raise ValueError(message)
+        return self
 
 
 class MediaShortfall(FrozenModel):
@@ -7222,6 +7271,9 @@ class TrackAnswer(FrozenModel):
     track: TrackId
     field_answers: tuple[FieldAnswer, ...]
     behaviour_spans: tuple[BehaviourSpanView, ...]
+    # An earlier version of PACHA kept unsaved answers without this part on her computer, so an
+    # answer without it still reads, as one that names no individual (UC-02 E2, D-1093).
+    individual: IndividualAnswer | None = None
 
 
 class SequenceAnswer(FrozenModel):

@@ -24,7 +24,8 @@
   },
   "V3": {
     "Greta, a coordinator, rejects the proposal with the reason that the national list gives Vulnerable": "V3.1",
-    "PACHA removes the proposal from the list": "V3.2"
+    "PACHA removes the proposal from the list": "V3.2:list_threat_category_proposals",
+    "PACHA tells Olga": "V3.2:list_notices"
   },
   "E1": {
     "PACHA says that the target must lie between 0.51 and 0.995": "E1.1",
@@ -43,7 +44,8 @@
     "at 10:47:05 Greta saves on her laptop version 8, which raises the minimum of agreeing people from 3 to 4": "main.3",
     "at 10:47:20 Greta's desktop, which has not received version 8, saves a change over version 7 that sends a field to the experts after six annotators' answers instead of five": "main.3",
     "version 8 counts": "main.4",
-    "PACHA shows version 8 on the desktop, over which Greta makes her change again": "E3.1"
+    "PACHA tells Greta on her desktop that the other change reached the cloud first and counts": "E3.1:list_notices",
+    "PACHA shows version 8 on the desktop, over which Greta makes her change again": "E3.1:get_consensus_rule"
   },
   "E4": {
     "PACHA warns, without blocking, that annotators alone can no longer make a field Final": "E4.1",

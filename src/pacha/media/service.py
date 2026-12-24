@@ -218,6 +218,7 @@ from pacha.shared_kernel.dtos import (
     MediaMoveResult,
     MediaMoveWarning,
     MediaReference,
+    MediaSelection,
     MediaShortfall,
     MediaSummary,
     MediaTimeBounds,
@@ -543,7 +544,7 @@ def _control_photos(
 
 # pylint: disable-next=too-many-public-methods  # The design gives each method.
 class MediaService:
-    """Runs the 84 operations of the catalog that Media owns.
+    """Runs the 85 operations of the catalog that Media owns.
 
     Each public method is one operation of the operations catalog, with the catalog's signature and
     the design contract in its docstring; the local API gives each operation an address of its own
@@ -669,6 +670,58 @@ class MediaService:
             progress.fail(outcome.failure())
         else:
             progress.finish()
+
+    def change_file_state(
+        self, coordinator: PersonId, media: MediaSelection, state: FileState, reason: str | None
+    ) -> None:
+        """Sends files to the recycle bin, restores them or erases them.
+
+        A coordinator takes a photo or a clip out of use with her reason, one by one or for a whole
+        card or deployment. She may bring it back while it waits in the recycle bin, or delete it
+        for good. Use-case steps: UC-10 V7.1, UC-10 V7.2, UC-10 E3.1.
+
+        Preconditions:
+            P3: The present state of each file allows the change: from available, unverified or
+                unreadable to in the recycle bin or erased, and from in the recycle bin to available
+                or erased. No file becomes retained, since no operation moves a file to the
+                coordinators' folder yet (UC-10 V7.1, UC-10 V7.2, D-956, D-1114).
+            P4: A reason is given when files go to the recycle bin and when a file outside the bin
+                is erased, and a restore takes none (UC-10 V7.1, UC-10 V7.2, D-956, D-1114).
+
+        Postconditions:
+            Q1: For each m of selected: the file takes the new state; a restored file takes back the
+                state it had before the recycle bin. The rest of its record stays (UC-10 V7.2).
+            Q2: For each m of selected: the file keeps the reason she gave, or none. On an erased
+                file, a reason marks an erasure with «Borrar el archivo» (D-956).
+            Q3: For each m of selected: the file records when its state changed (D-371).
+
+        Effects outside PACHA's files:
+            The computer that signed an erasure deletes the file from the cloud store in the
+            exchange that sends the act, once the act has passed the check (UC-10 V7.2, D-896).
+            Every other computer deletes its copy of an erased file at its next synchronisation
+            (UC-10 V7.2, D-956).
+
+        Arrival:
+            The change counts once its record passes the arrival check (D-370).
+
+        Records:
+            CardMedium (D-265, D-580, D-956).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (UC-10
+                V7.1, UC-10 V7.2, D-190).
+            media: The selection names at least one medium, and each medium that it names exists
+                (UC-10 V7.1).
+            state: The state that the files take, which P3 checks.
+            reason: Her reason, such as «solicitud de la persona fotografiada», or None, as P4 asks.
+
+        Raises:
+            shared_kernel.errors.UnknownIdentifierError: The selection names no medium, or one
+                that does not exist, against P2.
+            ValueError: A file's present state does not allow the change, against P3, or the reason
+                is missing or not wanted, against P4.
+        """
+        raise NotImplementedError
 
     def correct_clock(
         self, coordinator: PersonId, card: CardId, control_photo_times: list[ControlPhotoTime]
@@ -3868,19 +3921,25 @@ class MediaService:
         """Marks a medium lost with a reason and decides what happens to its sequence.
 
         No copy of the medium is left anywhere, and the sequence is either annotated from its
-        remaining media or withdrawn. Use-case steps: UC-14 E13.2.
+        remaining media or withdrawn. Use-case steps: UC-14 E13.2, UC-16 E10.2, UC-48 E8.3.
 
         Preconditions:
             P3: The file cannot be restored: it is unverified or unreadable, and no backup place
-                holds a verified copy that counts (UC-14 E13, UC-14 E13.1, D-302).
+                holds a verified copy that counts; or it sits in the recycle bin or is erased (UC-14
+                E13, UC-14 E13.1, D-302, UC-16 E10.2, UC-48 E8.3).
 
         Postconditions:
-            Q1: The medium is lost; its record and metadata stay (UC-14 E13.3; D-302).
-            Q2: The medium keeps the reason she gave.
-            Q3: The medium records when it was marked lost (D-371).
-            Q4: If sequence_decision = #WithdrawFromAnnotation or a_sequence.media->forAll(m |
-                m.fileState = #lost): the sequence leaves annotation when she chose to withdraw it,
-                or when every one of its media is lost (UC-14 E13.2, E13.3; D-302, D-537).
+            Q1: If the file is unverified or unreadable: the medium is lost; its record and metadata
+                stay (UC-14 E13.3; D-302).
+            Q2: If the file is unverified or unreadable: the medium keeps the reason she gave.
+            Q3: If the file is unverified or unreadable: the medium records when it was marked lost
+                (D-371).
+            Q4: If the file is unverified or unreadable: the sequence leaves annotation when she
+                chose to withdraw it, or when every one of its media is lost (UC-14 E13.2, E13.3;
+                D-302, D-537).
+            Q5: If the file is in the recycle bin or erased: the medium keeps its file state, with
+                its reason and its time, and only the decision about its sequence applies (UC-16
+                E10.2, UC-48 E8.3; D-302).
 
         Arrival:
             The mark counts once its record arrives (D-370).
@@ -3899,8 +3958,9 @@ class MediaService:
 
         Raises:
             LookupError: The medium is not recorded, against P2.
-            ValueError: The medium is neither unverified nor unreadable, or a place not lost
-                holds a copy of it that counts, against P3.
+            ValueError: A place not lost holds a copy of the medium that counts, or its file is
+                available, lost or retained, against P3. Q5 waits for the task that writes it, so
+                a medium in the recycle bin or erased is refused too (D-1114).
         """
         with self._own.bound():
             found = restore_rows.find_medium(medium)
@@ -4466,6 +4526,10 @@ class MediaService:
             Q1: For each m of failing: each medium that still fails to open is unreadable, so the
                 sequence is in repair and nobody answers from it (UC-02 E1.2; D-301).
             Q2: For each m of failing: the medium records when it became unreadable (D-371).
+            Q3: For each medium of the sequence in the recycle bin or erased: the act writes the
+                record of the medium with the file state unchanged and the keys act, media and
+                since, so that PACHA sets the sequence aside and tells the coordinator (UC-16 E10.2;
+                D-1114).
 
         Effects outside PACHA's files:
             Keeps on her computer what she had done on the sequence, so that it comes back with her
@@ -4487,8 +4551,8 @@ class MediaService:
             shared_kernel.errors.UnknownIdentifierError: Media's file holds no such sequence,
                 against P2.
             ValueError: No medium of the sequence fails to open or is in the recycle bin or
-                erased, against P4. A medium in the bin or erased writes no record, since the
-                sequence's repair derives only from unreadable media (docs/design/annotation.md).
+                erased, against P4. Q3 waits for the task that writes it, so a medium in the bin or
+                erased writes no record yet (D-1114).
             ConnectionError: The cloud store does not answer, so the file cannot be fetched again.
         """
         with self._own.bound():
@@ -4534,6 +4598,9 @@ class MediaService:
                 to open is unreadable, so the animal waits in repair (UC-48 E7.2; D-301).
             Q2: If a_medium.fileState = #available and not a_medium.opens: the medium records when
                 it became unreadable (D-371).
+            Q3: If the view is in the recycle bin or erased: the act writes the record of the medium
+                with the file state unchanged and the keys act, media and since, so that PACHA sets
+                the animal aside and tells the coordinator (UC-48 E8.3; D-1114).
 
         Effects outside PACHA's files:
             Keeps on her computer the choice made so far for the animal, so that it comes back with
@@ -4557,7 +4624,8 @@ class MediaService:
             shared_kernel.errors.UnknownIdentifierError: Media's file holds no such medium,
                 against P3.
             ValueError: The view neither fails to open nor is in the recycle bin or erased,
-                against P5. A view in the bin or erased writes no record, as for a sequence.
+                against P5. Q3 waits for the task that writes it, so a view in the bin or erased
+                writes no record yet (D-1114).
             ConnectionError: The cloud store does not answer, so the file cannot be fetched again.
         """
         with self._own.bound():

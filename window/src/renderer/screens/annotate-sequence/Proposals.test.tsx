@@ -719,7 +719,9 @@ describe('the guide of a first sequence (UC-02 V18)', () => {
 
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(inputs(api, '/annotation/close_guide')).toEqual([{ annotator: ANNOTATOR }]);
-    expect(inputs(api, '/annotation/list_guide_parts')).toHaveLength(1);
+    const [asked, ...later] = inputs(api, '/annotation/list_guide_parts');
+    expect(asked).toMatchObject({ annotator: ANNOTATOR, from_help: false });
+    expect(later).toEqual([]);
   });
 });
 

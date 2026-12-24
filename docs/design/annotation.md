@@ -4,7 +4,7 @@
 
 ## Overview
 
-Annotation, module BC1, hands out batches of sequences, records the answers of annotators and experts, and derives the state of each field with the consensus rule. The module is an event-sourced domain model with CQRS: every answer is a record, and SQLite read models answer the queries ([D-1050](../decisions.md#technology-of-the-modules)). The consensus vote is a Rust loop, so each rule exists once ([D-1046](../decisions.md#technology-of-the-modules)), and it adds whole millionths of a point, so every computer reaches the same total ([D-1044](../decisions.md#technology-of-the-modules)). The design has two files, BC1a and BC1b, because of the module's size, and this page merges them. The page holds 80 design classes, the services and stores, the path of one command and one query, and 229 operations by use case.
+Annotation, module BC1, hands out batches of sequences, records the answers of annotators and experts, and derives the state of each field with the consensus rule. The module is an event-sourced domain model with CQRS: every answer is a record, and SQLite read models answer the queries ([D-1050](../decisions.md#technology-of-the-modules)). The consensus vote is a Rust loop, so each rule exists once ([D-1046](../decisions.md#technology-of-the-modules)), and it adds whole millionths of a point, so every computer reaches the same total ([D-1044](../decisions.md#technology-of-the-modules)). The design has two files, BC1a and BC1b, because of the module's size, and this page merges them. The page holds 80 design classes, the services and stores, the path of one command and one query, and 230 operations by use case.
 
 [D-1056](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) makes a saved record the event, and [D-1085](../decisions.md#design-points-fixed-before-the-code) and [D-1095](../decisions.md#design-points-fixed-before-the-code) make every computer draw the same random check. [D-1098](../decisions.md#design-points-fixed-before-the-code) gives Annotation's subscriber the default rule and fields of a new organisation. The three partition commands lock a level, create batches and end the lock, and a lock holds until 10 minutes after its holder's computer last answered ([D-904](../decisions.md#phase-2-requirements-september-to-november-2026)). A take writes one assignment record, which counts only if it is among the first that the batch's limit allows ([D-370](../decisions.md#records-and-trust)). The subscriber judges each field again with the consensus rule after every answer, flag and rule version that arrives, so every computer derives the same states ([D-694](../decisions.md#phase-2-requirements-september-to-november-2026)). Beside each field's state, the subscriber keeps the values of a Final field, or the values that the vote puts ahead on a field that is not Final ([D-530](../decisions.md#phase-2-requirements-september-to-november-2026)), so no reader runs the rule again ([D-1046](../decisions.md#technology-of-the-modules)). The rule's cases follow: a species answer counts at its own rank and at every rank above it ([D-293](../decisions.md#phase-2-requirements-september-to-november-2026)), a sensitive species needs experts ([D-741](../decisions.md#consensus-and-review)), a blank has its own weights and the detector's vote ([D-277](../decisions.md#consensus-and-review)), an expert's unknown is a vote ([D-748](../decisions.md#phase-2-requirements-september-to-november-2026)), and the experts of a flag or a sensitive species are waived while the organisation has none ([D-273](../decisions.md#phase-2-requirements-september-to-november-2026)).
 
@@ -493,7 +493,11 @@ The code decides the following points that the design leaves open. The planner m
 | Person or vehicle | An answer shows a person or a vehicle when a value's Camtrap DP term is `human` or `vehicle`. Each medium on which the track has a box gets its own mark, since a mark names one medium. |
 | Ready doubt | A flag without words carries «No lo sé», the Spanish of the dictionary's ready text «I don't know». |
 | Span instants | A span travels as offsets from the sequence's start, and its record keeps instants from the sequence's `captured_at`. |
-| Parts of later tasks | A blank, a camera setup mark and a raised count raise `NotImplementedError`, because their records come with the boxes and tracks. |
+| Parts of later tasks | A blank, a camera setup mark and a raised count raise `NotImplementedError`, because their records come with the boxes and tracks. An answer on the individual of a track raises it too, before the check of the fields left blank. |
+| Individual of a track | `TrackAnswer` names her answer on the individual, and the contract takes its clauses from `record_individual_answer` ([D-1114](../decisions.md#how-the-coding-runs)). The individual belongs to the species that she answers on the same track, and A-INDIVIDUAL-RULE (#1012) writes the clauses. |
+| Individual field of a batch | The contract counts her answer on the individual as the answer to the individual field: `FieldNoLongerAsked` fires when the batch no longer asks that field (UC-02 E15), and `FieldWithoutAnswer` finds the field answered (UC-02 V15.2). A-INDIVIDUAL-RULE (#1012) writes this part of both checks. |
+| Individuals of several tracks in one save | The contract's check for `IndividualOnTwoTracks` leaves out each of her current answers that the same save replaces. She may therefore swap two individuals between two tracks, or move one to another track, in one save (UC-02 V10.3). |
+| Kept answer of an earlier version | An answer that she set aside before this part existed opens with no individual, so an update loses none of her work (UC-02 E2, [D-1093](../decisions.md#design-points-fixed-before-the-code)). |
 | Refused verdict | An answer that the arrival check refuses keeps no reason, since the verdict carries none. |
 | Signatures | `Assignment.open`, `BatchAssignment.complete` and `answer_field` take the trusted time; `answer_field` takes every field answer of one field, `asks_every_field_of` and `leaves_asked_field_blank` take her roles, and `_find_field_of` takes the track. `Answer.create` takes `field_answers`, `comment` and `time_taken` in place of `answer_kind` and `field_answer`, and lacks `named_individual`, `picked_views` and `accepted_proposals`, which `record_individual_answer` and `accept_proposals` add back. |
 | Track of an answer | The class diagram's query `trackId()` is the attribute `Answer.track`, which step 3 of `get_track_answered_with_individual` reads. A method that returns a stored attribute guards no rule (C9 of [D-1066](../decisions.md#rules-of-the-code)). |
@@ -1173,6 +1177,8 @@ The following table gives the points that the code decides beyond the design ([D
 | The species' categories | `get_species_threat` reads the setting of the version in force and the species row's mark, since a `Species` holds no category. It reads the row in the service, where the internal sequence diagram calls `_find_species` and `Species.threat`, because both keep their skeleton bodies. |
 | A proposal's time | The proposal's identifier starts with its record's trusted time, so the list gives that time to the millisecond and runs from the oldest proposal ([D-580](../decisions.md#records-and-trust)). |
 
+`get_late_acts_effect` stands beside `get_rule_preview` and gives the same `RuleEffect`, for answers in place of rule values. The query shows a coordinator which fields would become Final or stop being Final if a group of late acts counted, before she [counts or leaves the group](synchronisation-and-membership.md#how-a-coordinator-counts-or-leaves-the-acts-that-arrived-too-late) ([CE-7](../use-cases/common-exceptions.md#ce-7)). A message casts no vote, so a group of messages gives an empty effect. The arbiter decided the contract on 24 December 2026, reopenable, and S-LATE-ACTS (#1011) writes the body ([D-1114](../decisions.md#how-the-coding-runs)).
+
 ## How an annotator draws boxes and shapes the tracks of a sequence
 
 The box commands of [UC-02](../use-cases/UC-02.md) V1, V7, V9 and V14 are built, with `close_guide` of V18. A box with no track starts a new animal, and every box belongs to her answer on the animal's «Tipo de observación» field, which her first box opens with no value ([D-802](../decisions.md#phase-2-requirements-september-to-november-2026)). Each command checks her assignment first, as the answers do, and each refusal writes nothing. The following table gives the records of each command:
@@ -1549,9 +1555,9 @@ The scenarios of [UC-48](../use-cases/UC-48.md) main, V4, V5, V6, E1, E4, E5 and
 |---|---|
 | V1, V2, V3 | Their step definitions, which no task wrote. |
 | V7 | The task that binds the coordinators' list to the item `FieldNeedingAnotherExpert` of the Desktop shell's `get_pending_work`. |
-| E3 | A way for an annotator to name an individual in her batch, since `record_sequence_answers` names none. Then a Desktop shell reaction that sends the notice of a reopened field, and the task that binds the coordinators' list. |
-| E2, E9, E10 | A reaction of the Desktop shell that sends the notice of an answer that stops counting, or of a time limit that passed. |
-| E8 | The coordinator's choice to have an animal answered from its remaining views, which has no operation. |
+| E3 | The clauses of `record_sequence_answers` on the individual of a track, which A-INDIVIDUAL-RULE (#1012) writes. Then a Desktop shell reaction that sends the notice of a reopened field, and the task that binds the coordinators' list. |
+| E2, E9, E10 | A reaction of the Desktop shell that sends the notice of an answer that stops counting, or of a time limit that passed. E10 also waits for the list of late acts, which S-LATE-ACTS (#1011) builds. |
+| E8 | The clause of `mark_medium_lost` on a medium in «Papelera» or erased, which M-ERASE (#1010) writes ([GF7](media.md#how-a-coordinator-sends-files-to-the-recycle-bin-restores-them-and-erases-them)). |
 
 ## How a coordinator shows the answers of a field on purpose
 
@@ -1717,7 +1723,7 @@ Fifteen queries read an animal's tracks, the guide, the known individuals, an es
 | Spans and individual of a track | `list_tracks` gives the behaviour spans of her current answers as offsets from the sequence's first moment, the earliest first. The query names by its code the individual of her current answer, unless that field is restricted from her, and gives no progress of the following, since nothing keeps that state. |
 | Preview of an animal | `get_animal_preview` gives the boxes that the detector found and no box that a person placed or a model filled. A track that is no track of the sequence answers 404. |
 | People in a sequence | `get_people_in_sequence` counts the person tracks and lists the media whose mark nobody lifted, as `get_people_and_vehicles` does for a review field. |
-| Guide | `list_guide_parts` gives five parts, and four in a blind batch, which hides the proposals. The query gives none once she closed the guide on this computer, and the planner may reopen the lines and the keys ([D-1114](../decisions.md#how-the-coding-runs)). |
+| Guide | `list_guide_parts` gives five parts, and four in a blind batch, which hides the proposals. Once she closed the guide on this computer, the query gives the parts only to a call from the help, with `from_help`, and records nothing (UC-02 V18.1, [D-1114](../decisions.md#how-the-coding-runs)). |
 | Known individuals | The query lists the confirmed individuals of the species of her current answer, and only when the organisation tells that species apart. Those seen at the station of the sequence come first, then the most recently seen ([D-450](../decisions.md#phase-2-requirements-september-to-november-2026)), and a merged or deleted individual stays out. |
 | Last sighting | The last sighting is the capture date of the latest sequence where a track names the individual. An individual with no sighting shows the earliest date and comes last. |
 | Track that a give or a join ended | A track that a give or a join ended is no sighting (UC-02 V7.4). One statement reads the sightings of both queries, so the known individuals and the list of sightings agree. |
@@ -1737,7 +1743,7 @@ Fifteen queries read an animal's tracks, the guide, the known individuals, an es
 
 The people view gains `active_holders`, which lists the active people who hold a role in force, once for each role, in the order of their display names. The local work store gains `guide_closed`, which reads the mark that `mark_guide_closed` keeps. `FieldStates.final_without` judges a field again without some answers and writes nothing.
 
-UC-02 V5 and V13, UC-18 E1, UC-19 E1 to E4, E6 and E8, UC-36 V12 and the second example of UC-11 V5 pass. UC-19 E1 and UC-36 V12 run over one world: `tests/support/people_beside.py` keeps a computer of Synchronisation and membership beside Annotation's world, so `update_person` changes a person for real and the people view follows. UC-02 V18 runs to its last step, where the help shows the guide from the window's own copy. The contract of `list_guide_parts` gives no part once she closed the guide, while UC-02 V18.1 lets her open it again from the help, so the planner decides which one holds ([D-1114](../decisions.md#how-the-coding-runs)).
+UC-02 V5 and V13, UC-18 E1, UC-19 E1 to E4, E6 and E8, UC-36 V12 and the second example of UC-11 V5 pass. UC-19 E1 and UC-36 V12 run over one world: `tests/support/people_beside.py` keeps a computer of Synchronisation and membership beside Annotation's world, so `update_person` changes a person for real and the people view follows. UC-02 V18 runs to its last step, where the help shows the guide. AM-FLOWS (#1009) reads that step and makes the window ask the core for the parts.
 
 The following flows wait, each for the reason that its binding under `tests/scenario_bindings/` gives:
 
@@ -1745,7 +1751,7 @@ The following flows wait, each for the reason that its binding under `tests/scen
 | --- | --- |
 | UC-02 V1, V7, V14 | The filling model of Models and datasets. |
 | UC-02 V8 | `export_package`. |
-| UC-02 V15 | `record_individual_answer`, which refuses one individual on two tracks. |
+| UC-02 V15 | The clauses of `record_sequence_answers` on the individual of a track, which A-INDIVIDUAL-RULE (#1012) writes. |
 | UC-11 V5, first example | The blank answer, which no operation records yet. |
 | UC-18 main | `get_sequence_listing`. |
 | UC-21 E1 | `get_model_only_analysis`. |
@@ -2218,14 +2224,14 @@ sequenceDiagram
 
 ## Operations by use case
 
-The module has 229 operations: 73 commands and 156 queries, 131 of them in BC1a and 98 in BC1b. The following table counts them by use case, and an operation that serves two use cases appears under both:
+The module has 230 operations: 73 commands and 157 queries, 131 of them in BC1a and 99 in BC1b. The following table counts them by use case, and an operation that serves two use cases appears under both:
 
 | Use case | Operations | Commands | Queries | Commands named |
 |---|---|---|---|---|
 | UC-01 Take a batch | 7 | 1 | 6 | `take_batch` |
 | UC-02 Annotate sequence | 33 | 14 | 19 | `accept_proposals`, `clear_proposals`, `close_guide` and 11 more |
-| UC-05 Hand back a batch | 5 | 2 | 3 | `hand_back_assignment`, `hand_back_overdue_assignments` |
-| UC-06 Partition sequences into batches | 24 | 8 | 16 | `abandon_partition`, `accept_partition`, `cancel_batch` and 5 more |
+| UC-05 Hand back a batch | 6 | 2 | 4 | `hand_back_assignment`, `hand_back_overdue_assignments` |
+| UC-06 Partition sequences into batches | 25 | 8 | 17 | `abandon_partition`, `accept_partition`, `cancel_batch` and 5 more |
 | UC-07 Assign batch | 24 | 8 | 16 | `assign_batch`, `cancel_assignment`, `discard_assignment_answers` and 5 more |
 | UC-09 Measure inter-observer agreement | 4 | 1 | 3 | `open_field_disagreements` |
 | UC-11 Export the dataset | 4 | 1 | 3 | `lift_not_public_mark` |
@@ -2241,11 +2247,11 @@ The module has 229 operations: 73 commands and 156 queries, 131 of them in BC1a 
 | UC-37 Configure the consensus rule | 9 | 2 | 7 | `reject_threat_category_proposal`, `update_consensus_rule` |
 | UC-42 Report on assignments | 2 | 0 | 2 | none |
 | UC-43 Manage observation fields | 24 | 11 | 13 | `add_field_values`, `change_field_readers`, `create_observation_field` and 8 more |
-| UC-45 Converse on a sequence | 13 | 4 | 9 | `erase_message_text`, `open_field_messages`, `open_reply` and 1 more |
+| UC-45 Converse on a sequence | 14 | 4 | 10 | `erase_message_text`, `open_field_messages`, `open_reply` and 1 more |
 | UC-47 Calibrate the consensus rule | 17 | 7 | 10 | `accept_calibration`, `decline_calibration`, `open_field_answers` and 4 more |
-| UC-48 Identify an individual | 11 | 3 | 8 | `escalate_fields`, `record_individual_answer`, `set_aside_field` |
+| UC-48 Identify an individual | 12 | 3 | 9 | `escalate_fields`, `record_individual_answer`, `set_aside_field` |
 | UC-49 Manage the catalogue of individuals | 18 | 7 | 11 | `create_characteristic`, `create_individual`, `delete_individual` and 4 more |
 | UC-51 Consult pending work | 1 | 0 | 1 | none |
 | UC-52 Consult sequences | 9 | 2 | 7 | `open_field_answers`, `open_sequence_answers` |
 
-Use case UC-02 holds 33 operations, and UC-06, UC-07 and UC-43 hold 24 each.
+Use case UC-02 holds 33 operations, UC-06 holds 25, and UC-07 and UC-43 hold 24 each.

@@ -637,7 +637,7 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
     def _open_first(self, step: Step) -> None:
         # The first sequence comes with the guide that the screen lists beside it (UC-02 V18.1).
         self._open_next(step)
-        self.guides.shown = self.guides.list_parts()
+        self.guides.shown = self.guides.list_parts(from_help=False)
 
     def _first_time(self, step: Step) -> None:
         # Nora has not closed the guide, so the first sequence brings it (UC-02 V18).

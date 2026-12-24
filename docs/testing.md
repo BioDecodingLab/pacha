@@ -132,16 +132,18 @@ Each operation of the catalog has one contract test, generated from its design c
 
 A test reports pending while its operation's body still only raises `NotImplementedError`, so the suite starts green. Once a task fills the body, every test runs, and a missing contract binding fails the test with the path to write. The binding builds each state in the test's own folder and reads each clause in its formal notation, which the test file holds with every name it uses; the reviewers check the binding against that notation. The binding only arranges and reads: the test itself calls the operation's own function, and it fails when the binding hands it any object other than an instance of the contract's service class. One binding per operation lets the coders of one module work at once without editing the same file. The tests, the binding's interface and the generator stay in protected or shared files, and a coder's pull request changes nothing under `tests/contracts/` without the permission of the coordinator of the coding ([D-1047](decisions.md#rules-of-the-code)).
 
+A built operation may gain a clause whose code belongs to a later task, and then only the tests of that clause report pending. Its binding hands the call `WaitingArguments` of `tests/support/waiting_clause.py`, and the harness still checks each precondition on the state that the binding arranged. The bindings of the three operations of Media arrange an erased file. The binding of `record_sequence_answers` arranges an ordinary answer, so the harness reads P7 and P8, the preconditions on an individual, on an answer that names none. The pending line names the clause and the task, such as «Q5 of mark_medium_lost waits for the task M-ERASE, which writes it» ([D-1114](decisions.md#how-the-coding-runs)). The task that writes the clause replaces `WaitingArguments` with the arguments themselves.
+
 The generator `tools/contract_tests` writes the files of one contracts file and removes the test of an operation that the contracts no longer hold. The generator stops, and writes nothing, when a contract names an operation that the code lacks or when a formal clause or definition names a person ([D-1082](decisions.md#repository-release-and-documents)). An operation that joins the catalog after the foundation, such as `get_storage_client`, gets its test from the same generator, in a task that the coordinator of the coding allows to change `tests/contracts/` ([D-1114](decisions.md#how-the-coding-runs), [D-1119](decisions.md#rules-of-the-code)). The design stays outside the repository, so the command takes its folder: `python -m tools.contract_tests --design <design folder> --module BC1a`, with one `--module` per contracts file. The following table lists the modules whose contract tests exist:
 
 | Contracts file | Folder | Operations | Tests |
 | --- | --- | --- | --- |
-| BC1a, Annotation | `tests/contracts/operations/bc1a/` | 131 | 847 |
-| BC1b, Annotation | `tests/contracts/operations/bc1b/` | 98 | 765 |
-| BC2, Synchronisation and membership | `tests/contracts/operations/bc2/` | 64 | 340 |
+| BC1a, Annotation | `tests/contracts/operations/bc1a/` | 131 | 858 |
+| BC1b, Annotation | `tests/contracts/operations/bc1b/` | 99 | 769 |
+| BC2, Synchronisation and membership | `tests/contracts/operations/bc2/` | 66 | 348 |
 | BC3, Models and datasets | `tests/contracts/operations/bc3/` | 158 | 991 |
 | BC4, Field register | `tests/contracts/operations/bc4/` | 98 | 813 |
-| BC5, Media | `tests/contracts/operations/bc5/` | 84 | 459 |
+| BC5, Media | `tests/contracts/operations/bc5/` | 85 | 470 |
 | BC6, Publication and analysis | `tests/contracts/operations/bc6/` | 29 | 163 |
 | BC7, Desktop shell | `tests/contracts/operations/bc7/` | 14 | 58 |
 
@@ -241,18 +243,18 @@ The coder of a use case's operations writes its scenario binding, `tests/scenari
 | --- | --- | --- | --- |
 | UC-01 Take a batch | `annotation/uc_01_take_a_batch.feature` | 32, calling 7 operations | `tests/scenario_bindings/annotation/uc_01.py` |
 | UC-02 Annotate sequence | `annotation/uc_02_annotate_sequence.feature` | 123, calling 56 operations | `tests/scenario_bindings/annotation/uc_02.py` |
-| UC-05 Hand back a batch | `annotation/uc_05_hand_back_a_batch.feature` | 35, calling 13 operations | `tests/scenario_bindings/annotation/uc_05.py` |
-| UC-06 Partition sequences into batches | `annotation/uc_06_partition_sequences_into_batches.feature` | 90, calling 29 operations | `tests/scenario_bindings/annotation/uc_06.py` |
+| UC-05 Hand back a batch | `annotation/uc_05_hand_back_a_batch.feature` | 36, calling 15 operations | `tests/scenario_bindings/annotation/uc_05.py` |
+| UC-06 Partition sequences into batches | `annotation/uc_06_partition_sequences_into_batches.feature` | 91, calling 32 operations | `tests/scenario_bindings/annotation/uc_06.py` |
 | UC-07 Assign batch | `annotation/uc_07_assign_batch.feature` | 56, calling 32 operations | `tests/scenario_bindings/annotation/uc_07.py` |
-| UC-08 Generate dataset | `models/uc_08_generate_dataset.feature` | 60, calling 14 operations | `tests/scenario_bindings/models/uc_08.py` |
+| UC-08 Generate dataset | `models/uc_08_generate_dataset.feature` | 61, calling 14 operations | `tests/scenario_bindings/models/uc_08.py` |
 | UC-09 Measure inter-observer agreement | `annotation/uc_09_measure_inter_observer_agreement.feature` | 22, calling 6 operations | `tests/scenario_bindings/annotation/uc_09.py` |
-| UC-10 Synchronise | `synchronisation/uc_10_synchronise.feature` | 124, calling 14 operations | `tests/scenario_bindings/synchronisation/uc_10.py` |
+| UC-10 Synchronise | `synchronisation/uc_10_synchronise.feature` | 127, calling 15 operations | `tests/scenario_bindings/synchronisation/uc_10.py` |
 | UC-11 Export the dataset | `publication/uc_11_export_the_dataset.feature` | 39, calling 15 operations | `tests/scenario_bindings/publication/uc_11.py` |
 | UC-12 Manage cameras | `field_register/uc_12_manage_cameras.feature` | 223, calling 36 operations | `tests/scenario_bindings/field_register/uc_12.py` |
 | UC-13 Manage deployments | `field_register/uc_13_manage_deployments.feature` | 277, calling 52 operations | `tests/scenario_bindings/field_register/uc_13.py` |
 | UC-14 Import media | `media/uc_14_import_media.feature` | 87, calling 44 operations | `tests/scenario_bindings/media/uc_14.py` |
 | UC-15 Back up media | `media/uc_15_back_up_media.feature` | 154, calling 27 operations | `tests/scenario_bindings/media/uc_15.py` |
-| UC-16 Review sequence | `annotation/uc_16_review_sequence.feature` | 60, calling 23 operations | `tests/scenario_bindings/annotation/uc_16.py` |
+| UC-16 Review sequence | `annotation/uc_16_review_sequence.feature` | 61, calling 24 operations | `tests/scenario_bindings/annotation/uc_16.py` |
 | UC-18 Correct a final record | `annotation/uc_18_correct_a_final_record.feature` | 117, calling 16 operations | `tests/scenario_bindings/annotation/uc_18.py` |
 | UC-19 Escalate a sequence | `annotation/uc_19_escalate_a_sequence.feature` | 106, calling 21 operations | `tests/scenario_bindings/annotation/uc_19.py` |
 | UC-20 Prioritise sequences for annotation | `annotation/uc_20_prioritise_sequences_for_annotation.feature` | 76, calling 9 operations | `tests/scenario_bindings/annotation/uc_20.py` |
@@ -271,8 +273,8 @@ The coder of a use case's operations writes its scenario binding, `tests/scenari
 | UC-33 Run inference | `models/uc_33_run_inference.feature` | 55, calling 17 operations | `tests/scenario_bindings/models/uc_33.py` |
 | UC-34 Trigger retraining | `models/uc_34_trigger_retraining.feature` | 17, calling 10 operations | `tests/scenario_bindings/models/uc_34.py` |
 | UC-35 Manage surveys | `field_register/uc_35_manage_surveys.feature` | 45, calling 15 operations | `tests/scenario_bindings/field_register/uc_35.py` |
-| UC-36 Manage people | `synchronisation/uc_36_manage_people.feature` | 82, calling 32 operations | `tests/scenario_bindings/synchronisation/uc_36.py` |
-| UC-37 Configure the consensus rule | `annotation/uc_37_configure_the_consensus_rule.feature` | 38, calling 9 operations | `tests/scenario_bindings/annotation/uc_37.py` |
+| UC-36 Manage people | `synchronisation/uc_36_manage_people.feature` | 83, calling 33 operations | `tests/scenario_bindings/synchronisation/uc_36.py` |
+| UC-37 Configure the consensus rule | `annotation/uc_37_configure_the_consensus_rule.feature` | 40, calling 10 operations | `tests/scenario_bindings/annotation/uc_37.py` |
 | UC-38 Report on dataset versions | `models/uc_38_report_on_dataset_versions.feature` | 6, calling 2 operations | `tests/scenario_bindings/models/uc_38.py` |
 | UC-39 Report on evaluations | `models/uc_39_report_on_evaluations.feature` | 14, calling 7 operations | `tests/scenario_bindings/models/uc_39.py` |
 | UC-40 Report on inference runs | `models/uc_40_report_on_inference_runs.feature` | 9, calling 4 operations | `tests/scenario_bindings/models/uc_40.py` |
@@ -280,10 +282,10 @@ The coder of a use case's operations writes its scenario binding, `tests/scenari
 | UC-42 Report on assignments | `annotation/uc_42_report_on_assignments.feature` | 8, calling 4 operations | `tests/scenario_bindings/annotation/uc_42.py` |
 | UC-43 Manage observation fields | `annotation/uc_43_manage_observation_fields.feature` | 85, calling 26 operations | `tests/scenario_bindings/annotation/uc_43.py` |
 | UC-44 Sign up | `synchronisation/uc_44_sign_up.feature` | 68, calling 21 operations | `tests/scenario_bindings/synchronisation/uc_44.py` |
-| UC-45 Converse on a sequence | `annotation/uc_45_converse_on_a_sequence.feature` | 60, calling 21 operations | `tests/scenario_bindings/annotation/uc_45.py` |
+| UC-45 Converse on a sequence | `annotation/uc_45_converse_on_a_sequence.feature` | 61, calling 24 operations | `tests/scenario_bindings/annotation/uc_45.py` |
 | UC-46 Found the organisation | `synchronisation/uc_46_found_the_organisation.feature` | 66, calling 18 operations | `tests/scenario_bindings/synchronisation/uc_46.py` |
-| UC-47 Calibrate the consensus rule | `annotation/uc_47_calibrate_the_consensus_rule.feature` | 90, calling 21 operations | `tests/scenario_bindings/annotation/uc_47.py` |
-| UC-48 Identify an individual | `annotation/uc_48_identify_an_individual.feature` | 95, calling 25 operations | `tests/scenario_bindings/annotation/uc_48.py` |
+| UC-47 Calibrate the consensus rule | `annotation/uc_47_calibrate_the_consensus_rule.feature` | 91, calling 21 operations | `tests/scenario_bindings/annotation/uc_47.py` |
+| UC-48 Identify an individual | `annotation/uc_48_identify_an_individual.feature` | 98, calling 28 operations | `tests/scenario_bindings/annotation/uc_48.py` |
 | UC-49 Manage the catalogue of individuals | `annotation/uc_49_manage_the_catalogue_of_individuals.feature` | 69, calling 19 operations | `tests/scenario_bindings/annotation/uc_49.py` |
 | UC-50 Follow background work | `desktop_shell/uc_50_follow_background_work.feature` | 73, calling 10 operations | `tests/scenario_bindings/desktop_shell/uc_50.py` |
 | UC-51 Consult pending work | `desktop_shell/uc_51_consult_pending_work.feature` | 56, calling 10 operations | `tests/scenario_bindings/desktop_shell/uc_51.py` |
@@ -387,7 +389,7 @@ The tests under `tests/contracts/` check each boundary that two tasks build apar
 
 | Boundary | File | What fails the test | Pending until | Decisions |
 | --- | --- | --- | --- | --- |
-| Window and local API | `interface/test_local_api_contract.py` | A committed OpenAPI document that differs from a fresh one; a path that the window's types lack; an address named after no operation. An operation without exactly one address, with one method and the operation's name as its `operationId`. | The local API serves its first operation, so the 676 address tests run together. | S1 of [D-1061](decisions.md#phase-4-architecture-and-tactical-design-10-november-2026), [D-1050](decisions.md#technology-of-the-modules) |
+| Window and local API | `interface/test_local_api_contract.py` | A committed OpenAPI document that differs from a fresh one; a path that the window's types lack; an address named after no operation. An operation without exactly one address, with one method and the operation's name as its `operationId`. | The local API serves its first operation, so the 680 address tests run together. | S1 of [D-1061](decisions.md#phase-4-architecture-and-tactical-design-10-november-2026), [D-1050](decisions.md#technology-of-the-modules) |
 | Core and models worker | `worker/test_worker_messages.py` | A job sheet, or an argument or answer of `WorkerPort`, that reads back different from strict JSON. A database library that any module of the worker's package imports, `__main__.py` and imports inside functions included, or that loading those modules brings in. | The package `pacha_worker` exists, for the database test only. | [D-1058](decisions.md#phase-4-architecture-and-tactical-design-10-november-2026), [D-1050](decisions.md#technology-of-the-modules), S3 of [D-1061](decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) |
 | Core and Rust loops | `rust/test_rust_loops_contract.py` | A loop of `rust/pacha_loops.pyi` that takes anything but bytes, numbers and their sequences, or returns anything but a list or tuple of them. A database crate in a lock file or missing from cargo-deny's bans. | Never pending. | [D-1046](decisions.md#technology-of-the-modules) |
 | Modules and shared kernel | `architecture/test_import_contracts.py` | A layers contract other than the local API over the seven independent modules over the kernel, an ignored import, or an import that breaks the contract. | Never pending. | C14 of [D-1066](decisions.md#rules-of-the-code), [D-1038](decisions.md#technology-of-the-modules) |

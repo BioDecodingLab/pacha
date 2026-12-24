@@ -10,10 +10,16 @@
   "V1": {
     "Celia, a coordinator, writes about the count \"Can you look at photo 2? Alba Ferrer asks whether there are two guans or three\" and names Irene": "V1.1:write_message",
     "PACHA shows the message saved and marked for Irene": "main.4",
-    "the message comes first among Irene's unread messages, and PACHA tells her": "V1.1:get_addressee_notice",
+    "the message comes first among Irene's unread messages, and PACHA tells her": [
+      "V1.1:get_addressee_notice",
+      "V1.1:list_notices"
+    ],
     "Celia names Nuria on a second message about the count": "V1.1:write_message",
     "PACHA saves it and tells Celia that Nuria reads it once she has answered the count": "V1.1:get_addressee_notice",
-    "Nuria's notice says the same": "V1.1:get_addressee_notice"
+    "Nuria's notice says the same": [
+      "V1.1:get_addressee_notice",
+      "V1.1:list_notices"
+    ]
   },
   "V2": {
     "Celia, a coordinator, opens the conversation of RIO04_R2-0087": "main.1",
@@ -68,12 +74,19 @@
   },
   "E2": {
     "the connection drops while Celia writes \"do we have the whole clip? I want to see whether another one moves behind\"": "main.3",
-    "PACHA shows the message \"por enviar\"": "E2.1",
+    "PACHA shows the message \"por enviar\"": "E2.1:get_last_message",
     "the connection returns": "UC-10 main.1",
     "Irene, an expert, writes offline at 09:50 about the count of sequence RIO04_R2-0087": "main.3",
     "Celia removes Irene's expert role at 10:00": "UC-36 main-update.1:update_person",
     "Irene's message arrives at 10:20": "UC-10 main.1",
-    "PACHA tells Irene and lists the message for the coordinators": "UC-10 E9.1:list_notices",
+    "PACHA tells Irene and lists the message for the coordinators": [
+      "UC-10 E9.1:list_notices",
+      "E2.1:list_late_acts"
+    ],
+    "Celia counts the message from that list": [
+      "E2.1:get_late_acts_effect",
+      "E2.1:decide_late_acts"
+    ],
     "the message joins the conversation": "main.1"
   },
   "E3": {

@@ -20,6 +20,7 @@ from tests.contract_bindings.media.repair_scene import (
 )
 from tests.contracts.operations.contract import Call, Clause
 from tests.support.restores import RestoreScene
+from tests.support.waiting_clause import WaitingArguments
 
 NO_WORK = UnsavedWork(tracks=(), track_answers=(), chosen_value=None)
 """The work that Nora had done, which names no track and no medium."""
@@ -33,17 +34,23 @@ class RepairWorld:
         self.scene = scene
 
     def arrange(self, clause: Clause) -> Call:
-        """Break the second photo, then give the call."""
-        del clause
-        spoil(self.scene, SECOND)
+        """Break the second photo, or erase it for Q3, then give the call."""
+        waits = clause.identifier == "Q3"
+        if waits:
+            self.scene.set_state(SECOND, FileState.ERASED, "foto antigua")
+        else:
+            spoil(self.scene, SECOND)
         world = self.scene.world
+        arguments = {
+            "member": world.shell.member,
+            "sequence": sequence_of(self.scene, FIRST),
+            "unsaved_work": NO_WORK,
+        }
         return Call(
             world.service,
-            {
-                "member": world.shell.member,
-                "sequence": sequence_of(self.scene, FIRST),
-                "unsaved_work": NO_WORK,
-            },
+            WaitingArguments(arguments, "Q3 of send_sequence_to_repair", "M-ERASE")
+            if waits
+            else arguments,
         )
 
     def meets(self, precondition: Clause, call: Call) -> bool:

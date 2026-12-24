@@ -58,7 +58,10 @@ _WAITING: Final = {
     "V2": "its steps, which no task wrote yet",
     "V3": "its steps, which no task wrote yet",
     "E2": _NO_NOTICE,
-    "E8": "the coordinator's choice to answer from the remaining views, which has no operation",
+    "E8": (
+        "the task M-ERASE, by which mark_medium_lost takes a medium in «Papelera» or erased, so"
+        " that a coordinator has the animal answered from its remaining views"
+    ),
     "E9": _NO_NOTICE,
     "E10": _NO_NOTICE,
 }
@@ -719,11 +722,12 @@ def _compares(flows: IdentifyingFlows, step: Step, found: re.Match[str]) -> None
 )
 def _others_make_it_final(flows: IdentifyingFlows, step: Step, found: re.Match[str]) -> None:
     del flows, found
-    # The step's row asks the annotators' answers of record_sequence_answers, which names no
-    # individual. Later steps wait for a notice and for the coordinators' list too.
+    # The step's row asks the annotators' answers of record_sequence_answers, which refuses an
+    # individual until its task. Later steps wait for a notice and for the coordinators' list too.
     pytest.skip(
-        f"{PENDING} UC-48 flow {step.flow} waits for a way for an annotator to name an individual"
-        f" in her batch, then for {_NO_NOTICE}, and for the task that binds the coordinators' list"
+        f"{PENDING} UC-48 flow {step.flow} waits for the task A-INDIVIDUAL-RULE, which records the"
+        f" individual that an annotator names in her batch, then for {_NO_NOTICE},"
+        " and for the task that binds the coordinators' list"
     )
 
 

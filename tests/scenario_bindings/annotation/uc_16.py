@@ -96,12 +96,10 @@ _WAITING: Final = {
         " keep_partial_answer of task A-KEEP (#627) keeps an annotator's sequence only (UC-02 E2)"
     ),
     "E10": (
-        "send_sequence_to_repair writes no record for a medium in «Papelera» (RP2 in"
+        "send_sequence_to_repair writes no record yet for a medium in «Papelera» (RP14 in"
         " docs/design/media.md), so Annotation sets nothing aside and the shell tells no"
         " coordinator, while UC-16 E10.2 sets the sequence aside in repair and tells her; the"
-        " scenario waits for a record that names a sequence set aside for a medium that is gone,"
-        " which the contract of send_sequence_to_repair does not give: its postconditions cover"
-        " only a medium that fails to open (a design point for the planner)"
+        " task M-ERASE writes that record, which Q3 of the contract gives"
     ),
     "E8": (
         "PACHA hands back an overdue assignment of a batch only, so the escalation of the guan's"

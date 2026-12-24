@@ -10,7 +10,7 @@ that the scenario narrates after it, and the steps that follow only read what ea
 In the last case of E17 someone copies back a file whose answer Greta blanked. The step opens an
 episode of its own, with the field, its restriction and the blanking before the copy.
 
-V7 waits for the task that builds «Borrar el archivo» and the bin «Papelera» (D-956).
+V7 waits for M-ERASE (#1010), which builds «Borrar el archivo» and the bin «Papelera» (D-956).
 """
 
 import datetime as dt

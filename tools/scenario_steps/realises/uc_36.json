@@ -41,7 +41,8 @@
   },
   "V4": {
     "Sara's laptop at home is stolen and Beatriz revokes its key": "V4.1",
-    "PACHA shows the key revoked, signed by Beatriz": "V4.2",
+    "PACHA shows the key revoked, signed by Beatriz": "V4.2:get_connected_device",
+    "PACHA sends Sara a notice, on the organisation's computer, to disconnect the laptop in «Tu registro»": "V4.2:list_notices",
     "3 answers that the stolen laptop signed reach the cloud store after the revocation": "UC-10 main.1",
     "PACHA rejects the 3 answers, and they count for nothing": "UC-10 E18.1:list_refused_acts",
     "Sara disconnects the laptop in «Tu registro»": "V6.3"

@@ -737,7 +737,7 @@
       "keyword": "when",
       "text": "Alma cancels the batch, keeps its answers and gives the reason that it should have been cut by station, not by card",
       "realises": [
-        "V6.1"
+        "V6.1:cancel_batch"
       ],
       "operations": [
         {
@@ -769,7 +769,7 @@
       "keyword": "when",
       "text": "Alma cancels the batch, discards its answers and gives the reason that it showed the proposals of a faulty model",
       "realises": [
-        "V6.1"
+        "V6.1:cancel_batch"
       ],
       "operations": [
         {
@@ -793,6 +793,36 @@
           "cqs": "query",
           "module": "annotation",
           "service": "Annotation"
+        }
+      ]
+    },
+    {
+      "line": 135,
+      "keyword": "when",
+      "text": "coordinator \"Bruna\" later counts the discarded answers",
+      "realises": [
+        "V6.1:list_late_acts",
+        "V6.1:get_late_acts_effect",
+        "V6.1:decide_late_acts"
+      ],
+      "operations": [
+        {
+          "name": "list_late_acts",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        },
+        {
+          "name": "get_late_acts_effect",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
+        },
+        {
+          "name": "decide_late_acts",
+          "cqs": "command",
+          "module": "synchronisation",
+          "service": "Synchronisation"
         }
       ]
     },

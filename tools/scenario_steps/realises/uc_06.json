@@ -39,10 +39,11 @@
     "Alma asks again for review batches of the survey by species group, with every reason": ["main.1", "V5.3"]
   },
   "V6": {
-    "Alma cancels the batch, keeps its answers and gives the reason that it should have been cut by station, not by card": "V6.1",
+    "Alma cancels the batch, keeps its answers and gives the reason that it should have been cut by station, not by card": "V6.1:cancel_batch",
     "the assignment of Nora closes as Cancelled": "V6.2",
-    "Alma cancels the batch, discards its answers and gives the reason that it showed the proposals of a faulty model": "V6.1",
-    "the assignment of Tobias closes as Cancelled": "V6.2"
+    "Alma cancels the batch, discards its answers and gives the reason that it showed the proposals of a faulty model": "V6.1:cancel_batch",
+    "the assignment of Tobias closes as Cancelled": "V6.2",
+    "coordinator \"Bruna\" later counts the discarded answers": ["V6.1:list_late_acts", "V6.1:get_late_acts_effect", "V6.1:decide_late_acts"]
   },
   "V7": {
     "Alma asks for batches of deployment \"KUY09A\" for the first week of March and marks them blind": ["main.1", "main.2"],

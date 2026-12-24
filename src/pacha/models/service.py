@@ -282,6 +282,10 @@ _LINE_NAME_INPUT: Final = "line_name"
 # that a renumbering on arrival never moves them (UC-08 V5.1, D-629).
 EXPORT_FOLDER: Final = "dataset-versions"
 
+# The end of the name of the folder that holds a version's copy meant for publication. The copy
+# lacks files that the version's own export keeps, so the two never share a folder (UC-08 V5.2).
+PUBLICATION_SUFFIX: Final = "-publication"
+
 # Only a Rejected or Superseded model gives up its weights; one in use keeps its file, an untested
 # public model in use included (UC-27 E1, D-851, I-78).
 _STATES_KEEPING_WEIGHTS: Final = frozenset(
@@ -1664,19 +1668,25 @@ class Models:
         raise NotImplementedError
 
     def get_dataset_export(
-        self, member: PersonId, dataset_version: DatasetVersionId
+        self, member: PersonId, dataset_version: DatasetVersionId, *, for_publication: bool
     ) -> ExportedFolder:
-        """Returns the folder that holds the exported files of a dataset version.
+        """Returns the folder that holds the exported files of the dataset version.
 
-        Use-case steps: UC-08 V5.1.
+        The copy meant for publication has a folder of its own, which drops the file of every medium
+        that shows people or carries the mark «no público» and keeps its row, marked.
+
+        Use-case steps: UC-08 V5.1, UC-08 V5.2.
 
         Args:
             member: A person with this identifier exists (UC-08 pre).
             dataset_version: A dataset version with this identifier exists (UC-08 V5.1).
+            for_publication: Whether she asks for the copy meant for publication and not for the
+                version's own export (UC-08 V5.2).
 
         Returns:
             Each field of the result and the data it comes from:
-            folder: the folder the version's files are written to (C16.hash names the version).
+            folder: the folder the version's files are written to (C16.hash names the version); a
+                copy meant for publication has a second folder beside it (UC-08 V5.2).
             parts: the parts written: annotations, detector view, crops, results, metadata,
                 datasheet, statistics, checksums, manifest, split (UC-08 V5.2).
             media_left_out: count of A246 excludedMedia of the version.
@@ -1686,8 +1696,9 @@ class Models:
         version = self._reads.version(dataset_version)
         held = self._ports.versions.held_media(self._reads.held(version.id))
         erased_or_retained = 0 if held.absent is None else held.absent.erased + held.absent.retained
+        suffix = PUBLICATION_SUFFIX if for_publication else ""
         return ExportedFolder(
-            folder=f"{EXPORT_FOLDER}/{version.hash}",
+            folder=f"{EXPORT_FOLDER}/{version.hash}{suffix}",
             parts=frozenset(ExportPart),
             media_left_out=len(version.excluded_media) + erased_or_retained,
             dropped_fields=self._ports.versions.restricted_among(version.fields, version.saved_at),

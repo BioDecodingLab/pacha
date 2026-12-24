@@ -87,7 +87,8 @@
     "both calibrations reach the cloud, cal-4 first": "UC-10 main.1",
     "cal-4 counts": "E2.1:get_counted_calibration",
     "the calibration of Valeria Montes stays in the history marked not counted": "E2.1:get_counted_calibration",
-    "PACHA tells Valeria Montes and shows cal-4, whose values Valeria Montes reviews again": "E2.1"
+    "PACHA tells Valeria Montes and shows cal-4, whose values Valeria Montes reviews again": "E2.1",
+    "PACHA tells Samuel, an annotator whom that calibration had told to check a count, that the calibration did not count": "E2.1:list_notices"
   },
   "E3": {
     "Teresa Ortega saves at 10:50 version 8 of the rule, which sends a field to the experts after six answers instead of five": [

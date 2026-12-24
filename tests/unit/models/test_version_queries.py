@@ -10,7 +10,7 @@ import dataclasses
 import datetime as dt
 import uuid
 from collections.abc import Iterator
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pytest
 
@@ -414,15 +414,33 @@ def test_the_export_leaves_out_only_the_excluded_media_when_nothing_else_is_abse
     with ModelsWorld.open(tmp_path, accepting=True) as world:
         version = generate(world, content=scope(), left_out_media=frozenset({medium_id(1, 0)}))
 
-        folder = world.service.get_dataset_export(PRACTITIONER, version)
+        folder = world.service.get_dataset_export(PRACTITIONER, version, for_publication=False)
 
         assert (folder.media_left_out, folder.dropped_fields) == (1, frozenset())
         assert folder.folder.startswith(f"{EXPORT_FOLDER}/")
 
 
+def test_the_copy_for_publication_has_a_folder_of_its_own_beside_the_versions(
+    tmp_path: Path,
+) -> None:
+    with ModelsWorld.open(tmp_path, accepting=True) as world:
+        version = generate(world, content=scope(), left_out_media=frozenset({medium_id(1, 0)}))
+
+        own = world.service.get_dataset_export(PRACTITIONER, version, for_publication=False)
+        copy = world.service.get_dataset_export(PRACTITIONER, version, for_publication=True)
+
+        assert copy.folder != own.folder
+        assert PurePosixPath(copy.folder).parent == PurePosixPath(own.folder).parent
+        # The copy keeps a row for each medium, so everything but the folder stays the same
+        # (UC-08 V5.2, D-1114).
+        assert copy.model_copy(update={"folder": own.folder}) == own
+
+
 def test_the_export_of_a_version_that_does_not_exist_is_refused(tmp_path: Path) -> None:
     with ModelsWorld.open(tmp_path) as world, pytest.raises(UnknownIdentifierError):
-        world.service.get_dataset_export(PRACTITIONER, DatasetVersionId(uuid.UUID(int=1)))
+        world.service.get_dataset_export(
+            PRACTITIONER, DatasetVersionId(uuid.UUID(int=1)), for_publication=False
+        )
 
 
 def test_the_summary_of_a_line_that_no_version_carries_is_refused(tmp_path: Path) -> None:
@@ -556,12 +574,12 @@ def test_the_export_names_the_version_that_was_asked_for_and_refuses_one_that_wa
             for row in world.rows("SELECT hash FROM dataset_version WHERE id = ?", str(second))
         ]
 
-        folder = world.service.get_dataset_export(PRACTITIONER, second)
+        folder = world.service.get_dataset_export(PRACTITIONER, second, for_publication=False)
         world.service.delete_dataset_version(PRACTITIONER, second)
 
         assert folder.folder.endswith(str(kept))
         with pytest.raises(UnknownIdentifierError):
-            world.service.get_dataset_export(PRACTITIONER, second)
+            world.service.get_dataset_export(PRACTITIONER, second, for_publication=False)
 
 
 def test_a_version_whose_parent_record_has_not_arrived_names_no_parent_and_no_changes(

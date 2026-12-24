@@ -36,6 +36,7 @@ from pacha.shared_kernel.dtos import (
     FolderCheck,
     FoundingDetails,
     FoundingSummary,
+    LateActsSummary,
     OrganisationFound,
     OutboxSummary,
     PeopleListing,
@@ -69,6 +70,7 @@ from pacha.shared_kernel.enumerations import (
     FolderState,
     InterfaceLanguage,
     KeyState,
+    LateActsChoice,
     PersonStatus,
     PlaceKind,
     Role,
@@ -318,7 +320,7 @@ class _ContactMatch:
 
 # pylint: disable-next=too-many-public-methods  # The design gives each method.
 class Synchronisation:
-    """Runs the 64 operations of the catalog that Synchronisation and membership owns.
+    """Runs the 66 operations of the catalog that Synchronisation and membership owns.
 
     Each public method is one operation of the operations catalog, with the catalog's signature and
     the design contract in its docstring; the local API gives each operation an address of its own
@@ -599,6 +601,37 @@ class Synchronisation:
             MembershipRows(connection).put_person_names(
                 admitted.person.id, person.full_name, person.contact
             )
+
+    def decide_late_acts(
+        self, coordinator: PersonId, records: set[RecordId], choice: LateActsChoice
+    ) -> None:
+        """Counts a group of late acts, or leaves it.
+
+        A coordinator decides on one group of the list in one signed act, after PACHA showed her
+        which fields would change state. The acts join the work from then on, or stay out of it.
+        Use-case steps: UC-05 V4.1, UC-06 V6.1, UC-45 E2.1, UC-48 E10.2.
+
+        Postconditions:
+            Q1: For each folder that holds an act of the group: one signed record names the acts and
+                the choice, in the folder that holds the acts (D-955).
+            Q2: If choice = #Count: the acts count from the arrival of the decision, and each module
+                handles them once more without a second effect (C52 of D-1079).
+
+        Arrival:
+            The decision counts once its record passes the arrival check (D-370). A Count stands
+            over a Leave, whichever arrives first.
+
+        Records:
+            LateActsDecision (D-1114, D-265, D-580).
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (CE-7,
+                D-190).
+            records: Each record stands in the list of late acts, so none was refused for a revoked
+                key, a false signature or a missing permission (CE-7, UC-10 E18, UC-10 E23).
+            choice: Whether the acts count from now on or stay out (CE-7).
+        """
+        raise NotImplementedError
 
     def delete_person(self, coordinator: PersonId, person: PersonId) -> None:
         """Deletes a person who holds no records.
@@ -2083,6 +2116,31 @@ class Synchronisation:
             for folder in self._collaborators.storage.folders_shared_with(storage_account)
             if folder.founding_record is not None
         ]
+
+    def list_late_acts(self, coordinator: PersonId) -> list[LateActsSummary]:
+        """Lists, in groups, the acts that do not count and that a coordinator may count.
+
+        Gives a coordinator what arrived too late, and what a coordinator discarded, by author,
+        batch and reason, so that she decides each group in one act. Use-case steps: UC-05 V4.1,
+        UC-06 V6.1, UC-45 E2.1, UC-48 E10.2.
+
+        Args:
+            coordinator: A person with this identifier exists and holds the coordinator role (CE-7,
+                D-190).
+
+        Returns:
+            Each field of the result and the data it comes from:
+            author: the author in each record's envelope (D-580).
+            author_name: her name as the people list shows it.
+            batch: the batch that the acts belong to, empty for acts outside any batch (CE-7).
+            reason: the one reason why the acts of the group do not count (CE-7, D-370).
+            left: true once a coordinator left the acts, and for answers that a coordinator
+                discarded (D-967); acts that arrive after she left a group form a group of their
+                own.
+            acts: the acts in arrival order, each with its record, type, sequence, field and
+                arrival; never an answer's value or a message's text (UC-09 V3).
+        """
+        raise NotImplementedError
 
     def list_organisations_found(
         self, storage_account: StorageAccountId, join_codes: set[str]

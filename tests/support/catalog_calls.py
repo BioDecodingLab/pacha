@@ -30,6 +30,7 @@ from pacha.shared_kernel.enumerations import Role, RoleGrantState
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import PersonId
 from pacha.shared_kernel.services import TrustedClock
+from tests.support.disclosure import SMALLEST_BY_RULE
 from tests.support.module_files import ModuleFiles
 from tests.support.role_grants import grant_row
 from tests.support.synchronisation import InMemoryKeyring
@@ -149,6 +150,8 @@ def _value_of(schema: Mapping[str, object], definitions: Mapping[str, object]) -
     # The smallest value of each kind: no optional value, no item, the first choice.
     if "$ref" in schema:
         name = str(schema["$ref"]).rsplit("/", 1)[1]
+        if name in SMALLEST_BY_RULE:
+            return dict(SMALLEST_BY_RULE[name])
         return _value_of(_mapping(definitions[name]), definitions)
     if "const" in schema or "enum" in schema:
         return schema["const"] if "const" in schema else _items(schema["enum"])[0]

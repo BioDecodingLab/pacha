@@ -275,7 +275,7 @@
       "keyword": "when",
       "text": "the 14 days pass",
       "realises": [
-        "V4.1"
+        "V4.1:hand_back_overdue_assignments"
       ],
       "operations": [
         {
@@ -299,6 +299,29 @@
           "cqs": "command",
           "module": "synchronisation",
           "service": "Synchronisation"
+        }
+      ]
+    },
+    {
+      "line": 86,
+      "keyword": "then",
+      "text": "Alma may count them",
+      "realises": [
+        "V4.1:list_late_acts",
+        "V4.1:get_late_acts_effect"
+      ],
+      "operations": [
+        {
+          "name": "list_late_acts",
+          "cqs": "query",
+          "module": "synchronisation",
+          "service": "Synchronisation"
+        },
+        {
+          "name": "get_late_acts_effect",
+          "cqs": "query",
+          "module": "annotation",
+          "service": "Annotation"
         }
       ]
     },
@@ -633,5 +656,12 @@
       ]
     }
   ],
-  "unrealised": []
+  "unrealised": [
+    {
+      "flow": "V4",
+      "step": "V4.1",
+      "operation": "decide_late_acts",
+      "reason": "The scenario says that Alma may count the 2 answers, and she does not count them; the scenarios of UC-06 V6 and UC-45 E2 make the decision."
+    }
+  ]
 }

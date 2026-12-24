@@ -25,12 +25,19 @@ from pacha.shared_kernel.values import Interval
 from tests.contracts.operations.contract import Call, Clause
 from tests.support.annotation import PartitionWorld
 from tests.support.answers import START, AnswerScene, given_value, unseen
+from tests.support.waiting_clause import WaitingArguments
 
 _DOUBT: Final = "quizá un tapir joven"
 _COMMENT: Final = "la cola parece larga"
 _SPAN: Final = BehaviourSpanView(
     behaviour="", start=dt.timedelta(seconds=1), end=dt.timedelta(seconds=3)
 )
+_ON_THE_INDIVIDUAL: Final = frozenset({"X6", "X7"} | {f"Q{n}" for n in range(26, 33)})
+"""The clauses of record_sequence_answers on the individual that she names, which wait.
+
+X3 and X5 speak of the individual too. Their tests run on her field answers, which the code reads
+today, and A-INDIVIDUAL-RULE tests what the two clauses say of the individual (D-1114).
+"""
 
 
 @dataclass
@@ -94,6 +101,12 @@ class AnswerBinding:
             arguments["partial_answer"] = self.answer
         else:
             arguments["answer"] = self.answer
+            if clause.identifier in _ON_THE_INDIVIDUAL:
+                waiting = f"{clause.identifier} of record_sequence_answers"
+                return Call(
+                    self.world.service,
+                    WaitingArguments(arguments, waiting, "A-INDIVIDUAL-RULE"),
+                )
         return Call(self.world.service, arguments)
 
     def _answer_for(self, identifier: str) -> SequenceAnswer:
@@ -173,6 +186,10 @@ class AnswerBinding:
         if found == "P6":
             # No consistency rule exists before the task of list_rule_violations, so none breaks.
             return True
+        if found in {"P7", "P8"}:
+            # Both speak only of an individual that she names, and no arranged answer names one
+            # until the task of those clauses arranges it.
+            return self._names_no_individual()
         message = f"no binding reads the precondition {found}"
         raise AssertionError(message)
 
@@ -181,6 +198,10 @@ class AnswerBinding:
             "SELECT holder FROM assignment WHERE id = ?", str(self.scene.assignment)
         )
         return rows == [(str(self.scene.holder),)]
+
+    def _names_no_individual(self) -> bool:
+        assert self.answer is not None  # The binding arranged an answer for this operation.
+        return all(track.individual is None for track in self.answer.track_answers)
 
     def _names_what_exists(self) -> bool:
         assert self.answer is not None  # The binding arranged an answer for this operation.

@@ -1,8 +1,8 @@
 """The steps of UC-02 V18: the guide that Nora sees the first time and skips the next.
 
 The guide has one part for each thing the screen shows, in the order of the screen. Nora closes it
-after three parts, and it does not show again (UC-02 V18.1). The window keeps its own copy of the
-guide for the help, because ``list_guide_parts`` gives no part once she closed the guide.
+after three parts, and it does not show again by itself (UC-02 V18.1). From the help she asks for
+it with ``from_help``, which gives the parts again (D-1114).
 """
 
 from typing import TYPE_CHECKING, Final, NoReturn
@@ -41,14 +41,20 @@ class GuideSteps:
     def _scene(self) -> AnswerScene:
         return self._world.scene_now
 
-    def list_parts(self) -> list[GuidePart]:
-        """Ask the guide of Nora's assignment, as the screen does when it opens a sequence.
+    def list_parts(self, *, from_help: bool) -> list[GuidePart]:
+        """Ask the guide of Nora's assignment.
+
+        Args:
+            from_help: True as she opens it from the help, false as the screen asks for it when it
+                opens a sequence.
 
         Returns:
             The parts that the guide shows now.
         """
         scene = self._scene
-        return self._world.world.service.list_guide_parts(scene.holder, scene.assignment)
+        return self._world.world.service.list_guide_parts(
+            scene.holder, scene.assignment, from_help=from_help
+        )
 
     def when(self, step: Step) -> bool:
         """Carry out a When step of V18.
@@ -64,8 +70,7 @@ class GuideSteps:
         if step.text == _SKIP:
             self._world.world.service.close_guide(self._scene.holder)
         else:
-            # The help asks the same list; once she closed the guide it gives none.
-            self.shown = self.list_parts()
+            self.shown = self.list_parts(from_help=True)
         return True
 
     def then(self, step: Step) -> bool | None:
@@ -93,18 +98,17 @@ class GuideSteps:
         return None
 
     def _in_order(self) -> bool:
-        return [each.part for each in self.list_parts()] == list(GuidePartName)
+        return [each.part for each in self.list_parts(from_help=False)] == list(GuidePartName)
 
     def _keyed(self) -> bool:
-        shown = self.list_parts()
+        shown = self.list_parts(from_help=False)
         return bool(shown) and all(each.line and each.key for each in shown)
 
     def _closed(self) -> bool:
-        return self.list_parts() == []
+        return self.list_parts(from_help=False) == []
 
     def _from_the_help(self, step: Step) -> NoReturn:
         pytest.skip(
-            f"{PENDING} UC-02 flow {step.flow}: list_guide_parts gives no part once she closed the"
-            " guide (UC-02 V18.1), so the guide that the help shows comes from the window's own"
-            f" copy, which no operation of the module serves; the list asked was {self.shown!r}"
+            f"{PENDING} UC-02 flow {step.flow}: the task AM-FLOWS reads the guide that the help"
+            f" shows, which list_guide_parts gave as {self.shown!r}"
         )
