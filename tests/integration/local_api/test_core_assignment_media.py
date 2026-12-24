@@ -38,7 +38,6 @@ from pacha.media.assignment_media import AssignmentMedia
 from pacha.media.backup_destination import MEDIA_FOLDER
 from pacha.media.local_copy import brought_photo_path
 from pacha.media.reactions import BROUGHT_BY, REFERENCE_PHOTO
-from pacha.shared_kernel.dtos import SharedFolder
 from pacha.shared_kernel.enumerations import AssignmentState, FileState, PersonStatus, Role
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import ComputerKeyId, MediaId, PersonId
@@ -144,8 +143,7 @@ class _Laptop:
 
     def parts(self) -> PartsOf:
         """Give the core's parts over the drive, with rclone signed in."""
-        folder = SharedFolder(folder=store_path(self.shared), shared_by="")
-        return parts_over_a_drive(self.rclone, folder)
+        return parts_over_a_drive(self.rclone, store_path(self.shared.parent))
 
     @contextmanager
     def pacha(self, parts: PartsOf | None = None) -> Iterator[_Open]:
@@ -370,8 +368,8 @@ class _NoKey:
 def test_before_a_sign_in_a_start_and_an_exchange_fail_nothing_and_download_nothing(
     laptop: _Laptop, caplog: pytest.LogCaptureFixture, *, has_key: bool
 ) -> None:
-    folder = SharedFolder(folder=store_path(laptop.shared), shared_by="")
-    parts = parts_over_a_drive(None, folder, None if has_key else _NoKey())
+    root = store_path(laptop.shared.parent)
+    parts = parts_over_a_drive(None, root, None if has_key else _NoKey())
 
     with caplog.at_level(logging.WARNING), laptop.pacha(parts) as pacha:
         ran = pacha.thread.tick()

@@ -196,8 +196,8 @@ def test_a_file_that_another_key_signed_under_the_founders_name_counts_for_nothi
 @pytest.mark.parametrize(
     "elsewhere",
     [
-        pytest.param({"folder": f"{_ROOT}/coordinators"}, id="the coordinators' folder"),
-        pytest.param({"folder": "Drive/unshared"}, id="a folder whose name ends alike"),
+        pytest.param({"folder": "coordinators"}, id="the coordinators' folder"),
+        pytest.param({"folder": f"{_ROOT}/shared"}, id="a path to the shared folder"),
         pytest.param({"organisation": _OTHER}, id="another organisation"),
         pytest.param({"number": 3}, id="another number"),
         pytest.param({"previous": "0" * 64}, id="another previous file"),
@@ -226,16 +226,6 @@ def test_of_two_files_of_one_number_that_count_the_first_in_path_order_is_taken(
     earlier = write_record_file(founder.next_first_line(), lines, founder.signer)
     founder.cloud.write_file(founder.path_of(2, first_in_order=True), earlier.content)
     _send(founder, _LATER_TEXT)
-
-    assert _read(founder) == _TEXT
-
-
-def test_a_first_line_may_name_the_shared_folder_without_its_path() -> None:
-    founder = _founder()
-    first = founder.next_first_line().model_copy(update={"folder": "shared"})
-    lines = [encode_record(_commitment(founder, _TEXT))]
-    written = write_record_file(first, lines, founder.signer)
-    founder.cloud.write_file(founder.path_of(1), written.content)
 
     assert _read(founder) == _TEXT
 

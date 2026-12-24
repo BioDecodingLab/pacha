@@ -560,6 +560,8 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
         acts: The arrival check of acts that every computer runs; by default every act counts,
             so a test of files needs no membership.
         outgoing: The folder name that each computer packs its files in.
+        reached: The store as a computer reaches it, by the computer's name, for one whose path to
+            the organisation's folder is its own; any other computer reaches ``cloud`` itself.
     """
 
     root: Path
@@ -571,6 +573,7 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
     stack: ExitStack
     acts: ActCheck = field(default_factory=EveryActCounts)
     computers: dict[str, Computer] = field(default_factory=dict)
+    reached: dict[str, CloudStore] = field(default_factory=dict)
 
     def advance(self, minutes: float = 5) -> dt.datetime:
         """Move the trusted clock and the notaries' counter forward together.
@@ -671,7 +674,7 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
             room: The room reading that the exchange watches; None sends every record.
             notices: Where the exchange tells the computer's coordinator of the files that
                 fail the arrival check and of the new keys that wait; None tells no one.
-            kinds: The kind of each folder by its text, which lets the computer remove the
+            kinds: The kind of each folder by its name, which lets the computer remove the
                 misplaced copies that it finds; None removes none.
             bundles: Whether the computer receives past weeks from their weekly bundles and,
                 as a coordinator's, packs them, as the running core does (D-596).
@@ -711,6 +714,7 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
             folder.mkdir(parents=True)
         else:
             shutil.copytree(backup, folder)
+        cloud = self.reached.get(name, self.cloud)
         clock = self.clock if clock is None else clock
         plan = Plan() if plan is None else plan
         signer = signer_for_test() if signer is None else signer
@@ -755,7 +759,7 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
             store=store,
             folders=plan,
             signers=Signers(signer),
-            cloud=self.cloud,
+            cloud=cloud,
             notary=notary,
             clock=clock,
             outgoing=folder / "outgoing",
@@ -777,7 +781,7 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
             )
         incoming = Incoming(
             store=store,
-            cloud=self.cloud,
+            cloud=cloud,
             folders=plan,
             listing=listing,
             keys=(
@@ -792,7 +796,7 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
             acts=self.acts,
             holders=chain,
             coordinators=coordinators,
-            bundles=BundledArrivals(own, self.cloud, clock) if bundles else None,
+            bundles=BundledArrivals(own, cloud, clock) if bundles else None,
             blankings=blankings,
         )
         exchange = Exchange(
@@ -801,7 +805,7 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
             outgoing=outgoing,
             incoming=incoming,
             outbox=outbox,
-            cloud=self.cloud,
+            cloud=cloud,
             folders=plan,
             signers=Signers(signer),
             readers=readers,
@@ -811,7 +815,7 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
             silence=StoreSilence(own, signer.key),
             room=None
             if room is None
-            else RoomWatch(own, room=room.room, folders=plan, clock=clock, notices=room.notices),
+            else RoomWatch(own, room=room.room, clock=clock, notices=room.notices),
             findings=None if notices is None else FileFindings(own, clock=clock, notices=notices),
             new_keys=None
             if notices is None
@@ -820,7 +824,7 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
             if kinds is None
             else CopyRemoval(
                 own=own,
-                cloud=self.cloud,
+                cloud=cloud,
                 kinds=kinds,
                 outbox=outbox,
                 bus=bus,
@@ -832,7 +836,7 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
             else Bundling(
                 BundleServices(
                     own=own,
-                    cloud=self.cloud,
+                    cloud=cloud,
                     hashes=hashes,
                     folders=plan,
                     outbox=outbox,
@@ -870,7 +874,7 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
                 notices=notices,
             ),
             listing=listing,
-            third=None if moves is None else moves.third(own, self.cloud, outbox),
+            third=None if moves is None else moves.third(own, cloud, outbox),
             mover=None if moves is None else moves.mover(own, outbox, RecordMaker(clock, key)),
             blankings=blankings,
             reminder=None
@@ -889,9 +893,7 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
             ),
             erased=None
             if kinds is None
-            else ErasedPersonFiles(
-                own, self.cloud, {kind: text for text, kind in kinds.items()}, clock
-            ),
+            else ErasedPersonFiles(own, cloud, {kind: text for text, kind in kinds.items()}, clock),
         )
         made = Computer(
             name=name,
@@ -907,7 +909,7 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
             service=Synchronisation(
                 own,
                 Collaborators(
-                    storage=RcloneStorageProvider(self.cloud, ()),
+                    storage=RcloneStorageProvider(cloud, ()),
                     secrets=secrets,
                     clock=clock,
                     settings=LocalSettings(FakeInterfaceLocale("en_US")),

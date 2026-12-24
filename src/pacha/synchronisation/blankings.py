@@ -184,7 +184,7 @@ class Blankings:  # pylint: disable=too-many-instance-attributes  # One field pe
         maker: The maker of this computer's records.
         outbox: The outbox, which takes the act.
         bus: The bus, which hands the act to the modules at once (D-577).
-        kinds: The kind of each of the organisation's folders, by the folder's text.
+        kinds: The kind of each of the organisation's folders, by the folder's name.
         fields: Who reads each field, or None on a computer that moves no answer.
         stations: The protected stations, or None on a computer that blanks no position.
     """

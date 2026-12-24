@@ -93,7 +93,7 @@ def misplaced_copies(store: ExchangeStore, kinds: Mapping[str, FolderKind]) -> l
 
     Args:
         store: The exchange's rows, where the arrival check noted each rejected file.
-        kinds: The kind of each folder of the organisation, by the text that the storage gives it.
+        kinds: The kind of each folder of the organisation, by the folder's name.
 
     Returns:
         Each copy in a folder with wider readers than the folder that its first line names, and
@@ -134,8 +134,7 @@ class CopyRemoval:  # pylint: disable=too-many-instance-attributes  # One field 
         Args:
             own: The module's own file, which holds the arrival check's rows and the roles.
             cloud: The cloud store's files, through rclone (D-263).
-            kinds: The kind of each folder of the organisation, by the text that the storage
-                gives it.
+            kinds: The kind of each folder of the organisation, by the folder's name.
             outbox: The records that wait to be sent.
             bus: The event bus, which hands each new record to the modules (D-1056).
             maker: Makes each record with this computer's key.
@@ -246,15 +245,15 @@ class CopyRemoval:  # pylint: disable=too-many-instance-attributes  # One field 
 
 
 def folder_kinds(folders: Mapping[FolderKind, str]) -> Mapping[str, FolderKind]:
-    """Turn the organisation's folders by kind into the kind of each folder's text.
+    """Turn the names of the organisation's folders by kind into the kind of each name.
 
     Args:
-        folders: The text of each folder, by kind.
+        folders: The name of each folder, by kind.
 
     Returns:
-        The kind of each folder, by its text.
+        The kind of each folder, by its name.
     """
-    return MappingProxyType({text: kind for kind, text in folders.items()})
+    return MappingProxyType({name: kind for kind, name in folders.items()})
 
 
 def _paths_by_file(

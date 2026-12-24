@@ -313,7 +313,7 @@ class MisplacedCopyRemovalBody(FrozenModel):
 
     Attributes:
         computer_key: The key of the series that the file belongs to, by its full fingerprint.
-        folder: The folder that the file's first line names, by the text that the storage gives it.
+        folder: The folder that the file's first line names, by its name inside «PACHA · name».
         number: The file's place in that key's series in that folder, from 1.
         found_in: The folder that the copy was removed from.
     """
@@ -352,8 +352,9 @@ class BundleBody(FrozenModel):
 
     Attributes:
         week: The Monday that starts the week whose files the bundle packs, in UTC.
-        folder: The folder whose files the bundle packs, by the text that the storage gives it.
-        path: The bundle's path in the cloud store, inside that folder.
+        folder: The folder whose files the bundle packs, by its name inside «PACHA · name».
+        path: The bundle's path from «PACHA · name», which starts with that folder's name, so
+            every computer finds the bundle under the same path.
         hash: The SHA-256 of the bundle's bytes, in lower-case hexadecimal.
         quick_xor: OneDrive's QuickXorHash of the bundle's bytes, in lower-case hexadecimal.
         sha1: The SHA-1 of the bundle's bytes, in lower-case hexadecimal.
@@ -539,7 +540,8 @@ class UploadFailureBody(FrozenModel):
     """The body of an UploadFailure record: the file that a computer stopped sending (E29).
 
     Attributes:
-        path: The file's path: a medium's inside the media folder, a bundle's in the store.
+        path: The file's path: a medium's inside the media folder, a bundle's from
+            «PACHA · name».
         medium: The medium that failed; None for a weekly bundle.
     """
 

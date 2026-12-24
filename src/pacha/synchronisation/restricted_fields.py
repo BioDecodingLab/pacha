@@ -42,7 +42,7 @@ from pacha.shared_kernel.identifiers import (
 from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.services import FolderRule
 from pacha.shared_kernel.values import ArrivalKey
-from pacha.synchronisation.domain import THIRD_FOLDER
+from pacha.synchronisation.domain import ORGANISATION_FOLDER, THIRD_FOLDER
 from pacha.synchronisation.ports import CloudStore
 
 ANSWER: Final = "Answer"
@@ -400,15 +400,13 @@ class ThirdFolderMaker:
     Attributes:
         own: The module's own file, which keeps the acts that admit experts and specialists.
         fields: Which versions of a field Annotation counts.
-        cloud: The cloud store.
-        root: The path of «PACHA · name» from the store's root, which holds the third folder.
+        cloud: The cloud store, which takes the folders by their names.
         keys: Every key that this computer held.
     """
 
     own: OwnFile
     fields: FieldVersionsSource
     cloud: CloudStore
-    root: str
     keys: KeyMemory
 
     def make(self) -> None:
@@ -429,7 +427,7 @@ class ThirdFolderMaker:
             key = ThirdFolder(connection, self.fields).awaited_key()
         if key is None or not self.keys.remembers_key(key):
             return
-        self.cloud.make_folders(self.root, (THIRD_FOLDER,))
+        self.cloud.make_folders(ORGANISATION_FOLDER, (THIRD_FOLDER,))
         # The mark follows the store's answer, so a folder that the store did not make stays
         # unmarked for the next exchange.
         with self.own.transaction() as connection:

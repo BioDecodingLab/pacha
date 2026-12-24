@@ -63,7 +63,7 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         "bundled_file",
         _BUNDLES,
         (
-            required("path", "TEXT", "the file's path in the cloud store"),
+            required("path", "TEXT", "the file's path from «PACHA · name»"),
             required("record", "TEXT", "RecordId: the Bundle record whose bundle delivered it"),
         ),
         key=("path",),
@@ -245,7 +245,7 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         "listed_item",
         _LISTING,
         (
-            required("folder", "TEXT", "str: the listed folder's path in the store"),
+            required("folder", "TEXT", "str: the listed folder's path from «PACHA · name»"),
             required("item", "TEXT", "StoreItemId: the storage's identifier of the file or folder"),
             required("parent", "TEXT", "StoreItemId: the identifier of the folder that holds it"),
             required("name", "TEXT", "str: its name inside that folder"),
@@ -260,7 +260,7 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         "listing_mark",
         _LISTING,
         (
-            required("folder", "TEXT", "str: the listed folder's path in the store"),
+            required("folder", "TEXT", "str: the listed folder's path from «PACHA · name»"),
             optional(
                 "root", "TEXT", "Optional[StoreItemId]: the folder's identifier; none if missing"
             ),
@@ -303,7 +303,7 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         "received_file",
         _EXCHANGE,
         (
-            required("path", "TEXT", "the file's path in the cloud store"),
+            required("path", "TEXT", "the file's path from «PACHA · name»"),
             optional("file_key", "TEXT", "ComputerKeyId: the key its first line names"),
             optional("folder", "TEXT", "SharedFolder: the folder its first line names"),
             optional("number", "INTEGER", "int: its place in its key's series"),
@@ -431,7 +431,7 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         "unvouched_copy",
         _BLANKING,
         (
-            required("path", "TEXT", "the copy's path in the cloud store"),
+            required("path", "TEXT", "the copy's path from «PACHA · name»"),
             required("seen_at", "TEXT", "DateTime (D-371): when this computer first saw it so"),
         ),
         key=("path",),
@@ -494,7 +494,7 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         "weights_file",
         _WEIGHTS,
         (
-            required("path", "TEXT", "str: the file's path in the cloud store"),
+            required("path", "TEXT", "str: the file's path from «PACHA · name»"),
             required("model", "TEXT", "ModelId"),
             required("size", "INTEGER", "int: the file's size in bytes"),
         ),

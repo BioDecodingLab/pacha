@@ -3,8 +3,9 @@
 The parts follow what this computer knows at each call, because a founding and a sign-up happen
 while the core runs (UC-46 main.1, UC-44 main.1). The following parts make that composition:
 
-- One ``SignedInStore`` serves the founding, the exchange and every later part (D-263, D-583),
-  and it gives Media rclone's names of the organisation's folders.
+- One ``SignedInStore`` serves the founding, the exchange and every later part (D-263, D-583).
+- ``NamedFolderStore`` hands that store to the exchange and to Media by the names of the
+  organisation's folders, which every computer shares (D-581).
 - One ``StoreClock`` asks the three time servers and keeps the computer's error (D-371).
 - This computer's key comes from the secure store before each act (D-580, D-885).
 - The folder of releases lies in the organisation's shared folder, read through the same store
@@ -45,6 +46,7 @@ from pacha.synchronisation.adapters.clock import (
     StoreClock,
     SystemClock,
 )
+from pacha.synchronisation.adapters.named_folder_store import NamedFolderStore
 from pacha.synchronisation.adapters.notaries import NotaryList, Rfc3161StampChecker
 from pacha.synchronisation.adapters.organisation_folder import (
     KeptOrganisationFolder,
@@ -55,10 +57,10 @@ from pacha.synchronisation.adapters.signed_in_store import SignedInStore
 from pacha.synchronisation.adapters.web_accounts import WebAccounts
 from pacha.synchronisation.clock_rule import CheckedClockError, ClockEpisodes
 from pacha.synchronisation.exchange_sources import (
+    ORGANISATION_FOLDERS,
     ExchangeServices,
     NoExtraKeys,
     ThisComputersKey,
-    folders_in,
 )
 from pacha.synchronisation.ports import OrganisationFolderStore
 from pacha.synchronisation.restricted_fields import AnswerFolderRule, FieldReadersSource
@@ -76,7 +78,8 @@ class KeptFolderRule:
         """Read the organisation's folder from the module's file.
 
         Args:
-            kept: The kept path of «PACHA · name».
+            kept: The kept path of «PACHA · name», which tells whether this computer founded or
+                joined.
             fields: The readers of each field, which Annotation's ``FieldView`` gives.
         """
         self._kept = kept
@@ -89,8 +92,7 @@ class KeptFolderRule:
             The shared, the coordinators' and the third folder, or None before this computer
             founded or joined an organisation.
         """
-        root = self._kept.last()
-        return None if root is None else folders_in(root)
+        return None if self._kept.last() is None else ORGANISATION_FOLDERS
 
     def folder_of(self, record: Record) -> SharedFolder:
         """Name the folder of an answer by its field's readers, and of any other record by type.
@@ -153,15 +155,22 @@ def running_parts(outside: OutsideServices, control: RcloneControl | None, folde
         # since only Annotation writes its fields (D-1038, D-1057).
         fields = FieldView(OwnerFile.of(folder, Module.ANNOTATION))
         keys = ThisComputersKey(own, secrets)
+        own_file = OwnerFile.of(folder, Module.SYNCHRONISATION)
+        # The upload of media and the copy of an installer run on threads apart, so the kept path
+        # comes through a read-only connection of its own (D-1057, D-1074).
+        kept_path = functools.partial(kept_folder_in, own_file)
+        # The exchange and Media name a folder alike on every computer, and this one store joins
+        # this computer's path to each name (D-581, UC-10 E22).
+        named = NamedFolderStore(store, storage, kept_path)
         exchange = ExchangeServices(
-            cloud=store,
+            cloud=named,
             # The folders follow the roles in force of this computer's person, which the people
             # view reads from the module's file, opened read-only (D-354, D-955, D-1057).
             folders=RoleFolders(
                 kept,
                 own,
                 fields,
-                PeopleView(OwnerFile.of(folder, Module.SYNCHRONISATION), clock),
+                PeopleView(own_file, clock),
                 keys,
             ),
             # The process builds its one list of notaries here, so the pause of 15 seconds
@@ -172,34 +181,38 @@ def running_parts(outside: OutsideServices, control: RcloneControl | None, folde
             time=clock,
             # The one store also gives its storage's hashes, which check each medium after its
             # upload, and the media go into the kept organisation's folder (D-584, D-227).
-            hashes=store,
+            hashes=named,
             kept=kept,
             # The one store also reads the room of the drive that holds the organisation's folder,
             # from that drive's root as it reads the files, so the reserve works on drive Z: of
             # Windows too (D-891). Task S2-STORE-ITEMS gives a web storage its remote and a shared
             # drive its item limit.
-            room=None if control is None else store,
-            # The storage adapter reads who can open each folder, so the access check runs at
-            # every exchange of a coordinator's computer (UC-10 E10, D-595).
-            sharing=storage,
+            room=None if control is None else named,
+            # The one store also asks the storage adapter who can open each folder, so the access
+            # check runs at every exchange of a coordinator's computer (UC-10 E10, D-595).
+            sharing=named,
             # Each exchange reminds this computer's person of a clock that is off, and a
             # coordinator's computer checks its clock before it witnesses a file marked stamp
             # pending (UC-10 E19.2, D-602).
             clock_error=CheckedClockError(clock, errors),
             # The one store also lists each folder with its files' times, so an exchange finds
             # what changed since its last listing (UC-10 main.2).
-            changes=store,
+            changes=named,
         )
         ports = KernelPorts(None, None, KeptFolderRule(kept, fields), clock, NO_COMPUTER_KEY)
-        # The folder of releases lies in the organisation's folder, so it reads through the one
-        # store too. The kept path comes through a read-only connection of its own, since the
-        # copy of an installer runs on a thread apart (D-1057, D-1074).
-        own_file = OwnerFile.of(folder, Module.SYNCHRONISATION)
-        releases = StoreReleaseFiles(store, functools.partial(kept_folder_in, own_file))
-        # Media calls rclone itself for its cloud store and its backup places, so the one store
-        # also names each folder for rclone, by the sign-in of the call (D-1050, D-263).
         return SignedInParts(
-            ports, exchange, keys, storage, secrets, rclone=store, release_files=releases
+            ports,
+            exchange,
+            keys,
+            storage,
+            secrets,
+            # Media calls rclone itself for its cloud store and its backup places, so the store of
+            # the names also gives rclone's name of each folder, by the sign-in of the call
+            # (D-1050, D-263).
+            rclone=named,
+            # The reader of the folder of releases joins the kept path itself, so it takes the
+            # store of the sign-in (D-1074).
+            release_files=StoreReleaseFiles(store, kept_path),
         )
 
     return parts_of

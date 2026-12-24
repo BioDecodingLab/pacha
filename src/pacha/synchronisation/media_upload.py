@@ -531,7 +531,7 @@ class MediaUpload:  # pylint: disable=too-many-instance-attributes  # One field 
             parts: Media's view, Media's writer of shared copies and the threads of long work.
             cloud: The cloud store's files (D-263).
             hashes: The hashes that the storage computes (D-584).
-            folders: The path of the shared and the coordinators' folder (D-354).
+            folders: The name of each folder of the organisation, by kind (D-354).
             own: The module's own file, which keeps the media found in the store and the task
                 of each card whose upload did not finish.
             work: The list of background work, kept by the Desktop shell (D-1059).

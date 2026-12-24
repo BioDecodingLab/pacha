@@ -9,25 +9,24 @@ import dataclasses
 from pacha.local_api.core import NO_STORE_SIGNED_IN, KernelPorts, PartsOf, SignedInParts
 from pacha.local_api.key_in_force import FixedKey, KeyInForce
 from pacha.local_api.no_record_file_read import NoRecordFileRead
-from pacha.shared_kernel.dtos import SharedFolder
+from pacha.shared_kernel.enumerations import FolderKind
 from pacha.shared_kernel.services import OneFolder
 from pacha.synchronisation.adapters import ADAPTERS as SYNCHRONISATION_ADAPTERS
-from pacha.synchronisation.adapters.network_drives import SystemNetworkDrives
 from pacha.synchronisation.adapters.rclone import RcloneControl, RcloneStorageProvider
-from pacha.synchronisation.adapters.signed_in_store import SignedInStore
-from pacha.synchronisation.exchange_sources import FolderList
+from pacha.synchronisation.exchange_sources import ORGANISATION_FOLDERS, FolderList
 from tests.support.annotation import KEY, SHARED_FOLDER
 from tests.support.clock import START, FakeClock
+from tests.support.mounted_store import over_drives
 
 
 def parts_over_a_drive(
-    control: RcloneControl | None, shared: SharedFolder, keys: KeyInForce | None = None
+    control: RcloneControl | None, root: str, keys: KeyInForce | None = None
 ) -> PartsOf:
     """Give a core's parts over the drives that ``PACHA_NETWORK_DRIVES`` names.
 
     Args:
         control: The control of rclone, or None for a computer that reaches no store.
-        shared: The organisation's shared folder on the drive.
+        root: The path of «PACHA · name» on the drive.
         keys: This computer's key as the core reads it; the tests' fixed key when None.
 
     Returns:
@@ -37,7 +36,8 @@ def parts_over_a_drive(
     def parts_of(_own: object) -> SignedInParts:
         history = NoRecordFileRead()
         ports = KernelPorts(history, history, OneFolder(SHARED_FOLDER), FakeClock(START), KEY)
-        cloud = SignedInStore(control, SystemNetworkDrives())
+        cloud = over_drives(control, root)
+        shared = ORGANISATION_FOLDERS[FolderKind.SHARED_FOLDER]
         exchange = dataclasses.replace(
             NO_STORE_SIGNED_IN, cloud=cloud, folders=FolderList((shared,))
         )

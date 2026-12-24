@@ -4,8 +4,8 @@ Before a founding or a sign-up no record has a folder and the exchange reaches n
 folder is kept, a record of a type that only coordinators read goes to the coordinators' folder,
 any other to the shared folder. ``KeptFolders`` then gives the shared folder alone, while the
 running core exchanges every folder that the person's roles open (``role_folders.RoleFolders``).
-The exchange reads the room of the drive that holds the folder from that drive's root, as the
-store reads its files.
+The exchange names each folder alike on every computer, and it reads the room and the accesses at
+the kept path, from the root of the drive that holds it, as the store reads its files.
 """
 
 import dataclasses
@@ -23,8 +23,10 @@ from pacha.shared_kernel.dtos import SharedFolder
 from pacha.shared_kernel.enumerations import FieldReaders, StorageKind
 from pacha.shared_kernel.identifiers import ObservationFieldId
 from pacha.synchronisation.adapters.key_store import KeyringSecretStore
+from pacha.synchronisation.adapters.network_drives import store_path
 from pacha.synchronisation.adapters.organisation_folder import KeptOrganisationFolder
 from pacha.synchronisation.adapters.rclone import RcloneControl
+from pacha.synchronisation.domain import COORDINATORS_FOLDER, ORGANISATION_FOLDER
 from pacha.synchronisation.exchange_sources import KeptFolders, ThisComputersKey
 from pacha.synchronisation.records import Audience
 from pacha.synchronisation.tables import open_own_file
@@ -38,8 +40,8 @@ from tests.support.synchronisation import (
 )
 
 _ROOT: Final = "mnt/office/Proyectos/PACHA · Invented Cloud Forest Group"
-_SHARED: Final = SharedFolder(folder=f"{_ROOT}/shared", shared_by="")
-_COORDINATORS: Final = SharedFolder(folder=f"{_ROOT}/coordinators", shared_by="")
+_SHARED: Final = SharedFolder(folder="shared", shared_by="")
+_COORDINATORS: Final = SharedFolder(folder="coordinators", shared_by="")
 _NO_FIELDS: Final = FakeFieldReaders()
 
 
@@ -160,12 +162,14 @@ def test_the_exchange_reads_the_room_of_the_folder_from_the_root_of_its_drive(
     control = _RoomControl()
     outside = dataclasses.replace(NO_OUTSIDE, drives=FakeNetworkDrives([drive]))
     with open_own_file(tmp_path) as own:
+        KeptOrganisationFolder(own).keep(folder, StorageKind.NETWORK_DRIVE)
         room = running_parts(outside, control, tmp_path)(own).exchange.room
 
     # Windows reads «/» as the root of the current drive only, so rclone must read the room of
     # drive Z: from «Z:/», or the reserve never holds an answer back there (D-891).
     assert room is not None
-    assert (room.room(folder).free, room.items(folder)) == (2_000, 12)
+    read = (room.room(ORGANISATION_FOLDER).free, room.items(ORGANISATION_FOLDER))
+    assert read == (2_000, 12)
     assert control.asked == [("operations/about", named), ("operations/size", named)]
 
 
@@ -180,10 +184,12 @@ def test_the_exchange_reads_who_can_open_a_folder_from_the_drive_s_own_permissio
         NO_OUTSIDE, drives=FakeNetworkDrives([PurePath(tmp_path / "drive")])
     )
     with open_own_file(tmp_path) as own:
+        kept = store_path(tmp_path / "drive")
+        KeptOrganisationFolder(own).keep(kept, StorageKind.NETWORK_DRIVE)
         sharing = running_parts(outside, None, tmp_path)(own).exchange.sharing
 
     # The access check of every exchange reads the storage that the core hands it, so a folder
     # open to everyone else on the office's drive reaches the check (UC-10 E10, D-812).
     assert sharing is not None
-    found = sharing.accesses_of(str(folder).strip("/"))
+    found = sharing.accesses_of(COORDINATORS_FOLDER)
     assert [access.audience for access in found] == [Audience.ANYONE]

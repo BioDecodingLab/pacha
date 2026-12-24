@@ -29,7 +29,6 @@ from pacha.local_api.changes import ChangeFeed
 from pacha.local_api.core import Core
 from pacha.local_api.core_thread import CoreThread
 from pacha.media.store_check import STORE_CHECK_WORK
-from pacha.shared_kernel.dtos import SharedFolder
 from pacha.shared_kernel.enumerations import FileState, PersonStatus, Role
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import ComputerKeyId, PersonId
@@ -65,10 +64,10 @@ def rclone(tmp_path_factory: pytest.TempPathFactory) -> Iterator[RcloneControl]:
 
 @dataclass(frozen=True)
 class _Store:
-    """The drive, the organisation's shared folder on it and the data folder of the computer."""
+    """The computer's files, the organisation's folder on the drive and the media inside it."""
 
     files: ModuleFiles
-    shared: SharedFolder
+    root: str
     media: Path
 
     def altered(self) -> Path:
@@ -83,8 +82,7 @@ def store(module_files: ModuleFiles, tmp_path: Path, monkeypatch: pytest.MonkeyP
     drive = tmp_path / "office drive"
     monkeypatch.setenv(NETWORK_DRIVES_VARIABLE, str(drive))
     root = drive / "Proyectos" / folder_name_of(_NAME)
-    shared = root / SHARED_FOLDER
-    media = shared / "media"
+    media = root / SHARED_FOLDER / "media"
     for _, path, text in _PHOTOS:
         (media / path).parent.mkdir(parents=True, exist_ok=True)
         (media / path).write_bytes(text.encode())
@@ -109,7 +107,7 @@ def store(module_files: ModuleFiles, tmp_path: Path, monkeypatch: pytest.MonkeyP
             },
         )
         files.arrange(Module.MEDIA, "covered_medium", {"id": medium, "card": _CARD})
-    return _Store(files, SharedFolder(folder=store_path(shared), shared_by=""), media)
+    return _Store(files, store_path(root), media)
 
 
 def _state(medium: str, second: str) -> str:
@@ -188,7 +186,7 @@ def _after_an_exchange(
         control: The control of rclone, or None for a computer that reaches no store.
         meanwhile: What happens after the start and before the core's thread takes the listing.
     """
-    parts = parts_over_a_drive(control, store.shared)
+    parts = parts_over_a_drive(control, store.root)
     with closing(Core.compose(store.files.folder, ChangeFeed(), parts)) as core:
         core.start_after_exchange()
         started = core.apart.runs(STORE_CHECK_WORK)
@@ -294,7 +292,7 @@ def test_a_tick_after_a_completed_exchange_starts_the_check_of_the_composed_core
 ) -> None:
     _person(store.files, Role.COORDINATOR)
     store.altered().write_bytes(b"a photo of a puma from elsewhere")
-    parts = parts_over_a_drive(rclone, store.shared)
+    parts = parts_over_a_drive(rclone, store.root)
     second = str(_PHOTOS[1][0])
     expected = [
         *[(str(medium), _state(str(medium), second)) for medium, _, _ in _PHOTOS],
@@ -322,7 +320,7 @@ def test_the_first_start_after_a_founding_runs_with_the_key_that_the_founding_ma
 ) -> None:
     _person(store.files, Role.COORDINATOR)
     keys = _KeyAfterFounding()
-    parts = parts_over_a_drive(rclone, store.shared, keys)
+    parts = parts_over_a_drive(rclone, store.root, keys)
     with closing(Core.compose(store.files.folder, ChangeFeed(), parts)) as core:
         core.start_after_exchange()
         before = core.apart.runs(STORE_CHECK_WORK)

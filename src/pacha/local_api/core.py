@@ -336,9 +336,10 @@ class SignedInParts:
         ports: The kernel's history, folder rule and clock.
         exchange: The services outside PACHA that the exchange uses (D-583).
         keys: This computer's key at each call (D-580).
-        storage: Synchronisation and membership's storage provider, over the exchange's store.
+        storage: Synchronisation and membership's storage provider, over the store of the sign-in,
+            which takes this computer's own paths.
         secrets: The operating system's secure store (D-885).
-        rclone: Names each path of the store as rclone reaches it; None when no rclone runs.
+        rclone: Gives rclone's name of each folder in «PACHA · name»; None when no rclone runs.
         release_files: The folder of releases over the store; by default none is in reach.
     """
 

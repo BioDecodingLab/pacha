@@ -134,7 +134,7 @@ class CoordinatorDays:
 
     def _shared(self) -> SharedFolder | None:
         for folder in self.folders.written():
-            if folder.folder.rpartition("/")[2] == SHARED_FOLDER:
+            if folder.folder == SHARED_FOLDER:
                 return folder
         return None
 

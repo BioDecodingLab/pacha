@@ -10,10 +10,11 @@ a new sign-in (D-361). A core whose rclone does not start still answers, and its
 backs up an imported card to a folder of the test through the same rclone, and a backup while no
 drive holds the organisation's folder answers 503 (UC-15 main.4, D-591). A second core, with a data
 folder and a secure store of its own, joins the organisation that the first one founded and keeps
-its folder after a restart (UC-44 main.2 to main.4, D-361). The core reminds its person of a clock
-that is off when it opens and at each exchange (UC-10 E19.2). An exchange that finds the drive gone
-makes the core refuse the acts that need the store, and a computer without its key still makes a
-new one (CE-4, UC-10 E12).
+its folder after a restart (UC-44 main.2 to main.4, D-361). It also joins through a path of its
+own to the drive, and both computers then accept each other's files (UC-10 E22). The core reminds
+its person of a clock that is off when it opens and at each exchange (UC-10 E19.2). An exchange
+that finds the drive gone makes the core refuse the acts that need the store, and a computer
+without its key still makes a new one (CE-4, UC-10 E12).
 """
 
 import datetime as dt
@@ -834,6 +835,86 @@ def test_a_person_joins_through_the_folder_that_she_opens_on_a_network_drive(
     assert set(_languages(lias.data)) == {"Marta Q.", "Lia I."}
     lines = _record_lines(world.organisation_folder / SHARED_FOLDER)
     assert len([line for line in lines if "Lia I." in line]) == 1
+
+
+def _file_states(world: _World) -> dict[object, set[object]]:
+    """Give the states of the record files that a computer found, by the key that signed them."""
+    states: dict[object, set[object]] = {}
+    for key, state in _rows(
+        world.data, Module.SYNCHRONISATION, "SELECT file_key, state FROM received_file"
+    ):
+        states.setdefault(key, set()).add(state)
+    return states
+
+
+def _kept_root(world: _World) -> object:
+    """Give the path at which a computer reaches the organisation's folder."""
+    ((root,),) = _rows(world.data, Module.SYNCHRONISATION, "SELECT root FROM organisation_folder")
+    return root
+
+
+def _over_a_mount_of_her_own(computer: _World, mount: Path) -> _World:
+    """Let a computer reach the office's drive at another path than the founder's computer does."""
+    # The link gives the drive a second place in the file system, as on two computers that mount
+    # it at «Z:/» and at «Y:/» (D-812).
+    mount.symlink_to(computer.drive, target_is_directory=True)
+    drives = SystemNetworkDrives({NETWORK_DRIVES_VARIABLE: str(mount)})
+    return replace(
+        computer,
+        drive=mount,
+        place=(mount / "Proyectos").as_posix(),
+        outside=replace(computer.outside, drives=drives),
+    )
+
+
+@pytest.mark.usefixtures("closed_folders")
+def test_two_computers_that_reach_one_drive_at_two_paths_accept_each_other_s_files(
+    world: _World, lias: _World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lias = _over_a_mount_of_her_own(lias, tmp_path / "Lia's drive")
+    replies: list[str] = []
+    with served_core(_LAUNCH, world.data, world.outside) as core:
+        calls = _Calls(core, replies)
+        _found(calls, world.place)
+        founder = _founder(world.data)
+        _synchronise(calls, founder)
+
+    with (
+        _her_own_secure_store(monkeypatch),
+        served_core(_LAUNCH, lias.data, lias.outside) as core,
+    ):
+        calls = _Calls(core, replies)
+        found = calls.act(
+            "/synchronisation/get_organisation_in_folder",
+            {"drive_folder": lias.organisation_folder.as_posix()},
+        )
+        assert isinstance(found, dict)
+        organisation = found["organisation"]
+        request = {"storage_account": None, "request": _sign_up_request(organisation)}
+        calls.act("/synchronisation/sign_up", request)
+        result = calls.act(
+            "/synchronisation/get_sign_up_result",
+            {"storage_account": None, "organisation": organisation},
+        )
+    with served_core(_LAUNCH, world.data, world.outside) as core:
+        calls = _Calls(core, replies)
+        _synchronise(calls, founder)
+        # A new key's files count once a coordinator's computer vouches for it (UC-10 V6.1).
+        keys = {"coordinator_computer": _this_key(world), "computer_key": _this_key(lias)}
+        calls.act("/synchronisation/countersign_key_registration", keys)
+        _synchronise(calls, founder)
+
+    # Her computer accepted the founder's file, so the sign-up has its answer (UC-44 main.4),
+    # and the founder's computer then accepts hers.
+    assert isinstance(result, dict)
+    assert (result["organisation"], result["computer_key"]) == (_NAME, _this_key(lias))
+    assert _file_states(lias)[_this_key(world)] == {"accepted"}
+    assert _file_states(world)[_this_key(lias)] == {"accepted"}
+    # Each computer keeps its own path, and no file that travels holds either (D-581).
+    assert _kept_root(world) != _kept_root(lias)
+    travelled = "\n".join(_record_lines(world.organisation_folder))
+    assert "/Proyectos" not in travelled
+    assert str(tmp_path) not in travelled
 
 
 _COMMITMENT: Final = "Guardo en reserva a las personas que vea en las fotos."

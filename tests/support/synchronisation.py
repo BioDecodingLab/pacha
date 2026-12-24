@@ -118,14 +118,14 @@ class FakeCloudStore(CloudStore):
         Each folder takes one write, so a store set to refuse a write may stop between two.
 
         Args:
-            parent: The path of the folder that holds the new ones.
+            parent: The path of the folder that holds the new ones; empty for the store's root.
             names: The names of the new folders.
 
         Raises:
             CloudStoreError: When the store is set to refuse this write.
         """
         for name in names:
-            path = f"{parent}/{name}"
+            path = f"{parent}/{name}" if parent else name
             self._answer()
             self._take_a_write()
             self._add_folders(path)

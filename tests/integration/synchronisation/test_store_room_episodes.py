@@ -10,6 +10,7 @@ E27.1).
 from pathlib import Path
 
 from pacha.shared_kernel.enumerations import NoticeKind, Role, StoreWrites, SynchronisationTrigger
+from pacha.synchronisation.domain import ORGANISATION_FOLDER
 from pacha.synchronisation.exchange_store import ExchangeOutcome
 from pacha.synchronisation.ports import (
     CloudStoreError,
@@ -308,6 +309,20 @@ def test_a_coordinator_hears_once_of_the_items_that_remain_and_of_the_full_store
 
         assert (NoticeKind.STORE_FULL, None) in notices.listed()
         assert writes_of(greta.folder) is StoreWrites.RESERVE_ONLY
+
+
+def test_the_room_and_the_items_are_those_of_the_whole_organisation_s_folder(
+    tmp_path: Path,
+) -> None:
+    # The items of every folder count towards the storage's limit, those of the coordinators'
+    # folder included, so a count of the shared folder alone would warn too late (D-890).
+    room = FakeRoom(ROOMY, items=1, limit=500_000)
+    with world_in(tmp_path / "world") as world:
+        greta = world.computer("greta", room=RoomWatchParts(room, KeptNotices()))
+
+        greta.synchronise(REQUEST)
+
+    assert room.asked == [ORGANISATION_FOLDER, ORGANISATION_FOLDER]
 
 
 def test_counts_an_hour_apart_list_one_notice_of_the_items_that_remain(tmp_path: Path) -> None:

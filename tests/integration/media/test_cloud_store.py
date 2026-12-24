@@ -24,8 +24,7 @@ from pacha.media.ports import CloudStore
 from pacha.shared_kernel.enumerations import FolderKind
 from pacha.shared_kernel.identifiers import MediaId
 from pacha.synchronisation.adapters.rclone import RcloneControl, RcloneDaemon
-from pacha.synchronisation.adapters.signed_in_store import SignedInStore
-from pacha.synchronisation.exchange_sources import FolderList, folders_in
+from pacha.synchronisation.exchange_sources import ORGANISATION_FOLDERS, FolderList
 from tests.support.backup_places import (
     FakeMediaCloud,
     no_recorded_path,
@@ -33,6 +32,7 @@ from tests.support.backup_places import (
 )
 from tests.support.media import card_file_of
 from tests.support.media_samples import photo
+from tests.support.mounted_store import over_drives
 from tests.support.network_drive import FakeNetworkDrives
 
 SHARED = FolderKind.SHARED_FOLDER
@@ -89,7 +89,8 @@ class _SignedInWorld:
         root = self.folder / "PACHA · Invented Group"
         for name in ("shared", "coordinators"):
             (root / name).mkdir(parents=True)
-        self._folders = FolderList(tuple(folders_in(root.as_posix().strip("/")).values()))
+        self._root = root.as_posix().strip("/")
+        self._folders = FolderList(tuple(ORGANISATION_FOLDERS.values()))
         self.cloud: CloudStore = self._signed_in(self.control)
 
     def card(self, name: str, content: bytes) -> str:
@@ -99,7 +100,7 @@ class _SignedInWorld:
         self.cloud = self._signed_in(silent_rclone_control())
 
     def _signed_in(self, control: RcloneControl) -> CloudStore:
-        store = SignedInStore(control, FakeNetworkDrives([self.folder]))
+        store = over_drives(control, self._root, FakeNetworkDrives([self.folder]))
         return SignedInMediaCloud(store, self._folders, self.recorded.get)
 
 

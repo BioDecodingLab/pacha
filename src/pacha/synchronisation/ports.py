@@ -253,7 +253,9 @@ class CloudStore(Protocol):
     """Reads and writes the files of the organisation's cloud store, which rclone reaches.
 
     rclone is PACHA's single connection to the cloud store (D-263), and only copying is used, so
-    the store needs no other act. A path joins its parts with «/» from the store's root.
+    the store needs no other act. A path joins its parts with «/» from the store's root. The
+    exchange receives a store whose root is «PACHA · name», the organisation's folder, so every
+    computer reaches a file by the same path (``NamedFolderStore``).
     """
 
     def write_file(self, path: str, content: bytes) -> None:
@@ -650,6 +652,8 @@ class OrganisationFolderStore(Protocol):
     The folder «PACHA · name» lies where this computer's person found it at a founding or a
     sign-up. Each computer may reach it by another path, as two computers mount one network
     drive at different folders, so no record carries the place and the module's file keeps it.
+    A record file names its folder inside «PACHA · name», and ``NamedFolderStore`` joins the kept
+    path to that name.
     No record names the storage either, so the file keeps it beside the place.
     """
 

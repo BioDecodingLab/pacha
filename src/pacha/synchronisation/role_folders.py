@@ -55,10 +55,10 @@ class RoleFolders(FolderPlan):
         people: PersonRoles,
         computer: ComputersKey,
     ) -> None:
-        """Read the folders from the kept organisation's folder and the person's roles.
+        """Read the folders from the person's roles, once this computer founded or joined.
 
         Args:
-            kept: The kept path of «PACHA · name».
+            kept: The kept path of «PACHA · name», which tells whether it did.
             own: The module's own file, which keeps the act that makes the third folder.
             fields: Which versions of a field Annotation counts.
             people: Synchronisation's people view, which gives the roles in force (D-1057).
@@ -88,10 +88,9 @@ class RoleFolders(FolderPlan):
             The shared folder, then each other folder that the person's roles in force open and
             that the store holds; none before this computer founded or joined.
         """
-        root = self._kept.last()
-        if root is None:
+        if self._kept.last() is None:
             return ()
-        held = folders_held(self._own, root, self._fields)
+        held = folders_held(self._own, self._fields)
         kinds = folders_of(self._roles()) | {FolderKind.SHARED_FOLDER}
         return tuple(held[kind] for kind in FolderKind if kind in kinds and kind in held)
 

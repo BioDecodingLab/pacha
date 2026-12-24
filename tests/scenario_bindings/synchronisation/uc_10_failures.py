@@ -27,7 +27,7 @@ from tests.acceptance.steps.scenario import Step
 from tests.support.bundles import ReadingStore
 from tests.support.desktop_shell import ShellSetup, shell_in
 from tests.support.exchange_world import SHARED
-from tests.support.founded_upload import ROOT, FoundedUploader, founded_uploader
+from tests.support.founded_upload import FoundedUploader, founded_uploader
 from tests.support.media_upload import FakeMediaFiles, InlineApart, medium_file
 from tests.support.membership import person_of
 from tests.support.notice_audience import FakeAudience
@@ -68,7 +68,7 @@ _EPISODES: "weakref.WeakKeyDictionary[Uc10World, _Episode]" = weakref.WeakKeyDic
 
 
 def _stored(medium: MediumFile) -> str:
-    return f"{ROOT}/{SHARED_FOLDER}/media/{medium.store_path}"
+    return f"{SHARED_FOLDER}/media/{medium.store_path}"
 
 
 def _exchange(episode: _Episode, times: int = 1) -> None:

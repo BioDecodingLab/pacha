@@ -24,13 +24,13 @@ from pacha.shared_kernel.identifiers import CardId
 from pacha.synchronisation.exchange_store import ExchangeOutcome
 from pacha.synchronisation.media_upload import UPLOAD_WORK, UploadedMedia
 from pacha.synchronisation.records import CardUploadBody, read_body
-from tests.support.founded_upload import ROOT, founded_uploader
+from tests.support.founded_upload import founded_uploader
 from tests.support.media_upload import FakeMediaFiles, InlineApart, medium_file
 from tests.support.store_room import RESERVE_LEFT, FakeRoom
 from tests.support.synchronisation import FakeCloudStore
 
 REQUEST: Final = SynchronisationTrigger.REQUEST
-CARD_FOLDER: Final = f"{ROOT}/shared/media/CAM03_R1"
+CARD_FOLDER: Final = "shared/media/CAM03_R1"
 
 
 @dataclass
@@ -114,6 +114,25 @@ def test_an_exchange_of_records_only_leaves_the_card_waiting(tmp_path: Path) -> 
     assert not [path for path in written if path.startswith(CARD_FOLDER)]
     assert uploaded == set()
     assert not card_uploads
+    assert apart.started == 0
+
+
+def test_a_computer_whose_kept_folder_an_update_cleared_uploads_no_card_file(
+    tmp_path: Path,
+) -> None:
+    media, apart = FakeMediaFiles(), InlineApart()
+    _finished_card(media, 2)
+    with founded_uploader(tmp_path, media, apart, _NotingStore()) as founder:
+        person = founder.person()
+        # The names of the folders lead nowhere without the path (S2 of D-1061), so an upload
+        # would only list a failed task at each exchange.
+        founder.kept.forget()
+
+        founder.service.synchronise(person, REQUEST, SynchronisationScope.RECORDS_AND_MEDIA)
+
+        uploaded = UploadedMedia(founder.own).uploaded()
+
+    assert uploaded == set()
     assert apart.started == 0
 
 

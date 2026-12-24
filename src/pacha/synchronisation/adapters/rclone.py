@@ -721,8 +721,8 @@ class RcloneStorageProvider(StorageProviderPort):
 
         Args:
             store: The cloud store's files.
-            folders: The organisation's folders that this computer synchronises, each by the
-                text that the storage gives it (D-354, D-955).
+            folders: The organisation's folders that this computer synchronises, each by its
+                path from the store's root (D-354, D-955).
             organisation_root: The path, from the store's root, of the folder «PACHA · name» that
                 holds the organisation's two folders. A founding on this computer sets it, and the
                 form of a sign-up and the sign-up set it through ``enter_shared_folder``. A person

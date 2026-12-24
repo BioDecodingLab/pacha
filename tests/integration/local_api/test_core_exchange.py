@@ -58,10 +58,10 @@ from pacha.synchronisation.domain import (
     folder_name_of,
 )
 from pacha.synchronisation.exchange_sources import (
+    ORGANISATION_FOLDERS,
     ExchangeServices,
     FolderList,
     KeptFolders,
-    folders_in,
 )
 from pacha.synchronisation.exchange_store import OTHER_FOLDER, ExchangeStore, ReceivedFile
 from pacha.synchronisation.exchange_store import FileState as ReceivedState
@@ -90,7 +90,9 @@ _HEADERS: Final = {"Authorization": f"Bearer {_LAUNCH}"}
 _NAME: Final = "Invented Camera Group"
 _PLACE: Final = "Shared drive"
 _ROOT: Final = f"{_PLACE}/{folder_name_of(_NAME)}"
-_SHARED: Final = SharedFolder(folder=f"{_ROOT}/{SHARED_FOLDER}", shared_by="the founder")
+"""Where the founding writes the organisation's folder. The exchange takes each folder by its name
+and here reaches it from the store's root, since ``running_parts`` alone joins the kept path."""
+_SHARED: Final = SharedFolder(folder=SHARED_FOLDER, shared_by="the founder")
 
 
 @pytest.fixture(scope="module")
@@ -431,7 +433,7 @@ def test_an_exchange_of_records_and_media_uploads_a_finished_card_through_the_co
         noted = "SELECT medium FROM uploaded_medium"
         up = _waits_for(lambda: len(_rows("synchronisation", founded.data, noted)) == len(paths))
 
-    card_folder = founded.remote / _PLACE / folder_name_of(_NAME) / SHARED_FOLDER / "media"
+    card_folder = founded.remote / SHARED_FOLDER / "media"
     sent = sorted(path.relative_to(card_folder).as_posix() for path in card_folder.rglob("*.JPG"))
     assert response.status_code == 204, response.text
     assert up, "the card's files never went up"
@@ -485,23 +487,22 @@ def _copy_into_shared(founded: _Founded) -> tuple["dict[str, JsonValue]", Path]:
     Returns:
         The file that the copy's first line names, as the local API reads it, and the copy.
     """
-    folders = folders_in(_ROOT)
+    coordinators_folder = ORGANISATION_FOLDERS[FolderKind.COORDINATORS_FOLDER]
     olga = founded.world.computer(
         "olga",
-        plan=FolderList((folders[FolderKind.COORDINATORS_FOLDER],)),
+        plan=FolderList((coordinators_folder,)),
         organisation=_organisation(founded.data),
         author=person_of("olga"),
     )
     olga.append(1)
     olga.synchronise()
-    coordinators = founded.remote / _ROOT / COORDINATORS_FOLDER
+    coordinators = founded.remote / COORDINATORS_FOLDER
     (original,) = coordinators.rglob("*.jsonl")
-    copy = founded.remote / _ROOT / SHARED_FOLDER / original.relative_to(coordinators)
+    copy = founded.remote / SHARED_FOLDER / original.relative_to(coordinators)
     copy.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(original, copy)
     founded.world.advance()
-    named = folders[FolderKind.COORDINATORS_FOLDER].folder
-    return {"computer_key": olga.key, "folder": named, "number": 1}, copy
+    return {"computer_key": olga.key, "folder": COORDINATORS_FOLDER, "number": 1}, copy
 
 
 def _waiting_removals(founded: _Founded) -> list[str]:
@@ -520,11 +521,11 @@ def test_a_coordinators_core_removes_a_copy_of_the_coordinators_folder_from_the_
         founded.synchronise()
 
         waiting = _waiting_removals(founded)
-        shared = _sent_types(founded.remote / _ROOT / SHARED_FOLDER)
+        shared = _sent_types(founded.remote / SHARED_FOLDER)
     # The founder coordinates, so her core removes the copy. Its record waits for the folder that
     # only coordinators read, which the core does not exchange yet (UC-10 E22.1, D-970).
     assert not copy.exists()
-    assert waiting == [folders_in(_ROOT)[FolderKind.COORDINATORS_FOLDER].folder]
+    assert waiting == [COORDINATORS_FOLDER]
     assert MISPLACED_COPY_REMOVAL not in shared
 
 
@@ -550,7 +551,7 @@ def test_a_coordinators_core_signs_its_day_and_ends_the_notice_of_a_silence(
 
         founded.synchronise()
 
-        sent = _sent_types(founded.remote / _ROOT / SHARED_FOLDER)
+        sent = _sent_types(founded.remote / SHARED_FOLDER)
         notices = _rows("desktop_shell", founded.data, "SELECT kind FROM notice")
     assert COORDINATOR_DAY not in on_the_first_day
     assert COORDINATOR_DAY in sent
@@ -565,10 +566,11 @@ def test_a_coordinators_core_removes_an_erased_person_file_from_both_folders(
         founded.synchronise()
         other, erased = founded.other("other"), person_of("nadia")
         files = [
-            founded.remote / _ROOT / folder / PEOPLE_FOLDER / f"{erased}.json"
+            founded.remote / folder / PEOPLE_FOLDER / f"{erased}.json"
             for folder in (SHARED_FOLDER, COORDINATORS_FOLDER)
         ]
-        for file in files:
+        another = files[0].with_name(f"{founded.founder}.json")
+        for file in (*files, another):
             file.parent.mkdir(parents=True, exist_ok=True)
             file.write_text("{}")
         for folder in (FolderKind.SHARED_FOLDER, FolderKind.COORDINATORS_FOLDER):
@@ -577,8 +579,7 @@ def test_a_coordinators_core_removes_an_erased_person_file_from_both_folders(
         _send(founded, other)
 
         left = [file for file in files if file.exists()]
-        founders = founded.remote / _ROOT / SHARED_FOLDER / PEOPLE_FOLDER
-        kept = (founders / f"{founded.founder}.json").exists()
+        kept = another.exists()
     assert not left
     assert kept
 

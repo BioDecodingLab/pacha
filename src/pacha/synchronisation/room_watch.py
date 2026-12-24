@@ -23,7 +23,7 @@ from pacha.shared_kernel.identifiers import PersonId
 from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.services import TrustedClock
 from pacha.shared_kernel.values import Fingerprint
-from pacha.synchronisation.exchange_parts import FolderPlan
+from pacha.synchronisation.domain import ORGANISATION_FOLDER
 from pacha.synchronisation.exchange_store import ExchangeOutcome, ExchangeStore
 from pacha.synchronisation.ports import CloudStoreError
 from pacha.synchronisation.records import FILE_STAMPS
@@ -161,12 +161,11 @@ _RESERVE_ONLY_REASON = (
 class RoomWatch:  # pylint: disable=too-many-instance-attributes  # One field per service, and the room this exchange read.
     """Reads the store's room at each exchange, keeps its state and tells the coordinator."""
 
-    def __init__(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One per service the watch reads or writes.
+    def __init__(  # pylint: disable=too-many-arguments  # One per service the watch reads or writes.
         self,
         own: OwnFile,
         *,
         room: StoreRoom | None,
-        folders: FolderPlan,
         clock: TrustedClock,
         notices: StoreNotices | None,
         policy: RoomPolicy | None = None,
@@ -177,7 +176,6 @@ class RoomWatch:  # pylint: disable=too-many-instance-attributes  # One field pe
             own: The module's own file.
             room: The reading of the store's room; None for a store that gives none, whose
                 writes alone tell that it is full.
-            folders: The folders this computer writes, which lie in the organisation's folder.
             clock: The trusted clock (D-371).
             notices: The Desktop shell's notices; None where no shell runs, as in some tests.
             policy: The reserve and the warnings; the provisional ones of RoomPolicy when None.
@@ -185,7 +183,6 @@ class RoomWatch:  # pylint: disable=too-many-instance-attributes  # One field pe
         self._kept = KeptStoreRoom(own)
         self._own = own
         self._room = room
-        self._folders = folders
         self._clock = clock
         self._notices = notices
         self._policy = RoomPolicy() if policy is None else policy
@@ -200,14 +197,13 @@ class RoomWatch:  # pylint: disable=too-many-instance-attributes  # One field pe
         free room and still refuses the writes (D-591).
         """
         self._by_room = None
-        folder = self._organisation_folder()
-        if self._room is None or folder is None:
+        if self._room is None:
             return
         now = self._clock.now()
         last = self._kept.last() or KeptRoom(StoreWrites.ACCEPTED, now)
         try:
-            room = self._room.room(folder)
-            items, counted_at = self._items(self._room, folder, last, now)
+            room = self._room.room(ORGANISATION_FOLDER)
+            items, counted_at = self._items(self._room, last, now)
         except CloudStoreError:
             return
         limit = self._room.item_limit()
@@ -367,17 +363,12 @@ class RoomWatch:  # pylint: disable=too-many-instance-attributes  # One field pe
         return Role.COORDINATOR in MembershipRows(self._own.connection).roles_in_force(member, now)
 
     def _items(
-        self, room: StoreRoom, folder: str, last: KeptRoom, now: dt.datetime
+        self, room: StoreRoom, last: KeptRoom, now: dt.datetime
     ) -> tuple[int | None, dt.datetime | None]:
         limit = room.item_limit()
         if limit is None:
             return None, None
         if not self._policy.count_due(last.counted_at, last.items, limit, now):
             return last.items, last.counted_at
-        return room.items(folder), now
-
-    def _organisation_folder(self) -> str | None:
-        # The written folders lie in the organisation's folder, «PACHA · name» (D-354).
-        for written in self._folders.written():
-            return written.folder.rpartition("/")[0] or written.folder
-        return None
+        # The limit counts the items of every folder, so the count starts at «PACHA · name» (D-890).
+        return room.items(ORGANISATION_FOLDER), now

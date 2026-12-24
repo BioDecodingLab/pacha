@@ -17,7 +17,7 @@ from pacha.local_api.core import folder_rule_of
 from pacha.shared_kernel.enumerations import FieldReaders, FolderKind
 from pacha.shared_kernel.identifiers import ObservationFieldId, ObservationId
 from pacha.shared_kernel.records import Record
-from pacha.synchronisation.exchange_sources import folders_in
+from pacha.synchronisation.exchange_sources import ORGANISATION_FOLDERS
 from pacha.synchronisation.restricted_fields import (
     ANSWER,
     BEHAVIOUR_SPAN,
@@ -30,7 +30,7 @@ from tests.support.synchronisation import FakeFieldReaders
 if TYPE_CHECKING:
     from pacha.shared_kernel.dtos import SharedFolder
 
-_FOLDERS: Final = folders_in("Shared drive/PACHA · Invented Páramo Group")
+_FOLDERS: Final = ORGANISATION_FOLDERS
 _FIELD: Final = ObservationFieldId(uuid.UUID("0190f2a4-7c3e-7d1a-9b2c-3d4e5f607182"))
 _ANSWER: Final = ObservationId(uuid.UUID("0190f2a4-7c3e-7d1a-9b2c-3d4e5f607183"))
 

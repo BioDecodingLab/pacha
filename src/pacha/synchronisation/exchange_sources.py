@@ -42,7 +42,12 @@ from pacha.synchronisation.coordinator_days import CoordinatorDays
 from pacha.synchronisation.domain import COORDINATORS_FOLDER, SHARED_FOLDER, THIRD_FOLDER
 from pacha.synchronisation.erased_person_files import ErasedPersonFiles
 from pacha.synchronisation.exchange import Exchange
-from pacha.synchronisation.exchange_parts import FolderPlan, SigningKeys, ThisComputer
+from pacha.synchronisation.exchange_parts import (
+    FolderPlan,
+    FolderSharing,
+    SigningKeys,
+    ThisComputer,
+)
 from pacha.synchronisation.exchange_store import (
     ExchangeOutcome,
     ExchangeStore,
@@ -65,7 +70,6 @@ from pacha.synchronisation.ports import (
     SecretStore,
     SigningKeyMissingError,
     StampChecker,
-    StorageProviderPort,
     StoreChanges,
     TimeCheck,
     TimeSourceError,
@@ -96,7 +100,7 @@ class FolderList(FolderPlan):
         """Keep the folders.
 
         Args:
-            folders: The folders, each by the text that the storage gives it.
+            folders: The folders, each by its name inside «PACHA · name».
         """
         self._folders = tuple(folders)
 
@@ -117,33 +121,23 @@ class FolderList(FolderPlan):
         return self._folders
 
 
-def folders_in(root: str) -> Mapping[FolderKind, SharedFolder]:
-    """Name the organisation's three folders inside its folder «PACHA · name» (D-354, D-955).
+ORGANISATION_FOLDERS: Final[Mapping[FolderKind, SharedFolder]] = MappingProxyType(
+    {
+        FolderKind.SHARED_FOLDER: SharedFolder(folder=SHARED_FOLDER, shared_by=""),
+        FolderKind.COORDINATORS_FOLDER: SharedFolder(folder=COORDINATORS_FOLDER, shared_by=""),
+        FolderKind.THIRD_FOLDER: SharedFolder(folder=THIRD_FOLDER, shared_by=""),
+    }
+)
+"""The organisation's three folders by kind, each by its name in «PACHA · name» (D-354, D-955).
 
-    A network drive reports nobody who shared a folder, as ``folder_in_place`` reads it, and only
-    the folder's text tells the folders apart. The store holds the third folder only once a field
-    admits experts and specialists, so a reader of the store asks ``folders_held`` instead.
-
-    Args:
-        root: The path of «PACHA · name» from the store's root.
-
-    Returns:
-        The shared folder, the coordinators' folder and the third folder, by kind.
-    """
-    return MappingProxyType(
-        {
-            FolderKind.SHARED_FOLDER: SharedFolder(folder=f"{root}/{SHARED_FOLDER}", shared_by=""),
-            FolderKind.COORDINATORS_FOLDER: SharedFolder(
-                folder=f"{root}/{COORDINATORS_FOLDER}", shared_by=""
-            ),
-            FolderKind.THIRD_FOLDER: SharedFolder(folder=f"{root}/{THIRD_FOLDER}", shared_by=""),
-        }
-    )
+Every computer names a folder alike, whatever path leads it there, so the first line that one
+computer signs matches the place where another finds the file (D-581, UC-10 E22).
+``NamedFolderStore`` joins this computer's path to a name. A network drive reports nobody who shared
+a folder, so ``shared_by`` stays empty. The store holds the third folder only once a field admits
+experts and specialists, so a reader of the store asks ``folders_held`` instead."""
 
 
-def folders_held(
-    own: OwnFile, root: str, fields: FieldVersionsSource
-) -> Mapping[FolderKind, SharedFolder]:
+def folders_held(own: OwnFile, fields: FieldVersionsSource) -> Mapping[FolderKind, SharedFolder]:
     """Name the organisation's folders that the store holds, as far as this computer knows.
 
     Founding makes the shared folder and the coordinators' folder (D-779). The third folder joins
@@ -154,28 +148,28 @@ def folders_held(
 
     Args:
         own: The module's own file, which keeps the acts that admit experts and specialists.
-        root: The path of «PACHA · name» from the store's root.
         fields: Which versions of a field Annotation counts.
 
     Returns:
         The folders by kind, the third folder only once ``ThirdFolder.admitted`` tells of it.
     """
-    folders = folders_in(root)
     if ThirdFolder(own.connection, fields).admitted():
-        return folders
-    return MappingProxyType({k: f for k, f in folders.items() if k is not FolderKind.THIRD_FOLDER})
+        return ORGANISATION_FOLDERS
+    return MappingProxyType(
+        {k: f for k, f in ORGANISATION_FOLDERS.items() if k is not FolderKind.THIRD_FOLDER}
+    )
 
 
 class KeptFolders(FolderPlan):
-    """The folders of the organisation whose folder this computer keeps, read at every call.
+    """The folders of the organisation whose folder this computer keeps, asked at every call.
 
-    A founding or a sign-up keeps the folder while the core runs, so the plan reads it anew. The
-    plan gives the shared folder alone, and a computer of no organisation exchanges none; the
+    A founding or a sign-up keeps the folder while the core runs, so the plan asks anew. The plan
+    gives the shared folder alone, and a computer of no organisation exchanges none; the
     running core reads the folders of each role through ``role_folders.RoleFolders`` (D-354).
     """
 
     def __init__(self, kept: OrganisationFolderStore) -> None:
-        """Read the folders from where the module's file keeps the organisation's folder.
+        """Keep where the module's file tells whether this computer founded or joined.
 
         Args:
             kept: The kept path of «PACHA · name».
@@ -188,8 +182,9 @@ class KeptFolders(FolderPlan):
         Returns:
             The shared folder, or none before this computer founded or joined.
         """
-        root = self._kept.last()
-        return () if root is None else (folders_in(root)[FolderKind.SHARED_FOLDER],)
+        if self._kept.last() is None:
+            return ()
+        return (ORGANISATION_FOLDERS[FolderKind.SHARED_FOLDER],)
 
     def readable(self) -> Sequence[SharedFolder]:
         """List the folders whose record files this computer receives.
@@ -500,9 +495,13 @@ class ExchangeRun(Protocol):
 class ExchangeServices:  # pylint: disable=too-many-instance-attributes  # One field per outside service.
     """The services outside PACHA that the exchange uses, which the core's start-up hands over.
 
+    The exchange names a folder by its name in «PACHA · name» and a file by its path from there, so
+    ``cloud``, ``hashes``, ``room``, ``sharing`` and ``changes`` take those names. In the running
+    core, one ``NamedFolderStore`` serves the five and joins this computer's path to each name.
+
     Attributes:
         cloud: The cloud store's files, through rclone (D-263).
-        folders: The folders that this computer exchanges (D-354).
+        folders: The folders that this computer exchanges, each by its name (D-354).
         notary: The notaries that stamp each sent file (D-597).
         stamps: The check of the stamps of each arriving file (D-370).
         extra_keys: The keys that the module's records do not name, which the chain of trust
@@ -512,8 +511,8 @@ class ExchangeServices:  # pylint: disable=too-many-instance-attributes  # One f
             time that the check kept.
         hashes: The hashes that the storage computes, which check each uploaded medium
             (D-584); None for a core that uploads no media.
-        kept: The kept path of the organisation's folder, where the media go; None for a core
-            that uploads no media.
+        kept: The kept path of the organisation's folder, which tells whether this computer
+            founded or joined; None for a core whose exchange works on the record files alone.
         room: The reading of the store's room and items (D-890, D-891); None for a store that
             gives none, whose writes alone tell that it is full.
         clock_error: The check of this computer's clock against the cloud's, which reminds its
@@ -535,7 +534,7 @@ class ExchangeServices:  # pylint: disable=too-many-instance-attributes  # One f
     hashes: ProviderHashes | None = None
     kept: OrganisationFolderStore | None = None
     room: StoreRoom | None = None
-    sharing: StorageProviderPort | None = None
+    sharing: FolderSharing | None = None
     clock_error: ClockErrorCheck | None = None
     changes: StoreChanges | None = None
 
@@ -690,7 +689,6 @@ class FoundedExchange(ExchangeRun):
             room=RoomWatch(
                 parts.own,
                 room=services.room,
-                folders=services.folders,
                 clock=parts.clock,
                 notices=parts.notices,
             ),
@@ -821,55 +819,60 @@ class FoundedExchange(ExchangeRun):
     def _copy_removal(self, computer: ThisComputer) -> CopyRemoval:
         """Give the removal of misplaced copies over the organisation's folders (D-970).
 
-        A computer whose kept folder is unknown names no folder kind, so it removes no copy.
+        A computer that keeps no folder names no folder kind, so it removes no copy.
         """
         parts = self._parts
-        kept = parts.services.kept
-        root = None if kept is None else kept.last()
-        folders = {} if root is None else {k: f.folder for k, f in folders_in(root).items()}
         return CopyRemoval(
             own=parts.own,
             cloud=parts.services.cloud,
-            kinds=folder_kinds(folders),
+            kinds=folder_kinds(self._folder_names()),
             outbox=parts.outbox,
             bus=parts.bus,
             maker=RecordMaker(parts.clock, computer.key),
             clock=parts.clock,
         )
 
-    def _erased_person_files(self) -> ErasedPersonFiles | None:
-        """Give the removal of erased person files, or None while the kept root is unknown."""
+    def _keeps_a_folder(self) -> bool:
+        """Tell whether this computer keeps the path of an organisation's folder.
+
+        A name leads to a file only through that path (``NamedFolderStore``), so a part that works
+        on the folders runs only after a founding or a sign-up kept it.
+        """
+        kept = self._parts.services.kept
+        return kept is not None and kept.last() is not None
+
+    def _folder_names(self) -> Mapping[FolderKind, str]:
+        """Give each folder's name by its kind, or none on a computer that keeps no folder."""
+        if not self._keeps_a_folder():
+            return {}
+        return {kind: folder.folder for kind, folder in ORGANISATION_FOLDERS.items()}
+
+    def _erased_person_files(self) -> ErasedPersonFiles:
+        """Give the removal of erased person files, which removes none where no folder is kept."""
         parts = self._parts
-        root = None if parts.services.kept is None else parts.services.kept.last()
-        if root is None:
-            return None
-        folders = {kind: folder.folder for kind, folder in folders_in(root).items()}
-        return ErasedPersonFiles(parts.own, parts.services.cloud, folders, parts.clock)
+        return ErasedPersonFiles(parts.own, parts.services.cloud, self._folder_names(), parts.clock)
 
     def _third_folder(self) -> ThirdFolderMaker | None:
-        """Give the making of the third folder in the kept root, or None while the root is unknown.
+        """Give the making of the third folder, or None on a computer that keeps no folder.
 
         The maker reads which acts Annotation counts, so this computer makes the folder only when
         it signed the first counted act that admits experts and specialists (UC-43 V5.2, D-955).
         """
-        parts = self._parts
-        kept = parts.services.kept
-        root = None if kept is None else kept.last()
-        if root is None:
+        if not self._keeps_a_folder():
             return None
-        return ThirdFolderMaker(parts.own, parts.fields, parts.services.cloud, root, parts.outbox)
+        parts = self._parts
+        return ThirdFolderMaker(parts.own, parts.fields, parts.services.cloud, parts.outbox)
 
     def _mover(self, computer: ThisComputer) -> AnswerMover | None:
-        """Give the copies of moved answers in the kept root, or None while the root is unknown."""
-        parts = self._parts
-        root = None if parts.services.kept is None else parts.services.kept.last()
-        if root is None:
+        """Give the copies of moved answers, or None on a computer that keeps no folder."""
+        if not self._keeps_a_folder():
             return None
+        parts = self._parts
         return AnswerMover(
             own=parts.own,
             fields=parts.fields,
-            folders=folders_in(root),
-            held=lambda: folders_held(parts.own, root, parts.fields),
+            folders=ORGANISATION_FOLDERS,
+            held=lambda: folders_held(parts.own, parts.fields),
             outbox=parts.outbox,
             maker=RecordMaker(parts.clock, computer.key),
         )
@@ -877,11 +880,9 @@ class FoundedExchange(ExchangeRun):
     def _blankings(self, computer: ThisComputer) -> Blankings:
         """Give the acts that take a record's body, over the organisation's folders (D-953).
 
-        A computer whose kept folder is unknown names no folder kind, so it blanks no answer.
+        A computer that keeps no folder names no folder kind, so it blanks no answer.
         """
         parts = self._parts
-        root = None if parts.services.kept is None else parts.services.kept.last()
-        folders = {} if root is None else {k: f.folder for k, f in folders_in(root).items()}
         return Blankings(
             own=parts.own,
             roles=RoleRows(parts.own.connection),
@@ -889,7 +890,7 @@ class FoundedExchange(ExchangeRun):
             maker=RecordMaker(parts.clock, computer.key),
             outbox=parts.outbox,
             bus=parts.bus,
-            kinds=folder_kinds(folders),
+            kinds=folder_kinds(self._folder_names()),
             fields=parts.fields,
             stations=parts.stations,
         )
@@ -904,14 +905,13 @@ class FoundedExchange(ExchangeRun):
         """
         parts = self._parts
         services = parts.services
-        root = None if services.kept is None else services.kept.last()
-        if services.sharing is None or parts.notices is None or root is None:
+        if services.sharing is None or parts.notices is None or not self._keeps_a_folder():
             return None
         return AccessCheck(
             parts.own,
             storage=services.sharing,
             kinds=folder_kinds(
-                {k: f.folder for k, f in folders_held(parts.own, root, parts.fields).items()}
+                {k: f.folder for k, f in folders_held(parts.own, parts.fields).items()}
             ),
             clock=parts.clock,
             alert=AccessAlert(
@@ -934,14 +934,13 @@ class FoundedExchange(ExchangeRun):
         """
         parts = self._parts
         services = parts.services
-        root = None if services.kept is None else services.kept.last()
-        if parts.uploads is None or services.hashes is None or root is None:
+        if parts.uploads is None or services.hashes is None or not self._keeps_a_folder():
             return
         MediaUpload(
             parts=parts.uploads,
             cloud=services.cloud,
             hashes=services.hashes,
-            folders={kind: folder.folder for kind, folder in folders_in(root).items()},
+            folders=self._folder_names(),
             own=parts.own,
             work=parts.work,
             clock=parts.clock,

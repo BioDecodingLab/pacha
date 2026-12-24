@@ -30,7 +30,15 @@ RESERVE_LEFT: Final = Room(free=RoomPolicy().reserve_bytes, total=10**12)
 
 
 class FakeRoom:
-    """Gives a set room and item count, as a storage would report them."""
+    """Gives a set room and item count, as a storage would report them.
+
+    Attributes:
+        reading: The room.
+        counted: The items.
+        limit: The most items that the storage holds, or None for no limit.
+        counts: How many counts of the items ran.
+        asked: Each folder whose room or items a call read, in order.
+    """
 
     def __init__(self, room: Room, items: int = 0, limit: int | None = None) -> None:
         """Start with the room, the items and the limit that the test sets."""
@@ -38,19 +46,20 @@ class FakeRoom:
         self.counted = items
         self.limit = limit
         self.counts = 0
+        self.asked: list[str] = []
 
     def item_limit(self) -> int | None:
         """Give the set limit."""
         return self.limit
 
     def room(self, folder: str) -> Room:
-        """Give the set room."""
-        del folder
+        """Give the set room, and note the folder."""
+        self.asked.append(folder)
         return self.reading
 
     def items(self, folder: str) -> int:
-        """Give the set count, and note that a count ran."""
-        del folder
+        """Give the set count, and note the folder and that a count ran."""
+        self.asked.append(folder)
         self.counts += 1
         return self.counted
 

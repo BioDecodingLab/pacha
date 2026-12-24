@@ -12,6 +12,7 @@ from typing import Protocol
 from pacha.shared_kernel.dtos import SharedFolder
 from pacha.shared_kernel.identifiers import ComputerKeyId, OrganisationId
 from pacha.shared_kernel.record_files import RecordSigner
+from pacha.synchronisation.ports import FolderAccess
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,7 +35,8 @@ class FolderPlan(Protocol):
         """List the folders whose record files this computer sends.
 
         Returns:
-            The folders, each by the text that the storage gives it.
+            The folders, each by its name inside «PACHA · name», which every computer shares
+            (D-581).
         """
 
     def readable(self) -> Sequence[SharedFolder]:
@@ -72,4 +74,33 @@ class SignerSource(Protocol):
 
         Returns:
             The signer.
+        """
+
+
+class FolderSharing(Protocol):
+    """Reads and changes who can open a folder, all that the access check asks of the storage.
+
+    ``StorageProviderPort`` has the same three methods, so the storage adapter serves this
+    protocol too (UC-10 E10, D-595).
+    """
+
+    def accesses_of(self, folder: str) -> list[FolderAccess]:
+        """Read who can open a folder, and change nothing.
+
+        Raises:
+            CloudStoreError: When the storage did not answer.
+        """
+
+    def remove_access(self, folder: str, access: FolderAccess) -> bool:
+        """Remove one access to a folder; False when the storage keeps it, such as an owner's.
+
+        Raises:
+            CloudStoreError: When the storage did not answer.
+        """
+
+    def lock_sharing(self, folder: str) -> bool:
+        """Turn off «editors can share» on a folder; False when no such setting was on.
+
+        Raises:
+            CloudStoreError: When the storage did not answer.
         """

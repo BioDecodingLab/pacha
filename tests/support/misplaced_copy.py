@@ -27,7 +27,7 @@ KINDS: Final[Mapping[str, FolderKind]] = MappingProxyType(
         "coordinators": FolderKind.COORDINATORS_FOLDER,
     }
 )
-"""The kind of each folder of the test's organisation, by its text."""
+"""The kind of each folder of the test's organisation, by its name."""
 
 
 @dataclass(frozen=True)
@@ -73,7 +73,7 @@ def copies_of(
 
     Args:
         world: The cloud store, which may be rclone's, and the computers.
-        folders: The folder of each copy, by its text.
+        folders: The folder of each copy, by its name.
         named: The folder of Olga's files, which each copy's first line names.
         number: How many files Olga's computer sends there; each copy is of the last one.
 

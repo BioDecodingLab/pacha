@@ -53,7 +53,8 @@ class FirstLine(FrozenModel):
     Attributes:
         format: The version of the record file's form.
         organisation: The organisation whose folder holds the file.
-        folder: The folder, by the text that the storage gives it.
+        folder: The folder, by its name inside «PACHA · name», such as ``shared``. Every computer
+            gives the folder this name, whatever path leads it there (UC-10 E22).
         key: The computer's key, by its full fingerprint.
         number: The file's place in the computer's series in this folder, from 1.
         previous: The fingerprint of the file before it in the series, or None for the first.

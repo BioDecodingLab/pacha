@@ -39,7 +39,7 @@ class StoreRoom(Protocol):
         """Read the room of the store that holds a folder.
 
         Args:
-            folder: The organisation's folder, from the store's root.
+            folder: The folder's path from the store's root; empty for the root itself.
 
         Returns:
             The room.
@@ -52,7 +52,7 @@ class StoreRoom(Protocol):
         """Count the items under a folder, which lists the whole folder once.
 
         Args:
-            folder: The organisation's folder, from the store's root.
+            folder: The folder's path from the store's root; empty for the root itself.
 
         Returns:
             The count.

@@ -7,7 +7,6 @@ the answer copies over it, as the running core does over the real view (UC-43 V7
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from types import MappingProxyType
 from typing import Final
 
 from pacha.shared_kernel.bus import ArrivedRecords
@@ -19,16 +18,13 @@ from pacha.shared_kernel.services import FolderRule, RecordOutbox
 from pacha.shared_kernel.values import ArrivalKey
 from pacha.shared_kernel.views import FieldView
 from pacha.synchronisation.answer_moves import AnswerMover
-from pacha.synchronisation.exchange_sources import folders_held, folders_in
+from pacha.synchronisation.exchange_sources import ORGANISATION_FOLDERS, folders_held
 from pacha.synchronisation.ports import CloudStore
 from pacha.synchronisation.records import RecordMaker
 from pacha.synchronisation.restricted_fields import AnswerFolderRule, ThirdFolderMaker
 
-ROOT: Final = "Shared drive/PACHA · Invented Ridge Group"
-"""The organisation's folder in the fake store."""
-
-FOLDERS: Final[Mapping[FolderKind, SharedFolder]] = MappingProxyType(folders_in(ROOT))
-"""The organisation's three folders by kind."""
+FOLDERS: Final[Mapping[FolderKind, SharedFolder]] = ORGANISATION_FOLDERS
+"""The organisation's three folders by kind, each at the root of the fake store."""
 
 
 @dataclass
@@ -109,7 +105,7 @@ class FieldMoves:
 
     def third(self, own: OwnFile, cloud: CloudStore, outbox: RecordOutbox) -> ThirdFolderMaker:
         """Give the maker of the third folder for the computer of an outbox."""
-        return ThirdFolderMaker(own, self.fields, cloud, ROOT, outbox)
+        return ThirdFolderMaker(own, self.fields, cloud, outbox)
 
     def mover(self, own: OwnFile, outbox: RecordOutbox, maker: RecordMaker) -> AnswerMover:
         """Give the writer of the answer copies, over the folders that the store holds."""
@@ -117,7 +113,7 @@ class FieldMoves:
             own=own,
             fields=self.fields,
             folders=FOLDERS,
-            held=lambda: folders_held(own, ROOT, self.fields),
+            held=lambda: folders_held(own, self.fields),
             outbox=outbox,
             maker=maker,
         )
