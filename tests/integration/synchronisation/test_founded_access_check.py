@@ -30,6 +30,7 @@ from pacha.shared_kernel.enumerations import (
     FieldReaders,
     FolderKind,
     NoticeKind,
+    Role,
     SynchronisationScope,
     SynchronisationTrigger,
 )
@@ -56,7 +57,12 @@ from pacha.synchronisation.exchange_sources import (
 from pacha.synchronisation.exchange_store import ArrivalHistory
 from pacha.synchronisation.file_parts import record_lines_of
 from pacha.synchronisation.ports import CloudStoreRefusedError
-from pacha.synchronisation.records import FOLDER_ACCESS_REMOVAL, RecordMaker
+from pacha.synchronisation.records import (
+    FOLDER_ACCESS_REMOVAL,
+    ROLE_GRANT,
+    RecordMaker,
+    RoleGrantBody,
+)
 from pacha.synchronisation.restricted_fields import (
     ANSWER,
     OBSERVATION_FIELD,
@@ -333,6 +339,23 @@ def test_a_store_that_refuses_the_third_folder_still_takes_the_founder_s_records
         assert "the store refused a folder" in caplog.text
 
 
+def _let_her_annotate(founder: _Founder) -> None:
+    """Give the founder the annotator role and send it, since a coordinator alone answers nothing.
+
+    The grant arrives in a file before the answer's, since two records of one file have one stamp
+    and their identifiers then order them (D-1091).
+    """
+    grant = RoleGrantBody(
+        person=founder.person(),
+        role=Role.ANNOTATOR,
+        valid_from=founder.world.clock.now(),
+        valid_to=None,
+    )
+    maker = RecordMaker(founder.world.clock, _key_of(founder))
+    founder.outbox.append(maker.make(ROLE_GRANT, grant, author=founder.person()))
+    _synchronise(founder)
+
+
 def _answer(founder: _Founder, field: ObservationFieldId) -> Record:
     """Save her answer to a field, which waits in the outbox for the shared folder."""
     answer = sample_record(record_type=ANSWER).model_copy(
@@ -364,9 +387,7 @@ def test_the_founder_s_exchange_copies_the_answers_of_a_field_that_she_restricts
     field = ObservationFieldId(uuid.uuid4())
     fields = FieldRows({field: FieldReaders.EVERY_MEMBER})
     with _founder(tmp_path, fields) as founder:
-        # Her grant arrives in a file before the answer's, since two records of one file have one
-        # stamp and their identifiers then order them (D-1091).
-        _synchronise(founder)
+        _let_her_annotate(founder)
         answer = _answer(founder, field)
         _synchronise(founder)
         _restrict(founder, fields, field, FieldReaders.COORDINATORS_ONLY)
@@ -389,7 +410,7 @@ def test_an_act_that_waits_while_her_computer_takes_a_new_key_still_leaves_with_
     field = ObservationFieldId(uuid.uuid4())
     fields = FieldRows({field: FieldReaders.EVERY_MEMBER})
     with _founder(tmp_path, fields) as founder:
-        _synchronise(founder)
+        _let_her_annotate(founder)
         answer = _answer(founder, field)
         _synchronise(founder)
         act = _restrict(founder, fields, field, readers)
@@ -410,7 +431,7 @@ def test_an_answer_that_arrives_after_her_computer_took_a_new_key_is_copied_for_
     field = ObservationFieldId(uuid.uuid4())
     fields = FieldRows({field: FieldReaders.EVERY_MEMBER})
     with _founder(tmp_path, fields) as founder:
-        _synchronise(founder)
+        _let_her_annotate(founder)
         _restrict(founder, fields, field, FieldReaders.COORDINATORS_EXPERTS_AND_SPECIALISTS)
         _synchronise(founder)
         founder.service.make_computer_key(founder.person())

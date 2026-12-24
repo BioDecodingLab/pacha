@@ -24,6 +24,11 @@ place. The count of arrivals up to every later checkpoint then grows, so each su
 went past the copy replays and counts what a computer that read the files in another order
 counts (C52 of D-1079).
 
+A version of an observation field may arrive before the version that it replaces. The arrival
+check of acts then lets it wait (UC-10 E5), and the history lists it as a place that no handler
+hears. Once the replaced version is judged, a vacated place makes each subscriber that went past
+the waiting one replay and hear it.
+
 An answer copy brings the answer that it carries into the history, at the place where the answer
 itself arrived (``answer_copies``). The answer counts from its original while this computer holds
 one, and otherwise from the first copy that counts. A later record that reuses the answer's
@@ -59,7 +64,7 @@ from pacha.shared_kernel.identifiers import ComputerKeyId, PersonId, RecordId
 from pacha.shared_kernel.records import Record, Verdict, decode_record, fingerprint_of
 from pacha.shared_kernel.services import RecordOutbox
 from pacha.shared_kernel.values import ArrivalKey, Fingerprint
-from pacha.synchronisation.act_check import ActCheck, ArrivedAct
+from pacha.synchronisation.act_check import AWAITS_VERSION, ActCheck, ActRefusal, ArrivedAct
 from pacha.synchronisation.answer_copies import keep_answer_rows
 from pacha.synchronisation.blanked_lines import ListedLine, blank_records, listed_lines_of
 from pacha.synchronisation.blanking_rows import keep_blanked_row, keep_blanking_rows
@@ -70,6 +75,7 @@ from pacha.synchronisation.file_parts import (
 )
 from pacha.synchronisation.held_files import HeldFile, HeldFiles
 from pacha.synchronisation.records import COMPUTER_KEY_REVOCATION, FILE_STAMPS, WITNESS_RECORD
+from pacha.synchronisation.restricted_fields import OBSERVATION_FIELD
 
 
 class FileState(StrEnum):
@@ -342,10 +348,21 @@ _RECORDS_AFTER: Final = (
     " AND line NOT IN (SELECT line FROM blanked_record) ORDER BY arrived_at, identifier"
 )
 _UNJUDGED_FROM: Final = "SELECT MIN(arrived_at) FROM record WHERE verdict = ? AND reason = ?"
+# The versions of a field that arrived before an instant and before the version that each one
+# replaces, with the arrival of both, the latest first.
+_OVERTAKING_VERSIONS: Final = (
+    "SELECT version.arrived_at, replaced.arrived_at FROM record AS version"
+    " JOIN record AS replaced ON replaced.id = version.superseded_record"
+    " WHERE version.type = ? AND version.arrived_at < ?"
+    " AND replaced.arrived_at > version.arrived_at ORDER BY version.arrived_at DESC"
+)
+# The refused versions of a field come too, since a version that builds on a refused one does not
+# wait for it. A version that waits stays out, as if it had not arrived.
 _RECORDS_BEFORE: Final = (
     "SELECT identifier, type, version, author, key, time, superseded_record, body, verdict,"
-    " reason, arrived_at, line, file FROM record WHERE arrived_at < ? AND verdict = ?"
-    " AND type IN (SELECT value FROM json_each(?)) ORDER BY arrived_at, identifier"
+    " reason, arrived_at, line, file FROM record WHERE arrived_at < ?1"
+    " AND type IN (SELECT value FROM json_each(?3))"
+    " AND (verdict = ?2 OR (type = ?4 AND reason <> ?5)) ORDER BY arrived_at, identifier"
 )
 _RECORDS_FROM: Final = (
     "SELECT identifier, type, version, author, key, time, superseded_record, body, verdict,"
@@ -1164,7 +1181,7 @@ class ExchangeStore:
                 stamp = str(to_column(row.arrived_at))
                 for read in records:
                     _keep_record(connection, read, stamp, fingerprint)
-            _judge_again_from(connection, str(to_column(arrived_at)))
+            _judge_again_from(connection, str(to_column(arrived_at)), brought)
 
     def blank(self, identifiers: AbstractSet[RecordId], goes: Callable[[Record, str], bool]) -> int:
         """Take the body of some records out of every kept file and out of their rows.
@@ -1343,9 +1360,11 @@ class ExchangeStore:
         """Judge every act from the earliest record that waits for its judgement, in one pass.
 
         The acts after a record may count or not by that record, so the pass judges each later
-        record again in arrival order (D-370, D-694). One pass per exchange keeps a first
-        exchange linear in its records, whatever order its files came in (QA-4). The verdicts
-        change in one transaction, so a power cut leaves every record waiting, never half judged.
+        record again in arrival order (D-370, D-694). A version of a field may also count by the
+        version that it replaces and that arrived later, so the pass starts at the first version
+        that one of its records decides (UC-10 E5). One pass per exchange keeps a first exchange
+        linear in its records, whatever order its files came in (QA-4). The verdicts change in
+        one transaction, so a power cut leaves every record waiting, never half judged.
 
         Args:
             acts: The arrival check of each act.
@@ -1358,7 +1377,7 @@ class ExchangeStore:
             (since,) = connection.execute(_UNJUDGED_FROM, (_NOT_COUNTED, _UNJUDGED)).fetchone()
             if since is None:
                 return 0
-            return _judge_acts(connection, acts, str(since), holders)
+            return _judge_acts(connection, acts, _first_decided(connection, str(since)), holders)
 
     def missing_files(self) -> list[tuple[ComputerKeyId, str, int]]:
         """Name each file missing from a series: a number below the last one that no file holds.
@@ -1514,9 +1533,9 @@ class ArrivalHistory(ArrivedRecords):
         Returns:
             The arrived records, up to the first record that waits for the arrival check of
             acts, with the reused copies, the vacated places and the answers of the answer
-            copies among them. Each key is no smaller than the one before: a reused copy or a
-            vacated place shares the key of the counted copy when both came with one stamp, and
-            follows it.
+            copies among them. A version that waits for another version is a place that no handler
+            hears. Each key is no smaller than the one before: a reused copy or a vacated place
+            shares the key of the counted copy when both came with one stamp, and follows it.
         """
         connection = self._own.connection
         (unjudged,) = connection.execute(_UNJUDGED_FROM, (_NOT_COUNTED, _UNJUDGED)).fetchone()
@@ -1871,13 +1890,17 @@ def _named_by(file: ReceivedFile) -> tuple[ComputerKeyId, str, int] | None:
     return (file.key, file.folder, file.number)
 
 
-def _judge_again_from(connection: sqlite3.Connection, stamp: str) -> None:
+def _judge_again_from(connection: sqlite3.Connection, stamp: str, left: str) -> None:
     # The pass of the arrival check of acts starts at the first record that waits for it and
-    # judges every later one, so one such record suffices (D-370). Its refused act goes with its
-    # verdict, as when a record arrives again (_keep_record).
+    # judges every later one, so one such record suffices (D-370). A version of a field that
+    # replaces one of the records that left waits for it again, wherever it arrived (UC-10 E5).
+    # The refused act of the record goes with its verdict, as when a record arrives again
+    # (_keep_record).
     row = connection.execute(
-        "SELECT id FROM record WHERE arrived_at >= ? ORDER BY arrived_at, identifier LIMIT 1",
-        (stamp,),
+        "SELECT id FROM record WHERE arrived_at >= ?1 OR (type = ?2"
+        " AND superseded_record IN (SELECT value FROM json_each(?3)))"
+        " ORDER BY arrived_at, identifier LIMIT 1",
+        (stamp, OBSERVATION_FIELD, left),
     ).fetchone()
     if row is None:
         return
@@ -1885,6 +1908,16 @@ def _judge_again_from(connection: sqlite3.Connection, stamp: str) -> None:
     connection.execute(
         "UPDATE record SET verdict = ?, reason = ? WHERE id = ?", (_NOT_COUNTED, _UNJUDGED, row[0])
     )
+
+
+def _first_decided(connection: sqlite3.Connection, since: str) -> str:
+    # A pass that judges a version also decides the one that replaces it and arrived first, which
+    # may itself decide an earlier one. Each step only goes back, so one walk finds them all.
+    overtaking = connection.execute(_OVERTAKING_VERSIONS, (OBSERVATION_FIELD, since)).fetchall()
+    for arrived_at, replaced_at in overtaking:
+        if str(replaced_at) >= since:
+            since = str(arrived_at)
+    return since
 
 
 def _judge_acts(
@@ -1908,7 +1941,9 @@ def _judge_acts(
     types = json.dumps(sorted(acts.types))
     earlier = [
         ArrivedAct(_arrival(row[:-1]), signers[str(row[-1])])
-        for row in connection.execute(_RECORDS_BEFORE, (since, _COUNTS, types)).fetchall()
+        for row in connection.execute(
+            _RECORDS_BEFORE, (since, _COUNTS, types, OBSERVATION_FIELD, AWAITS_VERSION.words)
+        ).fetchall()
     ]
     # Each row passed the record's checks when its line was read (ReadRecord.read), so the pass
     # builds it again unchecked; a second check of every row would double the pass (QA-4).
@@ -1917,33 +1952,38 @@ def _judge_acts(
         for row in connection.execute(_RECORDS_FROM, (since,))
     )
     changed = 0
-    for act, refusal in acts.judge(earlier, arriving, holders):
+    for act, judgement in acts.judge(earlier, arriving, holders):
         record = act.arrival.record
-        words = None if refusal is None else refusal.words
-        verdict = Verdict.COUNTS if refusal is None else Verdict.NOT_COUNTED
+        words = None if judgement is None else judgement.words
+        verdict = Verdict.COUNTS if judgement is None else Verdict.NOT_COUNTED
         if (record.verdict, record.reason) == (verdict, words):
             continue
         changed += 1
         identifier = str(record.identifier)
         connection.execute(
             "UPDATE record SET verdict = ?, reason = ? WHERE id = ?",
-            (_COUNTS if refusal is None else _NOT_COUNTED, words, identifier),
+            (verdict.value, words, identifier),
         )
+        # A version's judgement may change by a later arrival, which no subscriber between the two
+        # places would replay for. The vacated place makes each one past the version replay (C52
+        # of D-1079).
+        if record.type == OBSERVATION_FIELD and record.reason != _UNJUDGED:
+            connection.execute(_VACATE, (to_column(act.arrival.key.stamp), identifier))
         # The refused act keeps its cause and whether a coordinator may count it, since the
         # coordinators' list shows only the acts that nobody can count (UC-10 E9, E18, E23). Only
         # a judged record that did not count has such a row, since keeping a record removes its
-        # row.
+        # row. An act that waits for another one is no refused act, so it has none (UC-10 E5).
         if record.verdict is Verdict.NOT_COUNTED and record.reason != _UNJUDGED:
             connection.execute("DELETE FROM refused_act WHERE id = ?", (identifier,))
-        if refusal is not None:
+        if isinstance(judgement, ActRefusal):
             connection.execute(
                 "INSERT INTO refused_act (id, record, reason, coordinator_may_count)"
                 " VALUES (?, ?, ?, ?)",
                 (
                     identifier,
                     identifier,
-                    refusal.reason.value,
-                    to_column(refusal.coordinator_may_count),
+                    judgement.reason.value,
+                    to_column(judgement.coordinator_may_count),
                 ),
             )
     return changed
@@ -1993,10 +2033,13 @@ def _reused_arrival(row: Sequence[object]) -> Arrival:
 
 
 def _marked(arrival: Arrival, overtaken: Mapping[RecordId, ReusedCopy]) -> Arrival:
-    """Mark a record that a copied answer overtakes as reused, and leave any other as it is."""
+    """Mark a record that a copied answer overtakes as reused, and one that waits as unheard."""
     files = overtaken.get(arrival.key.record)
     if files is None:
-        return arrival
+        # PACHA keeps such a version waiting, so it neither applies it nor tells anyone that it
+        # was refused (UC-10 E5.1).
+        waits = arrival.record.reason == AWAITS_VERSION.words
+        return replace(arrival, vacated=True) if waits else arrival
     marks = {"verdict": Verdict.NOT_COUNTED, "reason": _REUSED}
     record = arrival.record.model_copy(update=marks)
     return Arrival(arrival.key, record, arrival.fingerprint, files)

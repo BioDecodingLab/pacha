@@ -33,6 +33,7 @@ _SCORED_CODE: Final = frozenset(
         Path("src/pacha/synchronisation/file_parts.py"),
         Path("src/pacha/synchronisation/records.py"),
         Path("src/pacha/synchronisation/act_check.py"),
+        Path("src/pacha/synchronisation/record_acts.py"),
         Path("src/pacha/synchronisation/key_trust.py"),
     }
 )

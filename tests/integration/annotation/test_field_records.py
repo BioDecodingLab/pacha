@@ -182,6 +182,23 @@ def test_a_creation_that_lost_a_name_does_not_hold_it_against_a_later_creation(
         assert _counts(scene, first, loser, later) == [1, 0, 1]
 
 
+def test_a_creation_that_waits_leaves_a_second_creation_of_its_field_as_the_arrival_judged_it(
+    tmp_path: Path,
+) -> None:
+    with FieldScene.open(tmp_path) as scene:
+        scene.world.arrive(*scene.written_elsewhere(draft("Color")))
+        scene.create(draft("Pelaje"))
+        waiting = scene.last_act()[0]
+        # A forged record creates her field again, under a name that another field holds.
+        second = scene.written_elsewhere(draft("Color"))[0]
+        second = second.model_copy(update={"body": {**waiting.body, "name": second.body["name"]}})
+
+        scene.world.arrive(second)
+
+        # The computers that never saw her creation do not count the second one either.
+        assert _counts(scene, [waiting], [second]) == [1, 0]
+
+
 @pytest.mark.parametrize("given", [False, True], ids=["a created field", "a field PACHA gave"])
 def test_a_rename_that_waits_leaves_the_name_to_the_computers_that_never_saw_it(
     tmp_path: Path, *, given: bool

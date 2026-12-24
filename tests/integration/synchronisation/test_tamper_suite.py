@@ -95,13 +95,13 @@ def test_each_record_of_a_file_with_an_act_outside_a_role_is_judged_on_its_own(
         tempfile.TemporaryDirectory() as folder,
         one_role_world(Path(folder), file.role) as org,
     ):
-        sent = org.send(*file.kinds)
+        sent = org.send(*file.acts)
 
         verdicts = org.verdicts()
 
     # A refused act takes no other record of its file with it (UC-10 E23.2).
     counted = [verdicts[record][0] is Verdict.COUNTS for record in sent]
-    assert counted == [may_count(kind, file.role) for kind in file.kinds]
+    assert counted == [may_count(act, file.role) for act in file.acts]
     # The strategy promises an act outside the role, or this kind of file would test nothing.
     assert not all(counted)
 

@@ -133,10 +133,9 @@ class ThreatCategoryProposalHandler:
     def _by_coordinator(
         self, record: Record, arrival: ArrivalKey, proposal: ThreatCategoryProposalId
     ) -> bool:
-        # The arrival check admits a record of this type from an expert too, since experts write
-        # proposals (UC-43 V2). Only a coordinator of the proposal's organisation may reject one
-        # (UC-37 P1), and her role counts as the people view held it at the arrival (D-1038,
-        # D-1091).
+        # Only a coordinator of the proposal's organisation may reject one (UC-37 P1), and her role
+        # counts as the people view held it at the arrival (D-1038, D-1091). The arrival check
+        # refuses an expert's rejection first, and this test is a second guard.
         if self._people is None:
             return False
         organisation = organisation_of(self._connection, proposal)

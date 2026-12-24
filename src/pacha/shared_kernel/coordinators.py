@@ -1,8 +1,8 @@
 """Tells whether a record's author was a coordinator when the record arrived (D-190).
 
-The arrival check admits some record types from every role that writes the type. A handler that
-obeys such a record only from a coordinator therefore asks here, such as for a blanked answer
-(UC-43 E8). Annotation and Models and datasets both ask, so the rule lives in the shared kernel
+The arrival check refuses an act that its author's role forbids, such as an annotator's blanking of
+an answer (UC-43 E8). A handler that obeys such a record only from a coordinator asks here too, as
+a second guard. Annotation and Models and datasets both ask, so the rule lives in the shared kernel
 once.
 """
 

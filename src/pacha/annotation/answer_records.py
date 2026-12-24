@@ -653,10 +653,10 @@ class NotPublicMarkHandler:
 
     A mark that an answer set stays whatever the verdict of that answer (D-966). A lift is a later
     record of the same type that names the coordinator in ``lifted_by`` and supersedes the record
-    that set the mark. It counts when it arrives, from an author who was a coordinator then, since
-    the arrival check admits the type from every role that writes it. Whichever record of the two
-    arrives first writes the row, and the other changes nothing but what the first left, so every
-    arrival order gives the same row (C52 of D-1079).
+    that set the mark. It counts when it arrives, from an author who was a coordinator then. The
+    arrival check refuses any other author's lift first, and this handler is a second guard.
+    Whichever record of the two arrives first writes the row, and the other changes nothing but
+    what the first left, so every arrival order gives the same row (C52 of D-1079).
     """
 
     def __init__(self, own: OwnFile, coordinators: CoordinatorsInForce | None) -> None:

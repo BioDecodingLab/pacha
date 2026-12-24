@@ -230,8 +230,9 @@ def test_the_rejection_that_arrived_shows_its_reason_over_one_that_waits(tmp_pat
 
 
 def _experts_rejection(scene: RuleScene) -> Record:
-    # The arrival check admits an expert's record of the proposal's type, since experts write
-    # such records when they give a species table (UC-43 V2).
+    # The arrival check refuses an expert's record that supersedes a proposal, since only a
+    # coordinator rejects one. The world of this test runs no such check, so the record shows that
+    # Annotation's own guard holds without it (UC-43 V2, UC-10 E23).
     world = scene.world
     made_at = world.clock.now()
     return Record(

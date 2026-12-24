@@ -1,29 +1,46 @@
 """Unit tests of the arrival check of acts: each rule, and the same verdicts in any split.
 
-The store judges each new file's records from its arrival on, folding only the counted
-membership records before it. A property checks that this split gives the verdicts that one
-pass over the whole history gives, so a late file changes nothing but what its arrival reaches
-(D-370, D-694).
+The store judges each new file's records from its arrival on. Of the records before it, the check
+folds only the counted ones of ``MembershipCheck.types`` and the refused versions of a field. A
+property checks that this split gives the verdicts that one pass over the whole history gives, so
+a late file changes nothing but what its arrival reaches (D-370, D-694).
 """
+
+# pylint: disable=too-many-lines  # Every test founds the same organisation through the helpers here.
 
 import datetime as dt
 import uuid
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Final
 
 import pytest
-from hypothesis import given
+from hypothesis import example, given
 from hypothesis import strategies as st
 from pydantic import JsonValue
 
 from pacha.annotation.domain import BatchAssignment, Escalation
 from pacha.shared_kernel.bus import Arrival
-from pacha.shared_kernel.enumerations import FolderKind, PersonStatus, RefusedActReason, Role
-from pacha.shared_kernel.identifiers import ComputerKeyId, OrganisationId, PersonId
-from pacha.shared_kernel.records import Record, Verdict, make_record
+from pacha.shared_kernel.enumerations import (
+    FieldReaders,
+    FolderKind,
+    PersonStatus,
+    RefusedActReason,
+    Role,
+)
+from pacha.shared_kernel.identifiers import ComputerKeyId, OrganisationId, PersonId, RecordId
+from pacha.shared_kernel.records import Record, Verdict, make_record, new_record_id
 from pacha.shared_kernel.values import ArrivalKey, Fingerprint
 from pacha.synchronisation import records
-from pacha.synchronisation.act_check import ActRefusal, ArrivedAct, MembershipCheck
+from pacha.synchronisation.act_check import (
+    AWAITS_VERSION,
+    ActRefusal,
+    ArrivedAct,
+    Judgement,
+    MembershipCheck,
+)
+from pacha.synchronisation.restricted_fields import OBSERVATION_FIELD
+from tests.support.acts import ACTS
 from tests.support.clock import START, FakeClock
 from tests.support.folder_access import removed_link
 from tests.support.records import signer_for_test
@@ -34,10 +51,13 @@ _OLGA_KEY: Final = signer_for_test()
 _IKER_KEY: Final = signer_for_test()
 _NADIA: Final = PersonId(uuid.UUID("9c3d4e5f-6a7b-4c8d-8e9f-1a2b3c4d5e6f"))
 _NADIA_KEY: Final = signer_for_test()
+_COAT: Final = uuid.UUID(int=5)
+_BURROW: Final = uuid.UUID(int=6)
 _LINE: Final = Fingerprint("0" * 64)
 _NO_ROLE: Final = "its author held no role that allows it when it arrived"
 _ROLE_ENDED: Final = "its author's role that allows it had ended when it arrived"
 _MEMBERSHIP_ENDED: Final = "its author's access had ended when it arrived"
+_WAITS: Final = "it waits for the version of the field that it replaces"
 
 
 def _record(kind: str, author: PersonId, key: ComputerKeyId, body: dict[str, JsonValue]) -> Record:
@@ -95,6 +115,22 @@ def _removal(grant: Record) -> Record:
     return made.model_copy(update={"superseded_record": grant.identifier})
 
 
+def _field_version(
+    author: PersonId,
+    readers: FieldReaders | None,
+    replaces: RecordId | None,
+    *,
+    field: uuid.UUID = _COAT,
+) -> Record:
+    # A deletion names no readers (UC-43 E3.1).
+    key = _OLGA_KEY.key if author == _OLGA else _IKER_KEY.key
+    body: dict[str, JsonValue] = {"field": str(field), "name": "Pelaje"}
+    if readers is not None:
+        body["readers"] = readers.value
+    made = _record(OBSERVATION_FIELD, author, key, body)
+    return made.model_copy(update={"superseded_record": replaces})
+
+
 def _iker_person(status: PersonStatus | None) -> Record:
     body: dict[str, JsonValue] = {"person": str(_IKER), "organisation": str(uuid.UUID(int=1))}
     if status is not None:
@@ -116,12 +152,16 @@ _STEPS: Final = {
     ),
     "olga makes iker an expert for two minutes": lambda: _grant_to_iker(Role.EXPERT, ends=2),
     "iker answers": lambda: _record("Answer", _IKER, _IKER_KEY.key, {"n": 1}),
+    "iker marks a photo as lost": lambda: _record(
+        "CardMedium", _IKER, _IKER_KEY.key, ACTS["marks a photo as lost"].body(_IKER)
+    ),
     "iker writes an unknown type": lambda: _record("Invented", _IKER, _IKER_KEY.key, {}),
     "iker writes an unreadable person": lambda: _record(
         records.PERSON, _IKER, _IKER_KEY.key, {"person": "no identifier"}
     ),
     "olga sets iker inactive": lambda: _iker_person(PersonStatus.INACTIVE),
     "olga sets iker active": lambda: _iker_person(PersonStatus.ACTIVE),
+    "olga changes iker's specialties": lambda: _iker_person(None),
     "olga revokes iker's key": lambda: _record(
         records.COMPUTER_KEY_REVOCATION, _OLGA, _OLGA_KEY.key, {"computer_key": _IKER_KEY.key}
     ),
@@ -158,13 +198,25 @@ _STEPS: Final = {
 
 # The step that ends the last role that Olga gave Iker, so it names no record of its own.
 _ROLE_REMOVAL: Final = "olga removes iker's last role"
+# The steps that each replace the last version of one field, by their author and new readers.
+_FIELD_CHANGES: Final = {
+    "olga restricts the field": (_OLGA, FieldReaders.COORDINATORS_ONLY),
+    "olga lifts the restriction": (_OLGA, FieldReaders.EVERY_MEMBER),
+    "iker renames the restricted field": (_IKER, FieldReaders.COORDINATORS_ONLY),
+    "iker opens the field": (_IKER, FieldReaders.EVERY_MEMBER),
+}
 
 
 def _made(history: list[tuple[str, int]]) -> list[tuple[Record, int]]:
     made: list[tuple[Record, int]] = []
     given_by_olga: list[Record] = []
+    version: RecordId | None = None
     for step, minute in history:
-        if step != _ROLE_REMOVAL:
+        if step in _FIELD_CHANGES:
+            changed = _field_version(*_FIELD_CHANGES[step], version)
+            version = changed.identifier
+            made.append((changed, minute))
+        elif step != _ROLE_REMOVAL:
             record = _STEPS[step]()
             made.append((record, minute))
             if record.type == records.ROLE_GRANT and record.author == _OLGA:
@@ -176,7 +228,11 @@ def _made(history: list[tuple[str, int]]) -> list[tuple[Record, int]]:
 
 # Steps with the minute at which each one's file arrives, in any order of arrival.
 _HISTORIES: Final = st.lists(
-    st.tuples(st.sampled_from([*sorted(_STEPS), _ROLE_REMOVAL]), st.integers(1, 6)), max_size=12
+    st.tuples(
+        st.sampled_from([*sorted(_STEPS), *sorted(_FIELD_CHANGES), _ROLE_REMOVAL]),
+        st.integers(1, 6),
+    ),
+    max_size=12,
 )
 
 
@@ -200,12 +256,15 @@ def _judged(
     earlier: list[ArrivedAct],
     acts: list[ArrivedAct],
     holders: Mapping[ComputerKeyId, PersonId] | None = None,
-) -> list[ActRefusal | None]:
-    # The check yields the acts of one arrival founding first, so the verdicts go back in order.
-    verdicts = {
-        act.arrival.record.identifier: refusal
-        for act, refusal in MembershipCheck().judge(earlier, acts, holders or {})
-    }
+) -> list[Judgement]:
+    # The check yields the founding record of an arrival first and a version that waited last, so
+    # the verdicts go back in order. The store writes one verdict for each act.
+    yielded = [
+        (act.arrival.record.identifier, judgement)
+        for act, judgement in MembershipCheck().judge(earlier, acts, holders or {})
+    ]
+    assert len(yielded) == len(acts)
+    verdicts = dict(yielded)
     return [verdicts[act.arrival.record.identifier] for act in acts]
 
 
@@ -239,6 +298,8 @@ def test_an_inactive_member_acts_for_nothing_until_she_is_active_again() -> None
         "iker signs up",
         "olga makes iker an annotator",
         "olga sets iker inactive",
+        # A Person record without a status leaves the status as it was.
+        "olga changes iker's specialties",
         "iker answers",
         "olga sets iker active",
         "iker answers",
@@ -248,6 +309,7 @@ def test_an_inactive_member_acts_for_nothing_until_she_is_active_again() -> None
     reasons = _reasons(arrivals)[2:]
 
     assert reasons == [
+        None,
         None,
         None,
         None,
@@ -327,7 +389,7 @@ def test_a_grant_holds_through_its_last_instant_and_not_after() -> None:
     ]
 
 
-def _refusal_after(act: str, *before: Record, signed_up: bool = True) -> ActRefusal | None:
+def _refusal_after(act: str, *before: Record, signed_up: bool = True) -> Judgement:
     # One record arrives each minute from minute 1: Iker's sign-up, what Olga recorded, his act.
     signing_up = (_STEPS["iker signs up"](),) if signed_up else ()
     made = [*signing_up, *before, _STEPS[act]()]
@@ -413,6 +475,393 @@ def test_no_coordinator_may_count_a_grant_to_oneself_that_arrives_after_ones_acc
     assert refusal == ActRefusal(RefusedActReason.ACT_NOT_ALLOWED, _NO_ROLE)
 
 
+def test_a_coordinator_may_count_an_act_that_only_an_ended_role_of_its_author_allowed() -> None:
+    coordinator = _grant_to_iker(Role.COORDINATOR)
+
+    refusal = _refusal_after(
+        "iker marks a photo as lost",
+        coordinator,
+        _grant_to_iker(Role.ANNOTATOR),
+        _removal(coordinator),
+    )
+
+    # Iker still holds a role that writes «CardMedium», and only the ended one marked photos as
+    # lost, so a coordinator may count his late act (UC-10 E9.1).
+    assert refusal == ActRefusal(
+        RefusedActReason.ACT_NOT_ALLOWED, _ROLE_ENDED, coordinator_may_count=True
+    )
+
+
+def test_no_coordinator_may_count_an_act_when_the_ended_role_allowed_only_another_of_its_type() -> (
+    None
+):
+    expert = _grant_to_iker(Role.EXPERT)
+
+    refusal = _refusal_after("iker marks a photo as lost", expert, _removal(expert))
+
+    # An expert sends a photo to repair, which writes «CardMedium» too, and never marks one lost.
+    assert refusal == ActRefusal(RefusedActReason.ACT_NOT_ALLOWED, _NO_ROLE)
+
+
+# Each version of one field with its author and readers. Each version replaces the one before it,
+# and a version without readers deletes the field.
+@pytest.mark.parametrize(
+    ("versions", "reasons"),
+    [
+        pytest.param(
+            [(_IKER, FieldReaders.EVERY_MEMBER), (_IKER, FieldReaders.EVERY_MEMBER)],
+            [None, None],
+            id="an expert creates a field and renames it",
+        ),
+        pytest.param(
+            [(_IKER, FieldReaders.EVERY_MEMBER), (_IKER, FieldReaders.COORDINATORS_ONLY)],
+            [None, _NO_ROLE],
+            id="an expert restricts a field",
+        ),
+        pytest.param(
+            [
+                (_OLGA, FieldReaders.COORDINATORS_ONLY),
+                (_IKER, FieldReaders.COORDINATORS_ONLY),
+                (_IKER, FieldReaders.EVERY_MEMBER),
+                (_OLGA, FieldReaders.EVERY_MEMBER),
+            ],
+            [None, None, _NO_ROLE, None],
+            id="an expert renames a restricted field and then opens it",
+        ),
+        pytest.param(
+            [
+                (_OLGA, FieldReaders.COORDINATORS_ONLY),
+                (_IKER, None),
+                (_IKER, FieldReaders.EVERY_MEMBER),
+            ],
+            [None, None, _NO_ROLE],
+            id="an expert deletes a restricted field and brings it back open",
+        ),
+        pytest.param(
+            [
+                (_OLGA, FieldReaders.COORDINATORS_ONLY),
+                (_IKER, None),
+                (_IKER, FieldReaders.COORDINATORS_ONLY),
+            ],
+            [None, None, None],
+            id="an expert deletes a restricted field and brings it back restricted",
+        ),
+        pytest.param(
+            [
+                (_IKER, FieldReaders.COORDINATORS_ONLY),
+                (_IKER, FieldReaders.COORDINATORS_ONLY),
+            ],
+            [_NO_ROLE, _NO_ROLE],
+            id="an expert builds on a version that did not count",
+        ),
+        pytest.param(
+            [
+                (_IKER, FieldReaders.COORDINATORS_ONLY),
+                (_OLGA, FieldReaders.EVERY_MEMBER),
+                (_IKER, FieldReaders.EVERY_MEMBER),
+            ],
+            [_NO_ROLE, None, None],
+            id="a coordinator opens a field after a version that did not count",
+        ),
+    ],
+)
+def test_only_a_coordinators_version_changes_who_may_read_a_field(
+    versions: list[tuple[PersonId, FieldReaders | None]], reasons: list[str | None]
+) -> None:
+    made = [*_founded(), (_STEPS["iker signs up"](), 1), (_grant_to_iker(Role.EXPERT), 1)]
+    replaced: RecordId | None = None
+    for minute, (author, readers) in enumerate(versions, start=2):
+        version = _field_version(author, readers, replaced)
+        replaced = version.identifier
+        made.append((version, minute))
+
+    assert _reasons(_arrivals(made))[-len(versions) :] == reasons
+
+
+@pytest.mark.parametrize("deletes_first", [False, True])
+def test_an_expert_opens_no_restricted_field_by_replacing_a_version_of_an_open_one(
+    *, deletes_first: bool
+) -> None:
+    burrow = _field_version(_OLGA, FieldReaders.EVERY_MEMBER, None, field=_BURROW)
+    restricted = _field_version(
+        _OLGA, FieldReaders.COORDINATORS_ONLY, burrow.identifier, field=_BURROW
+    )
+    coat = _field_version(_OLGA, FieldReaders.EVERY_MEMBER, None)
+    # The deletion keeps the readers of the version that it replaces, so they still belong to the
+    # coat field.
+    deletion = _field_version(_IKER, None, coat.identifier, field=_BURROW)
+    replaced = deletion if deletes_first else coat
+    forged = _field_version(_IKER, FieldReaders.EVERY_MEMBER, replaced.identifier, field=_BURROW)
+    versions = [burrow, restricted, coat, *([deletion] if deletes_first else []), forged]
+    made = [*_founded(), (_STEPS["iker signs up"](), 1), (_grant_to_iker(Role.EXPERT), 1)]
+
+    judged = _judged([], _arrivals([*made, *((each, 2 + n) for n, each in enumerate(versions))]))
+
+    # Only a coordinator lifts a restriction (UC-43 V7), and the coordinators' list shows the
+    # forged version as an act that nobody can count (UC-10 E23.1).
+    assert judged[-1] == ActRefusal(RefusedActReason.ACT_NOT_ALLOWED, _NO_ROLE)
+
+
+@pytest.mark.parametrize("forged_first", [False, True])
+def test_an_expert_opens_no_restricted_field_by_replacing_a_deletion_of_another_one(
+    *, forged_first: bool
+) -> None:
+    burrow = _field_version(_OLGA, FieldReaders.EVERY_MEMBER, None, field=_BURROW)
+    restricted = _field_version(
+        _OLGA, FieldReaders.COORDINATORS_ONLY, burrow.identifier, field=_BURROW
+    )
+    # The deletion of the coat field replaces the version that left the burrow field open.
+    deletion = _field_version(_IKER, None, burrow.identifier)
+    opening = _field_version(_IKER, FieldReaders.EVERY_MEMBER, deletion.identifier, field=_BURROW)
+    honest, forged = [burrow, restricted], [deletion, opening]
+    versions = [*forged, *honest] if forged_first else [*honest, *forged]
+    signed_up = [(_STEPS["iker signs up"](), 1), (_grant_to_iker(Role.EXPERT), 1)]
+    arrivals = _arrivals(
+        [*_founded(), *signed_up, *((each, 2 + n) for n, each in enumerate(versions))]
+    )
+
+    judged = dict(
+        zip((act.arrival.key.record for act in arrivals), _reasons(arrivals), strict=True)
+    )
+
+    # Only a coordinator lifts a restriction (UC-43 V7), whether the deletion waited for the burrow
+    # field's first version or not (UC-10 E11).
+    assert [judged[each.identifier] for each in (*honest, *forged)] == [None, None, None, _NO_ROLE]
+
+
+@pytest.mark.parametrize(
+    ("role", "reason"),
+    [
+        pytest.param(Role.EXPERT, None, id="an expert's"),
+        pytest.param(Role.ANNOTATOR, _NO_ROLE, id="an annotator's"),
+    ],
+)
+@pytest.mark.parametrize(
+    "body",
+    [
+        pytest.param({"readers": FieldReaders.EVERY_MEMBER.value}, id="with readers"),
+        pytest.param({"name": "Pelaje"}, id="without readers"),
+    ],
+)
+def test_a_version_that_names_no_field_stops_nothing(
+    body: dict[str, JsonValue], role: Role, reason: str | None
+) -> None:
+    version = _record(OBSERVATION_FIELD, _IKER, _IKER_KEY.key, body)
+    made = [
+        *_founded(),
+        (_STEPS["iker signs up"](), 1),
+        (_grant_to_iker(role), 1),
+        (version, 2),
+        (_field_version(_OLGA, FieldReaders.EVERY_MEMBER, None), 3),
+    ]
+
+    # A check that raised here would leave the honest version behind it without a judgement.
+    assert _reasons(_arrivals(made))[-2:] == [reason, None]
+
+
+# Each version of one field with its author, its readers and the minute at which it arrives. Each
+# version replaces the one before it in the list.
+@pytest.mark.parametrize(
+    ("versions", "reasons"),
+    [
+        pytest.param(
+            [(_IKER, FieldReaders.EVERY_MEMBER, 3), (_IKER, FieldReaders.EVERY_MEMBER, 2)],
+            [None, None],
+            id="an expert's rename before his field",
+        ),
+        pytest.param(
+            [
+                (_IKER, FieldReaders.EVERY_MEMBER, 4),
+                (_IKER, FieldReaders.EVERY_MEMBER, 3),
+                (_IKER, FieldReaders.EVERY_MEMBER, 2),
+            ],
+            [None, None, None],
+            id="two renames in reverse order",
+        ),
+        pytest.param(
+            [(_OLGA, FieldReaders.COORDINATORS_ONLY, 3), (_IKER, FieldReaders.EVERY_MEMBER, 2)],
+            [None, _NO_ROLE],
+            id="an open version before the restriction that it replaces",
+        ),
+        pytest.param(
+            [
+                (_IKER, FieldReaders.COORDINATORS_ONLY, 3),
+                (_IKER, FieldReaders.COORDINATORS_ONLY, 2),
+            ],
+            [_NO_ROLE, _NO_ROLE],
+            id="a version before a refused one",
+        ),
+        pytest.param(
+            [
+                (_OLGA, FieldReaders.COORDINATORS_ONLY, 4),
+                (_IKER, None, 2),
+                (_IKER, FieldReaders.EVERY_MEMBER, 3),
+            ],
+            [None, None, _NO_ROLE],
+            id="a deletion and then an open version before the restriction",
+        ),
+        pytest.param(
+            [
+                (_OLGA, FieldReaders.COORDINATORS_ONLY, 4),
+                (_IKER, None, 3),
+                (_IKER, FieldReaders.COORDINATORS_ONLY, 2),
+            ],
+            [None, None, None],
+            id="a restricted version before a deletion before the restriction",
+        ),
+        pytest.param(
+            [
+                (_IKER, FieldReaders.COORDINATORS_ONLY, 4),
+                (_IKER, None, 2),
+                (_IKER, FieldReaders.EVERY_MEMBER, 3),
+            ],
+            [_NO_ROLE, None, _NO_ROLE],
+            id="a deletion and then an open version before a refused one",
+        ),
+    ],
+)
+def test_a_version_that_overtakes_the_one_it_replaces_counts_by_the_readers_of_that_one(
+    versions: list[tuple[PersonId, FieldReaders | None, int]], reasons: list[str | None]
+) -> None:
+    # An exchange sends a new file before it asks the notaries again for the stamps of an earlier
+    # one, so after an outage the later version arrives first (UC-10 E11).
+    made = [*_founded(), (_STEPS["iker signs up"](), 1), (_grant_to_iker(Role.EXPERT), 1)]
+    chain: list[RecordId] = []
+    for author, readers, minute in versions:
+        version = _field_version(author, readers, chain[-1] if chain else None)
+        chain.append(version.identifier)
+        made.append((version, minute))
+    arrivals = _arrivals(made)
+
+    judged = zip(arrivals, _reasons(arrivals), strict=True)
+    by_version = {act.arrival.key.record: reason for act, reason in judged}
+
+    assert [by_version[version] for version in chain] == reasons
+
+
+def _two_changes_of(field: Record, readers: FieldReaders) -> list[tuple[Record, int]]:
+    # Iker's changes of one version arrive at minutes 2 and 3.
+    changes = [_field_version(_IKER, readers, field.identifier) for _ in range(2)]
+    signed_up = [(_STEPS["iker signs up"](), 1), (_grant_to_iker(Role.EXPERT), 1)]
+    return [*_founded(), *signed_up, (changes[0], 2), (changes[1], 3)]
+
+
+@pytest.mark.parametrize(
+    ("readers", "reason"),
+    [
+        pytest.param(FieldReaders.EVERY_MEMBER, None, id="two renames"),
+        pytest.param(FieldReaders.COORDINATORS_ONLY, _NO_ROLE, id="two restrictions"),
+    ],
+)
+def test_two_versions_that_overtake_the_one_they_both_replace_are_judged_when_it_arrives(
+    readers: FieldReaders, reason: str | None
+) -> None:
+    field = _field_version(_OLGA, FieldReaders.EVERY_MEMBER, None)
+    made = [*_two_changes_of(field, readers), (field, 4)]
+
+    # The second stamp of the field's file moves the field behind both changes (UC-10 E11.3).
+    # Annotation then decides which of two renames wins (UC-43 E10).
+    assert _reasons(_arrivals(made))[-3:] == [reason, reason, None]
+
+
+def test_two_versions_wait_while_the_one_they_both_replace_has_not_arrived() -> None:
+    missing = _field_version(_OLGA, FieldReaders.EVERY_MEMBER, None)
+    made = _two_changes_of(missing, FieldReaders.EVERY_MEMBER)
+
+    # The bus stops at a record without a judgement, so the check names both as waiting.
+    assert _reasons(_arrivals(made))[-2:] == [_WAITS, _WAITS]
+
+
+# Each version replaces the one before it, and the first replaces one that has not arrived.
+@pytest.mark.parametrize(
+    ("versions", "role", "reasons"),
+    [
+        pytest.param([(_IKER, FieldReaders.EVERY_MEMBER)], Role.EXPERT, [_WAITS], id="a rename"),
+        pytest.param([(_IKER, None)], Role.EXPERT, [None], id="a deletion"),
+        # Nobody knows which readers the deletion left, so Iker cannot open a restricted field by
+        # deleting a version that the other computers do not hold yet.
+        pytest.param(
+            [(_IKER, None), (_IKER, FieldReaders.EVERY_MEMBER)],
+            Role.EXPERT,
+            [None, _WAITS],
+            id="a version after a deletion",
+        ),
+        pytest.param(
+            [(_IKER, FieldReaders.EVERY_MEMBER), (_IKER, FieldReaders.EVERY_MEMBER)],
+            Role.EXPERT,
+            [_WAITS, _WAITS],
+            id="a version after one that waits",
+        ),
+        # The readers change neither verdict: a coordinator may choose them, and an annotator
+        # writes no version at all.
+        pytest.param([(_OLGA, FieldReaders.COORDINATORS_ONLY)], Role.EXPERT, [None], id="olga's"),
+        pytest.param(
+            [(_IKER, FieldReaders.EVERY_MEMBER)], Role.ANNOTATOR, [_NO_ROLE], id="an annotator's"
+        ),
+    ],
+)
+def test_an_experts_version_waits_while_the_readers_before_it_are_unknown(
+    versions: list[tuple[PersonId, FieldReaders | None]], role: Role, reasons: list[str | None]
+) -> None:
+    made = [*_founded(), (_STEPS["iker signs up"](), 1), (_grant_to_iker(role), 1)]
+    replaced = new_record_id(START)
+    for minute, (author, readers) in enumerate(versions, start=2):
+        version = _field_version(author, readers, replaced)
+        replaced = version.identifier
+        made.append((version, minute))
+
+    assert _reasons(_arrivals(made))[-len(versions) :] == reasons
+
+
+@pytest.mark.parametrize(
+    ("ends", "refusal"),
+    [
+        pytest.param(2, None, id="at its arrival"),
+        pytest.param(
+            1,
+            ActRefusal(RefusedActReason.ACT_NOT_ALLOWED, _ROLE_ENDED, coordinator_may_count=True),
+            id="before it",
+        ),
+    ],
+)
+def test_a_version_that_waited_counts_by_the_role_that_its_author_held_when_it_arrived(
+    ends: int, refusal: ActRefusal | None
+) -> None:
+    field = _field_version(_OLGA, FieldReaders.EVERY_MEMBER, None)
+    rename = _field_version(_IKER, FieldReaders.EVERY_MEMBER, field.identifier)
+    made = [
+        *_founded(),
+        (_STEPS["iker signs up"](), 1),
+        (_grant_to_iker(Role.EXPERT, ends=ends), 1),
+        (rename, 2),
+        (field, 3),
+    ]
+
+    # The field arrives after the role ended in both cases, and only the rename's own arrival
+    # decides (D-370).
+    assert _judged([], _arrivals(made))[-2] == refusal
+
+
+def test_a_version_that_waited_counts_though_its_author_lost_the_role_before_the_wait_ended() -> (
+    None
+):
+    expert = _grant_to_iker(Role.EXPERT)
+    field = _field_version(_OLGA, FieldReaders.EVERY_MEMBER, None)
+    rename = _field_version(_IKER, FieldReaders.EVERY_MEMBER, field.identifier)
+    made = [
+        *_founded(),
+        (_STEPS["iker signs up"](), 1),
+        (expert, 1),
+        (rename, 2),
+        (_removal(expert), 3),
+        (field, 4),
+    ]
+
+    # The check holds the role no more once the removal arrived, so the verdict has to come from
+    # the membership at the rename's own arrival (D-370).
+    assert _reasons(_arrivals(made))[-3:] == [None, None, None]
+
+
 @pytest.mark.parametrize(("starts", "held"), [(3, True), (4, False)])
 def test_a_coordinator_may_count_an_act_under_a_removed_role_only_when_the_role_had_begun(
     starts: int, *, held: bool
@@ -460,7 +909,7 @@ def test_a_cause_of_its_own_keeps_an_act_apart_after_its_authors_access_ended(
 
     # UC-10 E18, E23: a revoked key, a record that PACHA cannot read and a second founding are
     # no late arrival, so the end of the author's access lifts none of them.
-    assert refusal is not None
+    assert isinstance(refusal, ActRefusal)
     assert (refusal.reason, refusal.coordinator_may_count) == (reason, False)
 
 
@@ -576,24 +1025,48 @@ def test_a_commitment_counts_only_when_a_coordinator_wrote_it(role: Role) -> Non
     assert reasons[-1] == (None if role is Role.COORDINATOR else _NO_ROLE)
 
 
+# Iker's change of the name counts only while the check remembers the readers that Olga left.
+@example(
+    history=[
+        ("iker signs up", 1),
+        ("olga makes iker an expert for two minutes", 1),
+        ("olga restricts the field", 1),
+        ("iker renames the restricted field", 2),
+    ],
+    split=2,
+)
+# The restriction arrives at minute 4 and decides Iker's change of the name at minute 2.
+@example(
+    history=[
+        ("iker signs up", 1),
+        ("olga makes iker an expert for two minutes", 1),
+        ("olga restricts the field", 4),
+        ("iker renames the restricted field", 2),
+    ],
+    split=3,
+)
+# Iker's second version builds on one that the check refused before the pass started.
+@example(
+    history=[
+        ("iker signs up", 1),
+        ("olga makes iker an expert for two minutes", 1),
+        ("iker renames the restricted field", 1),
+        ("iker renames the restricted field", 2),
+    ],
+    split=2,
+)
 @given(history=_HISTORIES, split=st.integers(min_value=1, max_value=7))
 def test_judging_from_a_later_arrival_gives_the_verdicts_of_one_pass_over_the_whole_history(
     history: list[tuple[str, int]], split: int
 ) -> None:
     arrivals = _arrivals([*_founded(), *_made(history)])
     whole = _judged([], arrivals)
-    cut = next(
-        (
-            n
-            for n, act in enumerate(arrivals)
-            if act.arrival.key.stamp >= START + dt.timedelta(minutes=split)
-        ),
-        len(arrivals),
-    )
+    cut = _start_of_pass(arrivals, START + dt.timedelta(minutes=split))
     earlier = [
-        act
-        for act, refusal in zip(arrivals[:cut], whole[:cut], strict=True)
-        if refusal is None and act.arrival.record.type in MembershipCheck().types
+        _with_verdict(act, judgement)
+        for act, judgement in zip(arrivals[:cut], whole[:cut], strict=True)
+        if act.arrival.record.type == OBSERVATION_FIELD
+        or (judgement is None and act.arrival.record.type in MembershipCheck().types)
     ]
 
     later = _judged(earlier, arrivals[cut:])
@@ -602,6 +1075,35 @@ def test_judging_from_a_later_arrival_gives_the_verdicts_of_one_pass_over_the_wh
     assert all(refusal is None or isinstance(refusal, ActRefusal) for refusal in whole)
 
 
+def _start_of_pass(arrivals: list[ArrivedAct], since: dt.datetime) -> int:
+    # A pass starts early enough to hold each version whose replaced version it judges, as
+    # ActCheck.judge asks of its caller.
+    stamps = {act.arrival.record.identifier: act.arrival.key.stamp for act in arrivals}
+    for act in reversed(arrivals):
+        record, arrived_at = act.arrival.record, act.arrival.key.stamp
+        if record.type != OBSERVATION_FIELD or record.superseded_record is None:
+            continue
+        if arrived_at < since <= stamps[record.superseded_record]:
+            since = arrived_at
+    return sum(act.arrival.key.stamp < since for act in arrivals)
+
+
+def _with_verdict(act: ArrivedAct, judgement: Judgement) -> ArrivedAct:
+    verdict = Verdict.COUNTS if judgement is None else Verdict.NOT_COUNTED
+    record = act.arrival.record.model_copy(update={"verdict": verdict})
+    return replace(act, arrival=replace(act.arrival, record=record))
+
+
+# Iker's change of the name waits at minute 2 for the restriction, which arrives at minute 3.
+@example(
+    history=[
+        ("iker signs up", 1),
+        ("olga makes iker an expert for two minutes", 1),
+        ("olga restricts the field", 3),
+        ("iker renames the restricted field", 2),
+    ],
+    last=2,
+)
 @given(history=_HISTORIES, last=st.integers(min_value=0, max_value=6))
 def test_records_that_arrive_later_change_no_refusal_and_no_mark(
     history: list[tuple[str, int]], last: int
@@ -612,7 +1114,9 @@ def test_records_that_arrive_later_change_no_refusal_and_no_mark(
     ]
 
     # A removal of a role that arrives after an act leaves the act's verdict and its mark alone.
-    assert _judged([], before) == _judged([], arrivals)[: len(before)]
+    # Only a version that waits takes its verdict from a later arrival (UC-10 E5).
+    judged = zip(_judged([], before), _judged([], arrivals), strict=False)
+    assert all(early in (final, AWAITS_VERSION) for early, final in judged)
 
 
 def test_a_record_that_names_a_coordinators_key_counts_by_the_key_that_signed_its_file() -> None:
@@ -732,7 +1236,7 @@ def test_a_specialist_opens_what_she_received_but_issues_no_escalation(
         *_founded(),
         (_STEPS["iker signs up"](), 1),
         (_grant(_OLGA, _OLGA_KEY.key, _IKER, role), 2),
-        (_record(kind, _IKER, _IKER_KEY.key, {"n": 1}), 5),
+        (_record(kind, _IKER, _IKER_KEY.key, {"holder": str(_IKER)}), 5),
     ]
 
     # The holder of an escalation opens it by answering or setting aside a field, which the

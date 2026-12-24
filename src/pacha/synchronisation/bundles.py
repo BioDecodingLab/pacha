@@ -40,7 +40,7 @@ from pacha.shared_kernel.files import OwnFile, to_column
 from pacha.shared_kernel.identifiers import ComputerKeyId, PersonId, RecordId
 from pacha.shared_kernel.records import Record, Verdict
 from pacha.shared_kernel.services import RecordOutbox, TrustedClock
-from pacha.synchronisation.act_check import ActCheck, ActRefusal, ArrivedAct
+from pacha.synchronisation.act_check import ActCheck, ActRefusal, ArrivedAct, Judgement
 from pacha.synchronisation.domain import Bundle, BundleHash, Week
 from pacha.synchronisation.exchange_parts import FolderPlan
 from pacha.synchronisation.exchange_store import (
@@ -406,16 +406,16 @@ class RepeatedBundleCheck(ActCheck):
         earlier: Iterable[ArrivedAct],
         arriving: Iterable[ArrivedAct],
         holders: Mapping[ComputerKeyId, PersonId],
-    ) -> Iterator[tuple[ArrivedAct, ActRefusal | None]]:
+    ) -> Iterator[tuple[ArrivedAct, Judgement]]:
         """Judge each act by the wrapped check, then each counted Bundle record by its week.
 
         Args:
-            earlier: The counted records of ``types`` that arrived before, in arrival order.
+            earlier: The records of ``types`` that arrived before, as ``ActCheck.judge`` says.
             arriving: The acts to judge, in arrival order.
             holders: The holder of each key that the chain of trust names (D-954).
 
         Yields:
-            Each act with why it does not count, or with None when it counts.
+            Each act once with its judgement.
         """
         before = list(earlier)
         first: dict[FolderWeek, str] = {}

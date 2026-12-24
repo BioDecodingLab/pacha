@@ -43,7 +43,7 @@ from tests.acceptance.steps.scenario import Step
 from tests.support.annotation import PartitionWorld
 from tests.support.annotation_records import copy_seeded_rows
 from tests.support.clock import START
-from tests.support.consensus import FoundedBatch
+from tests.support.consensus import FoundedBatch, take_batch
 from tests.support.desktop_shell import shell_in
 from tests.support.exchange_world import ORGANISATION as ORGANISATION_ID
 from tests.support.exchange_world import PERSON, Computer
@@ -439,7 +439,10 @@ def _iker_answers_a_batch(world: "Uc10World") -> tuple[list[Record], list[Record
     # sequence that his first answers create.
     copy_seeded_rows(scene.own, world.annotation)
     nadia.bus.subscribe(AnnotationSubscriber(world.annotation).subscriber)
-    batch.answer(batch.take(), "Animal", "Camina")
+    # Iker himself takes the batch and answers it. The arrival check refuses an answer that names
+    # anyone but the person whose key signs it (UC-10 E23).
+    taken = take_batch(scene, batch.offer, scene.people.give(iker.author, Role.ANNOTATOR))
+    batch.answer(taken, "Animal", "Camina")
     written = [record for act in scene.outbox.appended for record in act]
     signed = [
         record.model_copy(update={"author": computer.author, "key": computer.key})

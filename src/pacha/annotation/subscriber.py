@@ -1924,8 +1924,8 @@ class AnnotationSubscriber:
             ),
             NOT_PUBLIC_MARK: partial(NotPublicMarkHandler, coordinators=coordinators),
             # A change of readers and a blanking of answers count from an author who was a
-            # coordinator at the arrival, since the arrival check admits the types from every role
-            # that writes them (UC-43 V5, V7, QA-5, D-190).
+            # coordinator at the arrival (UC-43 V5, V7, QA-5, D-190). The arrival check refuses
+            # them from anyone else first, and these handlers are a second guard.
             OBSERVATION_FIELD: partial(ObservationFieldHandler, coordinators=coordinators),
         }
         factories |= {

@@ -170,9 +170,9 @@ class Arrival:
         fingerprint: The SHA-256 of the record's line in the file that carried it (D-1092).
         reused: The two files, when this copy reused the identifier of a record that counts
             with other content; None for every other record.
-        vacated: True for a place that a copy of the record left, when an earlier copy took
-            the count or the copy moved to an earlier stamp. It carries the record as it counts
-            now, and no handler hears it.
+        vacated: True for a place that no handler hears. A copy of the record left it, when an
+            earlier copy took the count or the copy moved to an earlier stamp, or the record waits
+            there for another one (UC-10 E5). It carries the record as it counts now.
     """
 
     key: ArrivalKey

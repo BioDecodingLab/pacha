@@ -147,8 +147,8 @@ class AnswerRecorded(_ChangeHandler):
         )
 
     def _keep_blanking(self, record: Record, arrival: ArrivalKey | None) -> None:
-        # The arrival check admits an Answer record from every role that answers, so only a
-        # coordinator's blanking counts, as in Annotation (UC-43 E8, D-190).
+        # Only a coordinator's blanking counts, as in Annotation (UC-43 E8, D-190). The arrival
+        # check refuses any other author's first, and this test is a second guard.
         if record.superseded_record is None:
             return
         counts = blanking_counts(record, arrival, self._coordinators)

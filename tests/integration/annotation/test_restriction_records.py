@@ -360,6 +360,32 @@ def test_a_version_that_keeps_the_readers_of_a_restricted_field_counts_from_any_
         assert (found.retired, found.readers) == (True, _ONLY)
 
 
+def test_an_experts_version_that_overtakes_the_restriction_it_keeps_counts(tmp_path: Path) -> None:
+    with FieldScene.open(tmp_path) as scene:
+        field = create_burrow(scene)
+        scene.world.arrive(*scene.acts_from())
+        restriction = _restricted_version(scene, field, author=COORDINATOR)
+        now = scene.world.clock.now()
+        kept = {"version": 3, "retired": True}
+        later = restriction.model_copy(
+            update={
+                "identifier": new_record_id(now),
+                "author": EXPERT,
+                "superseded_record": restriction.identifier,
+                "body": restriction.body | kept,
+            }
+        )
+
+        # While no notary answers for the restriction's file, a later file gets its stamps first
+        # (UC-10 E11). The arrival check compared the readers of both versions.
+        scene.world.arrive(later)
+        scene.world.arrive(restriction)
+
+        found = FieldReads(scene.world.own.connection).find(field)
+        assert found is not None
+        assert (found.retired, found.readers) == (True, _ONLY)
+
+
 def test_a_restriction_counts_nowhere_when_no_reader_of_the_coordinators_is_wired(
     tmp_path: Path,
 ) -> None:
