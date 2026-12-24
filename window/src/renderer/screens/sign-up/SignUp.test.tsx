@@ -94,8 +94,13 @@ const type = async (user: UserEvent, label: string, text: string): Promise<void>
   await user.type(screen.getByLabelText(label), text);
 };
 
+// The title shows before the card's effect moves the focus to the heading, and on a loaded
+// machine a test can go on in between. `see` therefore waits for the focus too (D-1106, D-1119).
 const see = async (title: string): Promise<void> => {
-  await screen.findByRole('heading', { level: 1, name: title });
+  const heading = await screen.findByRole('heading', { level: 1, name: title });
+  await waitFor(() => {
+    expect(heading).toHaveFocus();
+  });
 };
 
 async function signIn(user: UserEvent, code: string = joinCode()): Promise<void> {

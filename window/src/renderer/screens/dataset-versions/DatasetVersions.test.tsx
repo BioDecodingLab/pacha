@@ -686,8 +686,10 @@ describe('a page whose names are still being read', () => {
     const release = holdValues(api);
 
     await save(user, 'selva-2026');
+    // The list and the preview read the deployments once each, so the third read says that the
+    // saved version has arrived.
     await waitFor(() => {
-      expect(inputsOf(api, '/field_register/list_deployments')).toHaveLength(2);
+      expect(inputsOf(api, '/field_register/list_deployments')).toHaveLength(3);
     });
 
     expect(screen.queryByRole('region', { name: TEXTS.details })).toBeNull();
