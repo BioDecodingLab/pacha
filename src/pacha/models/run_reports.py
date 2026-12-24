@@ -205,12 +205,7 @@ class RunReports:
         return InferenceRunSummary(
             inference_run=run.id,
             state=run.state,
-            covers=InferenceScope(
-                cards=run.cards,
-                deployments=run.deployments,
-                survey=run.survey,
-                batches=frozenset() if run.batch is None else frozenset({run.batch}),
-            ),
+            covers=_scope_of(run),
             models=tuple(sorted((use.model for use in run.uses), key=str)),
             estimated_end=None if shell is None else shell.estimated_end,
             stop_reason=run.stop_reason,
@@ -228,7 +223,9 @@ class RunReports:
         if finished and run.started_at is not None and run.ended_at is not None:
             duration = run.ended_at - run.started_at
         return InferenceRunRow(
+            inference_run=run.id,
             name=self._name_of(run),
+            covers=_scope_of(run),
             started_by=None if run.started_by is None else self._views.display_name(run.started_by),
             models=_models_of(run),
             made_on=run.made_on,
@@ -255,6 +252,16 @@ class RunReports:
         )
 
 
+def _scope_of(run: StoredRun) -> InferenceScope:
+    """Give what a run covers: its cards, deployments and survey, or its one batch (A10)."""
+    return InferenceScope(
+        cards=run.cards,
+        deployments=run.deployments,
+        survey=run.survey,
+        batches=frozenset() if run.batch is None else frozenset({run.batch}),
+    )
+
+
 def _models_of(run: StoredRun) -> tuple[RunModelUsed, ...]:
     """Give the models of a row, by job, with each comparison model after the one in use."""
     ordered = sorted(
@@ -275,8 +282,12 @@ def _models_of(run: StoredRun) -> tuple[RunModelUsed, ...]:
 
 
 def _progress_of(run: StoredRun, shell: ShellRun | None) -> RunProgress | None:
-    """Give the progress of a run still going, once the shell estimates its end."""
-    if run.state not in GOING_STATES or shell is None or shell.estimated_end is None:
+    """Give the progress of a run still going, whenever the shell knows its task.
+
+    An interrupted run has no estimated end, and the report still shows how far it came (UC-40
+    main.2).
+    """
+    if run.state not in GOING_STATES or shell is None:
         return None
     return RunProgress(
         sequences_done=shell.sequences_done,

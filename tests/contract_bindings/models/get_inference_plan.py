@@ -26,6 +26,7 @@ def _plain(world: ModelsWorld) -> Arrangement:
     scene = run_scene(world)
     planned = PlannedRun(
         models=(PlannedModel(model=scene.detector, role=ModelUseRole.CURRENT),),
+        sequences_chosen=3,
         sequences_to_classify=1,
         media_to_classify=1,
         left_out_media=(),

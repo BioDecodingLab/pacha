@@ -154,12 +154,7 @@ def summary_of(
     return InferenceRunSummary(
         inference_run=run,
         state=state,
-        covers=InferenceScope(
-            cards=frozenset({scene.imported.card}),
-            deployments=frozenset(),
-            survey=None,
-            batches=frozenset(),
-        ),
+        covers=_card_of(scene),
         models=(scene.detector,),
         estimated_end=ESTIMATED_END if working else None,
         stop_reason=None,
@@ -167,6 +162,16 @@ def summary_of(
         computer="Laptop" if working else None,
         queued_behind=None,
         waiting_for_room=False,
+    )
+
+
+def _card_of(scene: RunScene) -> InferenceScope:
+    """Give what each run of the scene covers: its one card."""
+    return InferenceScope(
+        cards=frozenset({scene.imported.card}),
+        deployments=frozenset(),
+        survey=None,
+        batches=frozenset(),
     )
 
 
@@ -181,7 +186,9 @@ def rows_of(scene: RunScene) -> list[InferenceRunRow]:
         detection_threshold=0.2,
     )
     finished = InferenceRunRow(
+        inference_run=scene.finished,
         name="ZZZ01_R1",
+        covers=_card_of(scene),
         started_by="A practitioner",
         models=(model,),
         made_on=scene.finished_at.date(),
@@ -196,10 +203,17 @@ def rows_of(scene: RunScene) -> list[InferenceRunRow]:
         ran_on=None,
     )
     going = {"duration": None, "sequences_with_proposals": 0}
-    out = finished.model_copy(update={**going, "state": InferenceRunState.OUT_ON_AN_HPC})
+    out = finished.model_copy(
+        update={
+            **going,
+            "inference_run": scene.sent_out,
+            "state": InferenceRunState.OUT_ON_AN_HPC,
+        }
+    )
     working = finished.model_copy(
         update={
             **going,
+            "inference_run": scene.running,
             "state": InferenceRunState.RUNNING,
             "started_by": None,
             "progress": RunProgress(

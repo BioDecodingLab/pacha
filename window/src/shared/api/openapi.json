@@ -4410,6 +4410,37 @@
         "title": "BatchOffer",
         "type": "object"
       },
+      "BatchOption": {
+        "additionalProperties": false,
+        "description": "Holds one batch option, a part of the inference options.",
+        "properties": {
+          "batch": {
+            "format": "uuid",
+            "title": "Batch",
+            "type": "string"
+          },
+          "cards": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Cards",
+            "type": "array",
+            "uniqueItems": true
+          },
+          "code": {
+            "title": "Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "batch",
+          "code",
+          "cards"
+        ],
+        "title": "BatchOption",
+        "type": "object"
+      },
       "BatchPart": {
         "additionalProperties": false,
         "description": "Holds the batch part, a part of the batch change.",
@@ -7384,6 +7415,37 @@
           "detector_found_nothing"
         ],
         "title": "CardModelResult",
+        "type": "object"
+      },
+      "CardOption": {
+        "additionalProperties": false,
+        "description": "Holds one card option, a part of the inference options.",
+        "properties": {
+          "card": {
+            "format": "uuid",
+            "title": "Card",
+            "type": "string"
+          },
+          "deployment": {
+            "format": "uuid",
+            "title": "Deployment",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "period": {
+            "$ref": "#/components/schemas/Period"
+          }
+        },
+        "required": [
+          "card",
+          "label",
+          "deployment",
+          "period"
+        ],
+        "title": "CardOption",
         "type": "object"
       },
       "CardProblem": {
@@ -13389,6 +13451,42 @@
         ],
         "title": "DeploymentMark",
         "type": "string"
+      },
+      "DeploymentOption": {
+        "additionalProperties": false,
+        "description": "Holds one deployment option, a part of the inference options.",
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "deployment": {
+            "format": "uuid",
+            "title": "Deployment",
+            "type": "string"
+          },
+          "station": {
+            "title": "Station",
+            "type": "string"
+          },
+          "surveys": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Surveys",
+            "type": "array",
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "deployment",
+          "code",
+          "station",
+          "surveys"
+        ],
+        "title": "DeploymentOption",
+        "type": "object"
       },
       "DeploymentRebuild": {
         "additionalProperties": false,
@@ -23221,6 +23319,21 @@
         "title": "GetInferenceJobKitOfferInput",
         "type": "object"
       },
+      "GetInferenceOptionsInput": {
+        "additionalProperties": false,
+        "properties": {
+          "member": {
+            "format": "uuid",
+            "title": "Member",
+            "type": "string"
+          }
+        },
+        "required": [
+          "member"
+        ],
+        "title": "GetInferenceOptionsInput",
+        "type": "object"
+      },
       "GetInferencePlanInput": {
         "additionalProperties": false,
         "properties": {
@@ -28512,6 +28625,56 @@
         "title": "InferenceJobKitOffer",
         "type": "object"
       },
+      "InferenceOptions": {
+        "additionalProperties": false,
+        "description": "Holds the inference options that get_inference_options returns.",
+        "properties": {
+          "batches": {
+            "items": {
+              "$ref": "#/components/schemas/BatchOption"
+            },
+            "title": "Batches",
+            "type": "array"
+          },
+          "cards": {
+            "items": {
+              "$ref": "#/components/schemas/CardOption"
+            },
+            "title": "Cards",
+            "type": "array"
+          },
+          "deployments": {
+            "items": {
+              "$ref": "#/components/schemas/DeploymentOption"
+            },
+            "title": "Deployments",
+            "type": "array"
+          },
+          "jobs": {
+            "items": {
+              "$ref": "#/components/schemas/JobOption"
+            },
+            "title": "Jobs",
+            "type": "array"
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/RegisteredModelRow"
+            },
+            "title": "Models",
+            "type": "array"
+          }
+        },
+        "required": [
+          "cards",
+          "deployments",
+          "batches",
+          "models",
+          "jobs"
+        ],
+        "title": "InferenceOptions",
+        "type": "object"
+      },
       "InferencePlan": {
         "additionalProperties": false,
         "description": "Holds the inference plan that get_inference_plan returns.",
@@ -28587,6 +28750,9 @@
         "additionalProperties": false,
         "description": "Holds one inference run row, an item of what list_inference_runs returns.",
         "properties": {
+          "covers": {
+            "$ref": "#/components/schemas/InferenceScope"
+          },
           "duration": {
             "anyOf": [
               {
@@ -28609,6 +28775,11 @@
               }
             ],
             "title": "Failure Reason"
+          },
+          "inference_run": {
+            "format": "uuid",
+            "title": "Inference Run",
+            "type": "string"
           },
           "made_on": {
             "format": "date",
@@ -28679,7 +28850,9 @@
           }
         },
         "required": [
+          "inference_run",
           "name",
+          "covers",
           "started_by",
           "models",
           "made_on",
@@ -29087,6 +29260,53 @@
           "job_kit"
         ],
         "title": "JobKitOffer",
+        "type": "object"
+      },
+      "JobOption": {
+        "additionalProperties": false,
+        "description": "Holds one job option, a part of the inference options.",
+        "properties": {
+          "comparison_model": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comparison Model"
+          },
+          "current_model": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Model"
+          },
+          "job": {
+            "format": "uuid",
+            "title": "Job",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job",
+          "name",
+          "current_model",
+          "comparison_model"
+        ],
+        "title": "JobOption",
         "type": "object"
       },
       "JobValue": {
@@ -29500,10 +29720,16 @@
           },
           "reason": {
             "$ref": "#/components/schemas/LeftOutReason"
+          },
+          "sequence": {
+            "format": "uuid",
+            "title": "Sequence",
+            "type": "string"
           }
         },
         "required": [
           "medium",
+          "sequence",
           "reason"
         ],
         "title": "LeftOutMedium",
@@ -39360,6 +39586,10 @@
             ],
             "title": "Queued Behind"
           },
+          "sequences_chosen": {
+            "title": "Sequences Chosen",
+            "type": "integer"
+          },
           "sequences_to_classify": {
             "title": "Sequences To Classify",
             "type": "integer"
@@ -39367,6 +39597,7 @@
         },
         "required": [
           "models",
+          "sequences_chosen",
           "sequences_to_classify",
           "media_to_classify",
           "left_out_media",
@@ -44841,9 +45072,16 @@
         "description": "Holds the run progress, a part of the inference run row.",
         "properties": {
           "estimated_end": {
-            "format": "date-time",
-            "title": "Estimated End",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated End"
           },
           "sequences_done": {
             "title": "Sequences Done",
@@ -99115,6 +99353,98 @@
           }
         },
         "summary": "Returns the job kit that carries the inference run to a high-performance computer (HPC).",
+        "tags": [
+          "models"
+        ]
+      }
+    },
+    "/models/get_inference_options": {
+      "post": {
+        "description": "Describe the input for the OpenAPI document; the route's own handler answers.",
+        "operationId": "get_inference_options",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GetInferenceOptionsInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InferenceOptions"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoleRefusal"
+                }
+              }
+            },
+            "description": "The act is outside a role."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnknownIdentifierRefusal"
+                }
+              }
+            },
+            "description": "The input names nothing."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InputRefusal"
+                }
+              }
+            },
+            "description": "The input is not valid."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoreFault"
+                }
+              }
+            },
+            "description": "The result broke its type."
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotBuiltRefusal"
+                }
+              }
+            },
+            "description": "No task built it yet."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableRefusal"
+                }
+              }
+            },
+            "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          }
+        },
+        "summary": "Lists what an inference run may cover, which models it may use and which jobs they serve.",
         "tags": [
           "models"
         ]

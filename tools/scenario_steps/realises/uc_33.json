@@ -1,19 +1,19 @@
 {
   "main": {
-    "Beatriz selects card LOM03_R1": "main.1",
+    "Beatriz selects card LOM03_R1": "main.1:get_inference_plan",
     "Beatriz starts the run": "main.3",
     "PACHA shows run inf-35 recorded and running": "main.4",
-    "Beatriz runs PACHA-Sierra v4 over card LOM03_R1": ["main.1", "main.3"]
+    "Beatriz runs PACHA-Sierra v4 over card LOM03_R1": ["main.1:get_inference_plan", "main.3"]
   },
   "V1": {
-    "Nadia selects card LOM09_R2 and names SpeciesNet v4": "V1.1",
+    "Nadia selects card LOM09_R2 and names SpeciesNet v4": "V1.1:get_inference_plan",
     "Nadia starts the run": "main.3",
     "PACHA shows run inf-37 recorded and running over card LOM09_R2, with SpeciesNet v4 and its estimated end": "main.4",
-    "Nadia selects the 2024 cards of station LOM07 and names PACHA-Sierra v2, to compare the retraining rounds": "V1.1",
+    "Nadia selects the 2024 cards of station LOM07 and names PACHA-Sierra v2, to compare the retraining rounds": "V1.1:get_inference_plan",
     "PACHA shows the run recorded and running over the 2024 cards of LOM07, with PACHA-Sierra v2 and its estimated end": "main.4"
   },
   "V2": {
-    "Beatriz selects the three batches": "V2.1",
+    "Beatriz selects the three batches": "V2.1:get_inference_plan",
     "Beatriz starts them": "main.3",
     "the first run runs and the other two wait in the queue after it": "main.4"
   },
@@ -22,7 +22,7 @@
     "PACHA shows run inf-38 failed, with the reason «cancelada»": "V3.2"
   },
   "V5": {
-    "Beatriz selects the whole 2025 survey": "main.1",
+    "Beatriz selects the whole 2025 survey": "main.1:get_inference_plan",
     "PACHA records no run": "main.4"
   },
   "V6": {
@@ -41,26 +41,26 @@
     "PACHA shows the run recorded": "main.4"
   },
   "E2": {
-    "Beatriz selects the cards of station LOM16": "main.1",
+    "Beatriz selects the cards of station LOM16": "main.1:get_inference_plan",
     "PACHA says that the run needs 48 GB and the laptop has 20 GB free, so a third fits at a time": "E2.1",
     "Beatriz splits the run into three parts, by card, and starts them": "E2.2",
     "PACHA shows three runs, the first running and the other two waiting after it, marked «esperando espacio»": "main.4"
   },
   "E3": {
-    "Report on inference runs shows why run inf-36 failed": "UC-40 main.1"
+    "Report on inference runs shows why run inf-36 failed": "UC-40 main.1:list_inference_runs"
   },
   "E4": {
-    "Beatriz selects card LOM03_R1": "main.1",
+    "Beatriz selects card LOM03_R1": "main.1:get_inference_plan",
     "PACHA shows those 120 sequences with the date of their proposals": "E4.1"
   },
   "E5": {
-    "Nadia selects batch LOM26-0625-a71f": "main.1",
+    "Nadia selects batch LOM26-0625-a71f": "main.1:get_inference_plan",
     "PACHA names the 900 missing media": "E5.1",
     "Nadia starts the run over batch LOM26-0625-a71f": "main.3",
     "PACHA shows the run recorded and running over batch LOM26-0625-a71f": "main.4"
   },
   "E6": {
-    "Nadia names PACHA-Sierra v4 and runs it over card LOM09_R2": ["V1.1", "main.3"],
+    "Nadia names PACHA-Sierra v4 and runs it over card LOM09_R2": ["V1.1:get_inference_plan", "main.3"],
     "PACHA shows those 50 sequences": "E6.1"
   },
   "E7": {
@@ -68,13 +68,13 @@
     "PACHA records no run": "main.4"
   },
   "E8": {
-    "Nadia asks for a run over card LOM07_R2": "main.1",
+    "Nadia asks for a run over card LOM07_R2": "main.1:get_inference_plan",
     "PACHA says that training run 19 holds the processor and that the new run will wait in the queue": "E8.1",
     "Nadia starts the run": "main.3",
     "PACHA shows the new run recorded and waiting in the queue behind training run 19": "main.4"
   },
   "E9": {
-    "Beatriz selects card LOM12_R1": "main.1",
+    "Beatriz selects card LOM12_R1": "main.1:get_inference_plan",
     "PACHA shows that the proposals were made on 14 October": "E9.1"
   },
   "E10": {
@@ -91,6 +91,17 @@
   },
   "E13": {
     "Nadia's laptop refuses the results and writes no proposals": "E13.1",
-    "Report on inference runs shows run inf-34 failed, with the reason that its results failed their checksums": "UC-40 main.1"
+    "Report on inference runs shows run inf-34 failed, with the reason that its results failed their checksums": "UC-40 main.1:list_inference_runs"
+  },
+  "unrealised": {
+    "main": {
+      "main.1:get_inference_options": "Each step names what to run, and no step asks for the lists to pick from; the tests of the operation do."
+    },
+    "V1": {
+      "V1.1:get_inference_options": "Each step names the model and the cards, and no step asks for the lists to pick from; the tests of the operation do."
+    },
+    "V2": {
+      "V2.1:get_inference_options": "The step names the three batches, and no step asks for the lists to pick from; the tests of the operation do."
+    }
   }
 }

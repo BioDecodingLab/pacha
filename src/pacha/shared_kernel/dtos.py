@@ -1822,6 +1822,14 @@ class BatchOffer(FrozenModel):
     recommended_by: RecommendationCriterion | None
 
 
+class BatchOption(FrozenModel):
+    """Holds one batch option, a part of the inference options."""
+
+    batch: BatchId
+    code: BatchCode
+    cards: frozenset[CardId]
+
+
 class BatchPosition(FrozenModel):
     """Holds the batch position, a part of the sequence under review."""
 
@@ -2569,6 +2577,15 @@ class CardModelResult(FrozenModel):
     listed_apart: tuple[SequenceLabel, ...]
     without_result: tuple[SequenceId, ...]
     detector_found_nothing: tuple[SequenceId, ...]
+
+
+class CardOption(FrozenModel):
+    """Holds one card option, a part of the inference options."""
+
+    card: CardId
+    label: str
+    deployment: DeploymentId
+    period: Period
 
 
 class CardReadingProblem(FrozenModel):
@@ -3789,6 +3806,15 @@ class DeploymentIssue(FrozenModel):
     deployment: DeploymentId
     missing_coordinates: bool
     unrecoverable_spans: tuple[Period, ...]
+
+
+class DeploymentOption(FrozenModel):
+    """Holds one deployment option, a part of the inference options."""
+
+    deployment: DeploymentId
+    code: str
+    station: str
+    surveys: frozenset[SurveyId]
 
 
 class DeploymentSnapshot(FrozenModel):
@@ -5391,10 +5417,48 @@ class InferenceJobKitOffer(FrozenModel):
     job_kit: JobKit
 
 
+class RegisteredModelRow(FrozenModel):
+    """Holds one registered model, an item of what list_registered_models returns."""
+
+    model: ModelId
+    model_name: str
+    model_version: str
+    model_size: str | None
+    model_kind: ModelKind
+    jobs: frozenset[ObservationFieldId]
+    state: ModelState
+    public_source: str | None
+    trained_here: bool
+    dataset_version_name: str | None
+    weights_retired: bool
+    untested: bool
+    local_use_only: bool
+
+
+class JobOption(FrozenModel):
+    """Holds one job option, a part of the inference options."""
+
+    job: ObservationFieldId
+    name: str
+    current_model: ModelId | None
+    comparison_model: ModelId | None
+
+
+class InferenceOptions(FrozenModel):
+    """Holds the inference options that get_inference_options returns."""
+
+    cards: tuple[CardOption, ...]
+    deployments: tuple[DeploymentOption, ...]
+    batches: tuple[BatchOption, ...]
+    models: tuple[RegisteredModelRow, ...]
+    jobs: tuple[JobOption, ...]
+
+
 class LeftOutMedium(FrozenModel):
     """Holds the left out medium, a part of the planned run."""
 
     medium: MediaId
+    sequence: SequenceId
     reason: LeftOutReason
 
 
@@ -5409,6 +5473,7 @@ class PlannedRun(FrozenModel):
     """Holds the planned run, a part of the inference plan."""
 
     models: tuple[PlannedModel, ...]
+    sequences_chosen: int
     sequences_to_classify: int
     media_to_classify: int
     left_out_media: tuple[LeftOutMedium, ...]
@@ -5451,13 +5516,15 @@ class RunProgress(FrozenModel):
 
     sequences_done: int
     sequences_to_run: int
-    estimated_end: dt.datetime
+    estimated_end: dt.datetime | None
 
 
 class InferenceRunRow(FrozenModel):
     """Holds one inference run row, an item of what list_inference_runs returns."""
 
+    inference_run: InferenceRunId
     name: str
+    covers: InferenceScope
     started_by: str | None
     models: tuple[RunModelUsed, ...]
     made_on: dt.date
@@ -6653,24 +6720,6 @@ class RegisteredEntry(FrozenModel):
     entry: EpicollectEntryId
     registered_by: PersonId
     registered_at: dt.datetime
-
-
-class RegisteredModelRow(FrozenModel):
-    """Holds one registered model, an item of what list_registered_models returns."""
-
-    model: ModelId
-    model_name: str
-    model_version: str
-    model_size: str | None
-    model_kind: ModelKind
-    jobs: frozenset[ObservationFieldId]
-    state: ModelState
-    public_source: str | None
-    trained_here: bool
-    dataset_version_name: str | None
-    weights_retired: bool
-    untested: bool
-    local_use_only: bool
 
 
 class RegisterErasurePreview(FrozenModel):

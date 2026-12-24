@@ -7,7 +7,7 @@
       "keyword": "when",
       "text": "Celia opens \"Informe de ejecuciones del modelo\" and asks for the runs over \"Monitoreo 2026\"",
       "realises": [
-        "main.1"
+        "main.1:list_inference_runs"
       ],
       "operations": [
         {
@@ -23,7 +23,7 @@
       "keyword": "when",
       "text": "Teo opens the same list on his laptop",
       "realises": [
-        "main.1"
+        "main.1:list_inference_runs"
       ],
       "operations": [
         {
@@ -71,7 +71,7 @@
       "keyword": "when",
       "text": "Teo, an ML practitioner, asks for the runs made in October 2026",
       "realises": [
-        "main.1"
+        "main.1:list_inference_runs"
       ],
       "operations": [
         {
@@ -103,7 +103,7 @@
       "keyword": "when",
       "text": "Teo, an ML practitioner, asks for the runs with \"PACHA-Sierra v4\" in September",
       "realises": [
-        "main.1"
+        "main.1:list_inference_runs"
       ],
       "operations": [
         {
@@ -119,7 +119,7 @@
       "keyword": "when",
       "text": "Teo, an ML practitioner, asks for the runs made on 12 October 2026",
       "realises": [
-        "main.1"
+        "main.1:list_inference_runs"
       ],
       "operations": [
         {
@@ -147,5 +147,12 @@
       ]
     }
   ],
-  "unrealised": []
+  "unrealised": [
+    {
+      "flow": "main",
+      "step": "main.1",
+      "operation": "get_inference_options",
+      "reason": "Each step names its filter, and no step asks for the lists to pick from; the tests of the operation do."
+    }
+  ]
 }

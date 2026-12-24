@@ -78,6 +78,7 @@ from tests.support.classification import ImportedCard, card_records
 from tests.support.clock import FakeClock
 from tests.support.desktop_shell import ShellSetup, shell_in
 from tests.support.media_upload import InlineApart
+from tests.support.run_options import FakeOptionViews
 from tests.support.run_views import FakeRunViews
 from tests.support.version_views import FakeSequenceViews, FakeVersionViews
 from tests.support.worker import FakeWorker
@@ -437,6 +438,7 @@ class _Fakes:
     versions: FakeVersionViews = dataclasses.field(default_factory=FakeVersionViews)
     sequence_views: FakeSequenceViews = dataclasses.field(default_factory=FakeSequenceViews)
     run_views: FakeRunViews = dataclasses.field(default_factory=FakeRunViews)
+    option_views: FakeOptionViews = dataclasses.field(default_factory=FakeOptionViews)
 
 
 def _recording(own: OwnFile, *, accepting: bool) -> tuple[History, FakeOutbox, FakeClock]:
@@ -508,6 +510,7 @@ class ModelsWorld:
         versions: The views that a version's reads take: authors, fields, stations and media.
         sequence_views: The sequences, cards, batches and proposals behind the results.
         run_views: The tasks, names, media and kits behind the queries on inference runs.
+        option_views: The cards, deployments, batches and fields that a person picks from.
     """
 
     folder: Path
@@ -533,6 +536,7 @@ class ModelsWorld:
     versions: FakeVersionViews
     sequence_views: FakeSequenceViews
     run_views: FakeRunViews
+    option_views: FakeOptionViews
     timing_files: FakeFiles
 
     @classmethod
@@ -583,6 +587,7 @@ class ModelsWorld:
                 sequences=fakes.sequence_views,
                 run_views=fakes.run_views,
                 plan_views=fakes.run_views,
+                option_views=fakes.option_views,
                 job_kits=fakes.run_views,
                 timings=ModelTimings(own, _timing_ports(line_ports, timing_files)),
             )
@@ -610,6 +615,7 @@ class ModelsWorld:
                 fakes.versions,
                 fakes.sequence_views,
                 fakes.run_views,
+                fakes.option_views,
                 timing_files,
             )
 

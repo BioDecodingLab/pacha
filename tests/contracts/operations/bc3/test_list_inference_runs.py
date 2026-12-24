@@ -78,15 +78,17 @@ CONTRACT = Contract(
         ),
         Clause.result(
             (
-                "The result holds the fields that its definition gives: name, started_by, models, "
-                "made_on, duration, progress, sequences_with_proposals, sequences_not_used, "
-                "media_not_read, state, failure_reason, retry_offered, ran_on."
+                "The result holds the fields that its definition gives: inference_run, name, "
+                "covers, started_by, models, made_on, duration, progress, "
+                "sequences_with_proposals, sequences_not_used, media_not_read, state, "
+                "failure_reason, retry_offered, ran_on."
             ),
             ocl=(
-                "matching->collect(r | Tuple{name = r.name(), started_by = "
-                "PeopleView[r.startedBy].displayName, models = r.models->collect(m | Tuple{model = "
-                "m.name, version = m.version, role = r.useOf(m).role, untested = "
-                "r.useOf(m).untestedWhenRun, detection_threshold = "
+                "matching->collect(r | Tuple{inference_run = r.id, name = r.name(), covers = "
+                "Tuple{cards = r.cards.id, deployments = r.deployments.id, survey = r.survey.id, "
+                "batches = r.batch.id->asSet()}, started_by = PeopleView[r.startedBy].displayName, "
+                "models = r.models->collect(m | Tuple{model = m.name, version = m.version, role = "
+                "r.useOf(m).role, untested = r.useOf(m).untestedWhenRun, detection_threshold = "
                 "r.useOf(m).detectionThreshold}), made_on = r.period.start.date, duration = if "
                 "r.state = #Finished then r.period.end - r.period.start else None endif, progress "
                 "= TaskView.progressOf(r), sequences_with_proposals = r.observations->collect(o | "

@@ -471,7 +471,7 @@ class ReportWorld:
     def run_39_waits(self) -> None:
         """Read the row, and the run that it waits behind."""
         row = self._row("RIO14_R1")
-        assert (row.state, row.duration, row.progress) == (InferenceRunState.QUEUED, None, None)
+        assert (row.state, row.duration) == (InferenceRunState.QUEUED, None)
         summary = self.world.service.get_inference_run(COORDINATOR, self.runs["inf-39"])
         assert summary is not None
         assert summary.queued_behind == uuid.UUID(int=21)

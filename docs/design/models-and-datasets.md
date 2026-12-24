@@ -4,7 +4,7 @@
 
 ## Overview
 
-Models and datasets, module BC3, registers models, generates dataset versions, and starts, tracks and judges training runs, evaluations and inference runs. The module is a domain model behind ports and adapters ([D-1050](../decisions.md#technology-of-the-modules)). The module keeps its data and rules in the Python core, and the models worker only runs models from job sheets ([D-1058](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The worker never opens a database, so a job has one way in and one way out, on a laptop and on an HPC ([D-1058](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). This page holds the module's 72 design classes, its services and stores, the path of one command and one query, and its 157 operations by use case.
+Models and datasets, module BC3, registers models, generates dataset versions, and starts, tracks and judges training runs, evaluations and inference runs. The module is a domain model behind ports and adapters ([D-1050](../decisions.md#technology-of-the-modules)). The module keeps its data and rules in the Python core, and the models worker only runs models from job sheets ([D-1058](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The worker never opens a database, so a job has one way in and one way out, on a laptop and on an HPC ([D-1058](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). This page holds the module's 72 design classes, its services and stores, the path of one command and one query, and its 158 operations by use case.
 
 [D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) lets only this module write its file. [D-1079](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) has the module read the queue's order through a view of the Desktop shell and send the next job sheet itself. [D-1096](../decisions.md#design-points-fixed-before-the-code) queues a training run on a computer without the training pack. The worker exists as the package `pacha_worker`: it takes job sheets over a pipe, runs detectors with ONNX Runtime and returns their boxes, quick jobs first (S7 and S9 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The worker also trains classifiers with PyTorch from the training pack, writes a checkpoint after each epoch and exports each trained model to ONNX, and it scores evaluations with ONNX Runtime ([D-1045](../decisions.md#phase-3-domain-modelling-november-2026), S5 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). Right after a card's import, the core runs the current detector over the card's sequences on the computer that imported it, and turns the boxes into signed proposal records ([D-833](../decisions.md#phase-2-requirements-september-to-november-2026)). The core also stores each model's weights: `ModelSource` downloads a public model of the release's table, or copies a file that a person gives, into a folder named by the model's identifier (S6 and S12 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)).
 
@@ -161,6 +161,7 @@ The following table lists where the module keeps and reads its data:
 | `CoordinatorsInForce` of the shared kernel | Tells whether a person was a coordinator when a record arrived. `CoordinatorsInForceView` serves it from the people view of Synchronisation and membership. | [D-190](../decisions.md#phase-2-requirements-september-to-november-2026) |
 | `ModelFilesPort` | Gives the weights, input size and categories of a stored model. `LocalModelFiles` serves it from the model's folder; tests use `FakeModelFiles`. PACHA's start wires it with `CardClassifications`, which no start builds yet. | S6 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) |
 | `RunScopes`, `InferenceLine` | Give the sequences of the cards, deployments, survey and batches that a person chose, and serve the line of runs (`CardClassifications`). Annotation's, Media's and the Field register's views will serve the first; tests use `FakeScopes`. | [D-1038](../decisions.md#technology-of-the-modules), C12 of [D-1066](../decisions.md#rules-of-the-code) |
+| `OptionViews` | Gives the cards, deployments, batches and names of jobs that a person picks from before a run. `RunOptionViews` serves it from the views of Media, the Field register and Annotation; tests use `FakeOptionViews`. | [D-1038](../decisions.md#technology-of-the-modules), C12 of [D-1066](../decisions.md#rules-of-the-code) |
 | `ModelsSubscriber` | Handles 37 reactions of the contracts: it keeps the boxes of each track and the stretches to fill, owes the check of each reference photo, classifies the sequences of a new card, reads changed deployments for the scope of a dataset version, and ends a cancelled run. It also keeps the blanked answers, the accepted proposals and the deployments of moved media, as the section [What the acts of other modules change](#what-the-acts-of-other-modules-change-uc-08-uc-14-uc-34-uc-43) says. | [D-1056](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026), [D-1091](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) |
 
 [D-1096](../decisions.md#design-points-fixed-before-the-code) sets the rule for a computer without the training pack. `start_training_run` asks `TaskView` who holds the hardware, then checks whether this computer holds the pack. Without it, the run is Queued, no job sheet goes yet, and the Desktop shell downloads the pack as background work. The core sends the job sheet once the signature of the pack checks, and a failed download ends the run Failed with the stop reason `TrainingPackNotDownloaded`. The contracts of `start_training_run`, `queue_training_run`, `start_experiment_series` and `start_evaluation` carry that stop reason.
@@ -397,7 +398,7 @@ Unit tests cover each rule with the classes and boundaries of the plan, and Hypo
 
 ## What the screens read about inference runs (UC-33, UC-40, UC-02 V16)
 
-Nine queries tell the screens what a run would do, which runs go and what each run did. They only read ([D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). `RunPlans` answers the plan, the room and the earlier results, and `RunReports` answers the lists, the counts, the job kit and the recomputed proposals. Both read the runs through `RunReads` and the pure rules of `report_rules.py`.
+Nine queries tell the screens what a run would do, which runs go and what each run did, and the [next section](#what-a-person-picks-from-for-a-run-and-its-report-uc-33-uc-40) gives the query of the lists to pick from. All of them only read ([D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). `RunPlans` answers the plan, the room and the earlier results, and `RunReports` answers the lists, the counts, the job kit and the recomputed proposals. Both read the runs through `RunReads` and the pure rules of `report_rules.py`.
 
 What other modules own, such as names, media, estimates and the task of a run, comes through three ports ([D-1038](../decisions.md#technology-of-the-modules)): `RunViews`, `PlanViews` and `JobKitReader`. The running core has no adapter for them yet, so an operation that needs one answers 501. Over a file without runs, the lists that narrow by no coverage answer empty.
 
@@ -415,11 +416,54 @@ The following table lists what the code decides beyond the design:
 | IQ8 | Which job kit is offered | The kit of the person's latest run that is out on an HPC. Without one, the local API answers 404. |
 | IQ9 | Who started an import's run | Nobody, so `InferenceRunSummary.started_by` is optional ([D-856](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | IQ10 | Which job a row names for a model of several jobs | The first of the model's jobs by identifier. |
-| IQ11 | When a row of a run still going shows progress | Once the shell estimates the run's end, since `RunProgress` holds that estimate. Until then the row shows none, although UC-40 main.2 asks for the progress of every such run. |
+| IQ11 | When a row of a run still going shows progress | Whenever the shell knows the run's task, as UC-40 main.2 asks. An Interrupted run shows how far it came, such as 260 of 400 sequences, without an estimated end. |
 | IQ12 | Which calendar a row's day follows | The UTC day, as QMD3 states for the models, and the period filter compares that day. A run started at 20:00 on 12 October at UTC-5 shows under 13 October. |
 | IQ13 | What `queued_behind` gives in a plan of several runs | Every planned run names the same last run of the queue, and none when the hardware is free. Each run after the first still waits for the one before it (UC-33 V2.2), so the screen words that wait itself. |
 
 Unit tests cover the pure rules of `report_rules.py`, and an integration test reads the real SQLite file. The scenarios of UC-33, UC-40 and UC-02 V16 run against the service, and twelve flows of UC-33 report pending with their reason.
+
+## What a person picks from for a run and its report (UC-33, UC-40)
+
+A person picks cards, deployments, a survey or batches before a run starts, and narrows the report of the runs by the same things ([UC-33](../use-cases/UC-33.md) main step 1, [UC-40](../use-cases/UC-40.md) main step 1). `get_inference_options` gives an ML practitioner or a coordinator the lists to pick from in one read, and `list_surveys` of the Field register gives the surveys. The query writes no record and raises no exception. The arbiter of the design added the query and the changed results below on 23 December 2026, and each stays reopenable ([D-1114](../decisions.md#how-the-coding-runs)).
+
+The following table gives the five lists of `InferenceOptions`:
+
+| List | What each entry gives | What the list holds |
+|---|---|---|
+| `cards` | The card, its label, its deployment and its days. | Every imported card. |
+| `deployments` | The deployment, its code, the code of its station and its surveys. | Every deployment that nobody deleted. |
+| `batches` | The batch, its code and its cards. | Every annotation batch that nobody deleted, complete and cancelled ones included, so that a person can run a model again on a finished batch (UC-33 V2.1). |
+| `models` | A `RegisteredModelRow`. | The rows of `list_registered_models`, in the same order. |
+| `jobs` | The observation field, its name, its current model and its comparison model. | Every field that a listed model serves or that has a model in use. |
+
+`RunOptions` in `run_options.py` applies the rules and the order. The port `OptionViews` hands it the rows of the other modules, and the adapter `RunOptionViews` in `option_views.py` reads them through the views of Media, the Field register and Annotation ([D-1038](../decisions.md#technology-of-the-modules), [D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). The running core has the adapter, so the query answers there. The following table lists what the code decides:
+
+| ID | Point | What the code decides |
+|---|---|---|
+| IO1 | Which cards count as imported | A card with at least one medium, as in the list of imports (QR4 of [Media's design](media.md)). Both lists give a card the same days, through `card_days` of the shared kernel: a period still open ends on the day of the card's last file, and each day is a UTC day, as in IQ12. |
+| IO2 | Which surveys a deployment names | Those that nobody deleted. A deployment outside every survey names none. |
+| IO3 | Which cards a batch names | The cards of every sequence that the batch ever held, because a complete batch holds none any more. Annotation gives the sequences and Media their cards, and a sequence without media on this computer adds none. |
+| IO4 | Which batches stay out | Review batches, which hold doubtful fields and no whole sequences. A batch kept to coordinators reaches a coordinator alone ([D-1021](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| IO5 | Which jobs a person sees | A coordinator sees every job. A person without that role sees only the jobs whose field every member may read ([D-360](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| IO6 | What no list gives | Coordinates, a place name or the name of a field team, because an ML practitioner sees a deployment only by its code ([D-354](../decisions.md#privacy-and-storage), [D-672](../decisions.md#phase-2-requirements-september-to-november-2026), [D-675](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| IO7 | Order | Cards come by label, deployments and batches by code, and jobs by name, each compared as LM6 compares the names of models. |
+| IO8 | Who reads the models | One method reads the models for this query and for `list_registered_models`, so the code defines their order once. The address of `list_registered_models` stays closed to a coordinator. |
+| IO9 | Which jobs join those that a listed model serves | The jobs with a model in use, because a new category mapping can take a job from the model that is still its current one ([D-852](../decisions.md#consensus-and-review)). A job shows the original name of its field, a retired field included, and a field that this computer lacks gives no job. |
+| IO10 | How many statements the query runs | The same number for one card as for fifty, because each list comes from a fixed number of statements. |
+
+The same task changed four results that the screens of UC-33 and UC-40 read. The following table gives each change and what needs it:
+
+| Result | Change | What needs it |
+|---|---|---|
+| `InferenceRunRow` | Gains `inference_run`, the run's identifier. | «Reintentar» hands it to `retry_inference_run` (UC-40 main step 2), and the window joins the row with `list_active_inference_runs`. |
+| `InferenceRunRow` | Gains `covers`, the cards, deployments, survey or batch of the run. | The report writes «tarjeta» or «despliegue» before the name. |
+| `RunProgress` | `estimated_end` may be empty. | The row of a run without an estimate, such as an Interrupted one, still shows its progress (IQ11). |
+| `PlannedRun` | Gains `sequences_chosen`, every sequence of the run's scope, counted once. Those left out or already classified count too. | The plan shows how many of the chosen sequences the run will classify, such as «399 de 400». |
+| `LeftOutMedium` | Gains `sequence`, the medium's sequence. | The main scenario of UC-33 names the sequence that the plan leaves out. |
+
+A coordinator may also read `get_weights_deletion`, because a coordinator may start the run whose model lost its weights (UC-33 E12). The body of that query waits for task Q-MD10.
+
+Unit tests check who sees a restricted batch or job, which jobs have a row and the order of each list. An integration test reads the lists from the real SQLite files and counts the statements, and a service test asks the running core.
 
 ## How the filling model follows an animal and checks a reference photo (UC-02 V1, V7, V14; UC-49)
 
@@ -665,7 +709,7 @@ The queue belongs to the Desktop shell ([D-1059](../decisions.md#phase-4-archite
 
 ## Operations by use case
 
-The module has 157 operations: 49 commands and 108 queries. The following table counts them by use case, and an operation that serves two use cases appears under both:
+The module has 158 operations: 49 commands and 109 queries. The following table counts them by use case, and an operation that serves two use cases appears under both:
 
 | Use case | Operations | Commands | Queries | Commands named |
 |---|---|---|---|---|
@@ -683,10 +727,10 @@ The module has 157 operations: 49 commands and 108 queries. The following table 
 | UC-30 Read the training results | 5 | 0 | 5 | none |
 | UC-31 Compare the training results | 7 | 0 | 7 | none |
 | UC-32 Run the evaluation | 20 | 7 | 13 | `cancel_evaluation`, `delete_evaluation`, `fail_evaluation` and 4 more |
-| UC-33 Run inference | 13 | 4 | 9 | `cancel_inference_run`, `record_hpc_inference_run`, `retry_inference_run` and 1 more |
+| UC-33 Run inference | 14 | 4 | 10 | `cancel_inference_run`, `record_hpc_inference_run`, `retry_inference_run` and 1 more |
 | UC-34 Trigger retraining | 9 | 3 | 6 | `add_scope_to_retraining_request`, `trigger_retraining`, `withdraw_retraining_request` |
 | UC-38 Report on dataset versions | 2 | 0 | 2 | none |
 | UC-39 Report on evaluations | 4 | 1 | 3 | `retry_evaluation` |
-| UC-40 Report on inference runs | 2 | 0 | 2 | none |
+| UC-40 Report on inference runs | 3 | 0 | 3 | none |
 
 Use case UC-29 holds 28 operations, and UC-32, UC-25, UC-26 and UC-28 hold 20, 19, 16 and 16.

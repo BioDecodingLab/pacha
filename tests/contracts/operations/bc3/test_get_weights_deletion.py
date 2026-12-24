@@ -26,12 +26,12 @@ CONTRACT = Contract(
         Clause.precondition(
             "P1",
             (
-                "A person with this identifier exists and holds the expert or the ML practitioner "
-                "role (UC-27 pre)."
+                "A person with this identifier exists and holds the expert, the ML practitioner or "
+                "the coordinator role (UC-27 pre, UC-33 E12.1)."
             ),
             ocl=(
                 "PeopleView[member]->notEmpty() and PeopleView[member].rolesInForce->exists(r | r "
-                "= #Expert or r = #MLPractitioner)"
+                "= #Expert or r = #MLPractitioner or r = #Coordinator)"
             ),
             param="member",
         ),

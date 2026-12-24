@@ -366,10 +366,16 @@ def test_a_card_whose_period_is_open_ends_on_the_day_of_its_last_file(
     survey = SurveyId(uuid.UUID(int=6))
     world.queries.surveys[survey] = {scene.deployment()}
     opened = dt.datetime(2025, 1, 10, 8, 0, tzinfo=dt.UTC)
+    last = max(dt.datetime.fromisoformat(row.timestamp) for row in world.card_media())
+    # The photos of the scene share one day, so a photo of a later day tells the last from the rest.
+    last += dt.timedelta(days=30)
+    latest = world.card_media()[0].id
     with world.own.transaction():
         # pylint: disable-next=no-value-for-parameter  # Peewee's update reads as a function.
         CardRow.update(period=json.dumps({"start": opened.isoformat(), "end": None})).execute()
-    last = max(dt.datetime.fromisoformat(row.timestamp) for row in world.card_media())
+        # pylint: disable-next=no-value-for-parameter  # Peewee's update reads as a function.
+        moved = CardMediumRow.update(timestamp=last.isoformat())
+        moved.where(CardMediumRow.id == latest).execute()
 
     [card] = world.service.list_imports(world.coordinator, survey)
 
