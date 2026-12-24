@@ -1,0 +1,378 @@
+/* The screen «Secuencias» (frames 975:186454 and 976:187118). */
+.sequences {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: 30px 32px 40px;
+}
+
+.sequences p,
+.sequences dl,
+.sequences dd,
+.sequences ul,
+.sequences ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+@media (width < 1024px) {
+  .sequences {
+    padding: 20px 16px 32px;
+  }
+}
+
+/* The tabs, the filters and the table read as one card, as the frame draws them. */
+.seq-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 20px;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: var(--radius-card);
+  background: var(--color-neutros-superficie);
+  box-shadow: var(--shadow-sombra-tarjeta);
+}
+
+.seq-sheet .data-table {
+  border: 0;
+  box-shadow: none;
+  padding: 0;
+}
+
+.seq-filters,
+.seq-filters__row,
+.seq-filters__more {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.seq-filters {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.seq-figures {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+/* The frames wrap a long field state or a list of holders, and cut none of them short. */
+.sequences .data-cell__main,
+.sequences .data-cell__sub {
+  display: block;
+  white-space: normal;
+}
+
+/* The frames set the count and its badges in one row. */
+.sequences .data-table__titles {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.sequences .seq-open,
+.sequences .seq-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 32px;
+  min-height: 32px;
+  border: 0;
+  background: none;
+  color: var(--color-estados-exito-tinta);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.seq-link {
+  justify-content: flex-start;
+}
+
+.seq-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 20px;
+}
+
+.seq-head__texts {
+  flex: 1;
+  min-width: 260px;
+}
+
+.seq-head__line,
+.seq-walk,
+.seq-field__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.seq-head__code {
+  margin: 0;
+  font-size: 2rem;
+}
+
+.seq-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(0, 6fr);
+  align-items: start;
+  gap: 20px;
+}
+
+.seq-column {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.seq-pairs-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 16px;
+}
+
+@media (width < 1200px) {
+  .seq-columns,
+  .seq-pairs-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.seq-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 18px 20px;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: var(--radius-card);
+  background: var(--color-neutros-superficie);
+  box-shadow: var(--shadow-sombra-tarjeta);
+}
+
+.seq-card__title {
+  margin: 0;
+  font-size: 1.143rem;
+}
+
+.seq-note {
+  color: var(--color-neutros-tinta-2);
+  font-size: 0.929rem;
+}
+
+.seq-strong,
+.seq-field__name {
+  font-weight: 700;
+}
+
+.seq-pairs {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px 16px;
+}
+
+.seq-pairs dt {
+  color: var(--color-neutros-tinta-2);
+}
+
+.seq-media__shown {
+  width: 100%;
+  max-height: 440px;
+  border-radius: var(--radius-field);
+  object-fit: contain;
+}
+
+.seq-media__missing {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 260px;
+  padding: 24px;
+  border-radius: var(--radius-field);
+  background: var(--color-neutros-fondo);
+  text-align: center;
+}
+
+.seq-media__missing-title {
+  font-weight: 700;
+}
+
+/* A glyph fills its box, so each icon of the screen sets its own size. */
+.sequences .seq-open > svg {
+  width: 20px;
+  height: 20px;
+}
+
+.seq-media__missing > span {
+  width: 32px;
+  height: 32px;
+}
+
+.seq-media__title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-weight: 700;
+}
+
+.sequences .seq-media__strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.seq-media__thumb {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 2px;
+  border: 2px solid transparent;
+  border-radius: var(--radius-field);
+  background: none;
+  color: var(--color-neutros-tinta);
+  font: inherit;
+  cursor: pointer;
+}
+
+.seq-media__small,
+.seq-media__blank {
+  width: 120px;
+  height: 68px;
+  border-radius: var(--radius-chip);
+  background: var(--color-neutros-fondo);
+  object-fit: cover;
+}
+
+/* The chosen thumbnail keeps a line, so colour is not its only mark beside aria-pressed. */
+.seq-media__thumb[aria-pressed='true'] {
+  border-color: var(--color-neutros-tinta);
+  font-weight: 700;
+}
+
+.sequences .seq-warning {
+  padding: 12px 16px;
+  border-radius: var(--radius-field);
+  background: var(--color-estados-aviso);
+  color: var(--color-estados-aviso-tinta);
+}
+
+.seq-field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.seq-field--marked {
+  padding-left: 10px;
+  border-left: 3px solid var(--color-neutros-tinta);
+}
+
+.seq-field__hidden {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.seq-answer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.seq-answer__who {
+  flex: 1;
+  font-weight: 700;
+}
+
+.seq-answer__when {
+  color: var(--color-neutros-tinta-2);
+  font-size: 0.857rem;
+}
+
+.sequences .seq-list,
+.sequences .seq-answers,
+.sequences .seq-history {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.seq-doubt {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.seq-message {
+  padding: 10px 12px;
+  border-radius: var(--radius-field);
+  background: var(--color-neutros-fondo);
+}
+
+.seq-history li {
+  display: grid;
+  grid-template-columns: 110px minmax(0, 1fr);
+  gap: 12px;
+}
+
+.seq-compare__values dt {
+  color: var(--color-neutros-tinta-2);
+}
+
+.seq-reading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 18px;
+  border-radius: var(--radius-field);
+  background: var(--color-neutros-superficie-inversa);
+  color: var(--color-neutros-tinta-inversa);
+}
+
+.seq-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+/* The three values of a comparison stand side by side in boxes, as frame 983:188171 draws them. */
+.sequences .seq-compare__values {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 8px;
+}
+
+.sequences .seq-compare__value {
+  padding: 8px 10px;
+  border-radius: var(--radius-icon-button);
+  background: var(--color-neutros-fondo);
+}
+
+/* The warning and its button, one under the other (984:188323). */
+.seq-problem {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+}

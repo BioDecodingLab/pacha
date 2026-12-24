@@ -19,7 +19,9 @@ import {
   STATION_4,
   STILL,
   SURVEY,
+  uuid,
 } from './fixtures.ts';
+import { LANDING } from './texts.ts';
 
 afterEach(() => {
   window.location.hash = '';
@@ -1023,5 +1025,37 @@ describe('a review partition (UC-06 V5)', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent('entre 1 y 20, las dudas');
     expect(await screen.findByText(/· corrige el tamaño/)).toBeInTheDocument();
+  });
+});
+
+describe('the batch that «Secuencias» asks to see (UC-52 V6)', () => {
+  it('searches the list for the code of the batch in the address', async () => {
+    window.location.hash = `#/lotes/${batchOf(3).batch}`;
+
+    show();
+
+    await rowOf(3);
+    expect(screen.getByRole('searchbox')).toHaveValue(codeOf(3));
+    expect(screen.queryByText(LANDING.goneBatch)).not.toBeInTheDocument();
+  });
+
+  it('says that the batch in the address is no longer open', async () => {
+    window.location.hash = `#/lotes/${uuid(9, 99)}`;
+
+    show();
+
+    expect(await screen.findByText(LANDING.goneBatch)).toBeInTheDocument();
+    expect(screen.getByRole('searchbox')).toHaveValue('');
+  });
+
+  it('says so as well when no batch is open', async () => {
+    window.location.hash = `#/lotes/${uuid(9, 99)}`;
+    const core = new FollowCore();
+    core.batches = [];
+
+    show(core);
+
+    expect(await screen.findByText(LANDING.goneBatch)).toBeInTheDocument();
+    expect(screen.getByText(LANDING.emptyTitle)).toBeInTheDocument();
   });
 });

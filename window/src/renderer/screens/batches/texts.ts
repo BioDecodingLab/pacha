@@ -127,6 +127,7 @@ export const sequencesCount = (count: number): string => plural(count, 'secuenci
 
 /** The texts of the landing page «Lotes». */
 export const LANDING = {
+  goneBatch: 'Ese lote ya no está abierto, y la lista solo tiene los abiertos.',
   title: 'Lotes',
   subtitle: 'Aquí verás cada lote, su avance por campo y quién lo tiene.',
   loading: 'Trayendo los lotes desde el almacén de la organización…',

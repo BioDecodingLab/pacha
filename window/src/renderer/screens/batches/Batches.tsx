@@ -4,7 +4,7 @@
  * the way into the partition of UC-06.
  */
 
-import { type ReactNode, useMemo, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useState } from 'react';
 
 import type { PersonId } from '../../api/current-person.tsx';
 import { useCurrentPerson } from '../../api/current-person.tsx';
@@ -14,6 +14,7 @@ import { Banner, BannerTone } from '../../components/Banner.tsx';
 import { Button, ButtonVariant } from '../../components/Button.tsx';
 import { EmptyState } from '../../components/EmptyState.tsx';
 import { Glyph } from '../../components/icons.tsx';
+import { Notice, NoticeKind } from '../../components/Notice.tsx';
 import { IconTile, TileSize, TileTone } from '../../components/IconTile.tsx';
 import { PageHeader } from '../../components/PageHeader.tsx';
 import { type ScreenBar, useScreenBar } from '../../shell/screen-bar.tsx';
@@ -21,6 +22,7 @@ import { BatchList, OutcomeBanners } from './BatchList.tsx';
 import { FOLLOW } from './follow-texts.ts';
 import { Partition } from './Partition.tsx';
 import { EMPTY_DRAFT, type PartitionDraft } from './partition-view.ts';
+import { takePartition, waitingPartition } from './handover.ts';
 import { LANDING, listWords, PHRASE } from './texts.ts';
 import { type FollowData, readFollow } from './use-follow.ts';
 import { LOCK_TIMING, type LockTiming } from './use-partition.ts';
@@ -66,9 +68,12 @@ export function Batches({
   page: firstPage = 'landing',
   draft,
 }: BatchesProps): ReactNode {
-  const [page, setPage] = useState(firstPage);
+  // Another screen may hand a sentence over, such as «Secuencias» (UC-52 V3).
+  const [handed] = useState(waitingPartition);
+  useEffect(takePartition, []);
+  const [page, setPage] = useState(handed === undefined ? firstPage : 'partition');
   // The sentence that a reminder of the list opens, and the figure it counted.
-  const [entry, setEntry] = useState<PartitionEntry>({});
+  const [entry, setEntry] = useState<PartitionEntry>(handed === undefined ? {} : { draft: handed });
   const bar = useMemo<ScreenBar | undefined>(
     () => (page === 'partition' ? { crumbs: [{ label: PHRASE.title }] } : undefined),
     [page],
@@ -196,6 +201,8 @@ function Landing({
   readonly verdicts: Verdicts;
   readonly onPartition: (entry: PartitionEntry) => void;
 }): ReactNode {
+  // A batch in the address is the one that «Secuencias» asks to see (UC-52 V6).
+  const [addressed] = useState(() => window.location.hash.split('/')[2]);
   const api = useLocalApi();
   const [attempt, setAttempt] = useState(0);
   // useLoaded keeps the last answer while a new key loads, so the rows stay on the screen while
@@ -247,14 +254,23 @@ function Landing({
     </Button>
   );
   const reminders = <Reminders data={shown} onPartition={onPartition} />;
+  const sought = shown.rows.find((row) => row.summary.batch === addressed)?.summary.code;
+  const gone =
+    addressed !== undefined && sought === undefined ? (
+      <Notice kind={NoticeKind.Quiet} icon={<Glyph name="info" />}>
+        {LANDING.goneBatch}
+      </Notice>
+    ) : null;
   if (shown.rows.length > 0) {
     return (
       <BatchList
         coordinator={coordinator}
         data={shown}
+        initialSearch={sought}
         heartbeatMs={timing.heartbeatMs}
         notices={
           <>
+            {gone}
             {word}
             {reminders}
           </>
@@ -271,6 +287,7 @@ function Landing({
       <PageHeader title={LANDING.title} description={LANDING.subtitle} />
       {word}
       {reminders}
+      {gone}
       <div className="batches-empty">
         <EmptyState
           title={LANDING.emptyTitle}

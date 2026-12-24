@@ -31,13 +31,46 @@ export interface FilterMenuProps<Value extends string> {
   readonly selected: readonly Value[];
   /** Called with the ticked values, in the order of the options. */
   readonly onSelectedChange: (selected: readonly Value[]) => void;
+  /**
+   * Whether the label already names what is ticked. The button then drops its count and takes
+   * the dark fill of the set chips of «Secuencias».
+   */
+  readonly namesChoice?: boolean | undefined;
+}
+
+/**
+ * Draws the inside of a filter button, which the buttons that are no menu share with it.
+ *
+ * @param props - The icon at the start, the text and the icon at the end.
+ * @returns The three parts of the button.
+ */
+export function FilterFace({
+  icon = 'funnel',
+  end = 'caret-down',
+  children,
+}: {
+  readonly icon?: 'funnel' | 'sliders' | undefined;
+  readonly end?: 'caret-down' | 'close' | undefined;
+  readonly children: ReactNode;
+}): ReactNode {
+  return (
+    <>
+      <span className="filter-button__icon" aria-hidden="true">
+        <Glyph name={icon} />
+      </span>
+      <span>{children}</span>
+      <span className="filter-button__caret" aria-hidden="true">
+        <Glyph name={end} />
+      </span>
+    </>
+  );
 }
 
 /**
  * Draws the filter button and its menu.
  *
- * The Figma draws the button with no value ticked. Once the person ticks values, the button adds
- * their count, «Estado · 2», so the button names the filter in force in words, since colour never
+ * Once the person ticks values, the button adds their count, «Estado · 2», unless the label names
+ * them already. The button thus says in words that a filter is in force, since colour never
  * carries a meaning alone (D-1106, D-1117).
  *
  * @param props - The filter's name, values, ticked values and handler.
@@ -48,6 +81,7 @@ export function FilterMenu<Value extends string>({
   options,
   selected,
   onSelectedChange,
+  namesChoice = false,
 }: FilterMenuProps<Value>): ReactNode {
   const toggle = (value: Value, ticked: boolean): void => {
     onSelectedChange(
@@ -58,17 +92,14 @@ export function FilterMenu<Value extends string>({
   };
   return (
     <DropdownMenu.Root>
-      <DropdownMenu.Trigger className="filter-button">
-        <span className="filter-button__icon" aria-hidden="true">
-          <Glyph name="funnel" />
-        </span>
-        <span>
+      <DropdownMenu.Trigger
+        className="filter-button"
+        data-set={namesChoice && selected.length > 0 ? true : undefined}
+      >
+        <FilterFace>
           {label}
-          {selected.length === 0 ? null : ` · ${String(selected.length)}`}
-        </span>
-        <span className="filter-button__caret" aria-hidden="true">
-          <Glyph name="caret-down" />
-        </span>
+          {selected.length === 0 || namesChoice ? null : ` · ${String(selected.length)}`}
+        </FilterFace>
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content className="menu" align="end" sideOffset={6}>

@@ -17,6 +17,9 @@ import { Glyph } from '../components/icons.tsx';
 import { NOTICES_SCREEN } from '../screens/background-work/BackgroundWorkTools.tsx';
 import { NoticesScreen } from '../screens/background-work/NoticesScreen.tsx';
 import { BatchesScreen } from '../screens/batches/Batches.tsx';
+import { SEQUENCES_SCREEN } from '../screens/sequences/address.ts';
+import { SequencesScreen } from '../screens/sequences/Sequences.tsx';
+import { LIST as SEQUENCES } from '../screens/sequences/texts.ts';
 import { CamerasScreen } from '../screens/cameras/Cameras.tsx';
 import { ConsensusRuleScreen } from '../screens/consensus-rule/ConsensusRule.tsx';
 import { CONVERSATIONS_SCREEN } from '../screens/conversation/address.ts';
@@ -126,6 +129,13 @@ export const ROUTES: readonly ScreenRoute[] = [
     label: 'Lotes',
     icon: <Glyph name="stack" />,
     Screen: BatchesScreen,
+  },
+  {
+    id: SEQUENCES_SCREEN,
+    group: ScreenGroup.Coordinate,
+    label: SEQUENCES.title,
+    icon: <Glyph name="search" />,
+    Screen: SequencesScreen,
   },
   {
     id: screenId('personas'),
