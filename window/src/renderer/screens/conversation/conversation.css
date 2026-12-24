@@ -1,0 +1,258 @@
+/* The screen «Conversaciones» (frame 51:2216): the list beside the conversation. */
+.conversations {
+  display: grid;
+  grid-template-columns: minmax(260px, 360px) minmax(0, 1fr);
+  align-items: start;
+  gap: 24px;
+  padding: 30px 32px 40px;
+}
+
+@media (width < 1024px) {
+  .conversations {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 20px 16px 32px;
+  }
+}
+
+.conversation-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  padding: 20px;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: 16px;
+  background: var(--color-neutros-superficie);
+}
+
+.conversation-list__rows,
+.conversation-messages {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.conversation-list__row {
+  display: block;
+  min-height: 24px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  color: var(--color-neutros-tinta);
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.conversation-list__row[aria-current='page'] {
+  background: var(--color-estados-aviso);
+}
+
+.conversation-note,
+.conversation-error {
+  margin: 0;
+  color: var(--color-neutros-tinta-2);
+  font-size: 13px;
+}
+
+.conversation-note:empty {
+  position: absolute;
+}
+
+.conversation-error {
+  color: var(--color-estados-error-tinta);
+}
+
+.conversation-row,
+.conversation-composer__ready,
+.conversation-media__choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.conversation-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 2px 12px;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: 999px;
+  background: var(--color-neutros-fondo);
+  color: var(--color-neutros-tinta);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.conversation-chip svg {
+  width: 12px;
+  height: 12px;
+}
+
+.conversation-chip[aria-pressed='true'] {
+  border-color: var(--color-neutros-tinta);
+}
+
+.conversation-media {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.conversation-media__shown,
+.conversation-media__wait {
+  width: 100%;
+  max-height: 320px;
+  margin: 0;
+  border-radius: 12px;
+  object-fit: contain;
+  background: var(--color-neutros-fondo);
+}
+
+.conversation-media__wait {
+  display: grid;
+  min-height: 160px;
+  place-items: center;
+  color: var(--color-neutros-tinta-2);
+}
+
+.conversation-message {
+  display: flex;
+  gap: 12px;
+}
+
+.conversation-message__body {
+  flex: 1;
+  min-width: 0;
+}
+
+.conversation-message__acts {
+  display: inline-flex;
+  margin-left: auto;
+}
+
+.conversation-message__acts .button {
+  font-size: 13px;
+}
+
+.conversation-message__head,
+.conversation-composer__context {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+
+.conversation-message__meta {
+  color: var(--color-neutros-tinta-2);
+  font-size: 12px;
+}
+
+.conversation-message__text {
+  box-sizing: border-box;
+  max-width: 590px;
+  margin: 4px 0 0;
+  padding: 10px 16px;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: 14px;
+  background: var(--color-neutros-superficie-2);
+  overflow-wrap: anywhere;
+}
+
+.conversation-message__text.is-erased {
+  color: var(--color-neutros-tinta-2);
+  font-style: italic;
+}
+
+.conversation-composer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.conversation-composer__form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* One bordered row, as frame 51:2216 draws it: the message, its field and «Enviar». */
+.conversation-composer__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--color-neutros-linea);
+  border-radius: 14px;
+}
+
+.conversation-composer__end {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.conversation-composer__text {
+  flex: 1 1 130px;
+  min-width: 0;
+  field-sizing: content;
+  border: 1px solid transparent;
+}
+
+.conversation-dialog__area {
+  box-sizing: border-box;
+  width: 100%;
+  border: 1px solid var(--color-neutros-tinta-2);
+}
+
+.conversation-composer__text,
+.conversation-dialog__area {
+  padding: 10px 8px;
+  border-radius: 10px;
+  background: var(--color-neutros-superficie);
+  color: var(--color-neutros-tinta);
+  font: inherit;
+  resize: none;
+}
+
+.conversation-composer__cite {
+  border-color: transparent;
+  background: var(--color-estados-exito-tenue);
+  color: var(--color-estados-exito-tinta);
+}
+
+.conversation-hidden {
+  position: absolute;
+  overflow: hidden;
+  clip-path: inset(50%);
+  width: 1px;
+  height: 1px;
+  white-space: nowrap;
+}
+
+.conversation-dialog__text {
+  color: var(--color-neutros-tinta-2);
+}
+
+.conversation-dialog__label {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.conversation-dialog__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--color-neutros-linea);
+}

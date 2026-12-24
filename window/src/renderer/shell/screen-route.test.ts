@@ -16,12 +16,27 @@ describe('screenIdOfHash', () => {
     );
   });
 
-  it.each(['', '#', '#/', '#lotes', '#/Lotes', '#/lotes/7', '#/campañas'])(
-    'reads no screen from %j',
-    (hash) => {
-      expect(screenIdOfHash(hash)).toBeUndefined();
-    },
-  );
+  it('reads the screen of an address that names one record', () => {
+    expect(screenIdOfHash('#/conversaciones/11111111-2222-3333-4444-555555555555')).toBe(
+      'conversaciones',
+    );
+  });
+
+  it.each([
+    '',
+    '#',
+    '#/',
+    '#lotes',
+    '#/Lotes',
+    '#/lotes/7',
+    '#/lotes/11111111-2222-3333-4444-555555555555/x',
+    // The whole segment must be the identifier.
+    '#/lotes/x11111111-2222-3333-4444-555555555555',
+    '#/lotes/11111111-2222-3333-4444-555555555555x',
+    '#/campañas',
+  ])('reads no screen from %j', (hash) => {
+    expect(screenIdOfHash(hash)).toBeUndefined();
+  });
 });
 
 describe('useScreenAddress', () => {

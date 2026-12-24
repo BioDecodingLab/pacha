@@ -222,3 +222,10 @@
     display: none;
   }
 }
+
+.review-conversation-link {
+  align-self: flex-start;
+  min-height: 24px;
+  color: var(--color-estados-exito-tinta);
+  font-weight: 700;
+}

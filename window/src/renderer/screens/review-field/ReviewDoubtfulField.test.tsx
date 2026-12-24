@@ -473,6 +473,11 @@ describe('her answer and what follows (UC-16 steps 3 and 4)', () => {
     await userEvent.click(screen.getByRole('radio', { name: REVIEW_TEXTS.tabConversation }));
 
     expect(screen.getByText(CARD_TEXTS.conversationNone)).toBeVisible();
+    // The tab links to the screen that holds the sequence's whole conversation (UC-45).
+    expect(screen.getByRole('link', { name: CARD_TEXTS.conversationOpen })).toHaveAttribute(
+      'href',
+      `#/conversaciones/${MAIN.sequence}`,
+    );
   });
 
   it('marks a message that waits to be sent or is addressed to her, and words one with no text', async () => {

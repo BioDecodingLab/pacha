@@ -19,6 +19,9 @@ import { NoticesScreen } from '../screens/background-work/NoticesScreen.tsx';
 import { BatchesScreen } from '../screens/batches/Batches.tsx';
 import { CamerasScreen } from '../screens/cameras/Cameras.tsx';
 import { ConsensusRuleScreen } from '../screens/consensus-rule/ConsensusRule.tsx';
+import { CONVERSATIONS_SCREEN } from '../screens/conversation/address.ts';
+import { Conversations } from '../screens/conversation/Conversations.tsx';
+import { TEXTS as CONVERSATION } from '../screens/conversation/texts.ts';
 import { CampaignsScreen } from '../screens/deployments/CampaignsScreen.tsx';
 import { ExportPackageScreen } from '../screens/export-package/ExportPackage.tsx';
 import { ImportCardScreen } from '../screens/import-card/ImportCardScreen.tsx';
@@ -92,6 +95,13 @@ export const ROUTES: readonly ScreenRoute[] = [
     label: REVIEW_ROUTE.label,
     icon: <Glyph name="eye" />,
     Screen: ReviewScreen,
+  },
+  {
+    id: CONVERSATIONS_SCREEN,
+    group: ScreenGroup.MyWork,
+    label: CONVERSATION.title,
+    icon: <Glyph name="chat" />,
+    Screen: Conversations,
   },
   {
     id: screenId('lotes'),

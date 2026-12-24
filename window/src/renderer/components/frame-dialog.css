@@ -1,6 +1,11 @@
 /* The frame of a dialog with its own body (FrameDialog.tsx): its widths, its head and the tile
    of its icon (D-1117). */
 
+/* The dialogs of the conversation (frames 961:183451 and 961:183766). */
+.frame-dialog--compact {
+  width: min(560px, 100%);
+}
+
 .frame-dialog--narrow {
   width: min(600px, 100%);
 }
@@ -40,4 +45,10 @@
 .frame-dialog__icon--green {
   --dialog-icon-fill: var(--color-estados-exito);
   --dialog-icon-ink: var(--color-estados-exito-tinta);
+}
+
+/* The dialog that erases a message's text draws its tile red (frame 961:183451). */
+.frame-dialog__icon--red {
+  --dialog-icon-fill: var(--color-estados-error-suave);
+  --dialog-icon-ink: var(--color-estados-error-tinta);
 }

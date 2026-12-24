@@ -37,6 +37,7 @@ import {
   whyLines,
 } from './review-view.ts';
 import type { ShownField } from './use-review-flow.ts';
+import { conversationHash } from '../conversation/address.ts';
 import { type FieldFacts, useFieldInfo } from './use-field-info.ts';
 import { type Reveal, useReviewAnswer } from './use-review-answer.ts';
 import { ValuePicker } from './ValuePicker.tsx';
@@ -156,7 +157,10 @@ export function ReviewPanel({
             </div>
           ) : null}
           {facts === undefined ? null : conversation ? (
-            <ConversationList messages={answer.reveal.view.conversation} />
+            <ConversationList
+              messages={answer.reveal.view.conversation}
+              href={conversationHash(shown.under.sequence)}
+            />
           ) : (
             <LabelTab
               shown={shown}

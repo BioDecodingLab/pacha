@@ -123,7 +123,8 @@ export const CARD_TEXTS = {
   /** The conversation tab. */
   conversationTitle: 'Conversación',
   conversationNone: 'Nadie escribió en este campo.',
-  messageErased: 'El autor borró este mensaje.',
+  conversationOpen: 'Abrir la conversación',
+  messageErased: 'mensaje eliminado',
   messageWaiting: 'Esperando conexión para enviarse',
   messageToYou: 'Para ti',
 } as const;

@@ -15,14 +15,18 @@ import './dialog.css';
 import './frame-dialog.css';
 import { Glyph } from './icons.tsx';
 
-/** The widths that the frames draw: 600 px for most, 680 px for a form and 880 px for a table. */
-export type FrameWidth = 'narrow' | 'form' | 'table';
+/**
+ * The widths that the frames draw: 560 px for a dialog of a conversation, 600 px for most, 680 px
+ * for a form and 880 px for a table.
+ */
+export type FrameWidth = 'compact' | 'narrow' | 'form' | 'table';
 
 /**
- * The colour of the icon's tile: amber for an addition or a warning, blue for information, and
- * pale green for the questions of an import, which only reads.
+ * The colour of the icon's tile: amber for an addition or a warning, blue for information,
+ * pale green for the questions of an import, which only reads, and red for the erasure of a
+ * message's text.
  */
-export type FrameIconTone = 'amber' | 'blue' | 'green';
+export type FrameIconTone = 'amber' | 'blue' | 'green' | 'red';
 
 /** What the frame shows. */
 export interface FrameDialogProps {
@@ -34,7 +38,7 @@ export interface FrameDialogProps {
   readonly description: string;
   /** The icon of the tile; a dialog without one has no tile. */
   readonly icon?: ReactNode;
-  /** The colour of the tile; amber unless the frame draws it blue or pale green. */
+  /** The colour of the tile; amber unless the frame draws it blue, pale green or red. */
   readonly iconTone?: FrameIconTone | undefined;
   /** How wide the dialog is. */
   readonly width?: FrameWidth | undefined;
