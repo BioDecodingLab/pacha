@@ -199,6 +199,7 @@ from pacha.shared_kernel.values import (
     SequenceReading,
     SequenceRow,
     TaskInfo,
+    UncountedAnswer,
     alphabetical_key,
     height_band_of_altitude,
     most_carried,
@@ -966,11 +967,30 @@ species and ``AnswerView.species_at_final`` both run it, so the two never disagr
 """
 
 
+UNCOUNTED_ANSWERS: Final = (
+    'SELECT a."id" AS "answer", a."classified_by" AS "author", b."code" AS "batch",'
+    ' a."not_counted_reason" AS "reason", o."arrived_at", r."id" AS "replaced_by"'
+    ' FROM "answer" a JOIN "observation" o ON o."id" = a."id"'
+    ' LEFT JOIN "batch_assignment" ba ON ba."id" = a."assignment"'
+    ' LEFT JOIN "batch" b ON b."id" = ba."batch"'
+    ' LEFT JOIN "assignment_closing" c ON c."assignment" = a."assignment"'
+    ' LEFT JOIN "reassignment" r ON r."id" = c."id"'
+    ' WHERE a."counted" = 0 AND o."arrived_at" IS NOT NULL'
+)
+"""The statement that lists the answers that arrived and do not count, over Annotation's file.
+
+An answer without an assignment has no batch, and may still not count. One closing alone ends an
+assignment, so the joins give each answer one row. ``AnswerView.uncounted_answers`` runs the
+statement each time a coordinator opens her home, so it reads no answer that counts.
+"""
+
+
 class AnswerView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
-    The following modules read AnswerView: Field register; Models and datasets. Each method reads
-    the owner's SQLite file, opened read-only, and never writes it (D-1038, D-1057).
+    The following modules read AnswerView: Field register; Models and datasets; Synchronisation
+    and membership. Each method reads the owner's SQLite file, opened read-only, and never writes
+    it (D-1038, D-1057).
     """
 
     def find_answers(
@@ -1040,6 +1060,20 @@ class AnswerView(ReadOnlyView):
         # A species that a coordinator deleted and added again has two rows with one name, whose
         # marks may differ (UC-43 Delete), so the statement gives that name twice.
         return list(dict.fromkeys(str(name) for name, _ in rows))
+
+    def uncounted_answers(self) -> list[UncountedAnswer]:
+        """List every answer that arrived and does not count, whatever its reason.
+
+        The class diagrams lack the method. The coordinators' home and the list of late acts
+        group these answers with the refused acts, so Synchronisation and membership chooses which
+        of them a coordinator may still count (CE-7, D-1114).
+
+        Returns:
+            The answers in no fixed order, since whoever groups them sorts each group. An answer
+            that still waits stays out, since no computer judged it yet.
+        """
+        rows = self._owner_file.named_rows(UNCOUNTED_ANSWERS)
+        return [copy_of(UncountedAnswer, row) for row in rows]
 
 
 class AssignmentView(ReadOnlyView):
@@ -1378,8 +1412,8 @@ class BlankingView(ReadOnlyView):
 class CameraView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
-    The following modules read CameraView: Media. Each method reads the owner's SQLite file, opened
-    read-only, and never writes it (D-1038, D-1057).
+    The following modules read CameraView: Media; Synchronisation and membership. Each method reads
+    the owner's SQLite file, opened read-only, and never writes it (D-1038, D-1057).
     """
 
     def get_camera(self, visit: VisitId) -> Camera:
@@ -1430,12 +1464,24 @@ class CameraView(ReadOnlyView):
             raise UnknownIdentifierError(_no_deployment(deployment))
         return copy_of(CameraIdentity, rows[0])
 
+    def any_registered(self) -> bool:
+        """Tell whether the register holds a camera, whichever way it entered.
+
+        The coordinators' home then stops asking for the camera register (UC-46 main.4, D-813).
+        The class diagrams lack the method (D-1114).
+
+        Returns:
+            True once one camera has a row, deleted cameras included.
+        """
+        return bool(self._owner_file.rows('SELECT 1 FROM "camera" LIMIT 1'))
+
 
 class CardView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
-    The following modules read CardView: Annotation; Field register; Models and datasets. Each
-    method reads the owner's SQLite file, opened read-only, and never writes it (D-1038, D-1057).
+    The following modules read CardView: Annotation; Field register; Models and datasets;
+    Synchronisation and membership. Each method reads the owner's SQLite file, opened read-only, and
+    never writes it (D-1038, D-1057).
     """
 
     def name_of(self, card: CardId) -> str:
@@ -1485,6 +1531,18 @@ class CardView(ReadOnlyView):
             )
             for card, label, deployment, period, last_file in rows
         ]
+
+    def any_imported(self) -> bool:
+        """Tell whether Media has imported a card, from an archive or on its own.
+
+        The coordinators' home then stops asking for the archive of cards (UC-46 main.4, D-813).
+        A card without a medium was never imported, as ``imported_cards`` reads it. The class
+        diagrams lack the method (D-1114).
+
+        Returns:
+            True once one card holds a medium.
+        """
+        return bool(self._owner_file.rows('SELECT 1 FROM "card_medium" LIMIT 1'))
 
 
 class CloudFileView(ReadOnlyView):
@@ -1606,8 +1664,9 @@ class ComputerView(ReadOnlyView):
 class ConsensusRuleView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
-    The following modules read ConsensusRuleView: Publication and analysis. Each method reads the
-    owner's SQLite file, opened read-only, and never writes it (D-1038, D-1057).
+    The following modules read ConsensusRuleView: Publication and analysis; Synchronisation and
+    membership. Each method reads the owner's SQLite file, opened read-only, and never writes it
+    (D-1038, D-1057).
     """
 
     def version(self) -> RuleVersionNumber:
@@ -2157,6 +2216,18 @@ class EpicollectEntryView(ReadOnlyView):
     reads the owner's SQLite file, opened read-only, and never writes it (D-1038, D-1057).
     """
 
+    def any_connection(self) -> bool:
+        """Tell whether a coordinator ever connected a project of Epicollect5.
+
+        The coordinators' home then stops asking for the connection (UC-46 main.4, D-813). The
+        class diagrams lack the method (D-1114).
+
+        Returns:
+            True once one connection has a row, whatever its state, since a coordinator who
+            disconnects a project prepared the organisation all the same.
+        """
+        return bool(self._owner_file.rows('SELECT 1 FROM "epicollect_connection" LIMIT 1'))
+
 
 class FieldOfASequenceView(ReadOnlyView):
     """A read-only view of the data that another module owns.
@@ -2224,6 +2295,18 @@ class FieldView(ReadOnlyView):
         Steps that call it: get_exchange_report 3.
         """
         raise NotImplementedError
+
+    def any_species(self) -> bool:
+        """Tell whether the organisation gave a species, in a table or one by one.
+
+        The coordinators' home then stops asking for the species table (UC-46 main.4, D-813). A
+        founding creates the field «Especie» without a value. The class diagrams lack the method
+        (D-1114).
+
+        Returns:
+            True once Annotation's file holds one species.
+        """
+        return bool(self._owner_file.rows('SELECT 1 FROM "species" LIMIT 1'))
 
     def species_field(self) -> ObservationFieldId:
         """Reads data that another module offers through this read-only view.

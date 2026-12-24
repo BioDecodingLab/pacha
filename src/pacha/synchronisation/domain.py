@@ -54,6 +54,7 @@ from pacha.shared_kernel.enumerations import (
     FolderKind,
     InterfaceLanguage,
     KeyState,
+    NotCountedReason,
     PersonStatus,
     Role,
     RoleGrantState,
@@ -62,6 +63,7 @@ from pacha.shared_kernel.errors import InvalidInputError
 from pacha.shared_kernel.files import to_column
 from pacha.shared_kernel.frozen import FrozenModel
 from pacha.shared_kernel.identifiers import (
+    BatchCode,
     CardId,
     ClientId,
     ComputerId,
@@ -2703,12 +2705,26 @@ class RefusedAct:
         raise NotImplementedError
 
 
+@dataclass(frozen=True, slots=True)
 class LateActGroup:
     """A group of the acts that arrived too late to count, by batch, person and reason.
 
-    A coordinator counts or leaves each group in one act, and the class diagram gives the group no
-    attributes yet (UC-51; strike S13, D-370).
+    A coordinator counts or leaves each group in one act (UC-51; strike S13, D-370). The class
+    diagram gives the group no attributes, so these hold what her home shows of it (D-1114).
+
+    Attributes:
+        author: The person who made the acts.
+        batch: The code of the batch, or None for acts outside any batch, such as a message.
+        reason: Why they do not count.
+        acts: Their records, in arrival order.
+        since: The instant at which the first of them arrived.
     """
+
+    author: PersonId
+    batch: BatchCode | None
+    reason: NotCountedReason
+    acts: tuple[RecordId, ...]
+    since: dt.datetime
 
 
 class ExchangeLog:

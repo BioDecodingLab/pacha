@@ -656,6 +656,17 @@ DEFAULT_BATCH_SIZE: Final[Mapping[BatchKind, int]] = MappingProxyType(
 # has waited more than three days (UC-06 V5.1).
 REVIEW_REMINDER_FIELDS: Final = 50
 REVIEW_REMINDER_AGE: Final = dt.timedelta(days=3)
+FIELDS_REOPENED_BY_A_DISCARD: Final = (
+    "SELECT DISTINCT f.id, f.sequence FROM answer a JOIN observation o ON o.id = a.id"
+    " JOIN field_of_a_sequence f ON f.id = o.field_of_a_sequence"
+    " WHERE a.counted = 0 AND a.not_counted_reason = ? AND f.state != ?"
+)
+"""The statement of the fields that lost a discarded answer and are not Final (UC-06 V11).
+
+The statement starts at the discarded answers, since they are few and an index holds them apart. A
+statement that starts at the fields reads every discarded answer again for each field that is not
+Final: 300 answers over 20,000 such fields took more than 20 s, and QA-6 allows 2 s.
+"""
 _CLOSED_FOR_REVIEW: Final = frozenset(
     {AssignmentState.REASSIGNED, AssignmentState.HANDED_BACK, AssignmentState.CANCELLED}
 )
@@ -6206,11 +6217,8 @@ class Annotation:
             coordinator
         )  # P1: PACHA identifies her before the call, and no read depends on who asks.
         rows = self._own.connection.execute(
-            "SELECT DISTINCT f.id, f.sequence FROM field_of_a_sequence f"
-            " WHERE f.state != ? AND EXISTS (SELECT 1 FROM observation o JOIN answer a"
-            " ON a.id = o.id WHERE o.field_of_a_sequence = f.id AND a.counted = 0"
-            " AND a.not_counted_reason = ?)",
-            (FieldState.FINAL.value, NotCountedReason.DISCARDED_BY_A_COORDINATOR.value),
+            FIELDS_REOPENED_BY_A_DISCARD,
+            (NotCountedReason.DISCARDED_BY_A_COORDINATOR.value, FieldState.FINAL.value),
         ).fetchall()
         sequences = [SequenceId(UUID(r[1])) for r in rows]
         held = self._held_by_open_batches(sequences)

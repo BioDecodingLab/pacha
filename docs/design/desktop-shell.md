@@ -112,7 +112,7 @@ The following table lists where the module keeps and reads its data:
 | Local API | Carries each operation to `DesktopShell`; the window calls it and shows the answer. | S1 of [D-1061](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) |
 | Views read by BC7 | Five views of other modules, opened read-only. The service takes four today: the roles in force, the waiting work, the searchable names and the size of the outbox, which is a file of its own. | [D-1038](../decisions.md#technology-of-the-modules) |
 | `TaskView` offered by BC7 | Models and datasets reads the queue's order and sends the next job sheet itself. | [D-1079](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) |
-| Waiting work | `PendingWorkOfOwners` in `local_api/pending_work.py` serves `PendingWorkView`: it asks the reads of each module over that module's file, opened read-only. Annotation's reads are `PendingReads` in `annotation/pending_reads.py`. | [D-1038](../decisions.md#technology-of-the-modules), [D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) |
+| Waiting work | `PendingWorkOfOwners` in `local_api/pending_work.py` serves `PendingWorkView`: it asks the reads of each module over that module's file, opened read-only. Annotation, Synchronisation and membership, and the Field register each keep their reads in a file of their own, `pending_reads.py`. | [D-1038](../decisions.md#technology-of-the-modules), [D-1057](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) |
 | Outbox | Not used: the rows of BC7 are not records of a record file, so no command appends to the outbox. | [D-1059](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026) |
 
 ### What waits for a person in Annotation's file
@@ -138,7 +138,32 @@ The code decides four points that the design leaves open, and the planner may re
 - **Restricted fields.** A reply or a message on a field kept from all her roles is not counted, since the count would tell her that the field holds something ([D-955](../decisions.md#privacy-and-storage)).
 - **Missing names.** A sequence takes its code from Media, and a person her name from Synchronisation and membership. While that record has not arrived, the item still counts and leaves the name out.
 
-The following kinds of UC-51 main.2 give no item yet:
+### What waits for a person in the files of membership and of the register
+
+Synchronisation and membership owns seven kinds of item, and the Field register owns `RegisterNotesYearlyLine`. Two of the seven also read other modules' files through their views ([D-1038](../decisions.md#technology-of-the-modules)): `LateActsGroup` reads Annotation's answers, and `FoundingStepsLeft` reads the traces of five steps. The specialist sees `AccessEnding`, and the coordinator sees every other kind. The following table gives each item:
+
+| Item | What it counts | When it leaves her home |
+|---|---|---|
+| `AccessEnding` | Her access, whose last instant is the item's time limit. Of two grants in force the later end counts, and a grant without an end gives no item. | Her access ends, or a coordinator gives her a grant without an end. |
+| `LateActsGroup` | The acts of one person, in one batch and with one reason, that arrived too late to count and that a coordinator may still count ([CE-7](../use-cases/common-exceptions.md#ce-7)). The days count from the first arrival. | A coordinator counts or leaves the group, which task S-LATE-ACTS (#1011) builds. |
+| `RefusedActs` | Every refused act that no coordinator can count, in one item (UC-10 E18, E23). The days count from the first arrival. | Never, since the design names no act that closes a refused act. |
+| `MemberAwaitingRole` | One active member without a role whom no coordinator recorded, by the rule of the access check ([D-933](../decisions.md#phase-2-requirements-september-to-november-2026)). The days count from the arrival of her sign-up. | A coordinator gives her a role, deactivates her or removes her. |
+| `ClientPlacesUsed` | The people who signed up through the organisation's client, of the 100 that Google admits through a client it has not verified (UC-44 E14). From 80 on, the item carries the warning `ClientPlacesNearLimit`. | The organisation takes a client whose people Google does not count, such as the Internal client of a Workspace. |
+| `FoundingStepsLeft` | One step of the founding's checklist, named by its key in `ChecklistStep` (UC-46 main.4). | The module that owns the step holds its trace, such as a first camera in the register. |
+| `ClientSecretRenewal` | The client's secret, from 60 days before the day on which it expires (UC-46 V3). The time limit is the first instant of that day in UTC. | A coordinator registers a secret that expires later. |
+| `RegisterNotesYearlyLine` | The typed notes and recorded audios that the register keeps in use (UC-51 V6). The days count from the day on which the line came back. | A coordinator answers the line, or the register keeps no note in use. |
+
+The code decides five points that the design leaves open, and the planner may reopen each ([D-1114](../decisions.md#how-the-coding-runs)):
+
+- **Subjects.** Three kinds name what they open: a group of late acts, a member and a step. The subject of a group joins the person's name, the batch's code and the reason, such as «assignment closed», which the window words. The other kinds name nothing, so none of them becomes the next thing to do.
+- **Groups of late acts.** `late_act_groups` in `synchronisation/late_acts.py` makes the groups that wait for a coordinator to count or leave. Three kinds of answer join no group: one that a coordinator discarded ([D-967](../decisions.md#phase-2-requirements-september-to-november-2026)), one that names the individual of an animal whose species an expert corrected later (UC-48 E2), and one that arrived after the reassignment that replaced its author (UC-02 E4). An answer whose text a coordinator blanked joins its group, since the folder of the field's readers keeps its value (UC-43 E8, [D-953](../decisions.md#records-and-trust)).
+- **Places of the client.** The founder holds a place, a second computer takes none, and a person who leaves keeps hers. A replacement by a client with another identifier starts a new count, without the people who had left before it.
+- **Steps of the checklist.** A step is done once its trace exists, and nothing else marks it. An organisation that keeps the first consensus rule, or that never uses Epicollect5, therefore keeps that step on the home.
+- **The yearly line.** The first line shows as soon as the register keeps a note, and an answer closes it until the same calendar day a year later, or 28 February for an answer of 29 February. An answer that still waits to be sent closes the line too, and an answer that the arrival check refused does not.
+
+### Which kinds give no item yet
+
+The following kinds of UC-51 main.2 give no item yet. The test `test_pending_work_kinds.py` fails when a kind has neither a read nor a reason:
 
 | Kind | Why |
 |---|---|
@@ -146,7 +171,6 @@ The following kinds of UC-51 main.2 give no item yet:
 | `CorrectionAsked` | No record of the design asks an expert to correct a Final field, so no task serves it. |
 | `WorkByStage` for the cards to import and the sequences without a batch | Media holds both. No open task serves them. |
 | The kinds of Models and datasets | Task D-PENDING-M (#439) builds them. |
-| The kinds of Synchronisation and membership and of the Field register | Task D-PENDING-S (#440) builds them. |
 
 Two points stay open, and the planner decides which task takes each ([D-1114](../decisions.md#how-the-coding-runs)):
 

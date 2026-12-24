@@ -4,15 +4,18 @@ Flow V2 runs against the shell's own file: the notices, the read mark and the fi
 opens Annotation's file beside it, since the shell tells a person that nothing awaits her and
 Annotation tells her which batch to take (D-414). Flow V1 opens a review batch of Annotation, where
 Review sequence starts, and flow E1 opens Synchronisation's file, which tells when the computer
-last synchronised. In V4 and E1 a fake view gives the pending items, since tasks #439 and #440 add
-the kinds that the real one lacks. The flows that read those items and the matches by name report
-pending with the task they wait for (D-1038); the task that fills a view writes their steps here.
+last synchronised. In V4 and E1 a fake view gives the pending items, since what they check does not
+depend on the kinds. Flow V5 opens the computers of a coordinator and of a member without a role,
+and reads each home from the real files of its computer. The flows that read the remaining items
+and the matches by name report pending with the task they wait for (D-1038); the task that fills a
+view writes their steps here.
 """
 
 # pylint: disable=duplicate-code  # Every binding reads its steps in the same shape.
 
 import datetime as dt
 import re
+import uuid
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
@@ -23,16 +26,19 @@ import pytest
 
 from pacha.annotation.service import Annotation
 from pacha.desktop_shell import store
+from pacha.desktop_shell.service import DesktopShell
 from pacha.shared_kernel.dtos import (
     BatchPosition,
     Notice,
     PendingItem,
     PendingWork,
+    PersonChanges,
+    PersonData,
     SequenceUnderReview,
     SynchronisationState,
 )
 from pacha.shared_kernel.enumerations import NoticeFilter, NoticeKind, PendingItemKind, Role
-from pacha.shared_kernel.identifiers import BatchId, NoticeId, PersonId
+from pacha.shared_kernel.identifiers import BatchId, NoticeId, PersonId, StorageAccountId
 from pacha.synchronisation.exchange_store import ExchangeOutcome
 from tests.acceptance.steps.scenario import Keyword, Step
 from tests.support.annotation import PartitionWorld
@@ -47,14 +53,26 @@ from tests.support.exchange_queries import log
 from tests.support.founding import (
     DETAILS,
     PLACE,
+    SHARED,
     FoundingWorld,
     access,
     founder_id,
     founding_world,
 )
+from tests.support.module_files import ModuleFiles
 from tests.support.offer_scene import OfferScene
+from tests.support.people import (
+    add_person,
+    deliver,
+    grant_of,
+    joining_world,
+    no_changes,
+    organisation_of,
+    sign_up_request,
+)
 from tests.support.review_queries import ReviewQueue
 from tests.support.take import Scene
+from tests.support.waiting_work import READ_BY_THE_HOME
 
 _LORENA: Final = person_named("Lorena Castillo")
 _VALERIA: Final = person_named("Valeria Montes")
@@ -65,6 +83,15 @@ _REGISTRY: Final[list[tuple[Keyword, re.Pattern[str], Callable[..., None]]]] = [
 
 _DOUBTS: Final = 62
 """How many doubtful fields the review batch EST25-0930-rev1 holds."""
+_IVAN: Final = "Iván Robles"
+_IVANS_ACCOUNT: Final = StorageAccountId("ivan.robles@example.org")
+_HUGO: Final = PersonData(
+    full_name="Hugo Salinas",
+    contact="hugo.salinas@example.org",
+    roles=frozenset({Role.COORDINATOR}),
+    specialty=frozenset(),
+)
+"""The coordinator of V5 who shared the organisation's folder."""
 _TWO_HOURS: Final = dt.timedelta(hours=2)
 _HELD_ITEM: Final = PendingItem(
     kind=PendingItemKind.IDLE_ASSIGNMENT,
@@ -79,14 +106,13 @@ _HELD_ITEM: Final = PendingItem(
 # The flows that wait, each with the tasks of the board that build what its steps read.
 _WAITING: Final = {
     "main": (
-        "the pending items of get_pending_work that tasks #439 and #440 build, and a view"
-        " that counts the week's figures and the recent activity, which the design does not name"
+        "the pending items of get_pending_work that task #439 builds, and a view that counts the"
+        " week's figures and the recent activity, which the design does not name"
     ),
     "V3": "list_matches over the modules' names, which task #437 builds",
-    "V5": "the item MemberAwaitingRole of get_pending_work, which task #440 builds",
     "V6": (
-        "a Field register beside the shell's file, the erasure of the bin after 30 days and "
-        "the yearly line in PendingWorkView"
+        "a Field register beside the shell's file and the erasure of the bin after 30 days, "
+        "which task #520 binds"
     ),
 }
 
@@ -99,6 +125,48 @@ def _step(keyword: Keyword, pattern: str) -> Callable[[Callable[..., None]], Cal
         return method
 
     return register
+
+
+@dataclass
+class _MemberWithoutRole:
+    """The two computers of V5: Valeria's, which founded the organisation, and Iván's.
+
+    Attributes:
+        office: The files of membership on Valeria's computer.
+        laptop: The files of membership on Iván's computer, which joined the organisation.
+        office_home: The shell that Valeria opens.
+        laptop_home: The shell that Iván opens.
+        valeria: The coordinator, who founded the organisation.
+        ivan: The member; set once he signed up.
+        before: The digest of Iván's file and the count of his waiting records, taken before he
+            opened PACHA.
+    """
+
+    office: FoundingWorld
+    laptop: FoundingWorld
+    office_home: DesktopShell
+    laptop_home: DesktopShell
+    valeria: PersonId
+    ivan: PersonId | None = None
+    before: tuple[bytes, int] = (b"", 0)
+
+    @property
+    def member(self) -> PersonId:
+        """Iván, who has signed up."""
+        assert self.ivan is not None
+        return self.ivan
+
+    def ivans_work(self) -> PendingWork:
+        """Ask the shell of Iván's computer for the work that awaits him."""
+        return self.laptop_home.get_pending_work(self.member)
+
+    def valerias_work(self) -> PendingWork:
+        """Ask the shell of Valeria's computer for the work that awaits her."""
+        return self.office_home.get_pending_work(self.valeria)
+
+    def kept_by_ivan(self) -> tuple[bytes, int]:
+        """Digest what Iván's computer keeps and count the records that wait to leave it."""
+        return self.laptop.snapshot(), len(self.laptop.outbox.records_for(SHARED))
 
 
 @dataclass
@@ -118,7 +186,8 @@ class ConsultWorkWorld:  # pylint: disable=too-many-instance-attributes,too-many
         review: Annotation's file with the review batch of V1, once its Given step made it.
         opened: The doubtful field that V1 opened.
         station: Synchronisation's file of E1, on the computer at the field station.
-        valeria: The coordinator of E1, who founded the organisation on that computer.
+        valeria: The coordinator of E1 and V5, who founded the organisation on her computer.
+        roleless: The computers of V5, once its first Given step opened them.
     """
 
     shell: ShellSetup
@@ -134,6 +203,7 @@ class ConsultWorkWorld:  # pylint: disable=too-many-instance-attributes,too-many
     opened: SequenceUnderReview | None = None
     station: FoundingWorld | None = None
     valeria: PersonId | None = None
+    roleless: _MemberWithoutRole | None = None
 
     def given(self, step: Step) -> None:
         """Arrange the state that a Given step states."""
@@ -381,6 +451,135 @@ class ConsultWorkWorld:  # pylint: disable=too-many-instance-attributes,too-many
         del found
         assert self._valerias_work().roles[0].items
         assert self._last_synchronisation().figures_may_be_out_of_date
+
+    @_step(
+        Keyword.GIVEN,
+        r"Hugo Salinas, a coordinator, shared the organisation's folder in Google Drive with .*",
+    )
+    def hugo_shared_the_folder(self, found: re.Match[str]) -> None:
+        """Found the organisation, record Hugo as a coordinator, and share the folder with Iván."""
+        del found
+        folders = [self.folder / name for name in ("office", "laptop")]
+        for folder in folders:
+            folder.mkdir()
+            files = ModuleFiles(folder)
+            for module in READ_BY_THE_HOME:
+                files.create(module)
+        clock = self.shell.clock
+        office = self.stack.enter_context(founding_world(folders[0], clock=clock))
+        office.service.found_organisation(access(), PLACE, DETAILS)
+        self.valeria = founder_id(office)
+        add_person(office, self.valeria, _HUGO)
+        # The folder that Hugo shared is the store that Iván's computer reads its records from.
+        laptop = self.stack.enter_context(joining_world(folders[1], office))
+        office_home, laptop_home = (self.shell.home_over(folder) for folder in folders)
+        self.roleless = _MemberWithoutRole(office, laptop, office_home, laptop_home, self.valeria)
+
+    @_step(Keyword.GIVEN, r"Iván Robles signed up and no coordinator has given Iván Robles a role")
+    def ivan_signed_up(self, found: re.Match[str]) -> None:
+        """Sign Iván up on his own computer, and hand his records to Valeria's."""
+        del found
+        world = self._without_role
+        request = sign_up_request(
+            organisation_of(world.laptop), full_name=_IVAN, display_name=_IVAN
+        )
+        world.laptop.service.sign_up(_IVANS_ACCOUNT, request)
+        deliver(world.laptop, world.office)
+        ((ivan,),) = world.laptop.own.connection.execute(
+            "SELECT id FROM person WHERE display_name = ?", (_IVAN,)
+        ).fetchall()
+        world.ivan = PersonId(uuid.UUID(ivan))
+        world.before = world.kept_by_ivan()
+
+    @_step(Keyword.WHEN, r"Iván Robles opens PACHA")
+    def ivan_opens_pacha(self, found: re.Match[str]) -> None:
+        """Ask the shell of Iván's computer for the work that awaits him."""
+        del found
+        self.pending = self._without_role.ivans_work()
+
+    @_step(Keyword.THEN, r"PACHA says that Iván Robles is a member awaiting a role and that .*")
+    def ivan_awaits_a_role(self, found: re.Match[str]) -> None:
+        """Read that Iván is signed in without a role, which the window words for him."""
+        del found
+        world = self._without_role
+        signed_in = world.laptop.service.get_signed_in_person()
+        assert signed_in is not None
+        assert (signed_in.person, signed_in.roles) == (world.member, frozenset())
+        assert world.ivans_work().roles == ()
+
+    @_step(
+        Keyword.THEN,
+        r"PACHA shows no batch, no offer, no sequence and no notice of the organisation's work",
+    )
+    def ivan_sees_no_work(self, found: re.Match[str]) -> None:
+        """Read that the whole answer is empty."""
+        del found
+        assert self._without_role.ivans_work() == self.pending == _NOTHING
+
+    @_step(Keyword.THEN, r"nothing is recorded")
+    def nothing_is_recorded(self, found: re.Match[str]) -> None:
+        """Compare what Iván's computer keeps and sends with what it held before he opened it."""
+        del found
+        world = self._without_role
+        assert world.kept_by_ivan() == world.before
+
+    @_step(Keyword.WHEN, r"Valeria Montes, a coordinator, opens PACHA on the laptop of Valeria .*")
+    def valeria_opens_her_laptop(self, found: re.Match[str]) -> None:
+        """Ask the shell of Valeria's computer for the work that awaits her."""
+        del found
+        self.pending = self._without_role.valerias_work()
+
+    @_step(
+        Keyword.THEN,
+        r"the pending items of Valeria Montes list Iván Robles among the members awaiting a role",
+    )
+    def valeria_sees_ivan(self, found: re.Match[str]) -> None:
+        """Read the members awaiting a role, among whom Hugo, a coordinator, does not appear."""
+        del found
+        assert self._without_role.valerias_work() == self.pending
+        (coordinator,) = self.pending.roles
+        awaiting = [
+            item.subject
+            for item in coordinator.items
+            if item.kind is PendingItemKind.MEMBER_AWAITING_ROLE
+        ]
+        assert coordinator.role is Role.COORDINATOR
+        assert awaiting == [_IVAN]
+
+    @_step(
+        Keyword.WHEN,
+        r"Valeria Montes gives Iván Robles the ML practitioner role \(UC-36\) and .* PACHA again",
+    )
+    def valeria_gives_the_role(self, found: re.Match[str]) -> None:
+        """Grant the role on Valeria's computer, carry it to Iván's, and ask his shell again."""
+        del found
+        world = self._without_role
+        granted = PersonChanges.model_validate(
+            {**no_changes(), "roles_to_grant": (grant_of(Role.ML_PRACTITIONER),)}
+        )
+        world.office.service.update_person(world.valeria, world.member, granted)
+        deliver(world.office, world.laptop)
+        self.pending = world.ivans_work()
+
+    @_step(Keyword.THEN, r"PACHA shows Iván Robles the ML practitioner's items")
+    def ivan_sees_the_practitioner_s_items(self, found: re.Match[str]) -> None:
+        """Read that his home now answers for that role, and that Valeria's home lets him go.
+
+        The role's items come from Models and datasets, whose reads task #439 builds, so an
+        organisation without a run gives none.
+        """
+        del found
+        world = self._without_role
+        assert world.ivans_work() == self.pending
+        assert [work.role for work in self.pending.roles] == [Role.ML_PRACTITIONER]
+        (coordinator,) = world.valerias_work().roles
+        kinds = {item.kind for item in coordinator.items}
+        assert PendingItemKind.MEMBER_AWAITING_ROLE not in kinds
+
+    @property
+    def _without_role(self) -> _MemberWithoutRole:
+        assert self.roleless is not None
+        return self.roleless
 
     def _valerias_work(self) -> PendingWork:
         """Ask the shell for the work that awaits Valeria."""

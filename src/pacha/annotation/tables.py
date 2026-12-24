@@ -1008,6 +1008,11 @@ TABLES: Final = Tables(
         ),
         ('CREATE INDEX "answer_blanking_by_answer"\n  ON "answer_blanking" ("answer")'),
         ('CREATE INDEX "answer_by_assignment"\n  ON "answer" ("assignment")'),
+        (
+            'CREATE INDEX "answer_by_not_counted_reason"\n'
+            '  ON "answer" ("not_counted_reason")\n'
+            '  WHERE "counted" = 0'
+        ),
         ('CREATE INDEX "answer_marking_by_answer"\n  ON "answer_marking" ("answer")'),
         ('CREATE INDEX "answer_reply_opening_by_answer"\n  ON "answer_reply_opening" ("answer")'),
         ('CREATE INDEX "answer_reply_opening_by_author"\n  ON "answer_reply_opening" ("author")'),

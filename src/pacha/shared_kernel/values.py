@@ -22,6 +22,7 @@ from pacha.shared_kernel.enumerations import (
     FieldReaders,
     FileState,
     InterfaceLanguage,
+    NotCountedReason,
     PersonStatus,
     Role,
     TaskState,
@@ -630,6 +631,32 @@ class KeptActs(FrozenModel):
 
     acts: int
     cause: str
+
+
+class UncountedAnswer(FrozenModel):
+    """An answer that arrived and does not count, with what tells whether it may count later.
+
+    Synchronisation and membership groups the acts that arrived too late, and Annotation alone
+    knows the batch of an answer and why it does not count (CE-7, D-1038).
+
+    Attributes:
+        answer: The record of the answer.
+        author: The person who gave it.
+        batch: The code of the batch in which she gave it, or None for an answer without one.
+        reason: Why Annotation does not count it, or None when the arrival check refused its
+            record, since the verdict carries no reason (D-370).
+        replaced_by: The record of the reassignment with which a coordinator replaced her on the
+            assignment under which she gave it, or None when nobody did (UC-07 V1). Annotation
+            keeps no arrival of that record, and Synchronisation and membership does.
+        arrived_at: The instant at which its record arrived (D-371).
+    """
+
+    answer: RecordId
+    author: PersonId
+    batch: BatchCode | None
+    reason: NotCountedReason | None
+    replaced_by: RecordId | None
+    arrived_at: dt.datetime
 
 
 class SentFile(FrozenModel):

@@ -295,17 +295,21 @@ def client_guide_steps(
     ]
 
 
-def founding_checklist(*, committed: bool, invited: bool) -> tuple[ChecklistItem, ...]:
+def founding_checklist(
+    *, committed: bool, invited: bool, done_elsewhere: frozenset[ChecklistStep] = frozenset()
+) -> tuple[ChecklistItem, ...]:
     """List what is left after founding, each step marked as the founder goes (UC-46 main.4).
 
     This module knows whether a coordinator wrote the confidentiality commitment and whether
-    anyone but the founder belongs to the organisation. The marks of the steps that other modules
-    own wait for their views, so those steps stay unmarked.
+    anyone but the founder belongs to the organisation. The other five steps leave their traces
+    in the files of other modules, which the coordinators' home reads (UC-51 main.2). The summary
+    of the founding reads none of them, so there those five stay unmarked.
 
     Args:
         committed: Whether a coordinator wrote a commitment that the arrival check has not
             refused (D-959, D-992).
         invited: Whether a person other than the founder belongs to the organisation.
+        done_elsewhere: The steps whose traces the files of other modules hold.
 
     Returns:
         The seven steps in the order of UC-46 main.4: the confidentiality commitment (D-959),
@@ -316,5 +320,6 @@ def founding_checklist(*, committed: bool, invited: bool) -> tuple[ChecklistItem
         ChecklistStep.INVITE_PEOPLE: invited,
     }
     return tuple(
-        ChecklistItem(step=str(step), marked=marked.get(step, False)) for step in _CHECKLIST
+        ChecklistItem(step=str(step), marked=marked.get(step, step in done_elsewhere))
+        for step in _CHECKLIST
     )

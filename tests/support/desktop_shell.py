@@ -18,6 +18,7 @@ from pacha.desktop_shell.service import DesktopShell
 from pacha.desktop_shell.subscriber import RefusedActNotice, refusal_notice
 from pacha.desktop_shell.tables import open_own_file
 from pacha.desktop_shell.work import ShellTaskProgress, ShellWork
+from pacha.local_api.pending_work import PendingWorkOfOwners
 from pacha.shared_kernel.dtos import PendingItem, SearchMatch
 from pacha.shared_kernel.enumerations import (
     DiskLockState,
@@ -27,7 +28,7 @@ from pacha.shared_kernel.enumerations import (
     TaskKind,
     TaskState,
 )
-from pacha.shared_kernel.files import OwnFile, database_digest, to_column
+from pacha.shared_kernel.files import Module, OwnFile, database_digest, to_column
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
     FieldOfASequenceId,
@@ -249,6 +250,30 @@ class ShellSetup:  # pylint: disable=too-many-instance-attributes  # A test reac
             releases: The parts that the shell then offers and downloads a version with.
         """
         self.service = self._service_over(releases)
+
+    def home_over(self, folder: Path) -> DesktopShell:
+        """Give the shell of a computer whose home reads the real files of its data folder.
+
+        The shell's own file and the rest of its fakes stay as they are, so the home shows the
+        notices of this shell beside the work that the owners' files hold.
+
+        Args:
+            folder: The data folder, with the file of every module that the home reads.
+
+        Returns:
+            The shell, whose roles in force come from Synchronisation's file (D-1057).
+        """
+        people = PeopleView(OwnerFile.of(folder, Module.SYNCHRONISATION), self.clock)
+        return DesktopShell(
+            self.own,
+            self.clock,
+            self.disk_lock,
+            self.readings,
+            people=people,
+            pending_work=PendingWorkOfOwners(folder, people, self.clock),
+            search=self.views.search,
+            releases=self.releases.parts(),
+        )
 
     def _service_over(self, releases: Releases) -> DesktopShell:
         return DesktopShell(

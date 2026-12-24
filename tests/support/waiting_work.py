@@ -3,7 +3,8 @@
 The home reads rows that many acts wrote: takes, answers, doubts, escalations and messages. A test
 of the home needs a few of those rows and none of the acts, so ``WaitingWork`` writes the rows
 into the files of Annotation, Media and Synchronisation as their handlers leave them, and asks the
-view that the core gives to the shell.
+view that the core gives to the shell. ``WaitingMembership`` (tests/support/waiting_membership.py)
+adds the rows of membership and of the Field register.
 """
 
 import datetime as dt
@@ -11,11 +12,12 @@ import json
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Final
 
 from pacha.annotation.domain import BatchAssignment, wording_to_json
 from pacha.local_api.pending_work import PendingWorkOfOwners
-from pacha.shared_kernel.dtos import PendingItem
+from pacha.shared_kernel.dtos import PendingItem, PendingWork
 from pacha.shared_kernel.enumerations import (
     AnswerState,
     AssignmentKind,
@@ -40,15 +42,24 @@ from pacha.shared_kernel.identifiers import (
     SequenceId,
     TrackId,
 )
+from pacha.shared_kernel.services import OUTBOX_FILE, OneFolder, RecordOutbox
 from pacha.shared_kernel.values import ArrivalKey, Interval
 from pacha.shared_kernel.views import PeopleView
-from tests.support.annotation import wording_of
+from tests.support.annotation import SHARED_FOLDER, wording_of
 from tests.support.clock import START, FakeClock
+from tests.support.desktop_shell import shell_in
 from tests.support.module_files import ModuleFiles
 from tests.support.role_grants import grant_row
 
 CARD_LABEL: Final = "EST03_R1"
 """The label of the one card that holds every sequence of the scene."""
+READ_BY_THE_HOME: Final = (
+    Module.ANNOTATION,
+    Module.MEDIA,
+    Module.SYNCHRONISATION,
+    Module.FIELD_REGISTER,
+)
+"""The modules whose files the home reads, all of which a core that runs has created."""
 
 
 def days_ago(days: int) -> dt.datetime:
@@ -61,6 +72,26 @@ def days_ago(days: int) -> dt.datetime:
         The instant.
     """
     return START - dt.timedelta(days=days)
+
+
+def home_opened_on(folder: Path, clock: FakeClock, member: PersonId) -> PendingWork:
+    """Open the home once on a computer that holds real files, as a person who opens PACHA does.
+
+    The files that the scenario did not open are created empty, as a core that starts does.
+
+    Args:
+        folder: The computer's data folder, which holds the outbox's file.
+        clock: The computer's trusted clock.
+        member: The person who opens PACHA.
+
+    Returns:
+        What her home shows.
+    """
+    files = ModuleFiles(folder)
+    for module in READ_BY_THE_HOME:
+        files.create(module)
+    with shell_in(folder, clock=clock) as shell:
+        return shell.home_over(folder).get_pending_work(member)
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,9 +129,11 @@ class WaitingWork:
 
     def __post_init__(self) -> None:
         """Create the files that the view reads, since a core that runs always has them."""
-        for module in (Module.ANNOTATION, Module.MEDIA, Module.SYNCHRONISATION):
+        for module in READ_BY_THE_HOME:
             self.files.create(module)
-        self._card = self.files.arrange(Module.MEDIA, "card", {"label": CARD_LABEL})[0]
+        with RecordOutbox(self.files.folder / OUTBOX_FILE, OneFolder(SHARED_FOLDER)):
+            pass
+        self._card: str | None = None
 
     def home(self, member: PersonId, role: Role) -> list[PendingItem]:
         """Ask the view for what waits for a person in one of her roles.
@@ -147,6 +180,8 @@ class WaitingWork:
         Returns:
             The sequence; the first one's code is ``EST03_R1-0001``.
         """
+        if self._card is None:
+            self._card = self.files.arrange(Module.MEDIA, "card", {"label": CARD_LABEL})[0]
         sequence = SequenceId(uuid.uuid4())
         medium = str(uuid.uuid4())
         taken = days_ago(30) + dt.timedelta(minutes=len(self.sequences))
@@ -288,7 +323,7 @@ class WaitingWork:
         self.files.arrange(Module.ANNOTATION, "batch_membership", *members)
         fields = [{"annotation_batch": batch, "observation_field": each} for each in asked]
         self.files.arrange(Module.ANNOTATION, "annotation_batch_asked_fields", *fields)
-        self._assign(batch, holder, AssignmentKind.ANNOTATION, held)
+        self.assign(batch, holder, AssignmentKind.ANNOTATION, held)
         return batch
 
     def open_batch(self, code: str, state: BatchState = BatchState.OPEN) -> BatchId:
@@ -330,7 +365,7 @@ class WaitingWork:
             {"review_batch": batch, "field_of_a_sequence": each, "held": True} for each in rows
         ]
         self.files.arrange(Module.ANNOTATION, "held_field", *doubts)
-        self._assign(batch, holder, AssignmentKind.REVIEW, held)
+        self.assign(batch, holder, AssignmentKind.REVIEW, held)
 
     def escalate(
         self,
@@ -396,7 +431,20 @@ class WaitingWork:
         }
         self.files.arrange(Module.ANNOTATION, "message", written)
 
-    def _assign(self, batch: BatchId, holder: PersonId, kind: AssignmentKind, held: Held) -> None:
+    def assign(
+        self, batch: BatchId, holder: PersonId, kind: AssignmentKind, held: Held
+    ) -> AssignmentId:
+        """Assign a batch to a person.
+
+        Args:
+            batch: The batch.
+            holder: The person.
+            kind: Whether she annotates or reviews it.
+            held: The facts of her assignment.
+
+        Returns:
+            The assignment.
+        """
         arrived_as = ArrivalKey(days_ago(held.issued), RecordId(uuid.uuid4()))
         assignment = BatchAssignment(
             AssignmentId(uuid.UUID(self._assignment(holder, kind, held))),
@@ -415,6 +463,7 @@ class WaitingWork:
             "covered_sequences": assignment.column(),
         }
         self.files.arrange(Module.ANNOTATION, "batch_assignment", row)
+        return assignment.id
 
     def _assignment(self, holder: PersonId, kind: AssignmentKind, held: Held) -> str:
         row = {

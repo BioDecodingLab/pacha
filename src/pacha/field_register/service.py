@@ -149,6 +149,7 @@ from pacha.field_register.records import (
     entity_of,
     whole_body_of,
 )
+from pacha.field_register.recycle_bin import OUT_OF_USE
 from pacha.field_register.rules import (
     LOSING_EVENTS,
     RETRIEVALS,
@@ -599,7 +600,7 @@ class FieldRegister:
             binned = [
                 item.send_to_bin(FileState.IN_THE_RECYCLE_BIN, at)
                 for item in kept
-                if item.file_state not in _OUT_OF_USE
+                if item.file_state not in OUT_OF_USE
             ]
         body = NotesAnswerBody(
             answer=answer, binned_at=at, kept_answers=tuple(item.id for item in binned)
@@ -2476,7 +2477,7 @@ class FieldRegister:
         """
         del coordinator  # The local API offers the screen only to a coordinator (P1, D-190).
         with self._own.bound():
-            kept = [k for k in self._find_kept_answers() if k.file_state not in _OUT_OF_USE]
+            kept = [k for k in self._find_kept_answers() if k.file_state not in OUT_OF_USE]
         return RegisterErasurePreview(
             visits=len({k.visit for k in kept}),
             typed_notes=sum(1 for k in kept if k.text),
@@ -7862,8 +7863,6 @@ class FieldRegister:
         return stay
 
 
-# A kept answer in these states has left use already, so a yearly «no» leaves it as it is (D-968).
-_OUT_OF_USE: Final = frozenset({FileState.IN_THE_RECYCLE_BIN, FileState.ERASED})
 # The actions whose visit, finding the camera off, starts a period without work (D-648, D-666).
 _FINDS_OFF: Final = frozenset({VisitAction.REVISION, VisitAction.RETRIEVAL})
 # The actions that take the deployment's camera out and record its retrieval event (D-649).

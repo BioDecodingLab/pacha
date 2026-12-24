@@ -229,7 +229,7 @@ class AccessCheck:
         if removed or turned_off:
             body = FolderAccessRemovalBody(accesses=removed, sharing_turned_off=tuple(turned_off))
             self._alert.record(member, body)
-        awaiting = rows.awaiting_role(_waiting_authors(self._waiting.waiting()))
+        awaiting = rows.awaiting_role(first_waiting_authors(self._waiting.waiting()))
         if awaiting:
             members = [str(person) for person in awaiting]
             self._alert.tell(member, NoticeKind.MEMBER_AWAITING_ROLE, occasion, members=members)
@@ -323,13 +323,19 @@ def _contacts(rows: MembershipRows, now: dt.datetime) -> dict[str, _Contact]:
     return found
 
 
-def _waiting_authors(waiting: Iterable[WaitingRecord]) -> dict[PersonId, PersonId]:
+def first_waiting_authors(waiting: Iterable[WaitingRecord]) -> dict[PersonId, PersonId]:
     """Give the author of the first waiting Person record about each person, by the person.
 
     A coordinator who records a person writes the first Person record about her (UC-36
     main-create). That record waits while this computer is offline, and its file waits for its
-    stamps while no notary answers (D-597). The person's row exists at once, so the report reads
-    the waiting record too.
+    stamps while no notary answers (D-597). The person's row exists at once, so the report of the
+    access check and the coordinators' home read the waiting record too.
+
+    Args:
+        waiting: The records that this computer made and that have not arrived.
+
+    Returns:
+        The author by the person, as ``MembershipRows.awaiting_role`` takes them.
     """
     authors: dict[PersonId, PersonId] = {}
     for item in waiting:
