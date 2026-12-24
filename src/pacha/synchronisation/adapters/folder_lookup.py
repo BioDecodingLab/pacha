@@ -11,6 +11,7 @@ from collections.abc import Sequence
 from pathlib import PurePath
 
 from pacha.shared_kernel.dtos import SharedFolder
+from pacha.shared_kernel.enumerations import StorageKind
 from pacha.shared_kernel.identifiers import StoragePlaceId
 from pacha.synchronisation.adapters.network_drives import DrivePlaces, store_path
 from pacha.synchronisation.domain import SHARED_FOLDER, DriveFolder, folder_name_of
@@ -75,7 +76,9 @@ def folder_in_place(
     return FolderFound(folder=SharedFolder(folder=root, shared_by=""), founding=founding)
 
 
-def shared_folder_reading(store: CloudStore, folder: str, shared_by: str) -> SharedFolderReading:
+def shared_folder_reading(
+    store: CloudStore, folder: str, storage: StorageKind, shared_by: str
+) -> SharedFolderReading:
     """Read the founding record of a shared folder that a person may join.
 
     The folder is the organisation's shared folder, which holds «records» (D-354, D-582). As in
@@ -86,6 +89,8 @@ def shared_folder_reading(store: CloudStore, folder: str, shared_by: str) -> Sha
     Args:
         store: The cloud store that holds the folder.
         folder: The shared folder's path from the store's root.
+        storage: The storage that holds it: the one that the person signed in to, or a network
+            drive.
         shared_by: The person who shared it, as the storage reports her.
 
     Returns:
@@ -102,7 +107,9 @@ def shared_folder_reading(store: CloudStore, folder: str, shared_by: str) -> Sha
             break
         found = found or reading
     return SharedFolderReading(
-        folder=SharedFolder(folder=folder, shared_by=shared_by), founding_record=found
+        folder=SharedFolder(folder=folder, shared_by=shared_by),
+        storage=storage,
+        founding_record=found,
     )
 
 
@@ -144,7 +151,9 @@ def drive_folder_reading(
         return None
     if SHARED_FOLDER not in inside:
         return None
-    return shared_folder_reading(store, f"{root}/{SHARED_FOLDER}", shared_by="")
+    return shared_folder_reading(
+        store, f"{root}/{SHARED_FOLDER}", StorageKind.NETWORK_DRIVE, shared_by=""
+    )
 
 
 def _listed_folder(listed: Sequence[str], wanted: str) -> str | None:

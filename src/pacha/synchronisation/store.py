@@ -37,6 +37,7 @@ from pacha.shared_kernel.records import Record, Verdict
 from pacha.shared_kernel.role_grants import role_grant_at
 from pacha.shared_kernel.values import Fingerprint, Interval
 from pacha.synchronisation import records
+from pacha.synchronisation.client_rows import ClientRows
 from pacha.synchronisation.domain import (
     ComputerKey,
     FoundingRecord,
@@ -401,7 +402,7 @@ class MembershipRows:
         """
         connection = self._connection
         join_code = str(derived_identifier(record, "join code")) if body.join_code else None
-        client = None if body.client is None else body.client.client_id
+        client = body.client
         connection.execute(
             'INSERT OR REPLACE INTO "founding_record" ("id", "organisation", "computer_key",'
             ' "spare_key", "join_code", "client", "fingerprint") VALUES (?, ?, ?, ?, ?, ?, ?)',
@@ -411,7 +412,7 @@ class MembershipRows:
                 body.computer_key,
                 body.spare_key,
                 join_code,
-                client,
+                None if client is None else client.client_id,
                 fingerprint,
             ),
         )
@@ -437,7 +438,7 @@ class MembershipRows:
                 (join_code, to_column(body.organisation)),
             )
         if client is not None:
-            self._put_client(record, client)
+            ClientRows(connection).put(record, client)
 
     def put_client_record(self, record: RecordId, body: records.ClientRecordBody) -> None:
         """Write a client record and the client it brings.
@@ -449,13 +450,7 @@ class MembershipRows:
         self._connection.execute(
             'INSERT OR REPLACE INTO "client_record" ("id") VALUES (?)', (to_column(record),)
         )
-        self._put_client(record, body.client.client_id)
-
-    def _put_client(self, record: RecordId, client: ClientId) -> None:
-        self._connection.execute(
-            'INSERT OR REPLACE INTO "storage_client" ("id", "client_id") VALUES (?, ?)',
-            (to_column(record), client),
-        )
+        ClientRows(self._connection).put(record, body.client)
 
     # -- The one row that no record gives ---------------------------------------------------
 
@@ -889,17 +884,6 @@ class MembershipRows:
             'SELECT "id" FROM "client_record" ORDER BY "id" DESC LIMIT 1'
         ).fetchone()
         return None if row is None else RecordId(_uuid(row[0]))
-
-    def current_client(self) -> ClientId | None:
-        """Give the client that the organisation uses now, or None where it has none.
-
-        The current client is the one of the newest record that brought a client, by record
-        identifier as latest_client_record chooses it.
-        """
-        row = self._connection.execute(
-            'SELECT "client_id" FROM "storage_client" ORDER BY "id" DESC LIMIT 1'
-        ).fetchone()
-        return None if row is None else ClientId(row[0])
 
     def keys_of(self, person: PersonId) -> list[ComputerKeyId]:
         """List the keys of a person's computers that are not revoked, in a fixed order.

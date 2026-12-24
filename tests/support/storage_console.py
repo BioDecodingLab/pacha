@@ -36,6 +36,7 @@ from pacha.synchronisation.ports import (
     CloudStoreUnreachableError,
     FolderAccess,
     FolderFound,
+    OrganisationFolderStore,
     SharedFolderReading,
     SharingLock,
     SignInRefusedError,
@@ -76,6 +77,8 @@ class ConsoleScript:  # pylint: disable=too-many-instance-attributes  # One fiel
         sharing: What the storage says of «editors can share» on the organisation's folders.
         shared: The folders that the storage shares with each account, each a shared folder of
             the fake store with the person who shared it.
+        shares_on: The storage that shares those folders, which is the one that the person who
+            joins signed in to.
         accesses: Who can open each folder, by its path, as the storage reports it.
         kept: The accesses, by the storage's name, that the storage does not let PACHA remove.
         editors_can_share: The folders, by path, whose «editors can share» is on.
@@ -105,6 +108,7 @@ class ConsoleScript:  # pylint: disable=too-many-instance-attributes  # One fiel
     )
     sharing: SharingLock = SharingLock.OFF
     shared: dict[StorageAccountId, list[SharedFolder]] = field(default_factory=dict)
+    shares_on: StorageKind = StorageKind.GOOGLE_DRIVE
     accesses: dict[str, list[FolderAccess]] = field(default_factory=dict)
     kept: set[str] = field(default_factory=set)
     editors_can_share: set[str] = field(default_factory=set)
@@ -121,7 +125,12 @@ class ScriptedStorage(RcloneStorageProvider):
     """The real adapter for folders and files, with the provider's answers from a script."""
 
     def __init__(
-        self, store: FakeCloudStore, script: ConsoleScript, *, organisation_root: str | None = None
+        self,
+        store: FakeCloudStore,
+        script: ConsoleScript,
+        *,
+        organisation_root: str | None = None,
+        kept: OrganisationFolderStore | None = None,
     ) -> None:
         """Serve the port over a store and a script.
 
@@ -130,8 +139,10 @@ class ScriptedStorage(RcloneStorageProvider):
             script: What the provider answers.
             organisation_root: The folder «PACHA · name» of an organisation that another computer
                 founded, for a computer that joins it; None for a computer that founds its own.
+            kept: Where the adapter keeps the folder and its storage; None keeps them in memory
+                only.
         """
-        super().__init__(store, [], organisation_root=organisation_root)
+        super().__init__(store, [], organisation_root=organisation_root, kept=kept)
         self._fake = store
         self.script = script
 
@@ -192,7 +203,9 @@ class ScriptedStorage(RcloneStorageProvider):
         """
         self._reach_storage()
         return [
-            shared_folder_reading(self._fake, shared.folder, shared.shared_by)
+            shared_folder_reading(
+                self._fake, shared.folder, self.script.shares_on, shared.shared_by
+            )
             for shared in self.script.shared.get(storage_account, [])
         ]
 
@@ -206,7 +219,7 @@ class ScriptedStorage(RcloneStorageProvider):
         shared = f"{drive_folder.path.strip('/')}/{SHARED_FOLDER}"
         if shared not in self._fake.folders:
             return None
-        return shared_folder_reading(self._fake, shared, shared_by="")
+        return shared_folder_reading(self._fake, shared, StorageKind.NETWORK_DRIVE, shared_by="")
 
     def sharing_lock_of(self, organisation: OrganisationId) -> SharingLock:
         """Give what the script holds for the folders' sharing setting."""

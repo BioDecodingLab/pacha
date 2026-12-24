@@ -35,7 +35,7 @@ from pacha.local_api.launch_key import LaunchKey
 from pacha.local_api.running import KeptFolderRule
 from pacha.media.adapters import MEDIA_STORE_FOLDER
 from pacha.shared_kernel.dtos import SharedFolder
-from pacha.shared_kernel.enumerations import FieldReaders, FileState, FolderKind
+from pacha.shared_kernel.enumerations import FieldReaders, FileState, FolderKind, StorageKind
 from pacha.shared_kernel.files import Module, own_file_path
 from pacha.shared_kernel.identifiers import ComputerKeyId, OrganisationId, PersonId, RecordId
 from pacha.shared_kernel.records import Record
@@ -150,9 +150,10 @@ class _KeptRoot:
 
     root: str
 
-    def keep(self, root: str, founder_key: bytes | None = None) -> None:
+    def keep(self, root: str, storage: StorageKind, founder_key: bytes | None = None) -> None:
         """Keep nothing, since the test names the folder."""
-        del root, founder_key  # The founding keeps its folder in Synchronisation's file too.
+        # The founding keeps its folder in Synchronisation's file too.
+        del root, storage, founder_key
 
     def forget(self) -> None:
         """Forget nothing, since the test names the folder."""

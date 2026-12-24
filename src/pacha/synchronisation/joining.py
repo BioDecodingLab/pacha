@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from typing import Self
 
 from pacha.shared_kernel.dtos import OrganisationFound, SharedFolder
+from pacha.shared_kernel.enumerations import StorageKind
 from pacha.shared_kernel.errors import UnknownIdentifierError
 from pacha.shared_kernel.identifiers import OrganisationId, StorageAccountId
 from pacha.shared_kernel.values import Fingerprint
@@ -24,6 +25,7 @@ class JoinableFolder:
 
     Attributes:
         folder: The organisation's shared folder.
+        storage: The storage that holds the folder.
         shown: What the sign-up screen shows of it: the organisation, its name and the sharer.
         founding_record: The fingerprint of the founding record, which a join code carries and
             which tells the organisation's folder from a forged one (D-772, D-1092).
@@ -32,6 +34,7 @@ class JoinableFolder:
     """
 
     folder: SharedFolder
+    storage: StorageKind
     shown: OrganisationFound
     founding_record: Fingerprint
     founder_key: bytes
@@ -56,7 +59,9 @@ class JoinableFolder:
             name=founding.organisation_name,
             shared_by=reading.folder.shared_by,
         )
-        return cls(reading.folder, shown, founding.fingerprint, founding.founder_key)
+        return cls(
+            reading.folder, reading.storage, shown, founding.fingerprint, founding.founder_key
+        )
 
 
 class FoldersToJoin:

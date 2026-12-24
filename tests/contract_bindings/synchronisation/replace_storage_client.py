@@ -14,6 +14,7 @@ from uuid import UUID
 from pacha.shared_kernel.dtos import StorageClient
 from pacha.shared_kernel.enumerations import Role
 from pacha.shared_kernel.identifiers import ClientId, PersonId
+from pacha.synchronisation.client_rows import ClientRows
 from pacha.synchronisation.records import CLIENT_RECORD
 from pacha.synchronisation.store import MembershipRows
 from tests.contracts.operations.contract import Call, Clause, ContractWorld
@@ -57,7 +58,8 @@ class _Replacement:
         world.clock.advance(dt.timedelta(days=30))
         with world.own.transaction() as connection:
             rows = MembershipRows(connection)
-            self._founding_client = rows.current_client()
+            founding = rows.founding_record()
+            self._founding_client = None if founding is None else founding.client
             person = connection.execute('SELECT "id" FROM "person"').fetchone()[0]
         return Call(world.service, {"coordinator": PersonId(UUID(person)), "client": NEW_CLIENT})
 
@@ -95,7 +97,8 @@ class _Replacement:
         with world.own.transaction() as connection:
             rows = MembershipRows(connection)
             founding = rows.founding_record()
-            replaced = rows.current_client() == client.client_id
+            in_force = ClientRows(connection).in_force()
+            replaced = in_force is not None and in_force.client_id == client.client_id
         waiting = [r for r in world.outbox.records_for(SHARED) if r.type == CLIENT_RECORD]
         return (
             replaced

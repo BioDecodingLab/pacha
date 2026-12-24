@@ -15,6 +15,7 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from pacha.shared_kernel.bus import RecordBus
+from pacha.shared_kernel.enumerations import StorageKind
 from pacha.shared_kernel.files import OwnFile
 from pacha.shared_kernel.identifiers import PersonId
 from pacha.shared_kernel.records import Record, decode_record
@@ -257,7 +258,7 @@ def test_rclone_writes_the_two_person_files_and_removes_the_folder_with_them(
     )
     storage.create_folders(PLACE, DETAILS.organisation_name)
 
-    storage.write_person_files(PLACE, DETAILS.organisation_name, files)
+    storage.write_person_files(PLACE, DETAILS.organisation_name, files, StorageKind.NETWORK_DRIVE)
 
     folder = root / PLACE / folder_name_of(DETAILS.organisation_name)
     assert (folder / "shared" / "people" / f"{files.person}.json").is_file()

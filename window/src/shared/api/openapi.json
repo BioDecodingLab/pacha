@@ -8793,7 +8793,7 @@
         "type": "object"
       },
       "ClientAudience": {
-        "description": "The values that AudienceOption.audience takes.\n\nThe same values serve StorageClient.audience and the argument audience of\nlist_client_guide_steps.",
+        "description": "The values that AudienceOption.audience takes.\n\nThe same values serve ClientInForce.audience, StorageClient.audience and the argument audience\nof list_client_guide_steps.",
         "enum": [
           "Internal",
           "External"
@@ -8855,6 +8855,49 @@
           "confirmed_by_founder"
         ],
         "title": "ClientGuideStep",
+        "type": "object"
+      },
+      "ClientInForce": {
+        "additionalProperties": false,
+        "description": "Holds the organisation's client in force, which get_storage_client returns.",
+        "properties": {
+          "audience": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ClientAudience"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "client_id": {
+            "title": "Client Id",
+            "type": "string"
+          },
+          "secret_expiry": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Secret Expiry"
+          },
+          "storage": {
+            "$ref": "#/components/schemas/StorageKind"
+          }
+        },
+        "required": [
+          "storage",
+          "client_id",
+          "audience",
+          "secret_expiry"
+        ],
+        "title": "ClientInForce",
         "type": "object"
       },
       "ClientProblem": {
@@ -25687,6 +25730,21 @@
           "exception"
         ],
         "title": "GetStorageAccountRefusal",
+        "type": "object"
+      },
+      "GetStorageClientInput": {
+        "additionalProperties": false,
+        "properties": {
+          "coordinator": {
+            "format": "uuid",
+            "title": "Coordinator",
+            "type": "string"
+          }
+        },
+        "required": [
+          "coordinator"
+        ],
+        "title": "GetStorageClientInput",
         "type": "object"
       },
       "GetStorageFactsInput": {
@@ -48367,7 +48425,7 @@
         "type": "object"
       },
       "StorageKind": {
-        "description": "The values that StorageAccess.storage takes.\n\nThe same values serve StorageFacts.storage, the argument storage of get_access_reach, the\nargument storage of get_client_check, the argument storage of get_connection_state and 4 more.",
+        "description": "The values that ClientInForce.storage takes.\n\nThe same values serve StorageAccess.storage, StorageFacts.storage, the argument storage of\nget_access_reach, the argument storage of get_client_check and 5 more.",
         "enum": [
           "GoogleDrive",
           "OneDrive",
@@ -115968,6 +116026,106 @@
           }
         },
         "summary": "Returns the account that the storage client is signed in with.",
+        "tags": [
+          "synchronisation"
+        ]
+      }
+    },
+    "/synchronisation/get_storage_client": {
+      "post": {
+        "description": "Describe the input for the OpenAPI document; the route's own handler answers.",
+        "operationId": "get_storage_client",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GetStorageClientInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ClientInForce"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Response Get Storage Client"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoleRefusal"
+                }
+              }
+            },
+            "description": "The act is outside a role."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnknownIdentifierRefusal"
+                }
+              }
+            },
+            "description": "The input names nothing."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InputRefusal"
+                }
+              }
+            },
+            "description": "The input is not valid."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoreFault"
+                }
+              }
+            },
+            "description": "The result broke its type."
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotBuiltRefusal"
+                }
+              }
+            },
+            "description": "No task built it yet."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnavailableRefusal"
+                }
+              }
+            },
+            "description": "The core cannot run the act for now: no core runs, no source states the trusted time, the cloud store does not answer, or the secure store refuses a key."
+          }
+        },
+        "summary": "Returns the organisation's client in force, with its storage and its secret's expiry day.",
         "tags": [
           "synchronisation"
         ]

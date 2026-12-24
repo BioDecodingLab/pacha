@@ -306,6 +306,7 @@ TABLES: Final = Tables(
             "  -- int: always 1, since a computer has one folder\n"
             '  "id" INTEGER NOT NULL PRIMARY KEY,\n'
             '  "root" TEXT NOT NULL, -- str: the path of «PACHA · name» in the store\n'
+            '  "storage" TEXT NOT NULL, -- StorageKind: the storage that holds the folder\n'
             '  "founder_key" TEXT -- Optional[str]: the founder\'s public key, if she joined\n'
             ") STRICT"
         ),
@@ -440,7 +441,9 @@ TABLES: Final = Tables(
         (
             'CREATE TABLE "storage_client" (\n'
             '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the StorageClient\n'
-            '  "client_id" TEXT NOT NULL -- ClientId\n'
+            '  "client_id" TEXT NOT NULL, -- ClientId\n'
+            '  "secret_expiry" TEXT, -- Optional[Date]: the day the secret expires\n'
+            '  "audience" TEXT -- Optional[ClientAudience]: whom the client admits\n'
             ") STRICT"
         ),
         (

@@ -5405,6 +5405,17 @@
   ],
   "returns": "pacha.shared_kernel.identifiers.StorageAccountId"
  },
+ "get_storage_client": {
+  "module": "synchronisation",
+  "service": "Synchronisation",
+  "params": [
+   [
+    "coordinator",
+    "pacha.shared_kernel.identifiers.PersonId"
+   ]
+  ],
+  "returns": "pacha.shared_kernel.dtos.ClientInForce | None"
+ },
  "get_storage_facts": {
   "module": "synchronisation",
   "service": "Synchronisation",

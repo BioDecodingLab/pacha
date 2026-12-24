@@ -38,7 +38,12 @@ from cryptography.hazmat.primitives.serialization import Encoding
 from pacha.local_api.__main__ import RCLONE_CONFIG, STARTS
 from pacha.local_api.outside import OutsideServices
 from pacha.shared_kernel.dtos import Period, SurveyData
-from pacha.shared_kernel.enumerations import BackupPlaceKind, SamplingDesign, VisitAction
+from pacha.shared_kernel.enumerations import (
+    BackupPlaceKind,
+    SamplingDesign,
+    StorageKind,
+    VisitAction,
+)
 from pacha.shared_kernel.files import Module, own_file_path
 from pacha.shared_kernel.identifiers import CameraId, StorageAccountId, SurveyId, VisitId
 from pacha.shared_kernel.services import OUTBOX_FILE
@@ -674,7 +679,7 @@ def _share_the_folder_with_every_account(world: _World, monkeypatch: pytest.Monk
         provider: RcloneStorageProvider, _account: StorageAccountId
     ) -> list[SharedFolderReading]:
         reading = provider.folder_at(DriveFolder(str(world.organisation_folder)))
-        return [] if reading is None else [reading]
+        return [] if reading is None else [replace(reading, storage=StorageKind.GOOGLE_DRIVE)]
 
     monkeypatch.setattr(RcloneStorageProvider, "folders_shared_with", shared_with)
 
@@ -712,6 +717,14 @@ def test_a_recorded_member_joins_with_her_code_and_both_computers_hold_one_perso
             # The restarted core reaches the folder that the sign-up kept (D-361).
             calls = _Calls(core, replies)
             calls.act("/field_register/create_survey", {"coordinator": lia, "survey": _SURVEY})
+            # Her computer took the client from the founding record and the storage from her
+            # sign-up (UC-46 V3.1).
+            assert calls.act("/synchronisation/get_storage_client", {"coordinator": lia}) == {
+                "storage": "GoogleDrive",
+                "client_id": "invented-client",
+                "audience": "External",
+                "secret_expiry": None,
+            }
             _synchronise(calls, lia)
     with served_core(_LAUNCH, world.data, world.outside) as core:
         calls = _Calls(core, replies)

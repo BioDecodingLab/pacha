@@ -347,6 +347,7 @@ ROLE_MATRIX: Final = RoleMatrix(
             "get_space_freed": (_ANNOTATOR,),
             "get_species_inventory": (_EXPERT,),
             "get_species_threat": (_COORDINATOR,),
+            "get_storage_client": (_COORDINATOR,),
             "get_storage_problem": (_COORDINATOR,),
             "get_survey": (_ANNOTATOR_OR_EXPERT_OR_SPECIALIST_OR_COORDINATOR_OR_ML_PRACTITIONER,),
             "get_survey_by_name": (_COORDINATOR,),

@@ -20,7 +20,7 @@ from pacha.local_api.core import FOLDER_TABLE
 from pacha.local_api.no_record_file_read import OrganisationFolderUnknownError
 from pacha.local_api.running import KeptFolderRule, running_parts
 from pacha.shared_kernel.dtos import SharedFolder
-from pacha.shared_kernel.enumerations import FieldReaders
+from pacha.shared_kernel.enumerations import FieldReaders, StorageKind
 from pacha.shared_kernel.identifiers import ObservationFieldId
 from pacha.synchronisation.adapters.key_store import KeyringSecretStore
 from pacha.synchronisation.adapters.organisation_folder import KeptOrganisationFolder
@@ -84,7 +84,7 @@ def test_the_rule_reads_the_folder_that_a_founding_kept_while_the_core_ran() -> 
     kept = FakeOrganisationFolders()
     rule = KeptFolderRule(kept, _NO_FIELDS)
 
-    kept.keep(_ROOT)
+    kept.keep(_ROOT, StorageKind.GOOGLE_DRIVE)
 
     assert rule.folder_of(sample_record()) == _SHARED
 
@@ -94,7 +94,7 @@ def test_the_exchange_reaches_no_folder_before_a_founding_and_the_shared_one_aft
     folders = KeptFolders(kept)
     before = (tuple(folders.written()), tuple(folders.readable()))
 
-    kept.keep(_ROOT)
+    kept.keep(_ROOT, StorageKind.GOOGLE_DRIVE)
 
     assert before == ((), ())
     assert tuple(folders.written()) == (_SHARED,)

@@ -185,11 +185,14 @@ class SharedFolderReading:
 
     Attributes:
         folder: The folder and the person who shared it, as the storage reports them.
+        storage: The storage that holds the folder. A sign-up hands it on with the folder, since
+            no record carries it.
         founding_record: The reading of the folder's founding record; None when the folder holds
             none (UC-44 E12).
     """
 
     folder: SharedFolder
+    storage: StorageKind
     founding_record: FoundingRecordReading | None
 
 
@@ -645,13 +648,15 @@ class OrganisationFolderStore(Protocol):
     The folder «PACHA · name» lies where this computer's person found it at a founding or a
     sign-up. Each computer may reach it by another path, as two computers mount one network
     drive at different folders, so no record carries the place and the module's file keeps it.
+    No record names the storage either, so the file keeps it beside the place.
     """
 
-    def keep(self, root: str, founder_key: bytes | None = None) -> None:
-        """Keep the folder's path, in place of the one kept before.
+    def keep(self, root: str, storage: StorageKind, founder_key: bytes | None = None) -> None:
+        """Keep the folder's path and its storage, in place of the ones kept before.
 
         Args:
             root: The path of «PACHA · name» from the store's root.
+            storage: The storage that holds the folder, which ``get_storage_client`` gives.
             founder_key: The public part of the founder's first key, which a computer that joined
                 keeps with the folder; None after a founding on this computer (D-954).
         """
@@ -682,7 +687,9 @@ class StorageProviderPort(Protocol):
     outside service).
     """
 
-    def enter_shared_folder(self, shared: SharedFolder, founder_key: bytes) -> None:
+    def enter_shared_folder(
+        self, shared: SharedFolder, storage: StorageKind, founder_key: bytes
+    ) -> None:
         """Take the shared folder through which this computer joins its organisation.
 
         Steps that call it: sign_up 5, before the first read of a person file.
@@ -694,6 +701,7 @@ class StorageProviderPort(Protocol):
         Args:
             shared: The organisation's shared folder, as ``folders_shared_with`` or ``folder_at``
                 gave it.
+            storage: The storage that holds the folder, as the same reading names it.
             founder_key: The public part of the first trusted key that the folder's founding
                 record carries. The computer checks the founder's files with it (D-954).
         """
@@ -769,7 +777,11 @@ class StorageProviderPort(Protocol):
         """
 
     def write_person_files(
-        self, place: StoragePlaceId, organisation_name: str, files: PersonFiles
+        self,
+        place: StoragePlaceId,
+        organisation_name: str,
+        files: PersonFiles,
+        storage: StorageKind,
     ) -> None:
         """Writes a person's two files into the folders that ``create_folders`` made.
 
@@ -778,6 +790,13 @@ class StorageProviderPort(Protocol):
         The design passes the person's identifier. The adapter cannot read the person's names
         from PACHA's own file (D-1057), so the step passes them, and the folders by their place
         and the organisation's name, which name them (D-779).
+
+        Args:
+            place: The place that the founder picked.
+            organisation_name: The organisation's name, which names the folder.
+            files: What the two files hold.
+            storage: The storage that the founder chose. The adapter keeps it with the folder that
+                the files reached, since no record carries either.
 
         Raises:
             CloudStoreError: When the store did not keep a file.

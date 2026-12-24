@@ -15,7 +15,13 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from pacha.shared_kernel.dtos import SharedFolder, SignUpPrefill, SignUpResult
-from pacha.shared_kernel.enumerations import DiskLockAdvice, DiskLockState, KeyState, Role
+from pacha.shared_kernel.enumerations import (
+    DiskLockAdvice,
+    DiskLockState,
+    KeyState,
+    Role,
+    StorageKind,
+)
 from pacha.shared_kernel.errors import UnknownIdentifierError
 from pacha.shared_kernel.identifiers import ClientId, ComputerKeyId, OrganisationId, PersonId
 from pacha.shared_kernel.values import Fingerprint
@@ -175,7 +181,9 @@ def test_a_folder_whose_file_does_not_name_the_organisation_opens_for_nobody() -
     )
     folder = SharedFolder(folder=f"Nameless/{SHARED_FOLDER}", shared_by=SHARER)
 
-    assert JoinableFolder.of(SharedFolderReading(folder, nameless)) is None
+    reading = SharedFolderReading(folder, StorageKind.GOOGLE_DRIVE, nameless)
+
+    assert JoinableFolder.of(reading) is None
 
 
 def test_offered_lists_each_valid_folder_once_and_leaves_out_her_own_organisation(
