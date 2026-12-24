@@ -12,7 +12,7 @@ import json
 from typing import Protocol
 
 from pacha.desktop_shell.audience import NoticeAudience
-from pacha.desktop_shell.reactions import NoticeBoard
+from pacha.desktop_shell.notice_board import NoticeBoard
 from pacha.shared_kernel.enumerations import NoticeKind
 from pacha.shared_kernel.files import OwnFile
 from pacha.shared_kernel.identifiers import RecordId

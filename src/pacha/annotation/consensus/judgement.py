@@ -55,7 +55,7 @@ from pacha.annotation.consensus.cases import (
 )
 from pacha.annotation.consensus.demand import ExpertsDemand, Mix
 from pacha.annotation.consensus.detector import NOTHING_DETECTED, Detector, DetectorFinding
-from pacha.annotation.consensus.experts import ExpertsOnHand
+from pacha.annotation.consensus.experts import Availability
 from pacha.annotation.consensus.history import (
     NO_HISTORY,
     FieldHistory,
@@ -83,11 +83,13 @@ from pacha.annotation.consensus.rule import (
     Points,
     Rule,
     Standing,
+    ahead_of,
     arrival_order,
     casts_vote,
     contest_of,
     current,
     deciding_options,
+    final_kind_of,
 )
 from pacha.annotation.consensus.taxa import (
     NO_ACCEPTED_RANKS,
@@ -426,7 +428,7 @@ class _Reading:
         if not case.hold and all(demand.met_by(standing) for standing in standings):
             number = next((s.number for s in standings if s.number is not None), None)
             return _Weighing(
-                _final_kind(leader),
+                final_kind_of(leader),
                 number,
                 lead,
                 need=NOTHING_NEEDED,
@@ -446,7 +448,7 @@ class _Reading:
             or (demand.experts is not None and demand.experts.waits_for_expert(standings[0]))
             or leader == AnswerKind.UNKNOWN.value
         )
-        number, values = _ahead(standings)
+        number, values = ahead_of(standings)
         sent = _sent_to_experts(demand.experts, standings[0], self.agreed)
         need = case.need(demand, rule, standings)
         return _Weighing(
@@ -665,14 +667,19 @@ def _walk(course: Sequence[_Moment]) -> tuple["_Step", ...]:
     """
     ground: _Ground | None = None
     steps: list[_Step] = []
+    reopened = False
     for moment in course:
         scales, arrived = moment.scales, moment.arrived
+        was_final = ground is not None
         if arrived.expert_answered:
             ground = None
         reading = scales.weigh(arrived, arrived.waiver)
         if ground is None or not ground.holds_finer_rank_than(reading):
             ground = _ground_after(ground, reading, scales.waived_for(arrived, reading))
-        steps.append(_Step(moment.key, arrived, reading, ground))
+        # A field that an expert's answer takes out of Final goes to the other experts until it is
+        # Final again (D-943, UC-19 E7.1).
+        reopened = ground is None and (reopened or (arrived.expert_answered and was_final))
+        steps.append(_Step(moment.key, arrived, reading, ground, reopened=reopened))
     return tuple(steps)
 
 
@@ -693,12 +700,15 @@ class _Step:
         arrived: What had arrived by then.
         reading: The reading under the arrival's waiver and version.
         ground: The ground that keeps the field Final, or None while it is not Final.
+        reopened: Whether an expert's answer took the field out of Final, which it has not
+            reached again.
     """
 
     key: ArrivalKey
     arrived: _Arrived
     reading: _Weighing
     ground: _Ground | None
+    reopened: bool = False
 
     @property
     def waived(self) -> Waiver:
@@ -747,7 +757,7 @@ def _waits(steps: Sequence[_Step]) -> Iterator[Waits]:
         for_doubt = finer_rank.flag or (finer_rank.coarser_answer and not finer_rank.disagreement)
         # A flag stands even after an expert answered (UC-06 V5).
         flag = reading.flag_stands or (for_doubt and not sent)
-        disagreement = finer_rank.disagreement and not (flag or sent)
+        disagreement = (finer_rank.disagreement or step.reopened) and not (flag or sent)
         yield Waits(flag, sensitive=sent, disagreement=disagreement)
 
 
@@ -772,6 +782,7 @@ def judge(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One per kin
     detector: Detector = NOTHING_DETECTED,
     *,
     moves: Iterable[OptionMove] = (),
+    availability: Availability | None = None,
 ) -> FieldJudgement:
     """Derive the state of one field of a sequence from its counted answers.
 
@@ -795,16 +806,21 @@ def judge(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One per kin
         detector: What the detector gave the field's sequence.
         moves: The merges of two individuals that arrived and counted, each version at its
             arrival; only an individual field reads them.
+        availability: Who could still take the field now, which tells whether it needs another
+            expert; None reads the experts on hand at the newest answer.
 
     Returns:
         The field's state and the attributes that come with it.
     """
     scales, steps = _follow(answers, detector, shape, rule, moves)
-    return _judged(scales, steps, not_counted)
+    return _judged(scales, steps, not_counted, availability)
 
 
 def _judged(
-    scales: _Scales, steps: Sequence[_Step], not_counted: Iterable[NotCountedAnswer]
+    scales: _Scales,
+    steps: Sequence[_Step],
+    not_counted: Iterable[NotCountedAnswer],
+    availability: Availability | None,
 ) -> FieldJudgement:
     # The newest reading decides the field, and an earlier arrival's ground may keep it Final.
     history = _history(steps)
@@ -812,8 +828,12 @@ def _judged(
     kept, superseded = current(last.given, not_counted)
     now = scales.weigh(last, last.waiver)
     sensitive = names_sensitive_species(kept, scales.shape)
-    nobody = _nobody_may_answer(last.given[-1].on_hand if last.given else None, last.given)
+    nobody = _nobody_may_answer(availability, last.given)
+    # A field that an expert passed to nobody waits for another, whatever made it doubtful
+    # (UC-19 V4.2).
+    passed = availability is not None and bool(availability.passed)
     stood = steps[-1].ground if steps else None
+    reopened = bool(steps) and steps[-1].reopened
     if now.final_kind is not None and not (stood and stood.holds_finer_rank_than(now)):
         return FieldJudgement(
             FieldState.FINAL,
@@ -843,7 +863,7 @@ def _judged(
         now.lead,
         now.need.answers,
         superseded,
-        needs_another_expert=now.waits_for_expert and nobody,
+        needs_another_expert=(now.waits_for_expert or passed or reopened) and nobody,
         names_sensitive_species=sensitive,
         history=history,
         more_annotators=now.need.annotators,
@@ -967,28 +987,11 @@ def _after_merges(given: CountedAnswer, sent: Sent) -> CountedAnswer:
     return replace(given, values=frozenset(follow_merges(table, value) for value in given.values))
 
 
-def _ahead(standings: Sequence[Standing]) -> tuple[float | None, frozenset[FieldValueId]]:
-    # A tie stays out (D-530), so a standing that leads by nothing gives no number and no value.
-    # Where the answers differ in kind, the kinds vote first, and a tie there leaves the whole
-    # field out, since its vote cannot tell whether the field shows values at all. A field that
-    # takes several values votes each value on its own, so a tie leaves only that value out
-    # (D-688).
-    first = standings[0]
-    if first.option == AnswerKind.VALUE.value and first.lead == 0:
-        return None, frozenset()
-    leading = [standing for standing in standings if standing.lead > 0]
-    number = next((s.number for s in leading if s.number is not None), None)
-    return number, frozenset(value for standing in leading for value in standing.values)
-
-
-def _final_kind(leader: str) -> FinalKind:
-    if leader in {AnswerKind.NOT_VISIBLE.value, AnswerKind.UNKNOWN.value}:
-        return FinalKind(leader)
-    return FinalKind.VALUE
-
-
-def _nobody_may_answer(on_hand: ExpertsOnHand | None, given: Iterable[CountedAnswer]) -> bool:
-    # PACHA names no field as missing an expert where it does not know who was on hand.
+def _nobody_may_answer(availability: Availability | None, given: Sequence[CountedAnswer]) -> bool:
+    # A reader without the experts of now reads those of the newest answer. PACHA names no field as
+    # missing an expert where it does not know who was on hand.
+    on_hand = availability.active if availability else given[-1].on_hand if given else None
     if on_hand is None:
         return False
-    return not on_hand.who_may_answer(answer.author for answer in given)
+    passed = availability.passed if availability else frozenset()
+    return not on_hand.who_may_answer((answer.author for answer in given), passed)

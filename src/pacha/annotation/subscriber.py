@@ -121,6 +121,7 @@ from pacha.annotation.closing_records import (
 )
 from pacha.annotation.consensus.experts import ExpertsInForce
 from pacha.annotation.consensus.field_states import (
+    ExpertsLeft,
     FieldJudge,
     RoleAtArrival,
     TouchedFields,
@@ -217,6 +218,7 @@ from pacha.shared_kernel.enumerations import (
     AssignmentState,
     BatchState,
     FieldReaders,
+    Role,
 )
 from pacha.shared_kernel.files import Module, OwnFile, to_column
 from pacha.shared_kernel.identifiers import (
@@ -782,7 +784,7 @@ class HeldFieldHandler:
             period = body["period"]
             if isinstance(period, dict):
                 self._connection.execute(
-                    "UPDATE held_field SET period = ?, held = 1"
+                    "UPDATE held_field SET period = ?, held = 1, passed_by = NULL"
                     " WHERE id = ? AND json_remove(period, '$.waiting') = ?",
                     (
                         _json({**period, "end": None}),
@@ -806,10 +808,17 @@ class HeldFieldHandler:
         if arrival is None and isinstance(period, dict):
             period = {**period, "waiting": True}
         self._connection.execute(
-            "INSERT INTO held_field (id, period, held, review_batch, field_of_a_sequence)"
-            " VALUES (?, ?, 0, ?, ?)"
-            " ON CONFLICT (id) DO UPDATE SET period = excluded.period, held = 0",
-            (str(record.superseded_record), _json(period), str(batch), str(held)),
+            "INSERT INTO held_field"
+            " (id, period, held, review_batch, field_of_a_sequence, passed_by)"
+            " VALUES (?, ?, 0, ?, ?, ?) ON CONFLICT (id)"
+            " DO UPDATE SET period = excluded.period, held = 0, passed_by = excluded.passed_by",
+            (
+                str(record.superseded_record),
+                _json(period),
+                str(batch),
+                str(held),
+                str(record.author),
+            ),
         )
         refresh_coordinators_only(self._connection, batch)
 
@@ -1524,15 +1533,110 @@ def _time_limit(value: object) -> int | None:
 
 
 def _answer_handler(
-    coordinators: CoordinatorsInForce | None = None, people: RolesOnArrival | None = None
+    coordinators: CoordinatorsInForce | None = None,
+    people: RolesOnArrival | None = None,
+    experts: ExpertsInForce | None = None,
 ) -> HandlerFactory[OwnFile]:
     # The answer's handler is the one that reads the coordinators, since a blanking counts only
     # from an author who was a coordinator at its arrival (UC-43 E8). The table below and the
     # composition of its entries both take the handler from here, so one edit changes both
     # (C13 of D-1066).
     return partial(
-        RoleAtArrival.over, partial(AnswerHandler, coordinators=coordinators, people=people)
+        RoleAtArrival.over,
+        partial(AnswerHandler, coordinators=coordinators, people=people),
+        experts=experts,
     )
+
+
+def ended_holding_rows(
+    connection: sqlite3.Connection, record: Record, arrival: ArrivalKey | None
+) -> list[FieldOfASequenceId]:
+    """Give the rows of a field whose holding ends, since its holder may have passed it on.
+
+    Args:
+        connection: The connection to Annotation's own file.
+        record: The holding's record, or a later version that ends it.
+        arrival: The record's arrival key, or None while it waits.
+
+    Returns:
+        Each row of the observation field in the sequence; none for a new holding, or while the
+        record waits.
+    """
+    if arrival is None or record.superseded_record is None:
+        return []
+    found = connection.execute(
+        "SELECT id FROM field_of_a_sequence WHERE sequence = ? AND field = ?",
+        (str(record.body.get("sequence")), str(record.body.get("field"))),
+    )
+    return [FieldOfASequenceId(uuid.UUID(str(row[0]))) for row in found]
+
+
+def no_rows(
+    connection: sqlite3.Connection, record: Record, arrival: ArrivalKey | None
+) -> list[FieldOfASequenceId]:
+    """Give no field, for a record that only completes the escalations with nothing left.
+
+    The mark reads who passed a field to nobody, which neither an escalation to a person nor a
+    give-back changes (D-941).
+
+    Args:
+        connection: The connection to Annotation's own file.
+        record: The escalation's record, or the give-back's.
+        arrival: The record's arrival key, or None while it waits.
+
+    Returns:
+        No field.
+    """
+    del connection, record, arrival  # The completion reads the escalation's own fields.
+    return []
+
+
+def message_rows(
+    connection: sqlite3.Connection, record: Record, arrival: ArrivalKey | None
+) -> list[FieldOfASequenceId]:
+    """Give the field of a message, whose doubt may have passed the field to nobody.
+
+    Args:
+        connection: The connection to Annotation's own file.
+        record: The message's record.
+        arrival: The record's arrival key, or None while it waits.
+
+    Returns:
+        The message's field of a sequence, none while the record waits.
+    """
+    if arrival is None:
+        return []
+    found = connection.execute(
+        "SELECT field_of_a_sequence FROM message WHERE id = ?", (str(record.identifier),)
+    )
+    return [FieldOfASequenceId(uuid.UUID(str(row[0]))) for row in found]
+
+
+def awaited_rows(
+    connection: sqlite3.Connection, record: Record, arrival: ArrivalKey | None
+) -> list[FieldOfASequenceId]:
+    """Give the fields that wait for an expert, whom a change of the people may give or take.
+
+    A grant of any role but the expert's changes nobody's right to take a doubtful field, so its
+    record names no field (D-941).
+
+    Args:
+        connection: The connection to Annotation's own file.
+        record: The record of a person or of a role.
+        arrival: The record's arrival key, or None while it waits.
+
+    Returns:
+        The fields with a waiting entry of the review queue or listed as needing another expert,
+        none while the record waits or for another role's grant.
+    """
+    other_role = record.type == ROLE_GRANT and record.body.get("role") != Role.EXPERT.value
+    if arrival is None or other_role:
+        return []
+    found = connection.execute(
+        "SELECT id FROM field_of_a_sequence WHERE needs_another_expert = 1 UNION"
+        " SELECT field_of_a_sequence FROM review_queue_entry WHERE waiting = 1"
+    )
+    return [FieldOfASequenceId(uuid.UUID(str(row[0]))) for row in found]
 
 
 # The record types whose handling changes what the consensus rule reads, each with the handler of
@@ -1586,15 +1690,43 @@ def judged_handlers(
     Returns:
         One factory per record type of ``JUDGED``.
     """
-    # Two entries read a role at an arrival, so they get their readers here, and every other
-    # entry comes from the table as it is (C12 of D-1066).
-    wired: dict[str, HandlerFactory[OwnFile]] = {
-        ANSWER: _answer_handler(coordinators, people),
-        FIELD_OF_A_SEQUENCE: partial(FieldOfASequenceHandler, people=people),
+    # The answer and the field row read a role at an arrival, so they get their readers here
+    # (C12 of D-1066). A doubt that names nobody passes its field on, and may arrive after the
+    # end of its author's holding, so a message's arrival marks the field again (UC-19 V4,
+    # D-941, D-1091). Every other entry comes from the table as it is.
+    factories = {kind: factory for kind, (factory, _) in JUDGED.items()}
+    factories[ANSWER] = _answer_handler(coordinators, people, experts)
+    factories[FIELD_OF_A_SEQUENCE] = partial(FieldOfASequenceHandler, people=people)
+    factories[MESSAGE] = partial(ExpertsLeft.over, MessageHandler, message_rows, experts=experts)
+    return {
+        kind: partial(FieldJudge.over, factories[kind], touched, experts=experts)
+        for kind, (_, touched) in JUDGED.items()
+    }
+
+
+def expert_handlers(experts: ExpertsInForce | None) -> dict[str, HandlerFactory[OwnFile]]:
+    """Compose the handlers of the records that change who may still take a field.
+
+    A holding that ends and a record of who is an expert leave every state as it is, and only the
+    mark «necesita otro experto o un especialista» may move (UC-19 V4, D-941). An escalation and
+    a give-back may leave an escalation with nothing to answer (UC-19 E7.1, E8.2).
+
+    Args:
+        experts: Reads the experts of an arrival; None where no reader is wired.
+
+    Returns:
+        One factory per such record type.
+    """
+    people = partial(ExpertsChangeHandler, experts=experts)
+    wired: dict[str, tuple[HandlerFactory[OwnFile], TouchedFields]] = {
+        "HeldField": (HeldFieldHandler, ended_holding_rows),
+        ESCALATION: (EscalationHandler, no_rows),
+        GIVE_BACK: (GiveBackHandler, no_rows),
+        **dict.fromkeys((ROLE_GRANT, PERSON, PERSON_REMOVAL), (people, awaited_rows)),
     }
     return {
-        kind: partial(FieldJudge.over, wired.get(kind, factory), touched, experts=experts)
-        for kind, (factory, touched) in JUDGED.items()
+        kind: partial(ExpertsLeft.over, factory, rows, experts=experts)
+        for kind, (factory, rows) in wired.items()
     }
 
 
@@ -1613,17 +1745,16 @@ HANDLERS: Final[Mapping[str, HandlerFactory[OwnFile]]] = MappingProxyType(
         "AnnotationBatch": AnnotationBatchHandler,
         "BatchMembership": BatchMembershipHandler,
         "ReviewBatch": ReviewBatchHandler,
-        "HeldField": HeldFieldHandler,
+        # The end of a holding and a change of the experts may leave a field to nobody, and an
+        # escalation or a give-back may leave an escalation with nothing to answer (UC-19 V4,
+        # E7, E8).
+        **expert_handlers(None),
         # The consensus rule judges again the fields that an answer, a flag, a rule version, a
         # new field or a track's removal changes, after the record's own rows are written
         # (D-235, D-694, D-1085).
         **judged_handlers(None),
         BatchAssignment.record_type: assignment_handler,
-        ESCALATION: EscalationHandler,
         ESCALATION_CHANGE: escalation_change_handler,
-        # A specialist's give-back counts when it arrives while her escalation holds the field
-        # (UC-19 E8).
-        GIVE_BACK: GiveBackHandler,
         # An expert's doubt from an analysis and a released prioritised set (UC-21 V16, UC-20).
         REVIEW_QUEUE_ENTRY: ReviewQueueEntryHandler,
         PRIORITISED_SET: PrioritisedSetHandler,
@@ -1637,12 +1768,6 @@ HANDLERS: Final[Mapping[str, HandlerFactory[OwnFile]]] = MappingProxyType(
         # (UC-05 E2.1; D-370).
         HAND_BACK: HandBackHandler,
         OrganisationSettings.record_type: OrganisationSettingsHandler,
-        # An expert who joins or leaves may start the experts' check: by a grant, by its removal,
-        # by a person's record that sets the expert inactive or active again, or by the record of
-        # the expert's deletion (UC-47 V6, D-726, UC-36).
-        ROLE_GRANT: ExpertsChangeHandler,
-        PERSON: ExpertsChangeHandler,
-        PERSON_REMOVAL: ExpertsChangeHandler,
         # A coordinator's field whose answers she showed leaves her review work, and her answers
         # on a sequence she showed close (UC-52, UC-09 V3; D-744, D-1018).
         SHOWN_FIELD: ShownFieldHandler,
@@ -1781,7 +1906,8 @@ class AnnotationSubscriber:
         # - the takes;
         # - the reassignments, which issue a take that waits for them;
         # - the consensus rule;
-        # - the records by which an expert joins or leaves, which may start the experts' check;
+        # - the records that change who may still take a field, those by which an expert joins or
+        #   leaves included, which may also start the experts' check;
         # - the records of FOLLOW_UPS, whose arrival may make such a check due;
         # - the threat category proposals;
         # - the lifts of the not-public mark;
@@ -1790,6 +1916,7 @@ class AnnotationSubscriber:
         factories: dict[str, HandlerFactory[OwnFile]] = {
             **HANDLERS,
             **judged_handlers(experts, coordinators, people),
+            **expert_handlers(experts),
             BatchAssignment.record_type: partial(assignment_handler, limits=limits),
             REASSIGNMENT: partial(reassignment_handler, limits=limits),
             ThreatCategoryProposal.record_type: partial(
@@ -1800,9 +1927,6 @@ class AnnotationSubscriber:
             # coordinator at the arrival, since the arrival check admits the types from every role
             # that writes them (UC-43 V5, V7, QA-5, D-190).
             OBSERVATION_FIELD: partial(ObservationFieldHandler, coordinators=coordinators),
-            ROLE_GRANT: partial(ExpertsChangeHandler, experts=experts),
-            PERSON: partial(ExpertsChangeHandler, experts=experts),
-            PERSON_REMOVAL: partial(ExpertsChangeHandler, experts=experts),
         }
         factories |= {
             kind: partial(CheckFollower.over, factories[kind], follow_up, experts=experts)

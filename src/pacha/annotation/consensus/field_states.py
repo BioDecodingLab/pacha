@@ -43,7 +43,7 @@ from pacha.annotation.consensus.calibrated import (
 )
 from pacha.annotation.consensus.detector import Detector
 from pacha.annotation.consensus.evidence import FieldEvidence, FieldPlace
-from pacha.annotation.consensus.experts import ExpertsInForce, ExpertsOnHand
+from pacha.annotation.consensus.experts import Availability, ExpertsInForce, ExpertsOnHand
 from pacha.annotation.consensus.judgement import (
     DiscardedAnswers,
     FieldJudgement,
@@ -72,6 +72,8 @@ from pacha.annotation.consensus.species_list import (
 )
 from pacha.annotation.consensus.taxa import NO_ACCEPTED_RANKS, NO_PLACEMENT
 from pacha.annotation.defaults import RULE_PARAMETERS, RuleValues
+from pacha.annotation.doubt_reads import passed_to_nobody
+from pacha.annotation.emptied import EmptiedAssignments
 from pacha.annotation.experts_check import ExpertsChecks
 from pacha.annotation.merges import OptionMove, arrived_moves
 from pacha.annotation.sequence_fields import read_sequence_field
@@ -108,8 +110,7 @@ ROLE_OF_WORK: Final = MappingProxyType(
 An answer made in an annotation batch is an annotator's, even from an expert, since D-914 lists a
 field she answered as an annotator among those that wait for another expert. Only experts take
 review batches, because a specialist sees no batch (D-270). An escalation goes to an expert or a
-specialist by name, so only the holder's grant tells her role. The task that records escalated
-answers adds that line; until then an escalated answer keeps no role and gives no vote.
+specialist by name, so only the holder's grant tells her role, which ``RoleAtArrival`` reads.
 """
 
 # Every version of the organisation's rule with its arrival and its parameters. A version that
@@ -254,11 +255,15 @@ class FieldStates:
             connection, proposed if isinstance(proposed, ProposedCalibration) else None
         )
 
-    def derive(self, field: FieldOfASequenceId) -> FieldJudgement | None:
+    def derive(
+        self, field: FieldOfASequenceId, arrival: ArrivalKey | None = None
+    ) -> FieldJudgement | None:
         """Judge one field of a sequence again and write its state.
 
         Args:
             field: The identifier of the field of the sequence.
+            arrival: The arrival of the record that made PACHA judge, at which the active experts
+                are read; None while the record waits.
 
         Returns:
             The judgement written, or None when the file holds no such field or its organisation
@@ -272,12 +277,28 @@ class FieldStates:
         if self._proposed is not None:
             message = "a version or calibration that no coordinator signed writes no field's state"
             raise ValueError(message)
-        judgement = self.judgement(field)
+        judgement = self.judgement(field, arrival)
         if judgement is not None:
             self._write(field, judgement)
         return judgement
 
-    def judgement(self, field: FieldOfASequenceId) -> FieldJudgement | None:
+    def mark_without_expert(self, field: FieldOfASequenceId, arrival: ArrivalKey) -> None:
+        """Write again whether a field needs an expert whom the organisation does not have.
+
+        Args:
+            field: The identifier of the field of the sequence.
+            arrival: The arrival at which the active experts are read.
+        """
+        judgement = self.judgement(field, arrival)
+        if judgement is not None:
+            self._connection.execute(
+                "UPDATE field_of_a_sequence SET needs_another_expert = ? WHERE id = ?",
+                (judgement.needs_another_expert, str(field)),
+            )
+
+    def judgement(
+        self, field: FieldOfASequenceId, arrival: ArrivalKey | None = None
+    ) -> FieldJudgement | None:
         """Judge one field of a sequence from what the file holds, and write nothing.
 
         The judgement serves a reader that must leave the row as it stands, such as the limit of
@@ -285,16 +306,21 @@ class FieldStates:
 
         Args:
             field: The identifier of the field of the sequence.
+            arrival: The arrival at which to read the active experts, or None.
 
         Returns:
             The judgement, or None when the file holds no such field or its organisation has no
             rule yet.
         """
-        reading = self.reading(field)
+        reading = self.reading(field, arrival=arrival)
         return None if reading is None else reading.judgement
 
     def reading(
-        self, field: FieldOfASequenceId, without: frozenset[ObservationId] = frozenset()
+        self,
+        field: FieldOfASequenceId,
+        without: frozenset[ObservationId] = frozenset(),
+        *,
+        arrival: ArrivalKey | None = None,
     ) -> "FieldReading | None":
         """Judge one field of a sequence and add the lead asked and each answer's points.
 
@@ -307,6 +333,7 @@ class FieldStates:
             field: The identifier of the field of the sequence.
             without: The answers to judge as if they did not count; one that this field lacks
                 changes nothing.
+            arrival: The arrival at which to read the active experts, or None.
 
         Returns:
             The judgement, whose options hold what each option received, the lead that the rule
@@ -324,7 +351,7 @@ class FieldStates:
         marked = newest.read(shape)
         target = rule.sensitive.target if marked.animal_is_sensitive else rule.target
         voting = [given for given in evidence.current_answers() if casts_vote(given)]
-        judged = evidence.judged()
+        judged = evidence.judged(self._availability(field, evidence.place.organisation, arrival))
         return FieldReading(
             judged,
             target,
@@ -333,6 +360,21 @@ class FieldStates:
             frozenset(each.answer for each in voting if leaves_finer_rank_open(each, marked)),
             judged.final_blank or shape.blank_value in judged.values_ahead,
             evidence.waits_for_species,
+        )
+
+    def _availability(
+        self,
+        field: FieldOfASequenceId,
+        organisation: OrganisationId,
+        arrival: ArrivalKey | None,
+    ) -> Availability | None:
+        # The people are read at the record's arrival, so every computer reads the same ones
+        # (D-941, D-1091).
+        if self._experts is None or arrival is None:
+            return None
+        return Availability(
+            self._experts.active_experts_at(organisation, arrival),
+            passed_to_nobody(self._connection, field),
         )
 
     def judgement_once_arrived(
@@ -931,6 +973,7 @@ class FieldJudge:
             f"{reaction_name(self._inner)} judged by {kind.__module__}.{kind.__qualname__}"
             f" queued by {_qualified(ReviewQueue)}"
             f" freeing by {_qualified(CompleteSequences)}"
+            f" completing by {_qualified(EmptiedAssignments)}"
             f" checking by {_qualified(ExpertsChecks)}"
             f" with {_qualified(judge)} over {self._touched.__name__}{reading}"
         )
@@ -942,12 +985,19 @@ class FieldJudge:
             record: The record.
             arrival: The record's arrival key, or None while the record waits.
         """
+        # The author's open escalations are read before the record takes a field (UC-19 E7.1).
+        emptied = EmptiedAssignments(self._connection)
+        hers = emptied.escalations_with_work(record.author)
         self._inner.handle(record, arrival)
         states = FieldStates(self._connection, self._experts)
         queue = ReviewQueue(self._connection)
         judged: list[FieldOfASequenceId] = []
-        for field in dict.fromkeys(self._touched(self._connection, record, arrival)):
-            judgement = states.derive(field)
+        touched = list(dict.fromkeys(self._touched(self._connection, record, arrival)))
+        # Who had work left is read before the states change, since only a record that takes the
+        # last of it completes an assignment (UC-16 V6 and V14).
+        working = emptied.with_work_left(touched) | hers
+        for field in touched:
+            judgement = states.derive(field, arrival)
             if judgement is not None:
                 queue.keep(field, judgement)
                 judged.append(field)
@@ -957,6 +1007,8 @@ class FieldJudge:
         # A sequence whose asked fields are all Final is complete, and its open batch frees it,
         # once the record that changed the fields has arrived (D-904, D-370).
         CompleteSequences(self._connection).judge_fields(judged, arrival)
+        if arrival is not None:
+            emptied.complete(working, record, arrival)
         # A field that becomes Final may bring the Final sequences to the number at which the
         # experts' check starts, and a record that waits brings none (UC-47 V6, D-726).
         if arrival is not None:
@@ -964,44 +1016,139 @@ class FieldJudge:
             checks.follow(sequences_of(self._connection, judged), arrival)
 
 
+class ExpertsLeft:
+    """Hands a record to its handler, then marks again who has no expert left to take a field.
+
+    The record may change who may still take a field, as the end of a holding, a doubt or a record
+    of who is an expert does. Only the mark «necesita otro experto o un especialista» moves, so
+    the field keeps its state and its queue entries (UC-19 V4, D-941). The record may also leave
+    an escalation with nothing to answer, which then completes (UC-19 E7, E8.2).
+    """
+
+    def __init__(
+        self,
+        inner: RecordHandler,
+        own: OwnFile,
+        rows: TouchedFields,
+        experts: ExpertsInForce | None = None,
+    ) -> None:
+        """Keep the record's handler, the module's file, the rows it names and the experts' reader.
+
+        Args:
+            inner: The handler that derives the record's own rows.
+            own: The module's own file.
+            rows: Names the fields of a sequence that the record may leave to nobody.
+            experts: Reads the experts of an arrival, or None where none is wired.
+        """
+        self._inner = inner
+        self._connection = own.connection
+        self._rows = rows
+        self._experts = experts
+
+    @classmethod
+    def over(
+        cls,
+        factory: Callable[[OwnFile], RecordHandler],
+        rows: TouchedFields,
+        own: OwnFile,
+        experts: ExpertsInForce | None = None,
+    ) -> "ExpertsLeft":
+        """Make the record's handler over the module's file, then add the step of the mark.
+
+        Args:
+            factory: The maker of the handler that derives the record's own rows.
+            rows: Names the fields of a sequence that the record may leave to nobody.
+            own: The module's own file.
+            experts: Reads the experts of an arrival, or None.
+
+        Returns:
+            The composed handler.
+        """
+        return cls(factory(own), own, rows, experts)
+
+    @property
+    def reaction(self) -> str:
+        """The name of the reaction, which names the handler and each step after it."""
+        kind = type(self)
+        reading = "" if self._experts is None else f" with {_qualified(type(self._experts))}"
+        return (
+            f"{reaction_name(self._inner)} then {kind.__module__}.{kind.__qualname__}"
+            f" completing by {_qualified(EmptiedAssignments)} over {self._rows.__name__}{reading}"
+        )
+
+    def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
+        """Derive the record's rows, then the marks and the completion that its arrival makes.
+
+        Args:
+            record: The record.
+            arrival: The record's arrival key, or None while the record waits.
+        """
+        emptied = EmptiedAssignments(self._connection)
+        hers = emptied.escalations_with_work(record.author)
+        self._inner.handle(record, arrival)
+        if arrival is None:
+            return
+        states = FieldStates(self._connection, self._experts)
+        for field in self._rows(self._connection, record, arrival):
+            states.mark_without_expert(field, arrival)
+        emptied.complete(hers, record, arrival)
+
+
 class RoleAtArrival:
     """Hands an answer to its handler, locks work that locks, and keeps the author's role (D-914).
 
     An answer made through a review or an escalation assignment locks at once, at the first
     handing on the author's computer, since she sees the earlier answers when she saves it
-    (D-737). At its arrival the answer keeps the role of its assignment's kind, once, so a later
-    grant or removal of a role changes none of its weight. The step runs before the judge derives
-    the field's state, so the query of the touched field only reads.
+    (D-737). At its arrival the answer keeps a role, once, so a later grant or removal of a role
+    changes none of its weight. A review answer keeps the role of its assignment's kind, and an
+    escalated answer the role of its holder's grant (D-270, D-371). The step runs before the judge
+    derives the field's state, so the query of the touched field only reads.
     """
 
-    def __init__(self, inner: RecordHandler, own: OwnFile) -> None:
-        """Keep the answer's handler and the module's file.
+    def __init__(
+        self, inner: RecordHandler, own: OwnFile, experts: ExpertsInForce | None = None
+    ) -> None:
+        """Keep the answer's handler, the module's file and the reader of the experts.
 
         Args:
             inner: The handler that derives the answer's own rows.
             own: The module's own file.
+            experts: Reads the experts and specialists of an arrival, which tells the role of an
+                escalated answer; None where no reader is wired, so such an answer keeps no role.
         """
         self._inner = inner
         self._connection = own.connection
+        self._experts = experts
 
     @classmethod
-    def over(cls, factory: Callable[[OwnFile], RecordHandler], own: OwnFile) -> "RoleAtArrival":
+    def over(
+        cls,
+        factory: Callable[[OwnFile], RecordHandler],
+        own: OwnFile,
+        experts: ExpertsInForce | None = None,
+    ) -> "RoleAtArrival":
         """Make the answer's handler over the module's file, then add the step of the role.
 
         Args:
             factory: The maker of the handler that derives the answer's own rows.
             own: The module's own file.
+            experts: Reads the experts and specialists of an arrival, or None.
 
         Returns:
             The composed handler.
         """
-        return cls(factory(own), own)
+        return cls(factory(own), own, experts)
 
     @property
     def reaction(self) -> str:
         """The name of the reaction, which names the answer's handler and this step."""
         kind = type(self)
-        return f"{reaction_name(self._inner)} with {kind.__module__}.{kind.__qualname__}"
+        # A change of the role that an answer keeps changes this text, so every file replays once
+        # and gives the escalated answers already handled their role (C52 of D-1079).
+        return (
+            f"{reaction_name(self._inner)} with {kind.__module__}.{kind.__qualname__},"
+            " an escalated answer in the role of its holder's grant"
+        )
 
     def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
         """Derive the answer's rows, lock review work, then keep the role once the answer arrives.
@@ -1018,16 +1165,34 @@ class RoleAtArrival:
             return
         answer = str(record.identifier)
         found = self._connection.execute(
-            "SELECT m.kind FROM answer a JOIN assignment m ON m.id = a.assignment WHERE a.id = ?",
+            "SELECT m.kind, m.holder FROM answer a JOIN assignment m ON m.id = a.assignment"
+            " WHERE a.id = ?",
             (answer,),
         ).fetchone()
-        kind = None if found is None else found[0]
-        role = None if kind is None else ROLE_OF_WORK.get(AssignmentKind(str(kind)))
+        role = None
+        if found is not None:
+            kind = AssignmentKind(str(found[0]))
+            role = ROLE_OF_WORK.get(kind)
+            if kind is AssignmentKind.ESCALATION:
+                role = self._granted_role(PersonId(uuid.UUID(str(found[1]))), arrival)
         if role is not None:
             self._connection.execute(
                 "UPDATE answer SET author_role = ? WHERE id = ? AND author_role IS NULL",
                 (role.value, answer),
             )
+
+    def _granted_role(self, holder: PersonId, arrival: ArrivalKey) -> Role | None:
+        # Her grant when the answer arrived fixes its weight, and a later grant or removal changes
+        # nothing. A person who holds both grants answers as an expert (D-270, D-371).
+        if self._experts is None:
+            return None
+        organisation = self._experts.organisation_of(holder)
+        if organisation is None:
+            return None
+        on_hand = self._experts.experts_at(organisation, arrival)
+        if holder in on_hand.experts:
+            return Role.EXPERT
+        return Role.SPECIALIST if holder in on_hand.specialists else None
 
 
 def answered_field(

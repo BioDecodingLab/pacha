@@ -148,14 +148,29 @@ _ANSWERED_ROWS: Final = (
     " WHERE s.sequence = ? AND s.field = ? AND a.state = ?"
     " AND a.id NOT IN (SELECT answer FROM discard_discarded_answers)"
 )
-# A field that an expert escalated waits on the coordinators' list «necesita otro experto o un
-# especialista» while its mark holds, and the expert who escalated it is not offered it again
-# (UC-01 V1.2, D-941).
+# Each row that an expert passed to nobody, with that expert. The act of escalate_fields ends the
+# holding of her review batch and writes her doubt on each row she passes, both at its own time,
+# and only a doubt that names nobody carries no escalation (UC-19 V4, D-941). Her earlier
+# escalations and the row of an animal that she did not pass therefore stay out.
+_PASSED_TO_NOBODY: Final = (
+    "SELECT DISTINCT s.id, h.passed_by FROM held_field h"
+    " JOIN field_of_a_sequence kept ON kept.id = h.field_of_a_sequence"
+    " JOIN field_of_a_sequence s ON s.sequence = kept.sequence AND s.field = kept.field"
+    " JOIN message m ON m.field_of_a_sequence = s.id AND m.author = h.passed_by"
+    "  AND m.written_at = json_extract(h.period, '$.end')"
+    " WHERE m.escalation IS NULL"
+)
+# A field that an expert escalated to a person waits on the coordinators' list «necesita otro
+# experto o un especialista» while its mark holds, and that expert is not offered it again
+# (UC-01 V1.2, D-941). One who passed it to nobody is never offered it again, mark or no mark,
+# since it returns to the queue for another expert alone (UC-19 V4.2).
 _ESCALATED_ROWS: Final = (
+    f"{_PASSED_TO_NOBODY} AND s.sequence = ?1"  # noqa: S608  # nosec B608  # Fixed text, no value.
+    " AND s.field = ?2 UNION "
     "SELECT DISTINCT s.id, a.assigned_by FROM escalation e JOIN assignment a ON a.id = e.id"
     " JOIN escalation_escalated_fields x ON x.escalation = e.id"
     " JOIN field_of_a_sequence s ON s.id = x.field_of_a_sequence"
-    " WHERE s.sequence = ? AND s.field = ? AND s.needs_another_expert = 1"
+    " WHERE s.sequence = ?1 AND s.field = ?2 AND s.needs_another_expert = 1"
 )
 _ROWS: Final = (
     "SELECT f.id, f.sequence, f.field, f.track, f.needs_another_expert, o.kind, o.readers"
@@ -252,8 +267,9 @@ class WorkOnDoubt:
     Attributes:
         waiting: The rows of ``DoubtRows.held_by`` that are not Final.
         answers: Each row of the field with a person whose answer on it stands.
-        escalations: Each row of the field with an expert who escalated it to nobody, while it
-            waits on the coordinators' list «necesita otro experto o un especialista» (D-941).
+        escalations: Each row of the field with an expert who passed it to nobody, or who
+            escalated it to a person while the row is on the coordinators' list «necesita otro
+            experto o un especialista» (D-941).
     """
 
     waiting: frozenset[FieldOfASequenceId]
@@ -346,6 +362,22 @@ class FieldRows:
             of_animal = [each for each in all_rows if track and self.tracks[each] == track]
             placing.update(of_animal or all_rows)
         return [group for row in placing for group in self.named.get(row, [])]
+
+
+def passed_to_nobody(
+    connection: sqlite3.Connection, field: FieldOfASequenceId
+) -> frozenset[PersonId]:
+    """Name the experts who passed one field of a sequence to nobody (UC-19 V4).
+
+    Args:
+        connection: The connection to Annotation's own file.
+        field: The field of the sequence.
+
+    Returns:
+        The experts whose holding of the field they ended without naming a person.
+    """
+    found = connection.execute(f"{_PASSED_TO_NOBODY} AND s.id = ?", (str(field),))
+    return frozenset(PersonId(uuid.UUID(str(person))) for _, person in found)
 
 
 class DoubtRows:

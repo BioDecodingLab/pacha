@@ -11,6 +11,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 
 from pacha.annotation.consensus.detector import Detector
+from pacha.annotation.consensus.experts import Availability
 from pacha.annotation.consensus.judgement import FieldJudgement, RuleVersions, judge
 from pacha.annotation.consensus.rule import (
     CountedAnswer,
@@ -65,8 +66,11 @@ class FieldEvidence:  # pylint: disable=too-many-instance-attributes  # One per 
     moves: tuple[OptionMove, ...] = ()
     waits_for_species: bool = False
 
-    def judged(self) -> FieldJudgement:
+    def judged(self, availability: Availability | None = None) -> FieldJudgement:
         """Judge the field from this evidence.
+
+        Args:
+            availability: Who could still take the field now, or None.
 
         Returns:
             The judgement that the rule derives.
@@ -78,6 +82,7 @@ class FieldEvidence:  # pylint: disable=too-many-instance-attributes  # One per 
             self.not_counted,
             self.detector,
             moves=self.moves,
+            availability=availability,
         )
 
     def current_answers(self) -> list[CountedAnswer]:

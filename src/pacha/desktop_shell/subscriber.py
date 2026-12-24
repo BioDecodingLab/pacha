@@ -17,7 +17,8 @@ from typing import Final, Self
 from pacha.desktop_shell.audience import NobodyKnown, NoticeAudience
 from pacha.desktop_shell.domain import TaskSource
 from pacha.desktop_shell.kept_acts import KeptActsNotice, KeptActsReading, NoActsKept
-from pacha.desktop_shell.reactions import REACTIONS, NoticeBoard
+from pacha.desktop_shell.notice_board import NoticeBoard
+from pacha.desktop_shell.reactions import REACTIONS
 from pacha.desktop_shell.runs import RUN_REACTIONS, RunParts
 from pacha.shared_kernel.bus import (
     EVERY_ROW,
@@ -165,6 +166,7 @@ REBUILT: Final[Mapping[str, DerivedRows]] = MappingProxyType(
     {
         "notice": EVERY_ROW,
         "run_record": EVERY_ROW,
+        "role_start": EVERY_ROW,
         "background_task": DerivedRows.where("listed_by", TaskSource.RECORD.value),
         "measurement_event": DerivedRows.where("kind", "ModelTiming"),
     }

@@ -144,7 +144,7 @@ class HoldingSteps:  # pylint: disable=too-many-instance-attributes  # Each fact
         self._world.world.people.names[person] = name
         return person
 
-    def _computer(self) -> PeopleBeside:
+    def computer(self) -> PeopleBeside:
         """Open the computer of Synchronisation and membership beside the world, once."""
         if self._beside is None:
             self._folder.mkdir()
@@ -194,7 +194,7 @@ class HoldingSteps:  # pylint: disable=too-many-instance-attributes  # Each fact
         # Henrik holds the review batch. Greta is admitted on the computer of Synchronisation, so
         # that update_person can set her inactive. The specialist exists in Annotation's view only.
         self._known(active["one"], self._scene.expert)
-        self._known(active["two"], self._computer().admit(active["two"], Role.EXPERT))
+        self._known(active["two"], self.computer().admit(active["two"], Role.EXPERT))
         self._known(active["specialist"], self._scene.another_expert(Role.SPECIALIST))
 
     def _replace(self, replaced: re.Match[str]) -> None:
@@ -243,7 +243,7 @@ class HoldingSteps:  # pylint: disable=too-many-instance-attributes  # Each fact
         text, scene = step.text, self._scene
         service, world = self._world.world.service, self._world.world
         if (inactive := _SETS_INACTIVE.fullmatch(text)) is not None:
-            self._computer().set_inactive(self._person(inactive["person"]))
+            self.computer().set_inactive(self._person(inactive["person"]))
         elif (escalates := _ESCALATES.fullmatch(text)) is not None:
             world.clock.advance(_MINUTE)
             field = self._restricted_scene.field if escalates["field"] else scene.field

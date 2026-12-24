@@ -11,14 +11,21 @@ import dataclasses
 import datetime as dt
 import json
 import uuid
+from collections.abc import Iterable
 from dataclasses import dataclass, field
-from typing import Self
+from typing import Final, Self
 
 from pacha.annotation.consensus.experts import ExpertsOnHand
 from pacha.annotation.defaults import FieldRole
 from pacha.annotation.sequence_fields import field_identifier
 from pacha.shared_kernel.dtos import FieldAnswer, SequenceAnswer
-from pacha.shared_kernel.enumerations import AnswerKind, AnswerOrigin, AssignmentKind, Role
+from pacha.shared_kernel.enumerations import (
+    AnswerKind,
+    AnswerOrigin,
+    AssignmentKind,
+    ReviewReason,
+    Role,
+)
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
     FieldOfASequenceId,
@@ -34,7 +41,7 @@ from pacha.shared_kernel.records import Record, Verdict
 from pacha.shared_kernel.values import ArrivalKey
 from tests.support.annotation import PartitionWorld
 from tests.support.annotation_founding import founding_record
-from tests.support.answers import AnswerScene, answer_on, given_value
+from tests.support.answers import START, AnswerScene, answer_on, given_value
 from tests.support.take import Offer, Scene
 
 
@@ -588,3 +595,74 @@ def founded_field(
         for name, value in rows
     }
     return observation_field, values
+
+
+@dataclass
+class ActivityAwareExperts(FakeExperts):
+    """Grants of the fake, without the people whom a coordinator set inactive.
+
+    Attributes:
+        inactive: The people set inactive, whose grants stay (UC-36).
+    """
+
+    inactive: set[PersonId] = field(default_factory=set)
+
+    def active_experts_at(self, organisation: OrganisationId, arrival: ArrivalKey) -> ExpertsOnHand:
+        """Give the experts and specialists on hand who are active.
+
+        Args:
+            organisation: The organisation.
+            arrival: The record's arrival key.
+
+        Returns:
+            The people on hand, without the inactive ones.
+        """
+        on_hand = super().experts_at(organisation, arrival)
+        return ExpertsOnHand(
+            experts=on_hand.experts - self.inactive,
+            specialists=on_hand.specialists - self.inactive,
+        )
+
+
+def queue_as_disagreeing(world: PartitionWorld, rows: Iterable[FieldOfASequenceId]) -> None:
+    """Enter each row into the review queue as «answers disagree», since START.
+
+    A field reaches a review batch through the queue, so a doubtful row that a test seeds needs
+    its entry.
+
+    Args:
+        world: The wired module.
+        rows: The doubtful rows.
+    """
+    with world.own.transaction() as connection:
+        for row in rows:
+            connection.execute(
+                "INSERT INTO review_queue_entry (id, reason, entered_queue_at, waiting,"
+                " raised_by, field_of_a_sequence) VALUES (?, ?, ?, 1, NULL, ?)",
+                (
+                    str(uuid.uuid4()),
+                    ReviewReason.ANSWERS_DISAGREE.value,
+                    START.isoformat(),
+                    str(row),
+                ),
+            )
+
+
+_NO_SHARES: Final = "UPDATE consensus_rule SET random_check_share = 0, blank_audit_share = 0"
+
+
+def draw_nothing(world: PartitionWorld) -> None:
+    """Give each version of the consensus rule no share to draw, now and later.
+
+    A scenario whose sequences must not be drawn needs it: the operation that signs a version
+    refuses a share under 0.01, so the rows of the versions take none.
+
+    Args:
+        world: The wired module.
+    """
+    with world.own.transaction() as connection:
+        connection.execute(_NO_SHARES)
+        connection.execute(
+            "CREATE TRIGGER no_draws AFTER INSERT ON consensus_rule BEGIN"
+            f" {_NO_SHARES} WHERE id = new.id; END"
+        )

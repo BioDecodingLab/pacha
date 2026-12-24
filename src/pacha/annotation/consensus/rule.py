@@ -28,7 +28,7 @@ import pacha_loops
 from pacha.annotation.consensus.experts import ExpertsOnHand
 from pacha.annotation.consensus.taxa import NO_ACCEPTED_RANKS, AcceptedRanks, SpeciesList
 from pacha.annotation.defaults import RuleValues
-from pacha.shared_kernel.enumerations import AnswerKind, FieldKind, Role
+from pacha.shared_kernel.enumerations import AnswerKind, FieldKind, FinalKind, Role
 from pacha.shared_kernel.identifiers import FieldValueId, ObservationId, PersonId, SpeciesGroupId
 from pacha.shared_kernel.values import ArrivalKey
 
@@ -953,3 +953,39 @@ def _ballot(
 def _numbered(votes: Sequence[CountedAnswer]) -> list[tuple[CountedAnswer, float]]:
     # An answer of kind value to a number field always carries its number (Answer.read_values).
     return [(vote, vote.number) for vote in votes if vote.number is not None]
+
+
+def ahead_of(standings: Sequence[Standing]) -> tuple[float | None, frozenset[FieldValueId]]:
+    """Give the number or the values that a vote puts ahead on a field that is not Final.
+
+    A tie stays out (D-530), so a standing that leads by nothing gives no number and no value.
+    Where the answers differ in kind, the kinds vote first, and a tie there leaves the whole field
+    out, since its vote cannot tell whether the field shows values at all. A field that takes
+    several values votes each value on its own, so a tie leaves only that value out (D-688).
+
+    Args:
+        standings: The standings of the field's contests, the first of which votes first.
+
+    Returns:
+        The number ahead, or None, and the values ahead.
+    """
+    first = standings[0]
+    if first.option == AnswerKind.VALUE.value and first.lead == 0:
+        return None, frozenset()
+    leading = [standing for standing in standings if standing.lead > 0]
+    number = next((s.number for s in leading if s.number is not None), None)
+    return number, frozenset(value for standing in leading for value in standing.values)
+
+
+def final_kind_of(leader: str) -> FinalKind:
+    """Tell the kind with which a field becomes Final, from the option that leads it.
+
+    Args:
+        leader: The leading option: a kind of answer that names no value, or an answer's value.
+
+    Returns:
+        The kind «not visible» or «unknown» when that kind leads, and a value otherwise.
+    """
+    if leader in {AnswerKind.NOT_VISIBLE.value, AnswerKind.UNKNOWN.value}:
+        return FinalKind(leader)
+    return FinalKind.VALUE

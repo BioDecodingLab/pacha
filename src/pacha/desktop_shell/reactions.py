@@ -20,11 +20,19 @@ from collections.abc import Callable, Mapping
 from types import MappingProxyType
 from typing import Final, Literal
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationError
+from pydantic import AwareDatetime, Field
 
 from pacha.desktop_shell.audience import NoticeAudience
+from pacha.desktop_shell.notice_board import (
+    NoticeBoard,
+    Reading,
+    access_text,
+    counted,
+    read_body,
+)
+from pacha.desktop_shell.role_notices import RoleRemovedNotice
 from pacha.shared_kernel.bus import RecordHandler
-from pacha.shared_kernel.enumerations import FolderKind, NoticeKind
+from pacha.shared_kernel.enumerations import FolderKind, HandBackReason, NoticeKind
 from pacha.shared_kernel.files import OwnFile, to_column
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
@@ -32,26 +40,11 @@ from pacha.shared_kernel.identifiers import (
     FieldOfASequenceId,
     MediaId,
     ModelId,
-    NoticeId,
     PersonId,
     SequenceId,
 )
-from pacha.shared_kernel.records import KeyFingerprint, Record, Verdict
+from pacha.shared_kernel.records import KeyFingerprint, Record
 from pacha.shared_kernel.values import ArrivalKey
-
-# Every computer names a notice alike, from the record, the person and what the notice names, so
-# a replay after a late record rebuilds the same identifiers (D-1091).
-_NOTICES: Final = uuid.UUID("b3a8e6d4-52c9-4f17-8a0e-6d19c7f2e5b1")
-
-
-class Reading(BaseModel):
-    """What a reaction reads of a record's body: the keys it needs and no others.
-
-    The module that writes the record owns its whole body. The shell asks for the few keys that
-    its notice needs and ignores the rest, so a body that grows never breaks the reaction.
-    """
-
-    model_config = ConfigDict(strict=True, frozen=True, extra="ignore")
 
 
 class GiveBackBody(Reading):
@@ -192,126 +185,6 @@ class ModelTimingBody(Reading):
     minutes_per_1000_media: float = Field(ge=0, allow_inf_nan=False)
 
 
-def read_body[B: Reading](reading: type[B], record: Record) -> B | None:
-    """Read the keys that a reaction needs from a record's body.
-
-    A computer judges a record by its signature and its author's right to write it, not by its
-    body. A body that lacks a key lists nothing and stops no other record, since one wrong body
-    must not keep every computer from handling the records behind it (D-370).
-
-    Args:
-        reading: The model of the keys the reaction needs.
-        record: The record.
-
-    Returns:
-        The keys, or None when the body does not hold them.
-    """
-    try:
-        return reading.model_validate_json(json.dumps(record.body))
-    except ValidationError:
-        return None
-
-
-def counted(record: Record, arrival: ArrivalKey | None) -> bool:
-    """Tell whether a record arrived and counts, the only kind a reaction lists a notice for.
-
-    Args:
-        record: The record; its verdict is None while it waits.
-        arrival: The record's arrival key, or None while the record waits.
-
-    Returns:
-        True once the record arrived with the verdict that it counts (D-370).
-    """
-    return arrival is not None and record.verdict is Verdict.COUNTS
-
-
-def notice_for(
-    record: Record,
-    person: PersonId,
-    kind: NoticeKind,
-    field: FieldOfASequenceId | None = None,
-    *,
-    subject: str | None = None,
-) -> NoticeId:
-    """Name the notice that a record makes for a person.
-
-    Args:
-        record: The record that causes the notice.
-        person: The person it goes to.
-        kind: What the notice is.
-        field: The field it names, when it names one; a person has one notice for each field.
-        subject: What the notice is about when several records of one command name it, such as
-            the sequence that three failing photos belong to; the subject then replaces the
-            record in the name, so the command lists one notice, whichever record arrives first.
-
-    Returns:
-        The same identifier for the same record, person, kind and field on every computer.
-    """
-    cause = str(record.identifier) if subject is None else subject
-    name = f"{cause}|{person}|{kind.value}|{'' if field is None else field}"
-    return NoticeId(uuid.uuid5(_NOTICES, name))
-
-
-class NoticeBoard:
-    """Lists notices in the shell's own file, once each, for the reactions of this module."""
-
-    def __init__(self, own: OwnFile) -> None:
-        """Write the notices into the shell's own file.
-
-        Args:
-            own: The shell's own file, open for writing inside the subscriber's transaction.
-        """
-        self._own = own
-
-    def tell(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One per column of a notice.
-        self,
-        record: Record,
-        arrival: ArrivalKey,
-        person: PersonId,
-        kind: NoticeKind,
-        *,
-        text: str | None = None,
-        field: FieldOfASequenceId | None = None,
-        assignment: AssignmentId | None = None,
-        subject: str | None = None,
-    ) -> None:
-        """List a notice for a person, once for each record or for each subject.
-
-        A later record of the same subject only gives the listed notice its text, so a count
-        that grows with each record stays true.
-
-        Args:
-            record: The record that causes the notice.
-            arrival: The record's arrival key, whose stamp dates the notice by every computer's
-                trusted time (D-371).
-            person: The person it goes to.
-            kind: What the notice is.
-            text: What the notice names, such as a reason or a count; None when it names nothing.
-            field: The field of a sequence it names, or None.
-            assignment: The assignment it names, or None.
-            subject: What several records of one command share, when one notice serves them all
-                (``notice_for``); None names the notice by the record.
-        """
-        notice = notice_for(record, person, kind, field, subject=subject)
-        self._own.connection.execute(
-            "INSERT INTO notice"
-            " (id, notice, person, read, kind, text, raised_at, record, field, assignment)"
-            " VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?)"
-            " ON CONFLICT (id) DO UPDATE SET text = excluded.text",
-            (
-                str(notice),
-                str(notice),
-                str(person),
-                kind.value,
-                text,
-                to_column(arrival.stamp),
-                str(record.identifier),
-                to_column(field),
-                to_column(assignment),
-            ),
-        )
-
-
 class GiveBackNotice:
     """Tells the expert who escalated a field that the specialist gave it back (UC-19 E8.2).
 
@@ -350,6 +223,186 @@ class GiveBackNotice:
                 field=body.field,
                 assignment=body.escalation,
             )
+
+
+class _ClosingBody(Reading):
+    """The key of a Cancellation or a Reassignment that its notice shows: the reason."""
+
+    reason: str
+
+
+class _HandBackBody(Reading):
+    """The key of a HandBack that tells PACHA's own from the holder's (D-511)."""
+
+    reason: str
+
+
+class CancellationNotice:
+    """Tells the holder that her assignment was cancelled, and the escalating expert.
+
+    UC-16 E8.1 and UC-19 E10.1 ask PACHA to tell these people. The design contract of
+    ``cancel_assignment`` names no reaction, so this one follows the use cases.
+    """
+
+    def __init__(self, own: OwnFile, audience: NoticeAudience) -> None:
+        """Write the notices into the shell's file, and ask the audience what was closed.
+
+        Args:
+            own: The shell's own file.
+            audience: What the other modules say the record closed.
+        """
+        self._board = NoticeBoard(own)
+        self._audience = audience
+
+    def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
+        """List the notice of each person, once.
+
+        Args:
+            record: A Cancellation record.
+            arrival: The record's arrival key, or None while the record waits.
+        """
+        body = read_body(_ClosingBody, record)
+        if arrival is None or not counted(record, arrival) or body is None:
+            return
+        closed = self._audience.closed_by(record.identifier)
+        if closed is None:
+            return
+        for person in (closed.holder, closed.escalating_expert):
+            if person is not None:
+                self._board.tell(
+                    record,
+                    arrival,
+                    person,
+                    NoticeKind.ASSIGNMENT_CANCELLED,
+                    text=body.reason,
+                    assignment=closed.assignment,
+                )
+
+
+class ReassignmentNotice:
+    """Tells the person replaced, the new one and the escalating expert (UC-16 E8, UC-19 E10).
+
+    The new person's notice takes the kind of an assignment given to them (UC-51 main.2, D-1114).
+    It names the assignment that PACHA issued to them, and the other two notices name the
+    replaced one.
+    """
+
+    def __init__(self, own: OwnFile, audience: NoticeAudience) -> None:
+        """Write the notices into the shell's file, and ask the audience what was replaced.
+
+        Args:
+            own: The shell's own file.
+            audience: What the other modules say the record closed.
+        """
+        self._board = NoticeBoard(own)
+        self._audience = audience
+
+    def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
+        """List the notice of each person, once.
+
+        Args:
+            record: A Reassignment record.
+            arrival: The record's arrival key, or None while the record waits.
+        """
+        body = read_body(_ClosingBody, record)
+        if arrival is None or not counted(record, arrival) or body is None:
+            return
+        closed = self._audience.closed_by(record.identifier)
+        if closed is None:
+            return
+        told = (
+            (closed.holder, NoticeKind.REPLACED, closed.assignment),
+            (closed.escalating_expert, NoticeKind.REPLACED, closed.assignment),
+            (closed.successor_holder, NoticeKind.BATCH_ASSIGNED, closed.successor),
+        )
+        for person, kind, assignment in told:
+            if person is not None:
+                self._board.tell(
+                    record, arrival, person, kind, text=body.reason, assignment=assignment
+                )
+
+
+class TimeLimitNotice:
+    """Tells the holder that her time limit passed and her work went back (UC-16 E8.1).
+
+    The expert who escalated the fields is told too (UC-19 E5.1).
+
+    An escalated field's notice names the field and no assignment, since it returns to the review
+    queue. A holder's own hand-back tells nobody here.
+    """
+
+    def __init__(self, own: OwnFile, audience: NoticeAudience) -> None:
+        """Write the notices into the shell's file, and ask the audience what was closed.
+
+        Args:
+            own: The shell's own file.
+            audience: What the other modules say the record closed.
+        """
+        self._board = NoticeBoard(own)
+        self._audience = audience
+
+    def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
+        """List the notices of the holder and of the escalating expert, once.
+
+        Args:
+            record: A HandBack record.
+            arrival: The record's arrival key, or None while the record waits.
+        """
+        body = read_body(_HandBackBody, record)
+        if arrival is None or not counted(record, arrival) or body is None:
+            return
+        if body.reason != HandBackReason.HER_TIME_RAN_OUT.value:
+            return
+        closed = self._audience.closed_by(record.identifier)
+        if closed is None:
+            return
+        told = [each for each in (closed.holder, closed.escalating_expert) if each is not None]
+        for field in closed.fields or (None,):
+            for person in told:
+                self._board.tell(
+                    record,
+                    arrival,
+                    person,
+                    NoticeKind.TIME_LIMIT_PASSED,
+                    text=body.reason,
+                    field=field,
+                    assignment=None if field else closed.assignment,
+                )
+
+
+class SettledEscalationNotice:
+    """Tells a person named and the escalating expert that no answer is needed (UC-19 E7.1)."""
+
+    def __init__(self, own: OwnFile, audience: NoticeAudience) -> None:
+        """Write the notices into the shell's file, and ask the audience what was completed.
+
+        Args:
+            own: The shell's own file.
+            audience: What the other modules say the record completed.
+        """
+        self._board = NoticeBoard(own)
+        self._audience = audience
+
+    def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
+        """List the notices of each escalation that the record completed, once.
+
+        Args:
+            record: A record that changes a field's state, or an escalation.
+            arrival: The record's arrival key, or None while the record waits.
+        """
+        if arrival is None or not counted(record, arrival):
+            return
+        for closed in self._audience.settled_escalations(arrival):
+            for person in (closed.holder, closed.escalating_expert):
+                if person is not None:
+                    self._board.tell(
+                        record,
+                        arrival,
+                        person,
+                        NoticeKind.COMPLETED,
+                        assignment=closed.assignment,
+                        subject=f"{record.identifier}|{closed.assignment}",
+                    )
 
 
 class _FieldsReopened:
@@ -391,6 +444,25 @@ class _FieldsReopened:
             self._board.tell(
                 record, arrival, coordinator, NoticeKind.FIELD_REOPENED, text=str(fields)
             )
+
+
+class LateAnswerNotice(_FieldsReopened):
+    """Tells of the fields that one more answer took out of Final (UC-19 E7.1, D-943).
+
+    The authors of the answers on such a field check them again, and the coordinators read how
+    many fields left Final.
+    """
+
+    def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
+        """List a notice for each author of an answer on a reopened field, and for each coordinator.
+
+        Args:
+            record: An Answer record.
+            arrival: The record's arrival key, or None while the record waits.
+        """
+        if arrival is None or not counted(record, arrival):
+            return
+        self.tell_coordinators(record, arrival, self.tell_authors(record, arrival))
 
 
 class AnswersExcludedNotice(_FieldsReopened):
@@ -715,7 +787,7 @@ class AccessRemovedNotice:
             ],
             "sharing_turned_off": [kind.value for kind in body.sharing_turned_off],
         }
-        text = json.dumps(details, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        text = access_text(details)
         for coordinator in sorted(self._audience.coordinators(arrival) - {record.author}):
             self._board.tell(record, arrival, coordinator, NoticeKind.FOLDER_ACCESS, text=text)
 
@@ -812,14 +884,29 @@ type ReactionMaker = Callable[[OwnFile, NoticeAudience], RecordHandler]
 # a new class in place of the earlier one, so the shell's subscriber replays every record at its
 # next start. The kind that a give-back lists is the design's nearest NoticeKind value, since the
 # catalog holds no value of its own for it, and so is the kind of the space freed, which names a
-# removed copy. A message and a revoked computer have no reaction yet: the nearest values belong
+# removed copy. The records that change a field's state may complete an escalation before its
+# holder answers. A message and a revoked computer have no reaction yet: the nearest values belong
 # to other events, and the planner decides their kinds (D-1114).
 REACTIONS: Final[Mapping[str, tuple[ReactionMaker, ...]]] = MappingProxyType(
     {
-        "GiveBack": (GiveBackNotice,),
-        "Discard": (AnswersExcludedNotice,),
-        "Merge": (MergeUndoneNotice,),
-        "Calibration": (CalibrationAcceptedNotice,),
+        "Answer": (LateAnswerNotice, SettledEscalationNotice),
+        "Cancellation": (CancellationNotice,),
+        "Reassignment": (ReassignmentNotice,),
+        "HandBack": (TimeLimitNotice,),
+        "RoleGrant": (RoleRemovedNotice,),
+        # Each record that can change a field's state may complete an escalation (UC-19 E7.1).
+        "Escalation": (SettledEscalationNotice,),
+        "ConsensusRule": (SettledEscalationNotice,),
+        "FieldOfASequence": (SettledEscalationNotice,),
+        "FieldValue": (SettledEscalationNotice,),
+        "Message": (SettledEscalationNotice,),
+        "RemovalRecord": (SettledEscalationNotice,),
+        "Species": (SettledEscalationNotice,),
+        "TaxonomicGroup": (SettledEscalationNotice,),
+        "GiveBack": (GiveBackNotice, SettledEscalationNotice),
+        "Discard": (AnswersExcludedNotice, SettledEscalationNotice),
+        "Merge": (MergeUndoneNotice, SettledEscalationNotice),
+        "Calibration": (CalibrationAcceptedNotice, SettledEscalationNotice),
         "CalibrationPrepared": (CalibrationAwaitsNotice,),
         "ComputerKeyRegistration": (ComputerAddedNotice,),
         "CardMedium": (MediumInRepairNotice,),

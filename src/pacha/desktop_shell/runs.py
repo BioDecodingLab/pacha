@@ -29,8 +29,8 @@ from pydantic import Field
 
 from pacha.desktop_shell import store
 from pacha.desktop_shell.domain import CANCELLED_RUN_REASON, ENDED, KeptUnits, TaskSource
+from pacha.desktop_shell.notice_board import Reading, read_body
 from pacha.desktop_shell.ports import TrainingPackSource
-from pacha.desktop_shell.reactions import Reading, read_body
 from pacha.shared_kernel.bus import RecordHandler
 from pacha.shared_kernel.enumerations import (
     EvaluationState,

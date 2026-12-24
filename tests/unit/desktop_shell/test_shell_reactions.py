@@ -8,16 +8,17 @@ D-1059; the use cases cited by each test).
 
 import uuid
 from collections.abc import Callable, Mapping
+from functools import partial
 from pathlib import Path
 from typing import Final
 
 import pytest
 
-from pacha.desktop_shell.audience import NobodyKnown, ReopenedField
+from pacha.desktop_shell.audience import ClosedAssignment, NobodyKnown, ReopenedField
 from pacha.desktop_shell.subscriber import DesktopShellSubscriber
-from pacha.shared_kernel.enumerations import NoticeKind
+from pacha.shared_kernel.enumerations import HandBackReason, NoticeKind, Role
 from pacha.shared_kernel.files import to_column
-from pacha.shared_kernel.identifiers import ModelId, PersonId
+from pacha.shared_kernel.identifiers import AssignmentId, ModelId, PersonId
 from pacha.shared_kernel.records import Record, Verdict
 from tests.support.bus import History, Waiting, arrival, stamp_at
 from tests.support.desktop_shell import ShellSetup, shell_in
@@ -83,7 +84,7 @@ def _to(person: PersonId, kind: NoticeKind, **named: str | None) -> Told:
 
 
 type Case = tuple[Record, FakeAudience]
-"""A record of one of the seven types and an audience under which it lists notices."""
+"""A record of a type with a reaction and an audience under which it lists notices."""
 
 
 def _give_back_case() -> Case:
@@ -167,7 +168,84 @@ def _access_removal_case() -> Case:
     return _access_removal(COORDINATOR_ONE), FakeAudience()
 
 
+_NEW_ASSIGNMENT = AssignmentId(uuid.UUID("a2a2a2a2-a2a2-42a2-82a2-a2a2a2a2a2a2"))
+_WHY = "she reviews another station now"
+_TIME_RAN_OUT = HandBackReason.HER_TIME_RAN_OUT.value
+
+
+def _closing_case(record: Record, closed: ClosedAssignment) -> Case:
+    return record, FakeAudience(closed={record.identifier: closed})
+
+
+def _settled_case(record: Record) -> Case:
+    closed = ClosedAssignment(ESCALATION, SPECIALIST, ESCALATOR)
+    return record, FakeAudience(settled={record.identifier: (closed,)})
+
+
+def _cancellation_case() -> Case:
+    closed = ClosedAssignment(ESCALATION, SPECIALIST, ESCALATOR)
+    return _closing_case(act("Cancellation", COORDINATOR_ONE, reason=_WHY), closed)
+
+
+def _reassignment_case() -> Case:
+    closed = ClosedAssignment(
+        ESCALATION, SPECIALIST, ESCALATOR, successor=_NEW_ASSIGNMENT, successor_holder=EXPERT
+    )
+    return _closing_case(act("Reassignment", COORDINATOR_ONE, reason=_WHY), closed)
+
+
+def _hand_back_case() -> Case:
+    closed = ClosedAssignment(ESCALATION, SPECIALIST, ESCALATOR, fields=(FIELD_ONE, FIELD_TWO))
+    return _closing_case(act("HandBack", COORDINATOR_ONE, reason=_TIME_RAN_OUT), closed)
+
+
+def _role_record(
+    *, removed: bool, person: PersonId = EXPERT, role: Role = Role.EXPERT, start: int = 0
+) -> Record:
+    return act(
+        "RoleGrant",
+        COORDINATOR_ONE,
+        0 if removed else 1,
+        person=str(person),
+        role=role.value,
+        valid_from=stamp_at(start).isoformat(),
+        removed_at=stamp_at(1).isoformat() if removed else None,
+    )
+
+
+def _role_removed_case() -> Case:
+    return _role_record(removed=True), FakeAudience()
+
+
+def _answer_case() -> Case:
+    answer = act("Answer", EXPERT)
+    reopened = (ReopenedField(FIELD_ONE, frozenset({ANNOTATOR, EXPERT})),)
+    return answer, FakeAudience(reopened={answer.identifier: reopened})
+
+
+def _settling_case(record_type: str) -> Case:
+    return _settled_case(act(record_type, COORDINATOR_ONE))
+
+
+# The record types whose only notice is that of a completed escalation (UC-19 E7.1).
+_SETTLE_ONLY = (
+    "ConsensusRule",
+    "Escalation",
+    "FieldOfASequence",
+    "FieldValue",
+    "Message",
+    "RemovalRecord",
+    "Species",
+    "TaxonomicGroup",
+)
+
 _CASES: dict[str, Callable[[], Case]] = {
+    "Answer": _answer_case,
+    "Cancellation": _cancellation_case,
+    "Reassignment": _reassignment_case,
+    "HandBack": _hand_back_case,
+    "RoleGrant": _role_removed_case,
+    **{kind: partial(_settling_case, kind) for kind in _SETTLE_ONLY},
     "GiveBack": _give_back_case,
     "Discard": _exclusion_case,
     "Merge": _undone_merge_case,
@@ -321,7 +399,7 @@ def test_a_discard_of_another_command_lists_nothing_though_fields_reopen(
         _arrive(shell, audience, other)
 
         assert not _told(shell)
-        assert not audience.asked
+        assert set(audience.asked) == {"settled_escalations"}
 
 
 def test_a_merge_still_in_force_lists_nothing_though_the_view_reports_reopened_fields(
@@ -335,7 +413,7 @@ def test_a_merge_still_in_force_lists_nothing_though_the_view_reports_reopened_f
         _arrive(shell, audience, merge)
 
         assert not _told(shell)
-        assert not audience.asked
+        assert set(audience.asked) == {"settled_escalations"}
 
 
 def test_an_accepted_calibration_tells_the_authors_of_each_field_that_left_final(
@@ -709,3 +787,179 @@ def test_a_stopped_upload_tells_its_author_and_every_coordinator_once_which_file
             _to(person, NoticeKind.UPLOAD_FAILED, text=text)
             for person in (ANNOTATOR, COORDINATOR_ONE, COORDINATOR_TWO)
         }
+
+
+def _listed(tmp_path: Path, case: Case) -> set[Told]:
+    record, audience = case
+    with shell_in(tmp_path) as shell:
+        _arrive(shell, audience, record)
+        return _told(shell)
+
+
+def test_a_cancellation_tells_the_holder_and_the_escalating_expert_why(tmp_path: Path) -> None:
+    told = _listed(tmp_path, _cancellation_case())
+
+    named = {"text": _WHY, "assignment": str(ESCALATION)}
+    assert told == {
+        _to(SPECIALIST, NoticeKind.ASSIGNMENT_CANCELLED, **named),
+        _to(ESCALATOR, NoticeKind.ASSIGNMENT_CANCELLED, **named),
+    }
+
+
+def test_a_cancelled_review_batch_tells_its_holder_alone(tmp_path: Path) -> None:
+    cancellation = act("Cancellation", COORDINATOR_ONE, reason=_WHY)
+    closed = ClosedAssignment(ESCALATION, SPECIALIST)
+
+    told = _listed(tmp_path, _closing_case(cancellation, closed))
+
+    assert told == {
+        _to(SPECIALIST, NoticeKind.ASSIGNMENT_CANCELLED, text=_WHY, assignment=str(ESCALATION))
+    }
+
+
+def test_a_reassignment_tells_the_new_person_of_her_assignment_and_the_others_of_the_old_one(
+    tmp_path: Path,
+) -> None:
+    told = _listed(tmp_path, _reassignment_case())
+
+    old = {"text": _WHY, "assignment": str(ESCALATION)}
+    assert told == {
+        _to(SPECIALIST, NoticeKind.REPLACED, **old),
+        _to(ESCALATOR, NoticeKind.REPLACED, **old),
+        _to(EXPERT, NoticeKind.BATCH_ASSIGNED, text=_WHY, assignment=str(_NEW_ASSIGNMENT)),
+    }
+
+
+def test_a_time_limit_tells_the_holder_and_the_escalating_expert_of_each_field(
+    tmp_path: Path,
+) -> None:
+    told = _listed(tmp_path, _hand_back_case())
+
+    assert told == {
+        _to(person, NoticeKind.TIME_LIMIT_PASSED, text=_TIME_RAN_OUT, field=str(field))
+        for person in (SPECIALIST, ESCALATOR)
+        for field in (FIELD_ONE, FIELD_TWO)
+    }
+
+
+def test_a_time_limit_of_a_review_batch_names_the_assignment_to_its_holder(tmp_path: Path) -> None:
+    hand_back = act("HandBack", COORDINATOR_ONE, reason=_TIME_RAN_OUT)
+    closed = ClosedAssignment(ESCALATION, SPECIALIST)
+
+    told = _listed(tmp_path, _closing_case(hand_back, closed))
+
+    assert told == {
+        _to(
+            SPECIALIST,
+            NoticeKind.TIME_LIMIT_PASSED,
+            text=_TIME_RAN_OUT,
+            assignment=str(ESCALATION),
+        )
+    }
+
+
+def test_a_hand_back_of_the_holders_own_tells_nobody(tmp_path: Path) -> None:
+    hand_back = act("HandBack", SPECIALIST, reason=HandBackReason.NO_TIME.value)
+    closed = ClosedAssignment(ESCALATION, SPECIALIST, ESCALATOR)
+
+    assert _listed(tmp_path, _closing_case(hand_back, closed)) == set()
+
+
+def test_a_removed_role_tells_the_person_which_one(tmp_path: Path) -> None:
+    told = _listed(tmp_path, _role_removed_case())
+
+    assert told == {_to(EXPERT, NoticeKind.FOLDER_ACCESS, text='{"role":"expert"}')}
+
+
+@pytest.mark.parametrize("removal_first", [True, False], ids=["removal first", "grant first"])
+@pytest.mark.parametrize(
+    ("given", "told"),
+    [
+        (partial(_role_record, removed=False, start=1), False),
+        (partial(_role_record, removed=False, start=1, role=Role.SPECIALIST), True),
+        (partial(_role_record, removed=False, start=1, person=ANNOTATOR), True),
+        (partial(_role_record, removed=False, start=2), True),
+    ],
+    ids=["the same role anew", "another role", "another person", "the role given later"],
+)
+def test_a_removal_tells_nobody_when_a_grant_replaces_the_removed_one_at_once(
+    tmp_path: Path, given: Callable[[], Record], *, told: bool, removal_first: bool
+) -> None:
+    records = [_role_record(removed=True), given()]
+
+    with shell_in(tmp_path) as shell:
+        _arrive(shell, FakeAudience(), *(records if removal_first else records[::-1]))
+        listed = _told(shell)
+
+    removed = _to(EXPERT, NoticeKind.FOLDER_ACCESS, text='{"role":"expert"}')
+    assert listed == ({removed} if told else set())
+
+
+def test_a_removal_and_its_new_grant_may_spell_their_instant_differently(tmp_path: Path) -> None:
+    grant = _role_record(removed=False, start=1)
+    spelled = stamp_at(1).isoformat().replace("+00:00", "Z")
+    respelled = grant.model_copy(update={"body": {**grant.body, "valid_from": spelled}})
+
+    with shell_in(tmp_path) as shell:
+        _arrive(shell, FakeAudience(), _role_record(removed=True), respelled)
+
+        assert _told(shell) == set()
+
+
+def test_a_grant_handed_twice_keeps_its_one_start(tmp_path: Path) -> None:
+    grant = _role_record(removed=False, start=1)
+
+    with shell_in(tmp_path) as shell:
+        _arrive(shell, FakeAudience(), grant, grant)
+
+        starts = shell.own.connection.execute("SELECT person, role FROM role_start").fetchall()
+        assert [tuple(row) for row in starts] == [(str(EXPERT), Role.EXPERT.value)]
+
+
+def test_a_role_that_is_given_tells_nobody(tmp_path: Path) -> None:
+    assert _listed(tmp_path, (_role_record(removed=False), FakeAudience())) == set()
+
+
+def test_a_late_answer_tells_each_author_and_each_coordinator_how_many_fields_left_final(
+    tmp_path: Path,
+) -> None:
+    told = _listed(tmp_path, _answer_case())
+
+    assert told == {
+        _to(ANNOTATOR, NoticeKind.FIELD_REOPENED, field=str(FIELD_ONE)),
+        _to(EXPERT, NoticeKind.FIELD_REOPENED, field=str(FIELD_ONE)),
+        _to(COORDINATOR_ONE, NoticeKind.FIELD_REOPENED, text="1"),
+        _to(COORDINATOR_TWO, NoticeKind.FIELD_REOPENED, text="1"),
+    }
+
+
+def test_one_record_that_completes_two_escalations_of_a_person_lists_two_notices(
+    tmp_path: Path,
+) -> None:
+    record = act("ConsensusRule", COORDINATOR_ONE)
+    completed = tuple(
+        ClosedAssignment(assignment, SPECIALIST, ESCALATOR)
+        for assignment in (ESCALATION, _NEW_ASSIGNMENT)
+    )
+
+    told = _listed(tmp_path, (record, FakeAudience(settled={record.identifier: completed})))
+
+    assert told == {
+        _to(person, NoticeKind.COMPLETED, assignment=str(assignment))
+        for person in (SPECIALIST, ESCALATOR)
+        for assignment in (ESCALATION, _NEW_ASSIGNMENT)
+    }
+
+
+@pytest.mark.parametrize(
+    "record_type", sorted({*_SETTLE_ONLY, "Answer", "Calibration", "Discard", "GiveBack", "Merge"})
+)
+def test_each_record_that_can_end_a_wait_tells_of_the_settled_escalation(
+    tmp_path: Path, record_type: str
+) -> None:
+    told = _listed(tmp_path, _settling_case(record_type))
+
+    assert told == {
+        _to(person, NoticeKind.COMPLETED, assignment=str(ESCALATION))
+        for person in (SPECIALIST, ESCALATOR)
+    }

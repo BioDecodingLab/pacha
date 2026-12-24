@@ -27,6 +27,7 @@ from pacha.annotation.reviewing import (
     answer_lock,
     answer_mixes,
     answer_view,
+    anything_left,
     broken_rules,
     deadline_of,
     in_batch_order,
@@ -413,3 +414,21 @@ def test_an_answer_shows_the_role_it_kept_and_an_annotator_s_when_it_kept_none(
     )
 
     assert view.author_role is shown
+
+
+@pytest.mark.parametrize(
+    ("changes", "left"),
+    [
+        ({}, True),
+        ({"in_repair": True}, True),
+        ({"answered": True}, False),
+        ({"flagged": True}, False),
+        ({"shown": True}, False),
+        ({"waiting": False}, False),
+    ],
+    ids=["waiting", "in repair", "answered", "flagged", "shown", "no longer waiting"],
+)
+def test_a_row_is_left_for_her_only_while_it_waits_and_she_has_not_dealt_with_it(
+    changes: dict[str, bool], *, left: bool
+) -> None:
+    assert anything_left([_row(1, **changes)]) is left

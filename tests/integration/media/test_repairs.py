@@ -14,7 +14,8 @@ from pathlib import Path, PurePosixPath
 import pytest
 from pydantic import JsonValue
 
-from pacha.desktop_shell.reactions import RepairBody, read_body
+from pacha.desktop_shell.notice_board import read_body
+from pacha.desktop_shell.reactions import RepairBody
 from pacha.media import records
 from pacha.media.records import RowHandler
 from pacha.media.tables import CardFailureRow, PhotoTransferRow
