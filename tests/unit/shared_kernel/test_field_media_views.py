@@ -534,6 +534,20 @@ def test_a_sequence_lies_here_only_when_every_file_of_it_lies_in_the_store(
     assert here == {"whole": True, "part": False, "none": False}
 
 
+@pytest.mark.parametrize("state", [FileState.LOST, FileState.ERASED, FileState.IN_THE_RECYCLE_BIN])
+def test_a_file_that_never_comes_holds_no_sequence_back(
+    module_files: ModuleFiles, state: FileState
+) -> None:
+    mixed, gone = SequenceId(uuid.uuid4()), SequenceId(uuid.uuid4())
+    _keep_medium(module_files, mixed, "a.JPG", FileState.AVAILABLE)
+    _keep_medium(module_files, mixed, "b.JPG", state, in_store=False)
+    _keep_medium(module_files, gone, "c.JPG", state, in_store=False)
+    view = _media_view(module_files)
+
+    assert view.holds_here(mixed) is True
+    assert view.holds_here(gone) is False
+
+
 @pytest.mark.parametrize(
     ("state", "reason"),
     [(FileState.ERASED, "a ranger asked for it"), (FileState.RETAINED, None)],

@@ -502,7 +502,8 @@ TABLES: Final = Tables(
             'CREATE TABLE "freeing" (\n'
             '  "id" TEXT NOT NULL PRIMARY KEY, -- the identifier of the Freeing\n'
             '  "freed_at" TEXT NOT NULL, -- DateTime\n'
-            '  "reason" TEXT NOT NULL -- str\n'
+            '  "reason" TEXT NOT NULL, -- str\n'
+            '  "arrived_stamp" TEXT NOT NULL -- DateTime (D-1091): its arrival\n'
             ") STRICT"
         ),
         (

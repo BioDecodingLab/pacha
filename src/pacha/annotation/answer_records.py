@@ -30,6 +30,11 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, ValidationError
 from pacha.annotation.batch_records import mark_completed
 from pacha.annotation.domain import Answer, BehaviourSpan, Message, NotPublicMark
 from pacha.annotation.escalation_records import settle_escalation_of_answer
+from pacha.annotation.ports import RolesOnArrival
+from pacha.annotation.restricted_answers import (
+    reaction_judging_restrictions,
+    refuse_restricted_answers,
+)
 from pacha.annotation.sequence_fields import let_answer_bring_refused_field
 from pacha.annotation.shown_records import answer_is_not_blind, answers_are_closed, set_locks
 from pacha.shared_kernel.bus import RecordHandler, reaction_name
@@ -210,17 +215,31 @@ class AnswerHandler:
     since her answers closed (D-717).
     """
 
-    def __init__(self, own: OwnFile, coordinators: CoordinatorsInForce | None = None) -> None:
-        """Keep the module's own file and the reader of the coordinators.
+    def __init__(
+        self,
+        own: OwnFile,
+        coordinators: CoordinatorsInForce | None = None,
+        *,
+        people: RolesOnArrival | None = None,
+    ) -> None:
+        """Keep the module's own file and the two readers of the roles.
 
         Args:
             own: The module's own file, which the subscriber's transaction has open.
             coordinators: Tells whether the author of a blanking was a coordinator at its arrival.
                 None says that no reader is wired, and then no blanking counts, since nothing
                 shows its author's right (UC-43 E8, QA-5).
+            people: Reads who held a role when a record arrived, which tells whether the author may
+                still answer a restricted field (UC-02 E15). None judges no restriction.
         """
         self._connection = own.connection
         self._coordinators = coordinators
+        self._people = people
+
+    @property
+    def reaction(self) -> str:
+        """The name of the rows that the handler derives, with the restriction (C52 of D-1079)."""
+        return reaction_judging_restrictions(self)
 
     def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
         """Keep the answer's rows, then judge them once the record arrives.
@@ -269,11 +288,24 @@ class AnswerHandler:
             "UPDATE answer SET counted = ?, not_counted_reason = ? WHERE id = ?",
             (int(counted), reason, answer),
         )
+        # An answer on a field restricted from its author stops counting before anything else
+        # acts on it (UC-02 E15).
+        refuse_restricted_answers(self._connection, self._people, body.field_of_a_sequence)
+        if not self._has_row(body.field_of_a_sequence):
+            # Only the field's row tells which field she answered, so nothing can judge the
+            # restriction yet. The handler of the row judges it and then acts (D-1091).
+            return
         let_answer_bring_refused_field(self._connection, body.field_of_a_sequence)
         # Her counted answer to the last field that her escalation holds closes the escalation as
         # Complete (UC-19 E8.2). The escalation derives its state from the answers that count, and
         # the rows of this one are written by now, so an answer that does not count moves nothing.
         settle_escalation_of_answer(self._connection, str(to_column(body.assignment)))
+
+    def _has_row(self, field: FieldOfASequenceId) -> bool:
+        row = self._connection.execute(
+            "SELECT 1 FROM field_of_a_sequence WHERE id = ?", (str(field),)
+        ).fetchone()
+        return row is not None
 
     def _keep_blanking(self, record: Record, arrival: ArrivalKey | None) -> None:
         # A coordinator's version of the answer blanks it: the answer keeps counting, and only the

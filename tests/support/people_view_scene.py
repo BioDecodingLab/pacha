@@ -36,7 +36,7 @@ from tests.support.rule_contract import RuleScene
 
 
 @dataclass(frozen=True)
-class PromotedScene:
+class PromotedScene:  # pylint: disable=too-many-instance-attributes  # One scene of two files.
     """The computers of the scene and the bus that feeds the file under test.
 
     Attributes:
@@ -47,6 +47,7 @@ class PromotedScene:
         own: Annotation's file under test.
         history: The arrivals that the test lands, in the order it chooses.
         bus: The bus whose subscriber reads the roles from Synchronisation's file.
+        people: The view over Synchronisation's real file.
     """
 
     founder: PersonId
@@ -56,6 +57,7 @@ class PromotedScene:
     own: OwnFile
     history: History
     bus: RecordBus
+    people: PeopleView
 
 
 @contextmanager
@@ -84,4 +86,4 @@ def promoted_scene(folder: Path) -> Iterator[PromotedScene]:
         history = History()
         bus = RecordBus(history, Waiting(history))
         bus.subscribe(AnnotationSubscriber.reading_people(people)(own).subscriber)
-        yield PromotedScene(founder, nuno, authors, scene, own, history, bus)
+        yield PromotedScene(founder, nuno, authors, scene, own, history, bus, people)

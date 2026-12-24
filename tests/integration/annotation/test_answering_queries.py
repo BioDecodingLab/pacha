@@ -154,8 +154,8 @@ def test_a_batch_with_freed_sequences_tells_the_freeing_and_its_reason(scene: An
     freeing = str(uuid.uuid4())
     with scene.world.own.transaction() as connection:
         connection.execute(
-            "INSERT INTO freeing (id, freed_at, reason) VALUES (?, ?, ?)",
-            (freeing, "2030-01-07T10:00:00.000000+00:00", _REASON),
+            "INSERT INTO freeing (id, freed_at, reason, arrived_stamp) VALUES (?, ?, ?, ?)",
+            (freeing, "2031-01-07T10:00:00.000000+00:00", _REASON, "2031-01-07T10:00:01+00:00"),
         )
         connection.execute(
             "UPDATE batch_membership SET freeing = ? WHERE batch = ?",
@@ -165,6 +165,23 @@ def test_a_batch_with_freed_sequences_tells_the_freeing_and_its_reason(scene: An
     notice = scene.world.service.get_assignment_notice(scene.holder, scene.assignment)
 
     assert (notice.kind, notice.reason) == (NoticeKind.SEQUENCES_FREED, _REASON)
+
+
+def test_a_replaced_holder_reads_the_reason_of_her_replacement_after_a_freeing(
+    scene: AnswerScene,
+) -> None:
+    freeing = str(uuid.uuid4())
+    with scene.world.own.transaction() as connection:
+        connection.execute(
+            "INSERT INTO freeing (id, freed_at, reason, arrived_stamp) VALUES (?, ?, ?, ?)",
+            (freeing, "2031-01-07T10:00:00.000000+00:00", "another", "2031-01-07T10:00:01+00:00"),
+        )
+        connection.execute("UPDATE batch_membership SET freeing = ?", (freeing,))
+    _close_by_reassignment(scene)
+
+    notice = scene.world.service.get_assignment_notice(scene.holder, scene.assignment)
+
+    assert (notice.kind, notice.reason) == (NoticeKind.REPLACED, _REASON)
 
 
 def test_a_final_field_shows_done_and_the_work_she_set_aside_shows_answered(

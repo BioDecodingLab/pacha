@@ -208,6 +208,8 @@ _STATUS_OF_STATE: Final = {
     FileState.ERASED: MediaFileStatus.ERASED,
 }
 """Why a medium cannot be shown, for each file state that a mark of the file names."""
+_NEVER_COMES: Final = frozenset({FileState.LOST, FileState.ERASED, FileState.IN_THE_RECYCLE_BIN})
+"""The states of a file that no computer brings down any more (D-956, D-968)."""
 _BYTES_PER_MEGABYTE: Final = 1_000_000
 """The bytes in a megabyte, the unit that Models and datasets gives the size of weights in."""
 
@@ -2766,21 +2768,29 @@ class MediaView(ReadOnlyView):
         ]
 
     def holds_here(self, sequence: SequenceId) -> bool:
-        """Tell whether the local store keeps the file of every medium of a sequence.
+        """Tell whether the local store keeps every file that a sequence can still show here.
 
-        Steps that call it: get_next_doubtful_field 3, when the person works without the cloud
-        store (UC-16 E4.1).
+        A lost file, an erased one and one in the bin never come to this computer, so they hold
+        no sequence back (UC-02 E14, D-956, D-968).
+
+        Steps that call it: get_next_sequence, to give first a sequence whose photos are here
+        (UC-02 E3.1, E11.1), get_next_doubtful_field 3, when the person works without the cloud
+        store (UC-16 E4.1), and get_sequence_view, to tell a coordinator that media are
+        unavailable (UC-52 E3).
 
         Args:
             sequence: The sequence.
 
         Returns:
-            True for a sequence with at least one medium whose every file lies in the store.
+            True for a sequence with at least one such file, when every one lies in the store.
         """
-        paths = self._owner_file.rows(
-            'SELECT "store_path" FROM "card_medium" WHERE "sequence" = ?', (str(sequence),)
+        media = self._owner_file.rows(
+            'SELECT c."store_path", m."file_state" FROM "card_medium" c'
+            ' JOIN "media" m ON m."id" = c."id" WHERE c."sequence" = ?',
+            (str(sequence),),
         )
-        return bool(paths) and all(self._file_lies_here(str(path)) for (path,) in paths)
+        paths = [str(path) for path, state in media if FileState(str(state)) not in _NEVER_COMES]
+        return bool(paths) and all(self._file_lies_here(path) for path in paths)
 
     def _status_of(self, state: FileState, store_path: str) -> MediaFileStatus | None:
         """Give why a medium cannot be shown on this computer, or None when it can."""

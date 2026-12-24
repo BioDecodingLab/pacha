@@ -34,6 +34,7 @@ from pacha.shared_kernel.files import database_digest
 from tests.acceptance.steps.scenario import PENDING, Step
 from tests.scenario_bindings.annotation.hand_back_flows import HandBackMain
 from tests.scenario_bindings.annotation.hand_back_others import HandBackOthers
+from tests.scenario_bindings.annotation.hand_back_withdraw import HandBackWithdrawn
 from tests.support.annotation import PartitionWorld
 from tests.support.take import Scene
 
@@ -53,6 +54,9 @@ _WAITING: Final = {
 _OTHERS: Final = frozenset({"V2", "V5", "E2"})
 _WAITS: Final = {
     "E1": "get_answer_summary and list_person_answers of task Q-A6 (#161)",
+    "V1": "the refusal of a hand-back while the cloud store does not answer, which the contract of"
+    " hand_back_assignment gives to the outbox and the local API (boundary failure B1) and task"
+    " S-OFFLINE (#556) builds",
 }
 _NOT_WRITTEN: Final = "its world is not written"
 
@@ -160,11 +164,13 @@ class HandBackWorlds:
 
     Attributes:
         main: The world of the main flow.
+        withdrawn: The world of V3.
         time_limit: The world of V4.
         others: The world of V2, V5 and E2.
     """
 
     main: HandBackMain
+    withdrawn: HandBackWithdrawn
     time_limit: HandBackWorld
     others: HandBackOthers
 
@@ -179,22 +185,27 @@ class HandBackWorlds:
         Yields:
             The worlds.
         """
-        for name in ("main", "v4", "others"):
+        for name in ("main", "v3", "v4", "others"):
             (folder / name).mkdir()
         with (
             HandBackMain.open(folder / "main") as main,
+            HandBackMain.open(folder / "v3") as held,
             HandBackWorld.open(folder / "v4") as time_limit,
             PartitionWorld.open(folder / "others") as world,
         ):
-            yield cls(main, time_limit, HandBackOthers(world))
+            yield cls(main, HandBackWithdrawn(held), time_limit, HandBackOthers(world))
 
-    def _world(self, step: Step) -> HandBackMain | HandBackWorld | HandBackOthers:
+    def _world(
+        self, step: Step
+    ) -> HandBackMain | HandBackWorld | HandBackOthers | HandBackWithdrawn:
         if step.flow in _WAITS:
             pytest.skip(f"{PENDING} UC-05 flow {step.flow} waits for {_WAITS[step.flow]}")
-        if step.flow not in {"main", "E3", "V4", *_OTHERS}:
+        if step.flow not in {"main", "E3", "V3", "V4", *_OTHERS}:
             pytest.skip(f"{PENDING} UC-05 flow {step.flow}: {_NOT_WRITTEN}")
         if step.flow in _OTHERS:
             return self.others
+        if step.flow == "V3":
+            return self.withdrawn
         return self.time_limit if step.flow == "V4" else self.main
 
     def given(self, step: Step) -> None:
@@ -227,7 +238,10 @@ class HandBackWorlds:
     def snapshot(self) -> bytes:
         """Digest the state of both worlds."""
         return hashlib.sha256(
-            self.main.snapshot() + self.time_limit.snapshot() + self.others.snapshot()
+            self.main.snapshot()
+            + self.withdrawn.snapshot()
+            + self.time_limit.snapshot()
+            + self.others.snapshot()
         ).digest()
 
 

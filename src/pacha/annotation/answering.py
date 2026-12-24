@@ -336,18 +336,24 @@ def field_state(states: Collection[FieldState]) -> FieldState:
 
 
 def notice_kind(
-    state: AssignmentState, *, batch_cancelled: bool, freed: bool, left: int
+    state: AssignmentState,
+    *,
+    batch_cancelled: bool,
+    changed: NoticeKind | None,
+    left: int,
 ) -> NoticeKind | None:
     """Give the notice that tells why the assignment can no longer be worked as before.
 
-    A cancelled batch wins over the assignment's own state (UC-02 E13). An open assignment has a
-    notice once a coordinator freed sequences of its batch (UC-02 E10), or once nothing is left
-    for her to answer (UC-02 V19).
+    A cancelled batch wins over the assignment's own state (UC-02 E13). A change that completed
+    the assignment wins over Complete, since she must hear why (UC-02 E10). An open assignment
+    has a notice once a coordinator freed sequences of its batch or restricted one of its fields
+    from her (UC-02 E10, E15), or once nothing is left for her to answer (UC-02 V19).
 
     Args:
         state: The assignment's state.
         batch_cancelled: Whether a coordinator cancelled the batch.
-        freed: Whether a coordinator freed sequences of the batch.
+        changed: What changed her batch since she took it, sequences freed or field restricted,
+            or None. For a Complete assignment, only the change that completed it.
         left: The sequences left for her.
 
     Returns:
@@ -355,10 +361,12 @@ def notice_kind(
     """
     if batch_cancelled:
         return NoticeKind.BATCH_CANCELLED
+    if state is AssignmentState.COMPLETE and changed is not None:
+        return changed
     if state in _NOTICE_OF_STATE:
         return _NOTICE_OF_STATE[state]
-    if freed:
-        return NoticeKind.SEQUENCES_FREED
+    if changed is not None:
+        return changed
     return NoticeKind.COMPLETED if left == 0 else None
 
 

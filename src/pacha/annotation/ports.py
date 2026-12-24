@@ -699,15 +699,20 @@ class MediaReads(Protocol):
         """
 
     def holds_here(self, sequence: SequenceId) -> bool:
-        """Tell whether this computer's local store keeps the file of every medium of a sequence.
+        """Tell whether this computer's local store keeps every file a sequence can still show.
 
-        Steps that call it: get_next_doubtful_field 3, when local_media_only is set (UC-16 E4.1).
+        A lost, erased or binned file never comes to this computer, so it holds no sequence back
+        (UC-02 E14, D-956, D-968).
+
+        Steps that call it: get_next_sequence, which gives such a sequence first (UC-02 E3.1,
+        E11.1), get_next_doubtful_field 3, when local_media_only is set (UC-16 E4.1), and
+        get_sequence_view, which tells a coordinator that media are unavailable (UC-52 E3).
 
         Args:
             sequence: The sequence.
 
         Returns:
-            True for a sequence with at least one medium whose every file lies in the store.
+            True for a sequence with at least one such file, when every one lies in the store.
         """
 
     def rankable(self, sequences: list[SequenceId]) -> set[SequenceId]:

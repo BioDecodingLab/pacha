@@ -26,3 +26,21 @@ def test_a_saved_answer_leaves_nothing_to_answer_and_reads_back_as_saved(tmp_pat
         current = service.get_current_answer(scene.holder, scene.sequence)
         assert current is not None
         assert current.track_answers[0].track == scene.track
+
+
+def test_a_sequence_whose_photos_are_here_comes_first_and_else_the_first_one_left(
+    tmp_path: Path,
+) -> None:
+    with PartitionWorld.open(tmp_path) as world:
+        scene = AnswerScene.take(world, sequences=3)
+        first, second, _ = scene.offer.sequences
+        for sequence in scene.offer.sequences:
+            world.media.orders[sequence] = scene.media
+
+        without = world.service.get_next_sequence(scene.holder, scene.assignment)
+        world.media.here.add(second)
+        with_one = world.service.get_next_sequence(scene.holder, scene.assignment)
+
+        assert without is not None
+        assert with_one is not None
+        assert (without.sequence, with_one.sequence) == (first, second)

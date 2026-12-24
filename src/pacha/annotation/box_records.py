@@ -36,6 +36,12 @@ from typing import Final
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from pacha.annotation.domain import BoundingBox, FieldOfASequence, Track
+from pacha.annotation.escalation_records import settle_escalations_of_field
+from pacha.annotation.ports import RolesOnArrival
+from pacha.annotation.restricted_answers import (
+    reaction_judging_restrictions,
+    refuse_restricted_answers,
+)
 from pacha.annotation.sequence_fields import (
     let_answer_bring_refused_field,
     read_sequence_field,
@@ -192,13 +198,20 @@ class FieldOfASequenceHandler:
     the identifier that the record's body gives, and the second record finds the row there.
     """
 
-    def __init__(self, own: OwnFile) -> None:
-        """Keep the module's own file, which the subscriber's transaction has open.
+    def __init__(self, own: OwnFile, *, people: RolesOnArrival | None = None) -> None:
+        """Keep the module's own file and the reader of the roles.
 
         Args:
-            own: The module's own file.
+            own: The module's own file, which the subscriber's transaction has open.
+            people: Reads who held a role when a record arrived; None judges no restriction.
         """
         self._connection = own.connection
+        self._people = people
+
+    @property
+    def reaction(self) -> str:
+        """The name of the rows that the handler derives, with the restriction (C52 of D-1079)."""
+        return reaction_judging_restrictions(self)
 
     def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
         """Keep the field's row once; the consensus rule derives its state later (D-235).
@@ -226,8 +239,13 @@ class FieldOfASequenceHandler:
                 None if body.track is None else to_column(body.track),
             ),
         )
+        # Answers may arrive before the row of their field. The restriction judges them here,
+        # before a refused field takes their arrival and before an escalation settles (UC-02
+        # E15, D-1091).
+        refuse_restricted_answers(self._connection, self._people, body.identifier)
         if arrival is not None:
             self._keep_arrival(body.identifier, record, arrival)
+        settle_escalations_of_field(self._connection, field)
         # A new field of the sequence is one more that a person must have shown before she showed
         # the whole sequence (C52 of D-1079).
         set_locks_of_the_sequence(self._connection, body.sequence)

@@ -302,19 +302,37 @@ def test_a_field_is_final_only_when_every_track_is() -> None:
 
 
 def test_a_cancelled_batch_wins_and_an_untouched_open_assignment_has_no_notice() -> None:
-    open_state = AssignmentState.BEING_WORKED
+    open_state, freed = AssignmentState.BEING_WORKED, NoticeKind.SEQUENCES_FREED
 
-    cancelled = notice_kind(AssignmentState.COMPLETE, batch_cancelled=True, freed=False, left=0)
-    freed = notice_kind(open_state, batch_cancelled=False, freed=True, left=3)
-    nothing = notice_kind(open_state, batch_cancelled=False, freed=False, left=3)
-    done = notice_kind(open_state, batch_cancelled=False, freed=False, left=0)
+    cancelled = notice_kind(AssignmentState.COMPLETE, batch_cancelled=True, changed=None, left=0)
+    changed = notice_kind(open_state, batch_cancelled=False, changed=freed, left=3)
+    nothing = notice_kind(open_state, batch_cancelled=False, changed=None, left=3)
+    done = notice_kind(open_state, batch_cancelled=False, changed=None, left=0)
 
-    assert (cancelled, freed, nothing, done) == (
+    assert (cancelled, changed, nothing, done) == (
         NoticeKind.BATCH_CANCELLED,
-        NoticeKind.SEQUENCES_FREED,
+        freed,
         None,
         NoticeKind.COMPLETED,
     )
+
+
+@pytest.mark.parametrize(
+    ("state", "changed", "expected"),
+    [
+        (AssignmentState.BEING_WORKED, NoticeKind.FIELD_RESTRICTED, NoticeKind.FIELD_RESTRICTED),
+        (AssignmentState.COMPLETE, NoticeKind.SEQUENCES_FREED, NoticeKind.SEQUENCES_FREED),
+        (AssignmentState.COMPLETE, None, NoticeKind.COMPLETED),
+        (AssignmentState.REASSIGNED, NoticeKind.SEQUENCES_FREED, NoticeKind.REPLACED),
+    ],
+)
+def test_a_change_of_her_batch_wins_over_nothing_left_and_over_complete(
+    state: AssignmentState, changed: NoticeKind | None, expected: NoticeKind
+) -> None:
+    # A restriction that leaves her nothing to answer still tells why (UC-02 E15.1).
+    kind = notice_kind(state, batch_cancelled=False, changed=changed, left=0)
+
+    assert kind is expected
 
 
 def test_her_most_recent_choice_comes_first() -> None:
