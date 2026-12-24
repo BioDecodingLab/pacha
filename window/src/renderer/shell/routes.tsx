@@ -22,6 +22,7 @@ import { ImportCardScreen } from '../screens/import-card/ImportCardScreen.tsx';
 import { DatasetVersionsScreen } from '../screens/dataset-versions/DatasetVersions.tsx';
 import { IndividualsScreen } from '../screens/individuals/Individuals.tsx';
 import { ModelsScreen } from '../screens/models/Models.tsx';
+import { People } from '../screens/people/People.tsx';
 import { ReviewScreen } from '../screens/review-field/ReviewScreen.tsx';
 import { ROUTE_TEXTS as REVIEW_ROUTE } from '../screens/review-field/review-texts.ts';
 import { StartToAnnotate } from '../screens/start-to-annotate/StartToAnnotate.tsx';
@@ -95,6 +96,13 @@ export const ROUTES: readonly ScreenRoute[] = [
     label: 'Lotes',
     icon: <Glyph name="stack" />,
     Screen: BatchesScreen,
+  },
+  {
+    id: screenId('personas'),
+    group: ScreenGroup.Coordinate,
+    label: 'Personas',
+    icon: <Glyph name="users" />,
+    Screen: People,
   },
   {
     id: screenId('campanas'),
